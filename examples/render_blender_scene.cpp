@@ -1590,6 +1590,23 @@ int main(int argc, char **argv) {
                        scheduler)});
     const auto render_begin = std::chrono::steady_clock::now();
     bool render_ok = true;
+    std::optional<psycles::contract::RenderSampleTimings> total_session_timings;
+    const auto accumulate_chunk_timings = [&]() {
+        const auto chunk = session->last_render_timings();
+        if (!chunk) {
+            return;
+        }
+        if (!total_session_timings) {
+            total_session_timings = *chunk;
+        } else {
+            total_session_timings->integration_seconds +=
+                chunk->integration_seconds;
+            total_session_timings->pass_output_seconds +=
+                chunk->pass_output_seconds;
+            total_session_timings->render_call_seconds +=
+                chunk->render_call_seconds;
+        }
+    };
     if (host_progressive_chunk_samples.has_value() &&
         *host_progressive_chunk_samples < sample_count) {
         psycles::io::MemoryOutputSink chunk_sink;
@@ -1606,6 +1623,7 @@ int main(int argc, char **argv) {
                 render_ok = false;
                 break;
             }
+            accumulate_chunk_timings();
             offset += step;
         }
     } else {
@@ -1615,6 +1633,9 @@ int main(int argc, char **argv) {
              .offset = 0u,
              .total = samples},
             sink);
+        if (render_ok) {
+            accumulate_chunk_timings();
+        }
     }
     if (!render_ok) {
     emit_phase("render_failed");
@@ -1627,7 +1648,7 @@ int main(int argc, char **argv) {
                                     render_begin)
             .count();
     {
-        const auto t = session->last_render_timings();
+        const auto &t = total_session_timings;
         const double integ = t ? t->integration_seconds : render_call_seconds;
         const double pass_out = t ? t->pass_output_seconds : 0.0;
         emit_phase("render_done",
@@ -1657,7 +1678,7 @@ int main(int argc, char **argv) {
         peak_rss = static_cast<std::uint64_t>(pmc.PeakWorkingSetSize);
         peak_commit = static_cast<std::uint64_t>(pmc.PeakPagefileUsage);
       }
-      const auto session_t = session->last_render_timings();
+      const auto &session_t = total_session_timings;
       const double integ_s =
           session_t ? session_t->integration_seconds : render_call_seconds;
       const double eff_threads =
@@ -1693,7 +1714,7 @@ int main(int argc, char **argv) {
     if (!write_surface_closure_histogram_if_requested()) {
         return EXIT_FAILURE;
     }
-    const auto session_timings = session->last_render_timings();
+    const auto &session_timings = total_session_timings;
     const auto render_seconds =
         session_timings ? session_timings->integration_seconds
                         : render_call_seconds;
