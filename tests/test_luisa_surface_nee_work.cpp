@@ -1,6 +1,7 @@
 #include "path_kernel_builder.h"
 
 #include <psycles/luisa/cycles_closure.h>
+#include <psycles/luisa/sampler.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <luisa/luisa-compute.h>
@@ -36,9 +37,13 @@ bool run(const char *program, const char *backend) {
   }
   auto samples = device.create_buffer<luisa::float4>(table.size());
   stream << samples.copy_from(table.data());
+  auto sampler =
+      psycles::luisa_backend::SamplerRegistry::instance().create(device, stream,
+                                                                 {});
   bool passed = true;
   for (const bool use_light_tree : {false, true}) {
     PathKernelConfig config{
+        .sampler = sampler,
         .use_light_tree = use_light_tree,
         .light_transport = {unbound<SafeNormalizeCallable>(),
                             unbound<ForwardLightWeightCallable>(),
@@ -75,7 +80,7 @@ bool run(const char *program, const char *backend) {
           .light_passes = sobol_table, .sample_count = output,
           .volume_guiding_raw = sobol_table, .volume_guiding_denoised = output,
           .path_trace = sobol_table, .sample_first = first,
-          .sobol_table = sobol_table, .filter_table = dummy,
+          .filter_table = dummy,
           .parameters = parameters};
       PathSampleContext sample{.invocation = invocation};
       sample.sample_index = dispatch_x();
@@ -95,7 +100,6 @@ bool run(const char *program, const char *backend) {
     auto shader = device.compile(kernel, ShaderOption{
         .enable_cache = false, .enable_fast_math = true});
     RenderKernelParameters parameters{};
-    parameters.sobol_sequence_size = 256u;
     for (const bool use_direct_light : {false, true}) {
       std::array<unsigned, 2u * paths> actual{};
       stream << selection_counts.copy_from(actual.data())

@@ -2,7 +2,7 @@
 
 #include "path_tracer_geometry.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <functional>
 #include <memory>
@@ -95,16 +95,6 @@ struct DirectLightShadowStep {
   Bool visible;
 };
 
-// Host-only spectral sidecar carrying the 4th spectral lane (.w) and hero-sampling
-// coordinate `u_lambda` alongside `DirectLightTaskCall` without growing its 224B ABI.
-struct DirectLightSpectralExtension {
-  Float unshadowed_contribution_w{0.0f};
-  Float nee_path_throughput_w{0.0f};
-  Float light_shader_w{0.0f};
-  Float shadow_throughput_w{0.0f};
-  Float u_lambda{0.0f};
-};
-
 // Finalizes one light sample without changing its roulette measure. The local
 // unshadowed value determines survival and inverse probability; path
 // throughput is applied exactly once, after that decision.
@@ -113,9 +103,10 @@ struct DirectLightSpectralExtension {
     Float3 local_unshadowed, Float3 path_throughput,
     Float light_terminate_sample, Float inverse_threshold) noexcept;
 
-[[nodiscard]] Float4 finalize_direct_light_sample_spectral(
+[[nodiscard]] SampledSpectrum finalize_direct_light_sample_spectral(
     const LightSampleRouletteCallable &light_sample_roulette,
-    Float4 local_unshadowed, Float4 path_throughput, Bool secondary_terminated,
+    const SampledSpectrum &local_unshadowed,
+    const SampledSpectrum &path_throughput, Bool secondary_terminated,
     Float light_terminate_sample, Float inverse_threshold) noexcept;
 
 struct DirectLightTaskEvaluator {
@@ -125,16 +116,19 @@ struct DirectLightTaskEvaluator {
   LightSampleRouletteCallable light_sample_roulette;
   ClampLightContributionCallable clamp_contribution;
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;
-  std::shared_ptr<const cycles_spectrum::SpectralTablesGpu> spectral_tables;
-  contract::SpectralMode spectral_mode{contract::SpectralMode::none};
+  std::shared_ptr<const SpectrumInstance> spectrum;
   bool volume_guiding{};
+
+  [[nodiscard]] bool is_spectral() const noexcept {
+    return spectrum && spectrum->is_spectral();
+  }
 
   [[nodiscard]] Var<ShadowTraceResultCall>
   trace(const Var<DirectLightTaskCall> &task,
         const Var<RenderKernelParameters> &parameters) const noexcept;
   void
   trace_spectral(Var<DirectLightTaskCall> &task,
-                 DirectLightSpectralExtension &spectral,
+                 DirectLightSpectrumExtension &spectral,
                  const Var<RenderKernelParameters> &parameters, Bool &visible,
                  const std::function<void(Expr<luisa::uint>)> &vt_wait_resident =
                      {}) const noexcept;
@@ -146,12 +140,12 @@ struct DirectLightTaskEvaluator {
                Bool &visible,
                const std::function<void(Expr<luisa::uint>)> &vt_wait_resident =
                    {},
-               DirectLightSpectralExtension *spectral = nullptr) const noexcept;
+               DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   [[nodiscard]] Bool
   shade_light_nee(Var<DirectLightTaskCall> &task,
                   const Var<RenderKernelParameters> &parameters,
                   UInt *vt_miss_page = nullptr,
-                  DirectLightSpectralExtension *spectral = nullptr) const noexcept;
+                  DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   [[nodiscard]] Var<ShadowIntersectionBatchCall>
   intersect(const Var<DirectLightTaskCall> &task,
             const Var<RenderKernelParameters> &parameters) const noexcept;
@@ -160,11 +154,11 @@ struct DirectLightTaskEvaluator {
                const Var<ShadowIntersectionBatchCall> &shadow_batch,
                const Var<RenderKernelParameters> &parameters,
                UInt *vt_miss_page = nullptr,
-               DirectLightSpectralExtension *spectral = nullptr) const noexcept;
+               DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   [[nodiscard]] Float3
   contribution(const Var<DirectLightTaskCall> &task, Float3 throughput,
                const Var<RenderKernelParameters> &parameters,
-               const DirectLightSpectralExtension *spectral = nullptr) const noexcept;
+               const DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   void accumulate_passes(PathSampleContext &sample,
                          const Var<DirectLightTaskCall> &task,
                          Float3 contribution) const noexcept;
@@ -194,7 +188,7 @@ public:
   virtual void emit(
       Var<DirectLightTaskCall> task,
       Expr<std::uint32_t> runtime_capacity,
-      const DirectLightSpectralExtension *spectral = nullptr) const noexcept = 0;
+      const DirectLightSpectrumExtension *spectral = nullptr) const noexcept = 0;
 };
 
 } // namespace psycles::luisa_backend::detail
@@ -219,7 +213,7 @@ namespace psycles::luisa_backend::detail {
 struct DirectLightTransportPreparation {
   Var<DirectLightTaskCall> task;
   Bool valid;
-  std::optional<DirectLightSpectralExtension> spectral{};
+  std::optional<DirectLightSpectrumExtension> spectral{};
 };
 
 } // namespace psycles::luisa_backend::detail

@@ -17,8 +17,11 @@
 namespace psycles::luisa_backend::cycles_svm::detail {
 
 struct SpectralClosureWeight {
-  luisa::compute::Float4 spd{luisa::compute::make_float4(0.0f)};
+  SampledSpectrum spd;
   luisa::compute::UInt valid{0u};
+
+  explicit SpectralClosureWeight(std::uint32_t dim) noexcept
+      : spd{SampledSpectrum::zero(dim)} {}
 };
 
 // Cycles stack addressing is unchanged; only the physical local extent is a
@@ -38,7 +41,7 @@ private:
 
   struct SpectralSlot {
     luisa::compute::UInt offset;
-    luisa::compute::Float4 spd;
+    SampledSpectrum spd;
   };
 
   luisa::optional<luisa::compute::Local<float>> _array;
@@ -51,13 +54,14 @@ private:
   bool _next_spectral_slot{false};
   bool _spectral_slot_recorded{false};
 
-  Stack(std::size_t size, bool direct_jit_mode, bool spectral) noexcept;
+  Stack(std::size_t size, bool direct_jit_mode,
+        std::uint32_t spectral_dim) noexcept;
 
 public:
   explicit Stack(std::size_t size = SVM_STACK_SIZE,
-                 bool spectral = false) noexcept;
+                 std::uint32_t spectral_dim = 0u) noexcept;
   [[nodiscard]] static Stack direct_jit(std::size_t size,
-                                        bool spectral = false) noexcept;
+                                        std::uint32_t spectral_dim = 0u) noexcept;
 
   [[nodiscard]] bool is_direct_jit() const noexcept { return _direct_jit; }
   [[nodiscard]] bool is_spectral() const noexcept {
@@ -70,12 +74,12 @@ public:
   void materialize_all_to_vars() noexcept;
 
   void record_spectral_slot(luisa::compute::Expr<std::uint32_t> offset,
-                            luisa::compute::Expr<luisa::float4> spd) noexcept;
+                            const SampledSpectrum &spd) noexcept;
   void invalidate_spectral_slot(
       luisa::compute::Expr<std::uint32_t> offset) noexcept;
   [[nodiscard]] luisa::compute::Bool
   try_load_spectral_slot(luisa::compute::Expr<std::uint32_t> offset,
-                         luisa::compute::Float4 &out_spd) const noexcept;
+                         SampledSpectrum &out_spd) const noexcept;
 
   [[nodiscard]] luisa::compute::Expr<float>
   load_const_expr(std::uint32_t offset) noexcept;
@@ -626,11 +630,11 @@ public:
   [[nodiscard]] bool may_have_thin_film() const noexcept override {
     return _inner.may_have_thin_film();
   }
+  [[nodiscard]] const SpectrumInstance *spectrum() const noexcept override {
+    return _inner.spectrum();
+  }
   [[nodiscard]] bool is_spectral() const noexcept override {
     return _inner.is_spectral();
-  }
-  [[nodiscard]] contract::SpectralMode spectral_mode() const noexcept override {
-    return _inner.spectral_mode();
   }
   [[nodiscard]] bool xyz3_rough_dispersion() const noexcept override {
     return _inner.xyz3_rough_dispersion();

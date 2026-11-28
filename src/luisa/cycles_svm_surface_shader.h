@@ -6,7 +6,7 @@
 
 #include "cycles_svm_bsdf.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <optional>
 
@@ -21,10 +21,10 @@ struct SurfaceShaderBsdfEval {
   luisa::compute::Float3 sum;
   luisa::compute::Float pdf;
   luisa::compute::Float average_roughness_squared;
-  std::optional<luisa::compute::Float4> spectral_diffuse{};
-  std::optional<luisa::compute::Float4> spectral_glossy{};
-  std::optional<luisa::compute::Float4> spectral_sum{};
-  std::optional<luisa::compute::Float4> spectral_lane_pdf{};
+  std::optional<SampledSpectrum> spectral_diffuse{};
+  std::optional<SampledSpectrum> spectral_glossy{};
+  std::optional<SampledSpectrum> spectral_sum{};
+  std::optional<SampledSpectrum> spectral_lane_pdf{};
 };
 
 /* Result of Cycles' surface_shader_bsdf_bssrdf_pick(). `random` contains the
@@ -85,10 +85,11 @@ void surface_shader_prepare_closures(
     const ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index) noexcept;
 
-[[nodiscard]] luisa::compute::Float4 surface_shader_bssrdf_sample_weight_spectral(
+[[nodiscard]] SampledSpectrum surface_shader_bssrdf_sample_weight_spectral(
     const ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
-    const cycles_spectrum::SpectralContext &spectral) noexcept;
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl) noexcept;
 
 [[nodiscard]] SurfaceShaderBsdfSample surface_shader_bsdf_sample_closure(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,

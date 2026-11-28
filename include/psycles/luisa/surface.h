@@ -9,6 +9,7 @@
 
 #include <psycles/contract/cycles_abi.h>
 #include <psycles/contract/surface.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <luisa/dsl/syntax.h>
 
@@ -105,11 +106,12 @@ struct VolumeCoefficients {
     Bool has_extinction;
     Bool has_scatter;
     Bool has_emission;
-    std::optional<Float4> spectral_sigma_t{};
-    std::optional<Float4> spectral_sigma_s{};
-    std::optional<Float4> spectral_emission{};
+    std::optional<SampledSpectrum> spectral_sigma_t{};
+    std::optional<SampledSpectrum> spectral_sigma_s{};
+    std::optional<SampledSpectrum> spectral_emission{};
 
-    [[nodiscard]] static VolumeCoefficients zero(bool spectral = false) noexcept {
+    [[nodiscard]] static VolumeCoefficients zero(
+        const SpectrumInstance *spectrum = nullptr) noexcept {
         VolumeCoefficients out{
             .sigma_t = make_float3(0.0f),
             .sigma_s = make_float3(0.0f),
@@ -117,10 +119,11 @@ struct VolumeCoefficients {
             .has_extinction = false,
             .has_scatter = false,
             .has_emission = false};
-        if (spectral) {
-            out.spectral_sigma_t.emplace(make_float4(0.0f));
-            out.spectral_sigma_s.emplace(make_float4(0.0f));
-            out.spectral_emission.emplace(make_float4(0.0f));
+        if (spectrum != nullptr && spectrum->is_spectral()) {
+            const auto dim = spectrum->dimension();
+            out.spectral_sigma_t.emplace(SampledSpectrum::zero(dim));
+            out.spectral_sigma_s.emplace(SampledSpectrum::zero(dim));
+            out.spectral_emission.emplace(SampledSpectrum::zero(dim));
         }
         return out;
     }
@@ -163,13 +166,15 @@ struct SurfaceEvaluation {
     Float diffuse_pdf;
     Float average_roughness_squared;
     UInt events;
-    std::optional<Float4> spectral_f{};
-    std::optional<Float4> spectral_diffuse_f{};
-    std::optional<Float4> spectral_glossy_f{};
-    std::optional<Float4> spectral_lane_pdf{};
+    std::optional<SampledSpectrum> spectral_f{};
+    std::optional<SampledSpectrum> spectral_diffuse_f{};
+    std::optional<SampledSpectrum> spectral_glossy_f{};
+    std::optional<SampledSpectrum> spectral_lane_pdf{};
     std::optional<Bool> spectral_terminated_secondary{};
 
-    [[nodiscard]] static SurfaceEvaluation zero(bool spectral = false) noexcept {
+    [[nodiscard]] static SurfaceEvaluation zero(
+        const SpectrumInstance *spectrum = nullptr,
+        bool scene_has_dispersive = false) noexcept {
         SurfaceEvaluation out{
             .f = make_float3(0.0f),
             .pdf = 0.0f,
@@ -178,11 +183,16 @@ struct SurfaceEvaluation {
             .diffuse_pdf = 0.0f,
             .average_roughness_squared = 0.0f,
             .events = static_cast<std::uint32_t>(event_none)};
-        if (spectral) {
-            out.spectral_f.emplace(make_float4(0.0f));
-            out.spectral_diffuse_f.emplace(make_float4(0.0f));
-            out.spectral_glossy_f.emplace(make_float4(0.0f));
+        if (spectrum != nullptr && spectrum->is_spectral()) {
+            const auto dim = spectrum->dimension();
+            out.spectral_f.emplace(SampledSpectrum::zero(dim));
+            out.spectral_diffuse_f.emplace(SampledSpectrum::zero(dim));
+            out.spectral_glossy_f.emplace(SampledSpectrum::zero(dim));
             out.spectral_terminated_secondary.emplace(false);
+            if (spectrum->needs_rough_dispersion_lane_pdf(
+                    scene_has_dispersive)) {
+                out.spectral_lane_pdf.emplace(SampledSpectrum::zero(dim));
+            }
         }
         return out;
     }
@@ -203,9 +213,12 @@ struct SurfaceSample {
     Float bssrdf_anisotropy;
     Bool valid;
 
-    [[nodiscard]] static SurfaceSample zero(bool spectral = false) noexcept {
+    [[nodiscard]] static SurfaceSample zero(
+        const SpectrumInstance *spectrum = nullptr,
+        bool scene_has_dispersive = false) noexcept {
         return {
-            .evaluation = SurfaceEvaluation::zero(spectral),
+            .evaluation =
+                SurfaceEvaluation::zero(spectrum, scene_has_dispersive),
             .wi = make_float3(0.0f, 0.0f, 1.0f),
             .eta = 1.0f,
             .roughness = make_float2(0.0f),
@@ -256,9 +269,11 @@ struct SurfaceSampleTrace {
     Float3 closure_normal;
     Bool closure_valid;
 
-    [[nodiscard]] static SurfaceSampleTrace zero(bool spectral = false) noexcept {
+    [[nodiscard]] static SurfaceSampleTrace zero(
+        const SpectrumInstance *spectrum = nullptr,
+        bool scene_has_dispersive = false) noexcept {
         return {
-            .sample = SurfaceSample::zero(spectral),
+            .sample = SurfaceSample::zero(spectrum, scene_has_dispersive),
             .closure_index = 0u,
             .closure_type = 0u,
             .closure_sample_weight = 0.0f,
@@ -283,10 +298,11 @@ struct SurfacePreparation {
     Float3 shading_normal;
     UInt runtime_flags;
     SurfaceAov aov;
-    std::optional<Float4> spectral_emission{};
+    std::optional<SampledSpectrum> spectral_emission{};
 
     [[nodiscard]] static SurfacePreparation zero(
-        const SurfacePoint &point, bool spectral = false) noexcept {
+        const SurfacePoint &point,
+        const SpectrumInstance *spectrum = nullptr) noexcept {
         SurfacePreparation out{
             .emission = make_float3(0.0f),
             .shading_normal = point.shading_normal,
@@ -298,8 +314,8 @@ struct SurfacePreparation {
                 .roughness = make_float2(0.0f),
                 .normal = point.shading_normal,
                 .transparency = make_float3(0.0f)}};
-        if (spectral) {
-            out.spectral_emission.emplace(make_float4(0.0f));
+        if (spectrum != nullptr && spectrum->is_spectral()) {
+            out.spectral_emission.emplace(spectrum->zero());
         }
         return out;
     }

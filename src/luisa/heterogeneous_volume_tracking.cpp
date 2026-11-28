@@ -275,12 +275,18 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
     Float4 beta_u,
     Float4 r_u,
     Bool secondary_terminated) const noexcept {
-    const auto sigma_t = coefficients.spectral_sigma_t.value_or(
-        make_float4(coefficients.sigma_t, 0.0f));
-    const auto sigma_s = coefficients.spectral_sigma_s.value_or(
-        make_float4(coefficients.sigma_s, 0.0f));
-    const auto emission_coeff = coefficients.spectral_emission.value_or(
-        make_float4(coefficients.emission, 0.0f));
+    const auto sigma_t =
+        coefficients.spectral_sigma_t.has_value()
+            ? coefficients.spectral_sigma_t->chunk_at(0u)
+            : make_float4(coefficients.sigma_t, 0.0f);
+    const auto sigma_s =
+        coefficients.spectral_sigma_s.has_value()
+            ? coefficients.spectral_sigma_s->chunk_at(0u)
+            : make_float4(coefficients.sigma_s, 0.0f);
+    const auto emission_coeff =
+        coefficients.spectral_emission.has_value()
+            ? coefficients.spectral_emission->chunk_at(0u)
+            : make_float4(coefficients.emission, 0.0f);
 
     const auto actual_maximum =
         cycles_spectrum::max_active(sigma_t, secondary_terminated);

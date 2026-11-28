@@ -48,6 +48,37 @@ thin_film_dielectric_fresnel(const CyclesBsdfTableReader &services,
     luisa::compute::Float3 substrate_extinction,
     luisa::compute::Float cosine_incoming) noexcept;
 
+// Scalar monochromatic Airy helpers shared across any spectral lane count.
+struct ThinFilmDielectricFresnelScalar {
+  luisa::compute::Float reflectance;
+  luisa::compute::Float cosine_transmitted;
+};
+
+[[nodiscard]] ThinFilmDielectricFresnelScalar
+thin_film_dielectric_fresnel_monochromatic(
+    luisa::compute::Float thickness,
+    luisa::compute::Float film_ior,
+    luisa::compute::Float substrate_ior,
+    luisa::compute::Float f0,
+    luisa::compute::Float cosine_incoming,
+    luisa::compute::Float wavelength_nm) noexcept;
+
+[[nodiscard]] luisa::compute::Float thin_film_f82_fresnel_monochromatic(
+    luisa::compute::Float thickness,
+    luisa::compute::Float film_ior,
+    luisa::compute::Float f0,
+    luisa::compute::Float b,
+    luisa::compute::Float cosine_incoming,
+    luisa::compute::Float wavelength_nm) noexcept;
+
+[[nodiscard]] luisa::compute::Float thin_film_conductor_fresnel_monochromatic(
+    luisa::compute::Float thickness,
+    luisa::compute::Float film_ior,
+    luisa::compute::Float substrate_ior,
+    luisa::compute::Float substrate_extinction,
+    luisa::compute::Float cosine_incoming,
+    luisa::compute::Float wavelength_nm) noexcept;
+
 // Spectral (4-wavelength monochromatic Airy) thin-film specializations.
 // Uses the exact closed-form monochromatic Airy interference formula at each
 // active wavelength in `lambdas` (nm), avoiding broadband CIE table ringing.

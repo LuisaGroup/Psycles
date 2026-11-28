@@ -45,9 +45,10 @@ class PathHeterogeneousVolumeComponentImpl final
     emit(
         const PathHeterogeneousVolumeInput &input)
         const noexcept override {
+        LUISA_ASSERT(input.sampler != nullptr,
+                     "PathHeterogeneousVolumeComponent requires SamplerInstance.");
         PathVolumeTrackingRandomSource random{
-            input.sobol_table,
-            input.sobol_sequence_size,
+            *input.sampler,
             input.sample_index,
             input.rng_hash};
 
@@ -140,9 +141,10 @@ class PathHeterogeneousVolumeComponentImpl final
     emit_spectral(
         const PathHeterogeneousVolumeInputSpectral &input)
         const noexcept override {
+        LUISA_ASSERT(input.sampler != nullptr,
+                     "PathHeterogeneousVolumeComponent requires SamplerInstance.");
         PathVolumeTrackingRandomSource random{
-            input.sobol_table,
-            input.sobol_sequence_size,
+            *input.sampler,
             input.sample_index,
             input.rng_hash};
 

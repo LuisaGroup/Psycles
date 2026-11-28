@@ -1863,6 +1863,11 @@ if(PSYCLES_ENABLE_LUISA)
                         PROPERTIES TIMEOUT 240)
                 endif()
             endforeach()
+            if(TEST psycles.luisa_caustics_sms_simd)
+                set_tests_properties(
+                    psycles.luisa_caustics_sms_simd
+                    PROPERTIES TIMEOUT 900)
+            endif()
             if(TEST psycles.luisa_caustics_sms_dx)
                 set_tests_properties(
                     psycles.luisa_caustics_sms_dx
@@ -1895,6 +1900,16 @@ if(PSYCLES_ENABLE_LUISA)
                         PROPERTIES TIMEOUT 240)
                 endif()
             endforeach()
+            if(TEST psycles.luisa_spectral_volume_sss_simd)
+                set_tests_properties(
+                    psycles.luisa_spectral_volume_sss_simd
+                    PROPERTIES TIMEOUT 900)
+            endif()
+            if(TEST psycles.luisa_spectral_volume_sss_dx)
+                set_tests_properties(
+                    psycles.luisa_spectral_volume_sss_dx
+                    PROPERTIES TIMEOUT 900)
+            endif()
             if(TEST psycles.luisa_spectral_volume_sss_vk)
                 set_tests_properties(
                     psycles.luisa_spectral_volume_sss_vk
@@ -1922,6 +1937,16 @@ if(PSYCLES_ENABLE_LUISA)
                         PROPERTIES TIMEOUT 240)
                 endif()
             endforeach()
+            if(TEST psycles.luisa_spectral_caustics_kitchen_sink_simd)
+                set_tests_properties(
+                    psycles.luisa_spectral_caustics_kitchen_sink_simd
+                    PROPERTIES TIMEOUT 900)
+            endif()
+            if(TEST psycles.luisa_spectral_caustics_kitchen_sink_dx)
+                set_tests_properties(
+                    psycles.luisa_spectral_caustics_kitchen_sink_dx
+                    PROPERTIES TIMEOUT 900)
+            endif()
             if(TEST psycles.luisa_spectral_caustics_kitchen_sink_vk)
                 set_tests_properties(
                     psycles.luisa_spectral_caustics_kitchen_sink_vk
@@ -1957,6 +1982,70 @@ if(PSYCLES_ENABLE_LUISA)
             if(TEST psycles.luisa_spectral_xyz3_vk)
                 set_tests_properties(
                     psycles.luisa_spectral_xyz3_vk
+                    PROPERTIES ENVIRONMENT
+                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+            endif()
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_spectrum_plugins_tests
+                SOURCE
+                    tests/test_luisa_spectrum_plugins.cpp
+                TEST_STEM
+                    luisa_spectrum_plugins
+                LIBRARIES Psycles::luisa_runtime)
+            target_include_directories(
+                psycles_luisa_spectrum_plugins_tests
+                PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TEST psycles.luisa_spectrum_plugins_${_backend})
+                    set_tests_properties(
+                        psycles.luisa_spectrum_plugins_${_backend}
+                        PROPERTIES TIMEOUT 240)
+                endif()
+            endforeach()
+            if(TEST psycles.luisa_spectrum_plugins_dx)
+                set_tests_properties(
+                    psycles.luisa_spectrum_plugins_dx
+                    PROPERTIES TIMEOUT 900)
+            endif()
+            if(TEST psycles.luisa_spectrum_plugins_vk)
+                set_tests_properties(
+                    psycles.luisa_spectrum_plugins_vk
+                    PROPERTIES ENVIRONMENT
+                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+            endif()
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_sampler_plugins_tests
+                SOURCE
+                    tests/test_luisa_sampler_plugins.cpp
+                TEST_STEM
+                    luisa_sampler_plugins
+                LIBRARIES Psycles::luisa_runtime)
+            target_include_directories(
+                psycles_luisa_sampler_plugins_tests
+                PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TEST psycles.luisa_sampler_plugins_${_backend})
+                    set_tests_properties(
+                        psycles.luisa_sampler_plugins_${_backend}
+                        PROPERTIES TIMEOUT 240)
+                endif()
+            endforeach()
+            if(TEST psycles.luisa_sampler_plugins_dx)
+                set_tests_properties(
+                    psycles.luisa_sampler_plugins_dx
+                    PROPERTIES TIMEOUT 900)
+            endif()
+            if(TEST psycles.luisa_sampler_plugins_vk)
+                set_tests_properties(
+                    psycles.luisa_sampler_plugins_vk
                     PROPERTIES ENVIRONMENT
                         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
             endif()

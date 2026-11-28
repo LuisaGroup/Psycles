@@ -456,10 +456,14 @@ Float4 HomogeneousVolumeTransport::transmittance_spectral(
 Float4 HomogeneousVolumeTransport::emission_integral_spectral(
     const VolumeCoefficients &coefficients,
     Float distance) const noexcept {
-    const auto sigma_t = coefficients.spectral_sigma_t.value_or(
-        make_float4(coefficients.sigma_t, 0.0f));
-    const auto emission = coefficients.spectral_emission.value_or(
-        make_float4(coefficients.emission, 0.0f));
+    const auto sigma_t =
+        coefficients.spectral_sigma_t.has_value()
+            ? coefficients.spectral_sigma_t->chunk_at(0u)
+            : make_float4(coefficients.sigma_t, 0.0f);
+    const auto emission =
+        coefficients.spectral_emission.has_value()
+            ? coefficients.spectral_emission->chunk_at(0u)
+            : make_float4(coefficients.emission, 0.0f);
     const auto active = sigma_t > 0.0f;
     const auto safe_sigma_t = select(make_float4(0.0f), sigma_t, active);
     const auto optical_depth = min(safe_sigma_t * distance, make_float4(105.0f));
@@ -541,10 +545,14 @@ Float4 HomogeneousVolumeTransport::unguided_scatter_probability_spectral(
     const VolumeCoefficients &coefficients,
     Float distance,
     Bool terminate) const noexcept {
-    const auto sigma_t = coefficients.spectral_sigma_t.value_or(
-        make_float4(coefficients.sigma_t, 0.0f));
-    const auto sigma_s = coefficients.spectral_sigma_s.value_or(
-        make_float4(coefficients.sigma_s, 0.0f));
+    const auto sigma_t =
+        coefficients.spectral_sigma_t.has_value()
+            ? coefficients.spectral_sigma_t->chunk_at(0u)
+            : make_float4(coefficients.sigma_t, 0.0f);
+    const auto sigma_s =
+        coefficients.spectral_sigma_s.has_value()
+            ? coefficients.spectral_sigma_s->chunk_at(0u)
+            : make_float4(coefficients.sigma_s, 0.0f);
     const auto has_scatter =
         coefficients.has_scatter & any(sigma_s != make_float4(0.0f));
     return select(
@@ -582,10 +590,14 @@ HomogeneousVolumeTransport::sample_with_probability_spectral(
     Float4 scatter_probability,
     Bool terminate,
     Bool secondary_terminated) const noexcept {
-    const auto sigma_t = coefficients.spectral_sigma_t.value_or(
-        make_float4(coefficients.sigma_t, 0.0f));
-    const auto sigma_s = coefficients.spectral_sigma_s.value_or(
-        make_float4(coefficients.sigma_s, 0.0f));
+    const auto sigma_t =
+        coefficients.spectral_sigma_t.has_value()
+            ? coefficients.spectral_sigma_t->chunk_at(0u)
+            : make_float4(coefficients.sigma_t, 0.0f);
+    const auto sigma_s =
+        coefficients.spectral_sigma_s.has_value()
+            ? coefficients.spectral_sigma_s->chunk_at(0u)
+            : make_float4(coefficients.sigma_s, 0.0f);
     const auto active_throughput = select(
         throughput, make_float4(throughput.x, 0.0f, 0.0f, 0.0f),
         secondary_terminated);
@@ -680,10 +692,14 @@ HomogeneousVolumeTransport::sample_direct_spectral(
         .distance = 0.0f, .distance_pdf = 0.0f, .equiangular_pdf = 0.0f,
         .mis_weight = 0.0f, .channel = 0u, .sample_method = sampling.method,
         .use_mis = sampling.use_mis, .scattered = false};
-    const auto sigma_t = coefficients.spectral_sigma_t.value_or(
-        make_float4(coefficients.sigma_t, 0.0f));
-    const auto sigma_s = coefficients.spectral_sigma_s.value_or(
-        make_float4(coefficients.sigma_s, 0.0f));
+    const auto sigma_t =
+        coefficients.spectral_sigma_t.has_value()
+            ? coefficients.spectral_sigma_t->chunk_at(0u)
+            : make_float4(coefficients.sigma_t, 0.0f);
+    const auto sigma_s =
+        coefficients.spectral_sigma_s.has_value()
+            ? coefficients.spectral_sigma_s->chunk_at(0u)
+            : make_float4(coefficients.sigma_s, 0.0f);
     const auto active_throughput = select(
         throughput, make_float4(throughput.x, 0.0f, 0.0f, 0.0f),
         secondary_terminated);

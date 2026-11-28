@@ -29,20 +29,20 @@ struct BsdfSample {
 };
 
 struct BsdfSpectralEvaluation {
-  luisa::compute::Float4 value;
+  SampledSpectrum value;
   luisa::compute::Float pdf;
-  std::optional<luisa::compute::Float4> lane_pdf{};
+  std::optional<SampledSpectrum> lane_pdf{};
 };
 
 struct BsdfSpectralSample {
-  luisa::compute::Float4 value;
+  SampledSpectrum value;
   luisa::compute::Float3 wo;
   luisa::compute::Float pdf;
   luisa::compute::Float2 sampled_roughness;
   luisa::compute::Float eta;
   luisa::compute::UInt label;
   luisa::compute::Bool terminated_secondary;
-  std::optional<luisa::compute::Float4> lane_pdf{};
+  std::optional<SampledSpectrum> lane_pdf{};
 };
 
 struct BsdfRoughnessEta {
@@ -140,14 +140,14 @@ void bsdf_blur(ClosurePool &pool,
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     ClosureTypeMask closure_types = all_closure_types) noexcept;
 
 [[nodiscard]] BsdfSpectralEvaluation bsdf_eval_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     ClosureTypeMask closure_types = all_closure_types) noexcept;
 
 } // namespace psycles::luisa_backend::cycles_svm::detail

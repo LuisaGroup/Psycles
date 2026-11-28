@@ -561,18 +561,15 @@ template<typename Closure>
 
 [[nodiscard]] Float xyz3_lobe_reflection_probability(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
-    Expr<float> cosine_incoming, Expr<luisa::float4> eta_lambda,
-    const cycles_spectrum::SpectralContext &spectral, Expr<bool> is_dispersive,
-    Expr<bool> singular) noexcept {
+    Expr<float> cosine_incoming, const SampledSpectrum &eta_lambda,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
+    Expr<bool> is_dispersive, Expr<bool> singular) noexcept {
   const auto fn = microfacet_fresnel_spectral(
-      kernel_globals, closure, cosine_incoming, eta_lambda, spectral,
+      kernel_globals, closure, cosine_incoming, eta_lambda, spectrum, swl,
       is_dispersive, true);
-  const auto avg3 = [&](Expr<luisa::float4> v) noexcept {
-    return select((v.x + v.y + v.z) * (1.0f / 3.0f), v.x,
-                  spectral.secondary_terminated);
-  };
-  const Float refl = avg3(fn.reflectance);
-  const Float tot = avg3(fn.reflectance + fn.transmittance);
+  const Float refl = average(fn.reflectance, swl.secondary_terminated);
+  const Float tot =
+      average(fn.reflectance + fn.transmittance, swl.secondary_terminated);
   const Bool has_refl =
       !closure_type::is_refraction_microfacet(closure.common.type);
   const Bool has_trans =
@@ -588,24 +585,26 @@ template<MicrofacetDistribution Distribution>
 [[nodiscard]] BsdfSpectralEvaluation xyz3_rough_dispersive_transmission_eval(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
-    Expr<luisa::float4> eta_lambda, Expr<float> refl_prob,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
+    const SampledSpectrum &eta_lambda, Expr<float> refl_prob,
     Expr<float> cosine_incoming, Expr<float> lambda_incoming,
     Expr<float> lambda_outgoing) noexcept {
   const auto &microfacet = closure.param;
   const Float alpha_squared = microfacet.alpha_x * microfacet.alpha_y;
+  const std::uint32_t dim = spectrum.dimension();
+  LUISA_ASSERT(dim <= 4u,
+               "xyz3_rough_dispersive_transmission_eval expects dim <= 4.");
   luisa::compute::ArrayFloat<4> eta_arr;
-  eta_arr[0u] = eta_lambda.x;
-  eta_arr[1u] = eta_lambda.y;
-  eta_arr[2u] = eta_lambda.z;
-  eta_arr[3u] = eta_lambda.w;
+  for (std::uint32_t i = 0u; i < 4u; ++i) {
+    eta_arr[i] = i < dim ? eta_lambda.lane(i) : eta_lambda.hero();
+  }
   luisa::compute::ArrayFloat<4> f_arr;
   luisa::compute::ArrayFloat<4> p_arr;
   for (std::uint32_t i = 0u; i < 4u; ++i) {
     f_arr[i] = 0.0f;
     p_arr[i] = 0.0f;
   }
-  const UInt lane_limit = select(3u, 1u, spectral.secondary_terminated);
+  const UInt lane_limit = select(dim, 1u, swl.secondary_terminated);
   $for(k, lane_limit) {
     const Float eta_k = eta_arr[k];
     const Float3 raw_h = eta_k * wo + wi;
@@ -621,8 +620,9 @@ template<MicrofacetDistribution Distribution>
             microfacet_distribution<Distribution>(alpha_squared, cnh);
         const Float t_k = microfacet_fresnel_spectral(
                               kernel_globals, closure, chi,
-                              make_float4(eta_k), spectral, Bool{true}, true)
-                              .transmittance.x;
+                              spectrum.constant(eta_k), spectrum, swl,
+                              Bool{true}, true)
+                              .transmittance.hero();
         const Float j_k = d_k / cosine_incoming *
                           square(eta_k * inv_k) * abs(chi * cho);
         f_arr[k] = t_k * j_k / (1.0f + lambda_incoming + lambda_outgoing);
@@ -630,21 +630,40 @@ template<MicrofacetDistribution Distribution>
       };
     };
   };
-  const Float4 value4 = select(
-      make_float4(f_arr[0u], f_arr[1u], f_arr[2u], f_arr[2u]),
-      make_float4(f_arr[0u]), spectral.secondary_terminated);
-  const Float4 pdf4 = select(
-      make_float4(p_arr[0u], p_arr[1u], p_arr[2u], p_arr[2u]),
-      make_float4(p_arr[0u]), spectral.secondary_terminated);
+  SampledSpectrum value_s = spectrum.constant(f_arr[0u]);
+  SampledSpectrum pdf_s = spectrum.constant(p_arr[0u]);
+  if (dim == 3u) {
+    value_s = spec_select(
+        SampledSpectrum::from_vec3(
+            make_float3(f_arr[0u], f_arr[1u], f_arr[2u])),
+        SampledSpectrum::from_vec3(make_float3(f_arr[0u])),
+        swl.secondary_terminated);
+    pdf_s = spec_select(
+        SampledSpectrum::from_vec3(
+            make_float3(p_arr[0u], p_arr[1u], p_arr[2u])),
+        SampledSpectrum::from_vec3(make_float3(p_arr[0u])),
+        swl.secondary_terminated);
+  } else if (dim == 4u) {
+    value_s = spec_select(
+        SampledSpectrum::from_vec4(
+            make_float4(f_arr[0u], f_arr[1u], f_arr[2u], f_arr[3u])),
+        SampledSpectrum::from_vec4(make_float4(f_arr[0u])),
+        swl.secondary_terminated);
+    pdf_s = spec_select(
+        SampledSpectrum::from_vec4(
+            make_float4(p_arr[0u], p_arr[1u], p_arr[2u], p_arr[3u])),
+        SampledSpectrum::from_vec4(make_float4(p_arr[0u])),
+        swl.secondary_terminated);
+  }
   return BsdfSpectralEvaluation{
-      .value = value4, .pdf = pdf4.x, .lane_pdf = pdf4};
+      .value = value_s, .pdf = p_arr[0u], .lane_pdf = pdf_s};
 }
 
 template<MicrofacetDistribution Distribution>
 [[nodiscard]] BsdfSpectralEvaluation microfacet_eval_spectral_impl(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe, bool allow_transmission = true) noexcept {
   using Usage = compiler::cycles_svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
@@ -662,9 +681,9 @@ template<MicrofacetDistribution Distribution>
       usage.has_fresnel(Usage::fresnel_anisotropic);
   const bool has_disp = kernel_globals.has_dispersive_materials();
 
-  BsdfSpectralEvaluation result{.value = make_float4(0.0f), .pdf = 0.0f};
+  BsdfSpectralEvaluation result{.value = spectrum.zero(), .pdf = 0.0f};
   if (kernel_globals.xyz3_rough_dispersion()) {
-    result.lane_pdf.emplace(make_float4(0.0f));
+    result.lane_pdf.emplace(spectrum.zero());
   }
   const auto &microfacet = closure.param;
   const auto normal = closure.common.N;
@@ -683,8 +702,8 @@ template<MicrofacetDistribution Distribution>
       const auto cosine_half_incoming = dot(half_vector, wi);
       const auto fresnel = microfacet_fresnel_spectral(
           kernel_globals, closure, cosine_half_incoming,
-          make_float4(microfacet.ior), spectral, false, false);
-      $if(any(fresnel.reflectance != make_float4(0.0f))) {
+          spectrum.constant(microfacet.ior), spectrum, swl, false, false);
+      $if(any_nonzero(fresnel.reflectance)) {
         const auto cosine_normal_half = dot(normal, half_vector);
         Float distribution;
         Float lambda_incoming;
@@ -728,7 +747,7 @@ template<MicrofacetDistribution Distribution>
         const auto common = 0.25f * distribution / cosine_incoming;
         result.pdf = common / (1.0f + lambda_incoming);
         if (result.lane_pdf.has_value()) {
-          *result.lane_pdf = make_float4(result.pdf);
+          *result.lane_pdf = spectrum.constant(result.pdf);
         }
         result.value = fresnel.reflectance * common /
                        (1.0f + lambda_outgoing + lambda_incoming);
@@ -752,13 +771,12 @@ template<MicrofacetDistribution Distribution>
     $if(!rejected) {
       const Bool is_dispersive =
           has_disp ? (dispersion_abbe > 0.0f) : Bool{false};
-      const Float4 eta_lambda =
-          has_disp ? cycles_spectrum::cauchy_ior(
-                         microfacet.ior, dispersion_abbe,
-                         spectral.wavelengths.lambdas)
-                   : make_float4(microfacet.ior);
+      const auto eta_lambda =
+          has_disp
+              ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
+              : spectrum.constant(microfacet.ior);
       const Float refl_prob = xyz3_lobe_reflection_probability(
-          kernel_globals, closure, cosine_incoming, eta_lambda, spectral,
+          kernel_globals, closure, cosine_incoming, eta_lambda, spectrum, swl,
           is_dispersive, Bool{false});
       $if(is_transmission & is_dispersive) {
         const auto alpha_squared = microfacet.alpha_x * microfacet.alpha_y;
@@ -768,15 +786,16 @@ template<MicrofacetDistribution Distribution>
             microfacet_lambda<Distribution>(alpha_squared, cosine_outgoing);
         const auto trans_eval =
             xyz3_rough_dispersive_transmission_eval<Distribution>(
-                kernel_globals, closure, wi, wo, spectral, eta_lambda,
+                kernel_globals, closure, wi, wo, spectrum, swl, eta_lambda,
                 refl_prob, cosine_incoming, lambda_incoming, lambda_outgoing);
         result.value = trans_eval.value;
         result.pdf = trans_eval.pdf;
-        *result.lane_pdf =
-            trans_eval.lane_pdf.value_or(make_float4(trans_eval.pdf));
+        *result.lane_pdf = trans_eval.lane_pdf.has_value()
+                               ? *trans_eval.lane_pdf
+                               : spectrum.constant(trans_eval.pdf);
       }
       $else {
-        const Float eta_hero = eta_lambda.x;
+        const Float eta_hero = eta_lambda.hero();
         const Float3 raw_h =
             select(wi + wo,
                    select(-(eta_hero * wo + wi), eta_hero * wo + wi,
@@ -796,11 +815,11 @@ template<MicrofacetDistribution Distribution>
           $if(valid_h) {
             const auto fresnel = microfacet_fresnel_spectral(
                 kernel_globals, closure, cosine_half_incoming, eta_lambda,
-                spectral, is_dispersive, true);
+                spectrum, swl, is_dispersive, true);
             const auto active_lobe =
-                select(fresnel.reflectance, fresnel.transmittance,
-                       is_transmission);
-            $if(any(active_lobe != make_float4(0.0f))) {
+                spec_select(fresnel.reflectance, fresnel.transmittance,
+                            is_transmission);
+            $if(any_nonzero(active_lobe)) {
               Float distribution;
               Float lambda_incoming;
               Float lambda_outgoing;
@@ -855,7 +874,7 @@ template<MicrofacetDistribution Distribution>
               const auto lobe_probability =
                   select(refl_prob, 1.0f - refl_prob, is_transmission);
               result.pdf = common * lobe_probability / (1.0f + lambda_incoming);
-              *result.lane_pdf = make_float4(result.pdf);
+              *result.lane_pdf = spectrum.constant(result.pdf);
               result.value = active_lobe * common /
                              (1.0f + lambda_outgoing + lambda_incoming);
             };
@@ -880,26 +899,25 @@ template<MicrofacetDistribution Distribution>
 
   $if(!rejected) {
     const Bool is_dispersive = has_disp ? (dispersion_abbe > 0.0f) : Bool{false};
-    const Float4 eta_lambda =
-        has_disp ? cycles_spectrum::cauchy_ior(
-                       microfacet.ior, dispersion_abbe,
-                       spectral.wavelengths.lambdas)
-                 : make_float4(microfacet.ior);
-    const Float eta_hero = eta_lambda.x;
+    const auto eta_lambda =
+        has_disp
+            ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
+            : spectrum.constant(microfacet.ior);
+    const Float eta_hero = eta_lambda.hero();
     Float3 half_vector = select(wi + wo, -(eta_hero * wo + wi), is_transmission);
     const auto inverse_half_length =
         safe_divide(1.0f, sqrt(dot(half_vector, half_vector)));
     half_vector *= inverse_half_length;
     const auto cosine_half_incoming = dot(half_vector, wi);
     const auto fresnel = microfacet_fresnel_spectral(
-        kernel_globals, closure, cosine_half_incoming, eta_lambda, spectral,
-        is_dispersive, true);
+        kernel_globals, closure, cosine_half_incoming, eta_lambda, spectrum,
+        swl, is_dispersive, true);
     const auto hero_tir =
-        is_transmission & is_dispersive & (fresnel.transmittance.x <= 0.0f);
+        is_transmission & is_dispersive & (fresnel.transmittance.hero() <= 0.0f);
     const auto fresnel_is_zero =
         hero_tir |
-        ((!any(fresnel.reflectance != make_float4(0.0f))) &
-         (!any(fresnel.transmittance != make_float4(0.0f))));
+        ((!any_nonzero(fresnel.reflectance)) &
+         (!any_nonzero(fresnel.transmittance)));
 
     $if(!fresnel_is_zero) {
       const auto cosine_normal_half = dot(normal, half_vector);
@@ -948,13 +966,11 @@ template<MicrofacetDistribution Distribution>
                  square(eta_hero * inverse_half_length) *
                      abs(cosine_half_incoming * dot(half_vector, wo)),
                  is_transmission);
-      const auto avg_active = [&](Expr<luisa::float4> v) noexcept {
-        return select((v.x + v.y + v.z + v.w) * 0.25f, v.x,
-                      spectral.secondary_terminated);
-      };
-      const auto refl_mass = avg_active(fresnel.reflectance);
-      const auto total_mass =
-          avg_active(fresnel.reflectance + fresnel.transmittance);
+      const auto refl_mass =
+          average(fresnel.reflectance, swl.secondary_terminated);
+      const auto total_mass = average(
+          fresnel.reflectance + fresnel.transmittance,
+          swl.secondary_terminated);
       const auto reflection_probability =
           select(0.0f, refl_mass / total_mass, total_mass > 0.0f);
       const auto lobe_probability =
@@ -962,15 +978,17 @@ template<MicrofacetDistribution Distribution>
                  is_transmission);
       result.pdf = common * lobe_probability / (1.0f + lambda_incoming);
       const auto factor = common / (1.0f + lambda_outgoing + lambda_incoming);
-      Float4 lobe_f = select(fresnel.reflectance, fresnel.transmittance,
-                             is_transmission) *
-                      factor;
+      auto lobe_f = spec_select(fresnel.reflectance, fresnel.transmittance,
+                                is_transmission) *
+                    factor;
       if (has_disp) {
         const Float hero_scale =
-            select(4.0f, 1.0f, spectral.secondary_terminated);
-        const Float4 disp_trans =
-            make_float4(lobe_f.x * hero_scale, 0.0f, 0.0f, 0.0f);
-        lobe_f = select(lobe_f, disp_trans, is_transmission & is_dispersive);
+            select(static_cast<float>(spectrum.dimension()), 1.0f,
+                   swl.secondary_terminated);
+        auto disp_trans = spectrum.zero();
+        disp_trans.set_lane(0u, lobe_f.hero() * hero_scale);
+        lobe_f = spec_select(lobe_f, disp_trans,
+                             is_transmission & is_dispersive);
       }
       result.value = lobe_f;
     };
@@ -983,7 +1001,7 @@ template<MicrofacetDistribution Distribution>
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
     Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe, bool allow_transmission = true) noexcept {
   using Usage = compiler::cycles_svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
@@ -1001,7 +1019,7 @@ template<MicrofacetDistribution Distribution>
       usage.has_fresnel(Usage::fresnel_anisotropic);
   const bool has_disp = kernel_globals.has_dispersive_materials();
 
-  BsdfSpectralSample result{.value = make_float4(0.0f),
+  BsdfSpectralSample result{.value = spectrum.zero(),
                             .wo = make_float3(0.0f),
                             .pdf = 0.0f,
                             .sampled_roughness = make_float2(0.0f),
@@ -1009,7 +1027,7 @@ template<MicrofacetDistribution Distribution>
                             .label = closure_type::label_none,
                             .terminated_secondary = false};
   if (kernel_globals.xyz3_rough_dispersion()) {
-    result.lane_pdf.emplace(make_float4(0.0f));
+    result.lane_pdf.emplace(spectrum.zero());
   }
   const auto &microfacet = closure.param;
   const auto normal = closure.common.N;
@@ -1059,8 +1077,8 @@ template<MicrofacetDistribution Distribution>
     if (!may_transmit) {
       const auto fresnel = microfacet_fresnel_spectral(
           kernel_globals, closure, cosine_half_incoming,
-          make_float4(microfacet.ior), spectral, false, false);
-      $if(any(fresnel.reflectance != make_float4(0.0f))) {
+          spectrum.constant(microfacet.ior), spectrum, swl, false, false);
+      $if(any_nonzero(fresnel.reflectance)) {
         result.wo = 2.0f * cosine_half_incoming * half_vector - wi;
         const auto cosine_outgoing = dot(normal, result.wo);
         const auto cosine_geometric_outgoing =
@@ -1109,7 +1127,7 @@ template<MicrofacetDistribution Distribution>
             result.value *= common / (1.0f + lambda_incoming + lambda_outgoing);
           };
           if (result.lane_pdf.has_value()) {
-            *result.lane_pdf = make_float4(result.pdf);
+            *result.lane_pdf = spectrum.constant(result.pdf);
           }
           result.sampled_roughness =
               make_float2(microfacet.alpha_x, microfacet.alpha_y);
@@ -1125,28 +1143,27 @@ template<MicrofacetDistribution Distribution>
     if (kernel_globals.xyz3_rough_dispersion()) {
       const Bool is_dispersive =
           has_disp ? (dispersion_abbe > 0.0f) : Bool{false};
-      const Float4 eta_lambda =
-          has_disp ? cycles_spectrum::cauchy_ior(
-                         microfacet.ior, dispersion_abbe,
-                         spectral.wavelengths.lambdas)
-                   : make_float4(microfacet.ior);
-      const Float eta = eta_lambda.x;
+      const auto eta_lambda =
+          has_disp
+              ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
+              : spectrum.constant(microfacet.ior);
+      const Float eta = eta_lambda.hero();
       const Float inverse_eta = safe_divide(1.0f, eta);
       const auto fresnel = microfacet_fresnel_spectral(
-          kernel_globals, closure, cosine_half_incoming, eta_lambda, spectral,
-          is_dispersive, true);
+          kernel_globals, closure, cosine_half_incoming, eta_lambda, spectrum,
+          swl, is_dispersive, true);
       const auto fresnel_is_zero =
-          (!any(fresnel.reflectance != make_float4(0.0f))) &
-          (!any(fresnel.transmittance != make_float4(0.0f)));
+          (!any_nonzero(fresnel.reflectance)) &
+          (!any_nonzero(fresnel.transmittance));
       $if(!fresnel_is_zero) {
         const Float reflection_probability = xyz3_lobe_reflection_probability(
-            kernel_globals, closure, cosine_incoming, eta_lambda, spectral,
+            kernel_globals, closure, cosine_incoming, eta_lambda, spectrum, swl,
             is_dispersive, singular);
         const auto refract = random.z >= reflection_probability;
         const auto hero_tir =
-            refract & (fresnel.transmittance.x <= 0.0f);
+            refract & (fresnel.transmittance.hero() <= 0.0f);
         $if(!hero_tir) {
-          const Float cos_t = fresnel.cosine_transmitted.x;
+          const Float cos_t = fresnel.cosine_transmitted.hero();
           $if(refract) {
             result.wo =
                 (inverse_eta * cosine_half_incoming + cos_t) * half_vector -
@@ -1167,18 +1184,17 @@ template<MicrofacetDistribution Distribution>
               $if(refract) {
                 const Bool collapse = is_dispersive;
                 result.terminated_secondary = collapse;
-                result.value = select(
-                    fresnel.transmittance * 1.0e6f,
-                    make_float4(fresnel.transmittance.x * 1.0e6f,
-                                0.0f, 0.0f, 0.0f),
-                    collapse);
+                auto collapsed_t = fresnel.transmittance * 1.0e6f;
+                collapsed_t.terminate_secondary();
+                result.value = spec_select(
+                    fresnel.transmittance * 1.0e6f, collapsed_t, collapse);
                 result.pdf = (1.0f - reflection_probability) * 1.0e6f;
               }
               $else {
                 result.value = fresnel.reflectance * 1.0e6f;
                 result.pdf = reflection_probability * 1.0e6f;
               };
-              *result.lane_pdf = make_float4(result.pdf);
+              *result.lane_pdf = spectrum.constant(result.pdf);
             }
             $else {
               Float distribution;
@@ -1219,19 +1235,20 @@ template<MicrofacetDistribution Distribution>
               $if(refract & is_dispersive) {
                 const auto trans_eval =
                     xyz3_rough_dispersive_transmission_eval<Distribution>(
-                        kernel_globals, closure, wi, result.wo, spectral,
+                        kernel_globals, closure, wi, result.wo, spectrum, swl,
                         eta_lambda, reflection_probability, cosine_incoming,
                         lambda_incoming, lambda_outgoing);
                 result.value = trans_eval.value;
                 result.pdf = trans_eval.pdf;
-                *result.lane_pdf =
-                    trans_eval.lane_pdf.value_or(make_float4(trans_eval.pdf));
+                *result.lane_pdf = trans_eval.lane_pdf.has_value()
+                                       ? *trans_eval.lane_pdf
+                                       : spectrum.constant(trans_eval.pdf);
               }
               $else {
                 const auto lobe_prob = select(
                     reflection_probability, 1.0f - reflection_probability,
                     refract);
-                const auto lobe_fresnel = select(
+                const auto lobe_fresnel = spec_select(
                     fresnel.reflectance, fresnel.transmittance, refract);
                 const auto common = distribution / cosine_incoming *
                     select(0.25f,
@@ -1239,7 +1256,7 @@ template<MicrofacetDistribution Distribution>
                                square(cos_t + cosine_half_incoming * inverse_eta),
                            refract);
                 result.pdf = common * lobe_prob / (1.0f + lambda_incoming);
-                *result.lane_pdf = make_float4(result.pdf);
+                *result.lane_pdf = spectrum.constant(result.pdf);
                 result.value = lobe_fresnel * common /
                                (1.0f + lambda_incoming + lambda_outgoing);
               };
@@ -1259,34 +1276,31 @@ template<MicrofacetDistribution Distribution>
     }
 
     const Bool is_dispersive = has_disp ? (dispersion_abbe > 0.0f) : Bool{false};
-    const Float4 eta_lambda =
-        has_disp ? cycles_spectrum::cauchy_ior(
-                       microfacet.ior, dispersion_abbe,
-                       spectral.wavelengths.lambdas)
-                 : make_float4(microfacet.ior);
-    const Float eta = eta_lambda.x;
+    const auto eta_lambda =
+        has_disp
+            ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
+            : spectrum.constant(microfacet.ior);
+    const Float eta = eta_lambda.hero();
     const Float inverse_eta = safe_divide(1.0f, eta);
     const auto fresnel = microfacet_fresnel_spectral(
-        kernel_globals, closure, cosine_half_incoming, eta_lambda, spectral,
-        is_dispersive, true);
+        kernel_globals, closure, cosine_half_incoming, eta_lambda, spectrum,
+        swl, is_dispersive, true);
     const auto fresnel_is_zero =
-        (!any(fresnel.reflectance != make_float4(0.0f))) &
-        (!any(fresnel.transmittance != make_float4(0.0f)));
+        (!any_nonzero(fresnel.reflectance)) &
+        (!any_nonzero(fresnel.transmittance));
     $if(!fresnel_is_zero) {
-      const auto avg_active = [&](Expr<luisa::float4> v) noexcept {
-        return select((v.x + v.y + v.z + v.w) * 0.25f, v.x,
-                      spectral.secondary_terminated);
-      };
-      const auto refl_mass = avg_active(fresnel.reflectance);
-      const auto total_mass =
-          avg_active(fresnel.reflectance + fresnel.transmittance);
+      const auto refl_mass =
+          average(fresnel.reflectance, swl.secondary_terminated);
+      const auto total_mass = average(
+          fresnel.reflectance + fresnel.transmittance,
+          swl.secondary_terminated);
       const auto reflection_probability =
           select(0.0f, refl_mass / total_mass, total_mass > 0.0f);
       const auto refract = random.z >= reflection_probability;
       const auto hero_tir =
-          refract & is_dispersive & (fresnel.transmittance.x <= 0.0f);
+          refract & is_dispersive & (fresnel.transmittance.hero() <= 0.0f);
       $if(!hero_tir) {
-        const Float cos_t = fresnel.cosine_transmitted.x;
+        const Float cos_t = fresnel.cosine_transmitted.hero();
         $if(refract) {
           result.wo =
               (inverse_eta * dot(half_vector, wi) + cos_t) * half_vector -
@@ -1361,10 +1375,9 @@ template<MicrofacetDistribution Distribution>
           if (has_disp) {
             const Bool terminate = refract & is_dispersive;
             result.terminated_secondary = terminate;
-            result.value = select(
-                result.value,
-                make_float4(result.value.x, 0.0f, 0.0f, 0.0f),
-                terminate);
+            auto collapsed_val = result.value;
+            collapsed_val.terminate_secondary();
+            result.value = spec_select(result.value, collapsed_val, terminate);
           }
 
           result.sampled_roughness =
@@ -1513,10 +1526,10 @@ BsdfSample bsdf_thin_glass_transmission_sample(
 BsdfSpectralEvaluation bsdf_microfacet_ggx_eval_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
   auto result = microfacet_eval_spectral_impl<MicrofacetDistribution::ggx>(
-      kernel_globals, closure, wi, wo, spectral, dispersion_abbe, true);
+      kernel_globals, closure, wi, wo, spectrum, swl, dispersion_abbe, true);
   result.value *= closure.param.energy_scale;
   return result;
 }
@@ -1524,10 +1537,11 @@ BsdfSpectralEvaluation bsdf_microfacet_ggx_eval_spectral(
 BsdfSpectralSample bsdf_microfacet_ggx_sample_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
   auto result = microfacet_sample_spectral_impl<MicrofacetDistribution::ggx>(
-      kernel_globals, closure, Ng, wi, random, spectral, dispersion_abbe, true);
+      kernel_globals, closure, Ng, wi, random, spectrum, swl, dispersion_abbe,
+      true);
   result.value *= closure.param.energy_scale;
   return result;
 }
@@ -1535,37 +1549,38 @@ BsdfSpectralSample bsdf_microfacet_ggx_sample_spectral(
 BsdfSpectralEvaluation bsdf_microfacet_beckmann_eval_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
   return microfacet_eval_spectral_impl<MicrofacetDistribution::beckmann>(
-      kernel_globals, closure, wi, wo, spectral, dispersion_abbe, true);
+      kernel_globals, closure, wi, wo, spectrum, swl, dispersion_abbe, true);
 }
 
 BsdfSpectralSample bsdf_microfacet_beckmann_sample_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
   return microfacet_sample_spectral_impl<MicrofacetDistribution::beckmann>(
-      kernel_globals, closure, Ng, wi, random, spectral, dispersion_abbe, true);
+      kernel_globals, closure, Ng, wi, random, spectrum, swl, dispersion_abbe,
+      true);
 }
 
 BsdfSpectralEvaluation bsdf_thin_glass_transmission_eval_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
   return bsdf_microfacet_ggx_eval_spectral(
-      kernel_globals, closure, reflect(wi, closure.common.N), wo, spectral,
+      kernel_globals, closure, reflect(wi, closure.common.N), wo, spectrum, swl,
       dispersion_abbe);
 }
 
 BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
-  BsdfSpectralSample result{.value = make_float4(0.0f),
+  BsdfSpectralSample result{.value = spectrum.zero(),
                             .wo = make_float3(0.0f),
                             .pdf = 0.0f,
                             .sampled_roughness = make_float2(0.0f),
@@ -1573,10 +1588,10 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
                             .label = closure_type::label_none,
                             .terminated_secondary = false};
   if (kernel_globals.xyz3_rough_dispersion()) {
-    result.lane_pdf.emplace(make_float4(0.0f));
+    result.lane_pdf.emplace(spectrum.zero());
   }
   $if(roughness_is_almost_specular(closure.param)) {
-    result.value = make_float4(1.0e6f);
+    result.value = spectrum.constant(1.0e6f);
     result.wo = -wi;
     result.pdf = 1.0e6f;
     result.sampled_roughness = make_float2(0.0f);
@@ -1584,13 +1599,13 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
     result.label =
         closure_type::label_transmit | closure_type::label_singular;
     if (result.lane_pdf.has_value()) {
-      *result.lane_pdf = make_float4(1.0e6f);
+      *result.lane_pdf = spectrum.constant(1.0e6f);
     }
   }
   $else {
     const auto tmp = bsdf_microfacet_ggx_sample_spectral(
         kernel_globals, closure, -Ng, reflect(wi, closure.common.N), random,
-        spectral, dispersion_abbe);
+        spectrum, swl, dispersion_abbe);
     result.value = tmp.value;
     result.wo = tmp.wo;
     result.pdf = tmp.pdf;
@@ -1599,7 +1614,8 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
     result.label = tmp.label;
     result.terminated_secondary = tmp.terminated_secondary;
     if (result.lane_pdf.has_value()) {
-      *result.lane_pdf = tmp.lane_pdf.value_or(make_float4(tmp.pdf));
+      *result.lane_pdf =
+          tmp.lane_pdf.has_value() ? *tmp.lane_pdf : spectrum.constant(tmp.pdf);
     }
     $if(result.label != closure_type::label_none) {
       result.label =

@@ -73,9 +73,7 @@ Bool evaluate_cycles_svm_volume_entry(
           false,
           nullptr,
           nullptr,
-          sd.spectral.has_value(),
-          sd.spectral.has_value() ? sd.spectral->mode
-                                  : contract::SpectralMode::none};
+          sd.spectral_active() ? sd.spectrum : nullptr};
       const svm::TransformState transforms{
           parameters.camera_transform, parameters.camera_inverse_transform,
           object_to_world, world_to_object};
@@ -120,14 +118,17 @@ void evaluate_cycles_svm_volume_stack(
   sd.flag = svm::shader_data_is_volume_shader_eval |
             (sd.flag & static_cast<unsigned>(abi::SD_CACHE_MISS));
   sd.object_flag = 0u;
-  if (sd.spectral_extinction.has_value()) {
-    *sd.spectral_extinction = make_float4(0.0f);
-  }
-  if (sd.spectral_scatter.has_value()) {
-    *sd.spectral_scatter = make_float4(0.0f);
-  }
-  if (sd.spectral_emission_background.has_value()) {
-    *sd.spectral_emission_background = make_float4(0.0f);
+  if (sd.spectral_active()) {
+    const auto zero_s = sd.spectrum->zero();
+    if (sd.spectral_extinction.has_value()) {
+      *sd.spectral_extinction = zero_s;
+    }
+    if (sd.spectral_scatter.has_value()) {
+      *sd.spectral_scatter = zero_s;
+    }
+    if (sd.spectral_emission_background.has_value()) {
+      *sd.spectral_emission_background = zero_s;
+    }
   }
   UInt i = 0u;
   $loop {
@@ -144,24 +145,24 @@ void evaluate_cycles_svm_volume_stack(
 
 VolumeCoefficients cycles_svm_volume_coefficients(const svm::ShaderData &sd) noexcept {
   const bool spectral =
-      sd.spectral.has_value() && sd.spectral_extinction.has_value() &&
+      sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value() &&
       sd.spectral_emission_background.has_value();
-  auto result = VolumeCoefficients::zero(spectral);
+  auto result = VolumeCoefficients::zero(spectral ? sd.spectrum : nullptr);
   result.has_extinction = (sd.flag & svm::shader_data_extinction) != 0u;
   result.has_emission = (sd.flag & svm::shader_data_emission) != 0u;
   result.has_scatter = (sd.flag & svm::shader_data_scatter) != 0u;
   $if(result.has_extinction) {
     result.sigma_t = sd.closure_transparent_extinction;
     if (spectral) {
-      *result.spectral_sigma_t = max(*sd.spectral_extinction, make_float4(0.0f));
+      *result.spectral_sigma_t = clamp_nonnegative(*sd.spectral_extinction);
     }
   };
   $if(result.has_emission) {
     result.emission = sd.closure_emission_background;
     if (spectral) {
       *result.spectral_emission =
-          max(*sd.spectral_emission_background, make_float4(0.0f));
+          clamp_nonnegative(*sd.spectral_emission_background);
     }
   };
   if (sd.closure != nullptr) {
@@ -176,14 +177,14 @@ VolumeCoefficients cycles_svm_volume_coefficients(const svm::ShaderData &sd) noe
         i += 1u;
       };
       if (spectral) {
-        *result.spectral_sigma_s = max(*sd.spectral_scatter, make_float4(0.0f));
+        *result.spectral_sigma_s = clamp_nonnegative(*sd.spectral_scatter);
       }
     };
   }
   if (spectral) {
     $if(result.has_scatter) {
       *result.spectral_sigma_t =
-          max(*result.spectral_sigma_t, *result.spectral_sigma_s);
+          spec_max(*result.spectral_sigma_t, *result.spectral_sigma_s);
     };
   }
   return result;
@@ -207,7 +208,8 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
     const svm::PathState &state, UInt lcg_state, bool shadow,
     bool coefficients_only,
-    std::optional<cycles_spectrum::SpectralContext> spectral) noexcept
+    const SpectrumInstance *spectrum,
+    std::optional<SampledWavelengths> wavelengths) noexcept
     : _scene{std::move(scene)}, _parameters{parameters},
       _closures{shadow || coefficients_only ? 0u : _scene->cycles_svm->compilation.max_closures},
       _sd{setup_cycles_svm_volume_shader_data(
@@ -215,11 +217,13 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
       _state{state}, _shadow{shadow} {
   _sd.flag = svm::shader_data_is_volume_shader_eval;
   _sd.lcg_state = lcg_state;
-  if (spectral.has_value()) {
-    _sd.spectral = std::move(spectral);
-    _sd.spectral_extinction.emplace(make_float4(0.0f));
-    _sd.spectral_scatter.emplace(make_float4(0.0f));
-    _sd.spectral_emission_background.emplace(make_float4(0.0f));
+  _sd.spectrum = spectrum;
+  _sd.wavelengths = std::move(wavelengths);
+  if (_sd.spectral_active()) {
+    const auto zero_s = spectrum->zero();
+    _sd.spectral_extinction.emplace(zero_s);
+    _sd.spectral_scatter.emplace(zero_s);
+    _sd.spectral_emission_background.emplace(zero_s);
   }
 }
 
@@ -238,23 +242,24 @@ VolumeCoefficients PathCyclesSvmVolumeShader::evaluate_entry(
   _sd.closure_transparent_extinction = make_float3(0.0f);
   _sd.closure_emission_background = make_float3(0.0f);
   const bool spectral =
-      _sd.spectral.has_value() && _sd.spectral_extinction.has_value() &&
+      _sd.spectral_active() && _sd.spectral_extinction.has_value() &&
       _sd.spectral_emission_background.has_value();
   if (spectral) {
-    *_sd.spectral_extinction = make_float4(0.0f);
-    *_sd.spectral_emission_background = make_float4(0.0f);
+    const auto zero_s = _sd.spectrum->zero();
+    *_sd.spectral_extinction = zero_s;
+    *_sd.spectral_emission_background = zero_s;
     if (_sd.spectral_scatter.has_value()) {
-      *_sd.spectral_scatter = make_float4(0.0f);
+      *_sd.spectral_scatter = zero_s;
     }
   }
   static_cast<void>(evaluate_cycles_svm_volume_entry(
       _scene, _parameters, entry, _sd, _state, _shadow, mask));
-  auto result = VolumeCoefficients::zero(spectral);
+  auto result = VolumeCoefficients::zero(spectral ? _sd.spectrum : nullptr);
   result.sigma_t = _sd.closure_transparent_extinction;
   result.emission = _sd.closure_emission_background;
   if (spectral) {
-    *result.spectral_sigma_t = max(*_sd.spectral_extinction, make_float4(0.0f));
-    *result.spectral_emission = max(*_sd.spectral_emission_background, make_float4(0.0f));
+    *result.spectral_sigma_t = clamp_nonnegative(*_sd.spectral_extinction);
+    *result.spectral_emission = clamp_nonnegative(*_sd.spectral_emission_background);
   }
   return result;
 }

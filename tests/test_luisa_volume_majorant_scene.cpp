@@ -7,6 +7,7 @@
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/shader_program.h>
+#include <psycles/luisa/sampler.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <algorithm>
@@ -1143,22 +1144,10 @@ void run_scene_build(
         "the next Cycles tracking shade offset on " +
             std::string{backend});
 
-    const auto generated_sobol =
-        sampling::tabulated_sobol::
-            generate_table(256u);
-    std::vector<luisa::float4> sobol_values;
-    sobol_values.reserve(
-        generated_sobol.size());
-    for (const auto value : generated_sobol) {
-        sobol_values.emplace_back(
-            value.x,
-            value.y,
-            value.z,
-            value.w);
-    }
-    auto sobol_buffer =
-        device.create_buffer<luisa::float4>(
-            sobol_values.size());
+    const auto sampler =
+        luisa_backend::SamplerRegistry::instance().create(
+            device, stream,
+            {.kind = contract::SamplerKind::tabulated_sobol});
     auto transport_output =
         device.create_buffer<luisa::float4>(
             6u);
@@ -1169,8 +1158,8 @@ void run_scene_build(
         [scene,
          path_segment =
              path_segment.get(),
+         sampler = sampler.get(),
          spatial_surface_tag](
-            BufferFloat4 sobol,
             BufferFloat4 output) noexcept {
             const auto ray_origin =
                 make_float3(
@@ -1201,19 +1190,15 @@ void run_scene_build(
             VolumeStack stack{2u};
             stack.initialize_background(
                 entry, true);
-            constexpr auto sequence_size =
-                std::uint32_t{256u};
             constexpr auto sample_index =
                 std::uint32_t{63u};
             constexpr auto path_rng_offset =
                 std::uint32_t{16u};
             const auto rng_hash =
-                cycles_sampler::pixel_hash(
+                sampler->pixel_hash(
                     17u, 29u, 0u);
             const auto phase_random =
-                cycles_sampler::sample_2d(
-                    sobol,
-                    sequence_size,
+                sampler->sample_2d(
                     sample_index,
                     rng_hash,
                     cycles_sampler::
@@ -1230,9 +1215,7 @@ void run_scene_build(
                 path_segment->emit(
                     {.stack = stack,
                      .shader = shader,
-                     .sobol_table = sobol,
-                     .sobol_sequence_size =
-                         sequence_size,
+                     .sampler = sampler,
                      .sample_index =
                          sample_index,
                      .rng_hash = rng_hash,
@@ -1348,10 +1331,7 @@ void run_scene_build(
     std::array<luisa::float4, 6u>
         transport_values{};
     stream
-        << sobol_buffer.copy_from(
-               luisa::span{sobol_values})
         << transport_shader(
-               sobol_buffer,
                transport_output)
                .dispatch(1u)
         << transport_output.copy_to(

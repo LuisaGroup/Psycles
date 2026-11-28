@@ -104,24 +104,22 @@ void with_object_density(const KernelGlobals &kg, ShaderData &sd,
   }
 }
 
-[[nodiscard]] Float4 resolve_volume_spectral_reflectance(
+[[nodiscard]] SampledSpectrum resolve_volume_spectral_reflectance(
     const ShaderData &sd, Expr<luisa::float3> rgb,
     const SpectralClosureWeight *spectral_weight) noexcept {
-  const auto &sc = *sd.spectral;
-  const Float4 fb = cycles_spectrum::rgb_to_spectrum_reflectance(
-      *sc.tables, rgb, sc.wavelengths.lambdas);
+  const auto &spec = *sd.spectrum;
+  const auto &swl = *sd.wavelengths;
+  const auto fb = spec.decode_reflectance_eval(rgb, swl);
   if (spectral_weight == nullptr) {
     return fb;
   }
-  const Float4 illum = max(
-      cycles_spectrum::sample_illuminant_4(*sc.tables, sc.wavelengths.lambdas),
-      make_float4(0.1f));
-  const Float4 slot_refl = max(spectral_weight->spd / illum, make_float4(0.0f));
-  return select(fb, slot_refl, spectral_weight->valid != 0u);
+  const auto illum = spec_max(spec.illuminant_spd_eval(swl), 0.1f);
+  const auto slot_refl = clamp_nonnegative(spectral_weight->spd / illum);
+  return spec_select(fb, slot_refl, spectral_weight->valid != 0u);
 }
 
 void extinction_setup(ShaderData &sd, Expr<luisa::float3> weight,
-                      const Float4 *spec_weight = nullptr) noexcept {
+                      const SampledSpectrum *spec_weight = nullptr) noexcept {
   const bool write_spec =
       spec_weight != nullptr && sd.spectral_extinction.has_value();
   $if((sd.flag & shader_data_extinction) != 0u) {
@@ -141,7 +139,7 @@ void extinction_setup(ShaderData &sd, Expr<luisa::float3> weight,
 
 void volume_emission_setup(ShaderData &sd,
                            Expr<luisa::float3> weight,
-                           const Float4 *spec_weight = nullptr) noexcept {
+                           const SampledSpectrum *spec_weight = nullptr) noexcept {
   const bool write_spec =
       spec_weight != nullptr && sd.spectral_emission_background.has_value();
   $if((sd.flag & shader_data_emission) != 0u) {
@@ -162,7 +160,7 @@ void volume_emission_setup(ShaderData &sd,
 template <typename G>
 void henyey_greenstein_setup(ShaderData &sd, Expr<luisa::float3> weight,
                              G &&load_g,
-                             const Float4 *spec_weight = nullptr) noexcept {
+                             const SampledSpectrum *spec_weight = nullptr) noexcept {
   if (sd.closure == nullptr) {
     return;
   }
@@ -175,7 +173,7 @@ void henyey_greenstein_setup(ShaderData &sd, Expr<luisa::float3> weight,
                                              phase::clamp_anisotropy(load_g()));
     sd.flag |= shader_data_scatter;
     if (spec_weight != nullptr && sd.spectral_scatter.has_value()) {
-      *sd.spectral_scatter += max(*spec_weight, make_float4(0.0f));
+      *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
     }
   };
 }
@@ -183,7 +181,7 @@ void henyey_greenstein_setup(ShaderData &sd, Expr<luisa::float3> weight,
 template <typename G, typename A>
 void draine_setup(ShaderData &sd, Expr<luisa::float3> weight, G &&load_g,
                   A &&load_alpha,
-                  const Float4 *spec_weight = nullptr) noexcept {
+                  const SampledSpectrum *spec_weight = nullptr) noexcept {
   if (sd.closure == nullptr) {
     return;
   }
@@ -195,7 +193,7 @@ void draine_setup(ShaderData &sd, Expr<luisa::float3> weight, G &&load_g,
         allocation.index, phase::clamp_anisotropy(load_g()), load_alpha());
     sd.flag |= shader_data_scatter;
     if (spec_weight != nullptr && sd.spectral_scatter.has_value()) {
-      *sd.spectral_scatter += max(*spec_weight, make_float4(0.0f));
+      *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
     }
   };
 }
@@ -210,7 +208,7 @@ void allocate_volume_scatter(ShaderData &sd, Stack &stack,
                              Expr<std::uint32_t> type,
                              Expr<std::uint32_t> param1,
                              Expr<std::uint32_t> param_extra,
-                             const Float4 *spec_weight = nullptr) noexcept {
+                             const SampledSpectrum *spec_weight = nullptr) noexcept {
   if (sd.closure == nullptr) {
     return;
   }
@@ -235,7 +233,7 @@ void allocate_volume_scatter(ShaderData &sd, Stack &stack,
             phase::fournier_forand_coefficients(backscatter, ior));
         sd.flag |= shader_data_scatter;
         if (write_spec) {
-          *sd.spectral_scatter += max(*spec_weight, make_float4(0.0f));
+          *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
         }
       };
     };
@@ -246,7 +244,7 @@ void allocate_volume_scatter(ShaderData &sd, Stack &stack,
                              static_cast<unsigned>(CLOSURE_VOLUME_RAYLEIGH_ID));
         sd.flag |= shader_data_scatter;
         if (write_spec) {
-          *sd.spectral_scatter += max(*spec_weight, make_float4(0.0f));
+          *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
         }
       };
     };
@@ -262,8 +260,8 @@ void allocate_volume_scatter(ShaderData &sd, Stack &stack,
       // Ordered independent allocations, not an atomic two-slot reservation:
       // capacity one retains HG while Draine fails, exactly as Cycles does.
       if (write_spec) {
-        const Float4 hg_spec = (*spec_weight) * (1.0f - p.draine_weight);
-        const Float4 draine_spec = (*spec_weight) * p.draine_weight;
+        const auto hg_spec = (*spec_weight) * (1.0f - p.draine_weight);
+        const auto draine_spec = (*spec_weight) * p.draine_weight;
         henyey_greenstein_setup(sd, weight * (1.0f - p.draine_weight),
                                 [&] { return p.henyey_greenstein_g; },
                                 &hg_spec);
@@ -290,7 +288,7 @@ void node_closure_volume(const KernelGlobals &kg, Cursor &cursor, Stack &stack,
   const VolumeNodeView node{cursor, stack};
   const auto mix_weight = node.mix(offsetof(Node, mix_weight_offset));
   const bool has_spectral =
-      sd.spectral.has_value() && sd.spectral_extinction.has_value() &&
+      sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value();
   $if(mix_weight != 0.0f) {
     with_object_density(
@@ -305,12 +303,12 @@ void node_closure_volume(const KernelGlobals &kg, Cursor &cursor, Stack &stack,
           };
           weight *= density;
           if (has_spectral) {
-            Float4 spec_w = max(
+            const auto &spec = *sd.spectrum;
+            auto spec_w = clamp_nonnegative(
                 resolve_volume_spectral_reflectance(sd, closure_weight,
-                                                    spectral_weight),
-                make_float4(0.0f));
+                                                    spectral_weight));
             $if(type == static_cast<unsigned>(CLOSURE_VOLUME_ABSORPTION_ID)) {
-              spec_w = max(make_float4(1.0f) - spec_w, make_float4(0.0f));
+              spec_w = clamp_nonnegative(spec.one() - spec_w);
             };
             spec_w *= density;
             $if(is_volume_scatter(type)) {
@@ -342,7 +340,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
   const VolumeNodeView node{cursor, stack};
   const auto mix_weight = node.mix(offsetof(Node, mix_weight_offset));
   const bool has_spectral =
-      sd.spectral.has_value() && sd.spectral_extinction.has_value() &&
+      sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value() && sd.spectral_emission_background.has_value();
   $if(mix_weight != 0.0f) {
     with_object_density(
@@ -352,11 +350,11 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
           const auto absorption =
               node.vector(offsetof(Node, absorption_coeffs));
           if (has_spectral) {
-            const auto &sc = *sd.spectral;
-            const Float4 scatter_spec =
-                max(resolve_volume_spectral_reflectance(sd, scatter_coeffs,
-                                                        spectral_weight),
-                    make_float4(0.0f)) *
+            const auto &spec = *sd.spectrum;
+            const auto &swl = *sd.wavelengths;
+            const auto scatter_spec =
+                clamp_nonnegative(resolve_volume_spectral_reflectance(
+                    sd, scatter_coeffs, spectral_weight)) *
                 weight;
             $if(any(scatter_coeffs != make_float3(0.0f)) &
                 is_volume_scatter(type)) {
@@ -365,12 +363,11 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                                       node.word(offsetof(Node, param_extra)),
                                       &scatter_spec);
             };
-            const Float4 abs_spec =
-                max(cycles_spectrum::rgb_to_spectrum_reflectance(
-                        *sc.tables, absorption, sc.wavelengths.lambdas),
-                    make_float4(0.0f)) *
+            const auto abs_spec =
+                clamp_nonnegative(
+                    spec.decode_reflectance_eval(absorption, swl)) *
                 weight;
-            const Float4 ext_spec = scatter_spec + abs_spec;
+            const auto ext_spec = scatter_spec + abs_spec;
             extinction_setup(sd, weight * (scatter_coeffs + absorption),
                              &ext_spec);
           } else {
@@ -386,15 +383,15 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
           $if((path.visibility & path_ray_visibility_shadow) == 0u) {
             $if(any(emission != make_float3(0.0f))) {
               if (has_spectral) {
-                const auto &sc = *sd.spectral;
-                Float4 em_spd = cycles_spectrum::rgb_to_spectrum_illuminant(
-                    *sc.tables, emission, sc.wavelengths.lambdas);
+                const auto &spec = *sd.spectrum;
+                const auto &swl = *sd.wavelengths;
+                auto em_spd = spec.decode_illuminant_eval(emission, swl);
                 if (stack.is_spectral()) {
                   const auto em_x = node.word(offsetof(Node, emission_coeffs));
                   const auto try_slot = [&](Expr<std::uint32_t> off) noexcept {
-                    Float4 slot_spd = make_float4(0.0f);
+                    auto slot_spd = spec.zero();
                     const Bool found = stack.try_load_spectral_slot(off, slot_spd);
-                    em_spd = select(em_spd, slot_spd, found);
+                    em_spd = spec_select(em_spd, slot_spd, found);
                   };
                   if (const auto ex = try_const_uint(em_x)) {
                     if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
@@ -406,7 +403,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                     };
                   }
                 }
-                const Float4 em_spec = max(em_spd, make_float4(0.0f)) * weight;
+                const auto em_spec = clamp_nonnegative(em_spd) * weight;
                 volume_emission_setup(sd, weight * emission, &em_spec);
               } else {
                 volume_emission_setup(sd, weight * emission);
@@ -427,7 +424,7 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
   const VolumeNodeView node{cursor, stack};
   const auto mix_weight = node.mix(offsetof(Node, mix_weight_offset));
   const bool has_spectral =
-      sd.spectral.has_value() && sd.spectral_extinction.has_value() &&
+      sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value() && sd.spectral_emission_background.has_value();
   $if(mix_weight != 0.0f) {
     with_object_density(
@@ -468,30 +465,26 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                 max(make_float3(1.0f) - color, make_float3(0.0f)) *
                 max(make_float3(1.0f) - absorption_color, make_float3(0.0f));
             if (has_spectral) {
-              const auto &sc = *sd.spectral;
-              Float4 color_spec = max(
+              const auto &spec = *sd.spectrum;
+              const auto &swl = *sd.wavelengths;
+              auto color_spec = clamp_nonnegative(
                   resolve_volume_spectral_reflectance(sd, closure_weight,
-                                                      spectral_weight),
-                  make_float4(0.0f));
+                                                      spectral_weight));
               $if(attr_color_found) {
-                color_spec *= max(
-                    cycles_spectrum::rgb_to_spectrum_reflectance(
-                        *sc.tables, attr_color, sc.wavelengths.lambdas),
-                    make_float4(0.0f));
+                color_spec *= clamp_nonnegative(
+                    spec.decode_reflectance_eval(attr_color, swl));
               };
-              const Float4 scatter_spec = color_spec * density;
+              const auto scatter_spec = color_spec * density;
               henyey_greenstein_setup(
                   sd, color * density,
                   [&] { return node.scalar(offsetof(Node, anisotropy)); },
                   &scatter_spec);
-              const Float4 abs_color_spec = max(
-                  cycles_spectrum::rgb_to_spectrum_reflectance(
-                      *sc.tables, absorption_color, sc.wavelengths.lambdas),
-                  make_float4(0.0f));
-              const Float4 abs_spec =
-                  max(make_float4(1.0f) - color_spec, make_float4(0.0f)) *
-                  max(make_float4(1.0f) - abs_color_spec, make_float4(0.0f));
-              const Float4 ext_spec = (color_spec + abs_spec) * density;
+              const auto abs_color_spec = clamp_nonnegative(
+                  spec.decode_reflectance_eval(absorption_color, swl));
+              const auto abs_spec =
+                  clamp_nonnegative(spec.one() - color_spec) *
+                  clamp_nonnegative(spec.one() - abs_color_spec);
+              const auto ext_spec = (color_spec + abs_spec) * density;
               extinction_setup(sd, (color + absorption) * density, &ext_spec);
             } else {
               henyey_greenstein_setup(sd, color * density, [&] {
@@ -507,15 +500,15 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
               const auto emission_color =
                   node.vector(offsetof(Node, emission_color));
               if (has_spectral) {
-                const auto &sc = *sd.spectral;
-                Float4 em_spd = cycles_spectrum::rgb_to_spectrum_illuminant(
-                    *sc.tables, emission_color, sc.wavelengths.lambdas);
+                const auto &spec = *sd.spectrum;
+                const auto &swl = *sd.wavelengths;
+                auto em_spd = spec.decode_illuminant_eval(emission_color, swl);
                 if (stack.is_spectral()) {
                   const auto em_x = node.word(offsetof(Node, emission_color));
                   const auto try_slot = [&](Expr<std::uint32_t> off) noexcept {
-                    Float4 slot_spd = make_float4(0.0f);
+                    auto slot_spd = spec.zero();
                     const Bool found = stack.try_load_spectral_slot(off, slot_spd);
-                    em_spd = select(em_spd, slot_spd, found);
+                    em_spd = spec_select(em_spd, slot_spd, found);
                   };
                   if (const auto ex = try_const_uint(em_x)) {
                     if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
@@ -527,8 +520,8 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                     };
                   }
                 }
-                const Float4 em_spec =
-                    max(em_spd, make_float4(0.0f)) * (emission * weight);
+                const auto em_spec =
+                    clamp_nonnegative(em_spd) * (emission * weight);
                 volume_emission_setup(sd, emission * emission_color * weight,
                                       &em_spec);
               } else {
@@ -558,14 +551,13 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                     rec709_to_rgb(
                         kg, cycles_color_nodes::blackbody_rec709(temperature));
                 if (has_spectral) {
-                  const auto &sc = *sd.spectral;
-                  const Float4 bb_spec =
-                      max(cycles_spectrum::rgb_to_spectrum_reflectance(
-                              *sc.tables, tint, sc.wavelengths.lambdas),
-                          make_float4(0.0f)) *
+                  const auto &spec = *sd.spectrum;
+                  const auto &swl = *sd.wavelengths;
+                  const auto bb_spec =
+                      clamp_nonnegative(
+                          spec.decode_reflectance_eval(tint, swl)) *
                       intensity *
-                      cycles_spectrum::blackbody_spd(*sc.tables, temperature,
-                                                     sc.wavelengths.lambdas) *
+                      spec.blackbody_eval(temperature, swl) *
                       weight;
                   volume_emission_setup(sd, bb * weight, &bb_spec);
                 } else {

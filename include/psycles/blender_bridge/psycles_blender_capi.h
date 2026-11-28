@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-constexpr std::uint32_t PSYCLES_CAPI_VERSION = 1u;
+constexpr std::uint32_t PSYCLES_CAPI_VERSION = 2u;
 
 constexpr std::uint32_t PSYCLES_SCHEDULER_AUTO = 0xFFFFFFFFu;
 constexpr std::uint32_t PSYCLES_SCHEDULER_MEGAKERNEL = 0u;
@@ -41,6 +41,24 @@ constexpr std::uint8_t PSYCLES_PIXEL_FILTER_BOX = 0u;
 constexpr std::uint8_t PSYCLES_PIXEL_FILTER_GAUSSIAN = 1u;
 constexpr std::uint8_t PSYCLES_PIXEL_FILTER_BLACKMAN_HARRIS = 2u;
 constexpr std::uint8_t PSYCLES_PIXEL_FILTER_FROM_SCENE = 255u;
+
+constexpr std::uint8_t PSYCLES_SPECTRUM_FROM_SCENE = 0u;
+constexpr std::uint8_t PSYCLES_SPECTRUM_SRGB = 1u;
+constexpr std::uint8_t PSYCLES_SPECTRUM_XYZ3 = 2u;
+constexpr std::uint8_t PSYCLES_SPECTRUM_HERO_4 = 3u;
+constexpr std::uint8_t PSYCLES_SPECTRUM_HERO_8 = 4u;
+constexpr std::uint8_t PSYCLES_SPECTRUM_ONE = 5u;
+
+constexpr std::uint8_t PSYCLES_SAMPLER_FROM_SCENE = 0u;
+constexpr std::uint8_t PSYCLES_SAMPLER_TABULATED_SOBOL = 1u;
+constexpr std::uint8_t PSYCLES_SAMPLER_SOBOL_BURLEY = 2u;
+constexpr std::uint8_t PSYCLES_SAMPLER_PMJ02BN = 3u;
+constexpr std::uint8_t PSYCLES_SAMPLER_INDEPENDENT = 4u;
+
+constexpr std::uint8_t PSYCLES_CAUSTICS_FROM_SCENE = 0u;
+constexpr std::uint8_t PSYCLES_CAUSTICS_NONE = 1u;
+constexpr std::uint8_t PSYCLES_CAUSTICS_MNEE = 2u;
+constexpr std::uint8_t PSYCLES_CAUSTICS_SMS = 3u;
 
 constexpr std::uint32_t PSYCLES_VIEWPORT_STATE_IDLE = 0u;
 constexpr std::uint32_t PSYCLES_VIEWPORT_STATE_COMPILING = 1u;
@@ -141,6 +159,13 @@ struct PsyclesRenderParams {
     float pass_alpha_threshold;
     std::uint8_t override_pass_alpha_threshold;
     std::uint8_t reserved[3];
+    std::uint8_t spectrum_model;
+    std::uint8_t sampler_model;
+    std::uint8_t caustics_method;
+    std::uint8_t sms_unbiased;
+    std::uint8_t override_sms_unbiased;
+    std::uint8_t reserved_v2[3];
+    std::uint32_t sms_max_trials;
 };
 
 PSYCLES_BLENDER_API std::uint32_t psycles_capi_version();

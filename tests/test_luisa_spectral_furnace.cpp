@@ -9,6 +9,7 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_svm_translator.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/spectrum.h>
 
 #include "cycles_svm_internal.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -42,25 +43,25 @@ static_assert(sizeof(b::detail::DirectLightTaskCall) == 224u,
 
 class SpectralTestKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
-  const spec::SpectralTablesGpu &_tables;
+  const b::SpectrumInstance *_spectrum;
 
 public:
   explicit SpectralTestKernelGlobals(
-      const spec::SpectralTablesGpu &tables) noexcept
-      : _tables{tables} {}
+      const b::SpectrumInstance *spectrum) noexcept
+      : _spectrum{spectrum} {}
 
-  [[nodiscard]] bool is_spectral() const noexcept override { return true; }
-
-  [[nodiscard]] const spec::SpectralTablesGpu *
-  spectral_tables() const noexcept override {
-    return &_tables;
+  [[nodiscard]] const b::SpectrumInstance *
+  spectrum() const noexcept override {
+    return _spectrum;
   }
 };
 
 [[nodiscard]] bool test_translator_parity(Device &device, Stream &stream,
                                           std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  const auto tables = spec::upload_spectral_tables(device, stream, cs);
+  b::SpectrumTableCache spec_cache{device, stream, cs};
+  const auto spec_inst = b::SpectrumRegistry::instance().create(
+      spec_cache, {.kind = c::SpectrumKind::hero_4});
 
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
@@ -126,15 +127,15 @@ public:
                                   : svm::SvmBackendStrategy::direct_jit;
     auto out_buf = device.create_buffer<luisa::float4>(kCount);
     Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>> kernel =
-        [&tables, &table, surface_usage, strategy](
+        [&spec_inst, &table, surface_usage, strategy](
             BufferUInt word_buf, BufferFloat4 out) noexcept {
           const UInt idx = dispatch_x();
           const Float u_lambda =
               ((idx % 8u).cast<float>() + 0.5f) * (1.0f / 8.0f);
-          const auto wavelengths = spec::sample_visible_wavelengths(u_lambda);
+          const auto swl = spec_inst->sample_wavelengths(u_lambda);
           const auto identity = make_float4x4(1.0f);
           const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-          svm::ClosurePool pool{1u, {.spectral = true}};
+          svm::ClosurePool pool{1u, {.spectral_dim = spec_inst->dimension()}};
           svm::ShaderData sd{
               make_float3(0.0f), normal, normal, normal,
               svm::primitive_triangle, idx / 8u, 0u, 0u,
@@ -142,15 +143,13 @@ public:
               0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
               make_float3(1.0f, 0.0f, 0.0f),
               make_float3(0.0f, 1.0f, 0.0f), identity, identity, 0u, &pool};
-          sd.spectral = spec::SpectralContext{
-              .tables = tables.get(),
-              .wavelengths = wavelengths,
-              .secondary_terminated = false};
-          sd.spectral_emission_background.emplace(make_float4(0.0f));
+          sd.spectrum = spec_inst.get();
+          sd.wavelengths = swl;
+          sd.spectral_emission_background.emplace(spec_inst->zero());
           const svm::TransformState transforms{
               identity, identity, identity, identity};
           const svm::PathState path{svm::path_ray_visibility_camera, 0u};
-          const SpectralTestKernelGlobals globals{*tables};
+          const SpectralTestKernelGlobals globals{spec_inst.get()};
           svm::svm_translator_for(strategy).translate(svm::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table.table,
@@ -165,7 +164,7 @@ public:
               .stack_size =
                   std::max<std::size_t>(1u, surface_usage.peak_stack_usage),
               .noise_usage = surface_usage.noise_usage});
-          out.write(idx, *sd.spectral_emission_background);
+          out.write(idx, sd.spectral_emission_background->vec4());
         };
     auto shader = device.compile(
         kernel, ShaderOption{.enable_cache = false, .enable_fast_math = false});

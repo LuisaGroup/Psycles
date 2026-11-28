@@ -272,8 +272,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
     std::span<const std::uint8_t> explicit_shader_mask,
     bool force_direct_textures,
     UInt *vt_miss_page,
-    bool spectral_rendering,
-    contract::SpectralMode spectral_mode) noexcept
+    const SpectrumInstance *spectrum) noexcept
     : PathCyclesSvmKernelGlobals(
           std::move(scene), context.parameters, context.camera_projection,
           context.query.reflective_caustics,
@@ -283,8 +282,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
           force_direct_textures,
           vt_miss_page != nullptr ? vt_miss_page : context.vt_miss_page,
           nullptr,
-          spectral_rendering,
-          spectral_mode) {
+          spectrum != nullptr ? spectrum : context.spectrum) {
   _ambient_occlusion = context.ambient_occlusion;
 }
 
@@ -298,17 +296,11 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
     bool force_direct_textures,
     UInt *vt_miss_page,
     const UInt *vt_preflight_weight,
-    bool spectral_rendering,
-    contract::SpectralMode spectral_mode) noexcept
+    const SpectrumInstance *spectrum) noexcept
     : _scene{std::move(scene)},
       _parameters{parameters},
       _camera_projection{camera_projection},
-      _spectral_rendering{spectral_rendering ||
-                          spectral_mode != contract::SpectralMode::none},
-      _spectral_mode{spectral_mode != contract::SpectralMode::none
-                         ? spectral_mode
-                         : (spectral_rendering ? contract::SpectralMode::hero4
-                                               : contract::SpectralMode::none)},
+      _spectrum{spectrum},
       _caustics_reflective{reflective_caustics},
       _caustics_refractive{refractive_caustics},
       _camera_to_world{parameters.camera_transform},
@@ -545,28 +537,16 @@ bool PathCyclesSvmKernelGlobals::may_have_thin_film() const noexcept {
   return _may_have_thin_film;
 }
 
+const SpectrumInstance *PathCyclesSvmKernelGlobals::spectrum() const noexcept {
+  return _spectrum;
+}
+
 bool PathCyclesSvmKernelGlobals::is_spectral() const noexcept {
-  return _spectral_rendering;
-}
-
-contract::SpectralMode
-PathCyclesSvmKernelGlobals::spectral_mode() const noexcept {
-  return _spectral_mode;
-}
-
-bool PathCyclesSvmKernelGlobals::xyz3_rough_dispersion() const noexcept {
-  return _spectral_mode == contract::SpectralMode::xyz3 &&
-         has_dispersive_materials();
-}
-
-const cycles_spectrum::SpectralTablesGpu *
-PathCyclesSvmKernelGlobals::spectral_tables() const noexcept {
-  return _spectral_rendering && _scene ? _scene->spectral_tables.get()
-                                       : nullptr;
+  return _spectrum != nullptr && _spectrum->is_spectral();
 }
 
 bool PathCyclesSvmKernelGlobals::has_dispersive_materials() const noexcept {
-  return _spectral_rendering && _scene && _scene->has_dispersive_materials;
+  return is_spectral() && _scene && _scene->has_dispersive_materials;
 }
 
 Float PathCyclesSvmKernelGlobals::shader_dispersion_abbe(
@@ -1477,11 +1457,10 @@ Float2 PathCyclesSvmKernelGlobals::bevel_sample_disk(
     Expr<std::uint32_t> sample,
     Expr<std::uint32_t> num_samples) const noexcept {
   if (_ambient_occlusion == nullptr ||
-      _ambient_occlusion->sobol_table == nullptr) {
+      _ambient_occlusion->sampler == nullptr) {
     return make_float2(0.0f);
   }
-  return cycles_sampler::sample_branched_2d(
-      *_ambient_occlusion->sobol_table, _parameters.sobol_sequence_size,
+  return _ambient_occlusion->sampler->sample_branched_2d(
       _ambient_occlusion->sample_index, _ambient_occlusion->rng_hash,
       _ambient_occlusion->rng_offset, sample, num_samples,
       sampling::tabulated_sobol::surface_bevel_dimension);

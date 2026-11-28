@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <psycles/luisa/heterogeneous_volume_candidate.h>
+#include <psycles/luisa/sampler.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -20,9 +21,7 @@ class PathVolumeTrackingRandomSource final
     : public HeterogeneousVolumeTrackingRandomSource {
 
   private:
-    const luisa::compute::BufferFloat4
-        &_sobol_table;
-    UInt _sequence_size;
+    const SamplerInstance &_sampler;
     UInt _sample_index;
     UInt _rng_hash;
 
@@ -32,9 +31,7 @@ class PathVolumeTrackingRandomSource final
 
   public:
     PathVolumeTrackingRandomSource(
-        const luisa::compute::BufferFloat4
-            &sobol_table,
-        UInt sequence_size,
+        const SamplerInstance &sampler,
         UInt sample_index,
         UInt rng_hash) noexcept;
 

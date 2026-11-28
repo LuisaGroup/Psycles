@@ -329,7 +329,7 @@ void solve_block_tridiagonal(
 }
 
 [[nodiscard]] svm::ClosurePool::Options closure_pool_options_for_kg(
-    const PathCyclesSvmKernelGlobals &kg, bool spectral) noexcept {
+    const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept {
   const auto usage = kg.closure_usage();
   return {.may_have_thin_film = kg.may_have_thin_film(),
           .may_have_anisotropic_microfacet =
@@ -342,7 +342,7 @@ void solve_block_tridiagonal(
               usage.has_fresnel(abi::ClosureUsage::fresnel_conductor |
                                 abi::ClosureUsage::fresnel_f82_tint |
                                 abi::ClosureUsage::fresnel_generalized_schlick),
-          .spectral = spectral};
+          .spectral_dim = spectral_dim};
 }
 
 // Evaluate masked SVM at a surface point (used for both caster and receiver).
@@ -525,14 +525,15 @@ struct MnTraceHit {
   return result;
 }
 
-[[nodiscard]] Float4 eval_caster_transmission(
+[[nodiscard]] SampledSpectrum eval_caster_transmission(
     const PathCyclesSvmKernelGlobals &kg,
     const svm::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
     Expr<std::uint32_t> shader_id,
     Expr<float> cos_i,
     Expr<float> adjusted_ior,
-    const cycles_spectrum::SpectralContext *spectral,
+    const SpectrumInstance *spectrum,
+    const SampledWavelengths *swl,
     Bool &any_dispersive) noexcept {
   const auto microfacet = closures.microfacet(closure_idx);
   const auto common = microfacet.common;
@@ -540,10 +541,10 @@ struct MnTraceHit {
       microfacet.param.fresnel_type !=
       static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
 
-  if (spectral != nullptr) {
-    const Float4 rgb_up = cycles_spectrum::rgb_to_spectrum_reflectance(
-        *spectral->tables, common.weight, spectral->wavelengths.lambdas);
-    const Float4 base_weight = select(
+  if (spectrum != nullptr && spectrum->is_spectral() && swl != nullptr) {
+    const SampledSpectrum rgb_up =
+        spectrum->decode_reflectance_eval(common.weight, *swl);
+    const SampledSpectrum base_weight = spec_select(
         rgb_up, closures.spectral_weight(closure_idx),
         closures.has_spectral_weight(closure_idx));
     const Float abbe =
@@ -552,15 +553,14 @@ struct MnTraceHit {
     const Bool is_disp =
         kg.has_dispersive_materials() ? (abbe > 0.0f) : Bool{false};
     any_dispersive |= is_disp;
-    Float4 transmittance = make_float4(1.0f);
+    SampledSpectrum transmittance = spectrum->one();
     $if(is_fresnel_glass) {
-      const Float4 eta_4 =
+      const SampledSpectrum eta_spec =
           kg.has_dispersive_materials()
-              ? cycles_spectrum::cauchy_ior(adjusted_ior, abbe,
-                                            spectral->wavelengths.lambdas)
-              : make_float4(adjusted_ior);
+              ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
+              : spectrum->constant(adjusted_ior);
       const auto fresnel_res = svm_detail::microfacet_fresnel_spectral(
-          kg, microfacet, cos_i, eta_4, *spectral, is_disp, true);
+          kg, microfacet, cos_i, eta_spec, *spectrum, *swl, is_disp, true);
       transmittance = fresnel_res.transmittance;
     };
     return base_weight * transmittance;
@@ -572,7 +572,7 @@ struct MnTraceHit {
         svm_detail::microfacet_fresnel(kg, microfacet, cos_i, true);
     transmittance = fresnel_res.transmittance;
   };
-  return make_float4(common.weight * transmittance, 0.0f);
+  return SampledSpectrum::from_vec3(common.weight * transmittance);
 }
 
 // Find the dominant refractive/glass closure in an evaluated ClosurePool.
@@ -890,7 +890,7 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
   return out;
 }
 
-[[nodiscard]] Float4 eval_sms_caster_weight(
+[[nodiscard]] SampledSpectrum eval_sms_caster_weight(
     const PathCyclesSvmKernelGlobals &kg,
     const svm::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
@@ -903,7 +903,8 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
     Expr<float> adjusted_ior,
     Expr<float> seed_alpha2,
     Expr<bool> seed_is_beckmann,
-    const cycles_spectrum::SpectralContext *spectral,
+    const SpectrumInstance *spectrum,
+    const SampledWavelengths *swl,
     Bool &any_refr_dispersive) noexcept {
   const auto microfacet = closures.microfacet(closure_idx);
   const auto common = microfacet.common;
@@ -937,10 +938,10 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
                     ndf_ratio;
   };
 
-  if (spectral != nullptr) {
-    const Float4 rgb_up = cycles_spectrum::rgb_to_spectrum_reflectance(
-        *spectral->tables, common.weight, spectral->wavelengths.lambdas);
-    const Float4 base_weight = select(
+  if (spectrum != nullptr && spectrum->is_spectral() && swl != nullptr) {
+    const SampledSpectrum rgb_up =
+        spectrum->decode_reflectance_eval(common.weight, *swl);
+    const SampledSpectrum base_weight = spec_select(
         rgb_up, closures.spectral_weight(closure_idx),
         closures.has_spectral_weight(closure_idx));
     const Float abbe =
@@ -949,17 +950,17 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
     const Bool is_disp =
         kg.has_dispersive_materials() ? (abbe > 0.0f) : Bool{false};
     any_refr_dispersive |= (is_disp & !is_reflection);
-    Float4 fresnel_val = make_float4(1.0f);
+    SampledSpectrum fresnel_val = spectrum->one();
     $if(is_fresnel) {
-      const Float4 eta_4 =
+      const SampledSpectrum eta_spec =
           kg.has_dispersive_materials()
-              ? cycles_spectrum::cauchy_ior(adjusted_ior, abbe,
-                                            spectral->wavelengths.lambdas)
-              : make_float4(adjusted_ior);
+              ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
+              : spectrum->constant(adjusted_ior);
       const auto fresnel_res = svm_detail::microfacet_fresnel_spectral(
-          kg, microfacet, max(cos_ih, 0.0f), eta_4, *spectral, is_disp, true);
-      fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
-                           is_reflection);
+          kg, microfacet, max(cos_ih, 0.0f), eta_spec, *spectrum, *swl,
+          is_disp, true);
+      fresnel_val = spec_select(fresnel_res.transmittance,
+                                fresnel_res.reflectance, is_reflection);
     };
     return base_weight * fresnel_val * glossy_factor;
   }
@@ -971,7 +972,8 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
     fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
                          is_reflection);
   };
-  return make_float4(common.weight * fresnel_val * glossy_factor, 0.0f);
+  return SampledSpectrum::from_vec3(common.weight * fresnel_val *
+                                    glossy_factor);
 }
 
 [[nodiscard]] Bool manifold_jacobian_within_bounds(
@@ -982,56 +984,23 @@ select_sms_closures(const PathCyclesSvmKernelGlobals &kg,
          !(luisa::compute::isnan(G_term) | luisa::compute::isinf(G_term));
 }
 
-[[nodiscard]] Float3 eval_xyz3_caustic_raw_rgb(
-    const cycles_spectrum::SpectralTablesGpu &tables,
-    const cycles_spectrum::SpectralContext &spec_ctx,
-    Expr<luisa::float4> path_throughput_and_cf,
-    Expr<luisa::float4> bsdf_spec,
-    Expr<luisa::float4> chain_spec,
-    Expr<luisa::float4> light_factor_spec,
-    Expr<float> g_term,
-    Expr<float> hero_lambda,
-    Expr<bool> secondary_terminated,
-    Expr<bool> any_dispersive) noexcept {
-  const auto prod_eval4 = bsdf_spec * chain_spec * light_factor_spec * g_term;
-  const auto prod_xyz3 =
-      cycles_spectrum::Spectrum::from_eval4(&spec_ctx, prod_eval4).xyz3();
-  const auto collapsed_prev_xyz3 = path_throughput_and_cf.xyz() * prod_eval4.x;
-  const auto t_h = cycles_spectrum::xyz3_hero(path_throughput_and_cf.xyz(),
-                                              *spec_ctx.hero_index);
-  const auto cf = path_throughput_and_cf.w;
-  const auto w_raw = cycles_spectrum::xyz3_collapse_weight(tables, hero_lambda);
-  const auto collapsed_local_xyz3 = (t_h * cf * prod_eval4.x) * w_raw;
-  const auto base_xyz3 = select(path_throughput_and_cf.xyz() * prod_xyz3,
-                                collapsed_local_xyz3, any_dispersive);
-  const auto raw_xyz3 =
-      select(base_xyz3, collapsed_prev_xyz3, secondary_terminated);
-  return cycles_spectrum::xyz3_to_rgb(tables, raw_xyz3);
-}
-
-void compute_xyz3_bsdf_component_weights(
-    const cycles_spectrum::SpectralTablesGpu &tables,
-    const cycles_spectrum::SpectralContext &spec_ctx,
-    const LightComponentRatioCallable &light_component_ratio,
-    Expr<luisa::float4> bsdf_spec,
-    Expr<luisa::float4> diff_spec,
-    Expr<luisa::float4> gloss_spec,
-    Float3 &out_diff_w,
-    Float3 &out_gloss_w) noexcept {
-  const auto bsdf_rgb = cycles_spectrum::xyz3_reflectance_to_rgb(
-      tables,
-      cycles_spectrum::Spectrum::from_eval4(&spec_ctx, bsdf_spec).xyz3(),
-      *spec_ctx.lambdas_xyz);
-  const auto diff_rgb = cycles_spectrum::xyz3_reflectance_to_rgb(
-      tables,
-      cycles_spectrum::Spectrum::from_eval4(&spec_ctx, diff_spec).xyz3(),
-      *spec_ctx.lambdas_xyz);
-  const auto gloss_rgb = cycles_spectrum::xyz3_reflectance_to_rgb(
-      tables,
-      cycles_spectrum::Spectrum::from_eval4(&spec_ctx, gloss_spec).xyz3(),
-      *spec_ctx.lambdas_xyz);
-  out_diff_w = light_component_ratio(diff_rgb, bsdf_rgb);
-  out_gloss_w = light_component_ratio(gloss_rgb, bsdf_rgb);
+[[nodiscard]] SampledSpectrum reconstruct_caustic_canon_from_task4(
+    std::uint32_t dim, Expr<luisa::float4> v4) noexcept {
+  if (dim == 1u) {
+    return SampledSpectrum::from_scalar(v4.x);
+  }
+  if (dim == 3u) {
+    return SampledSpectrum::from_vec3(v4.xyz());
+  }
+  if (dim == 4u) {
+    return SampledSpectrum::from_vec4(v4);
+  }
+  if (dim == 8u) {
+    return SampledSpectrum::from_vec8(v4, make_float4(0.0f));
+  }
+  luisa::vector<Float4> chunks((dim + 3u) / 4u, make_float4(0.0f));
+  chunks[0u] = v4;
+  return SampledSpectrum::from_chunks(dim, std::move(chunks));
 }
 
 [[nodiscard]] Float3 evaluate_sms_caustics(
@@ -1040,19 +1009,29 @@ void compute_xyz3_bsdf_component_weights(
     const Var<RenderKernelParameters> &parameters,
     Bool &out_valid,
     Float3 *out_diffuse_weight,
-    Float3 *out_glossy_weight) noexcept {
+    Float3 *out_glossy_weight,
+    const SampledSpectrum *ext_path_throughput,
+    const SampledSpectrum *ext_light_shader) noexcept {
   const auto &scene = eval.scene;
   const bool need_weights =
       out_diffuse_weight != nullptr && out_glossy_weight != nullptr;
-  const bool is_xyz3 = eval.spectral_mode == contract::SpectralMode::xyz3;
+  const bool spectral = eval.is_spectral();
+  const bool is_xyz3 = spectral && eval.spectrum->is_xyz3();
+  const bool allow_neg_rgb = spectral && eval.spectrum->allows_negative_rgb();
+  const std::uint32_t spec_dim = spectral ? eval.spectrum->dimension() : 3u;
+  const char *outline_name =
+      is_xyz3 ? "sms_evaluate_xyz3"
+              : (spectral ? (spec_dim == 8u
+                                 ? "sms_evaluate_hero_8"
+                                 : (spec_dim == 1u ? "sms_evaluate_one"
+                                                   : "sms_evaluate_spectral"))
+                          : "sms_evaluate_rgb");
   Float3 result_rgb = make_float3(0.0f);
   Bool eval_valid = false;
   Float3 eval_diff_w = make_float3(0.0f);
   Float3 eval_gloss_w = make_float3(0.0f);
 
-  $outline_with_name(is_xyz3 ? "sms_evaluate_xyz3"
-                             : (eval.spectral_rendering ? "sms_evaluate_spectral"
-                                                        : "sms_evaluate_rgb")) {
+  $outline_with_name(outline_name) {
     const auto load_f4 = [](const std::array<Float4, kMaxChainLen> &arr,
                             Expr<std::uint32_t> idx) noexcept -> Float4 {
       Float4 res = arr[0u];
@@ -1128,20 +1107,22 @@ void compute_xyz3_bsdf_component_weights(
     }
 
     // Optional spectral context reconstructed from scalar u_lambda.
-    std::optional<cycles_spectrum::SpectralContext> spec_ctx;
-    Float hero_lambda = 550.0f;
-    Bool secondary_terminated = false;
-    if (eval.spectral_rendering && eval.spectral_tables) {
-      secondary_terminated =
-          (task.path_flags &
-           cycles_path_state::flag_spectral_secondary_terminated) != 0u;
-      spec_ctx.emplace(cycles_spectrum::make_spectral_context(
-          eval.spectral_tables.get(), eval.spectral_mode, task.u_lambda,
-          secondary_terminated));
-      hero_lambda = is_xyz3
-                        ? cycles_spectrum::xyz3_hero(*spec_ctx->lambdas_xyz,
-                                                     *spec_ctx->hero_index)
-                        : spec_ctx->wavelengths.lambdas.x;
+    const SampledSpectrum path_tp =
+        ext_path_throughput != nullptr
+            ? *ext_path_throughput
+            : reconstruct_caustic_canon_from_task4(spec_dim,
+                                                   task.path_throughput);
+    const SampledSpectrum light_sh_canon =
+        ext_light_shader != nullptr
+            ? *ext_light_shader
+            : reconstruct_caustic_canon_from_task4(spec_dim, task.light_shader);
+    const Float hero_cf =
+        (spectral && eval.spectrum->is_xyz3()) ? task.path_throughput.w
+                                               : Float{1.0f};
+    std::optional<SampledWavelengths> swl;
+    if (spectral) {
+      swl.emplace(eval.spectrum->reconstruct_wavelengths_from_u(
+          task.u_lambda, task.path_flags));
     }
 
     const PathCyclesSvmKernelGlobals kg_caster{
@@ -1155,14 +1136,13 @@ void compute_xyz3_bsdf_component_weights(
         false,
         nullptr,
         nullptr,
-        eval.spectral_rendering,
-        eval.spectral_mode};
+        spectral ? eval.spectrum.get() : nullptr};
 
     const svm_detail::ClosureTypeMask caster_closure_types =
         svm_detail::closure_types_for_kernel_features(
             scene->cycles_svm->kernel_features);
     const auto caster_pool_opts =
-        closure_pool_options_for_kg(kg_caster, eval.spectral_rendering);
+        closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u);
     const std::size_t closure_cap = std::clamp<std::size_t>(
         std::max<std::size_t>(
             scene->cycles_svm->compilation.max_surface_closures, 2u),
@@ -1176,7 +1156,7 @@ void compute_xyz3_bsdf_component_weights(
             Expr<bool> want_fixed_refl, Expr<bool> force_backfacing_from_v,
             Expr<bool> fixed_backfacing, Expr<bool> reject_wrong_side,
             SmsClosureSelection *out_sel, Float *out_alpha2,
-            Bool *out_is_beckmann, Float4 *out_weight,
+            Bool *out_is_beckmann, SampledSpectrum *out_weight,
             Bool &any_disp_out, Expr<bool> eval_weight_at_conv,
             Expr<float> cos_ih_eval, Expr<float> cos_hn_eval,
             Expr<float3> wo_eval, Expr<float> seed_alpha2_eval,
@@ -1194,8 +1174,9 @@ void compute_xyz3_bsdf_component_weights(
           &inst_gpu, &vertices, &normals);
       auto &sd = setup.shader_data;
       sd.closure = &closures;
-      if (spec_ctx) {
-        sd.spectral = *spec_ctx;
+      if (swl) {
+        sd.spectrum = eval.spectrum.get();
+        sd.wavelengths = *swl;
       }
       const svm::PathState state{
           svm::path_ray_visibility_diffuse |
@@ -1240,14 +1221,12 @@ void compute_xyz3_bsdf_component_weights(
               (actual_backfacing != fixed_backfacing)) {
             eta_d = 1.0f / max(eta_d, 1.0e-5f);
           };
-          if (spec_ctx) {
+          if (swl) {
             const Float abbe =
                 kg_caster.has_dispersive_materials()
                     ? kg_caster.shader_dispersion_abbe(sd.shader)
                     : Float{0.0f};
-            v.eta = cycles_spectrum::cauchy_ior(
-                        eta_d, abbe, make_float4(hero_lambda))
-                        .x;
+            v.eta = eval.spectrum->hero_ior(eta_d, abbe, *swl);
           } else {
             v.eta = eta_d;
           }
@@ -1266,7 +1245,8 @@ void compute_xyz3_bsdf_component_weights(
                   kg_caster, closures, c_idx, sd.shader, is_refl, cos_ih_eval,
                   cos_in_val, cos_on_val, cos_hn_eval, eta_d,
                   seed_alpha2_eval, seed_is_beck_eval,
-                  spec_ctx ? &*spec_ctx : nullptr, any_disp_out);
+                  spectral ? eval.spectrum.get() : nullptr,
+                  swl ? &*swl : nullptr, any_disp_out);
             };
           }
         };
@@ -1972,7 +1952,7 @@ void compute_xyz3_bsdf_component_weights(
               A_next[k] = make_float4(0.0f);
               B_cols[k] = make_float4(0.0f);
             }
-            Float4 chain_weight = make_float4(1.0f);
+            SampledSpectrum chain_weight = SampledSpectrum::one(spec_dim);
             Bool any_refr_dispersive = false;
             Bool chain_valid = true;
 
@@ -2033,7 +2013,7 @@ void compute_xyz3_bsdf_component_weights(
                                  .cycles_object = vi.cycles_object,
                                  .object_flags = 0u};
               CasterVertexVar unused_v{};
-              Float4 vert_w = make_float4(0.0f);
+              SampledSpectrum vert_w = SampledSpectrum::zero(spec_dim);
               const auto cos_ih_val = dot(cv.wi, cv.h);
               const auto cos_hn_val = dot(cv.h, vi.n);
               const Bool found_w = eval_sms_caster(
@@ -2053,7 +2033,7 @@ void compute_xyz3_bsdf_component_weights(
             chain_valid &= sens_ok;
 
             Float3 light_factor_rgb = make_float3(0.0f);
-            Float4 light_factor_spec = make_float4(0.0f);
+            SampledSpectrum light_factor_spec = SampledSpectrum::zero(spec_dim);
             Bool light_ok = false;
 
             $if(chain_valid) {
@@ -2109,11 +2089,12 @@ void compute_xyz3_bsdf_component_weights(
               };
 
               $if(light_ok & (scalar_eval_over_pdf > 0.0f)) {
-                Float4 shader_val =
-                    (is_xyz3 && spec_ctx)
-                        ? cycles_spectrum::xyz3_rotate_eval(
-                              task.light_shader.xyz(), *spec_ctx->hero_index)
-                        : task.light_shader;
+                Float3 shader_rgb = task.light_shader.xyz();
+                std::optional<SampledSpectrum> shader_spec;
+                if (spectral && swl) {
+                  shader_spec.emplace(
+                      eval.spectrum->to_eval_order(light_sh_canon, *swl));
+                }
                 $if(task.light_constant_shader == 0u) {
                   Var<DirectLightTaskCall> dl_task{};
                   dl_task.ray_origin = conv_plast;
@@ -2138,24 +2119,21 @@ void compute_xyz3_bsdf_component_weights(
                       task.transparent_depth.cast<std::uint16_t>();
                   dl_task.portal_depth =
                       task.portal_depth.cast<std::uint16_t>();
-                  if (eval.spectral_rendering && spec_ctx) {
-                    shader_val = eval.light_emission->evaluate_spectral(
-                        dl_task, parameters, *spec_ctx);
+                  if (spectral && swl) {
+                    *shader_spec = eval.light_emission->evaluate_spectral(
+                        dl_task, parameters, *eval.spectrum, *swl);
                   } else {
-                    shader_val = make_float4(
-                        eval.light_emission->evaluate(dl_task, parameters),
-                        0.0f);
+                    shader_rgb =
+                        eval.light_emission->evaluate(dl_task, parameters);
                   }
                 };
-                if (eval.spectral_rendering && spec_ctx) {
+                if (spectral && swl) {
                   const auto color_spec =
-                      cycles_spectrum::rgb_to_spectrum_reflectance(
-                          *spec_ctx->tables, light.color,
-                          spec_ctx->wavelengths.lambdas);
-                  light_factor_spec = color_spec * shader_val *
+                      eval.spectrum->decode_reflectance_eval(light.color, *swl);
+                  light_factor_spec = color_spec * *shader_spec *
                                       (light.power * scalar_eval_over_pdf);
                 } else {
-                  light_factor_rgb = light.color * shader_val.xyz() *
+                  light_factor_rgb = light.color * shader_rgb *
                                      (light.power * scalar_eval_over_pdf);
                 }
               };
@@ -2182,10 +2160,9 @@ void compute_xyz3_bsdf_component_weights(
                     false,
                     nullptr,
                     nullptr,
-                    eval.spectral_rendering,
-                    eval.spectral_mode};
-                const auto recv_pool_opts =
-                    closure_pool_options_for_kg(kg_recv, eval.spectral_rendering);
+                    spectral ? eval.spectrum.get() : nullptr};
+                const auto recv_pool_opts = closure_pool_options_for_kg(
+                    kg_recv, spectral ? spec_dim : 0u);
                 svm::ClosurePool recv_closures{closure_cap, recv_pool_opts};
                 const auto recv_cam_ray =
                     make_ray(task.receiver_p + task.receiver_wi,
@@ -2199,8 +2176,9 @@ void compute_xyz3_bsdf_component_weights(
                     task.ray_dD, task.ray_time, recv_lcg, parameters);
                 auto &sd_recv = recv_setup.shader_data;
                 sd_recv.closure = &recv_closures;
-                if (spec_ctx) {
-                  sd_recv.spectral = *spec_ctx;
+                if (swl) {
+                  sd_recv.spectrum = eval.spectrum.get();
+                  sd_recv.wavelengths = *swl;
                 }
                 const svm::PathState recv_state{
                     task.path_visibility,
@@ -2218,62 +2196,34 @@ void compute_xyz3_bsdf_component_weights(
                     kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
                     caster_closure_types);
 
-                if (is_xyz3 && spec_ctx) {
-                  const auto bsdf_spec = bsdf_eval.spectral_sum.value_or(
-                      make_float4(bsdf_eval.sum, 0.0f));
-                  const auto raw_rgb = eval_xyz3_caustic_raw_rgb(
-                      *eval.spectral_tables, *spec_ctx, task.path_throughput,
-                      bsdf_spec, chain_weight, light_factor_spec, G_term,
-                      hero_lambda, secondary_terminated, any_refr_dispersive);
-                  const auto finite_nz =
+                if (spectral && swl) {
+                  const auto bsdf_spec =
+                      bsdf_eval.spectral_sum.value_or(eval.spectrum->zero());
+                  const auto prod_eval =
+                      bsdf_spec * chain_weight * light_factor_spec * G_term;
+                  const auto raw_rgb = eval.spectrum->evaluate_caustic_rgb(
+                      path_tp, hero_cf, prod_eval, any_refr_dispersive, *swl);
+                  const auto valid_rgb =
+                      allow_neg_rgb ? any(raw_rgb != 0.0f) : any(raw_rgb > 0.0f);
+                  const auto finite_ok =
                       !(any(luisa::compute::isnan(raw_rgb)) |
                         any(luisa::compute::isinf(raw_rgb))) &
-                      any(raw_rgb != 0.0f);
-                  $if(finite_nz) {
-                    cd_rgb = raw_rgb;
+                      valid_rgb;
+                  $if(finite_ok) {
+                    cd_rgb = allow_neg_rgb ? raw_rgb
+                                           : max(raw_rgb, make_float3(0.0f));
                     cd_valid = true;
                     if (need_weights) {
-                      compute_xyz3_bsdf_component_weights(
-                          *eval.spectral_tables, *spec_ctx,
-                          eval.light_component_ratio, bsdf_spec,
+                      const auto bsdf_rgb = eval.spectrum->caustic_bsdf_to_rgb(
+                          bsdf_spec, any_refr_dispersive, *swl);
+                      const auto diff_rgb = eval.spectrum->caustic_bsdf_to_rgb(
                           bsdf_eval.spectral_diffuse.value_or(
-                              make_float4(bsdf_eval.diffuse, 0.0f)),
+                              eval.spectrum->zero()),
+                          any_refr_dispersive, *swl);
+                      const auto gloss_rgb = eval.spectrum->caustic_bsdf_to_rgb(
                           bsdf_eval.spectral_glossy.value_or(
-                              make_float4(bsdf_eval.glossy, 0.0f)),
-                          cd_diff_w, cd_gloss_w);
-                    }
-                  };
-                } else if (eval.spectral_rendering && spec_ctx) {
-                  const auto bsdf_spec = bsdf_eval.spectral_sum.value_or(
-                      make_float4(bsdf_eval.sum, 0.0f));
-                  const auto unclamped_spec = task.path_throughput * bsdf_spec *
-                                              chain_weight * light_factor_spec *
-                                              G_term;
-                  const auto raw_rgb = cycles_spectrum::spectrum_to_rgb(
-                      *eval.spectral_tables, unclamped_spec,
-                      spec_ctx->wavelengths,
-                      secondary_terminated | any_refr_dispersive);
-                  const auto finite_pos =
-                      !(any(luisa::compute::isnan(raw_rgb)) |
-                        any(luisa::compute::isinf(raw_rgb))) &
-                      any(raw_rgb > 0.0f);
-                  $if(finite_pos) {
-                    cd_rgb = max(raw_rgb, make_float3(0.0f));
-                    cd_valid = true;
-                    if (need_weights) {
-                      const auto bsdf_rgb = cycles_spectrum::spectrum_to_rgb(
-                          *eval.spectral_tables, bsdf_spec,
-                          spec_ctx->wavelengths, secondary_terminated);
-                      const auto diff_rgb = cycles_spectrum::spectrum_to_rgb(
-                          *eval.spectral_tables,
-                          bsdf_eval.spectral_diffuse.value_or(
-                              make_float4(bsdf_eval.diffuse, 0.0f)),
-                          spec_ctx->wavelengths, secondary_terminated);
-                      const auto gloss_rgb = cycles_spectrum::spectrum_to_rgb(
-                          *eval.spectral_tables,
-                          bsdf_eval.spectral_glossy.value_or(
-                              make_float4(bsdf_eval.glossy, 0.0f)),
-                          spec_ctx->wavelengths, secondary_terminated);
+                              eval.spectrum->zero()),
+                          any_refr_dispersive, *swl);
                       cd_diff_w =
                           eval.light_component_ratio(diff_rgb, bsdf_rgb);
                       cd_gloss_w =
@@ -2282,7 +2232,7 @@ void compute_xyz3_bsdf_component_weights(
                   };
                 } else {
                   const auto raw_rgb = task.path_throughput.xyz() *
-                                       bsdf_eval.sum * chain_weight.xyz() *
+                                       bsdf_eval.sum * chain_weight.vec3() *
                                        light_factor_rgb * G_term;
                   const auto finite_pos =
                       !(any(luisa::compute::isnan(raw_rgb)) |
@@ -2354,7 +2304,7 @@ void compute_xyz3_bsdf_component_weights(
           const auto clamped = eval.clamp_contribution(
               unbiased_rgb, task.path_depth + star_len,
               parameters.sample_clamp_direct, parameters.sample_clamp_indirect);
-          if (is_xyz3) {
+          if (allow_neg_rgb) {
             const auto ok = !(any(luisa::compute::isnan(clamped)) |
                               any(luisa::compute::isinf(clamped))) &
                             any(clamped != 0.0f);
@@ -2378,7 +2328,7 @@ void compute_xyz3_bsdf_component_weights(
           const auto clamped = eval.clamp_contribution(
               biased_accum, biased_max_depth,
               parameters.sample_clamp_direct, parameters.sample_clamp_indirect);
-          if (is_xyz3) {
+          if (allow_neg_rgb) {
             const auto ok = !(any(luisa::compute::isnan(clamped)) |
                               any(luisa::compute::isinf(clamped))) &
                             any(clamped != 0.0f);
@@ -2416,7 +2366,9 @@ Float3 CausticsTaskEvaluator::evaluate(
     const Var<RenderKernelParameters> &parameters,
     Bool &valid,
     Float3 *out_diffuse_weight,
-    Float3 *out_glossy_weight) const noexcept {
+    Float3 *out_glossy_weight,
+    const SampledSpectrum *ext_path_throughput,
+    const SampledSpectrum *ext_light_shader) const noexcept {
   valid = false;
   if (out_diffuse_weight != nullptr) {
     *out_diffuse_weight = make_float3(0.0f);
@@ -2434,7 +2386,8 @@ Float3 CausticsTaskEvaluator::evaluate(
       scene->caustics_caster_objects &&
       scene->caustics_caster_object_count > 0u) {
     return evaluate_sms_caustics(*this, task, parameters, valid,
-                                 out_diffuse_weight, out_glossy_weight);
+                                 out_diffuse_weight, out_glossy_weight,
+                                 ext_path_throughput, ext_light_shader);
   }
 
   Float3 result_rgb = make_float3(0.0f);
@@ -2443,11 +2396,19 @@ Float3 CausticsTaskEvaluator::evaluate(
   Float3 eval_gloss_w = make_float3(0.0f);
   const bool need_weights =
       out_diffuse_weight != nullptr && out_glossy_weight != nullptr;
-  const bool is_xyz3 = spectral_mode == contract::SpectralMode::xyz3;
+  const bool spectral = is_spectral();
+  const bool is_xyz3 = spectral && spectrum->is_xyz3();
+  const bool allow_neg_rgb = spectral && spectrum->allows_negative_rgb();
+  const std::uint32_t spec_dim = spectral ? spectrum->dimension() : 3u;
+  const char *outline_name =
+      is_xyz3 ? "mnee_evaluate_xyz3"
+              : (spectral ? (spec_dim == 8u
+                                 ? "mnee_evaluate_hero_8"
+                                 : (spec_dim == 1u ? "mnee_evaluate_one"
+                                                   : "mnee_evaluate_spectral"))
+                          : "mnee_evaluate_rgb");
 
-  $outline_with_name(is_xyz3 ? "mnee_evaluate_xyz3"
-                             : (spectral_rendering ? "mnee_evaluate_spectral"
-                                                   : "mnee_evaluate_rgb")) {
+  $outline_with_name(outline_name) {
     const auto load_f4 = [](const std::array<Float4, kMaxChainLen> &arr,
                             Expr<std::uint32_t> idx) noexcept -> Float4 {
       Float4 res = arr[0u];
@@ -2482,20 +2443,22 @@ Float3 CausticsTaskEvaluator::evaluate(
     };
 
     // Optional spectral context reconstructed from scalar u_lambda.
-    std::optional<cycles_spectrum::SpectralContext> spec_ctx;
-    Float hero_lambda = 550.0f;
-    Bool secondary_terminated = false;
-    if (spectral_rendering && spectral_tables) {
-      secondary_terminated =
-          (task.path_flags &
-           cycles_path_state::flag_spectral_secondary_terminated) != 0u;
-      spec_ctx.emplace(cycles_spectrum::make_spectral_context(
-          spectral_tables.get(), spectral_mode, task.u_lambda,
-          secondary_terminated));
-      hero_lambda = is_xyz3
-                        ? cycles_spectrum::xyz3_hero(*spec_ctx->lambdas_xyz,
-                                                     *spec_ctx->hero_index)
-                        : spec_ctx->wavelengths.lambdas.x;
+    const SampledSpectrum path_tp =
+        ext_path_throughput != nullptr
+            ? *ext_path_throughput
+            : reconstruct_caustic_canon_from_task4(spec_dim,
+                                                   task.path_throughput);
+    const SampledSpectrum light_sh_canon =
+        ext_light_shader != nullptr
+            ? *ext_light_shader
+            : reconstruct_caustic_canon_from_task4(spec_dim, task.light_shader);
+    const Float hero_cf =
+        (spectral && spectrum->is_xyz3()) ? task.path_throughput.w
+                                          : Float{1.0f};
+    std::optional<SampledWavelengths> swl;
+    if (spectral) {
+      swl.emplace(spectrum->reconstruct_wavelengths_from_u(task.u_lambda,
+                                                           task.path_flags));
     }
 
     const PathCyclesSvmKernelGlobals kg_caster{
@@ -2509,14 +2472,13 @@ Float3 CausticsTaskEvaluator::evaluate(
         false,
         nullptr,
         nullptr,
-        spectral_rendering,
-        spectral_mode};
+        spectral ? spectrum.get() : nullptr};
 
     const svm_detail::ClosureTypeMask caster_closure_types =
         svm_detail::closure_types_for_kernel_features(
             scene->cycles_svm->kernel_features);
     const auto caster_pool_opts =
-        closure_pool_options_for_kg(kg_caster, spectral_rendering);
+        closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u);
     const std::size_t closure_cap = std::clamp<std::size_t>(
         std::max<std::size_t>(
             scene->cycles_svm->compilation.max_surface_closures, 2u),
@@ -2525,7 +2487,7 @@ Float3 CausticsTaskEvaluator::evaluate(
     const auto eval_caster_hit =
         [&](const MnTraceHit &hit, const Var<luisa::compute::Ray> &ray,
             CasterVertexVar &v, Bool &found_refractive,
-            Bool &any_disp_out, Float4 *out_transmittance,
+            Bool &any_disp_out, SampledSpectrum *out_transmittance,
             Bool force_backfacing_from_v,
             Bool fixed_backfacing,
             Bool reject_wrong_side) noexcept {
@@ -2542,8 +2504,9 @@ Float3 CausticsTaskEvaluator::evaluate(
               &inst_gpu, &vertices, &normals);
           auto &sd = setup.shader_data;
           sd.closure = &closures;
-          if (spec_ctx) {
-            sd.spectral = *spec_ctx;
+          if (swl) {
+            sd.spectrum = spectrum.get();
+            sd.wavelengths = *swl;
           }
           const svm::PathState state{
               svm::path_ray_visibility_diffuse |
@@ -2581,14 +2544,12 @@ Float3 CausticsTaskEvaluator::evaluate(
                   (actual_backfacing != fixed_backfacing)) {
                 eta_d = 1.0f / max(eta_d, 1.0e-5f);
               };
-              if (spec_ctx) {
+              if (swl) {
                 const Float abbe =
                     kg_caster.has_dispersive_materials()
                         ? kg_caster.shader_dispersion_abbe(sd.shader)
                         : Float{0.0f};
-                v.eta = cycles_spectrum::cauchy_ior(
-                            eta_d, abbe, make_float4(hero_lambda))
-                            .x;
+                v.eta = spectrum->hero_ior(eta_d, abbe, *swl);
               } else {
                 v.eta = eta_d;
               }
@@ -2596,7 +2557,8 @@ Float3 CausticsTaskEvaluator::evaluate(
                 const auto cos_i = abs(dot(-ray->direction(), v.n));
                 *out_transmittance = eval_caster_transmission(
                     kg_caster, closures, sel.index, sd.shader, cos_i, eta_d,
-                    spec_ctx ? &*spec_ctx : nullptr, any_disp_out);
+                    spectral ? spectrum.get() : nullptr,
+                    swl ? &*swl : nullptr, any_disp_out);
               }
             };
           };
@@ -2931,7 +2893,7 @@ Float3 CausticsTaskEvaluator::evaluate(
         B_cols[k] = make_float4(0.0f);
       }
       Float eta_prod = 1.0f;
-      Float4 chain_transmittance = make_float4(1.0f);
+      SampledSpectrum chain_transmittance = SampledSpectrum::one(spec_dim);
       Bool any_dispersive = false;
       Bool chain_valid = true;
 
@@ -2974,7 +2936,7 @@ Float3 CausticsTaskEvaluator::evaluate(
                            .object_flags = 0u};
         CasterVertexVar unused_v{};
         Bool found_refr = false;
-        Float4 trans = make_float4(0.0f);
+        SampledSpectrum trans = SampledSpectrum::zero(spec_dim);
         eval_caster_hit(dummy_h, cam_ray, unused_v, found_refr, any_dispersive,
                         &trans, true, vi.backfacing, false);
         chain_valid &= found_refr;
@@ -2990,7 +2952,7 @@ Float3 CausticsTaskEvaluator::evaluate(
 
       // Evaluate light factor at the converged (last_v.p, last_wo).
       Float3 light_factor_rgb = make_float3(0.0f);
-      Float4 light_factor_spec = make_float4(0.0f);
+      SampledSpectrum light_factor_spec = SampledSpectrum::zero(spec_dim);
       Bool light_ok = false;
 
       $if(chain_valid) {
@@ -3041,11 +3003,11 @@ Float3 CausticsTaskEvaluator::evaluate(
         };
 
         $if(light_ok & (scalar_eval_over_pdf > 0.0f)) {
-          Float4 shader_val =
-              (is_xyz3 && spec_ctx)
-                  ? cycles_spectrum::xyz3_rotate_eval(task.light_shader.xyz(),
-                                                      *spec_ctx->hero_index)
-                  : task.light_shader;
+          Float3 shader_rgb = task.light_shader.xyz();
+          std::optional<SampledSpectrum> shader_spec;
+          if (spectral && swl) {
+            shader_spec.emplace(spectrum->to_eval_order(light_sh_canon, *swl));
+          }
           $if(task.light_constant_shader == 0u) {
             Var<DirectLightTaskCall> dl_task{};
             dl_task.ray_origin = last_v.p;
@@ -3068,25 +3030,21 @@ Float3 CausticsTaskEvaluator::evaluate(
             dl_task.transparent_depth =
                 task.transparent_depth.cast<std::uint16_t>();
             dl_task.portal_depth = task.portal_depth.cast<std::uint16_t>();
-            if (spectral_rendering && spec_ctx) {
-              shader_val = light_emission->evaluate_spectral(dl_task,
-                                                               parameters,
-                                                               *spec_ctx);
+            if (spectral && swl) {
+              *shader_spec = light_emission->evaluate_spectral(
+                  dl_task, parameters, *spectrum, *swl);
             } else {
-              shader_val = make_float4(
-                  light_emission->evaluate(dl_task, parameters), 0.0f);
+              shader_rgb = light_emission->evaluate(dl_task, parameters);
             }
           };
-          if (spectral_rendering && spec_ctx) {
+          if (spectral && swl) {
             const auto color_spec =
-                cycles_spectrum::rgb_to_spectrum_reflectance(
-                    *spec_ctx->tables, light.color,
-                    spec_ctx->wavelengths.lambdas);
-            light_factor_spec =
-                color_spec * shader_val * (light.power * scalar_eval_over_pdf);
+                spectrum->decode_reflectance_eval(light.color, *swl);
+            light_factor_spec = color_spec * *shader_spec *
+                                (light.power * scalar_eval_over_pdf);
           } else {
-            light_factor_rgb = light.color * shader_val.xyz() *
-                               (light.power * scalar_eval_over_pdf);
+            light_factor_rgb =
+                light.color * shader_rgb * (light.power * scalar_eval_over_pdf);
           }
         };
       };
@@ -3114,10 +3072,9 @@ Float3 CausticsTaskEvaluator::evaluate(
               false,
               nullptr,
               nullptr,
-              spectral_rendering,
-              spectral_mode};
+              spectral ? spectrum.get() : nullptr};
           const auto recv_pool_opts =
-              closure_pool_options_for_kg(kg_recv, spectral_rendering);
+              closure_pool_options_for_kg(kg_recv, spectral ? spec_dim : 0u);
           svm::ClosurePool recv_closures{closure_cap, recv_pool_opts};
           const auto recv_cam_ray = make_ray(
               task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
@@ -3129,8 +3086,9 @@ Float3 CausticsTaskEvaluator::evaluate(
               task.ray_dD, task.ray_time, recv_lcg, parameters);
           auto &sd_recv = recv_setup.shader_data;
           sd_recv.closure = &recv_closures;
-          if (spec_ctx) {
-            sd_recv.spectral = *spec_ctx;
+          if (swl) {
+            sd_recv.spectrum = spectrum.get();
+            sd_recv.wavelengths = *swl;
           }
           const svm::PathState recv_state{
               task.path_visibility,
@@ -3147,71 +3105,43 @@ Float3 CausticsTaskEvaluator::evaluate(
               kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
               caster_closure_types);
 
-          if (is_xyz3 && spec_ctx) {
-            const auto bsdf_spec = bsdf_eval.spectral_sum.value_or(
-                make_float4(bsdf_eval.sum, 0.0f));
-            const auto raw_rgb = eval_xyz3_caustic_raw_rgb(
-                *spectral_tables, *spec_ctx, task.path_throughput, bsdf_spec,
-                chain_transmittance, light_factor_spec, G_term, hero_lambda,
-                secondary_terminated, any_dispersive);
+          if (spectral && swl) {
+            const auto bsdf_spec =
+                bsdf_eval.spectral_sum.value_or(spectrum->zero());
+            const auto prod_eval =
+                bsdf_spec * chain_transmittance * light_factor_spec * G_term;
+            const auto raw_rgb = spectrum->evaluate_caustic_rgb(
+                path_tp, hero_cf, prod_eval, any_dispersive, *swl);
             const auto clamped = clamp_contribution(
                 raw_rgb, task.path_depth + chain_len,
                 parameters.sample_clamp_direct, parameters.sample_clamp_indirect);
-            const auto finite_nz =
+            const auto valid_rgb =
+                allow_neg_rgb ? any(clamped != 0.0f) : any(clamped > 0.0f);
+            const auto finite_ok =
                 !(any(luisa::compute::isnan(clamped)) |
                   any(luisa::compute::isinf(clamped))) &
-                any(clamped != 0.0f);
-            result_rgb = select(make_float3(0.0f), clamped, finite_nz);
-            eval_valid = finite_nz;
-            if (need_weights) {
-              compute_xyz3_bsdf_component_weights(
-                  *spectral_tables, *spec_ctx, light_component_ratio, bsdf_spec,
-                  bsdf_eval.spectral_diffuse.value_or(
-                      make_float4(bsdf_eval.diffuse, 0.0f)),
-                  bsdf_eval.spectral_glossy.value_or(
-                      make_float4(bsdf_eval.glossy, 0.0f)),
-                  eval_diff_w, eval_gloss_w);
-            }
-          } else if (spectral_rendering && spec_ctx) {
-            const auto bsdf_spec = bsdf_eval.spectral_sum.value_or(
-                make_float4(bsdf_eval.sum, 0.0f));
-            const auto unclamped_spec =
-                task.path_throughput * bsdf_spec * chain_transmittance *
-                light_factor_spec * G_term;
-            const auto raw_rgb = cycles_spectrum::spectrum_to_rgb(
-                *spectral_tables, unclamped_spec, spec_ctx->wavelengths,
-                secondary_terminated | any_dispersive);
-            const auto clamped = clamp_contribution(
-                raw_rgb, task.path_depth + chain_len,
-                parameters.sample_clamp_direct, parameters.sample_clamp_indirect);
-            const auto finite_pos =
-                !(any(luisa::compute::isnan(clamped)) |
-                  any(luisa::compute::isinf(clamped))) &
-                any(clamped > 0.0f);
+                valid_rgb;
             result_rgb = select(
-                make_float3(0.0f), max(clamped, make_float3(0.0f)), finite_pos);
-            eval_valid = finite_pos;
+                make_float3(0.0f),
+                allow_neg_rgb ? clamped : max(clamped, make_float3(0.0f)),
+                finite_ok);
+            eval_valid = finite_ok;
             if (need_weights) {
-              const auto bsdf_rgb = cycles_spectrum::spectrum_to_rgb(
-                  *spectral_tables, bsdf_spec, spec_ctx->wavelengths,
-                  secondary_terminated);
-              const auto diff_rgb = cycles_spectrum::spectrum_to_rgb(
-                  *spectral_tables,
-                  bsdf_eval.spectral_diffuse.value_or(
-                      make_float4(bsdf_eval.diffuse, 0.0f)),
-                  spec_ctx->wavelengths, secondary_terminated);
-              const auto gloss_rgb = cycles_spectrum::spectrum_to_rgb(
-                  *spectral_tables,
-                  bsdf_eval.spectral_glossy.value_or(
-                      make_float4(bsdf_eval.glossy, 0.0f)),
-                  spec_ctx->wavelengths, secondary_terminated);
+              const auto bsdf_rgb = spectrum->caustic_bsdf_to_rgb(
+                  bsdf_spec, any_dispersive, *swl);
+              const auto diff_rgb = spectrum->caustic_bsdf_to_rgb(
+                  bsdf_eval.spectral_diffuse.value_or(spectrum->zero()),
+                  any_dispersive, *swl);
+              const auto gloss_rgb = spectrum->caustic_bsdf_to_rgb(
+                  bsdf_eval.spectral_glossy.value_or(spectrum->zero()),
+                  any_dispersive, *swl);
               eval_diff_w = light_component_ratio(diff_rgb, bsdf_rgb);
               eval_gloss_w = light_component_ratio(gloss_rgb, bsdf_rgb);
             }
           } else {
             const auto unclamped_rgb =
                 task.path_throughput.xyz() * bsdf_eval.sum *
-                chain_transmittance.xyz() * light_factor_rgb * G_term;
+                chain_transmittance.vec3() * light_factor_rgb * G_term;
             const auto clamped = clamp_contribution(
                 unclamped_rgb, task.path_depth + chain_len,
                 parameters.sample_clamp_direct, parameters.sample_clamp_indirect);
@@ -3250,11 +3180,14 @@ Float3 CausticsTaskEvaluator::evaluate(
 
 void CausticsTaskEvaluator::evaluate_and_accumulate_atomic(
     const Var<CausticTaskCall> &task, const DirectLightTaskFilm &film,
-    const Var<RenderKernelParameters> &parameters) const noexcept {
+    const Var<RenderKernelParameters> &parameters,
+    const SampledSpectrum *ext_path_throughput,
+    const SampledSpectrum *ext_light_shader) const noexcept {
   Bool valid = false;
   Float3 diff_w = make_float3(0.0f);
   Float3 gloss_w = make_float3(0.0f);
-  const auto contrib = evaluate(task, parameters, valid, &diff_w, &gloss_w);
+  const auto contrib = evaluate(task, parameters, valid, &diff_w, &gloss_w,
+                                ext_path_throughput, ext_light_shader);
   $if(valid & any(contrib != 0.0f)) {
     atomic_accumulate_radiance(
         film.combined, film.volume_guiding_raw, task.pixel,
@@ -3275,11 +3208,14 @@ void CausticsTaskEvaluator::evaluate_and_accumulate_atomic(
 
 void CausticsTaskEvaluator::evaluate_and_accumulate_sample(
     PathSampleContext &sample, const Var<CausticTaskCall> &task,
-    const Var<RenderKernelParameters> &parameters) const noexcept {
+    const Var<RenderKernelParameters> &parameters,
+    const SampledSpectrum *ext_path_throughput,
+    const SampledSpectrum *ext_light_shader) const noexcept {
   Bool valid = false;
   Float3 diff_w = make_float3(0.0f);
   Float3 gloss_w = make_float3(0.0f);
-  const auto contrib = evaluate(task, parameters, valid, &diff_w, &gloss_w);
+  const auto contrib = evaluate(task, parameters, valid, &diff_w, &gloss_w,
+                                ext_path_throughput, ext_light_shader);
   $if(valid & any(contrib != 0.0f)) {
     sample.accumulate_radiance_at_state(
         contrib, task.path_flags, task.path_visibility, task.path_depth);
@@ -3304,12 +3240,8 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
           .light_emission = make_cycles_svm_light_emission_component(
               config.scene, config.camera_projection,
               config.reflective_caustics, config.refractive_caustics),
-          .spectral_tables =
-              config.spectral_rendering && config.scene ? config.scene->spectral_tables
-                                                        : nullptr,
+          .spectrum = config.spectrum,
           .camera_projection = config.camera_projection,
-          .spectral_rendering = config.spectral_rendering,
-          .spectral_mode = config.effective_spectral_mode(),
           .volume_guiding = config.volume_state != nullptr,
           .reflective_caustics = config.reflective_caustics,
           .refractive_caustics = config.refractive_caustics,

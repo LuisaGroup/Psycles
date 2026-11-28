@@ -6,7 +6,7 @@ namespace psycles::luisa_backend::detail {
 
 struct PreparedCyclesSvmSurfaceScatter {
   Float3 wo;
-  cycles_spectrum::Spectrum throughput_weight;
+  SampledSpectrum throughput_weight;
   Float3 diffuse_ratio;
   Float3 glossy_ratio;
   Float pdf;
@@ -24,8 +24,7 @@ struct PreparedCyclesSvmSurfaceScatter {
   std::optional<Float3> xyz3_next_pdf_ratio{};
 
   [[nodiscard]] static PreparedCyclesSvmSurfaceScatter
-  empty(contract::SpectralMode spectral_mode = contract::SpectralMode::none,
-        bool sms = false, bool xyz3_rough_dispersion = false) noexcept;
+  empty(const PathKernelConfig &config) noexcept;
   [[nodiscard]] Bool needs_triangle_ray_origin() const noexcept;
   void accept(const PreparedCyclesSvmSurfaceScatter &other,
               bool include_bssrdf) noexcept;

@@ -14,14 +14,14 @@ public:
     emit(PathSampleContext &sample) const noexcept override {
         auto &invocation = sample.invocation;
         const auto &config = invocation.config;
-        const auto &parameters = invocation.parameters;
-        const auto &sobol_table = invocation.sobol_table;
+        LUISA_ASSERT(config.sampler != nullptr,
+                     "PathBounceRandomStage requires a SamplerInstance.");
         const auto &sample_index = sample.sample_index;
         const auto &rng_hash = sample.rng_hash;
         const auto &rng_offset = sample.cycles_rng_offset;
 
-        const auto light_sample = cycles_sampler::sample_3d(
-            sobol_table, parameters.sobol_sequence_size, sample_index, rng_hash,
+        const auto light_sample = config.sampler->sample_3d(
+            sample_index, rng_hash,
             cycles_sampler::path_state_dimension(rng_offset,
                                                  tabulated_sobol::light_dimension));
         light_sample.set_name("path_bounce_light_sample");
@@ -37,8 +37,8 @@ public:
             selected_light = config.light_distribution_sample(light_sample.z);
         }
         selected_light.set_name("path_bounce_selected_light");
-        const auto light_terminate_sample = cycles_sampler::sample_1d(
-            sobol_table, parameters.sobol_sequence_size, sample_index, rng_hash,
+        const auto light_terminate_sample = config.sampler->sample_1d(
+            sample_index, rng_hash,
             cycles_sampler::path_state_dimension(
                 rng_offset, tabulated_sobol::light_terminate_dimension));
         light_terminate_sample.set_name("path_bounce_light_terminate_sample");

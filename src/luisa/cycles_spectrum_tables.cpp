@@ -586,13 +586,12 @@ void fill_xyz3_tables(SpectralTablesHost &tables) noexcept {
 
 } // namespace
 
-SpectralTablesHost build_spectral_tables_host(
+SpectralTablesHost build_spectral_base_tables_host(
     const contract::ShaderColorSpace &color_space) {
   const std::uint64_t cs_hash = hash_color_space(color_space);
   const auto cache_path = cache_file_path(cs_hash);
   SpectralTablesHost cached;
   if (try_load_cached(cache_path, cs_hash, cached)) {
-    fill_xyz3_tables(cached);
     return cached;
   }
 
@@ -764,8 +763,68 @@ SpectralTablesHost build_spectral_tables_host(
   }
 
   try_save_cached(cache_path, cs_hash, out);
-  fill_xyz3_tables(out);
   return out;
+}
+
+void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept {
+  if (!tables.xyz3_cdfinv.empty() && !tables.xyz3_collapse.empty()) {
+    return;
+  }
+  fill_xyz3_tables(tables);
+}
+
+SpectralTablesHost build_spectral_tables_host(
+    const contract::ShaderColorSpace &color_space) {
+  auto out = build_spectral_base_tables_host(color_space);
+  populate_xyz3_tables_host(out);
+  return out;
+}
+
+void upload_spectral_base_tables(
+    luisa::compute::Device &device, luisa::compute::Stream &stream,
+    const SpectralTablesHost &host, SpectralTablesGpu &gpu) {
+  if (gpu.cie_illuminant_buffer) {
+    return;
+  }
+  gpu.spec_xyz_to_r = host.spec_xyz_to_r;
+  gpu.spec_xyz_to_g = host.spec_xyz_to_g;
+  gpu.spec_xyz_to_b = host.spec_xyz_to_b;
+  gpu.rgb_to_y = host.rgb_to_y;
+  gpu.cie_illuminant_buffer =
+      device.create_buffer<luisa::float4>(host.cie_illuminant.size());
+  gpu.rgb2spec_buffer =
+      device.create_buffer<luisa::float4>(host.rgb2spec_coeffs.size());
+  gpu.blackbody_norm_buffer =
+      device.create_buffer<float>(host.blackbody_norm.size());
+  stream << gpu.cie_illuminant_buffer.copy_from(
+                luisa::span<const luisa::float4>{host.cie_illuminant})
+         << gpu.rgb2spec_buffer.copy_from(
+                luisa::span<const luisa::float4>{host.rgb2spec_coeffs})
+         << gpu.blackbody_norm_buffer.copy_from(
+                luisa::span<const float>{host.blackbody_norm})
+         << luisa::compute::synchronize();
+}
+
+void upload_spectral_xyz3_tables(
+    luisa::compute::Device &device, luisa::compute::Stream &stream,
+    SpectralTablesHost &host, SpectralTablesGpu &gpu) {
+  if (gpu.xyz3_cdfinv_buffer && gpu.xyz3_collapse_buffer) {
+    return;
+  }
+  populate_xyz3_tables_host(host);
+  gpu.xyz3_integral_ratio = host.xyz3_integral_ratio;
+  gpu.xyz3_to_r = host.xyz3_to_r;
+  gpu.xyz3_to_g = host.xyz3_to_g;
+  gpu.xyz3_to_b = host.xyz3_to_b;
+  gpu.xyz3_cdfinv_buffer =
+      device.create_buffer<luisa::float4>(host.xyz3_cdfinv.size());
+  gpu.xyz3_collapse_buffer =
+      device.create_buffer<luisa::float4>(host.xyz3_collapse.size());
+  stream << gpu.xyz3_cdfinv_buffer.copy_from(
+                luisa::span<const luisa::float4>{host.xyz3_cdfinv})
+         << gpu.xyz3_collapse_buffer.copy_from(
+                luisa::span<const luisa::float4>{host.xyz3_collapse})
+         << luisa::compute::synchronize();
 }
 
 std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
@@ -773,35 +832,8 @@ std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
     const contract::ShaderColorSpace &color_space) {
   auto host = build_spectral_tables_host(color_space);
   auto gpu = std::make_shared<SpectralTablesGpu>();
-  gpu->spec_xyz_to_r = host.spec_xyz_to_r;
-  gpu->spec_xyz_to_g = host.spec_xyz_to_g;
-  gpu->spec_xyz_to_b = host.spec_xyz_to_b;
-  gpu->rgb_to_y = host.rgb_to_y;
-  gpu->xyz3_integral_ratio = host.xyz3_integral_ratio;
-  gpu->xyz3_to_r = host.xyz3_to_r;
-  gpu->xyz3_to_g = host.xyz3_to_g;
-  gpu->xyz3_to_b = host.xyz3_to_b;
-  gpu->cie_illuminant_buffer =
-      device.create_buffer<luisa::float4>(host.cie_illuminant.size());
-  gpu->rgb2spec_buffer =
-      device.create_buffer<luisa::float4>(host.rgb2spec_coeffs.size());
-  gpu->blackbody_norm_buffer =
-      device.create_buffer<float>(host.blackbody_norm.size());
-  gpu->xyz3_cdfinv_buffer =
-      device.create_buffer<luisa::float4>(host.xyz3_cdfinv.size());
-  gpu->xyz3_collapse_buffer =
-      device.create_buffer<luisa::float4>(host.xyz3_collapse.size());
-  stream << gpu->cie_illuminant_buffer.copy_from(
-                luisa::span<const luisa::float4>{host.cie_illuminant})
-         << gpu->rgb2spec_buffer.copy_from(
-                luisa::span<const luisa::float4>{host.rgb2spec_coeffs})
-         << gpu->blackbody_norm_buffer.copy_from(
-                luisa::span<const float>{host.blackbody_norm})
-         << gpu->xyz3_cdfinv_buffer.copy_from(
-                luisa::span<const luisa::float4>{host.xyz3_cdfinv})
-         << gpu->xyz3_collapse_buffer.copy_from(
-                luisa::span<const luisa::float4>{host.xyz3_collapse})
-         << luisa::compute::synchronize();
+  upload_spectral_base_tables(device, stream, host, *gpu);
+  upload_spectral_xyz3_tables(device, stream, host, *gpu);
   return gpu;
 }
 

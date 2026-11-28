@@ -6,6 +6,7 @@
 #include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/spectrum.h>
 
 #include "cycles_svm_internal.h"
 #include "cycles_svm_microfacet_scattering.h"
@@ -39,13 +40,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
 class Xyz3MicrofacetKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
-  const spec::SpectralTablesGpu &_tables;
+  const b::SpectrumInstance *_spectrum;
   float _abbe;
 
 public:
-  Xyz3MicrofacetKernelGlobals(const spec::SpectralTablesGpu &tables,
+  Xyz3MicrofacetKernelGlobals(const b::SpectrumInstance *spectrum,
                               float abbe) noexcept
-      : _tables{tables}, _abbe{abbe} {}
+      : _spectrum{spectrum}, _abbe{abbe} {}
 
   [[nodiscard]] bool has_shadow_terminator_shading_offset()
       const noexcept override {
@@ -54,19 +55,12 @@ public:
   [[nodiscard]] bool may_have_thin_film() const noexcept override {
     return false;
   }
-  [[nodiscard]] bool is_spectral() const noexcept override { return true; }
-  [[nodiscard]] c::SpectralMode spectral_mode() const noexcept override {
-    return c::SpectralMode::xyz3;
-  }
-  [[nodiscard]] bool xyz3_rough_dispersion() const noexcept override {
-    return true;
+  [[nodiscard]] const b::SpectrumInstance *
+  spectrum() const noexcept override {
+    return _spectrum;
   }
   [[nodiscard]] bool has_dispersive_materials() const noexcept override {
     return true;
-  }
-  [[nodiscard]] const spec::SpectralTablesGpu *
-  spectral_tables() const noexcept override {
-    return &_tables;
   }
   [[nodiscard]] Float
   shader_dispersion_abbe(Expr<std::uint32_t>) const noexcept override {
@@ -460,7 +454,9 @@ struct Stats {
 [[nodiscard]] bool test_xyz3_lane_pdf_consistency(Device &device, Stream &stream,
                                                   std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  const auto tables = spec::upload_spectral_tables(device, stream, cs);
+  b::SpectrumTableCache spec_cache{device, stream, cs};
+  const auto xyz3_spec = b::SpectrumRegistry::instance().create(
+      spec_cache, {.kind = c::SpectrumKind::xyz3});
 
   constexpr std::uint32_t kN = 16u;
   auto out_sample_eval = device.create_buffer<luisa::float4>(kN);
@@ -477,9 +473,9 @@ struct Stats {
     const Float u0 = ((idx / 4u).cast<float>() + 0.31f) * 0.25f;
     const Float u1 = (((idx * 3u) % 4u).cast<float>() + 0.23f) * 0.25f;
 
-    const auto ctx = spec::make_spectral_context(
-        tables.get(), c::SpectralMode::xyz3, u_lambda, false);
-    const Xyz3MicrofacetKernelGlobals kg{*tables, 15.0f};
+    const auto swl =
+        xyz3_spec->reconstruct_wavelengths_from_u(u_lambda, UInt{0u});
+    const Xyz3MicrofacetKernelGlobals kg{xyz3_spec.get(), 15.0f};
     svm::MicrofacetClosure cl{};
     cl.common.weight = make_float3(1.0f);
     cl.common.type = closure::type_microfacet_ggx_glass;
@@ -498,14 +494,18 @@ struct Stats {
     const Float3 rnd = make_float3(u0, u1, 0.92f);
 
     const auto samp = svm_detail::bsdf_microfacet_ggx_sample_spectral(
-        kg, cl, Ng, wi, rnd, ctx, 15.0f);
+        kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
     const auto eval = svm_detail::bsdf_microfacet_ggx_eval_spectral(
-        kg, cl, wi, samp.wo, ctx, 15.0f);
+        kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
 
-    s_val.write(idx, samp.value);
-    e_val.write(idx, eval.value);
-    s_lpdf.write(idx, samp.lane_pdf.value_or(make_float4(samp.pdf)));
-    e_lpdf.write(idx, eval.lane_pdf.value_or(make_float4(eval.pdf)));
+    s_val.write(idx, samp.value.chunk_at(0u));
+    e_val.write(idx, eval.value.chunk_at(0u));
+    s_lpdf.write(idx, samp.lane_pdf.has_value()
+                          ? samp.lane_pdf->chunk_at(0u)
+                          : make_float4(samp.pdf));
+    e_lpdf.write(idx, eval.lane_pdf.has_value()
+                          ? eval.lane_pdf->chunk_at(0u)
+                          : make_float4(eval.pdf));
     meta.write(idx, make_float4(samp.pdf, eval.pdf, samp.label.cast<float>(),
                                 0.0f));
   };

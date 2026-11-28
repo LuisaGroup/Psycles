@@ -223,9 +223,7 @@ public:
         Float3 transport_normal = surface.point.geometric_normal;
         Bool valid = true;
         if (!may_have_burley) {
-            const auto entry_random = cycles_sampler::sample_2d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto entry_random = invocation.config.sampler->sample_2d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
@@ -238,9 +236,7 @@ public:
             transport_normal = context.shading.shading_normal;
         } else {
             $if(!is_burley) {
-                const auto entry_random = cycles_sampler::sample_2d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto entry_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
@@ -330,9 +326,7 @@ public:
         const auto is_burley =
             (path.path_flags & cycles_path_state::flag_subsurface_disk) != 0u;
         $if(is_burley) {
-            const auto random_disk = cycles_sampler::sample_2d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto random_disk = invocation.config.sampler->sample_2d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(rng_offset, 0u));
@@ -384,12 +378,17 @@ public:
 
             Float4 spectral_radius = make_float4(0.0f);
             if (path.is_spectral()) {
-                const auto ctx = path.spectral_context();
-                const auto sec_term = path.spectral_lane_terminated();
-                const auto r4 = max(
-                    cycles_spectrum::scale_invariant_rgb_to_spectrum(
-                        *ctx->tables, state.radius, ctx->wavelengths.lambdas),
-                    make_float4(0.0f));
+                const auto sec_term =
+                    path.spectrum().dimension() == 1u
+                        ? Bool{true}
+                        : (path.is_xyz3()
+                               ? Bool{false}
+                               : path.spectral_secondary_terminated());
+                const auto r4 =
+                    clamp_nonnegative(path.spectrum().decode_scale_invariant_eval(
+                                          state.radius,
+                                          path.effective_wavelengths()))
+                        .chunk_at(0u);
                 spectral_radius = select(
                     r4, make_float4(r4.x, 0.0f, 0.0f, 0.0f), sec_term);
             }
@@ -580,7 +579,11 @@ public:
                 };
                 const auto sec_term = [&]() noexcept -> Bool {
                     if constexpr (Spectral) {
-                        return path.spectral_lane_terminated();
+                        return path.spectrum().dimension() == 1u
+                                   ? Bool{true}
+                                   : (path.is_xyz3()
+                                          ? Bool{false}
+                                          : path.spectral_secondary_terminated());
                     } else {
                         return false;
                     }
@@ -665,9 +668,7 @@ public:
                     weight_sum += avg_weight(weight);
                 }
 
-                const auto resample_random = cycles_sampler::sample_1d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto resample_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(rng_offset, 1u));
@@ -700,10 +701,11 @@ public:
                         selected_weight * weight_sum /
                         max(selected_sample_weight, 1.0e-20f);
                     if constexpr (Spectral) {
-                        throughput *= path.spectrum_from_eval(weight_factor);
+                        throughput *=
+                            path.spectrum_canon_from_chunk0(weight_factor);
                     } else {
-                        throughput = cycles_spectrum::Spectrum::from_rgb_raw(
-                            throughput.rgb() * weight_factor);
+                        throughput = SampledSpectrum::from_vec3(
+                            throughput.vec3() * weight_factor);
                     }
                     pending_hit.store_surface(
                         hit_instances[selected_index],

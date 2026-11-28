@@ -450,7 +450,7 @@ void PathKernelPipeline::emit(
           [&](DirectLightingContext &lighting) noexcept
           -> DirectLightTransportState {
         auto transport =
-            DirectLightTransportState::empty(config.effective_spectral_mode());
+            DirectLightTransportState::empty(config.spectrum.get());
         if (!_impl->direct_light_transport) {
           return transport;
         }
@@ -471,7 +471,7 @@ void PathKernelPipeline::emit(
                      cycles_closure::runtime_bsdf_has_transmission) != 0u);
               }
               auto direct_light =
-                  DirectLightSampleState::empty(config.effective_spectral_mode());
+                  DirectLightSampleState::empty(config.spectrum.get());
               std::vector<std::unique_ptr<DirectLightProvider>> light_providers;
               light_providers.reserve(_impl->direct_lighting.size());
               for (const auto &component : _impl->direct_lighting) {
@@ -535,16 +535,14 @@ void PathKernelPipeline::emit(
                   $if(emit_caustic) {
                     Var<CausticTaskCall> caustic_task{};
                     caustic_task.path_throughput =
-                        config.is_hero4()
-                            ? sample.throughput.lanes()
-                            : (config.is_xyz3()
-                                   ? make_float4(sample.throughput.xyz3(),
-                                                 sample.xyz3_hero_caustic_factor())
-                                   : make_float4(sample.throughput.rgb(), 0.0f));
+                        config.is_xyz3()
+                            ? make_float4(sample.throughput.vec3(),
+                                          sample.hero_caustic_factor())
+                            : sample.throughput.chunk_at(0u);
                     caustic_task.light_shader =
-                        config.is_hero4()
-                            ? direct_light.spectral_light_shader.value_or(
-                                  make_float4(direct_light.light_shader, 0.0f))
+                        (config.is_spectral() &&
+                         direct_light.spectral_light_shader.has_value())
+                            ? direct_light.spectral_light_shader->chunk_at(0u)
                             : make_float4(direct_light.light_shader, 0.0f);
                     caustic_task.receiver_p = lighting.surface.hit_position;
                     caustic_task.ray_time = lighting.surface.point.time;
@@ -596,27 +594,34 @@ void PathKernelPipeline::emit(
                     caustic_task.rng_hash = sample.rng_hash;
                     caustic_task.rng_offset = sample.cycles_rng_offset;
                     caustic_task.u_lambda =
-                        (config.spectral_rendering &&
-                         sample.spectral_u_lambda.has_value())
-                            ? *sample.spectral_u_lambda
+                        (config.is_spectral() &&
+                         sample.spectrum_state.u_lambda.has_value())
+                            ? *sample.spectrum_state.u_lambda
                             : Float{0.0f};
+                    const SampledSpectrum *ext_tp =
+                        config.is_spectral() ? &sample.throughput : nullptr;
+                    const SampledSpectrum *ext_ls =
+                        (config.is_spectral() &&
+                         direct_light.spectral_light_shader.has_value())
+                            ? &*direct_light.spectral_light_shader
+                            : nullptr;
                     if (config.caustics_task_sink) {
                       config.caustics_task_sink->emit(
                           caustic_task,
-                          sample.invocation.parameters.wavefront_frame_capacity);
+                          sample.invocation.parameters.wavefront_frame_capacity,
+                          ext_tp, ext_ls);
                     } else if (_impl->caustics_evaluator.has_value()) {
                       _impl->caustics_evaluator->evaluate_and_accumulate_sample(
-                          sample, caustic_task, sample.invocation.parameters);
+                          sample, caustic_task, sample.invocation.parameters,
+                          ext_tp, ext_ls);
                     }
                   };
                 };
               }
 
-              auto evaluation =
-                  SurfaceEvaluation::zero(config.spectral_rendering);
-              if (config.xyz3_rough_dispersion()) {
-                evaluation.spectral_lane_pdf.emplace(make_float4(0.0f));
-              }
+              auto evaluation = SurfaceEvaluation::zero(
+                  config.spectrum.get(),
+                  config.scene && config.scene->has_dispersive_materials);
               $if(direct_light.valid) {
                 if (prof != nullptr) {
                   prof->bump(MegakernelStageProfileState::count_nee_evals);
@@ -629,14 +634,10 @@ void PathKernelPipeline::emit(
               };
               $if(direct_light.valid) {
                 const auto cycles_mis_weight =
-                    config.is_xyz3() && evaluation.spectral_lane_pdf.has_value()
-                        ? config.light_transport.nee_light_weight(
-                              direct_light.pdf,
-                              sample.xyz3_mis_pdf(
-                                  evaluation.pdf,
-                                  evaluation.spectral_lane_pdf))
-                        : config.light_transport.nee_light_weight(
-                              direct_light.pdf, evaluation.pdf);
+                    config.light_transport.nee_light_weight(
+                        direct_light.pdf,
+                        sample.mis_pdf(evaluation.pdf,
+                                       evaluation.spectral_lane_pdf));
                 _impl->direct_light_trace->record_evaluation(
                     bounce,
                     {.distance = direct_light.distance,
@@ -647,72 +648,43 @@ void PathKernelPipeline::emit(
                      .glossy = evaluation.glossy_f});
                 const auto mis_weight = select(1.0f, cycles_mis_weight,
                                                direct_light.apply_mis);
-                if (config.is_hero4()) {
-                  const auto eval_spec =
-                      evaluation.spectral_f.value_or(make_float4(evaluation.f, 0.0f));
+                if (config.is_spectral()) {
+                  const auto &spec = sample.spectrum();
+                  const auto eval_spec = sample.spectrum_from_eval(
+                      evaluation.spectral_f.value_or(spec.zero()));
                   const auto rad_spec =
                       direct_light.spectral_radiometric_weight.value_or(
-                          make_float4(direct_light.radiometric_weight, 0.0f));
+                          spec.one());
                   const auto shader_spec =
-                      direct_light.spectral_light_shader.value_or(
-                          make_float4(direct_light.light_shader, 0.0f));
+                      direct_light.spectral_light_shader.value_or(spec.zero());
                   const auto constant_emission_factor_spec =
-                      select(make_float4(1.0f), shader_spec,
-                             direct_light.constant_light_shader);
+                      spec_select(spec.one(), shader_spec,
+                                  direct_light.constant_light_shader);
                   const auto weighted_bsdf_spec =
                       eval_spec * rad_spec * constant_emission_factor_spec *
                       (mis_weight / direct_light.normalization_pdf);
+                  const auto trace_w =
+                      weighted_bsdf_spec.is_vec3()
+                          ? weighted_bsdf_spec.vec3()
+                          : (weighted_bsdf_spec.is_scalar()
+                                 ? make_float3(weighted_bsdf_spec.scalar())
+                                 : weighted_bsdf_spec.chunk_at(0u).xyz());
                   _impl->direct_light_trace->record_weighted_bsdf(
-                      bounce, weighted_bsdf_spec.xyz());
-                  $if(any(weighted_bsdf_spec != 0.0f)) {
+                      bounce, trace_w);
+                  $if(any_nonzero(weighted_bsdf_spec)) {
                     if (prof != nullptr) {
                       prof->bump(MegakernelStageProfileState::count_shadow_traces);
                     }
                     const auto deferred_light_shader_spec =
-                        select(shader_spec, make_float4(1.0f),
-                               direct_light.constant_light_shader);
+                        spec_select(shader_spec, spec.one(),
+                                    direct_light.constant_light_shader);
                     transport.accept(
-                        evaluation,
-                        cycles_spectrum::Spectrum::from_lanes(weighted_bsdf_spec),
-                        cycles_spectrum::Spectrum::from_lanes(deferred_light_shader_spec),
-                        direct_light.direction, direct_light.target_position,
-                        direct_light.distant, direct_light.light_object,
-                        direct_light.light_primitive, direct_light.shader_flags,
-                        direct_light.constant_light_shader);
-                    transport.light_terminate_sample =
-                        random.light_terminate_sample;
-                  };
-                } else if (config.is_xyz3()) {
-                  const auto ctx = sample.spectral_context();
-                  const auto eval_xyz3 =
-                      evaluation.spectral_f.has_value()
-                          ? sample.spectrum_from_eval(*evaluation.spectral_f).xyz3()
-                          : evaluation.f;
-                  const auto constant_emission_factor =
-                      select(make_float3(1.0f), direct_light.light_shader,
-                             direct_light.constant_light_shader);
-                  const auto weighted_bsdf_xyz3 =
-                      eval_xyz3 * direct_light.radiometric_weight *
-                      constant_emission_factor *
-                      (mis_weight / direct_light.normalization_pdf);
-                  _impl->direct_light_trace->record_weighted_bsdf(
-                      bounce, weighted_bsdf_xyz3);
-                  $if(any(weighted_bsdf_xyz3 != 0.0f)) {
-                    if (prof != nullptr) {
-                      prof->bump(MegakernelStageProfileState::count_shadow_traces);
-                    }
-                    const auto deferred_light_shader_xyz3 =
-                        select(direct_light.light_shader, make_float3(1.0f),
-                               direct_light.constant_light_shader);
-                    transport.accept(
-                        evaluation,
-                        cycles_spectrum::Spectrum::from_xyz3(weighted_bsdf_xyz3),
-                        cycles_spectrum::Spectrum::from_xyz3(
-                            deferred_light_shader_xyz3),
-                        direct_light.direction, direct_light.target_position,
-                        direct_light.distant, direct_light.light_object,
-                        direct_light.light_primitive, direct_light.shader_flags,
-                        direct_light.constant_light_shader, &*ctx);
+                        evaluation, weighted_bsdf_spec,
+                        deferred_light_shader_spec, direct_light.direction,
+                        direct_light.target_position, direct_light.distant,
+                        direct_light.light_object, direct_light.light_primitive,
+                        direct_light.shader_flags,
+                        direct_light.constant_light_shader, &sample);
                     transport.light_terminate_sample =
                         random.light_terminate_sample;
                   };
@@ -923,10 +895,8 @@ void PathKernelPipeline::emit(
         VolumeStackEntry merged_volume_entry{};
         Bool merged_surface_has_volume = false;
         auto merged_transport =
-            DirectLightTransportState::empty(config.effective_spectral_mode());
-        auto merged_scatter = PreparedCyclesSvmSurfaceScatter::empty(
-            config.effective_spectral_mode(), config.caustics_is_sms(),
-            config.xyz3_rough_dispersion());
+            DirectLightTransportState::empty(config.spectrum.get());
+        auto merged_scatter = PreparedCyclesSvmSurfaceScatter::empty(config);
 
         Bool vt_outer_break = false;
         Bool vt_outer_continue = false;
@@ -1410,13 +1380,13 @@ namespace {
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
-    const UInt &sample_first, const BufferFloat4 &sobol_table,
+    const UInt &sample_first,
     const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
   return begin_path_kernel(
       config, film_accumulation, std::move(pixel), combined, normal, albedo,
       light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, sample_first, sobol_table, filter_table, parameters);
+      path_trace, sample_first, filter_table, parameters);
 }
 
 // The one authoritative host path-tracing wrapper. Sample-loop organization
@@ -1442,7 +1412,7 @@ void emit_serial_path_program(
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
     const UInt &sample_first, const UInt &samples,
-    const BufferFloat4 &sobol_table, const BufferFloat &filter_table,
+    const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
   const auto initial_t0 = config.megakernel_stage_profile_buffer != nullptr
                               ? luisa::compute::device_clock()
@@ -1461,7 +1431,7 @@ void emit_serial_path_program(
                       : PathFilmAccumulation::serial,
       pixel, combined, normal, albedo, light_passes, sample_count,
       volume_guiding_raw, volume_guiding_denoised, path_trace, sample_first,
-      sobol_table, filter_table, parameters);
+      filter_table, parameters);
   if (config.megakernel_stage_profile_buffer != nullptr) {
     auto state = std::make_shared<MegakernelStageProfileState>();
     for (std::uint32_t i = 0u; i < MegakernelStageProfileState::stage_count; ++i) {
@@ -1549,7 +1519,7 @@ void emit_per_sample_path_program(
     const BufferFloat4 &light_passes, const BufferUInt &sample_count,
     const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
-    const UInt &sample_first, const BufferFloat4 &sobol_table,
+    const UInt &sample_first,
     const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
   UInt pixel;
@@ -1594,7 +1564,7 @@ void emit_per_sample_path_program(
   auto invocation = make_path_invocation(
       config, PathFilmAccumulation::atomic, pixel, combined, normal, albedo,
       light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, sample_first, sobol_table, filter_table, parameters);
+      path_trace, sample_first, filter_table, parameters);
   emit_path_sample(pipeline, invocation, sub_spp_index, cut_policy);
   invocation.write_film();
 }
@@ -1653,7 +1623,7 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept {
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
           BufferFloat4 path_trace, UInt sample_first, UInt samples,
-          BufferFloat4 sobol_table, BufferFloat filter_table,
+          BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         // Keep neighboring image rows in the same SIMD groups. This matches
         // the spatially coherent per-sample topology while preserving the
@@ -1662,7 +1632,7 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept {
         emit_serial_path_program(config, pipeline, combined, normal, albedo,
                                  light_passes, sample_count, volume_guiding_raw,
                                  volume_guiding_denoised, path_trace,
-                                 sample_first, samples, sobol_table,
+                                 sample_first, samples,
                                  filter_table, parameters);
       };
   return kernel;
@@ -1678,7 +1648,7 @@ build_path_sample_kernel(const PathKernelConfig &config) noexcept {
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
           BufferFloat4 path_trace, UInt sample_first, UInt,
-          BufferFloat4 sobol_table, BufferFloat filter_table,
+          BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         // Keep one sample plane per block. This avoids placing multiple
         // writers for the same pixel in a block and is a clean topology
@@ -1688,7 +1658,7 @@ build_path_sample_kernel(const PathKernelConfig &config) noexcept {
         emit_per_sample_path_program(
             config, pipeline, PathCoroutineCutPolicy::none, combined, normal,
             albedo, light_passes, sample_count, volume_guiding_raw,
-            volume_guiding_denoised, path_trace, sample_first, sobol_table,
+            volume_guiding_denoised, path_trace, sample_first,
             filter_table, parameters);
       };
   return kernel;
@@ -1705,13 +1675,13 @@ RenderCoroutine build_path_coroutine(const PathKernelConfig &config,
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
           BufferFloat4 path_trace, UInt sample_first, UInt samples,
-          BufferFloat4 sobol_table, BufferFloat filter_table,
+          BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         static_cast<void>(samples);
         emit_per_sample_path_program(
             config, pipeline, cut_policy, combined, normal, albedo,
             light_passes, sample_count, volume_guiding_raw,
-            volume_guiding_denoised, path_trace, sample_first, sobol_table,
+            volume_guiding_denoised, path_trace, sample_first,
             filter_table, parameters);
       }};
 }

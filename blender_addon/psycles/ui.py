@@ -105,14 +105,33 @@ class PSYCLES_RENDER_PT_sampling(_PsyclesPanelBase, bpy.types.Panel):
         col.prop(cscene, "use_animated_seed")
 
         col = layout.column(align=True)
+        col.prop(ps, "sampler_model")
         col.prop(ps, "progressive_chunk_samples")
         col.prop(ps, "viewport_start_samples")
+
+
+class PSYCLES_RENDER_PT_spectral(_PsyclesPanelBase, bpy.types.Panel):
+    bl_label = "Spectral & Caustics"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 3
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+
+        ps = context.scene.psycles
+        layout.prop(ps, "spectrum_model")
+        layout.prop(ps, "caustics_method")
+        if ps.caustics_method == "SMS":
+            layout.prop(ps, "sms_unbiased")
+            layout.prop(ps, "sms_max_trials")
 
 
 class PSYCLES_RENDER_PT_light_paths(_PsyclesPanelBase, bpy.types.Panel):
     bl_label = "Light Paths"
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 3
+    bl_order = 4
 
     def draw(self, context: Any) -> None:
         layout = self.layout
@@ -142,7 +161,7 @@ class PSYCLES_RENDER_PT_light_paths(_PsyclesPanelBase, bpy.types.Panel):
 class PSYCLES_RENDER_PT_film(_PsyclesPanelBase, bpy.types.Panel):
     bl_label = "Film"
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 4
+    bl_order = 5
 
     def draw(self, context: Any) -> None:
         layout = self.layout
@@ -158,11 +177,35 @@ class PSYCLES_RENDER_PT_film(_PsyclesPanelBase, bpy.types.Panel):
             layout.prop(cscene, "filter_width", text="Filter Width")
 
 
+class PSYCLES_MATERIAL_PT_spectral(_PsyclesPanelBase, bpy.types.Panel):
+    bl_context = "material"
+    bl_label = "Spectral Dispersion"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 10
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return (
+            super().poll(context)
+            and getattr(context, "material", None) is not None
+        )
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        mat = context.material
+        if mat is not None and hasattr(mat, "psycles"):
+            layout.prop(mat.psycles, "dispersion_abbe")
+
+
 _CUSTOM_CLASSES = (
     PSYCLES_RENDER_PT_device,
     PSYCLES_RENDER_PT_sampling,
+    PSYCLES_RENDER_PT_spectral,
     PSYCLES_RENDER_PT_light_paths,
     PSYCLES_RENDER_PT_film,
+    PSYCLES_MATERIAL_PT_spectral,
 )
 
 

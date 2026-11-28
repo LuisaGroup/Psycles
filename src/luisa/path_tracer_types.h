@@ -444,7 +444,6 @@ struct RenderKernelParameters {
     luisa::uint full_width{};
     luisa::uint full_height{};
     luisa::uint seed{};
-    luisa::uint sobol_sequence_size{};
     luisa::uint max_bounces{};
     luisa::uint min_bounces{};
     luisa::uint max_diffuse_bounces{};
@@ -687,7 +686,6 @@ LUISA_STRUCT(
     full_width,
     full_height,
     seed,
-    sobol_sequence_size,
     max_bounces,
     min_bounces,
     max_diffuse_bounces,

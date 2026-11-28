@@ -128,7 +128,8 @@ stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
   return base + delta;
 }
 
-Stack::Stack(std::size_t size, bool direct_jit_mode, bool spectral) noexcept
+Stack::Stack(std::size_t size, bool direct_jit_mode,
+             std::uint32_t spectral_dim) noexcept
     : _size{size}, _direct_jit{direct_jit_mode} {
   if (_direct_jit) {
     auto *fb = luisa::compute::detail::FunctionBuilder::current();
@@ -138,25 +139,26 @@ Stack::Stack(std::size_t size, bool direct_jit_mode, bool spectral) noexcept
   } else {
     _array.emplace(size);
   }
-  if (spectral) {
+  if (spectral_dim > 0u) {
     _spectral_slots.emplace(std::array<SpectralSlot, 2u>{
         SpectralSlot{.offset = static_cast<std::uint32_t>(SVM_STACK_INVALID),
-                     .spd = luisa::compute::make_float4(0.0f)},
+                     .spd = SampledSpectrum::zero(spectral_dim)},
         SpectralSlot{.offset = static_cast<std::uint32_t>(SVM_STACK_INVALID),
-                     .spd = luisa::compute::make_float4(0.0f)}});
+                     .spd = SampledSpectrum::zero(spectral_dim)}});
   }
 }
 
-Stack::Stack(std::size_t size, bool spectral) noexcept
-    : Stack{size, false, spectral} {}
+Stack::Stack(std::size_t size, std::uint32_t spectral_dim) noexcept
+    : Stack{size, false, spectral_dim} {}
 
-Stack Stack::direct_jit(std::size_t size, bool spectral) noexcept {
-  return Stack{size, true, spectral};
+Stack Stack::direct_jit(std::size_t size,
+                        std::uint32_t spectral_dim) noexcept {
+  return Stack{size, true, spectral_dim};
 }
 
 void Stack::record_spectral_slot(
     luisa::compute::Expr<std::uint32_t> offset,
-    luisa::compute::Expr<luisa::float4> spd) noexcept {
+    const SampledSpectrum &spd) noexcept {
   using namespace luisa::compute;
   if (!_spectral_slots.has_value()) {
     return;
@@ -172,9 +174,9 @@ void Stack::record_spectral_slot(
   const Bool write0 = victim == 0u ? (hit0 | miss) : hit0;
   const Bool write1 = victim == 1u ? (hit1 | miss) : hit1;
   slots[0u].offset = select(slots[0u].offset, target, write0);
-  slots[0u].spd = select(slots[0u].spd, spd, write0);
+  slots[0u].spd = spec_select(slots[0u].spd, spd, write0);
   slots[1u].offset = select(slots[1u].offset, target, write1);
-  slots[1u].spd = select(slots[1u].spd, spd, write1);
+  slots[1u].spd = spec_select(slots[1u].spd, spd, write1);
 }
 
 void Stack::invalidate_spectral_slot(
@@ -196,7 +198,7 @@ void Stack::invalidate_spectral_slot(
 
 luisa::compute::Bool Stack::try_load_spectral_slot(
     luisa::compute::Expr<std::uint32_t> offset,
-    luisa::compute::Float4 &out_spd) const noexcept {
+    SampledSpectrum &out_spd) const noexcept {
   using namespace luisa::compute;
   if (!_spectral_slots.has_value() ||
       (_direct_jit && !_spectral_slot_recorded)) {
@@ -208,8 +210,8 @@ luisa::compute::Bool Stack::try_load_spectral_slot(
       target != static_cast<std::uint32_t>(SVM_STACK_INVALID);
   const Bool hit0 = valid_target & (slots[0u].offset == target);
   const Bool hit1 = valid_target & !hit0 & (slots[1u].offset == target);
-  out_spd = select(out_spd, slots[1u].spd, hit1);
-  out_spd = select(out_spd, slots[0u].spd, hit0);
+  out_spd = spec_select(out_spd, slots[1u].spd, hit1);
+  out_spd = spec_select(out_spd, slots[0u].spd, hit0);
   return hit0 | hit1;
 }
 

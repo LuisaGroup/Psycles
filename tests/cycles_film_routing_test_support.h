@@ -46,7 +46,6 @@ inline void record(const PathKernelConfig &config,
                                   .volume_guiding_denoised = state,
                                   .path_trace = weights,
                                   .sample_first = first,
-                                  .sobol_table = film,
                                   .filter_table = unused,
                                   .parameters = parameters};
   invocation.pixel = 0;

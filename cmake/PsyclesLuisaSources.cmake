@@ -50,6 +50,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_spectral.cpp
     src/luisa/cycles_spectrum.cpp
     src/luisa/cycles_spectrum_tables.cpp
+    src/luisa/spectrum/sampled_spectrum.cpp
     src/luisa/cycles_svm_volume_attribute.cpp
     src/luisa/cycles_svm_stack.cpp
     src/luisa/cycles_svm_transform.cpp
@@ -223,4 +224,13 @@ set(PSYCLES_LUISA_RUNTIME_SOURCES
     src/luisa/virtual_texture_cache_prepack.cpp
     src/luisa/virtual_texture_cache_service.cpp
     src/luisa/virtual_texture_preflight.cpp
-    src/luisa/volume_guiding_filter.cpp)
+    src/luisa/volume_guiding_filter.cpp
+    src/luisa/spectrum/spectrum_registry.cpp
+    src/luisa/spectrum/srgb_spectrum.cpp
+    src/luisa/spectrum/xyz3_spectrum.cpp
+    src/luisa/spectrum/hero_spectrum.cpp
+    src/luisa/sampler/sampler_registry.cpp
+    src/luisa/sampler/tabulated_sobol_sampler.cpp
+    src/luisa/sampler/sobol_burley_sampler.cpp
+    src/luisa/sampler/pmj02bn_sampler.cpp
+    src/luisa/sampler/independent_sampler.cpp)

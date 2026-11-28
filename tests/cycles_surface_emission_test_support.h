@@ -57,7 +57,6 @@ inline void record(const PathKernelConfig &config, PathFilmAccumulation mode,
                                   .volume_guiding_denoised = counts,
                                   .path_trace = trace,
                                   .sample_first = first,
-                                  .sobol_table = film,
                                   .filter_table = dummy,
                                   .parameters = parameters};
   invocation.pixel = 0;
@@ -65,7 +64,8 @@ inline void record(const PathKernelConfig &config, PathFilmAccumulation mode,
   PathSampleContext sample{.invocation = invocation};
   sample.ray =
       make_ray(make_float3(0, 0, 1), make_float3(0, 0, -1), 0.0f, 10.0f);
-  sample.throughput = make_float3(0.5f, 0.75f, 1.25f);
+  sample.throughput =
+      SampledSpectrum::from_vec3(make_float3(0.5f, 0.75f, 1.25f));
   sample.path_diffuse_weight = make_float3(0.25f, 0.125f, 0.5f);
   sample.path_glossy_weight = make_float3(0.125f, 0.25f, 0.25f);
   sample.path_flags = path_flags;

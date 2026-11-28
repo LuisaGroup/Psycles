@@ -7,6 +7,8 @@
 #include <psycles/luisa/cycles_path_state.h>
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/sampler.h>
+#include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/volume_majorant_hierarchy.h>
 
 #include "path_kernel_executor.h"
@@ -389,7 +391,7 @@ struct LuisaSceneData {
         contract::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};
     Buffer<float> cycles_bsdf_table_buffer;
-    std::shared_ptr<cycles_spectrum::SpectralTablesGpu> spectral_tables;
+    std::shared_ptr<SpectrumTableCache> spectrum_cache;
     bool has_dispersive_materials{false};
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};
@@ -635,9 +637,9 @@ struct SessionKernelSignature {
     bool ambient_occlusion_bounce_approximation{false};
     std::uint32_t transparent_max_bounces{8u};
     std::uint32_t wavefront_frame_capacity{1u};
-    bool spectral_rendering{false};
-    contract::SpectralMode spectral_mode{contract::SpectralMode::none};
+    contract::SpectrumConfig spectrum{};
     bool xyz3_force_collapse{false};
+    contract::SamplerConfig sampler{};
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
@@ -665,7 +667,8 @@ private:
     Buffer<luisa::uint> _volume_guiding_denoised;
     Buffer<luisa::uint> _volume_guiding_intermediate;
     Buffer<luisa::float4> _path_trace;
-    Buffer<luisa::float4> _sobol_table;
+    std::shared_ptr<const SpectrumInstance> _spectrum;
+    std::shared_ptr<SamplerInstance> _sampler;
     Buffer<float> _pixel_filter_table;
     Buffer<luisa::uint> _sample_mismatch_flag;
     Buffer<float> _resolved_pass_staging;
@@ -676,7 +679,6 @@ private:
     float _allocated_filter_width{-1.0f};
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
-    std::uint32_t _sobol_sequence_size{};
     std::uint32_t _total_aa_samples{};
     std::uint32_t _rendered_samples{};
     RenderKernelParameters _kernel_parameters{};
@@ -690,13 +692,14 @@ private:
 
 private:
     [[nodiscard]] std::size_t pixel_count() const noexcept;
-    void prepare_sobol_table(std::uint32_t total_samples);
     void prepare_film_pass_accessor();
     void prepare_film_buffers(std::size_t count, const RenderSettings &settings,
                               bool clear_now = true);
     void clear_film_buffers(std::size_t count);
     [[nodiscard]] SessionKernelSignature update_kernel_parameters(
         const RenderSettings &settings);
+    void initialize_executor(const SessionKernelSignature &signature,
+                             std::size_t count, bool clear_film_on_build);
     void initialize(const RenderSettings &settings);
     [[nodiscard]] bool write_passes(contract::OutputSink &output);
     void deliver_path_trace();

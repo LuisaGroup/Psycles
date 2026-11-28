@@ -41,7 +41,9 @@ std::pair<std::size_t, std::size_t> append_section(
 } // namespace
 
 int main(int, char **argv) {
-    if (psycles_capi_version() != PSYCLES_CAPI_VERSION) {
+    static_assert(PSYCLES_CAPI_VERSION == 2u);
+    if (psycles_capi_version() != PSYCLES_CAPI_VERSION ||
+        psycles_capi_version() != 2u) {
         std::cerr << "unexpected C API version\n";
         return 1;
     }
@@ -614,6 +616,294 @@ int main(int, char **argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(260));
         set_delay_env("0");
         std::cout << "[PASS] delayed viewport cancellation & shared-ownership safety\n";
+    }
+
+    // 4) C API v2: render.psycles + dispersion_abbe JSON compile and live specialization cycling.
+    {
+        std::vector<std::byte> bin4;
+        const char magic4[8]{'P', 'S', 'Y', 'G', 'E', 'O', '2', '\0'};
+        append_bytes(bin4, magic4, sizeof(magic4));
+        const std::vector<float> pos4{
+            -2.0f, -2.0f, 0.0f,
+             2.0f, -2.0f, 0.0f,
+             2.0f,  2.0f, 0.0f,
+            -2.0f,  2.0f, 0.0f};
+        const std::vector<float> nrm4{
+            0.0f, 0.0f, 1.0f,
+            0.0f, 0.0f, 1.0f,
+            0.0f, 0.0f, 1.0f,
+            0.0f, 0.0f, 1.0f};
+        const std::vector<float> uv4{
+            0.0f, 0.0f,
+            1.0f, 0.0f,
+            1.0f, 1.0f,
+            0.0f, 1.0f};
+        const std::vector<float> tan4{
+            1.0f, 0.0f, 0.0f,
+            1.0f, 0.0f, 0.0f,
+            1.0f, 0.0f, 0.0f,
+            1.0f, 0.0f, 0.0f};
+        const std::vector<float> gen4{
+            0.0f, 0.0f, 0.0f,
+            1.0f, 0.0f, 0.0f,
+            1.0f, 1.0f, 0.0f,
+            0.0f, 1.0f, 0.0f};
+        const std::vector<std::uint32_t> idx4{0u, 1u, 2u, 0u, 2u, 3u};
+        const std::vector<std::uint32_t> mat4{0u, 0u};
+        const std::vector<std::uint8_t> smt4{0u, 0u};
+        const std::vector<float> isl4{0.0f, 0.0f};
+        const auto s4_pos = append_section(bin4, pos4);
+        const auto s4_nrm = append_section(bin4, nrm4);
+        const auto s4_uv = append_section(bin4, uv4);
+        const auto s4_tan = append_section(bin4, tan4);
+        const auto s4_gen = append_section(bin4, gen4);
+        const auto s4_idx = append_section(bin4, idx4);
+        const auto s4_mat = append_section(bin4, mat4);
+        const auto s4_smt = append_section(bin4, smt4);
+        const auto s4_isl = append_section(bin4, isl4);
+
+        const std::string json4 =
+            std::string(R"JSON({
+      "schema": "psycles.blender-scene.v2",
+      "cycles_sync": {"object_count": 2, "uses_light_linking": false},
+      "render": {
+        "width": 16, "height": 16, "percentage": 100,
+        "transparent": false, "pixel_filter_type": "BOX", "filter_width": 1.0,
+        "pass_alpha_threshold": 0.5,
+        "color_management": {
+          "display_device": "sRGB", "view_transform": "Standard", "look": "None",
+          "exposure": 0.0, "gamma": 1.0, "use_curve_mapping": false,
+          "sequencer_color_space": "sRGB",
+          "shader_transforms": {
+            "blender_luma": [0.2126, 0.7152, 0.0722],
+            "xyz_to_rgb": [[3.2404542,-1.5371385,-0.4985314],[-0.969266,1.8760108,0.041556],[0.0556434,-0.2040259,1.0572252]],
+            "rec709_to_rgb": [[1,0,0],[0,1,0],[0,0,1]]
+          }
+        },
+        "cycles": {
+          "samples": 2, "seed": 0, "max_bounces": 6, "min_light_bounces": 0,
+          "diffuse_bounces": 4, "glossy_bounces": 4, "transmission_bounces": 4,
+          "volume_bounces": 0, "transparent_max_bounces": 4,
+          "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0,
+          "blur_glossy": 0.0, "light_sampling_threshold": 0.01,
+          "caustics_reflective": true, "caustics_refractive": true,
+          "direct_light_sampling_type": "MULTIPLE_IMPORTANCE_SAMPLING",
+          "use_light_tree": false, "ao_bounces_render": 0,
+          "film_exposure": 1.0
+        },
+        "psycles": {
+          "spectrum_model": "xyz3",
+          "sampler_model": "sobol_burley",
+          "caustics_method": "sms",
+          "sms_unbiased": true,
+          "sms_max_trials": 8
+        }
+      },
+      "camera": {
+        "name": "Cam4", "type": "ORTHO",
+        "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,2,1],
+        "angle": 0.78539816, "angle_x": 0.78539816, "angle_y": 0.78539816,
+        "sensor_fit": "AUTO", "lens": 35.0, "sensor_width": 36.0, "sensor_height": 24.0,
+        "pixel_aspect_x": 1.0, "pixel_aspect_y": 1.0, "ortho_scale": 2.0,
+        "shift_x": 0.0, "shift_y": 0.0, "clip_start": 0.1, "clip_end": 100.0,
+        "dof": {"enabled": false, "focus_distance": 10.0, "fstop": 2.8, "blades": 0, "rotation": 0.0, "ratio": 1.0}
+      },
+      "geometries": [{
+        "name": "Quad", "triangle_count": 2, "point_count": 4, "corner_count": 6,
+        "normal_domain": "POINT", "uv_domain": "POINT", "uv_tangent_domain": "POINT", "generated_domain": "POINT",
+        "material_slots": ["DispGlassMat"],
+        "positions": {"offset": )JSON") + std::to_string(s4_pos.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_pos.second) + R"JSON(},
+        "normals": {"offset": )JSON" + std::to_string(s4_nrm.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_nrm.second) + R"JSON(},
+        "uv": {"offset": )JSON" + std::to_string(s4_uv.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_uv.second) + R"JSON(},
+        "uv_tangents": {"offset": )JSON" + std::to_string(s4_tan.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_tan.second) + R"JSON(},
+        "generated": {"offset": )JSON" + std::to_string(s4_gen.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_gen.second) + R"JSON(},
+        "indices": {"offset": )JSON" + std::to_string(s4_idx.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_idx.second) + R"JSON(},
+        "triangle_material_slots": {"offset": )JSON" + std::to_string(s4_mat.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_mat.second) + R"JSON(},
+        "triangle_smooth": {"offset": )JSON" + std::to_string(s4_smt.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_smt.second) + R"JSON(},
+        "triangle_random_per_island": {"offset": )JSON" + std::to_string(s4_isl.first) + R"JSON(, "bytes": )JSON" + std::to_string(s4_isl.second) + R"JSON(},
+        "uv_layers": [], "color_attributes": []
+      }],
+      "curve_geometries": [],
+      "instances": [{
+        "name": "QuadObj", "geometry": 0, "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+        "object_color": [1,1,1], "object_alpha": 1.0, "random_id": 100, "particle_index": 0, "is_shadow_catcher": false,
+        "ambient_occlusion_distance": 0.0, "shadow_terminator_geometry_offset": 0.0,
+        "cycles_sync": {"object_index": 0, "light_group": -1},
+        "visibility": {"camera": true, "diffuse": true, "glossy": true, "transmission": true, "shadow": true, "volume_scatter": true}
+      }],
+      "materials": [{
+        "name": "DispGlassMat", "use_transparent_shadow": true, "use_bump_map_correction": true,
+        "dispersion_abbe": 35.0,
+        "emission_sampling": "AUTO", "volume_sampling": "MULTIPLE_IMPORTANCE", "volume_interpolation": "LINEAR",
+        "displacement_method": "BUMP",
+        "cycles_sync": {"shader_index": 1, "pass_id": 0},
+        "node_tree": {
+          "nodes": [
+            {"name": "Glass", "bl_idname": "ShaderNodeBsdfGlass", "type": "BSDF_GLASS",
+             "properties": {"distribution": "GGX"},
+             "inputs": [
+               {"identifier": "Color", "name": "Color", "type": "NodeSocketColor", "linked": false, "available": true, "default": [1.0, 1.0, 1.0, 1.0]},
+               {"identifier": "Roughness", "name": "Roughness", "type": "NodeSocketFloat", "linked": false, "available": true, "default": 0.08},
+               {"identifier": "IOR", "name": "IOR", "type": "NodeSocketFloat", "linked": false, "available": true, "default": 1.5}
+             ],
+             "outputs": [
+               {"identifier": "BSDF", "name": "BSDF", "type": "NodeSocketShader", "linked": true, "available": true}
+             ]},
+            {"name": "Out", "bl_idname": "ShaderNodeOutputMaterial", "type": "OUTPUT_MATERIAL",
+             "inputs": [
+               {"identifier": "Surface", "name": "Surface", "type": "NodeSocketShader", "linked": true, "available": true}
+             ],
+             "outputs": []}
+          ],
+          "links": [{"from_node": "Glass", "from_socket": "BSDF", "to_node": "Out", "to_socket": "Surface"}],
+          "surface_root": {"node": "Glass", "socket": "BSDF"}, "volume_root": null, "displacement_root": null
+        }
+      }],
+      "lights": [],
+      "world": {
+        "name": "World", "color": [1.0, 1.0, 1.0], "sampling_method": "AUTOMATIC",
+        "volume_sampling": "MULTIPLE_IMPORTANCE", "volume_interpolation": "LINEAR",
+        "sample_map_resolution": 32, "max_bounces": 4, "use_shadows": true,
+        "visibility": {"camera": true, "diffuse": true, "glossy": true, "transmission": true, "shadow": true, "volume_scatter": true},
+        "cycles_sync": {"shader_index": 0, "pass_id": 0, "object_index": 1, "light_group": -1},
+        "node_tree": null
+      },
+      "world_environment": null,
+      "node_groups": [],
+      "images": []
+    })JSON";
+
+        PsyclesSceneInfo info4{};
+        auto *scene4 = psycles_scene_compile_memory(
+            engine, json4.data(), json4.size(), bin4.data(), bin4.size(), "", &info4, err, sizeof(err));
+        if (scene4 == nullptr) {
+            std::cerr << "v2 render.psycles + dispersion_abbe compile failed: " << err << '\n';
+            return 1;
+        }
+
+        PsyclesPassDesc pass4{
+            .kind = 0u, .reserved = 0u, .channels = 4u, .name = "Combined", .light_group = nullptr};
+        PsyclesRenderParams params4{};
+        params4.full_width = 16u;
+        params4.full_height = 16u;
+        params4.seed = 9u;
+        params4.override_seed = 1u;
+        params4.pixel_filter = PSYCLES_PIXEL_FILTER_BOX;
+        params4.filter_width = 1.0f;
+
+        PsyclesCameraDesc cam4{};
+        cam4.projection = PSYCLES_PROJECTION_ORTHOGRAPHIC;
+        cam4.transform[0] = 1.0f;
+        cam4.transform[5] = 1.0f;
+        cam4.transform[10] = 1.0f;
+        cam4.transform[14] = 2.0f;
+        cam4.transform[15] = 1.0f;
+        cam4.orthographic_scale = 2.0f;
+        cam4.near_clip = 0.1f;
+        cam4.far_clip = 100.0f;
+        cam4.pixel_aspect_x = 1.0f;
+        cam4.pixel_aspect_y = 1.0f;
+
+        auto *sess4 = psycles_session_create(engine, scene4, &params4, &pass4, 1u, err, sizeof(err));
+        if (sess4 == nullptr) {
+            std::cerr << "v2 session_create with FROM_SCENE defaults failed: " << err << '\n';
+            return 1;
+        }
+
+        const auto verify_render4 = [&](const char *tag) -> bool {
+            if (psycles_session_render_samples(sess4, 0u, 2u, 2u, 1u, err, sizeof(err)) != 1) {
+                std::cerr << "render_samples failed after " << tag << ": " << err << '\n';
+                return false;
+            }
+            const float *buf = nullptr;
+            std::uint32_t rw = 0u, rh = 0u, rch = 0u;
+            if (!psycles_session_get_pass_buffer(sess4, 0u, &buf, &rw, &rh, &rch) ||
+                rw != 16u || rh != 16u || rch != 4u || buf == nullptr) {
+                std::cerr << "missing combined pass buffer after " << tag << '\n';
+                return false;
+            }
+            double sum = 0.0;
+            for (std::size_t i = 0u; i < 16u * 16u * 4u; i += 4u) {
+                for (std::size_t c_idx = 0u; c_idx < 3u; ++c_idx) {
+                    const float v = buf[i + c_idx];
+                    if (!std::isfinite(v)) {
+                        std::cerr << "non-finite pixel after " << tag << '\n';
+                        return false;
+                    }
+                    sum += v;
+                }
+            }
+            if (sum <= 1.0) {
+                std::cerr << "unexpected dark render after " << tag << ": sum=" << sum << '\n';
+                return false;
+            }
+            return true;
+        };
+
+        if (!verify_render4("scene_defaults(xyz3+sobol_burley+sms)")) {
+            return 1;
+        }
+
+        // Cycle spectrum models live on the same compiled scene4.
+        for (const std::pair<std::uint8_t, const char *> spec_step : {
+                 std::pair{PSYCLES_SPECTRUM_SRGB, "spectrum=srgb"},
+                 std::pair{PSYCLES_SPECTRUM_XYZ3, "spectrum=xyz3"},
+                 std::pair{PSYCLES_SPECTRUM_HERO_4, "spectrum=hero_4"},
+                 std::pair{PSYCLES_SPECTRUM_ONE, "spectrum=one"},
+                 std::pair{PSYCLES_SPECTRUM_SRGB, "spectrum=srgb_back"},
+             }) {
+            params4.spectrum_model = spec_step.first;
+            if (psycles_session_reconfigure(sess4, &cam4, &params4, &pass4, 1u, err, sizeof(err)) != 1) {
+                std::cerr << "reconfigure failed at " << spec_step.second << ": " << err << '\n';
+                return 1;
+            }
+            if (!verify_render4(spec_step.second)) {
+                return 1;
+            }
+        }
+
+        // Cycle sampler models live.
+        for (const std::pair<std::uint8_t, const char *> samp_step : {
+                 std::pair{PSYCLES_SAMPLER_TABULATED_SOBOL, "sampler=tabulated_sobol"},
+                 std::pair{PSYCLES_SAMPLER_SOBOL_BURLEY, "sampler=sobol_burley"},
+                 std::pair{PSYCLES_SAMPLER_PMJ02BN, "sampler=pmj02bn"},
+                 std::pair{PSYCLES_SAMPLER_INDEPENDENT, "sampler=independent"},
+             }) {
+            params4.sampler_model = samp_step.first;
+            if (psycles_session_reconfigure(sess4, &cam4, &params4, &pass4, 1u, err, sizeof(err)) != 1) {
+                std::cerr << "reconfigure failed at " << samp_step.second << ": " << err << '\n';
+                return 1;
+            }
+            if (!verify_render4(samp_step.second)) {
+                return 1;
+            }
+        }
+
+        // Cycle caustics methods live.
+        params4.spectrum_model = PSYCLES_SPECTRUM_XYZ3;
+        params4.sampler_model = PSYCLES_SAMPLER_TABULATED_SOBOL;
+        for (const std::pair<std::uint8_t, const char *> caust_step : {
+                 std::pair{PSYCLES_CAUSTICS_NONE, "caustics=none"},
+                 std::pair{PSYCLES_CAUSTICS_MNEE, "caustics=mnee"},
+                 std::pair{PSYCLES_CAUSTICS_SMS, "caustics=sms"},
+                 std::pair{PSYCLES_CAUSTICS_NONE, "caustics=none_back"},
+             }) {
+            params4.caustics_method = caust_step.first;
+            params4.override_sms_unbiased = 1u;
+            params4.sms_unbiased = 1u;
+            params4.sms_max_trials = 6u;
+            if (psycles_session_reconfigure(sess4, &cam4, &params4, &pass4, 1u, err, sizeof(err)) != 1) {
+                std::cerr << "reconfigure failed at " << caust_step.second << ": " << err << '\n';
+                return 1;
+            }
+            if (!verify_render4(caust_step.second)) {
+                return 1;
+            }
+        }
+
+        psycles_session_destroy(sess4);
+        psycles_scene_destroy(scene4);
+        std::cout << "[PASS] C API v2 render.psycles, dispersion_abbe, and live specialization cycling\n";
     }
 
     psycles_engine_destroy(engine);

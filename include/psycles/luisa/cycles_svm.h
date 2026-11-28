@@ -14,6 +14,7 @@
 #include <psycles/compiler/cycles_svm_osl_binding.h>
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <array>
 #include <cstddef>
@@ -485,24 +486,29 @@ public:
     return true;
   }
 
-  [[nodiscard]] virtual bool is_spectral() const noexcept { return false; }
-
-  [[nodiscard]] virtual contract::SpectralMode spectral_mode() const noexcept {
-    return is_spectral() ? contract::SpectralMode::hero4
-                         : contract::SpectralMode::none;
-  }
-
-  [[nodiscard]] virtual bool xyz3_rough_dispersion() const noexcept {
-    return false;
-  }
-
-  [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
-  spectral_tables() const noexcept {
+  [[nodiscard]] virtual const SpectrumInstance *spectrum() const noexcept {
     return nullptr;
+  }
+
+  [[nodiscard]] virtual bool is_spectral() const noexcept {
+    const auto *s = spectrum();
+    return s != nullptr && s->is_spectral();
   }
 
   [[nodiscard]] virtual bool has_dispersive_materials() const noexcept {
     return false;
+  }
+
+  [[nodiscard]] virtual bool xyz3_rough_dispersion() const noexcept {
+    const auto *s = spectrum();
+    return s != nullptr &&
+           s->needs_rough_dispersion_lane_pdf(has_dispersive_materials());
+  }
+
+  [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
+  spectral_tables() const noexcept {
+    const auto *s = spectrum();
+    return s != nullptr ? s->tables() : nullptr;
   }
 
   [[nodiscard]] virtual luisa::compute::Float shader_dispersion_abbe(
@@ -1005,7 +1011,7 @@ public:
     bool may_have_positive_exponent{true};
     bool may_have_extra_fresnel{true};
     bool outline_transparent_merge{false};
-    bool spectral{false};
+    std::uint32_t spectral_dim{0u};
     bool compact_64b_slots{false};
   };
 
@@ -1014,7 +1020,7 @@ private:
   Options _options;
   std::uint32_t _slot_vec4s;
   luisa::compute::Local<luisa::uint4> _storage;
-  std::optional<luisa::compute::Local<luisa::float4>> _spectral_weight;
+  luisa::vector<luisa::compute::Local<luisa::float4>> _spectral_weight_chunks;
   std::optional<luisa::compute::Local<luisa::uint>> _spectral_weight_valid;
   luisa::compute::UInt _count;
   luisa::compute::UInt _left;
@@ -1136,13 +1142,18 @@ public:
   void set_fresnel_f82_tint(luisa::compute::Expr<std::uint32_t> index,
                             const FresnelF82Tint &fresnel) noexcept;
   void set_left(luisa::compute::Expr<std::uint32_t> left) noexcept;
-  [[nodiscard]] bool is_spectral() const noexcept { return _options.spectral; }
+  [[nodiscard]] std::uint32_t spectral_dim() const noexcept {
+    return _options.spectral_dim;
+  }
+  [[nodiscard]] bool is_spectral() const noexcept {
+    return _options.spectral_dim > 0u;
+  }
   void set_spectral_weight(
       luisa::compute::Expr<std::uint32_t> index,
-      luisa::compute::Expr<luisa::float4> weight) noexcept;
+      const SampledSpectrum &weight) noexcept;
   [[nodiscard]] luisa::compute::Bool has_spectral_weight(
       luisa::compute::Expr<std::uint32_t> index) const noexcept;
-  [[nodiscard]] luisa::compute::Float4 spectral_weight(
+  [[nodiscard]] SampledSpectrum spectral_weight(
       luisa::compute::Expr<std::uint32_t> index) const noexcept;
 
   [[nodiscard]] ShaderClosureCommon
@@ -1228,10 +1239,16 @@ struct ShaderData {
   luisa::compute::Float3 closure_emission_background;
   luisa::compute::Float3 closure_transparent_extinction;
   ClosurePool *closure;
-  std::optional<cycles_spectrum::SpectralContext> spectral{};
-  std::optional<luisa::compute::Float4> spectral_emission_background{};
-  std::optional<luisa::compute::Float4> spectral_extinction{};
-  std::optional<luisa::compute::Float4> spectral_scatter{};
+  const SpectrumInstance *spectrum{nullptr};
+  std::optional<SampledWavelengths> wavelengths{};
+  std::optional<SampledSpectrum> spectral_emission_background{};
+  std::optional<SampledSpectrum> spectral_extinction{};
+  std::optional<SampledSpectrum> spectral_scatter{};
+
+  [[nodiscard]] bool spectral_active() const noexcept {
+    return spectrum != nullptr && spectrum->is_spectral() &&
+           wavelengths.has_value();
+  }
 
   ShaderData(luisa::compute::Expr<luisa::float3> position,
              luisa::compute::Expr<luisa::float3> normal,

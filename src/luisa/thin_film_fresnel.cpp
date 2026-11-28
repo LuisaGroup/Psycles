@@ -441,23 +441,51 @@ Float3 thin_film_conductor_fresnel(
           substrate_extinction.z, -1.0f, cosine_incoming, unused_cosine));
 }
 
+ThinFilmDielectricFresnelScalar thin_film_dielectric_fresnel_monochromatic(
+    Float thickness, Float film_ior, Float substrate_ior, Float f0,
+    Float cosine_incoming, Float wavelength_nm) noexcept {
+  Float cos_t;
+  auto r_c = iridescence_monochromatic<false>(
+      thickness, film_ior, 1.0f, substrate_ior, 0.0f, -1.0f,
+      cosine_incoming, wavelength_nm, cos_t);
+  const auto real_f0 = f0_from_ior(substrate_ior);
+  $if((real_f0 > 1.0e-5f) & (abs(1.0f - real_f0) > 1.0e-6f) & (r_c != 1.0f)) {
+    const auto interpolation =
+        clamp((r_c - 1.0f) / (real_f0 - 1.0f), 0.0f, 1.0f);
+    const auto factor = f0 / real_f0;
+    r_c = r_c * lerp(1.0f, factor, interpolation);
+  };
+  return {.reflectance = r_c, .cosine_transmitted = cos_t};
+}
+
+Float thin_film_f82_fresnel_monochromatic(
+    Float thickness, Float film_ior, Float f0, Float b, Float cosine_incoming,
+    Float wavelength_nm) noexcept {
+  return f82_monochromatic(thickness, film_ior, f0, b, cosine_incoming,
+                           wavelength_nm);
+}
+
+Float thin_film_conductor_fresnel_monochromatic(
+    Float thickness, Float film_ior, Float substrate_ior,
+    Float substrate_extinction, Float cosine_incoming,
+    Float wavelength_nm) noexcept {
+  Float unused_cosine;
+  return iridescence_monochromatic<true>(
+      thickness, film_ior, 1.0f, substrate_ior, substrate_extinction, -1.0f,
+      cosine_incoming, wavelength_nm, unused_cosine);
+}
+
 ThinFilmDielectricFresnelSpectral thin_film_dielectric_fresnel_spectral(
     Float thickness, Float film_ior, Float4 substrate_ior, Float4 f0,
     Float cosine_incoming, Float4 lambdas) noexcept {
   Float cos_t[4];
   Float refl[4];
   for (std::uint32_t c = 0u; c < 4u; ++c) {
-    auto r_c = iridescence_monochromatic<false>(
-        thickness, film_ior, 1.0f, substrate_ior[c], 0.0f, -1.0f,
-        cosine_incoming, lambdas[c], cos_t[c]);
-    const auto real_f0 = f0_from_ior(substrate_ior[c]);
-    $if((real_f0 > 1.0e-5f) & (abs(1.0f - real_f0) > 1.0e-6f) & (r_c != 1.0f)) {
-      const auto interpolation =
-          clamp((r_c - 1.0f) / (real_f0 - 1.0f), 0.0f, 1.0f);
-      const auto factor = f0[c] / real_f0;
-      r_c = r_c * lerp(1.0f, factor, interpolation);
-    };
-    refl[c] = r_c;
+    const auto r = thin_film_dielectric_fresnel_monochromatic(
+        thickness, film_ior, substrate_ior[c], f0[c], cosine_incoming,
+        lambdas[c]);
+    refl[c] = r.reflectance;
+    cos_t[c] = r.cosine_transmitted;
   }
   return {.reflectance = make_float4(refl[0], refl[1], refl[2], refl[3]),
           .cosine_transmitted =
@@ -469,14 +497,14 @@ Float4 thin_film_f82_fresnel_spectral(Float thickness, Float film_ior,
                                       Float cosine_incoming,
                                       Float4 lambdas) noexcept {
   return make_float4(
-      f82_monochromatic(thickness, film_ior, f0.x, b.x, cosine_incoming,
-                        lambdas.x),
-      f82_monochromatic(thickness, film_ior, f0.y, b.y, cosine_incoming,
-                        lambdas.y),
-      f82_monochromatic(thickness, film_ior, f0.z, b.z, cosine_incoming,
-                        lambdas.z),
-      f82_monochromatic(thickness, film_ior, f0.w, b.w, cosine_incoming,
-                        lambdas.w));
+      thin_film_f82_fresnel_monochromatic(thickness, film_ior, f0.x, b.x,
+                                          cosine_incoming, lambdas.x),
+      thin_film_f82_fresnel_monochromatic(thickness, film_ior, f0.y, b.y,
+                                          cosine_incoming, lambdas.y),
+      thin_film_f82_fresnel_monochromatic(thickness, film_ior, f0.z, b.z,
+                                          cosine_incoming, lambdas.z),
+      thin_film_f82_fresnel_monochromatic(thickness, film_ior, f0.w, b.w,
+                                          cosine_incoming, lambdas.w));
 }
 
 Float4 thin_film_conductor_fresnel_spectral(Float thickness, Float film_ior,
@@ -484,20 +512,19 @@ Float4 thin_film_conductor_fresnel_spectral(Float thickness, Float film_ior,
                                             Float4 substrate_extinction,
                                             Float cosine_incoming,
                                             Float4 lambdas) noexcept {
-  Float unused_cosine;
   return make_float4(
-      iridescence_monochromatic<true>(
-          thickness, film_ior, 1.0f, substrate_ior.x, substrate_extinction.x,
-          -1.0f, cosine_incoming, lambdas.x, unused_cosine),
-      iridescence_monochromatic<true>(
-          thickness, film_ior, 1.0f, substrate_ior.y, substrate_extinction.y,
-          -1.0f, cosine_incoming, lambdas.y, unused_cosine),
-      iridescence_monochromatic<true>(
-          thickness, film_ior, 1.0f, substrate_ior.z, substrate_extinction.z,
-          -1.0f, cosine_incoming, lambdas.z, unused_cosine),
-      iridescence_monochromatic<true>(
-          thickness, film_ior, 1.0f, substrate_ior.w, substrate_extinction.w,
-          -1.0f, cosine_incoming, lambdas.w, unused_cosine));
+      thin_film_conductor_fresnel_monochromatic(
+          thickness, film_ior, substrate_ior.x, substrate_extinction.x,
+          cosine_incoming, lambdas.x),
+      thin_film_conductor_fresnel_monochromatic(
+          thickness, film_ior, substrate_ior.y, substrate_extinction.y,
+          cosine_incoming, lambdas.y),
+      thin_film_conductor_fresnel_monochromatic(
+          thickness, film_ior, substrate_ior.z, substrate_extinction.z,
+          cosine_incoming, lambdas.z),
+      thin_film_conductor_fresnel_monochromatic(
+          thickness, film_ior, substrate_ior.w, substrate_extinction.w,
+          cosine_incoming, lambdas.w));
 }
 
 } // namespace psycles::luisa_backend::detail

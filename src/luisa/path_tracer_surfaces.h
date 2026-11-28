@@ -4,6 +4,8 @@
 #include "path_kernel_scene_traversal.h"
 #include "cycles_svm_bsdf.h"
 
+#include <psycles/luisa/sampler.h>
+
 #include <limits>
 
 namespace psycles::luisa_backend::detail {
@@ -11,7 +13,7 @@ namespace psycles::luisa_backend::detail {
 struct PathSurfaceAmbientOcclusionContext {
     std::shared_ptr<const SceneTraversalComponent> traversal;
     ScenePrimitiveIdentity source;
-    const luisa::compute::BufferFloat4 *sobol_table{nullptr};
+    const SamplerInstance *sampler{nullptr};
     luisa::compute::UInt sample_index{0u};
     luisa::compute::UInt rng_hash{0u};
     luisa::compute::UInt rng_offset{0u};
@@ -42,7 +44,8 @@ struct SurfacePopulationContext {
     bool may_filter_glossy{true};
     bool record_sms_eligibility{false};
     UInt *vt_miss_page{nullptr};
-    std::optional<cycles_spectrum::SpectralContext> spectral{};
+    const SpectrumInstance *spectrum{nullptr};
+    std::optional<SampledWavelengths> wavelengths{};
 };
 
 // Host/JIT object whose device-local storage is populated exactly once for a
@@ -104,8 +107,6 @@ struct SurfaceCallables {
 };
 
 [[nodiscard]] SurfaceCallables make_surface_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    bool spectral_rendering = false,
-    contract::SpectralMode spectral_mode = contract::SpectralMode::none) noexcept;
+    const std::shared_ptr<LuisaSceneData> &scene) noexcept;
 
 }// namespace psycles::luisa_backend::detail

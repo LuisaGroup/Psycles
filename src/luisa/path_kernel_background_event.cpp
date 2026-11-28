@@ -57,13 +57,12 @@ class BackgroundEventStageImpl final
         Bool competing =
             (path_depth > 0u) &
             (!mis_competition_skipped);
-        const bool hero4 = sample.is_hero4();
-        const bool xyz3 = sample.is_xyz3();
+        const bool spectral = sample.is_spectral();
         Float environment_weight = 1.0f;
         Float3 environment_radiance = make_float3(0.0f);
-        std::optional<Float4> environment_radiance_spec;
-        if (hero4) {
-            environment_radiance_spec.emplace(make_float4(0.0f));
+        std::optional<SampledSpectrum> environment_radiance_spec;
+        if (spectral) {
+            environment_radiance_spec.emplace(sample.spectrum().zero());
         }
         // Cycles rejects invisible background shaders before evaluating SVM,
         // and non-competing rays (primary / delta) always receive unit MIS
@@ -107,29 +106,15 @@ class BackgroundEventStageImpl final
                         competing,
                         environment_pdf > 0.0f);
             };
-            if (hero4) {
-                if (scene->environment_emission_is_constant) {
-                    *environment_radiance_spec =
-                        _environment_light->evaluate_constant_emission_spectral(
-                            sample);
-                } else {
-                    *environment_radiance_spec =
-                        _environment_light->evaluate_emission_spectral(
-                            sample, ray->origin(), ray->direction(),
-                            sample.ray_dD,
-                            CyclesSvmBackgroundEvaluation::forward);
-                }
-            } else if (xyz3) {
-                environment_radiance =
-                    sample.spectrum_from_eval(
-                              scene->environment_emission_is_constant
-                                  ? _environment_light->evaluate_constant_emission_spectral(
-                                        sample)
-                                  : _environment_light->evaluate_emission_spectral(
-                                        sample, ray->origin(), ray->direction(),
-                                        sample.ray_dD,
-                                        CyclesSvmBackgroundEvaluation::forward))
-                        .xyz3();
+            if (spectral) {
+                *environment_radiance_spec = sample.spectrum_from_eval(
+                    scene->environment_emission_is_constant
+                        ? _environment_light->evaluate_constant_emission_spectral(
+                              sample)
+                        : _environment_light->evaluate_emission_spectral(
+                              sample, ray->origin(), ray->direction(),
+                              sample.ray_dD,
+                              CyclesSvmBackgroundEvaluation::forward));
             } else {
                 if (scene->environment_emission_is_constant) {
                     environment_radiance =
@@ -153,26 +138,16 @@ class BackgroundEventStageImpl final
                     1.0f,
                     invocation.parameters.ambient_occlusion_factor,
                     ambient_occlusion_bounce);
-                if (hero4) {
+                if (spectral) {
                     *environment_radiance_spec *= ao_scale;
                 } else {
                     environment_radiance *= ao_scale;
                 }
             }
             Float3 environment_contribution = make_float3(0.0f);
-            if (hero4) {
+            if (spectral) {
                 const auto spectral_contrib =
-                    throughput *
-                    cycles_spectrum::Spectrum::from_lanes(
-                        *environment_radiance_spec) *
-                    environment_weight;
-                environment_contribution =
-                    invocation.clamp_emission_contribution(
-                        sample.spectrum_to_rgb(spectral_contrib), path_depth);
-            } else if (xyz3) {
-                const auto spectral_contrib =
-                    throughput *
-                    cycles_spectrum::Spectrum::from_xyz3(environment_radiance) *
+                    throughput * (*environment_radiance_spec) *
                     environment_weight;
                 environment_contribution =
                     invocation.clamp_emission_contribution(
@@ -181,7 +156,7 @@ class BackgroundEventStageImpl final
                 environment_contribution =
                     invocation
                         .clamp_emission_contribution(
-                            throughput.rgb() *
+                            throughput.vec3() *
                                 environment_radiance *
                                 environment_weight,
                             path_depth);

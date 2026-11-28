@@ -186,10 +186,10 @@ class AnalyticVolumeLightProvider final
                 valid);
         if (_event.bounce.sample.is_spectral() &&
             _result.spectral_radiance.has_value()) {
-            const auto ctx = _event.bounce.sample.spectral_context();
+            const auto &spec = _event.bounce.sample.spectrum();
+            const auto swl = _event.bounce.sample.effective_wavelengths();
             const auto spec_rad =
-                cycles_spectrum::rgb_to_spectrum_reflectance(
-                    *ctx->tables, light.color, ctx->wavelengths.lambdas) *
+                spec.decode_reflectance_eval(light.color, swl).chunk_at(0u) *
                 (light.power * distant_sample.evaluation_factor);
             *_result.spectral_radiance = select(
                 *_result.spectral_radiance, spec_rad, valid);
@@ -252,10 +252,10 @@ class AnalyticVolumeLightProvider final
                 valid);
         if (_event.bounce.sample.is_spectral() &&
             _result.spectral_radiance.has_value()) {
-            const auto ctx = _event.bounce.sample.spectral_context();
+            const auto &spec = _event.bounce.sample.spectrum();
+            const auto swl = _event.bounce.sample.effective_wavelengths();
             const auto spec_rad =
-                cycles_spectrum::rgb_to_spectrum_reflectance(
-                    *ctx->tables, light.color, ctx->wavelengths.lambdas) *
+                spec.decode_reflectance_eval(light.color, swl).chunk_at(0u) *
                 (light.power * finite.evaluation_factor);
             *_result.spectral_radiance = select(
                 *_result.spectral_radiance, spec_rad, valid);
@@ -459,20 +459,12 @@ class AnalyticVolumeLightProvider final
                         light);
             if (_event.bounce.sample.is_spectral() &&
                 _result.spectral_radiance.has_value()) {
-                if (_event.bounce.sample.is_xyz3()) {
-                    const auto ctx = _event.bounce.sample.spectral_context();
-                    const auto spec =
-                        _event.bounce.sample
-                            .analytic_light_constant_shader_spectrum(light);
-                    *_result.spectral_radiance *=
-                        cycles_spectrum::xyz3_rotate_eval(
-                            spec.xyz3(), *ctx->hero_index);
-                } else {
-                    *_result.spectral_radiance *=
-                        _event.bounce.sample
-                            .analytic_light_constant_shader_spectrum(light)
-                            .lanes();
-                }
+                *_result.spectral_radiance *=
+                    _event.bounce.sample
+                        .spectrum_to_eval(
+                            _event.bounce.sample
+                                .analytic_light_constant_shader_spectrum(light))
+                        .chunk_at(0u);
             }
         };
     }
@@ -574,10 +566,13 @@ class CombinedVolumeLightProvider final
                 task.transmission_depth = sample.transmission_depth;
                 task.portal_depth = sample.portal_depth.cast<std::uint16_t>();
                 if (sample.is_spectral() && _result.spectral_radiance.has_value()) {
-                    const auto ctx = sample.spectral_context();
                     *_result.spectral_radiance *=
-                        _native_emission->evaluate_spectral(
-                            task, sample.invocation.parameters, *ctx);
+                        _native_emission
+                            ->evaluate_spectral(
+                                task, sample.invocation.parameters,
+                                sample.spectrum(),
+                                sample.effective_wavelengths())
+                            .chunk_at(0u);
                 } else {
                     _result.radiance *= _native_emission->evaluate(
                         task, sample.invocation.parameters);
@@ -1039,10 +1034,18 @@ class PathVolumeDirectLightingComponent final
                         invocation.parameters);
                 const auto surface_transmittance = surface_shadow->transmittance;
                 if (sample.is_spectral()) {
-                    const auto ctx = sample.spectral_context();
-                    auto surface_trans_4 = cycles_spectrum::rgb_to_spectrum_reflectance(
-                        *ctx->tables, surface_transmittance,
-                        ctx->wavelengths.lambdas);
+                    const auto sec_term =
+                        sample.spectrum().dimension() == 1u
+                            ? Bool{true}
+                            : (sample.is_xyz3()
+                                   ? Bool{false}
+                                   : sample.spectral_secondary_terminated());
+                    auto surface_trans_4 =
+                        sample.spectrum()
+                            .decode_reflectance_eval(
+                                surface_transmittance,
+                                sample.effective_wavelengths())
+                            .chunk_at(0u);
                     surface_trans_4 = select(
                         surface_trans_4, make_float4(1.0f),
                         (surface_transmittance.x == 1.0f) &
@@ -1067,7 +1070,7 @@ class PathVolumeDirectLightingComponent final
                         make_float4(volume.phase.value) * rad_spec *
                         (mis_weight / max(light.pdf, 1.0e-20f));
                     const auto roulette_max = cycles_spectrum::max_abs_active(
-                        unshadowed_spec, sample.spectral_lane_terminated());
+                        unshadowed_spec, sec_term);
                     const auto roulette_weight = invocation.sample_light_roulette(
                         make_float3(roulette_max, 0.0f, 0.0f),
                         bounce.random().light_terminate_sample);
@@ -1076,7 +1079,7 @@ class PathVolumeDirectLightingComponent final
                         unshadowed_spec * surface_trans_4 * volume_trans_4 *
                         roulette_weight;
                     contribution_out = sample.spectrum_to_rgb(
-                        sample.spectrum_from_eval(spec_contrib));
+                        sample.spectrum_canon_from_chunk0(spec_contrib));
                 } else {
                     const auto volume_transmittance =
                         _volume_shadow->emit(
@@ -1100,13 +1103,19 @@ class PathVolumeDirectLightingComponent final
                 }
             };
             if (sample.is_spectral()) {
+                const auto sec_term =
+                    sample.spectrum().dimension() == 1u
+                        ? Bool{true}
+                        : (sample.is_xyz3()
+                               ? Bool{false}
+                               : sample.spectral_secondary_terminated());
                 const auto rad_spec = light.spectral_radiance.value_or(
                     make_float4(light.radiance, 0.0f));
                 const auto unshadowed_spec =
                     make_float4(volume.phase.value) * rad_spec *
                     (mis_weight / max(light.pdf, 1.0e-20f));
                 const auto roulette_max = cycles_spectrum::max_abs_active(
-                    unshadowed_spec, sample.spectral_lane_terminated());
+                    unshadowed_spec, sec_term);
                 const auto roulette_weight = invocation.sample_light_roulette(
                     make_float3(roulette_max, 0.0f, 0.0f),
                     bounce.random().light_terminate_sample);

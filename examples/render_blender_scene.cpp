@@ -238,6 +238,8 @@ int main(int argc, char **argv) {
         psycles::luisa_backend::LuisaTextureMipMode::mip0;
     std::optional<bool> spectral_override;
     std::optional<psycles::contract::SpectralMode> spectral_mode_override;
+    std::optional<psycles::contract::SpectrumConfig> spectrum_override;
+    std::optional<psycles::contract::SamplerConfig> sampler_override;
     std::optional<psycles::contract::CausticsMethod> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
@@ -556,6 +558,76 @@ int main(int argc, char **argv) {
             }
             continue;
         }
+        if (arg.starts_with("--spectrum")) {
+            std::string_view model;
+            if (arg == "--spectrum") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --spectrum requires a value "
+                                 "(srgb|xyz3|hero_4|hero_8|one|<custom>)\n";
+                    return EXIT_FAILURE;
+                }
+                model = argv[++i];
+            } else if (arg.starts_with("--spectrum=")) {
+                model = arg.substr(11u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            psycles::contract::SpectrumConfig cfg{};
+            if (model == "srgb" || model == "none") {
+                cfg.kind = psycles::contract::SpectrumKind::srgb;
+            } else if (model == "xyz3") {
+                cfg.kind = psycles::contract::SpectrumKind::xyz3;
+            } else if (model == "hero_4" || model == "hero4") {
+                cfg.kind = psycles::contract::SpectrumKind::hero_4;
+            } else if (model == "hero_8" || model == "hero8") {
+                cfg.kind = psycles::contract::SpectrumKind::hero_8;
+            } else if (model == "one") {
+                cfg.kind = psycles::contract::SpectrumKind::one_wavelength;
+            } else if (!model.empty()) {
+                cfg.kind = psycles::contract::SpectrumKind::custom;
+                cfg.plugin_name = std::string{model};
+            } else {
+                std::cerr << "error: --spectrum requires a non-empty value\n";
+                return EXIT_FAILURE;
+            }
+            spectrum_override = std::move(cfg);
+            continue;
+        }
+        if (arg.starts_with("--sampler")) {
+            std::string_view model;
+            if (arg == "--sampler") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --sampler requires a value "
+                                 "(tabulated_sobol|sobol_burley|pmj02bn|independent|<custom>)\n";
+                    return EXIT_FAILURE;
+                }
+                model = argv[++i];
+            } else if (arg.starts_with("--sampler=")) {
+                model = arg.substr(10u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            psycles::contract::SamplerConfig cfg{};
+            if (model == "tabulated_sobol") {
+                cfg.kind = psycles::contract::SamplerKind::tabulated_sobol;
+            } else if (model == "sobol_burley") {
+                cfg.kind = psycles::contract::SamplerKind::sobol_burley;
+            } else if (model == "pmj02bn") {
+                cfg.kind = psycles::contract::SamplerKind::pmj02bn;
+            } else if (model == "independent") {
+                cfg.kind = psycles::contract::SamplerKind::independent;
+            } else if (!model.empty()) {
+                cfg.kind = psycles::contract::SamplerKind::custom;
+                cfg.plugin_name = std::string{model};
+            } else {
+                std::cerr << "error: --sampler requires a non-empty value\n";
+                return EXIT_FAILURE;
+            }
+            sampler_override = std::move(cfg);
+            continue;
+        }
         if (arg == "--sms-unbiased") {
             sms_unbiased_override = true;
             continue;
@@ -706,11 +778,34 @@ int main(int argc, char **argv) {
         imported.integrator.spectral_mode =
             *spectral_override ? psycles::contract::SpectralMode::hero4
                                : psycles::contract::SpectralMode::none;
+        imported.integrator.spectrum = {};
+        imported.integrator.spectrum.kind =
+            *spectral_override ? psycles::contract::SpectrumKind::hero_4
+                               : psycles::contract::SpectrumKind::srgb;
     }
     if (spectral_mode_override.has_value()) {
         imported.integrator.spectral_mode = *spectral_mode_override;
         imported.integrator.spectral_rendering =
             *spectral_mode_override != psycles::contract::SpectralMode::none;
+        imported.integrator.spectrum = {};
+        imported.integrator.spectrum.kind =
+            *spectral_mode_override == psycles::contract::SpectralMode::xyz3
+                ? psycles::contract::SpectrumKind::xyz3
+                : (*spectral_mode_override ==
+                           psycles::contract::SpectralMode::hero4
+                       ? psycles::contract::SpectrumKind::hero_4
+                       : psycles::contract::SpectrumKind::srgb);
+    }
+    if (spectrum_override.has_value()) {
+        imported.integrator.spectrum = *spectrum_override;
+        imported.integrator.spectral_rendering =
+            spectrum_override->kind != psycles::contract::SpectrumKind::srgb ||
+            !spectrum_override->plugin_name.empty();
+        imported.integrator.spectral_mode =
+            psycles::contract::effective_spectral_mode(imported.integrator);
+    }
+    if (sampler_override.has_value()) {
+        imported.integrator.sampler = *sampler_override;
     }
     if (caustics_override.has_value()) {
         imported.integrator.caustics_method = *caustics_override;
@@ -1294,6 +1389,48 @@ int main(int argc, char **argv) {
                       &ft_user0);
     }
 #endif
+    const auto resolved_spectrum =
+        psycles::contract::effective_spectrum_config(imported.integrator);
+    const auto spectrum_name = [&]() -> std::string {
+        switch (resolved_spectrum.kind) {
+        case psycles::contract::SpectrumKind::xyz3:
+            return "xyz3";
+        case psycles::contract::SpectrumKind::hero_4:
+            return "hero_4";
+        case psycles::contract::SpectrumKind::hero_8:
+            return "hero_8";
+        case psycles::contract::SpectrumKind::one_wavelength:
+            return "one";
+        case psycles::contract::SpectrumKind::custom:
+            return resolved_spectrum.plugin_name.empty()
+                       ? "custom"
+                       : resolved_spectrum.plugin_name;
+        case psycles::contract::SpectrumKind::srgb:
+        default:
+            return resolved_spectrum.plugin_name.empty()
+                       ? "srgb"
+                       : resolved_spectrum.plugin_name;
+        }
+    }();
+    const auto sampler_name = [&]() -> std::string {
+        switch (imported.integrator.sampler.kind) {
+        case psycles::contract::SamplerKind::sobol_burley:
+            return "sobol_burley";
+        case psycles::contract::SamplerKind::pmj02bn:
+            return "pmj02bn";
+        case psycles::contract::SamplerKind::independent:
+            return "independent";
+        case psycles::contract::SamplerKind::custom:
+            return imported.integrator.sampler.plugin_name.empty()
+                       ? "custom"
+                       : imported.integrator.sampler.plugin_name;
+        case psycles::contract::SamplerKind::tabulated_sobol:
+        default:
+            return imported.integrator.sampler.plugin_name.empty()
+                       ? "tabulated_sobol"
+                       : imported.integrator.sampler.plugin_name;
+        }
+    }();
     const auto resolved_spectral_mode =
         psycles::contract::effective_spectral_mode(imported.integrator);
     const auto spectral_mode_name = [&]() -> const char * {
@@ -1317,6 +1454,8 @@ int main(int argc, char **argv) {
                                    ? "1"
                                    : "0"} +
                    " spectral_mode=" + std::string{spectral_mode_name} +
+                   " spectrum=" + spectrum_name +
+                   " sampler=" + sampler_name +
                    " caustics=" +
                    std::to_string(static_cast<unsigned>(
                        imported.integrator.caustics_method)) +

@@ -20,9 +20,9 @@ struct MicrofacetFresnelEvaluation {
 };
 
 struct MicrofacetFresnelSpectralEvaluation {
-  luisa::compute::Float4 reflectance;
-  luisa::compute::Float4 transmittance;
-  luisa::compute::Float4 cosine_transmitted;
+  SampledSpectrum reflectance;
+  SampledSpectrum transmittance;
+  SampledSpectrum cosine_transmitted;
 };
 
 [[nodiscard]] luisa::compute::Float
@@ -68,8 +68,8 @@ microfacet_fresnel(const KernelGlobals &kernel_globals,
 microfacet_fresnel_spectral(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     luisa::compute::Expr<float> cosine_incoming,
-    luisa::compute::Expr<luisa::float4> eta_lambda,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SampledSpectrum &eta_lambda,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     luisa::compute::Expr<bool> is_dispersive,
     bool may_transmit = true) noexcept;
 

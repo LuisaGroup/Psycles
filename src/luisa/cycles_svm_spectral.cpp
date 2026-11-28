@@ -46,13 +46,12 @@ void node_blackbody(Cursor &cursor, Stack &stack,
                     cycles_color_nodes::blackbody_rec709(temperature)),
       make_float3(0.0f));
   stack_store_float3(stack, color_offset, color);
-  if (shader_data != nullptr && kernel_globals.is_spectral() &&
-      shader_data->spectral.has_value() && stack.is_spectral()) {
-    const auto &sc = *shader_data->spectral;
+  if (shader_data != nullptr && shader_data->spectral_active() &&
+      stack.is_spectral()) {
     stack.record_spectral_slot(
         color_offset,
-        cycles_spectrum::blackbody_spd(
-            *sc.tables, temperature, sc.wavelengths.lambdas));
+        shader_data->spectrum->blackbody_eval(
+            temperature, *shader_data->wavelengths));
   }
 }
 
@@ -70,12 +69,12 @@ void node_wavelength(Cursor &cursor, Stack &stack,
           (1.0f / 2.52f),
       make_float3(0.0f));
   stack_store_float3(stack, color_offset, color);
-  if (shader_data != nullptr && kernel_globals.is_spectral() &&
-      shader_data->spectral.has_value() && stack.is_spectral()) {
+  if (shader_data != nullptr && shader_data->spectral_active() &&
+      stack.is_spectral()) {
     stack.record_spectral_slot(
         color_offset,
-        cycles_spectrum::wavelength_spd(
-            wavelength, shader_data->spectral->wavelengths.lambdas));
+        shader_data->spectrum->wavelength_spd_eval(
+            wavelength, *shader_data->wavelengths));
   }
 }
 

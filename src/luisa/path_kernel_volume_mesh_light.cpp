@@ -158,7 +158,8 @@ class MeshVolumeLightProvider final
                         _emissive_triangle
                             ->evaluate_constant_emission_spectral(
                                 _event.bounce.sample,
-                                *_sample);
+                                *_sample)
+                            .chunk_at(0u);
                 } else {
                     _result.radiance *=
                         _emissive_triangle

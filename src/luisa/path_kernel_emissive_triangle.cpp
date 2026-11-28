@@ -253,17 +253,16 @@ class PathEmissiveTriangleComponent final
         return emission;
     }
 
-    Float4 evaluate_constant_emission_spectral(
+    SampledSpectrum evaluate_constant_emission_spectral(
         PathSampleContext &sample,
         const EmissiveTriangleLightProposal
             &proposal) const noexcept override {
         const Float3 rgb = evaluate_constant_emission(sample, proposal);
         if (!sample.is_spectral()) {
-            return make_float4(rgb, 0.0f);
+            return SampledSpectrum::from_vec3(rgb);
         }
-        const auto ctx = sample.spectral_context();
-        return cycles_spectrum::rgb_to_spectrum_illuminant(
-            *ctx->tables, rgb, ctx->wavelengths.lambdas);
+        return sample.spectrum().decode_illuminant_eval(
+            rgb, sample.effective_wavelengths());
     }
 
     EmissiveTrianglePdf

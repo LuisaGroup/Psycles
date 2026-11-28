@@ -76,6 +76,18 @@ struct SceneImpl {
     std::unique_ptr<psycles::contract::CompiledScene> compiled;
 };
 
+struct SessionSpecializationKey {
+    psycles::contract::SpectrumConfig spectrum{};
+    psycles::contract::SamplerConfig sampler{};
+    psycles::contract::CausticsMethod caustics_method{
+        psycles::contract::CausticsMethod::mnee};
+    bool sms_unbiased{true};
+    std::uint32_t sms_max_trials{8u};
+
+    [[nodiscard]] bool operator==(
+        const SessionSpecializationKey &) const noexcept = default;
+};
+
 struct SessionImpl {
     // Declared first so `session` always destroys before `scene` and `engine`.
     std::shared_ptr<SceneImpl> scene;
@@ -83,8 +95,12 @@ struct SessionImpl {
     std::vector<psycles::contract::PassRequest> passes;
     BridgeOutputSink sink;
     std::atomic_bool cancelled{false};
+    SessionSpecializationKey specialization_key{};
     std::unique_ptr<psycles::contract::RenderSession> session;
 };
+
+[[nodiscard]] SessionSpecializationKey session_specialization_key(
+    const psycles::contract::RenderSettings &settings);
 
 [[nodiscard]] std::vector<psycles::contract::PassRequest> parse_pass_descs(
     const PsyclesPassDesc *passes,
@@ -94,6 +110,12 @@ struct SessionImpl {
     const psycles::adapter::BlenderSceneImport &imported,
     const PsyclesRenderParams *params,
     std::vector<psycles::contract::PassRequest> passes);
+
+[[nodiscard]] bool apply_session_reconfigure_locked(
+    SessionImpl &impl,
+    const psycles::contract::CameraDesc &camera,
+    const psycles::contract::RenderSettings &settings,
+    std::string &out_error);
 
 [[nodiscard]] psycles::contract::CameraDesc convert_camera(
     const PsyclesCameraDesc &src);

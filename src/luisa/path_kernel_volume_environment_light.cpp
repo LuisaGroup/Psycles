@@ -144,7 +144,8 @@ class EnvironmentVolumeLightProvider final
                     *_result.spectral_radiance *=
                         _environment_light
                             ->evaluate_constant_emission_spectral(
-                                _event.bounce.sample);
+                                _event.bounce.sample)
+                            .chunk_at(0u);
                 } else {
                     _result.radiance *=
                         _environment_light

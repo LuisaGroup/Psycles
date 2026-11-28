@@ -75,7 +75,7 @@ class EmissiveTriangleComponent {
         const EmissiveTriangleLightProposal
             &proposal) const noexcept = 0;
 
-    [[nodiscard]] virtual Float4
+    [[nodiscard]] virtual SampledSpectrum
     evaluate_constant_emission_spectral(
         PathSampleContext &sample,
         const EmissiveTriangleLightProposal

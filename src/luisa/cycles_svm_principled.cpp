@@ -301,19 +301,20 @@ closure_layering_weight(Expr<luisa::float3> layer_albedo,
 
 void emission_setup(ShaderData &shader_data,
                     Expr<luisa::float3> weight,
-                    Expr<luisa::float4> spectral_weight,
-                    bool has_spectral) noexcept {
+                    const SampledSpectrum *spectral_weight) noexcept {
   $if((shader_data.flag & shader_data_emission) != 0u) {
     shader_data.closure_emission_background += weight;
-    if (has_spectral) {
-      *shader_data.spectral_emission_background += spectral_weight;
+    if (spectral_weight != nullptr &&
+        shader_data.spectral_emission_background.has_value()) {
+      *shader_data.spectral_emission_background += *spectral_weight;
     }
   }
   $else {
     shader_data.flag |= shader_data_emission;
     shader_data.closure_emission_background = weight;
-    if (has_spectral) {
-      *shader_data.spectral_emission_background = spectral_weight;
+    if (spectral_weight != nullptr &&
+        shader_data.spectral_emission_background.has_value()) {
+      *shader_data.spectral_emission_background = *spectral_weight;
     }
   };
 }
@@ -517,23 +518,23 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       const auto emission_strength_val = data.emission_strength(stack);
       const auto emission = data.emission_color(stack) * emission_strength_val;
       const bool has_spectral =
-          kernel_globals.is_spectral() && shader_data.spectral.has_value() &&
+          shader_data.spectral_active() &&
           shader_data.spectral_emission_background.has_value();
       $if(any(emission != make_float3(0.0f))) {
-        Float4 spectral_emission = make_float4(0.0f);
+        std::optional<SampledSpectrum> spectral_emission;
         if (has_spectral) {
-          const auto &sc = *shader_data.spectral;
-          spectral_emission = cycles_spectrum::rgb_to_spectrum_illuminant(
-              *sc.tables, emission * weight, sc.wavelengths.lambdas);
+          const auto &spec = *shader_data.spectrum;
+          const auto &swl = *shader_data.wavelengths;
+          spectral_emission.emplace(
+              spec.decode_illuminant_eval(emission * weight, swl));
           if (stack.is_spectral()) {
             const auto em_bits = data.emission_color_input_word();
             const auto apply_direct = [&](Expr<std::uint32_t> off) noexcept {
-              Float4 slot_spd = make_float4(0.0f);
+              auto slot_spd = spec.zero();
               $if(stack.try_load_spectral_slot(off, slot_spd)) {
                 const auto layer_atten =
-                    cycles_spectrum::rgb_to_spectrum_reflectance(
-                        *sc.tables, weight, sc.wavelengths.lambdas);
-                spectral_emission =
+                    spec.decode_reflectance_eval(weight, swl);
+                *spectral_emission =
                     slot_spd * emission_strength_val * layer_atten;
               };
             };
@@ -548,8 +549,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             }
           }
         }
-        emission_setup(shader_data, emission * weight, spectral_emission,
-                       has_spectral);
+        emission_setup(shader_data, emission * weight,
+                       spectral_emission ? &*spectral_emission : nullptr);
       };
     }
 

@@ -16,7 +16,7 @@
 namespace psycles::luisa_backend::detail {
 
 DirectLightSampleState DirectLightSampleState::empty(
-    contract::SpectralMode spectral_mode) noexcept {
+    const SpectrumInstance *spectrum) noexcept {
     DirectLightSampleState state{
         .direction = make_float3(0.0f, 0.0f, 1.0f),
         .target_position = make_float3(0.0f),
@@ -38,9 +38,9 @@ DirectLightSampleState DirectLightSampleState::empty(
         .constant_light_shader = false,
         .distant = false,
         .valid = false};
-    if (spectral_mode == contract::SpectralMode::hero4) {
-        state.spectral_radiometric_weight.emplace(make_float4(0.0f));
-        state.spectral_light_shader.emplace(make_float4(0.0f));
+    if (spectrum != nullptr && spectrum->is_spectral()) {
+        state.spectral_radiometric_weight.emplace(spectrum->zero());
+        state.spectral_light_shader.emplace(spectrum->zero());
     }
     return state;
 }
@@ -81,7 +81,7 @@ void DirectLightSampleState::accept(
 }
 
 DirectLightTransportState DirectLightTransportState::empty(
-    contract::SpectralMode spectral_mode) noexcept {
+    const SpectrumInstance *spectrum) noexcept {
     DirectLightTransportState state{
         .weighted_bsdf = make_float3(0.0f),
         .light_shader = make_float3(0.0f),
@@ -98,12 +98,12 @@ DirectLightTransportState DirectLightTransportState::empty(
         .constant_light_shader = false,
         .distant = false,
         .valid = false};
-    if (spectral_mode == contract::SpectralMode::hero4) {
-        state.spectral_weighted_bsdf.emplace(make_float4(0.0f));
-        state.spectral_light_shader.emplace(make_float4(0.0f));
-        state.spectral_bsdf.emplace(make_float4(0.0f));
-        state.spectral_diffuse_bsdf.emplace(make_float4(0.0f));
-        state.spectral_glossy_bsdf.emplace(make_float4(0.0f));
+    if (spectrum != nullptr && spectrum->is_spectral()) {
+        state.spectral_weighted_bsdf.emplace(spectrum->zero());
+        state.spectral_light_shader.emplace(spectrum->zero());
+        state.spectral_bsdf.emplace(spectrum->zero());
+        state.spectral_diffuse_bsdf.emplace(spectrum->zero());
+        state.spectral_glossy_bsdf.emplace(spectrum->zero());
     }
     return state;
 }
@@ -125,8 +125,8 @@ void DirectLightTransportState::accept(
     constant_light_shader = other.constant_light_shader;
     distant = other.distant;
     valid = other.valid;
-    const auto copy_opt = [](std::optional<Float4> &dst,
-                             const std::optional<Float4> &src) noexcept {
+    const auto copy_opt = [](std::optional<SampledSpectrum> &dst,
+                             const std::optional<SampledSpectrum> &src) noexcept {
         if (dst.has_value() && src.has_value()) {
             *dst = *src;
         }
@@ -163,63 +163,50 @@ void DirectLightTransportState::accept(
 
 void DirectLightTransportState::accept(
     const SurfaceEvaluation &evaluation,
-    const cycles_spectrum::Spectrum &proposal_weighted_bsdf,
-    const cycles_spectrum::Spectrum &proposal_light_shader,
+    const SampledSpectrum &proposal_weighted_bsdf,
+    const SampledSpectrum &proposal_light_shader,
     Float3 proposal_direction, Float3 proposal_target_position,
     Bool proposal_distant, UInt proposal_light_object,
     UInt proposal_light_primitive, UInt proposal_shader_flags,
     Bool proposal_constant_light_shader,
-    const cycles_spectrum::SpectralContext *spectral) noexcept {
-    if (proposal_weighted_bsdf.is_xyz3()) {
-        accept(evaluation, proposal_weighted_bsdf.xyz3(),
-               proposal_light_shader.vec3(), proposal_direction,
-               proposal_target_position, proposal_distant,
-               proposal_light_object, proposal_light_primitive,
-               proposal_shader_flags, proposal_constant_light_shader);
-        if (spectral != nullptr && evaluation.spectral_f.has_value()) {
-            bsdf = cycles_spectrum::Spectrum::from_eval4(
-                       spectral, *evaluation.spectral_f)
-                       .xyz3();
+    const PathSampleContext *spectral_sample) noexcept {
+    const auto preview3 = [](const SampledSpectrum &s) noexcept -> Float3 {
+        if (s.is_vec3()) {
+            return s.vec3();
         }
-        if (spectral != nullptr && evaluation.spectral_diffuse_f.has_value()) {
-            diffuse_bsdf = cycles_spectrum::Spectrum::from_eval4(
-                               spectral, *evaluation.spectral_diffuse_f)
-                               .xyz3();
+        if (s.is_scalar()) {
+            return make_float3(s.scalar());
         }
-        if (spectral != nullptr && evaluation.spectral_glossy_f.has_value()) {
-            glossy_bsdf = cycles_spectrum::Spectrum::from_eval4(
-                              spectral, *evaluation.spectral_glossy_f)
-                              .xyz3();
+        return s.chunk_at(0u).xyz();
+    };
+    accept(evaluation, preview3(proposal_weighted_bsdf),
+           preview3(proposal_light_shader), proposal_direction,
+           proposal_target_position, proposal_distant, proposal_light_object,
+           proposal_light_primitive, proposal_shader_flags,
+           proposal_constant_light_shader);
+    const auto to_canon = [&](const std::optional<SampledSpectrum> &ev)
+        noexcept -> SampledSpectrum {
+        if (!ev.has_value()) {
+            return SampledSpectrum::zero(proposal_weighted_bsdf.dim());
         }
-        return;
-    }
-    accept(evaluation,
-           proposal_weighted_bsdf.is_hero4()
-               ? proposal_weighted_bsdf.lanes().xyz()
-               : proposal_weighted_bsdf.rgb(),
-           proposal_light_shader.is_hero4()
-               ? proposal_light_shader.lanes().xyz()
-               : proposal_light_shader.rgb(),
-           proposal_direction, proposal_target_position, proposal_distant,
-           proposal_light_object, proposal_light_primitive,
-           proposal_shader_flags, proposal_constant_light_shader);
+        return spectral_sample != nullptr
+                   ? spectral_sample->spectrum_from_eval(*ev)
+                   : *ev;
+    };
     if (spectral_weighted_bsdf.has_value()) {
-        *spectral_weighted_bsdf = proposal_weighted_bsdf.lanes();
+        *spectral_weighted_bsdf = proposal_weighted_bsdf;
     }
     if (spectral_light_shader.has_value()) {
-        *spectral_light_shader = proposal_light_shader.lanes();
+        *spectral_light_shader = proposal_light_shader;
     }
     if (spectral_bsdf.has_value()) {
-        *spectral_bsdf = evaluation.spectral_f.value_or(
-            make_float4(evaluation.f, 0.0f));
+        *spectral_bsdf = to_canon(evaluation.spectral_f);
     }
     if (spectral_diffuse_bsdf.has_value()) {
-        *spectral_diffuse_bsdf = evaluation.spectral_diffuse_f.value_or(
-            make_float4(evaluation.diffuse_f, 0.0f));
+        *spectral_diffuse_bsdf = to_canon(evaluation.spectral_diffuse_f);
     }
     if (spectral_glossy_bsdf.has_value()) {
-        *spectral_glossy_bsdf = evaluation.spectral_glossy_f.value_or(
-            make_float4(evaluation.glossy_f, 0.0f));
+        *spectral_glossy_bsdf = to_canon(evaluation.spectral_glossy_f);
     }
 }
 
@@ -254,10 +241,14 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
         DirectLightTransportPreparation preparation;
         auto &task = preparation.task;
         const bool spectral = sample.is_spectral();
-        const bool hero4 = sample.is_hero4();
         if (spectral) {
-            preparation.spectral.emplace(DirectLightSpectralExtension{
-                .u_lambda = *sample.spectral_u_lambda});
+            const auto &spec_inst = sample.spectrum();
+            preparation.spectral.emplace(DirectLightSpectrumExtension{
+                .unshadowed_contribution = spec_inst.zero(),
+                .nee_path_throughput = spec_inst.zero(),
+                .light_shader = spec_inst.zero(),
+                .shadow_throughput = spec_inst.zero(),
+                .u_lambda = sample.spectrum_state.u_lambda.value_or(Float{0.0f})});
         }
 
         $if(transport.valid) {
@@ -266,27 +257,32 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     ? bounce.random().light_terminate_sample
                     : transport.light_terminate_sample;
             Float3 initial_rgb = make_float3(0.0f);
-            Float4 initial_spec = make_float4(0.0f);
-            Float4 light_shader_spec = make_float4(0.0f);
+            std::optional<SampledSpectrum> initial_spec;
+            std::optional<SampledSpectrum> light_shader_spec;
+            if (spectral) {
+                initial_spec.emplace(sample.spectrum().zero());
+                light_shader_spec.emplace(sample.spectrum().zero());
+            }
             Bool publish = false;
-            if (hero4) {
+            if (spectral) {
+                const auto &spec_inst = sample.spectrum();
                 const auto weighted_spec =
                     transport.spectral_weighted_bsdf.value_or(
-                        make_float4(transport.weighted_bsdf, 0.0f));
-                light_shader_spec = transport.spectral_light_shader.value_or(
-                    make_float4(transport.light_shader, 0.0f));
+                        spec_inst.zero());
+                *light_shader_spec =
+                    transport.spectral_light_shader.value_or(spec_inst.zero());
                 const auto local_unshadowed_spec =
-                    weighted_spec * light_shader_spec;
+                    weighted_spec * *light_shader_spec;
                 const auto constant_spec = finalize_direct_light_sample_spectral(
                     config.light_transport.light_sample_roulette_weight,
-                    local_unshadowed_spec, sample.throughput.lanes(),
+                    local_unshadowed_spec, sample.throughput,
                     sample.spectral_secondary_terminated(),
                     light_terminate_sample,
                     invocation.parameters.light_inv_rr_threshold);
-                initial_spec = select(weighted_spec, constant_spec,
-                                      transport.constant_light_shader);
+                *initial_spec = spec_select(weighted_spec, constant_spec,
+                                            transport.constant_light_shader);
                 publish = (!transport.constant_light_shader) |
-                          any(initial_spec != 0.0f);
+                          any_nonzero(*initial_spec);
             } else {
                 const auto local_unshadowed =
                     transport.weighted_bsdf * transport.light_shader;
@@ -330,17 +326,17 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         transport.average_roughness_squared);
                 task.ray_origin = shadow.position;
                 task.ray_direction = shadow_direction;
-                if (hero4) {
-                    const auto path_t = sample.throughput.lanes();
-                    task.unshadowed_contribution = initial_spec.xyz();
-                    task.nee_path_throughput = path_t.xyz();
-                    task.light_shader = light_shader_spec.xyz();
-                    task.shadow_throughput = initial_spec.xyz();
-                    preparation.spectral->unshadowed_contribution_w =
-                        initial_spec.w;
-                    preparation.spectral->nee_path_throughput_w = path_t.w;
-                    preparation.spectral->light_shader_w = light_shader_spec.w;
-                    preparation.spectral->shadow_throughput_w = initial_spec.w;
+                if (spectral) {
+                    task.unshadowed_contribution =
+                        initial_spec->chunk_at(0u).xyz();
+                    task.nee_path_throughput =
+                        sample.throughput.chunk_at(0u).xyz();
+                    task.light_shader = light_shader_spec->chunk_at(0u).xyz();
+                    task.shadow_throughput = task.unshadowed_contribution;
+                    preparation.spectral->unshadowed_contribution = *initial_spec;
+                    preparation.spectral->nee_path_throughput = sample.throughput;
+                    preparation.spectral->light_shader = *light_shader_spec;
+                    preparation.spectral->shadow_throughput = *initial_spec;
                 } else {
                     task.unshadowed_contribution = initial_rgb;
                     task.nee_path_throughput = sample.throughput.vec3();
@@ -404,7 +400,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
         _trace->record_contribution(bounce, make_float3(0.0f));
 
         $if(preparation.valid) {
-            DirectLightSpectralExtension *spectral_ptr =
+            DirectLightSpectrumExtension *spectral_ptr =
                 preparation.spectral.has_value() ? &*preparation.spectral
                                                  : nullptr;
             if (_task_sink) {
@@ -441,10 +437,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 }
                 $else {
                     active = spectral_ptr != nullptr
-                                 ? any(make_float4(
-                                           task.unshadowed_contribution,
-                                           spectral_ptr->unshadowed_contribution_w) !=
-                                       0.0f)
+                                 ? any_nonzero(spectral_ptr->unshadowed_contribution)
                                  : any(task.unshadowed_contribution != 0.0f);
                 };
                 _trace->record_transport(
@@ -478,10 +471,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                 spectral_ptr);
                         }
                         $else {
-                            active = any(make_float4(
-                                             task.unshadowed_contribution,
-                                             spectral_ptr->unshadowed_contribution_w) !=
-                                         0.0f);
+                            active = any_nonzero(spectral_ptr->unshadowed_contribution);
                         };
                         $if(vt_miss != vt_invalid_page) {
                             sample.vt_wait_resident(vt_miss);
@@ -495,10 +485,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             task, invocation.parameters, nullptr, spectral_ptr);
                     }
                     $else {
-                        active = any(make_float4(
-                                         task.unshadowed_contribution,
-                                         spectral_ptr->unshadowed_contribution_w) !=
-                                     0.0f);
+                        active = any_nonzero(spectral_ptr->unshadowed_contribution);
                     };
                 }
                 _trace->record_transport(

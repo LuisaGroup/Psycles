@@ -8,39 +8,39 @@
 namespace psycles::luisa_backend::detail {
 
 CameraDimensionSample sample_camera_dimensions(
-    const BufferFloat4 &sobol_table,
+    const SamplerInstance *sampler,
     const Var<RenderKernelParameters> &parameters,
     UInt full_x,
     UInt full_y,
     UInt sample_index) noexcept {
     UInt cycles_y = camera_sampling::cycles_pixel_y(
         full_y, parameters.full_height);
-    UInt rng_hash = cycles_sampler::pixel_hash(
+    if (sampler == nullptr) {
+        return {
+            .cycles_y = cycles_y,
+            .rng_hash = cycles_sampler::pixel_hash(
+                full_x, cycles_y, parameters.seed),
+            .filter_sample = make_float2(0.5f),
+            .lens_time_sample = make_float3(0.5f)};
+    }
+    UInt rng_hash = sampler->pixel_hash(
         full_x,
         cycles_y,
         parameters.seed);
     Float2 filter_sample =
-        cycles_sampler::sample_2d(
-            sobol_table,
-            parameters.sobol_sequence_size,
+        sampler->sample_2d(
             sample_index,
             rng_hash,
-            UInt{
-                tabulated_sobol::
-                    camera_filter_dimension});
+            UInt{tabulated_sobol::camera_filter_dimension});
     filter_sample = select(
         filter_sample,
         make_float2(0.5f),
         sample_index == 0u);
     Float3 lens_time_sample =
-        cycles_sampler::sample_3d(
-            sobol_table,
-            parameters.sobol_sequence_size,
+        sampler->sample_3d(
             sample_index,
             rng_hash,
-            UInt{
-                tabulated_sobol::
-                    camera_lens_time_dimension});
+            UInt{tabulated_sobol::camera_lens_time_dimension});
     return {
         .cycles_y = cycles_y,
         .rng_hash = rng_hash,

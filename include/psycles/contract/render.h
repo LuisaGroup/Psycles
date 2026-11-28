@@ -88,6 +88,39 @@ enum class SpectralMode : std::uint8_t {
     xyz3
 };
 
+enum class SpectrumKind : std::uint8_t {
+    srgb,
+    xyz3,           // 3-channel CIE XYZ-importance-sampled spectral transport (Float3)
+    hero_4,         // 4-wavelength Hero Wavelength Spectral Sampling (Float4)
+    hero_8,         // 8-wavelength Hero Wavelength Spectral Sampling (2x Float4)
+    one_wavelength, // 1-wavelength single-hero spectral transport (Float)
+    custom
+};
+
+struct SpectrumConfig {
+    SpectrumKind kind{SpectrumKind::srgb};
+    std::string plugin_name;
+    float lambda_min_nm{360.0f};
+    float lambda_max_nm{830.0f};
+
+    [[nodiscard]] bool operator==(const SpectrumConfig &) const noexcept = default;
+};
+
+enum class SamplerKind : std::uint8_t {
+    tabulated_sobol, // default: exact Cycles 5.3 parity
+    sobol_burley,    // zero-table Owen-scrambled Sobol-Burley
+    pmj02bn,         // screen-space blue-noise PMJ02BN (low-spp viewport quality)
+    independent,     // counter-based PCG / Hash-Prospector baseline
+    custom
+};
+
+struct SamplerConfig {
+    SamplerKind kind{SamplerKind::tabulated_sobol};
+    std::string plugin_name;
+
+    [[nodiscard]] bool operator==(const SamplerConfig &) const noexcept = default;
+};
+
 // Transport controls are part of the render contract, not backend tuning.
 // A scene imported from Blender must carry the same values that Cycles uses so
 // a backend cannot silently render with convenient hard-coded limits.
@@ -123,6 +156,8 @@ struct PathIntegratorSettings {
     bool use_light_tree{false};
     bool spectral_rendering{false};
     SpectralMode spectral_mode{SpectralMode::none};
+    SpectrumConfig spectrum{};
+    SamplerConfig sampler{};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
@@ -130,8 +165,46 @@ struct PathIntegratorSettings {
         DirectLightSampling::multiple_importance_sampling};
 };
 
-[[nodiscard]] constexpr SpectralMode effective_spectral_mode(
+[[nodiscard]] inline SpectrumConfig effective_spectrum_config(
     const PathIntegratorSettings &settings) noexcept {
+    if (settings.spectrum.kind != SpectrumKind::srgb ||
+        !settings.spectrum.plugin_name.empty()) {
+        return settings.spectrum;
+    }
+    if (settings.spectral_mode == SpectralMode::xyz3) {
+        SpectrumConfig cfg{};
+        cfg.kind = SpectrumKind::xyz3;
+        return cfg;
+    }
+    if (settings.spectral_mode == SpectralMode::hero4 ||
+        settings.spectral_rendering) {
+        SpectrumConfig cfg{};
+        cfg.kind = SpectrumKind::hero_4;
+        return cfg;
+    }
+    SpectrumConfig cfg{};
+    cfg.kind = SpectrumKind::srgb;
+    return cfg;
+}
+
+[[nodiscard]] inline SpectralMode effective_spectral_mode(
+    const PathIntegratorSettings &settings) noexcept {
+    if (settings.spectrum.kind != SpectrumKind::srgb ||
+        !settings.spectrum.plugin_name.empty()) {
+        switch (settings.spectrum.kind) {
+            case SpectrumKind::srgb:
+                return settings.spectrum.plugin_name.empty()
+                           ? SpectralMode::none
+                           : SpectralMode::hero4;
+            case SpectrumKind::xyz3:
+                return SpectralMode::xyz3;
+            case SpectrumKind::hero_4:
+            case SpectrumKind::hero_8:
+            case SpectrumKind::one_wavelength:
+            case SpectrumKind::custom:
+                return SpectralMode::hero4;
+        }
+    }
     if (settings.spectral_mode != SpectralMode::none) {
         return settings.spectral_mode;
     }

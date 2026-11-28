@@ -2,8 +2,8 @@
 
 #include "path_kernel_direct_light_task.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/cycles_svm.h>
+#include <psycles/luisa/spectrum.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -31,10 +31,11 @@ public:
   evaluate(const Var<DirectLightTaskCall> &task,
            const Var<RenderKernelParameters> &parameters,
            UInt *vt_miss_page = nullptr) const noexcept = 0;
-  [[nodiscard]] virtual Float4 evaluate_spectral(
+  [[nodiscard]] virtual SampledSpectrum evaluate_spectral(
       const Var<DirectLightTaskCall> &task,
       const Var<RenderKernelParameters> &parameters,
-      const cycles_spectrum::SpectralContext &spectral,
+      const SpectrumInstance &spectrum,
+      const SampledWavelengths &swl,
       UInt *vt_miss_page = nullptr) const noexcept = 0;
 };
 

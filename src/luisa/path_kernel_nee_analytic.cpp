@@ -196,35 +196,30 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     (light.flags &
                      light_flag_constant_emission) != 0u;
                 Float3 light_shader = make_float3(0.0f);
-                std::optional<Float4> spectral_radiometric_weight{};
-                std::optional<Float4> spectral_light_shader{};
-                const bool hero4 = sample.is_hero4();
-                const bool xyz3 = sample.is_xyz3();
-                if (hero4) {
-                    const auto ctx = sample.spectral_context();
+                std::optional<SampledSpectrum> spectral_radiometric_weight{};
+                std::optional<SampledSpectrum> spectral_light_shader{};
+                const bool spectral = sample.is_spectral();
+                if (spectral) {
+                    const auto &spec = sample.spectrum();
+                    const auto swl = sample.effective_wavelengths();
                     spectral_radiometric_weight.emplace(
-                        cycles_spectrum::rgb_to_spectrum_reflectance(
-                            *ctx->tables, light.color, ctx->wavelengths.lambdas) *
+                        spec.decode_reflectance(light.color, swl) *
                         (light.power * light_eval_factor));
-                    spectral_light_shader.emplace(make_float4(0.0f));
-                } else if (xyz3) {
-                    const auto ctx = sample.spectral_context();
-                    light_radiance =
-                        cycles_spectrum::Spectrum::from_rgb_reflectance(
-                            ctx->tables, light.color, &*ctx)
-                            .xyz3() *
-                        (light.power * light_eval_factor);
+                    spectral_light_shader.emplace(spec.zero());
                 }
                 $if(constant_emission) {
-                    if (hero4) {
+                    if (spectral) {
                         *spectral_light_shader =
-                            sample.analytic_light_constant_shader_spectrum(light)
-                                .lanes();
-                        light_shader = spectral_light_shader->xyz();
-                    } else if (xyz3) {
-                        light_shader =
-                            sample.analytic_light_constant_shader_spectrum(light)
-                                .xyz3();
+                            sample.analytic_light_constant_shader_spectrum(light);
+                        if (spectral_light_shader->dim() >= 3u) {
+                            light_shader = make_float3(
+                                spectral_light_shader->lane(0u),
+                                spectral_light_shader->lane(1u),
+                                spectral_light_shader->lane(2u));
+                        } else {
+                            light_shader =
+                                make_float3(spectral_light_shader->hero());
+                        }
                     } else {
                         light_shader =
                             sample.analytic_light_constant_shader(light);

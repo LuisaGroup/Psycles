@@ -99,22 +99,18 @@ namespace abi = ::psycles::compiler::cycles_svm;
   return (value.x != 0.0f) | (value.y != 0.0f) | (value.z != 0.0f);
 }
 
-[[nodiscard]] Bool nonzero4(Expr<luisa::float4> value) noexcept {
-  return any(value != 0.0f);
-}
-
 [[nodiscard]] UInt evaluation_events(
     const svm_detail::SurfaceShaderBsdfEval &evaluation,
     const svm::ShaderData &shader_data,
     Expr<luisa::float3> outgoing) noexcept {
   const auto has_diffuse = evaluation.spectral_diffuse
-                               ? nonzero4(*evaluation.spectral_diffuse)
+                               ? any_nonzero(*evaluation.spectral_diffuse)
                                : nonzero(evaluation.diffuse);
   const auto has_glossy = evaluation.spectral_glossy
-                              ? nonzero4(*evaluation.spectral_glossy)
+                              ? any_nonzero(*evaluation.spectral_glossy)
                               : nonzero(evaluation.glossy);
   const auto has_scatter = evaluation.spectral_sum
-                               ? nonzero4(*evaluation.spectral_sum)
+                               ? any_nonzero(*evaluation.spectral_sum)
                                : nonzero(evaluation.sum);
   UInt result = 0u;
   result |= select(0u, static_cast<std::uint32_t>(contract::event_diffuse),
@@ -142,13 +138,15 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
     svm_detail::ClosureTypeMask _closure_types;
     SurfacePopulationQuery _preparation_query;
     bool _include_aov_roughness{};
+    const SpectrumInstance *_spectrum{nullptr};
     bool _spectral{false};
     std::optional<Bool> _has_sms_eligible_closure{};
 
   private:
     [[nodiscard]] SurfacePreparation make_preparation(
         const SurfacePopulationQuery &query) const noexcept {
-      auto result = SurfacePreparation::zero(_point, _spectral);
+      auto result =
+          SurfacePreparation::zero(_point, _spectral ? _spectrum : nullptr);
       const auto flags = _shader_data->flag;
       const auto emission_cosine = abs(dot(_shader_data->Ng,
                                            _shader_data->wi));
@@ -160,8 +158,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           _shader_data->closure_emission_background,
           has_emission);
       if (_spectral && _shader_data->spectral_emission_background.has_value()) {
-        result.spectral_emission = select(
-            make_float4(0.0f),
+        result.spectral_emission = spec_select(
+            _spectrum->zero(),
             *_shader_data->spectral_emission_background,
             has_emission);
       }
@@ -313,11 +311,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                           : closure::is_bsdf(common.type)) &
           (common.sample_weight > 0.0f);
 
-      auto trace = SurfaceSampleTrace::zero(_spectral);
+      auto trace = SurfaceSampleTrace::zero(
+          _spectral ? _spectrum : nullptr,
+          _kernel_globals.has_dispersive_materials());
       auto &result = trace.sample;
-      if (_spectral && _kernel_globals.xyz3_rough_dispersion()) {
-        result.evaluation.spectral_lane_pdf.emplace(make_float4(0.0f));
-      }
       result.runtime_flags = runtime_flags(_shader_data->flag);
 
       const auto sample_bsdf = [&] noexcept {
@@ -335,24 +332,25 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         result.evaluation.glossy_f = select(
             make_float3(0.0f), sampled.evaluation.glossy, sampled_valid);
         if (_spectral) {
-          result.evaluation.spectral_f = select(
-              make_float4(0.0f), *sampled.evaluation.spectral_sum,
+          result.evaluation.spectral_f = spec_select(
+              _spectrum->zero(), *sampled.evaluation.spectral_sum,
               sampled_valid);
-          result.evaluation.spectral_diffuse_f = select(
-              make_float4(0.0f), *sampled.evaluation.spectral_diffuse,
+          result.evaluation.spectral_diffuse_f = spec_select(
+              _spectrum->zero(), *sampled.evaluation.spectral_diffuse,
               sampled_valid);
-          result.evaluation.spectral_glossy_f = select(
-              make_float4(0.0f), *sampled.evaluation.spectral_glossy,
+          result.evaluation.spectral_glossy_f = spec_select(
+              _spectrum->zero(), *sampled.evaluation.spectral_glossy,
               sampled_valid);
           result.evaluation.spectral_terminated_secondary =
               sampled_valid &
               sampled.spectral_terminated_secondary.value_or(Bool{false});
-          if (_kernel_globals.xyz3_rough_dispersion()) {
-            *result.evaluation.spectral_lane_pdf = select(
-                make_float4(0.0f),
-                sampled.evaluation.spectral_lane_pdf.value_or(
-                    make_float4(sampled.evaluation.pdf)),
-                sampled_valid);
+          if (result.evaluation.spectral_lane_pdf.has_value()) {
+            const auto lp =
+                sampled.evaluation.spectral_lane_pdf.has_value()
+                    ? *sampled.evaluation.spectral_lane_pdf
+                    : _spectrum->constant(sampled.evaluation.pdf);
+            *result.evaluation.spectral_lane_pdf =
+                spec_select(_spectrum->zero(), lp, sampled_valid);
           }
         }
         const auto sampled_events = events_from_label(sampled.label);
@@ -384,13 +382,11 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
               svm_detail::surface_shader_bssrdf_sample_weight(
                   *_shader_data, closure_index);
           result.evaluation.f = bssrdf_weight;
-          if (_spectral && _shader_data->spectral.has_value()) {
-            const auto &sc = *_shader_data->spectral;
-            result.evaluation.spectral_f =
-                cycles_spectrum::rgb_to_spectrum_reflectance(
-                    *sc.tables, bssrdf_weight, sc.wavelengths.lambdas);
-            if (_kernel_globals.xyz3_rough_dispersion()) {
-              *result.evaluation.spectral_lane_pdf = make_float4(1.0f);
+          if (_spectral && _shader_data->spectral_active()) {
+            result.evaluation.spectral_f = _spectrum->decode_reflectance_eval(
+                bssrdf_weight, *_shader_data->wavelengths);
+            if (result.evaluation.spectral_lane_pdf.has_value()) {
+              *result.evaluation.spectral_lane_pdf = _spectrum->one();
             }
           }
           result.evaluation.pdf = 1.0f;
@@ -427,7 +423,9 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
     [[nodiscard]] SurfaceSampleTrace sample_impl(
         Expr<float> u_lobe,
         Expr<luisa::float2> u_direction) const noexcept {
-      auto result = SurfaceSampleTrace::zero(_spectral);
+      auto result = SurfaceSampleTrace::zero(
+          _spectral ? _spectrum : nullptr,
+          _kernel_globals.has_dispersive_materials());
       /* Cycles 5.2.1 integrate_surface_bsdf_bssrdf_bounce() rejects a
        * surface without SD_BSDF/SD_BSSRDF before calling the closure picker.
        * Keep that precondition explicit in the pointer-free projection: an
@@ -455,9 +453,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           _kernel_globals{
               _scene, context,
               std::span<const std::uint8_t>{bucket.active_shader_mask},
-              false, context.vt_miss_page, context.spectral.has_value(),
-              context.spectral ? context.spectral->mode
-                               : contract::SpectralMode::none},
+              false, context.vt_miss_page, context.spectrum},
           _closures{[&]() noexcept {
             const auto &cu = _kernel_globals.closure_usage();
             constexpr std::uint64_t wide_closure_mask =
@@ -496,7 +492,12 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     .outline_transparent_merge =
                         _scene->device.backend_name() == "simd" &&
                         _scene->device.compute_warp_size() > 1u,
-                    .spectral = context.spectral.has_value(),
+                    .spectral_dim =
+                        (context.spectrum != nullptr &&
+                         context.spectrum->is_spectral() &&
+                         context.wavelengths.has_value())
+                            ? context.spectrum->dimension()
+                            : 0u,
                     .compact_64b_slots = compact_64b});
           }()},
           _closure_types{
@@ -509,7 +510,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     : 0ull))},
           _preparation_query{context.query},
           _include_aov_roughness{false},
-          _spectral{context.spectral.has_value()} {
+          _spectrum{context.spectrum},
+          _spectral{context.spectrum != nullptr &&
+                    context.spectrum->is_spectral() &&
+                    context.wavelengths.has_value()} {
       UInt flags;
       if (context.cycles_shader_flags) {
         flags = *context.cycles_shader_flags;
@@ -568,9 +572,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
               static_cast<std::uint32_t>(abi::SD_BSDF |
                                          abi::SD_BSSRDF)) == 0u);
       _shader_data->ray_P = context.ray_origin;
-      _shader_data->spectral = context.spectral;
+      _shader_data->spectrum = context.spectrum;
+      _shader_data->wavelengths = context.wavelengths;
       if (_spectral) {
-        _shader_data->spectral_emission_background.emplace(make_float4(0.0f));
+        _shader_data->spectral_emission_background.emplace(_spectrum->zero());
       }
 
       const auto unpack_tfm = [](Var<abi::PackedTransform> t) noexcept {
@@ -768,16 +773,16 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       Float eval_pdf = 0.0f;
       Float eval_avg_r2 = 0.0f;
       UInt eval_events = 0u;
-      std::optional<Float4> eval_spec_sum;
-      std::optional<Float4> eval_spec_diffuse;
-      std::optional<Float4> eval_spec_glossy;
-      std::optional<Float4> eval_spec_lane_pdf;
+      std::optional<SampledSpectrum> eval_spec_sum;
+      std::optional<SampledSpectrum> eval_spec_diffuse;
+      std::optional<SampledSpectrum> eval_spec_glossy;
+      std::optional<SampledSpectrum> eval_spec_lane_pdf;
       if (_spectral) {
-        eval_spec_sum.emplace(make_float4(0.0f));
-        eval_spec_diffuse.emplace(make_float4(0.0f));
-        eval_spec_glossy.emplace(make_float4(0.0f));
+        eval_spec_sum.emplace(_spectrum->zero());
+        eval_spec_diffuse.emplace(_spectrum->zero());
+        eval_spec_glossy.emplace(_spectrum->zero());
         if (_kernel_globals.xyz3_rough_dispersion()) {
-          eval_spec_lane_pdf.emplace(make_float4(0.0f));
+          eval_spec_lane_pdf.emplace(_spectrum->zero());
         }
       }
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_eval") {
@@ -794,8 +799,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           *eval_spec_diffuse = *evaluation.spectral_diffuse;
           *eval_spec_glossy = *evaluation.spectral_glossy;
           if (eval_spec_lane_pdf.has_value()) {
-            *eval_spec_lane_pdf = evaluation.spectral_lane_pdf.value_or(
-                make_float4(evaluation.pdf));
+            *eval_spec_lane_pdf =
+                evaluation.spectral_lane_pdf.has_value()
+                    ? *evaluation.spectral_lane_pdf
+                    : _spectrum->constant(evaluation.pdf);
           }
         }
         eval_events = evaluation_events(evaluation, *_shader_data, outgoing);
@@ -807,7 +814,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           .glossy_f = eval_glossy,
           .diffuse_pdf = select(
               0.0f, eval_pdf,
-              _spectral ? nonzero4(*eval_spec_diffuse) : nonzero(eval_diffuse)),
+              _spectral ? any_nonzero(*eval_spec_diffuse)
+                        : nonzero(eval_diffuse)),
           .average_roughness_squared = eval_avg_r2,
           .events = eval_events};
       if (_spectral) {
@@ -902,9 +910,7 @@ make_cycles_svm_surface_population_component(
 }
 
 SurfaceCallables make_surface_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    bool /*spectral_rendering*/,
-    contract::SpectralMode /*spectral_mode*/) noexcept {
+    const std::shared_ptr<LuisaSceneData> &scene) noexcept {
   return {make_cycles_svm_surface_population_component(scene)};
 }
 

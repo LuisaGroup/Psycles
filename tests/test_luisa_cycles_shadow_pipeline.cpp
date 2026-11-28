@@ -130,7 +130,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
     RenderCoroutine coroutine{
         [sink = binding.sink](BufferFloat4, BufferFloat4, BufferFloat4, BufferFloat4,
                               BufferUInt main_visits, BufferFloat4, BufferUInt,
-                              BufferFloat4, UInt, UInt, BufferFloat4, BufferFloat,
+                              BufferFloat4, UInt, UInt, BufferFloat,
                               Var<RenderKernelParameters> parameters) {
           auto id = dispatch_x();
           UInt iteration = 0u;
@@ -145,7 +145,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
     using Scheduler = WavefrontCoroScheduler<
         Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
         Buffer<luisa::float4>, Buffer<unsigned>, Buffer<luisa::float4>, Buffer<unsigned>,
-        Buffer<luisa::float4>, unsigned, unsigned, Buffer<luisa::float4>, Buffer<float>,
+        Buffer<luisa::float4>, unsigned, unsigned, Buffer<float>,
         RenderKernelParameters>;
     Scheduler scheduler{device,
                         coroutine,
@@ -172,7 +172,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
       stream << combined.copy_from(colors.data()) << passes.copy_from(light_passes.data())
              << main_visits.copy_from(visits.data());
       stream << scheduler(combined, combined, combined, passes, main_visits, combined,
-                          main_visits, combined, 0u, 0u, combined, dummy, parameters)
+                          main_visits, combined, 0u, 0u, dummy, parameters)
                     .dispatch(paths);
       stream << combined.copy_to(colors.data()) << passes.copy_to(light_passes.data())
              << main_visits.copy_to(visits.data()) << synchronize();
@@ -241,7 +241,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
       auto dispatch_stage = [&](unsigned stage) {
         binding.work->dispatch_stage(stage, stream, combined, combined, combined, passes,
                                      main_visits, combined, main_visits, combined, 0u, 0u,
-                                     combined, dummy, parameters);
+                                     dummy, parameters);
         read_counts();
       };
       stream << publisher(parameters, 0u, capacity).dispatch(capacity);
@@ -318,7 +318,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
         auto dispatch_stage = [&](unsigned stage) {
           binding.work->dispatch_stage(stage, stream, combined, combined, combined,
                                        passes, main_visits, combined, main_visits,
-                                       combined, 0u, 0u, combined, dummy, parameters);
+                                       combined, 0u, 0u, dummy, parameters);
           read_counts();
         };
         for (auto id = 0u; id < capacity; ++id) {

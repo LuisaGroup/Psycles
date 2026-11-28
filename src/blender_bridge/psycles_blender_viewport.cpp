@@ -176,10 +176,14 @@ void run_session_render_loop(
                 passes);
             const auto cam = has_cam ? convert_camera(cam_desc)
                                      : session->scene->default_camera;
-            if (!session->session->update_camera(cam, settings)) {
+            std::string reconfigure_error;
+            if (!apply_session_reconfigure_locked(
+                    *session, cam, settings, reconfigure_error)) {
                 task->finish(
                     PSYCLES_VIEWPORT_STATE_FAILED,
-                    "session backend does not support update_camera");
+                    reconfigure_error.empty()
+                        ? "session backend does not support update_camera"
+                        : reconfigure_error);
                 return;
             }
             const auto win_w = settings.window.width > 0u

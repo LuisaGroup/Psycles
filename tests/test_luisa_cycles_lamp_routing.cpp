@@ -4,6 +4,7 @@
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/sampler.h>
 
 #include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>
@@ -26,9 +27,12 @@ template <typename Function> Function unbound() {
       luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>{}};
 }
 
-PathKernelConfig make_config(std::shared_ptr<LuisaSceneData> scene) {
+PathKernelConfig make_config(
+    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<const psycles::luisa_backend::SamplerInstance> sampler) {
   return {
       .scene = scene,
+      .sampler = std::move(sampler),
       .light_transport = make_light_transport_callables(
           contract::DirectLightSampling::multiple_importance_sampling),
       .light_distribution_sample = unbound<LightDistributionSampleCallable>(),
@@ -135,7 +139,9 @@ bool run(const char *program, const char *backend) {
   if (scene->light_count != f::light_count) {
     return false;
   }
-  auto config = make_config(scene);
+  auto config = make_config(
+      scene, psycles::luisa_backend::SamplerRegistry::instance().create(
+                 device, stream, {}));
   const PathKernelPipeline pipeline{config};
   constexpr unsigned paths = 43;
   auto output = device.create_buffer<luisa::uint4>(paths);
@@ -150,7 +156,6 @@ bool run(const char *program, const char *backend) {
     UInt first = 0;
     Var<RenderKernelParameters> parameters;
     parameters.transparent_max_bounces = limit;
-    parameters.sobol_sequence_size = 1;
     parameters.camera_transform = parameters.camera_inverse_transform =
         make_float4x4(1);
     PathKernelInvocation invocation{.config = config,
@@ -165,14 +170,11 @@ bool run(const char *program, const char *backend) {
                                     .volume_guiding_denoised = unused_counts,
                                     .path_trace = floats,
                                     .sample_first = first,
-                                    .sobol_table = floats,
                                     .filter_table = unused,
                                     .parameters = parameters};
     PathSampleContext sample{
         .invocation = invocation,
-        .throughput =
-            psycles::luisa_backend::cycles_spectrum::Spectrum::one(
-                psycles::contract::SpectralMode::none)};
+        .throughput = psycles::luisa_backend::SampledSpectrum::one(3u)};
     sample.ray =
         make_ray(make_float3(0), make_float3(0, 0, 1), 0.0f, f::maximum);
     sample.ray_source_object = f::initial_object;

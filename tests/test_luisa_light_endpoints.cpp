@@ -2,6 +2,8 @@
 #include "cycles_light_visibility.h"
 #include "path_kernel_builder.h"
 
+#include <psycles/luisa/sampler.h>
+
 #include <luisa/luisa-compute.h>
 
 #include <algorithm>
@@ -21,8 +23,11 @@ template <typename Function> Function unbound() {
       luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>{}};
 }
 
-PathKernelConfig make_config(std::shared_ptr<LuisaSceneData> scene) {
+PathKernelConfig make_config(
+    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<const psycles::luisa_backend::SamplerInstance> sampler) {
   return {.scene = std::move(scene),
+          .sampler = std::move(sampler),
           .light_transport = {unbound<SafeNormalizeCallable>(),
                               unbound<ForwardLightWeightCallable>(),
                               unbound<NeeLightWeightCallable>(),
@@ -83,7 +88,9 @@ bool run(const char *program, const char *backend) {
   scene->light_buffer = device.create_buffer<LightGpu>(1u);
   scene->intersectable_light_bounds = device.create_buffer<luisa::float4>(1u);
   scene->intersectable_light_indices = device.create_buffer<unsigned>(1u);
-  auto config = make_config(scene);
+  auto config = make_config(
+      scene, psycles::luisa_backend::SamplerRegistry::instance().create(
+                 device, stream, {}));
   const auto closest = make_closest_event_stage(true, {}, false);
   auto records = device.create_buffer<luisa::float4>(f::count);
   auto unused_float = device.create_buffer<float>(1u);
@@ -93,7 +100,6 @@ bool run(const char *program, const char *backend) {
                         Float minimum, UInt visibility, UInt index) {
     UInt first = 0u;
     Var<RenderKernelParameters> parameters;
-    parameters.sobol_sequence_size = 1u;
     PathKernelInvocation invocation{.config = config,
                                     .film_accumulation =
                                         PathFilmAccumulation::serial,
@@ -106,7 +112,6 @@ bool run(const char *program, const char *backend) {
                                     .volume_guiding_denoised = counts,
                                     .path_trace = output,
                                     .sample_first = first,
-                                    .sobol_table = output,
                                     .filter_table = dummy,
                                     .parameters = parameters};
     PathSampleContext sample{.invocation = invocation};

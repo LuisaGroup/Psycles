@@ -22,7 +22,6 @@ begin_path_kernel(const PathKernelConfig &config,
                   const BufferUInt &volume_guiding_denoised,
                   const BufferFloat4 &path_trace,
                   const UInt &sample_first,
-                  const BufferFloat4 &sobol_table,
                   const BufferFloat &filter_table,
                   const Var<RenderKernelParameters> &parameters) noexcept {
     const auto zero_init_film =
@@ -145,7 +144,6 @@ begin_path_kernel(const PathKernelConfig &config,
             volume_guiding_denoised,
             path_trace,
             sample_first,
-            sobol_table,
             filter_table,
             parameters,
             std::move(pixel),
@@ -282,10 +280,12 @@ Float3 PathKernelInvocation::constant_environment() const noexcept {
     return constant_environment_emission(*config.scene, parameters.background);
 }
 
-Float4 PathKernelInvocation::constant_environment_spectral(
-    const cycles_spectrum::SpectralContext &spectral) const noexcept {
+SampledSpectrum PathKernelInvocation::constant_environment_spectral(
+    const SampledWavelengths &swl) const noexcept {
+    LUISA_ASSERT(config.spectrum != nullptr,
+                 "constant_environment_spectral requires SpectrumInstance.");
     return constant_environment_emission_spectral(
-        *config.scene, parameters.background, spectral);
+        *config.scene, parameters.background, *config.spectrum, swl);
 }
 
 UInt PathSampleContext::traversal_ray_visibility() const noexcept {
@@ -317,9 +317,10 @@ Bool PathSampleContext::terminate_on_next_surface_requested() const noexcept {
 }
 
 Float PathSampleContext::continuation_terminate_sample() const noexcept {
-    const auto value = cycles_sampler::sample_1d(
-        invocation.sobol_table,
-        invocation.parameters.sobol_sequence_size,
+    const auto &sampler = invocation.config.sampler;
+    LUISA_ASSERT(sampler != nullptr,
+                 "PathSampleContext requires a SamplerInstance.");
+    const auto value = sampler->sample_1d(
         sample_index,
         rng_hash,
         cycles_sampler::path_state_dimension(
@@ -330,8 +331,10 @@ Float PathSampleContext::continuation_terminate_sample() const noexcept {
 }
 
 Float3 PathSampleContext::surface_bsdf_sample() const noexcept {
-    return cycles_sampler::sample_3d(
-        invocation.sobol_table, invocation.parameters.sobol_sequence_size,
+    const auto &sampler = invocation.config.sampler;
+    LUISA_ASSERT(sampler != nullptr,
+                 "PathSampleContext requires a SamplerInstance.");
+    return sampler->sample_3d(
         sample_index, rng_hash,
         cycles_sampler::path_state_dimension(
             cycles_rng_offset, sampling::tabulated_sobol::surface_bsdf_dimension));
@@ -442,7 +445,6 @@ void PathSampleContext::record_surface_closure_count(
 PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
                                     const UInt &sample_offset) noexcept {
     const auto &sample_first = invocation.sample_first;
-    const auto &sobol_table = invocation.sobol_table;
     const auto &filter_table = invocation.filter_table;
     const auto &kernel_parameters = invocation.parameters;
     const auto &full_x = invocation.full_x;
@@ -457,7 +459,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     const auto &safe_normalize = config.light_transport.safe_normalize;
     UInt sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
-        sobol_table, kernel_parameters, full_x, full_y, sample_index);
+        config.sampler.get(), kernel_parameters, full_x, full_y, sample_index);
     UInt cycles_y = camera_dimensions.cycles_y;
     UInt rng_hash = camera_dimensions.rng_hash;
     Float2 filter_sample = camera_dimensions.filter_sample;
@@ -519,18 +521,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     UInt ray_source_primitive = surface_ray::invalid_primitive;
 
     Float3 radiance = make_float3(0.0f);
-    const auto mode = config.effective_spectral_mode();
-    auto throughput = cycles_spectrum::Spectrum::one(mode);
-    std::optional<Float> spectral_u_lambda;
-    std::optional<Float3> spectral_pdf_ratio;
-    if (mode != contract::SpectralMode::none) {
-        spectral_u_lambda.emplace(cycles_sampler::sample_1d(
-            sobol_table, kernel_parameters.sobol_sequence_size,
-            sample_index, rng_hash ^ 0x51a7b9d3u, 0u));
-    }
-    if (config.xyz3_rough_dispersion()) {
-        spectral_pdf_ratio.emplace(make_float3(1.0f));
-    }
+    auto throughput = SampledSpectrum::one(config.spectral_dimension());
+    WavefrontSpectrumState spectrum_state{};
     Float3 sample_normal = make_float3(0.0f);
     Float3 sample_albedo = make_float3(0.0f);
     Float3 sample_glossy_color = make_float3(0.0f);
@@ -569,19 +561,18 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     // threshold and writes the first single-value data passes.
     const auto initial_cycles_path_state = cycles_path_state::initial_state();
     UInt path_flags = initial_cycles_path_state.flag;
-    if (mode == contract::SpectralMode::xyz3 && config.xyz3_force_collapse) {
-        LUISA_ASSERT(config.scene && config.scene->spectral_tables &&
-                         spectral_u_lambda.has_value(),
-                     "xyz3_force_collapse requires SpectralTablesGpu.");
-        const auto decoded = cycles_spectrum::xyz3_decode_u(*spectral_u_lambda);
-        const auto lambdas = cycles_spectrum::sample_xyz3_lambdas(
-            *config.scene->spectral_tables, decoded.u);
-        const auto h_lambda =
-            cycles_spectrum::xyz3_hero(lambdas, decoded.hero_index);
-        throughput = cycles_spectrum::Spectrum::from_xyz3(
-            cycles_spectrum::xyz3_collapse_weight(
-                *config.scene->spectral_tables, h_lambda));
-        path_flags |= cycles_path_state::flag_spectral_collapsed;
+    if (config.spectrum) {
+        Float u_lambda = 0.0f;
+        if (config.spectrum->has_wavelength_state()) {
+            LUISA_ASSERT(config.sampler != nullptr,
+                         "Spectral path requires a SamplerInstance.");
+            u_lambda = config.sampler->sample_1d(
+                sample_index, rng_hash ^ 0x51a7b9d3u, 0u);
+        }
+        config.spectrum->init_wavefront_state(
+            config.scene && config.scene->has_dispersive_materials,
+            config.xyz3_force_collapse, u_lambda, throughput, spectrum_state,
+            path_flags);
     }
     UInt cycles_path_visibility = initial_cycles_path_state.visibility;
     UInt cycles_rng_offset = initial_cycles_path_state.rng_offset;
@@ -620,8 +611,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(ray_source_primitive),
             std::move(radiance),
             std::move(throughput),
-            std::move(spectral_u_lambda),
-            std::move(spectral_pdf_ratio),
+            std::move(spectrum_state),
             std::move(sample_normal),
             std::move(sample_albedo),
             std::move(sample_glossy_color),
@@ -668,7 +658,6 @@ void reset_path_sample(PathSampleContext &sample,
                        const UInt &sample_offset) noexcept {
     auto &invocation = sample.invocation;
     const auto &sample_first = invocation.sample_first;
-    const auto &sobol_table = invocation.sobol_table;
     const auto &filter_table = invocation.filter_table;
     const auto &kernel_parameters = invocation.parameters;
     const auto &full_x = invocation.full_x;
@@ -684,7 +673,7 @@ void reset_path_sample(PathSampleContext &sample,
 
     sample.sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
-        sobol_table, kernel_parameters, full_x, full_y, sample.sample_index);
+        config.sampler.get(), kernel_parameters, full_x, full_y, sample.sample_index);
     sample.cycles_y = camera_dimensions.cycles_y;
     sample.rng_hash = camera_dimensions.rng_hash;
     sample.filter_sample = camera_dimensions.filter_sample;
@@ -745,20 +734,6 @@ void reset_path_sample(PathSampleContext &sample,
     sample.ray_source_object = surface_ray::invalid_primitive;
     sample.ray_source_primitive = surface_ray::invalid_primitive;
     sample.radiance = make_float3(0.0f);
-    const auto mode = config.effective_spectral_mode();
-    sample.throughput = cycles_spectrum::Spectrum::one(mode);
-    if (mode != contract::SpectralMode::none) {
-        sample.spectral_u_lambda = cycles_sampler::sample_1d(
-            sobol_table, kernel_parameters.sobol_sequence_size,
-            sample.sample_index, sample.rng_hash ^ 0x51a7b9d3u, 0u);
-    } else {
-        sample.spectral_u_lambda.reset();
-    }
-    if (config.xyz3_rough_dispersion()) {
-        sample.spectral_pdf_ratio = make_float3(1.0f);
-    } else {
-        sample.spectral_pdf_ratio.reset();
-    }
     sample.sample_normal = make_float3(0.0f);
     sample.sample_albedo = make_float3(0.0f);
     sample.sample_glossy_color = make_float3(0.0f);
@@ -792,20 +767,21 @@ void reset_path_sample(PathSampleContext &sample,
     sample.path_depth = 0u;
     const auto initial_cycles_path_state = cycles_path_state::initial_state();
     sample.path_flags = initial_cycles_path_state.flag;
-    if (mode == contract::SpectralMode::xyz3 && config.xyz3_force_collapse) {
-        LUISA_ASSERT(config.scene && config.scene->spectral_tables &&
-                         sample.spectral_u_lambda.has_value(),
-                     "xyz3_force_collapse requires SpectralTablesGpu.");
-        const auto decoded =
-            cycles_spectrum::xyz3_decode_u(*sample.spectral_u_lambda);
-        const auto lambdas = cycles_spectrum::sample_xyz3_lambdas(
-            *config.scene->spectral_tables, decoded.u);
-        const auto h_lambda =
-            cycles_spectrum::xyz3_hero(lambdas, decoded.hero_index);
-        sample.throughput = cycles_spectrum::Spectrum::from_xyz3(
-            cycles_spectrum::xyz3_collapse_weight(
-                *config.scene->spectral_tables, h_lambda));
-        sample.path_flags |= cycles_path_state::flag_spectral_collapsed;
+    if (config.spectrum) {
+        Float u_lambda = 0.0f;
+        if (config.spectrum->has_wavelength_state()) {
+            LUISA_ASSERT(config.sampler != nullptr,
+                         "Spectral path requires a SamplerInstance.");
+            u_lambda = config.sampler->sample_1d(
+                sample.sample_index, sample.rng_hash ^ 0x51a7b9d3u, 0u);
+        }
+        config.spectrum->init_wavefront_state(
+            config.scene && config.scene->has_dispersive_materials,
+            config.xyz3_force_collapse, u_lambda, sample.throughput,
+            sample.spectrum_state, sample.path_flags);
+    } else {
+        sample.throughput = SampledSpectrum::one(3u);
+        sample.spectrum_state = {};
     }
     sample.cycles_path_visibility = initial_cycles_path_state.visibility;
     sample.cycles_rng_offset = initial_cycles_path_state.rng_offset;
@@ -827,20 +803,23 @@ void reset_path_sample(PathSampleContext &sample,
     sample.pending_subsurface_hit.committed_ray_t = 0.0f;
 }
 
-contract::SpectralMode PathSampleContext::spectral_mode() const noexcept {
-    return invocation.config.effective_spectral_mode();
+const SpectrumInstance &PathSampleContext::spectrum() const noexcept {
+    LUISA_ASSERT(invocation.config.spectrum != nullptr,
+                 "PathSampleContext requires SpectrumInstance.");
+    return *invocation.config.spectrum;
 }
 
 bool PathSampleContext::is_spectral() const noexcept {
-    return spectral_mode() != contract::SpectralMode::none;
-}
-
-bool PathSampleContext::is_hero4() const noexcept {
-    return spectral_mode() == contract::SpectralMode::hero4;
+    return invocation.config.is_spectral();
 }
 
 bool PathSampleContext::is_xyz3() const noexcept {
-    return spectral_mode() == contract::SpectralMode::xyz3;
+    return invocation.config.is_xyz3();
+}
+
+bool PathSampleContext::allows_negative_rgb() const noexcept {
+    return invocation.config.spectrum != nullptr &&
+           invocation.config.spectrum->allows_negative_rgb();
 }
 
 Bool PathSampleContext::spectral_secondary_terminated() const noexcept {
@@ -851,179 +830,128 @@ Bool PathSampleContext::spectral_secondary_terminated() const noexcept {
             cycles_path_state::flag_spectral_secondary_terminated) != 0u;
 }
 
-Bool PathSampleContext::spectral_lane_terminated() const noexcept {
-    if (!is_hero4()) {
-        return false;
+SampledWavelengths PathSampleContext::effective_wavelengths() const noexcept {
+    if (!invocation.config.spectrum ||
+        !invocation.config.spectrum->has_wavelength_state()) {
+        return {};
     }
-    return spectral_secondary_terminated();
+    return invocation.config.spectrum->reconstruct_wavelengths(spectrum_state,
+                                                               path_flags);
 }
 
-Expr<luisa::float4> PathSampleContext::throughput_eval4() const noexcept {
-    if (is_xyz3()) {
-        const auto ctx = spectral_context();
-        return Expr<luisa::float4>{cycles_spectrum::xyz3_rotate_eval(
-            throughput.xyz3(), *ctx->hero_index)};
-    }
-    return Expr<luisa::float4>{throughput.lanes()};
-}
-
-std::optional<cycles_spectrum::SampledWavelengths>
+std::optional<SampledWavelengths>
 PathSampleContext::sampled_wavelengths() const noexcept {
-    const auto mode = spectral_mode();
-    if (mode == contract::SpectralMode::none || !spectral_u_lambda.has_value()) {
+    if (!is_spectral()) {
         return std::nullopt;
     }
-    if (mode == contract::SpectralMode::xyz3) {
-        return spectral_context()->wavelengths;
-    }
-    return cycles_spectrum::sample_visible_wavelengths(*spectral_u_lambda);
-}
-
-std::optional<cycles_spectrum::SpectralContext>
-PathSampleContext::spectral_context() const noexcept {
-    const auto mode = spectral_mode();
-    if (mode == contract::SpectralMode::none) {
-        return std::nullopt;
-    }
-    const auto &scene = invocation.config.scene;
-    LUISA_ASSERT(scene && scene->spectral_tables &&
-                     spectral_u_lambda.has_value(),
-                 "Spectral path requires uploaded SpectralTablesGpu and u_lambda.");
-    if (mode == contract::SpectralMode::hero4) {
-        return cycles_spectrum::SpectralContext{
-            .tables = scene->spectral_tables.get(),
-            .wavelengths =
-                cycles_spectrum::sample_visible_wavelengths(*spectral_u_lambda),
-            .secondary_terminated = spectral_secondary_terminated()};
-    }
-    return cycles_spectrum::make_spectral_context(
-        scene->spectral_tables.get(), mode, *spectral_u_lambda,
-        spectral_secondary_terminated());
+    return effective_wavelengths();
 }
 
 Float3 PathSampleContext::spectrum_to_rgb(
-    const cycles_spectrum::Spectrum &value) const noexcept {
-    if (!value.is_spectral()) {
-        return value.rgb();
+    const SampledSpectrum &value) const noexcept {
+    if (!is_spectral()) {
+        return value.vec3();
     }
-    const auto ctx = spectral_context();
-    return cycles_spectrum::to_rgb(value, *ctx);
+    return spectrum().to_rgb(value, effective_wavelengths());
 }
 
 Float3 PathSampleContext::reflectance_to_rgb(
-    const cycles_spectrum::Spectrum &reflectance) const noexcept {
-    if (!reflectance.is_spectral()) {
-        return reflectance.rgb();
+    const SampledSpectrum &reflectance) const noexcept {
+    if (!is_spectral()) {
+        return reflectance.vec3();
     }
-    const auto ctx = spectral_context();
-    return cycles_spectrum::reflectance_to_rgb(reflectance, *ctx);
+    return spectrum().reflectance_to_rgb(reflectance, effective_wavelengths());
 }
 
 Float PathSampleContext::throughput_average() const noexcept {
-    return cycles_spectrum::average(throughput,
-                                    spectral_secondary_terminated());
-}
-
-cycles_spectrum::Spectrum PathSampleContext::spectrum_from_eval(
-    Expr<luisa::float4> eval4) const noexcept {
-    if (is_hero4()) {
-        return cycles_spectrum::Spectrum::from_lanes(eval4);
-    }
     if (!is_spectral()) {
-        return cycles_spectrum::Spectrum::from_rgb_raw(eval4.xyz());
+        return average(throughput, false);
     }
-    const auto ctx = spectral_context();
-    return cycles_spectrum::Spectrum::from_eval4(&*ctx, eval4);
+    return average(throughput, spectral_secondary_terminated());
 }
 
-Float PathSampleContext::xyz3_mis_pdf(
+SampledSpectrum PathSampleContext::spectrum_from_eval(
+    const SampledSpectrum &eval) const noexcept {
+    if (!is_spectral()) {
+        return eval;
+    }
+    return spectrum().from_eval_order(eval, effective_wavelengths());
+}
+
+SampledSpectrum PathSampleContext::spectrum_to_eval(
+    const SampledSpectrum &canonical) const noexcept {
+    if (!is_spectral()) {
+        return canonical;
+    }
+    return spectrum().to_eval_order(canonical, effective_wavelengths());
+}
+
+SampledSpectrum PathSampleContext::spectrum_canon_from_chunk0(
+    Expr<luisa::float4> chunk0) const noexcept {
+    if (!is_spectral()) {
+        return SampledSpectrum::from_vec3(chunk0.xyz());
+    }
+    const auto &spec = spectrum();
+    const auto dim = spec.dimension();
+    const auto swl = effective_wavelengths();
+    if (dim == 1u) {
+        return spec.from_eval_order(SampledSpectrum::from_scalar(chunk0.x), swl);
+    }
+    if (dim == 3u) {
+        return spec.from_eval_order(SampledSpectrum::from_vec3(chunk0.xyz()),
+                                    swl);
+    }
+    if (dim == 4u) {
+        return spec.from_eval_order(SampledSpectrum::from_vec4(chunk0), swl);
+    }
+    if (dim == 8u) {
+        return spec.from_eval_order(
+            SampledSpectrum::from_vec8(chunk0, make_float4(0.0f)), swl);
+    }
+    luisa::vector<Float4> chunks((dim + 3u) / 4u, make_float4(0.0f));
+    chunks[0u] = chunk0;
+    return spec.from_eval_order(
+        SampledSpectrum::from_chunks(dim, std::move(chunks)), swl);
+}
+
+Float PathSampleContext::mis_pdf(
     Expr<float> scalar_pdf,
-    const std::optional<Float4> &lane_pdf) const noexcept {
-    if (!is_xyz3() || !spectral_pdf_ratio.has_value() ||
-        !lane_pdf.has_value()) {
+    const std::optional<SampledSpectrum> &lane_pdf) const noexcept {
+    if (!is_spectral()) {
         return scalar_pdf;
     }
-    const auto ctx = spectral_context();
-    const auto h = *ctx->hero_index;
-    const Float3 p_xyz =
-        max(cycles_spectrum::xyz3_unrotate_eval(*lane_pdf, h),
-            make_float3(0.0f));
-    const Float3 &r = *spectral_pdf_ratio;
-    const Float r_sum = max(r.x + r.y + r.z, 1.0e-30f);
-    return select(dot(r, p_xyz) / r_sum, scalar_pdf,
-                  spectral_secondary_terminated());
+    return spectrum().mis_pdf(spectrum_state, effective_wavelengths(),
+                              scalar_pdf, lane_pdf);
 }
 
-Float PathSampleContext::apply_xyz3_bsdf_weight(
-    Expr<luisa::float4> f_eval, Expr<float> scalar_pdf,
-    const std::optional<Float4> &lane_pdf) noexcept {
-    LUISA_ASSERT(is_xyz3(), "apply_xyz3_bsdf_weight requires SpectralMode::xyz3.");
-    const auto ctx = spectral_context();
-    const auto h = *ctx->hero_index;
-    const Float3 f_xyz = cycles_spectrum::xyz3_unrotate_eval(f_eval, h);
-    if (!spectral_pdf_ratio.has_value() || !lane_pdf.has_value()) {
-        throughput *= cycles_spectrum::Spectrum::from_xyz3(f_xyz / scalar_pdf);
+Float PathSampleContext::update_rough_dispersion_mis(
+    const SampledSpectrum &f_eval, Expr<float> scalar_pdf,
+    const std::optional<SampledSpectrum> &lane_pdf) noexcept {
+    if (!is_spectral()) {
+        throughput *= f_eval / max(scalar_pdf, 1.0e-30f);
         return scalar_pdf;
     }
-    const Float3 p_xyz =
-        max(cycles_spectrum::xyz3_unrotate_eval(*lane_pdf, h),
-            make_float3(0.0f));
-    Float3 &r = *spectral_pdf_ratio;
-    const Float r_sum = max(r.x + r.y + r.z, 1.0e-30f);
-    const Float p_bar_raw = dot(r, p_xyz) / r_sum;
-    const Float p_bar = select(p_bar_raw, scalar_pdf,
-                               spectral_secondary_terminated());
-    throughput *= cycles_spectrum::Spectrum::from_xyz3(
-        f_xyz / max(p_bar, 1.0e-30f));
-    $if(!spectral_secondary_terminated()) {
-        const Float3 next_r = r * p_xyz;
-        const Float next_sum = next_r.x + next_r.y + next_r.z;
-        r = select(make_float3(1.0f), next_r * (3.0f / max(next_sum, 1.0e-30f)),
-                   next_sum > 1.0e-30f);
-    };
-    return p_bar;
+    return spectrum().update_rough_dispersion_mis(
+        throughput, spectrum_state, effective_wavelengths(), f_eval, scalar_pdf,
+        lane_pdf, path_flags);
 }
 
-void PathSampleContext::collapse_xyz3(Expr<float> hero_bsdf_weight) noexcept {
-    LUISA_ASSERT(is_xyz3(), "collapse_xyz3 requires SpectralMode::xyz3.");
-    $if(spectral_secondary_terminated()) {
-        throughput *= hero_bsdf_weight;
+void PathSampleContext::collapse_to_hero(
+    Expr<float> hero_bsdf_weight) noexcept {
+    if (!is_spectral()) {
+        return;
     }
-    $else {
-        const auto ctx = spectral_context();
-        const auto h = *ctx->hero_index;
-        const auto h_lambda =
-            cycles_spectrum::xyz3_hero(*ctx->lambdas_xyz, h);
-        const auto w_raw = cycles_spectrum::xyz3_collapse_weight(
-            *ctx->tables, h_lambda);
-        const Float t_h = cycles_spectrum::xyz3_hero(throughput.xyz3(), h);
-        Float cf = 1.0f;
-        if (spectral_pdf_ratio.has_value()) {
-            const Float3 &r = *spectral_pdf_ratio;
-            const Float r_h = cycles_spectrum::xyz3_hero(r, h);
-            const Float r_mean = (r.x + r.y + r.z) * (1.0f / 3.0f);
-            cf = select(0.0f, r_mean / max(r_h, 1.0e-30f), r_h > 0.0f);
-        }
-        throughput = cycles_spectrum::Spectrum::from_xyz3(
-            (t_h * cf * hero_bsdf_weight) * w_raw);
-    };
-    path_flags |= cycles_path_state::flag_spectral_collapsed;
-    if (spectral_pdf_ratio.has_value()) {
-        *spectral_pdf_ratio = make_float3(1.0f);
-    }
+    spectrum().collapse_to_hero(throughput, spectrum_state,
+                                effective_wavelengths(), path_flags,
+                                hero_bsdf_weight);
 }
 
-Float PathSampleContext::xyz3_hero_caustic_factor() const noexcept {
-    if (!is_xyz3() || !spectral_pdf_ratio.has_value()) {
+Float PathSampleContext::hero_caustic_factor() const noexcept {
+    if (!is_spectral()) {
         return 1.0f;
     }
-    const auto ctx = spectral_context();
-    const auto h = *ctx->hero_index;
-    const Float3 &r = *spectral_pdf_ratio;
-    const Float r_h = cycles_spectrum::xyz3_hero(r, h);
-    const Float r_mean = (r.x + r.y + r.z) * (1.0f / 3.0f);
-    return select(1.0f, select(0.0f, r_mean / max(r_h, 1.0e-30f), r_h > 0.0f),
-                  !spectral_secondary_terminated());
+    return spectrum().hero_caustic_factor(spectrum_state,
+                                          effective_wavelengths());
 }
 
 Float3
@@ -1060,39 +988,38 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
     return result;
 }
 
-cycles_spectrum::Spectrum
+SampledSpectrum
 PathSampleContext::analytic_light_constant_shader_spectrum(
     Var<LightGpu> light) const noexcept {
     if (!is_spectral()) {
-        return cycles_spectrum::Spectrum::from_rgb_raw(
+        return SampledSpectrum::from_vec3(
             analytic_light_constant_shader(light));
     }
-    const auto ctx = spectral_context();
+    const auto swl = effective_wavelengths();
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const auto constant = cycles_svm_constant_emission(
             *invocation.config.scene, light.cycles_shader_id, result);
         assume(constant);
     };
-    return cycles_spectrum::Spectrum::from_eval4(
-        &*ctx, cycles_spectrum::rgb_to_spectrum_illuminant(
-                   *ctx->tables, result, ctx->wavelengths.lambdas));
+    return spectrum().from_eval_order(
+        spectrum().decode_illuminant_eval(result, swl), swl);
 }
 
-cycles_spectrum::Spectrum
+SampledSpectrum
 PathSampleContext::analytic_light_shader_spectrum(
     Var<LightGpu> light, UInt light_index, Float3 light_position,
     Float3 light_normal, Float2 light_uv, Float3 incoming,
     Float light_distance) const noexcept {
     if (!is_spectral()) {
-        return cycles_spectrum::Spectrum::from_rgb_raw(
+        return SampledSpectrum::from_vec3(
             analytic_light_shader(light, light_index, light_position,
                                   light_normal, light_uv, incoming,
                                   light_distance));
     }
-    const auto ctx = spectral_context();
-    Float4 result = cycles_spectrum::rgb_to_spectrum_illuminant(
-        *ctx->tables, make_float3(1.0f), ctx->wavelengths.lambdas);
+    const auto &spec = spectrum();
+    const auto swl = effective_wavelengths();
+    auto result = spec.decode_illuminant_eval(make_float3(1.0f), swl);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const cycles_svm::PathState state{
             0u, cycles_svm::path_ray_emission, path_depth, transparent_depth,
@@ -1101,9 +1028,9 @@ PathSampleContext::analytic_light_shader_spectrum(
             invocation.config.scene, invocation.parameters,
             light.cycles_shader_id, light.cycles_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
-            0.0f, state, *ctx, vt_miss_page);
+            0.0f, state, spec, swl, vt_miss_page);
     };
-    return cycles_spectrum::Spectrum::from_eval4(&*ctx, result);
+    return spec.from_eval_order(result, swl);
 }
 
 } // namespace psycles::luisa_backend::detail

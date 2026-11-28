@@ -721,6 +721,94 @@ using detail::unsigned_number;
                 "unsupported Cycles direct light sampling type: " +
                 direct_light_sampling);
         }
+        if (auto *psycles_cfg = member(render, "psycles");
+            psycles_cfg != nullptr && !yyjson_is_null(psycles_cfg)) {
+            const auto lower_ascii = [](std::string_view sv) {
+                std::string out{sv};
+                for (auto &ch : out) {
+                    if (ch >= 'A' && ch <= 'Z') {
+                        ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                }
+                return out;
+            };
+            if (auto *spec_val = member(psycles_cfg, "spectrum_model");
+                spec_val != nullptr && !yyjson_is_null(spec_val)) {
+                const auto raw_model = text(spec_val);
+                const auto model = lower_ascii(raw_model);
+                contract::SpectrumConfig cfg{};
+                if (model == "srgb" || model == "none") {
+                    cfg.kind = contract::SpectrumKind::srgb;
+                } else if (model == "xyz3") {
+                    cfg.kind = contract::SpectrumKind::xyz3;
+                } else if (model == "hero_4" || model == "hero4") {
+                    cfg.kind = contract::SpectrumKind::hero_4;
+                } else if (model == "hero_8" || model == "hero8") {
+                    cfg.kind = contract::SpectrumKind::hero_8;
+                } else if (model == "one") {
+                    cfg.kind = contract::SpectrumKind::one_wavelength;
+                } else if (!raw_model.empty()) {
+                    cfg.kind = contract::SpectrumKind::custom;
+                    cfg.plugin_name = raw_model;
+                }
+                result.integrator.spectrum = std::move(cfg);
+                result.integrator.spectral_rendering =
+                    result.integrator.spectrum.kind !=
+                        contract::SpectrumKind::srgb ||
+                    !result.integrator.spectrum.plugin_name.empty();
+                result.integrator.spectral_mode =
+                    contract::effective_spectral_mode(result.integrator);
+            }
+            if (auto *samp_val = member(psycles_cfg, "sampler_model");
+                samp_val != nullptr && !yyjson_is_null(samp_val)) {
+                const auto raw_sampler = text(samp_val);
+                const auto model = lower_ascii(raw_sampler);
+                contract::SamplerConfig cfg{};
+                if (model == "tabulated_sobol") {
+                    cfg.kind = contract::SamplerKind::tabulated_sobol;
+                } else if (model == "sobol_burley") {
+                    cfg.kind = contract::SamplerKind::sobol_burley;
+                } else if (model == "pmj02bn") {
+                    cfg.kind = contract::SamplerKind::pmj02bn;
+                } else if (model == "independent") {
+                    cfg.kind = contract::SamplerKind::independent;
+                } else if (!raw_sampler.empty()) {
+                    cfg.kind = contract::SamplerKind::custom;
+                    cfg.plugin_name = raw_sampler;
+                }
+                result.integrator.sampler = std::move(cfg);
+            }
+            if (auto *caustics_val = member(psycles_cfg, "caustics_method");
+                caustics_val != nullptr && !yyjson_is_null(caustics_val)) {
+                const auto method = lower_ascii(text(caustics_val));
+                if (method == "none" || method == "off") {
+                    result.integrator.caustics_method =
+                        contract::CausticsMethod::none;
+                } else if (method == "mnee") {
+                    result.integrator.caustics_method =
+                        contract::CausticsMethod::mnee;
+                } else if (method == "sms") {
+                    result.integrator.caustics_method =
+                        contract::CausticsMethod::sms;
+                } else {
+                    throw std::runtime_error(
+                        "unsupported Psycles caustics method: " +
+                        text(caustics_val));
+                }
+            }
+            if (auto *unbiased_val = member(psycles_cfg, "sms_unbiased");
+                unbiased_val != nullptr && !yyjson_is_null(unbiased_val)) {
+                result.integrator.sms_unbiased = boolean(
+                    unbiased_val, result.integrator.sms_unbiased);
+            }
+            if (auto *trials_val = member(psycles_cfg, "sms_max_trials");
+                trials_val != nullptr && !yyjson_is_null(trials_val)) {
+                result.integrator.sms_max_trials = std::max<std::uint32_t>(
+                    1u,
+                    static_cast<std::uint32_t>(unsigned_number(
+                        trials_val, result.integrator.sms_max_trials)));
+            }
+        }
         if (result.adaptive_sampling) {
             warning(
                 "Cycles adaptive sampling is enabled in the source scene; "

@@ -713,6 +713,7 @@ def export_depsgraph_with_hash(
             continue
         cycles = getattr(material, "cycles", None)
         shader_index = material_shader_indices.get(id_key(material))
+        mat_ps = getattr(material, "psycles", None)
         materials.append({
             "name": material.name,
             "use_transparent_shadow": bool(
@@ -720,6 +721,11 @@ def export_depsgraph_with_hash(
             ),
             "use_bump_map_correction": bool(
                 getattr(cycles, "use_bump_map_correction", True)
+            ),
+            "dispersion_abbe": (
+                float(getattr(mat_ps, "dispersion_abbe", 0.0))
+                if mat_ps is not None
+                else 0.0
             ),
             "emission_sampling": str(getattr(cycles, "emission_sampling", "AUTO")),
             "volume_sampling": str(
@@ -801,6 +807,23 @@ def export_depsgraph_with_hash(
                 "shader_transforms": shader_color_space,
             },
             "cycles": manifest._cycles_settings(scene),
+            "psycles": {
+                "spectrum_model": (
+                    str(getattr(getattr(scene, "psycles", None), "spectrum_model", "SRGB")).lower()
+                ),
+                "sampler_model": (
+                    str(getattr(getattr(scene, "psycles", None), "sampler_model", "TABULATED_SOBOL")).lower()
+                ),
+                "caustics_method": (
+                    str(getattr(getattr(scene, "psycles", None), "caustics_method", "NONE")).lower()
+                ),
+                "sms_unbiased": bool(
+                    getattr(getattr(scene, "psycles", None), "sms_unbiased", True)
+                ),
+                "sms_max_trials": int(
+                    getattr(getattr(scene, "psycles", None), "sms_max_trials", 16)
+                ),
+            },
         },
         "geometries": geometries,
         "curve_geometries": curve_geometries,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_lighting.h"
+#include <psycles/luisa/sampler.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -22,7 +23,7 @@ struct CameraRaySample {
 
 [[nodiscard]] CameraDimensionSample
 sample_camera_dimensions(
-    const BufferFloat4 &sobol_table,
+    const SamplerInstance *sampler,
     const Var<RenderKernelParameters> &parameters,
     UInt full_x,
     UInt full_y,

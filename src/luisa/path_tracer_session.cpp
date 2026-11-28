@@ -390,24 +390,6 @@ void LuisaRenderSession::deliver_surface_closure_count_histogram() {
   _options.surface_closure_count_histogram->sink->write(histogram);
 }
 
-void LuisaRenderSession::prepare_sobol_table(std::uint32_t total_samples) {
-  const auto sequence_size =
-      tabulated_sobol::sequence_size_for_samples(total_samples);
-  if (!_sobol_table || _sobol_sequence_size != sequence_size) {
-    const auto generated = tabulated_sobol::generate_table(sequence_size);
-    luisa::vector<luisa::float4> table;
-    table.reserve(generated.size());
-    for (const auto sample : generated) {
-      table.emplace_back(
-          luisa::make_float4(sample.x, sample.y, sample.z, sample.w));
-    }
-    _sobol_table = _scene->device.create_buffer<luisa::float4>(table.size());
-    _stream << _sobol_table.copy_from(luisa::span{table}) << synchronize();
-    _sobol_sequence_size = sequence_size;
-  }
-  _kernel_parameters.sobol_sequence_size = sequence_size;
-}
-
 void LuisaRenderSession::prepare_film_pass_accessor() {
   static_cast<void>(get_or_compile_film_pass_accessor(
       _scene->device, _scene->film_pass_accessor));
@@ -543,7 +525,13 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     static_cast<void>(
         _scene->device.impl()->query("vk_timeline_mark:integration_begin"));
   }
-  prepare_sobol_table(samples.total);
+  if (_sampler &&
+      _sampler->prepare_for_total_samples(_scene->device, _stream,
+                                          samples.total)) {
+    initialize_executor(_kernel_signature,
+                        std::max<std::size_t>(pixel_count(), 1u),
+                        /*clear_film_on_build=*/false);
+  }
   if (tl_active) {
     static_cast<void>(
         _scene->device.impl()->query("vk_timeline_mark:sobol_ready"));
@@ -602,7 +590,6 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
               .path_trace = _path_trace.view(),
               .sample_first = batch->first,
               .samples = batch->count,
-              .sobol_table = _sobol_table.view(),
               .filter_table = _pixel_filter_table.view(),
               .parameters = parameters,
               .width = _window.width,

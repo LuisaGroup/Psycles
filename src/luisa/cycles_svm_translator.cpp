@@ -3185,14 +3185,15 @@ void emit_jit_group_body(
     std::optional<GroupParameterPlan> plan = std::nullopt) noexcept {
   detail::DirectJitCaseCacheGuard attr_cache_guard;
   const bool has_spectral =
-      req.kernel_globals.is_spectral() &&
-      req.shader_data.spectral.has_value() &&
+      req.shader_data.spectral_active() &&
       block_has_spectral_source(*group.representative());
-  auto case_stack = detail::Stack::direct_jit(req.stack_size, has_spectral);
+  const std::uint32_t spectral_dim =
+      has_spectral ? req.shader_data.spectrum->dimension() : 0u;
+  auto case_stack = detail::Stack::direct_jit(req.stack_size, spectral_dim);
   Float3 closure_weight = make_float3(0.0f);
   std::optional<detail::SpectralClosureWeight> spectral_weight;
   if (has_spectral) {
-    spectral_weight.emplace();
+    spectral_weight.emplace(spectral_dim);
   }
   if (!plan.has_value() && group.shader_ids.size() > 1u &&
       !group.varying_keys.empty()) {

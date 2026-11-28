@@ -3,6 +3,7 @@
 #include "path_tracer_cycles_svm_volume.h"
 
 #include <psycles/luisa/heterogeneous_volume_segment.h>
+#include <psycles/luisa/sampler.h>
 
 #include <memory>
 
@@ -15,8 +16,7 @@ namespace psycles::luisa_backend::detail {
 struct PathHeterogeneousVolumeInput {
     const VolumeStack &stack;
     const PathCyclesSvmVolumeShader &shader;
-    const BufferFloat4 &sobol_table;
-    UInt sobol_sequence_size;
+    const SamplerInstance *sampler{nullptr};
     UInt sample_index;
     UInt rng_hash;
     UInt path_rng_offset;
@@ -38,8 +38,7 @@ struct PathHeterogeneousVolumeInput {
 struct PathHeterogeneousVolumeInputSpectral {
     const VolumeStack &stack;
     const PathCyclesSvmVolumeShader &shader;
-    const BufferFloat4 &sobol_table;
-    UInt sobol_sequence_size;
+    const SamplerInstance *sampler{nullptr};
     UInt sample_index;
     UInt rng_hash;
     UInt path_rng_offset;

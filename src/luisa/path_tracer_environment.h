@@ -2,7 +2,7 @@
 
 #include "path_tracer_cycles_svm_background.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -15,9 +15,10 @@ struct BackgroundSamplingDistribution {
 
 [[nodiscard]] Float3 constant_environment_emission(
     const LuisaSceneData &scene, Float3 background) noexcept;
-[[nodiscard]] Float4 constant_environment_emission_spectral(
+[[nodiscard]] SampledSpectrum constant_environment_emission_spectral(
     const LuisaSceneData &scene, Float3 background,
-    const cycles_spectrum::SpectralContext &spectral) noexcept;
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl) noexcept;
 [[nodiscard]] Float3 evaluate_environment_emission(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
@@ -26,13 +27,14 @@ struct BackgroundSamplingDistribution {
     CyclesSvmBackgroundEvaluation evaluation,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
-[[nodiscard]] Float4 evaluate_environment_emission_spectral(
+[[nodiscard]] SampledSpectrum evaluate_environment_emission_spectral(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const cycles_svm::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 [[nodiscard]] Float3 evaluate_background_importance(

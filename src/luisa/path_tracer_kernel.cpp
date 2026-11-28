@@ -257,7 +257,6 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .full_width = std::max(settings.full_extent.width, 1u),
         .full_height = std::max(settings.full_extent.height, 1u),
         .seed = settings.seed,
-        .sobol_sequence_size = _sobol_sequence_size,
         .max_bounces = max_bounces,
         .min_bounces = min_bounces,
         .max_diffuse_bounces = max_diffuse_bounces,
@@ -309,11 +308,9 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_dy = to_luisa(camera_setup.dy),
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio};
 
-    const auto spectral_mode = contract::effective_spectral_mode(integrator);
-    const bool spectral_rendering =
-        spectral_mode != contract::SpectralMode::none;
+    const auto spectrum_cfg = contract::effective_spectrum_config(integrator);
     const bool xyz3_force_collapse = [&]() noexcept {
-        if (spectral_mode != contract::SpectralMode::xyz3) {
+        if (spectrum_cfg.kind != contract::SpectrumKind::xyz3) {
             return false;
         }
         const char *raw = std::getenv("PSYCLES_XYZ3_FORCE_COLLAPSE");
@@ -335,58 +332,30 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
             integrator.ambient_occlusion_bounces != 0u,
         .transparent_max_bounces = transparent_max_bounces,
         .wavefront_frame_capacity = wavefront_frame_capacity,
-        .spectral_rendering = spectral_rendering,
-        .spectral_mode = spectral_mode,
+        .spectrum = spectrum_cfg,
         .xyz3_force_collapse = xyz3_force_collapse,
+        .sampler = integrator.sampler,
         .caustics_method = integrator.caustics_method,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
         .valid = true};
 }
 
-void LuisaRenderSession::initialize(const RenderSettings &settings) {
+void LuisaRenderSession::initialize_executor(
+    const SessionKernelSignature &signature,
+    std::size_t count,
+    bool clear_film_on_build) {
     const bool tl_active =
         _scene && _scene->device &&
         _scene->device.backend_name() == "vk" &&
         _scene->device.impl()->query("vk_timeline_active") == "1";
-    if (tl_active) {
-        static_cast<void>(
-            _scene->device.impl()->query("vk_timeline_mark:session_init_begin"));
-    }
-    _settings = settings;
-    _total_aa_samples = 0u;
-    _rendered_samples = 0u;
-    _path_trace_delivered = false;
-    _last_render_timings.reset();
-    _window = effective_window(settings);
-    const auto count = std::max<std::size_t>(pixel_count(), 1u);
-    prepare_film_buffers(count, settings, /*clear_now=*/false);
-
-    const auto signature = update_kernel_parameters(settings);
-    if (signature.spectral_rendering && !_scene->spectral_tables) {
-        _scene->spectral_tables = cycles_spectrum::upload_spectral_tables(
-            _scene->device, _stream, _scene->shader_color_space);
-    }
-    _background_sampling = build_background_sampling_distribution(
-        _scene, _stream, _kernel_parameters);
-    if (_scene->volume_majorant_plan) {
-        auto majorants = VolumeMajorantSceneComponent{}.build(
-            _scene, _stream, *_scene->volume_majorant_plan, _kernel_parameters);
-        LUISA_ASSERT(majorants.ok(), "Native Cycles volume density bake failed: {}",
-                     majorants.diagnostic);
-        _volume_majorants = std::move(majorants.runtime);
-    } else {
-        _volume_majorants.reset();
-    }
-
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
     auto light_distribution_sample_callable =
         make_light_distribution_sample_callable(_scene);
     auto light_tree_callables = make_light_tree_callables(
         _scene, _scene->volume_metadata.stack_size != 0u);
-    auto surface_callables = make_surface_callables(
-        _scene, signature.spectral_rendering, signature.spectral_mode);
+    auto surface_callables = make_surface_callables(_scene);
     auto shadow_trace_callables =
         make_shadow_trace_callables(_scene, light_transport.safe_normalize);
     std::shared_ptr<const PathVolumeStateComponent> volume_state;
@@ -417,6 +386,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
         .volume_stack_size = _scene->volume_metadata.stack_size,
         .transparent_max_bounces = signature.transparent_max_bounces,
         .camera_may_be_inside_volume = signature.camera_may_be_inside_volume,
+        .sampler = _sampler,
         .volume_state = std::move(volume_state),
         .light_transport = std::move(light_transport),
         .light_distribution_sample =
@@ -431,8 +401,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
         .trace_shadow = std::move(shadow_trace_callables.trace),
         .enable_virtual_texture_cache =
             _options.virtual_texture_cache.enabled,
-        .spectral_rendering = signature.spectral_rendering,
-        .spectral_mode = signature.spectral_mode,
+        .spectrum = _spectrum,
         .xyz3_force_collapse = signature.xyz3_force_collapse,
         .caustics_method = signature.caustics_method,
         .sms_unbiased = signature.sms_unbiased,
@@ -499,19 +468,19 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
     }
 
     bool film_cleared = false;
-    executor_config.on_after_coroutine_build = [this, count, &film_cleared]() {
-        // Clear film after coroutine lowering (while GPU is still in P3) so
-        // the subsequent shader-compile phase fits within the P3->P5 timeout.
-        clear_film_buffers(count);
-        film_cleared = true;
-    };
+    if (clear_film_on_build) {
+        executor_config.on_after_coroutine_build = [this, count, &film_cleared]() {
+            clear_film_buffers(count);
+            film_cleared = true;
+        };
+    }
 
     const auto pso_t0 = std::chrono::steady_clock::now();
     _render_executor = build_path_kernel_executor(
         _scene->device, kernel_config, executor_config);
     const auto pso_t1 = std::chrono::steady_clock::now();
     preflight_handle.join();
-    if (!film_cleared) {
+    if (clear_film_on_build && !film_cleared) {
         clear_film_buffers(count);
     }
     if (tl_active) {
@@ -523,6 +492,50 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
             std::chrono::duration<double, std::milli>(pso_t1 - pso_t0).count();
         _scene->virtual_texture_cache->set_pso_compile_ms(pso_ms);
     }
+}
+
+void LuisaRenderSession::initialize(const RenderSettings &settings) {
+    const bool tl_active =
+        _scene && _scene->device &&
+        _scene->device.backend_name() == "vk" &&
+        _scene->device.impl()->query("vk_timeline_active") == "1";
+    if (tl_active) {
+        static_cast<void>(
+            _scene->device.impl()->query("vk_timeline_mark:session_init_begin"));
+    }
+    _settings = settings;
+    _total_aa_samples = 0u;
+    _rendered_samples = 0u;
+    _path_trace_delivered = false;
+    _last_render_timings.reset();
+    _window = effective_window(settings);
+    const auto count = std::max<std::size_t>(pixel_count(), 1u);
+    prepare_film_buffers(count, settings, /*clear_now=*/false);
+
+    const auto signature = update_kernel_parameters(settings);
+    LUISA_ASSERT(_scene && _scene->spectrum_cache,
+                 "LuisaSceneData requires SpectrumTableCache.");
+    if (!_spectrum || _spectrum->config() != signature.spectrum) {
+        _spectrum = _scene->spectrum_cache->get_or_create(
+            signature.spectrum, &_stream);
+    }
+    if (!_sampler || _sampler->config() != signature.sampler) {
+        _sampler = SamplerRegistry::instance().create(
+            _scene->device, _stream, signature.sampler);
+    }
+    _background_sampling = build_background_sampling_distribution(
+        _scene, _stream, _kernel_parameters);
+    if (_scene->volume_majorant_plan) {
+        auto majorants = VolumeMajorantSceneComponent{}.build(
+            _scene, _stream, *_scene->volume_majorant_plan, _kernel_parameters);
+        LUISA_ASSERT(majorants.ok(), "Native Cycles volume density bake failed: {}",
+                     majorants.diagnostic);
+        _volume_majorants = std::move(majorants.runtime);
+    } else {
+        _volume_majorants.reset();
+    }
+
+    initialize_executor(signature, count, /*clear_film_on_build=*/true);
     _kernel_signature = signature;
 }
 

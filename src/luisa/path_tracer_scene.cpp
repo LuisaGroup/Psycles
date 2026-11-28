@@ -24,6 +24,7 @@
 #include <psycles/contract/cycles_pointiness.h>
 #include <psycles/core/parallel.h>
 #include <psycles/luisa/cycles_nishita.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -79,6 +80,8 @@ contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
     data->revision = snapshot.revision;
     data->camera = camera_iter->second;
     data->shader_color_space = snapshot.shader_color_space;
+    data->spectrum_cache = std::make_shared<SpectrumTableCache>(
+        data->device, data->shader_color_space);
     data->cycles_background_object_index =
         snapshot.cycles_background_object_index
             .value_or(

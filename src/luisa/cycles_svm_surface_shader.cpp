@@ -51,18 +51,19 @@ Float3 surface_shader_apply_holdout(ShaderData &sd) noexcept {
 namespace {
 
 [[nodiscard]] SurfaceShaderBsdfEval zero_evaluation(
-    bool spectral = false, bool lane_pdf = false) noexcept {
+    std::uint32_t spectral_dim = 0u, bool spectral = false,
+    bool lane_pdf = false) noexcept {
   SurfaceShaderBsdfEval out{.diffuse = make_float3(0.0f),
                             .glossy = make_float3(0.0f),
                             .sum = make_float3(0.0f),
                             .pdf = 0.0f,
                             .average_roughness_squared = 0.0f};
   if (spectral) {
-    out.spectral_diffuse.emplace(make_float4(0.0f));
-    out.spectral_glossy.emplace(make_float4(0.0f));
-    out.spectral_sum.emplace(make_float4(0.0f));
+    out.spectral_diffuse.emplace(SampledSpectrum::zero(spectral_dim));
+    out.spectral_glossy.emplace(SampledSpectrum::zero(spectral_dim));
+    out.spectral_sum.emplace(SampledSpectrum::zero(spectral_dim));
     if (lane_pdf) {
-      out.spectral_lane_pdf.emplace(make_float4(0.0f));
+      out.spectral_lane_pdf.emplace(SampledSpectrum::zero(spectral_dim));
     }
   }
   return out;
@@ -72,7 +73,7 @@ template <typename Vec>
 void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
                      const ShaderClosureCommon &common, Expr<luisa::float3> wo,
                      const Vec &value) noexcept {
-  if constexpr (std::is_same_v<Vec, Float4>) {
+  if constexpr (std::is_same_v<Vec, SampledSpectrum>) {
     $if(closure::is_bsdf_diffuse(common.type)) { *result.spectral_diffuse += value; }
     $elif(closure::is_bsdf_glossy(common.type)) { *result.spectral_glossy += value; }
     $elif(closure::is_glass(common.type) & (dot(common.N, wo) > 0.0f)) {
@@ -89,17 +90,16 @@ void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
   }
 }
 
-[[nodiscard]] Float4 closure_spectral_weight(
+[[nodiscard]] SampledSpectrum closure_spectral_weight(
     const ClosurePool &pool, Expr<std::uint32_t> index,
-    const ShaderClosureCommon &common,
-    const cycles_spectrum::SpectralContext &spectral) noexcept {
-  const Float4 upsampled = cycles_spectrum::rgb_to_spectrum_reflectance(
-      *spectral.tables, common.weight, spectral.wavelengths.lambdas);
+    const ShaderClosureCommon &common, const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl) noexcept {
+  const auto upsampled = spectrum.decode_reflectance_eval(common.weight, swl);
   if (!pool.is_spectral()) {
     return upsampled;
   }
-  return select(upsampled, pool.spectral_weight(index),
-                pool.has_spectral_weight(index));
+  return spec_select(upsampled, pool.spectral_weight(index),
+                     pool.has_spectral_weight(index));
 }
 
 [[nodiscard]] Bool
@@ -147,16 +147,18 @@ surface_shader_exclude(Expr<std::uint32_t> type,
     Expr<float> sum_pdf, Expr<float> sum_sample_weight,
     Expr<float> sum_pdf_roughness_squared,
     ClosureTypeMask closure_types,
-    std::optional<Float4> initial_lane_pdf = std::nullopt) noexcept {
+    std::optional<SampledSpectrum> initial_lane_pdf = std::nullopt) noexcept {
   const auto &pool = *shader_data.closure;
   Float accumulated_pdf = sum_pdf;
   Float accumulated_sample_weight = sum_sample_weight;
   Float accumulated_pdf_roughness_squared = sum_pdf_roughness_squared;
-  const bool spectral =
-      kernel_globals.is_spectral() && shader_data.spectral.has_value();
-  std::optional<Float4> accumulated_lane_pdf;
+  const bool spectral = shader_data.spectral_active();
+  std::optional<SampledSpectrum> accumulated_lane_pdf;
   if (spectral && result.spectral_lane_pdf.has_value()) {
-    accumulated_lane_pdf.emplace(initial_lane_pdf.value_or(make_float4(0.0f)));
+    accumulated_lane_pdf.emplace(
+        initial_lane_pdf.has_value()
+            ? *initial_lane_pdf
+            : shader_data.spectrum->zero());
   }
   const auto eval_slot = [&](Expr<std::uint32_t> index) noexcept {
     const auto common = pool.common(index);
@@ -164,22 +166,24 @@ surface_shader_exclude(Expr<std::uint32_t> type,
     $if(eligible & ((!has_skip) | (index != skip_index))) {
       $if(closure::is_bsdf(common.type)) {
         if (spectral) {
-          const auto &sc = *shader_data.spectral;
+          const auto &spec = *shader_data.spectrum;
+          const auto &swl = *shader_data.wavelengths;
           const auto evaluation = bsdf_eval_spectral(
-              kernel_globals, shader_data, index, wo, sc, closure_types);
+              kernel_globals, shader_data, index, wo, spec, swl, closure_types);
           $if(evaluation.pdf != 0.0f) {
             $if(!surface_shader_exclude(common.type, light_shader_flags)) {
               bsdf_eval_accum(
                   result, common, wo,
                   evaluation.value *
-                      closure_spectral_weight(pool, index, common, sc));
+                      closure_spectral_weight(pool, index, common, spec, swl));
             };
             const auto weighted_pdf = evaluation.pdf * common.sample_weight;
             accumulated_pdf += weighted_pdf;
             if (accumulated_lane_pdf.has_value()) {
-              *accumulated_lane_pdf +=
-                  evaluation.lane_pdf.value_or(make_float4(evaluation.pdf)) *
-                  common.sample_weight;
+              const auto lp = evaluation.lane_pdf.has_value()
+                                  ? *evaluation.lane_pdf
+                                  : spec.constant(evaluation.pdf);
+              *accumulated_lane_pdf += lp * common.sample_weight;
             }
             accumulated_pdf_roughness_squared +=
                 weighted_pdf * bsdf_get_specular_roughness_squared(pool, index);
@@ -219,9 +223,9 @@ surface_shader_exclude(Expr<std::uint32_t> type,
   if (result.spectral_lane_pdf.has_value() &&
       accumulated_lane_pdf.has_value()) {
     *result.spectral_lane_pdf =
-        select(make_float4(0.0f),
-               *accumulated_lane_pdf / accumulated_sample_weight,
-               accumulated_sample_weight > 0.0f);
+        spec_select(SampledSpectrum::zero(accumulated_lane_pdf->dim()),
+                    *accumulated_lane_pdf / accumulated_sample_weight,
+                    accumulated_sample_weight > 0.0f);
   }
   return result;
 }
@@ -272,18 +276,21 @@ surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
                          ShaderData &shader_data, Expr<luisa::float3> wo,
                          Expr<std::uint32_t> light_shader_flags,
                          ClosureTypeMask closure_types) noexcept {
-  const bool spectral =
-      kernel_globals.is_spectral() && shader_data.spectral.has_value();
+  const bool spectral = shader_data.spectral_active();
+  const std::uint32_t spectral_dim =
+      spectral ? shader_data.spectrum->dimension() : 0u;
   const bool lane_pdf = spectral && kernel_globals.xyz3_rough_dispersion();
   auto result = surface_shader_bsdf_eval_mis(
       kernel_globals, shader_data, wo, 0u, false, light_shader_flags,
-      zero_evaluation(spectral, lane_pdf), 0.0f, 0.0f, 0.0f, closure_types);
+      zero_evaluation(spectral_dim, spectral, lane_pdf), 0.0f, 0.0f, 0.0f,
+      closure_types);
   result.pdf =
       select(0.0f, result.pdf, (light_shader_flags & shader_use_mis) != 0u);
   if (result.spectral_lane_pdf.has_value()) {
     *result.spectral_lane_pdf =
-        select(make_float4(0.0f), *result.spectral_lane_pdf,
-               (light_shader_flags & shader_use_mis) != 0u);
+        spec_select(SampledSpectrum::zero(spectral_dim),
+                    *result.spectral_lane_pdf,
+                    (light_shader_flags & shader_use_mis) != 0u);
   }
   return result;
 }
@@ -363,13 +370,14 @@ Float3 surface_shader_bssrdf_sample_weight(
                                     selected.sample_weight);
 }
 
-Float4 surface_shader_bssrdf_sample_weight_spectral(
+SampledSpectrum surface_shader_bssrdf_sample_weight_spectral(
     const ShaderData &shader_data, Expr<std::uint32_t> closure_index,
-    const cycles_spectrum::SpectralContext &spectral) noexcept {
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl) noexcept {
   const auto &pool = *shader_data.closure;
   const auto selected = pool.common(closure_index);
   const auto base =
-      closure_spectral_weight(pool, closure_index, selected, spectral);
+      closure_spectral_weight(pool, closure_index, selected, spectrum, swl);
   return scale_bssrdf_sample_weight(pool, base, selected.sample_weight);
 }
 
@@ -380,16 +388,17 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
                                    ClosureTypeMask closure_types) noexcept {
   const auto &pool = *shader_data.closure;
   const auto common = pool.common(pick.index);
-  const bool spectral =
-      kernel_globals.is_spectral() && shader_data.spectral.has_value();
+  const bool spectral = shader_data.spectral_active();
   if (spectral) {
-    const auto sc = *shader_data.spectral;
+    const auto &spec = *shader_data.spectrum;
+    const auto &swl = *shader_data.wavelengths;
     const auto sampled = bsdf_sample_spectral(
-        kernel_globals, shader_data, pick.index, pick.random, sc,
+        kernel_globals, shader_data, pick.index, pick.random, spec, swl,
         closure_types);
     const bool track_lane_pdf = kernel_globals.xyz3_rough_dispersion();
     auto result = SurfaceShaderBsdfSample{
-        .evaluation = zero_evaluation(true, track_lane_pdf),
+        .evaluation =
+            zero_evaluation(spec.dimension(), true, track_lane_pdf),
         .wo = sampled.wo,
         .sampled_roughness = sampled.sampled_roughness,
         .eta = sampled.eta,
@@ -398,7 +407,8 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
 
     $if(sampled.pdf != 0.0f) {
       const auto weighted_value =
-          sampled.value * closure_spectral_weight(pool, pick.index, common, sc);
+          sampled.value *
+          closure_spectral_weight(pool, pick.index, common, spec, swl);
       bsdf_eval_accum(result.evaluation, common, sampled.wo, weighted_value);
       const auto roughness_squared =
           bsdf_get_specular_roughness_squared(pool, pick.index);
@@ -407,18 +417,23 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
         result.evaluation.average_roughness_squared = roughness_squared;
         if (result.evaluation.spectral_lane_pdf.has_value()) {
           *result.evaluation.spectral_lane_pdf =
-              sampled.lane_pdf.value_or(make_float4(sampled.pdf));
+              sampled.lane_pdf.has_value()
+                  ? *sampled.lane_pdf
+                  : spec.constant(sampled.pdf);
         }
       } else {
         $if(pool.count() > 1u) {
-          const auto saved_terminated = shader_data.spectral->secondary_terminated;
-          shader_data.spectral->secondary_terminated =
+          const auto saved_terminated =
+              shader_data.wavelengths->secondary_terminated;
+          shader_data.wavelengths->secondary_terminated =
               saved_terminated | sampled.terminated_secondary;
           const auto weighted_pdf = sampled.pdf * common.sample_weight;
-          const std::optional<Float4> initial_lane_pdf =
+          const std::optional<SampledSpectrum> initial_lane_pdf =
               track_lane_pdf
-                  ? std::optional<Float4>{
-                        sampled.lane_pdf.value_or(make_float4(sampled.pdf)) *
+                  ? std::optional<SampledSpectrum>{
+                        (sampled.lane_pdf.has_value()
+                             ? *sampled.lane_pdf
+                             : spec.constant(sampled.pdf)) *
                         common.sample_weight}
                   : std::nullopt;
           result.evaluation = surface_shader_bsdf_eval_mis(
@@ -426,15 +441,12 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
               result.evaluation, weighted_pdf, common.sample_weight,
               weighted_pdf * roughness_squared, closure_types,
               initial_lane_pdf);
-          shader_data.spectral->secondary_terminated = saved_terminated;
-          if (kernel_globals.spectral_mode() != contract::SpectralMode::xyz3) {
+          shader_data.wavelengths->secondary_terminated = saved_terminated;
+          if (!spec.is_xyz3()) {
             $if(sampled.terminated_secondary) {
-              *result.evaluation.spectral_sum =
-                  make_float4(result.evaluation.spectral_sum->x, 0.0f, 0.0f, 0.0f);
-              *result.evaluation.spectral_diffuse = make_float4(
-                  result.evaluation.spectral_diffuse->x, 0.0f, 0.0f, 0.0f);
-              *result.evaluation.spectral_glossy = make_float4(
-                  result.evaluation.spectral_glossy->x, 0.0f, 0.0f, 0.0f);
+              result.evaluation.spectral_sum->terminate_secondary();
+              result.evaluation.spectral_diffuse->terminate_secondary();
+              result.evaluation.spectral_glossy->terminate_secondary();
             };
           }
         }
@@ -443,7 +455,9 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
           result.evaluation.average_roughness_squared = roughness_squared;
           if (result.evaluation.spectral_lane_pdf.has_value()) {
             *result.evaluation.spectral_lane_pdf =
-                sampled.lane_pdf.value_or(make_float4(sampled.pdf));
+                sampled.lane_pdf.has_value()
+                    ? *sampled.lane_pdf
+                    : spec.constant(sampled.pdf);
           }
         };
       }

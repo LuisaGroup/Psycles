@@ -119,25 +119,25 @@ Float3 evaluate_cycles_svm_lamp_emission(
   return emission;
 }
 
-Float4 evaluate_cycles_svm_lamp_emission_spectral(
+SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
     Float distance, Float time, const svm::PathState &state,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl,
     UInt *vt_miss_page) noexcept {
   Float3 constant_rgb = make_float3(0.0f);
   const auto constant =
       cycles_svm_constant_emission(*scene, shader, constant_rgb);
-  Float4 emission = make_float4(0.0f);
+  auto emission = spectrum.zero();
   const auto backend_name = scene->device.backend_name();
   const bool is_simd = backend_name == "simd";
   const bool is_simd_wide = is_simd && scene->device.compute_warp_size() > 1u;
   const bool cpu_backend = backend_name == "fallback" || is_simd;
   $if(constant) {
-    emission = cycles_spectrum::rgb_to_spectrum_illuminant(
-        *spectral.tables, constant_rgb, spectral.wavelengths.lambdas);
+    emission = spectrum.decode_illuminant_eval(constant_rgb, swl);
   }
   $else {
     UInt local_vt_miss = vt_invalid_page;
@@ -146,7 +146,7 @@ Float4 evaluate_cycles_svm_lamp_emission_spectral(
       const PathCyclesSvmKernelGlobals kg{
           scene, parameters, scene->camera.projection, true, true,
           PathCyclesSvmShaderDomain::light_emission, {}, false, local_vt_ptr,
-          nullptr, true, spectral.mode};
+          nullptr, spectrum.is_spectral() ? &spectrum : nullptr};
       const auto identity = make_float4x4(1.0f);
       svm::TransformState transforms{parameters.camera_transform,
                                      parameters.camera_inverse_transform,
@@ -159,8 +159,11 @@ Float4 evaluate_cycles_svm_lamp_emission_spectral(
           0u, primitive, uv.x, uv.y, object, time, distance,
           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
           make_float3(0.0f), make_float3(0.0f), identity, identity};
-      sd.spectral = spectral;
-      sd.spectral_emission_background.emplace(make_float4(0.0f));
+      sd.spectrum = &spectrum;
+      sd.wavelengths = swl;
+      if (spectrum.is_spectral()) {
+        sd.spectral_emission_background.emplace(spectrum.zero());
+      }
       $if(object != svm::object_none) {
         const auto record = scene->cycles_svm->objects->object_buffer->read(object);
         const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
@@ -207,7 +210,12 @@ Float4 evaluate_cycles_svm_lamp_emission_spectral(
                       : svm::SvmBackendStrategy::auto_select);
       $if(((sd.flag & svm::shader_data_emission) != 0u) &
           (abs(dot(sd.Ng, sd.wi)) > 0.0f)) {
-        emission = *sd.spectral_emission_background;
+        if (spectrum.is_spectral()) {
+          emission = *sd.spectral_emission_background;
+        } else {
+          emission = spectrum.decode_illuminant_eval(
+              sd.closure_emission_background, swl);
+        }
       };
     };
     if (vt_miss_page != nullptr) {

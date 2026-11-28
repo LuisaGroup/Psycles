@@ -104,13 +104,15 @@ void eval_nodes_impl(
                "Cycles SVM stack extent must be in [1, {}], got {}.",
                SVM_STACK_SIZE, stack_size);
   const bool has_spectral =
-      kernel_globals.is_spectral() && shader_data.spectral.has_value() &&
+      shader_data.spectral_active() &&
       (node_types_used[NODE_BLACKBODY] || node_types_used[NODE_WAVELENGTH]);
-  detail::Stack stack{stack_size, has_spectral};
+  const std::uint32_t spectral_dim =
+      has_spectral ? shader_data.spectrum->dimension() : 0u;
+  detail::Stack stack{stack_size, spectral_dim};
   Float3 closure_weight = make_float3(0.0f);
   std::optional<detail::SpectralClosureWeight> spectral_weight;
   if (has_spectral) {
-    spectral_weight.emplace();
+    spectral_weight.emplace(spectral_dim);
   }
   auto *const spectral_weight_ptr =
       spectral_weight ? &*spectral_weight : nullptr;

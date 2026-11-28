@@ -2,8 +2,8 @@
 
 #include "path_tracer_internal.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/cycles_svm.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <optional>
 #include <psycles/luisa/volume_phase_set.h>
@@ -56,8 +56,8 @@ public:
       Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
       const cycles_svm::PathState &state, UInt lcg_state, bool shadow,
       bool coefficients_only = false,
-      std::optional<cycles_spectrum::SpectralContext> spectral =
-          std::nullopt) noexcept;
+      const SpectrumInstance *spectrum = nullptr,
+      std::optional<SampledWavelengths> wavelengths = std::nullopt) noexcept;
   [[nodiscard]] VolumeCoefficients evaluate(
       const VolumeStack &stack, Float3 position,
       VolumePhaseSet *phases = nullptr) const noexcept override;

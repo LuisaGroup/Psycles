@@ -72,10 +72,10 @@ class PathVolumeSegmentStageImpl final
         auto &bounce = event.bounce;
         auto &sample = bounce.sample;
         auto &invocation = sample.invocation;
-        const auto &parameters =
-            invocation.parameters;
-        const auto &sobol_table =
-            invocation.sobol_table;
+        const auto &parameters = invocation.parameters;
+        const auto &sampler = invocation.config.sampler;
+        LUISA_ASSERT(sampler != nullptr,
+                     "PathVolumeSegmentStage requires a SamplerInstance.");
         auto &stack = *sample.volume.stack;
         auto &ray = sample.ray;
         auto &throughput = sample.throughput;
@@ -230,12 +230,10 @@ class PathVolumeSegmentStageImpl final
             0.5f, stack.entry(0u).object, volume_state,
             cycles_noise::hash_uint3(
                 sample.rng_hash ^ 0x15b4f88du, cycles_rng_offset, sample.sample_index),
-            false, false, sample.spectral_context()};
+            false, false, sample.is_spectral() ? &sample.spectrum() : nullptr,
+            sample.sampled_wavelengths()};
         const auto phase_random =
-            cycles_sampler::sample_2d(
-                sobol_table,
-                parameters
-                    .sobol_sequence_size,
+            sampler->sample_2d(
                 sample.sample_index,
                 sample.rng_hash,
                 cycles_sampler::
@@ -245,10 +243,7 @@ class PathVolumeSegmentStageImpl final
                             tabulated_sobol::
                                 volume_phase_dimension));
         const auto channel_random =
-            cycles_sampler::sample_1d(
-                sobol_table,
-                parameters
-                    .sobol_sequence_size,
+            sampler->sample_1d(
                 sample.sample_index,
                 sample.rng_hash,
                 cycles_sampler::
@@ -258,10 +253,7 @@ class PathVolumeSegmentStageImpl final
                             tabulated_sobol::
                                 volume_reservoir_dimension));
         const auto scatter_random =
-            cycles_sampler::sample_1d(
-                sobol_table,
-                parameters
-                    .sobol_sequence_size,
+            sampler->sample_1d(
                 sample.sample_index,
                 sample.rng_hash,
                 cycles_sampler::
@@ -276,10 +268,11 @@ class PathVolumeSegmentStageImpl final
                 : def(false);
         const bool spectral = sample.is_spectral();
         Float3 result_throughput =
-            spectral ? make_float3(1.0f) : throughput.rgb();
+            spectral ? make_float3(1.0f) : throughput.vec3();
         Float3 result_emission = make_float3(0.0f);
         Float4 result_throughput_4 =
-            spectral ? sample.throughput_eval4() : make_float4(0.0f);
+            spectral ? sample.spectrum_to_eval(throughput).chunk_at(0u)
+                     : make_float4(0.0f);
         Float4 result_emission_4 = make_float4(0.0f);
         Float result_distance = segment_length;
         Float result_optical_depth = 0.0f;
@@ -304,7 +297,12 @@ class PathVolumeSegmentStageImpl final
         Bool direct_scattered = false;
 
         if (spectral) {
-            const auto sec_term = sample.spectral_lane_terminated();
+            const auto sec_term =
+                sample.spectrum().dimension() == 1u
+                    ? Bool{true}
+                    : (sample.is_xyz3()
+                           ? Bool{false}
+                           : sample.spectral_secondary_terminated());
             const auto emit_homogeneous_spec = [&]() noexcept {
                 $outline_when_with_name(outline_volume, "simd_volume_homogeneous_spec") {
                     const auto result = _homogeneous->emit_spectral(
@@ -313,7 +311,7 @@ class PathVolumeSegmentStageImpl final
                         segment_position,
                         -ray->direction(),
                         segment_length,
-                        sample.throughput_eval4(),
+                        sample.spectrum_to_eval(throughput).chunk_at(0u),
                         scatter_random,
                         channel_random,
                         phase_random,
@@ -336,8 +334,10 @@ class PathVolumeSegmentStageImpl final
                     result_throughput_4 = result.transport.throughput;
                     result_emission_4 = result.transport.emission;
                     result_distance = result.transport.distance;
-                    const auto st4 = result.coefficients.spectral_sigma_t.value_or(
-                        make_float4(result.coefficients.sigma_t, 0.0f));
+                    const auto st4 =
+                        result.coefficients.spectral_sigma_t.has_value()
+                            ? result.coefficients.spectral_sigma_t->chunk_at(0u)
+                            : make_float4(result.coefficients.sigma_t, 0.0f);
                     result_optical_depth =
                         cycles_spectrum::max_active(st4, sec_term) * segment_length;
                     result_phase.direction = result.phase.direction;
@@ -357,8 +357,7 @@ class PathVolumeSegmentStageImpl final
                         const auto result = _heterogeneous->emit_spectral(
                             {.stack = stack,
                              .shader = volume_shader,
-                             .sobol_table = sobol_table,
-                             .sobol_sequence_size = parameters.sobol_sequence_size,
+                             .sampler = sampler.get(),
                              .sample_index = sample.sample_index,
                              .rng_hash = sample.rng_hash,
                              .path_rng_offset = cycles_rng_offset,
@@ -366,7 +365,7 @@ class PathVolumeSegmentStageImpl final
                              .ray_direction = ray->direction(),
                              .ray_minimum = segment_start,
                              .ray_maximum = event.distance,
-                             .throughput = sample.throughput_eval4(),
+                             .throughput = sample.spectrum_to_eval(throughput).chunk_at(0u),
                              .reservoir_random = channel_random,
                              .phase_random = phase_random,
                              .direct =
@@ -428,7 +427,7 @@ class PathVolumeSegmentStageImpl final
             const Float4 spec_emission =
                 select(make_float4(0.0f), result_emission_4, inside_volume);
             const Float3 raw_emission = sample.spectrum_to_rgb(
-                sample.spectrum_from_eval(spec_emission));
+                sample.spectrum_canon_from_chunk0(spec_emission));
             const auto emission = invocation.clamp_emission_contribution(
                 raw_emission, path_depth);
             sample.accumulate_radiance(emission);
@@ -437,10 +436,11 @@ class PathVolumeSegmentStageImpl final
             optical_depth +=
                 select(0.0f, result_optical_depth,
                        inside_volume & (path_depth == 0u));
-            throughput = sample.spectrum_from_eval(
-                select(sample.throughput_eval4(), result_throughput_4, inside_volume));
+            throughput = sample.spectrum_canon_from_chunk0(select(
+                sample.spectrum_to_eval(throughput).chunk_at(0u),
+                result_throughput_4, inside_volume));
         } else {
-            const Float3 volume_input_throughput = throughput.rgb();
+            const Float3 volume_input_throughput = throughput.vec3();
             const auto emit_homogeneous =
                 [&]() noexcept {
                     $outline_when_with_name(outline_volume, "simd_volume_homogeneous") {
@@ -533,11 +533,7 @@ class PathVolumeSegmentStageImpl final
                             _heterogeneous->emit(
                                 {.stack = stack,
                                  .shader = volume_shader,
-                                 .sobol_table =
-                                     sobol_table,
-                                 .sobol_sequence_size =
-                                     parameters
-                                         .sobol_sequence_size,
+                                 .sampler = sampler.get(),
                                  .sample_index =
                                      sample.sample_index,
                                  .rng_hash =
@@ -663,8 +659,8 @@ class PathVolumeSegmentStageImpl final
                     result_optical_depth,
                     inside_volume &
                         (path_depth == 0u));
-            throughput = cycles_spectrum::Spectrum::from_rgb_raw(
-                select(throughput.rgb(), result_throughput, inside_volume));
+            throughput = SampledSpectrum::from_vec3(
+                select(throughput.vec3(), result_throughput, inside_volume));
         }
 
         const auto terminates_in_volume =

@@ -110,30 +110,31 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                     const auto constant_emission =
                         emitter.emission_is_constant != 0u;
                     Float3 light_shader = make_float3(0.0f);
-                    std::optional<Float4> spectral_radiometric_weight{};
-                    std::optional<Float4> spectral_light_shader{};
-                    const bool hero4 = sample.is_hero4();
-                    const bool xyz3 = sample.is_xyz3();
-                    if (hero4) {
-                        spectral_radiometric_weight.emplace(make_float4(1.0f));
-                        spectral_light_shader.emplace(make_float4(0.0f));
+                    std::optional<SampledSpectrum> spectral_radiometric_weight{};
+                    std::optional<SampledSpectrum> spectral_light_shader{};
+                    const bool spectral = sample.is_spectral();
+                    if (spectral) {
+                        const auto &spec = sample.spectrum();
+                        spectral_radiometric_weight.emplace(spec.one());
+                        spectral_light_shader.emplace(spec.zero());
                     }
                     // Cycles' constant factor is evaluated after geometric
                     // rejection but before the receiving BSDF.
                     $if(constant_emission) {
-                        if (hero4) {
-                            *spectral_light_shader =
+                        if (spectral) {
+                            *spectral_light_shader = sample.spectrum_from_eval(
                                 _emissive_triangle
                                     ->evaluate_constant_emission_spectral(
-                                        sample, light);
-                            light_shader = spectral_light_shader->xyz();
-                        } else if (xyz3) {
-                            light_shader =
-                                sample.spectrum_from_eval(
-                                    _emissive_triangle
-                                        ->evaluate_constant_emission_spectral(
-                                            sample, light))
-                                    .xyz3();
+                                        sample, light));
+                            if (spectral_light_shader->dim() >= 3u) {
+                                light_shader = make_float3(
+                                    spectral_light_shader->lane(0u),
+                                    spectral_light_shader->lane(1u),
+                                    spectral_light_shader->lane(2u));
+                            } else {
+                                light_shader =
+                                    make_float3(spectral_light_shader->hero());
+                            }
                         } else {
                             light_shader =
                                 _emissive_triangle

@@ -21,13 +21,13 @@ Float3 finalize_direct_light_sample(
   return path_throughput * local_unshadowed * roulette_weight;
 }
 
-Float4 finalize_direct_light_sample_spectral(
+SampledSpectrum finalize_direct_light_sample_spectral(
     const LightSampleRouletteCallable &light_sample_roulette,
-    Float4 local_unshadowed, Float4 path_throughput, Bool secondary_terminated,
+    const SampledSpectrum &local_unshadowed,
+    const SampledSpectrum &path_throughput, Bool secondary_terminated,
     Float light_terminate_sample, Float inverse_threshold) noexcept {
-  const auto max_val = cycles_spectrum::max_abs_component(
-      cycles_spectrum::Spectrum::from_lanes(local_unshadowed),
-      secondary_terminated);
+  const auto max_val =
+      max_abs_component(local_unshadowed, secondary_terminated);
   const auto roulette_weight = light_sample_roulette(
       make_float3(max_val, 0.0f, 0.0f), light_terminate_sample,
       inverse_threshold);
@@ -57,7 +57,7 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
 }
 
 void DirectLightTaskEvaluator::trace_spectral(
-    Var<DirectLightTaskCall> &task, DirectLightSpectralExtension &spectral,
+    Var<DirectLightTaskCall> &task, DirectLightSpectrumExtension &spectral,
     const Var<RenderKernelParameters> &parameters, Bool &visible,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident)
     const noexcept {
@@ -94,7 +94,7 @@ void DirectLightTaskEvaluator::trace_staged(
     const Var<RenderKernelParameters> &parameters, Bool &active,
     Bool &visible,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
-    DirectLightSpectralExtension *spectral)
+    DirectLightSpectrumExtension *spectral)
     const noexcept {
   $while(active) {
     $suspend(path_transition::intersect_shadow);
@@ -132,39 +132,20 @@ Bool DirectLightTaskEvaluator::shade_light_nee(
     Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters,
     UInt *vt_miss_page,
-    DirectLightSpectralExtension *spectral) const noexcept {
-  const bool use_hero4 =
-      spectral != nullptr && spectral_tables != nullptr &&
-      spectral_mode == contract::SpectralMode::hero4;
-  const bool use_xyz3 =
-      spectral != nullptr && spectral_tables != nullptr &&
-      spectral_mode == contract::SpectralMode::xyz3;
+    DirectLightSpectrumExtension *spectral) const noexcept {
+  const bool use_spectral = spectral != nullptr && is_spectral();
   Float3 evaluated_shader = task.light_shader;
-  Float4 evaluated_spec = make_float4(0.0f);
-  if (use_hero4) {
-    evaluated_spec = make_float4(task.light_shader, spectral->light_shader_w);
+  std::optional<SampledSpectrum> evaluated_spec;
+  std::optional<SampledWavelengths> swl;
+  if (use_spectral) {
+    swl.emplace(spectrum->reconstruct_wavelengths_from_u(spectral->u_lambda,
+                                                         task.path_flags));
+    evaluated_spec.emplace(spectral->light_shader);
     if (light_emission) {
-      const auto wavelengths =
-          cycles_spectrum::sample_visible_wavelengths(spectral->u_lambda);
-      const auto secondary_terminated =
-          (task.path_flags &
-           cycles_path_state::flag_spectral_secondary_terminated) != 0u;
-      const cycles_spectrum::SpectralContext ctx{
-          spectral_tables.get(), wavelengths, secondary_terminated};
-      evaluated_spec = light_emission->evaluate_spectral(
-          task, parameters, ctx, vt_miss_page);
-    }
-  } else if (use_xyz3) {
-    if (light_emission) {
-      const auto collapsed =
-          (task.path_flags & cycles_path_state::flag_spectral_collapsed) != 0u;
-      const auto ctx = cycles_spectrum::make_spectral_context(
-          spectral_tables.get(), contract::SpectralMode::xyz3,
-          spectral->u_lambda, collapsed);
-      const auto eval4 =
-          light_emission->evaluate_spectral(task, parameters, ctx, vt_miss_page);
-      evaluated_shader =
-          cycles_spectrum::Spectrum::from_eval4(&ctx, eval4).xyz3();
+      *evaluated_spec = spectrum->from_eval_order(
+          light_emission->evaluate_spectral(task, parameters, *spectrum, *swl,
+                                            vt_miss_page),
+          *swl);
     }
   } else {
     if (light_emission) {
@@ -172,27 +153,23 @@ Bool DirectLightTaskEvaluator::shade_light_nee(
     }
   }
   const auto commit_nee = [&]() noexcept {
-    if (use_hero4) {
-      task.light_shader = evaluated_spec.xyz();
-      spectral->light_shader_w = evaluated_spec.w;
+    if (use_spectral) {
+      spectral->light_shader = *evaluated_spec;
+      task.light_shader = evaluated_spec->chunk_at(0u).xyz();
       const auto local_unshadowed =
-          make_float4(task.unshadowed_contribution,
-                      spectral->unshadowed_contribution_w) *
-          evaluated_spec;
-      const auto path_throughput = make_float4(
-          task.nee_path_throughput, spectral->nee_path_throughput_w);
+          spectral->unshadowed_contribution * *evaluated_spec;
       const auto secondary_terminated =
           (task.path_flags &
            cycles_path_state::flag_spectral_secondary_terminated) != 0u;
       const auto final_spec = finalize_direct_light_sample_spectral(
-          light_sample_roulette, local_unshadowed, path_throughput,
-          secondary_terminated, task.light_terminate_sample,
-          parameters.light_inv_rr_threshold);
-      task.unshadowed_contribution = final_spec.xyz();
-      spectral->unshadowed_contribution_w = final_spec.w;
-      task.shadow_throughput = final_spec.xyz();
-      spectral->shadow_throughput_w = final_spec.w;
-      return any(final_spec != 0.0f);
+          light_sample_roulette, local_unshadowed,
+          spectral->nee_path_throughput, secondary_terminated,
+          task.light_terminate_sample, parameters.light_inv_rr_threshold);
+      spectral->unshadowed_contribution = final_spec;
+      spectral->shadow_throughput = final_spec;
+      task.unshadowed_contribution = final_spec.chunk_at(0u).xyz();
+      task.shadow_throughput = task.unshadowed_contribution;
+      return any_nonzero(final_spec);
     }
     task.light_shader = evaluated_shader;
     const auto local_unshadowed =
@@ -234,13 +211,8 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
     const Var<ShadowIntersectionBatchCall> &shadow_batch,
     const Var<RenderKernelParameters> &parameters,
     UInt *vt_miss_page,
-    DirectLightSpectralExtension *spectral) const noexcept {
-  const bool use_hero4 =
-      spectral != nullptr && spectral_tables != nullptr &&
-      spectral_mode == contract::SpectralMode::hero4;
-  const bool use_xyz3 =
-      spectral != nullptr && spectral_tables != nullptr &&
-      spectral_mode == contract::SpectralMode::xyz3;
+    DirectLightSpectrumExtension *spectral) const noexcept {
+  const bool use_spectral = spectral != nullptr && is_spectral();
   Bool continue_shadow = false;
   Bool visible = false;
   Bool vt_missed = false;
@@ -260,20 +232,12 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
         task.ray_time, task.sample_index, task.rng_hash, task.rng_offset,
         task.volume_bounds_bounce);
     auto throughput = def(task.shadow_throughput);
-    Float4 throughput4 = make_float4(0.0f);
-    std::optional<cycles_spectrum::SampledWavelengths> wavelengths;
-    std::optional<cycles_spectrum::SpectralContext> xyz3_ctx;
-    if (use_hero4) {
-      throughput4 = make_float4(task.shadow_throughput,
-                                spectral->shadow_throughput_w);
-      wavelengths.emplace(
-          cycles_spectrum::sample_visible_wavelengths(spectral->u_lambda));
-    } else if (use_xyz3) {
-      const auto collapsed =
-          (task.path_flags & cycles_path_state::flag_spectral_collapsed) != 0u;
-      xyz3_ctx.emplace(cycles_spectrum::make_spectral_context(
-          spectral_tables.get(), contract::SpectralMode::xyz3,
-          spectral->u_lambda, collapsed));
+    std::optional<SampledSpectrum> throughput_spec;
+    std::optional<SampledWavelengths> swl;
+    if (use_spectral) {
+      throughput_spec.emplace(spectral->shadow_throughput);
+      swl.emplace(spectrum->reconstruct_wavelengths_from_u(spectral->u_lambda,
+                                                           task.path_flags));
     }
     $for(index, ordered_batch->count) {
       $if(!carries_light) { $break; };
@@ -289,20 +253,19 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
           $break;
         };
       }
-      if (use_hero4) {
+      if (use_spectral) {
         context.volume_bounds_bounce =
             (context.volume_bounds_bounce + surface->volume_boundary) & 0xffffu;
         const auto t = surface->transmittance;
-        auto trans4 = cycles_spectrum::rgb_to_spectrum_reflectance(
-            *spectral_tables, t, wavelengths->lambdas);
-        trans4 = select(trans4, make_float4(1.0f),
-                        (t.x == 1.0f) & (t.y == 1.0f) & (t.z == 1.0f));
-        trans4 = select(trans4, make_float4(0.0f),
-                        (t.x == 0.0f) & (t.y == 0.0f) & (t.z == 0.0f));
-        const auto next4 = throughput4 * trans4;
-        const auto nonzero4 = any(next4 != 0.0f);
-        $if(nonzero4) {
-          throughput4 = next4;
+        auto trans = spectrum->decode_reflectance(t, *swl);
+        trans = spec_select(trans, spectrum->one(),
+                            (t.x == 1.0f) & (t.y == 1.0f) & (t.z == 1.0f));
+        trans = spec_select(trans, spectrum->zero(),
+                            (t.x == 0.0f) & (t.y == 0.0f) & (t.z == 0.0f));
+        const auto next = *throughput_spec * trans;
+        const auto nonzero = any_nonzero(next);
+        $if(nonzero) {
+          *throughput_spec = next;
           context.path.transparent_depth =
               (context.path.transparent_depth + 1u) & 0xffffu;
           context.rng_offset =
@@ -310,30 +273,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
               0xffffu;
         };
         carries_light =
-            nonzero4 & (context.volume_bounds_bounce <= shadow_volume_bounds_max);
-      } else if (use_xyz3) {
-        context.volume_bounds_bounce =
-            (context.volume_bounds_bounce + surface->volume_boundary) & 0xffffu;
-        const auto t = surface->transmittance;
-        auto trans3 = cycles_spectrum::Spectrum::from_rgb_reflectance(
-                          spectral_tables.get(), t, &*xyz3_ctx)
-                          .xyz3();
-        trans3 = select(trans3, make_float3(1.0f),
-                        (t.x == 1.0f) & (t.y == 1.0f) & (t.z == 1.0f));
-        trans3 = select(trans3, make_float3(0.0f),
-                        (t.x == 0.0f) & (t.y == 0.0f) & (t.z == 0.0f));
-        const auto next3 = throughput * trans3;
-        const auto nonzero3 = any(next3 != 0.0f);
-        $if(nonzero3) {
-          throughput = next3;
-          context.path.transparent_depth =
-              (context.path.transparent_depth + 1u) & 0xffffu;
-          context.rng_offset =
-              (context.rng_offset + cycles_path_state::bounce_dimension_count) &
-              0xffffu;
-        };
-        carries_light =
-            nonzero3 & (context.volume_bounds_bounce <= shadow_volume_bounds_max);
+            nonzero & (context.volume_bounds_bounce <= shadow_volume_bounds_max);
       } else {
         carries_light =
             advance_shadow_surface_state(context, throughput, surface);
@@ -343,9 +283,9 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
       };
     };
     const auto commit_shadow = [&]() noexcept {
-      if (use_hero4) {
-        task.shadow_throughput = throughput4.xyz();
-        spectral->shadow_throughput_w = throughput4.w;
+      if (use_spectral) {
+        spectral->shadow_throughput = *throughput_spec;
+        task.shadow_throughput = throughput_spec->chunk_at(0u).xyz();
       } else {
         task.shadow_throughput = throughput;
       }
@@ -381,23 +321,11 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
 Float3 DirectLightTaskEvaluator::contribution(
     const Var<DirectLightTaskCall> &task, Float3 throughput,
     const Var<RenderKernelParameters> &parameters,
-    const DirectLightSpectralExtension *spectral) const noexcept {
-  if (spectral != nullptr && spectral_tables != nullptr) {
-    if (spectral_mode == contract::SpectralMode::xyz3) {
-      const auto rgb = cycles_spectrum::xyz3_to_rgb(*spectral_tables, throughput);
-      return clamp_contribution(rgb, task.path_depth,
-                                parameters.sample_clamp_direct,
-                                parameters.sample_clamp_indirect);
-    }
-    const auto wavelengths =
-        cycles_spectrum::sample_visible_wavelengths(spectral->u_lambda);
-    const auto secondary_terminated =
-        (task.path_flags &
-         cycles_path_state::flag_spectral_secondary_terminated) != 0u;
-    const auto rgb = cycles_spectrum::spectrum_to_rgb(
-        *spectral_tables,
-        make_float4(throughput, spectral->shadow_throughput_w),
-        wavelengths, secondary_terminated);
+    const DirectLightSpectrumExtension *spectral) const noexcept {
+  if (spectral != nullptr && is_spectral()) {
+    const auto swl = spectrum->reconstruct_wavelengths_from_u(
+        spectral->u_lambda, task.path_flags);
+    const auto rgb = spectrum->to_rgb(spectral->shadow_throughput, swl);
     return clamp_contribution(rgb, task.path_depth,
                               parameters.sample_clamp_direct,
                               parameters.sample_clamp_indirect);
@@ -442,10 +370,7 @@ make_direct_light_task_evaluator(const PathKernelConfig &config) noexcept {
           .light_emission = make_cycles_svm_light_emission_component(
               config.scene, config.camera_projection,
               config.reflective_caustics, config.refractive_caustics),
-          .spectral_tables = config.spectral_rendering
-                                 ? config.scene->spectral_tables
-                                 : nullptr,
-          .spectral_mode = config.effective_spectral_mode(),
+          .spectrum = config.spectrum,
           .volume_guiding = config.volume_state != nullptr};
 }
 

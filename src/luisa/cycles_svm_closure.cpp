@@ -45,9 +45,14 @@ ClosurePool::ClosurePool(std::size_t capacity, Options options) noexcept
       _storage{std::max(_capacity, std::size_t{1u}) * _slot_vec4s},
       _count{0u},
       _left{static_cast<std::uint32_t>(_capacity)} {
-  if (_options.spectral) {
+  if (is_spectral()) {
     const auto spectral_capacity = std::max(_capacity, std::size_t{1u});
-    _spectral_weight.emplace(spectral_capacity);
+    const std::uint32_t chunk_count =
+        std::max(1u, (_options.spectral_dim + 3u) / 4u);
+    _spectral_weight_chunks.reserve(chunk_count);
+    for (std::uint32_t c = 0u; c < chunk_count; ++c) {
+      _spectral_weight_chunks.emplace_back(spectral_capacity);
+    }
     _spectral_weight_valid.emplace(spectral_capacity);
   }
 }
@@ -172,7 +177,7 @@ ClosurePool::allocate(Expr<std::uint32_t> closure_type,
                make_uint4(weight.x.as<luisa::uint>(),
                           weight.y.as<luisa::uint>(),
                           weight.z.as<luisa::uint>(), closure_type));
-    if (_options.spectral && _spectral_weight_valid.has_value()) {
+    if (is_spectral() && _spectral_weight_valid.has_value()) {
       if (_capacity <= 1u) {
         (*_spectral_weight_valid)[0u] = 0u;
       } else if (const auto c = detail::try_const_uint(allocation.index)) {
@@ -193,32 +198,39 @@ ClosurePool::allocate(Expr<std::uint32_t> closure_type,
 }
 
 void ClosurePool::set_spectral_weight(Expr<std::uint32_t> index,
-                                      Expr<luisa::float4> weight) noexcept {
-  if (!_options.spectral || !_spectral_weight.has_value() ||
+                                      const SampledSpectrum &weight) noexcept {
+  if (!is_spectral() || _spectral_weight_chunks.empty() ||
       !_spectral_weight_valid.has_value()) {
     return;
   }
+  const auto chunk_count =
+      static_cast<std::uint32_t>(_spectral_weight_chunks.size());
+  LUISA_ASSERT(weight.chunk_count() == chunk_count,
+               "ClosurePool spectral chunk count mismatch.");
+  const auto write_at = [&](const auto &slot_idx) noexcept {
+    for (std::uint32_t c = 0u; c < chunk_count; ++c) {
+      _spectral_weight_chunks[c][slot_idx] = weight.chunk_at(c);
+    }
+    (*_spectral_weight_valid)[slot_idx] = 1u;
+  };
   if (_capacity <= 1u) {
-    (*_spectral_weight)[0u] = weight;
-    (*_spectral_weight_valid)[0u] = 1u;
+    write_at(0u);
     return;
   }
   if (const auto c = detail::try_const_uint(index)) {
     if (*c < _capacity) {
-      (*_spectral_weight)[*c] = weight;
-      (*_spectral_weight_valid)[*c] = 1u;
+      write_at(*c);
     }
     return;
   }
   $if(index < static_cast<std::uint32_t>(_capacity)) {
-    (*_spectral_weight)[index] = weight;
-    (*_spectral_weight_valid)[index] = 1u;
+    write_at(index);
   };
 }
 
 Bool ClosurePool::has_spectral_weight(
     Expr<std::uint32_t> index) const noexcept {
-  if (!_options.spectral || !_spectral_weight_valid.has_value()) {
+  if (!is_spectral() || !_spectral_weight_valid.has_value()) {
     return false;
   }
   if (_capacity <= 1u) {
@@ -237,25 +249,58 @@ Bool ClosurePool::has_spectral_weight(
   return result;
 }
 
-Float4 ClosurePool::spectral_weight(
+SampledSpectrum ClosurePool::spectral_weight(
     Expr<std::uint32_t> index) const noexcept {
-  if (!_options.spectral || !_spectral_weight.has_value()) {
-    return make_float4(0.0f);
+  if (!is_spectral() || _spectral_weight_chunks.empty()) {
+    return SampledSpectrum::zero(_options.spectral_dim);
   }
+  const auto chunk_count =
+      static_cast<std::uint32_t>(_spectral_weight_chunks.size());
+  const auto from_chunks = [&](const luisa::vector<Float4> &vals) noexcept {
+    if (_options.spectral_dim == 1u) {
+      return SampledSpectrum::from_scalar(vals[0u].x);
+    }
+    if (_options.spectral_dim == 3u) {
+      return SampledSpectrum::from_vec3(vals[0u].xyz());
+    }
+    if (_options.spectral_dim == 4u) {
+      return SampledSpectrum::from_vec4(vals[0u]);
+    }
+    if (_options.spectral_dim == 8u) {
+      return SampledSpectrum::from_vec8(vals[0u], vals[1u]);
+    }
+    return SampledSpectrum::from_chunks(_options.spectral_dim, vals);
+  };
   if (_capacity <= 1u) {
-    return (*_spectral_weight)[0u];
+    luisa::vector<Float4> vals;
+    vals.reserve(chunk_count);
+    for (std::uint32_t c = 0u; c < chunk_count; ++c) {
+      vals.emplace_back(Float4{_spectral_weight_chunks[c][0u]});
+    }
+    return from_chunks(vals);
   }
   if (const auto c = detail::try_const_uint(index)) {
     if (*c >= _capacity) {
-      return make_float4(0.0f);
+      return SampledSpectrum::zero(_options.spectral_dim);
     }
-    return (*_spectral_weight)[*c];
+    luisa::vector<Float4> vals;
+    vals.reserve(chunk_count);
+    for (std::uint32_t k = 0u; k < chunk_count; ++k) {
+      vals.emplace_back(Float4{_spectral_weight_chunks[k][*c]});
+    }
+    return from_chunks(vals);
   }
-  Float4 result = make_float4(0.0f);
+  luisa::vector<Float4> vals;
+  vals.reserve(chunk_count);
+  for (std::uint32_t k = 0u; k < chunk_count; ++k) {
+    vals.emplace_back(make_float4(0.0f));
+  }
   $if(index < static_cast<std::uint32_t>(_capacity)) {
-    result = (*_spectral_weight)[index];
+    for (std::uint32_t k = 0u; k < chunk_count; ++k) {
+      vals[k] = _spectral_weight_chunks[k][index];
+    }
   };
-  return result;
+  return from_chunks(vals);
 }
 
 Bool ClosurePool::allocate_extra(const Allocation &owner,
@@ -838,44 +883,44 @@ void node_emission_weight(Cursor &cursor, Stack &stack, Float3 &closure_weight,
   closure_weight =
       stack_load_input_float3(stack, color_x, color_y, color_z) * strength_val;
   if (spectral_weight != nullptr && stack.is_spectral()) {
+    const std::uint32_t dim = spectral_weight->spd.dim();
     spectral_weight->valid = 0u;
-    spectral_weight->spd = make_float4(0.0f);
+    spectral_weight->spd = SampledSpectrum::zero(dim);
     if (const auto cx = try_const_uint(color_x)) {
       if ((*cx >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
-        Float4 spd = make_float4(0.0f);
+        auto spd = SampledSpectrum::zero(dim);
         const Bool found = stack.try_load_spectral_slot(*cx & 0xffu, spd);
         spectral_weight->spd =
-            select(spectral_weight->spd, spd * strength_val, found);
+            spec_select(spectral_weight->spd, spd * strength_val, found);
         spectral_weight->valid = select(0u, 1u, found);
       }
     } else if (!stack.is_direct_jit()) {
       $if((color_x >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
-        Float4 spd = make_float4(0.0f);
+        auto spd = SampledSpectrum::zero(dim);
         const Bool found = stack.try_load_spectral_slot(color_x & 0xffu, spd);
         spectral_weight->spd =
-            select(spectral_weight->spd, spd * strength_val, found);
+            spec_select(spectral_weight->spd, spd * strength_val, found);
         spectral_weight->valid = select(0u, 1u, found);
       };
     }
   }
 }
 
-[[nodiscard]] Float4 resolve_spectral_emission_weight(
+[[nodiscard]] SampledSpectrum resolve_spectral_emission_weight(
     const ShaderData &shader_data, Expr<luisa::float3> weight,
     Expr<float> weight_scale,
     const SpectralClosureWeight *spectral_weight) noexcept {
-  const auto &sc = *shader_data.spectral;
+  const auto &spec = *shader_data.spectrum;
+  const auto &swl = *shader_data.wavelengths;
   if (spectral_weight == nullptr) {
-    return cycles_spectrum::rgb_to_spectrum_illuminant(
-        *sc.tables, weight, sc.wavelengths.lambdas);
+    return spec.decode_illuminant_eval(weight, swl);
   }
-  Float4 w_spec = make_float4(0.0f);
+  auto w_spec = spec.zero();
   $if(spectral_weight->valid != 0u) {
     w_spec = spectral_weight->spd * weight_scale;
   }
   $else {
-    w_spec = cycles_spectrum::rgb_to_spectrum_illuminant(
-        *sc.tables, weight, sc.wavelengths.lambdas);
+    w_spec = spec.decode_illuminant_eval(weight, swl);
   };
   return w_spec;
 }
@@ -956,24 +1001,24 @@ void node_closure_emission(
     };
     $if(active) {
       const bool has_spectral =
-          kernel_globals.is_spectral() && shader_data.spectral.has_value() &&
+          shader_data.spectral_active() &&
           shader_data.spectral_emission_background.has_value();
-      Float4 w_spec = make_float4(0.0f);
+      std::optional<SampledSpectrum> w_spec;
       if (has_spectral) {
-        w_spec = resolve_spectral_emission_weight(shader_data, weight,
-                                                  weight_scale, spectral_weight);
+        w_spec.emplace(resolve_spectral_emission_weight(
+            shader_data, weight, weight_scale, spectral_weight));
       }
       $if((shader_data.flag & shader_data_emission) != 0u) {
         shader_data.closure_emission_background += weight;
-        if (has_spectral) {
-          *shader_data.spectral_emission_background += w_spec;
+        if (w_spec.has_value()) {
+          *shader_data.spectral_emission_background += *w_spec;
         }
       }
       $else {
         shader_data.flag |= shader_data_emission;
         shader_data.closure_emission_background = weight;
-        if (has_spectral) {
-          *shader_data.spectral_emission_background = w_spec;
+        if (w_spec.has_value()) {
+          *shader_data.spectral_emission_background = *w_spec;
         }
       };
     };
@@ -1042,24 +1087,24 @@ void node_closure_background(
 
   $if(active) {
     const bool has_spectral =
-        shader_data.spectral.has_value() &&
+        shader_data.spectral_active() &&
         shader_data.spectral_emission_background.has_value();
-    Float4 w_spec = make_float4(0.0f);
+    std::optional<SampledSpectrum> w_spec;
     if (has_spectral) {
-      w_spec = resolve_spectral_emission_weight(shader_data, weight,
-                                                weight_scale, spectral_weight);
+      w_spec.emplace(resolve_spectral_emission_weight(
+          shader_data, weight, weight_scale, spectral_weight));
     }
     $if((shader_data.flag & shader_data_emission) != 0u) {
       shader_data.closure_emission_background += weight;
-      if (has_spectral) {
-        *shader_data.spectral_emission_background += w_spec;
+      if (w_spec.has_value()) {
+        *shader_data.spectral_emission_background += *w_spec;
       }
     }
     $else {
       shader_data.flag |= shader_data_emission;
       shader_data.closure_emission_background = weight;
-      if (has_spectral) {
-        *shader_data.spectral_emission_background = w_spec;
+      if (w_spec.has_value()) {
+        *shader_data.spectral_emission_background = *w_spec;
       }
     };
   };
@@ -1094,20 +1139,17 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
   const auto node_mask = usage.svm_bsdf_node_mask;
 
   const auto with_spectral_bsdf_weight = [&](auto &&emit_fn) noexcept {
-    if (spectral_weight != nullptr && kernel_globals.is_spectral() &&
-        shader_data.spectral.has_value() && shader_data.closure != nullptr &&
-        shader_data.closure->is_spectral()) {
+    if (spectral_weight != nullptr && shader_data.spectral_active() &&
+        shader_data.closure != nullptr && shader_data.closure->is_spectral()) {
       auto &pool = *shader_data.closure;
       const UInt prev_count = pool.count();
       emit_fn();
       $if((spectral_weight->valid != 0u) & (pool.count() == prev_count + 1u)) {
-        const auto &sc = *shader_data.spectral;
-        const Float4 illum = luisa::compute::max(
-            cycles_spectrum::sample_illuminant_4(*sc.tables,
-                                                 sc.wavelengths.lambdas),
-            make_float4(0.1f));
-        const Float4 spec_refl = luisa::compute::max(
-            (spectral_weight->spd / illum) * mix_weight, make_float4(0.0f));
+        const auto &spec = *shader_data.spectrum;
+        const auto &swl = *shader_data.wavelengths;
+        const auto illum = spec_max(spec.illuminant_spd_eval(swl), 0.1f);
+        const auto spec_refl =
+            clamp_nonnegative((spectral_weight->spd / illum) * mix_weight);
         pool.set_spectral_weight(prev_count, spec_refl);
       };
       return;

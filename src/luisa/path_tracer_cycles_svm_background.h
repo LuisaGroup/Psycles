@@ -3,6 +3,7 @@
 #include "path_tracer_internal.h"
 
 #include <psycles/luisa/cycles_svm.h>
+#include <psycles/luisa/spectrum.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -34,13 +35,14 @@ struct CyclesSvmBackgroundBakeRay {
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 
-[[nodiscard]] Float4 evaluate_cycles_svm_background_emission_spectral(
+[[nodiscard]] SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const cycles_svm::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 

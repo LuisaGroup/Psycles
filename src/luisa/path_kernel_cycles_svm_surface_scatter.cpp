@@ -27,22 +27,6 @@ namespace {
   return raw == nullptr || std::string_view{raw} != "0";
 }
 
-[[nodiscard]] Float3 spectral_component_ratio(
-    Expr<luisa::float4> num, Expr<luisa::float4> den,
-    Expr<bool> secondary_terminated,
-    std::uint32_t lane_count = 4u) noexcept {
-  if (lane_count == 3u) {
-    const Float n = (num.x + num.y + num.z) * (1.0f / 3.0f);
-    const Float d = (den.x + den.y + den.z) * (1.0f / 3.0f);
-    return make_float3(select(0.0f, n / d, d != 0.0f));
-  }
-  const Float n = select((num.x + num.y + num.z + num.w) * 0.25f, num.x,
-                         secondary_terminated);
-  const Float d = select((den.x + den.y + den.z + den.w) * 0.25f, den.x,
-                         secondary_terminated);
-  return make_float3(select(0.0f, n / d, d != 0.0f));
-}
-
 } // namespace
 
 namespace svm = cycles_svm;
@@ -98,13 +82,11 @@ void update_caustic_path_flags(PathSampleContext &sample,
 }
 
 PreparedCyclesSvmSurfaceScatter
-PreparedCyclesSvmSurfaceScatter::empty(
-    contract::SpectralMode spectral_mode, bool sms,
-    bool xyz3_rough_dispersion) noexcept {
-  const bool spectral = spectral_mode != contract::SpectralMode::none;
+PreparedCyclesSvmSurfaceScatter::empty(const PathKernelConfig &config) noexcept {
+  const bool spectral = config.is_spectral();
   PreparedCyclesSvmSurfaceScatter out{
       .wo = make_float3(0.0f, 0.0f, 1.0f),
-      .throughput_weight = cycles_spectrum::Spectrum::zero(spectral_mode),
+      .throughput_weight = SampledSpectrum::zero(config.spectral_dimension()),
       .diffuse_ratio = make_float3(0.0f),
       .glossy_ratio = make_float3(0.0f),
       .pdf = 0.0f,
@@ -114,16 +96,18 @@ PreparedCyclesSvmSurfaceScatter::empty(
       .ray_length = 0.0f,
       .label = closure::label_none,
       .sd_flag = 0u,
-      .bssrdf_sample = SurfaceSample::zero(spectral),
+      .bssrdf_sample = SurfaceSample::zero(
+          config.spectrum.get(),
+          config.scene && config.scene->has_dispersive_materials),
       .subsurface = false,
       .valid = false};
   if (spectral) {
     out.spectral_terminated_secondary.emplace(false);
   }
-  if (spectral_mode == contract::SpectralMode::xyz3 && xyz3_rough_dispersion) {
+  if (config.needs_rough_dispersion_lane_pdf()) {
     out.xyz3_next_pdf_ratio.emplace(make_float3(1.0f));
   }
-  if (sms) {
+  if (config.caustics_is_sms()) {
     out.sms_caster_eligible.emplace(false);
   }
   return out;
@@ -179,13 +163,10 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
   const auto features = config.scene->cycles_svm->kernel_features;
   const bool bssrdf_enabled =
       may_have_bssrdf && ((features & svm::kernel_feature_subsurface) != 0u);
-  const auto spectral_mode = sample.spectral_mode();
-  const bool spectral = spectral_mode != contract::SpectralMode::none;
-  const bool hero4 = spectral_mode == contract::SpectralMode::hero4;
-  const bool xyz3 = spectral_mode == contract::SpectralMode::xyz3;
+  const bool spectral = sample.is_spectral();
+  const bool xyz3 = sample.is_xyz3();
 
-  auto out = PreparedCyclesSvmSurfaceScatter::empty(
-      spectral_mode, config.caustics_is_sms(), config.xyz3_rough_dispersion());
+  auto out = PreparedCyclesSvmSurfaceScatter::empty(config);
   if (config.caustics_is_sms()) {
     *out.sms_caster_eligible =
         context.shading.populated_surface
@@ -211,37 +192,30 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
         const auto bsdf = native::surface_shader_bsdf_sample_closure(
             kg, sd, pick, population.closure_types);
         const auto non_zero_eval =
-            spectral ? any(*bsdf.evaluation.spectral_sum != 0.0f)
+            spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
                      : any(bsdf.evaluation.sum != 0.0f);
         $if((bsdf.evaluation.pdf != 0.0f) & non_zero_eval &
             (bsdf.label != closure::label_none)) {
           out.wo = bsdf.wo;
-          if (hero4) {
-            out.throughput_weight = cycles_spectrum::Spectrum::from_lanes(
-                *bsdf.evaluation.spectral_sum / bsdf.evaluation.pdf);
-            *out.spectral_terminated_secondary =
-                bsdf.spectral_terminated_secondary.value_or(Bool{false});
-            out.pdf = bsdf.evaluation.pdf;
-          } else if (xyz3) {
+          if (spectral && xyz3) {
             const auto collapse =
                 bsdf.spectral_terminated_secondary.value_or(Bool{false});
             *out.spectral_terminated_secondary = collapse;
-            const auto ctx = sample.spectral_context();
-            const auto h = *ctx->hero_index;
-            const Float3 f_xyz = cycles_spectrum::xyz3_unrotate_eval(
-                *bsdf.evaluation.spectral_sum, h);
+            const auto &spec = sample.spectrum();
+            const auto swl = sample.effective_wavelengths();
             const Float hero_w =
-                bsdf.evaluation.spectral_sum->x /
+                bsdf.evaluation.spectral_sum->hero() /
                 max(bsdf.evaluation.pdf, 1.0e-30f);
             if (out.xyz3_next_pdf_ratio.has_value() &&
-                sample.spectral_pdf_ratio.has_value()) {
+                sample.spectrum_state.pdf_ratio.has_value() &&
+                bsdf.evaluation.spectral_lane_pdf.has_value()) {
+              const Float3 f_xyz =
+                  spec.from_eval_order(*bsdf.evaluation.spectral_sum, swl).vec3();
               const Float3 p_xyz = max(
-                  cycles_spectrum::xyz3_unrotate_eval(
-                      bsdf.evaluation.spectral_lane_pdf.value_or(
-                          make_float4(bsdf.evaluation.pdf)),
-                      h),
+                  spec.from_eval_order(*bsdf.evaluation.spectral_lane_pdf, swl)
+                      .vec3(),
                   make_float3(0.0f));
-              const Float3 &r = *sample.spectral_pdf_ratio;
+              const Float3 &r = *sample.spectrum_state.pdf_ratio;
               const Float r_sum = max(r.x + r.y + r.z, 1.0e-30f);
               const Float p_bar_raw = dot(r, p_xyz) / r_sum;
               const Float p_bar = select(
@@ -256,18 +230,26 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
                   next_sum > 1.0e-30f);
               *out.xyz3_next_pdf_ratio = select(
                   next_r_norm, r, sample.spectral_secondary_terminated());
-              out.throughput_weight = cycles_spectrum::Spectrum::from_xyz3(
+              out.throughput_weight = SampledSpectrum::from_vec3(
                   select(f_xyz / max(p_bar, 1.0e-30f), make_float3(hero_w),
                          collapse));
               out.pdf = select(p_bar, bsdf.evaluation.pdf, collapse);
             } else {
-              out.throughput_weight = cycles_spectrum::Spectrum::from_xyz3(
+              const Float3 f_xyz =
+                  spec.from_eval_order(*bsdf.evaluation.spectral_sum, swl).vec3();
+              out.throughput_weight = SampledSpectrum::from_vec3(
                   select(f_xyz / bsdf.evaluation.pdf, make_float3(hero_w),
                          collapse));
               out.pdf = bsdf.evaluation.pdf;
             }
+          } else if (spectral) {
+            out.throughput_weight =
+                *bsdf.evaluation.spectral_sum / bsdf.evaluation.pdf;
+            *out.spectral_terminated_secondary =
+                bsdf.spectral_terminated_secondary.value_or(Bool{false});
+            out.pdf = bsdf.evaluation.pdf;
           } else {
-            out.throughput_weight = cycles_spectrum::Spectrum::from_rgb_raw(
+            out.throughput_weight = SampledSpectrum::from_vec3(
                 bsdf.evaluation.sum / bsdf.evaluation.pdf);
             out.pdf = bsdf.evaluation.pdf;
           }
@@ -275,23 +257,19 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
               bsdf.evaluation.average_roughness_squared;
           out.label = bsdf.label;
           $if(sample.path_depth == 0u) {
-            if (hero4) {
+            if (spectral) {
               const auto eff_term =
-                  sample.spectral_secondary_terminated() |
-                  bsdf.spectral_terminated_secondary.value_or(Bool{false});
-              out.diffuse_ratio = spectral_component_ratio(
+                  xyz3
+                      ? Bool{false}
+                      : (sample.spectral_secondary_terminated() |
+                         bsdf.spectral_terminated_secondary.value_or(
+                             Bool{false}));
+              out.diffuse_ratio = spec_component_ratio(
                   *bsdf.evaluation.spectral_diffuse,
                   *bsdf.evaluation.spectral_sum, eff_term);
-              out.glossy_ratio = spectral_component_ratio(
+              out.glossy_ratio = spec_component_ratio(
                   *bsdf.evaluation.spectral_glossy,
                   *bsdf.evaluation.spectral_sum, eff_term);
-            } else if (xyz3) {
-              out.diffuse_ratio = spectral_component_ratio(
-                  *bsdf.evaluation.spectral_diffuse,
-                  *bsdf.evaluation.spectral_sum, Bool{false}, 3u);
-              out.glossy_ratio = spectral_component_ratio(
-                  *bsdf.evaluation.spectral_glossy,
-                  *bsdf.evaluation.spectral_sum, Bool{false}, 3u);
             } else {
               out.diffuse_ratio = config.light_transport.light_component_ratio(
                   bsdf.evaluation.diffuse, bsdf.evaluation.sum);
@@ -333,12 +311,12 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
         if (spectral) {
           out.throughput_weight = sample.spectrum_from_eval(
               native::surface_shader_bssrdf_sample_weight_spectral(
-                  sd, pick.index, *sample.spectral_context()));
+                  sd, pick.index, sample.spectrum(),
+                  sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
               native::surface_shader_bssrdf_sample_weight(sd, pick.index);
-          out.throughput_weight =
-              cycles_spectrum::Spectrum::from_rgb_raw(bssrdf_w);
+          out.throughput_weight = SampledSpectrum::from_vec3(bssrdf_w);
         }
         out.subsurface = true;
         out.valid = true;
@@ -407,13 +385,13 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
       const auto collapse =
           prepared.spectral_terminated_secondary.value_or(Bool{false});
       $if(collapse) {
-        sample.collapse_xyz3(prepared.throughput_weight.xyz3().x);
+        sample.collapse_to_hero(prepared.throughput_weight.hero());
       }
       $else {
         sample.throughput *= prepared.throughput_weight;
-        if (sample.spectral_pdf_ratio.has_value() &&
+        if (sample.spectrum_state.pdf_ratio.has_value() &&
             prepared.xyz3_next_pdf_ratio.has_value()) {
-          *sample.spectral_pdf_ratio = *prepared.xyz3_next_pdf_ratio;
+          *sample.spectrum_state.pdf_ratio = *prepared.xyz3_next_pdf_ratio;
         }
       };
     } else {
@@ -444,7 +422,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
           sample, context.surface, config, prev_caustic_flags, prepared.label,
           prepared.sms_caster_eligible.value_or(Bool{false}));
     }
-    if (sample.is_hero4() &&
+    if (sample.is_spectral() && !sample.is_xyz3() &&
         prepared.spectral_terminated_secondary.has_value()) {
       $if(*prepared.spectral_terminated_secondary) {
         sample.path_flags |=
@@ -491,7 +469,9 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
   const auto &pool = *sd.closure;
   const auto features = config.scene->cycles_svm->kernel_features;
   const auto has_portal = (features & svm::kernel_feature_node_portal) != 0u;
-  auto bssrdf_sample = SurfaceSample::zero(sample.is_spectral());
+  auto bssrdf_sample = SurfaceSample::zero(
+      config.spectrum.get(),
+      config.scene && config.scene->has_dispersive_materials);
   Bool subsurface = false;
   Bool valid = false;
   const path::Limits limits{
@@ -543,24 +523,24 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
     UInt label = closure::label_none;
     const bool outline_bsdf = should_outline_simd_bsdf(config);
   const bool spectral = sample.is_spectral();
-  const bool hero4 = sample.is_hero4();
   const bool xyz3 = sample.is_xyz3();
   const auto ordinary_bsdf = [&] noexcept {
       Float3 bsdf_wo = make_float3(0.0f);
       Float3 bsdf_sum = make_float3(0.0f);
       Float3 bsdf_diffuse = make_float3(0.0f);
       Float3 bsdf_glossy = make_float3(0.0f);
-      std::optional<Float4> bsdf_spec_sum;
-      std::optional<Float4> bsdf_spec_diffuse;
-      std::optional<Float4> bsdf_spec_glossy;
-      std::optional<Float4> bsdf_lane_pdf;
+      std::optional<SampledSpectrum> bsdf_spec_sum;
+      std::optional<SampledSpectrum> bsdf_spec_diffuse;
+      std::optional<SampledSpectrum> bsdf_spec_glossy;
+      std::optional<SampledSpectrum> bsdf_lane_pdf;
       std::optional<Bool> bsdf_term_sec;
       if (spectral) {
-        bsdf_spec_sum.emplace(make_float4(0.0f));
-        bsdf_spec_diffuse.emplace(make_float4(0.0f));
-        bsdf_spec_glossy.emplace(make_float4(0.0f));
-        if (xyz3 && config.xyz3_rough_dispersion()) {
-          bsdf_lane_pdf.emplace(make_float4(0.0f));
+        const auto dim = config.spectral_dimension();
+        bsdf_spec_sum.emplace(SampledSpectrum::zero(dim));
+        bsdf_spec_diffuse.emplace(SampledSpectrum::zero(dim));
+        bsdf_spec_glossy.emplace(SampledSpectrum::zero(dim));
+        if (config.needs_rough_dispersion_lane_pdf()) {
+          bsdf_lane_pdf.emplace(SampledSpectrum::zero(dim));
         }
         bsdf_term_sec.emplace(false);
       }
@@ -581,8 +561,11 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
           *bsdf_spec_diffuse = *bsdf.evaluation.spectral_diffuse;
           *bsdf_spec_glossy = *bsdf.evaluation.spectral_glossy;
           if (bsdf_lane_pdf.has_value()) {
-            *bsdf_lane_pdf = bsdf.evaluation.spectral_lane_pdf.value_or(
-                make_float4(bsdf.evaluation.pdf));
+            *bsdf_lane_pdf =
+                bsdf.evaluation.spectral_lane_pdf.has_value()
+                    ? *bsdf.evaluation.spectral_lane_pdf
+                    : SampledSpectrum::constant(config.spectral_dimension(),
+                                                bsdf.evaluation.pdf);
           }
           *bsdf_term_sec =
               bsdf.spectral_terminated_secondary.value_or(Bool{false});
@@ -596,7 +579,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
       // Native rejection is exactly zero PDF or zero BsdfEval. Do not add a
       // selected-weight, positive-PDF, finite or nonnegative-throughput guard.
       const auto non_zero_eval =
-          spectral ? any(*bsdf_spec_sum != 0.0f) : any(bsdf_sum != 0.0f);
+          spectral ? any_nonzero(*bsdf_spec_sum) : any(bsdf_sum != 0.0f);
       $if((bsdf_pdf != 0.0f) & non_zero_eval) {
         label = bsdf_label;
         if (config.path_trace_enabled) {
@@ -625,36 +608,32 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
               sample.ray_dD, bsdf_avg_r2);
         };
         Float committed_pdf = bsdf_pdf;
-        if (hero4) {
-          sample.throughput *= cycles_spectrum::Spectrum::from_lanes(
-              *bsdf_spec_sum / bsdf_pdf);
-        } else if (xyz3) {
+        if (spectral && xyz3) {
           $if(*bsdf_term_sec) {
-            sample.collapse_xyz3(bsdf_spec_sum->x / max(bsdf_pdf, 1.0e-30f));
+            sample.collapse_to_hero(bsdf_spec_sum->hero() /
+                                    max(bsdf_pdf, 1.0e-30f));
           }
           $else {
-            committed_pdf = sample.apply_xyz3_bsdf_weight(
+            committed_pdf = sample.update_rough_dispersion_mis(
                 *bsdf_spec_sum, bsdf_pdf, bsdf_lane_pdf);
           };
+        } else if (spectral) {
+          sample.throughput *= *bsdf_spec_sum / bsdf_pdf;
         } else {
-          sample.throughput.rgb() *= bsdf_sum / bsdf_pdf;
+          sample.throughput.vec3() *= bsdf_sum / bsdf_pdf;
         }
         // This renderer exposes the complete light-pass contract. Native
         // first-bounce weights include transparent closures and are reduced
         // only inside the first-bounce predicate.
         $if(sample.path_depth == 0u) {
-          if (hero4) {
+          if (spectral) {
             const auto eff_term =
-                sample.spectral_secondary_terminated() | *bsdf_term_sec;
-            sample.path_diffuse_weight = spectral_component_ratio(
+                xyz3 ? Bool{false}
+                     : (sample.spectral_secondary_terminated() | *bsdf_term_sec);
+            sample.path_diffuse_weight = spec_component_ratio(
                 *bsdf_spec_diffuse, *bsdf_spec_sum, eff_term);
-            sample.path_glossy_weight = spectral_component_ratio(
+            sample.path_glossy_weight = spec_component_ratio(
                 *bsdf_spec_glossy, *bsdf_spec_sum, eff_term);
-          } else if (xyz3) {
-            sample.path_diffuse_weight = spectral_component_ratio(
-                *bsdf_spec_diffuse, *bsdf_spec_sum, Bool{false}, 3u);
-            sample.path_glossy_weight = spectral_component_ratio(
-                *bsdf_spec_glossy, *bsdf_spec_sum, Bool{false}, 3u);
           } else {
             sample.path_diffuse_weight = config.light_transport.light_component_ratio(
                 bsdf_diffuse, bsdf_sum);
@@ -685,7 +664,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
           update_caustic_path_flags(sample, context.surface, config,
                                     prev_caustic_flags, label, sms_eligible);
         }
-        if (hero4) {
+        if (spectral && !xyz3) {
           $if(*bsdf_term_sec) {
             sample.path_flags |=
                 cycles_path_state::flag_spectral_secondary_terminated;
@@ -702,7 +681,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
                             sample.cycles_rng_offset.cast<float>()));
           trace(path_trace_schema::EventSlot::post_throughput,
                 spectral ? sample.reflectance_to_rgb(sample.throughput)
-                         : sample.throughput.rgb());
+                         : sample.throughput.vec3());
           trace(path_trace_schema::EventSlot::post_ray_p, sample.ray->origin());
           trace(path_trace_schema::EventSlot::post_ray_d, sample.ray->direction());
           trace(path_trace_schema::EventSlot::post_flags, sample.trace_uint32(sample.path_flags));
@@ -722,7 +701,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
               .tmin = sample.ray->t_min(), .tmax = sample.ray->t_max(),
               .dP = sample.ray_dP,
               .throughput =
-                  spectral ? make_float3(1.0f) : sample.throughput.rgb(),
+                  spectral ? make_float3(1.0f) : sample.throughput.vec3(),
               .isect_object = context.surface.cycles_object_index,
               .path = path_state()};
           label = native::integrate_surface_ray_portal(
@@ -731,13 +710,10 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
             sample.ray = make_ray(state.P, state.D, state.tmin, state.tmax);
             sample.ray_dP = state.dP;
             if (spectral) {
-              const auto ctx = sample.spectral_context();
-              sample.throughput *=
-                  cycles_spectrum::Spectrum::from_rgb_reflectance(
-                      ctx->tables, state.throughput, &*ctx);
+              sample.throughput *= sample.spectrum().decode_reflectance(
+                  state.throughput, sample.effective_wavelengths());
             } else {
-              sample.throughput =
-                  cycles_spectrum::Spectrum::from_rgb_raw(state.throughput);
+              sample.throughput = SampledSpectrum::from_vec3(state.throughput);
             }
             sample.ray_source_object = state.isect_object;
             sample.ray_source_primitive = context.surface.cycles_primitive_index;
@@ -778,11 +754,12 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         if (spectral) {
           sample.throughput *= sample.spectrum_from_eval(
               native::surface_shader_bssrdf_sample_weight_spectral(
-                  sd, pick.index, *sample.spectral_context()));
+                  sd, pick.index, sample.spectrum(),
+                  sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
               native::surface_shader_bssrdf_sample_weight(sd, pick.index);
-          sample.throughput *= cycles_spectrum::Spectrum::from_rgb_raw(bssrdf_w);
+          sample.throughput *= SampledSpectrum::from_vec3(bssrdf_w);
         }
         sample.cycles_rng_offset += path::bounce_dimension_count;
         sample.cycles_path_visibility &= ~path::visibility_camera;

@@ -120,8 +120,7 @@ bind_path_program(Program &program,
                  dispatch.light_passes, dispatch.sample_count,
                  dispatch.volume_guiding_raw, dispatch.volume_guiding_denoised,
                  dispatch.path_trace, dispatch.sample_first, dispatch.samples,
-                 dispatch.sobol_table, dispatch.filter_table,
-               dispatch.parameters);
+                 dispatch.filter_table, dispatch.parameters);
 }
 
 void validate_surface_queue_hint_abi(

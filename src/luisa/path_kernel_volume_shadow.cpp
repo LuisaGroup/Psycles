@@ -199,15 +199,18 @@ class VolumeShadowComponentImpl final
                     cycles_noise::hash_uint3(sample.rng_hash ^ 0xd9111870u,
                                              shadow_rng_offset, sample.sample_index),
                     true, false,
-                    Spectral ? sample.spectral_context()
-                             : std::optional<cycles_spectrum::SpectralContext>{}};
+                    Spectral ? &sample.spectrum() : nullptr,
+                    Spectral ? sample.sampled_wavelengths()
+                             : std::optional<SampledWavelengths>{}};
                 const auto apply_homogeneous_transmittance = [&]() noexcept {
                     const auto coefficients = volume_shader.evaluate(
                         shadow_stack, ray_origin + ray_direction * interval.minimum());
                     const auto sigma_t = [&]() noexcept -> ColorT {
                         if constexpr (Spectral) {
-                            return coefficients.spectral_sigma_t.value_or(
-                                make_float4(coefficients.sigma_t, 0.0f));
+                            return coefficients.spectral_sigma_t.has_value()
+                                       ? coefficients.spectral_sigma_t->chunk_at(
+                                             0u)
+                                       : make_float4(coefficients.sigma_t, 0.0f);
                         } else {
                             return coefficients.sigma_t;
                         }
@@ -229,8 +232,7 @@ class VolumeShadowComponentImpl final
                                 shadow_rng_offset,
                                 heterogeneous_shadow_scramble_seed);
                         PathVolumeTrackingRandomSource random{
-                            sample.invocation.sobol_table,
-                            sample.invocation.parameters.sobol_sequence_size,
+                            *sample.invocation.config.sampler,
                             sample.sample_index,
                             sample.rng_hash};
                         auto majorant_provider =
@@ -263,13 +265,20 @@ class VolumeShadowComponentImpl final
                                 ray_origin,
                                 ray_direction);
                         if constexpr (Spectral) {
+                            const auto sec_term =
+                                sample.spectrum().dimension() == 1u
+                                    ? Bool{true}
+                                    : (sample.is_xyz3()
+                                           ? Bool{false}
+                                           : sample
+                                                 .spectral_secondary_terminated());
                             const auto estimate = _heterogeneous->emit_spectral(
                                 traversal,
                                 random,
                                 *collisions,
                                 transmittance,
                                 tracking_rng_offset,
-                                sample.spectral_lane_terminated());
+                                sec_term);
                             transmittance = estimate.throughput;
                         } else {
                             const auto estimate = _heterogeneous->emit(

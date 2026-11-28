@@ -33,7 +33,8 @@ private:
   CausticsTaskEvaluator _evaluator;
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
-  Buffer<CausticTaskCall> _tasks;
+  std::uint32_t _task_stride_bytes{};
+  luisa::compute::ByteBuffer _tasks;
   // _count[0]: total emitted tasks; _count[1]: overflow diagnostic counter.
   Buffer<luisa::uint> _count;
   std::uint32_t _host_count{};
@@ -46,6 +47,19 @@ private:
            luisa::uint>
       _consumer;
 
+  [[nodiscard]] static std::uint32_t compute_task_stride(
+      const CausticsTaskEvaluator &evaluator) noexcept {
+    const std::uint32_t extra =
+        evaluator.is_spectral() ? evaluator.spectrum->extra_caustics_queue_bytes()
+                                : 0u;
+    const auto stride =
+        static_cast<std::uint32_t>(sizeof(CausticTaskCall)) + extra;
+    LUISA_ASSERT(stride % 16u == 0u,
+                 "CausticTaskCall ByteBuffer stride {} must be 16-byte aligned.",
+                 stride);
+    return stride;
+  }
+
 public:
   CausticsTaskQueue(Device &device, CausticsTaskEvaluator evaluator,
                     std::uint32_t capacity, std::uint32_t execution_block_size,
@@ -54,7 +68,10 @@ public:
       : _evaluator{std::move(evaluator)},
         _capacity{capacity},
         _warp_size{device.compute_warp_size()},
-        _tasks{device.create_buffer<CausticTaskCall>(capacity)},
+        _task_stride_bytes{compute_task_stride(_evaluator)},
+        _tasks{device.create_byte_buffer(
+            static_cast<std::size_t>(_task_stride_bytes) *
+            static_cast<std::size_t>(capacity))},
         _count{device.create_buffer<luisa::uint>(2u)} {
     _producers.reserve(producer_continuations.size());
     for (const auto continuation : producer_continuations) {
@@ -76,12 +93,24 @@ public:
           set_block_size(execution_block_size);
           const auto x = dispatch_x();
           $if(x < active_count) {
-            const auto task = _tasks->read(x);
+            const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
+            const UInt base = x * _task_stride_bytes;
+            const auto task = buf.read<CausticTaskCall>(base);
             const DirectLightTaskFilm film{
                 .combined = combined,
                 .light_passes = light_passes,
                 .volume_guiding_raw = volume_guiding_raw};
-            _evaluator.evaluate_and_accumulate_atomic(task, film, parameters);
+            if (_evaluator.is_spectral()) {
+              auto path_tp = _evaluator.spectrum->zero();
+              auto light_sh = _evaluator.spectrum->zero();
+              _evaluator.spectrum->unpack_caustics_ext(
+                  buf, base, static_cast<std::uint32_t>(sizeof(CausticTaskCall)),
+                  task.path_throughput, task.light_shader, path_tp, light_sh);
+              _evaluator.evaluate_and_accumulate_atomic(
+                  task, film, parameters, &path_tp, &light_sh);
+            } else {
+              _evaluator.evaluate_and_accumulate_atomic(task, film, parameters);
+            }
           };
         }};
     const auto consumer_option =
@@ -91,7 +120,10 @@ public:
   }
 
   void emit(Var<CausticTaskCall> task,
-            Expr<std::uint32_t> runtime_capacity) const noexcept override {
+            Expr<std::uint32_t> runtime_capacity,
+            const SampledSpectrum *ext_path_throughput = nullptr,
+            const SampledSpectrum *ext_light_shader = nullptr)
+      const noexcept override {
     UInt slot = 0u;
     if (_warp_size == 32u) {
       const auto lane_prefix = luisa::compute::warp_prefix_count_bits(true);
@@ -106,7 +138,19 @@ public:
       slot = _count->atomic(0u).fetch_add(1u);
     }
     $if(slot < runtime_capacity) {
-      _tasks->write(slot, task);
+      const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
+      const UInt base = slot * _task_stride_bytes;
+      buf.write(base, task);
+      if (_evaluator.is_spectral() &&
+          _evaluator.spectrum->extra_caustics_queue_bytes() > 0u) {
+        LUISA_ASSERT(ext_path_throughput != nullptr &&
+                         ext_light_shader != nullptr,
+                     "Caustics queue with extra spectral lanes requires "
+                     "ext_path_throughput and ext_light_shader.");
+        _evaluator.spectrum->pack_caustics_ext(
+            buf, base, static_cast<std::uint32_t>(sizeof(CausticTaskCall)),
+            *ext_path_throughput, *ext_light_shader);
+      }
     }
     $else {
       _count->atomic(1u).fetch_add(1u);
@@ -187,7 +231,6 @@ public:
       BufferView<luisa::float4> path_trace,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
-      BufferView<luisa::float4> sobol_table,
       BufferView<float> filter_table,
       const RenderKernelParameters &parameters) noexcept override {
     static_cast<void>(normal);
@@ -197,7 +240,6 @@ public:
     static_cast<void>(path_trace);
     static_cast<void>(sample_first);
     static_cast<void>(samples);
-    static_cast<void>(sobol_table);
     static_cast<void>(filter_table);
     const auto active_count = host_count();
     _host_count = 0u;
@@ -221,14 +263,13 @@ public:
       BufferView<luisa::float4> path_trace,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
-      BufferView<luisa::float4> sobol_table,
       BufferView<float> filter_table,
       const RenderKernelParameters &parameters) noexcept override {
     auto commands = CommandList::create(2u);
     encode_dispatch_stage(stage, stream, commands, combined, normal, albedo,
                           light_passes, sample_count, volume_guiding_raw,
                           volume_guiding_count, path_trace, sample_first,
-                          samples, sobol_table, filter_table, parameters);
+                          samples, filter_table, parameters);
     stream << commands.commit();
   }
 
@@ -244,12 +285,11 @@ public:
       BufferView<luisa::float4> path_trace,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
-      BufferView<luisa::float4> sobol_table,
       BufferView<float> filter_table,
       const RenderKernelParameters &parameters) noexcept override {
     dispatch_stage(0u, stream, combined, normal, albedo, light_passes,
                    sample_count, volume_guiding_raw, volume_guiding_count,
-                   path_trace, sample_first, samples, sobol_table,
+                   path_trace, sample_first, samples,
                    filter_table, parameters);
   }
 };
@@ -270,14 +310,14 @@ CausticsTaskQueueBinding make_caustics_task_queue(
       shader_option, producers);
   LUISA_INFO("Psycles caustics manifold queue: method={} unbiased={} "
              "max_trials={} capacity={} payload_fields={} "
-             "payload_aos_bytes={} stages=1 spectral={}.",
+             "payload_aos_bytes={} stages=1 spectrum={}.",
              config.caustics_is_sms() ? "sms" : "mnee",
              config.sms_unbiased,
              config.sms_max_trials,
              capacity,
              luisa::compute::Type::of<CausticTaskCall>()->members().size(),
              luisa::compute::Type::of<CausticTaskCall>()->size(),
-             config.spectral_rendering);
+             config.spectrum ? config.spectrum->name() : "srgb");
   return {.sink = queue, .work = std::move(queue)};
 }
 

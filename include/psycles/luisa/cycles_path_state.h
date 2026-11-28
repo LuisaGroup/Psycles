@@ -9,6 +9,7 @@
 #include <psycles/contract/scene.h>
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/surface.h>
 
 #include <luisa/dsl/sugar.h>
@@ -511,6 +512,31 @@ continuation_probability(
         min(sqrt(cycles_spectrum::max_abs_component(throughput,
                                                     secondary_terminated)),
             1.0f);
+    return select(roulette, 1.0f, before_minimum);
+}
+
+[[nodiscard]] inline luisa::compute::Float
+continuation_probability(
+    luisa::compute::UInt flag,
+    luisa::compute::UInt bounce,
+    luisa::compute::UInt transparent_bounce,
+    luisa::compute::UInt minimum,
+    luisa::compute::UInt transparent_minimum,
+    const SampledSpectrum &throughput,
+    luisa::compute::Expr<bool> secondary_terminated = false,
+    const SpectrumInstance *spectrum = nullptr) noexcept {
+    using namespace luisa::compute;
+    if (spectrum == nullptr || !spectrum->is_spectral()) {
+        return continuation_probability(
+            flag, bounce, transparent_bounce, minimum, transparent_minimum,
+            throughput.vec3());
+    }
+    const auto transparent = (flag & flag_transparent) != 0u;
+    const auto before_minimum =
+        select(bounce <= minimum,
+               transparent_bounce <= transparent_minimum, transparent);
+    const auto roulette =
+        min(sqrt(max_abs_component(throughput, secondary_terminated)), 1.0f);
     return select(roulette, 1.0f, before_minimum);
 }
 

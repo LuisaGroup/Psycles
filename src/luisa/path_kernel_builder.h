@@ -12,6 +12,8 @@
 #include "path_tracer_lighting.h"
 #include "path_tracer_surfaces.h"
 
+#include <psycles/luisa/sampler.h>
+#include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/surface_ray.h>
 #include <psycles/luisa/volume_guiding.h>
 #include <psycles/sampling/light_distribution.h>
@@ -40,7 +42,7 @@ using RenderKernelSignature = void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                                    Buffer<luisa::uint>, Buffer<luisa::float4>,
                                    Buffer<luisa::uint>, Buffer<luisa::float4>,
                                    std::uint32_t, std::uint32_t,
-                                   Buffer<luisa::float4>, Buffer<float>,
+                                   Buffer<float>,
     RenderKernelParameters);
 
 template <typename Signature> struct RenderProgramTypes;
@@ -103,6 +105,7 @@ struct PathKernelConfig {
     std::uint32_t transparent_max_bounces{~0u};
     std::uint32_t max_volume_shadow_steps{1024u};
     bool camera_may_be_inside_volume{};
+  std::shared_ptr<const SamplerInstance> sampler;
   std::shared_ptr<const PathVolumeStateComponent> volume_state;
     LightTransportCallables light_transport;
     LightDistributionSampleCallable light_distribution_sample;
@@ -119,29 +122,30 @@ struct PathKernelConfig {
     const luisa::compute::Buffer<luisa::ulong> *megakernel_stage_profile_buffer{
         nullptr};
     bool enable_virtual_texture_cache{false};
-    bool spectral_rendering{false};
-    contract::SpectralMode spectral_mode{contract::SpectralMode::none};
+    std::shared_ptr<const SpectrumInstance> spectrum;
     bool xyz3_force_collapse{false};
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
 
-    [[nodiscard]] contract::SpectralMode
-    effective_spectral_mode() const noexcept {
-        if (spectral_mode != contract::SpectralMode::none) {
-            return spectral_mode;
-        }
-        return spectral_rendering ? contract::SpectralMode::hero4
-                                  : contract::SpectralMode::none;
+    [[nodiscard]] bool is_spectral() const noexcept {
+        return spectrum && spectrum->is_spectral();
     }
-    [[nodiscard]] bool is_hero4() const noexcept {
-        return effective_spectral_mode() == contract::SpectralMode::hero4;
+    [[nodiscard]] std::uint32_t spectral_dimension() const noexcept {
+        return spectrum ? spectrum->dimension() : 3u;
     }
     [[nodiscard]] bool is_xyz3() const noexcept {
-        return effective_spectral_mode() == contract::SpectralMode::xyz3;
+        return spectrum && spectrum->is_xyz3();
     }
-    [[nodiscard]] bool xyz3_rough_dispersion() const noexcept {
-        return is_xyz3() && scene && scene->has_dispersive_materials;
+    [[nodiscard]] bool needs_wavefront_pdf_ratio() const noexcept {
+        return spectrum && scene &&
+               spectrum->needs_wavefront_pdf_ratio(
+                   scene->has_dispersive_materials);
+    }
+    [[nodiscard]] bool needs_rough_dispersion_lane_pdf() const noexcept {
+        return spectrum && scene &&
+               spectrum->needs_rough_dispersion_lane_pdf(
+                   scene->has_dispersive_materials);
     }
 
     [[nodiscard]] bool caustics_active() const noexcept {
@@ -316,7 +320,6 @@ struct PathKernelInvocation {
     const BufferUInt &volume_guiding_denoised;
     const BufferFloat4 &path_trace;
     const UInt &sample_first;
-    const BufferFloat4 &sobol_table;
     const BufferFloat &filter_table;
     const Var<RenderKernelParameters> &parameters;
 
@@ -360,8 +363,8 @@ struct PathKernelInvocation {
                                               Float random) const noexcept;
   [[nodiscard]] Float volume_guiding_majorant_optical_depth() const noexcept;
   [[nodiscard]] Float3 constant_environment() const noexcept;
-  [[nodiscard]] Float4 constant_environment_spectral(
-      const cycles_spectrum::SpectralContext &spectral) const noexcept;
+  [[nodiscard]] SampledSpectrum constant_environment_spectral(
+      const SampledWavelengths &swl) const noexcept;
 
     void write_film() noexcept;
 };
@@ -372,7 +375,7 @@ struct PathKernelInvocation {
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
-    const UInt &sample_first, const BufferFloat4 &sobol_table,
+    const UInt &sample_first,
                   const BufferFloat &filter_table,
                   const Var<RenderKernelParameters> &parameters) noexcept;
 
@@ -407,9 +410,8 @@ struct PathSampleContext {
     UInt ray_source_object;
     UInt ray_source_primitive;
     Float3 radiance;
-    cycles_spectrum::Spectrum throughput;
-    std::optional<Float> spectral_u_lambda;
-    std::optional<Float3> spectral_pdf_ratio;
+    SampledSpectrum throughput;
+    WavefrontSpectrumState spectrum_state{};
     Float3 sample_normal;
     Float3 sample_albedo;
     Float3 sample_glossy_color;
@@ -524,32 +526,33 @@ struct PathSampleContext {
       UInt event_path_visibility, UInt event_path_depth,
       Bool primary_volume_scatter_override = false) noexcept;
   void accumulate_transparency(Float transparency) noexcept;
-    [[nodiscard]] contract::SpectralMode spectral_mode() const noexcept;
+    [[nodiscard]] const SpectrumInstance &spectrum() const noexcept;
     [[nodiscard]] bool is_spectral() const noexcept;
-    [[nodiscard]] bool is_hero4() const noexcept;
     [[nodiscard]] bool is_xyz3() const noexcept;
+    [[nodiscard]] bool allows_negative_rgb() const noexcept;
     [[nodiscard]] Bool spectral_secondary_terminated() const noexcept;
-    [[nodiscard]] Bool spectral_lane_terminated() const noexcept;
-    [[nodiscard]] Expr<luisa::float4> throughput_eval4() const noexcept;
-    [[nodiscard]] std::optional<cycles_spectrum::SampledWavelengths>
+    [[nodiscard]] SampledWavelengths effective_wavelengths() const noexcept;
+    [[nodiscard]] std::optional<SampledWavelengths>
     sampled_wavelengths() const noexcept;
-    [[nodiscard]] std::optional<cycles_spectrum::SpectralContext>
-    spectral_context() const noexcept;
     [[nodiscard]] Float3 spectrum_to_rgb(
-        const cycles_spectrum::Spectrum &value) const noexcept;
+        const SampledSpectrum &value) const noexcept;
     [[nodiscard]] Float3 reflectance_to_rgb(
-        const cycles_spectrum::Spectrum &reflectance) const noexcept;
+        const SampledSpectrum &reflectance) const noexcept;
     [[nodiscard]] Float throughput_average() const noexcept;
-    [[nodiscard]] cycles_spectrum::Spectrum
-    spectrum_from_eval(Expr<luisa::float4> eval4) const noexcept;
-    [[nodiscard]] Float xyz3_mis_pdf(
+    [[nodiscard]] SampledSpectrum
+    spectrum_from_eval(const SampledSpectrum &eval) const noexcept;
+    [[nodiscard]] SampledSpectrum
+    spectrum_to_eval(const SampledSpectrum &canonical) const noexcept;
+    [[nodiscard]] SampledSpectrum
+    spectrum_canon_from_chunk0(Expr<luisa::float4> chunk0) const noexcept;
+    [[nodiscard]] Float mis_pdf(
         Expr<float> scalar_pdf,
-        const std::optional<Float4> &lane_pdf) const noexcept;
-    [[nodiscard]] Float apply_xyz3_bsdf_weight(
-        Expr<luisa::float4> f_eval, Expr<float> scalar_pdf,
-        const std::optional<Float4> &lane_pdf) noexcept;
-    void collapse_xyz3(Expr<float> hero_bsdf_weight) noexcept;
-    [[nodiscard]] Float xyz3_hero_caustic_factor() const noexcept;
+        const std::optional<SampledSpectrum> &lane_pdf) const noexcept;
+    [[nodiscard]] Float update_rough_dispersion_mis(
+        const SampledSpectrum &f_eval, Expr<float> scalar_pdf,
+        const std::optional<SampledSpectrum> &lane_pdf) noexcept;
+    void collapse_to_hero(Expr<float> hero_bsdf_weight = 1.0f) noexcept;
+    [[nodiscard]] Float hero_caustic_factor() const noexcept;
     [[nodiscard]] Float3
   analytic_light_constant_shader(Var<LightGpu> light) const noexcept;
     [[nodiscard]] Float3
@@ -557,9 +560,9 @@ struct PathSampleContext {
                         Float3 light_position, Float3 light_normal,
                         Float2 light_uv, Float3 incoming,
                           Float light_distance) const noexcept;
-    [[nodiscard]] cycles_spectrum::Spectrum
+    [[nodiscard]] SampledSpectrum
   analytic_light_constant_shader_spectrum(Var<LightGpu> light) const noexcept;
-    [[nodiscard]] cycles_spectrum::Spectrum
+    [[nodiscard]] SampledSpectrum
   analytic_light_shader_spectrum(Var<LightGpu> light, UInt light_index,
                                  Float3 light_position, Float3 light_normal,
                                  Float2 light_uv, Float3 incoming,
@@ -744,11 +747,11 @@ struct DirectLightSampleState {
     Bool constant_light_shader;
     Bool distant;
     Bool valid;
-    std::optional<Float4> spectral_radiometric_weight{};
-    std::optional<Float4> spectral_light_shader{};
+    std::optional<SampledSpectrum> spectral_radiometric_weight{};
+    std::optional<SampledSpectrum> spectral_light_shader{};
 
     [[nodiscard]] static DirectLightSampleState
-    empty(contract::SpectralMode spectral_mode = contract::SpectralMode::none) noexcept;
+    empty(const SpectrumInstance *spectrum = nullptr) noexcept;
     void accept(const DirectLightSampleState &proposal) noexcept;
 };
 
@@ -773,14 +776,14 @@ struct DirectLightTransportState {
     Bool constant_light_shader;
     Bool distant;
     Bool valid;
-    std::optional<Float4> spectral_weighted_bsdf{};
-    std::optional<Float4> spectral_light_shader{};
-    std::optional<Float4> spectral_bsdf{};
-    std::optional<Float4> spectral_diffuse_bsdf{};
-    std::optional<Float4> spectral_glossy_bsdf{};
+    std::optional<SampledSpectrum> spectral_weighted_bsdf{};
+    std::optional<SampledSpectrum> spectral_light_shader{};
+    std::optional<SampledSpectrum> spectral_bsdf{};
+    std::optional<SampledSpectrum> spectral_diffuse_bsdf{};
+    std::optional<SampledSpectrum> spectral_glossy_bsdf{};
 
     [[nodiscard]] static DirectLightTransportState
-    empty(contract::SpectralMode spectral_mode = contract::SpectralMode::none) noexcept;
+    empty(const SpectrumInstance *spectrum = nullptr) noexcept;
     void accept(const DirectLightTransportState &other) noexcept;
     void accept(const SurfaceEvaluation &evaluation,
                 Float3 proposal_weighted_bsdf, Float3 proposal_light_shader,
@@ -789,13 +792,13 @@ struct DirectLightTransportState {
                 UInt proposal_light_primitive, UInt proposal_shader_flags,
                 Bool proposal_constant_light_shader) noexcept;
     void accept(const SurfaceEvaluation &evaluation,
-                const cycles_spectrum::Spectrum &proposal_weighted_bsdf,
-                const cycles_spectrum::Spectrum &proposal_light_shader,
+                const SampledSpectrum &proposal_weighted_bsdf,
+                const SampledSpectrum &proposal_light_shader,
                 Float3 proposal_direction, Float3 proposal_target_position,
                 Bool proposal_distant, UInt proposal_light_object,
                 UInt proposal_light_primitive, UInt proposal_shader_flags,
                 Bool proposal_constant_light_shader,
-                const cycles_spectrum::SpectralContext *spectral = nullptr) noexcept;
+                const PathSampleContext *spectral_sample = nullptr) noexcept;
 };
 
 // Per-emitter host/JIT protocol matching Cycles' light-sample state machine:

@@ -105,7 +105,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 .traversal = _options.traversal,
                 .source = {.object = cycles_object_index,
                            .primitive = cycles_primitive_index},
-                .sobol_table = &invocation.sobol_table,
+                .sampler = config.sampler.get(),
                 .sample_index = sample.sample_index,
                 .rng_hash = sample.rng_hash,
                 .rng_offset = sample.cycles_rng_offset,
@@ -143,7 +143,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .may_filter_glossy = config.has_filter_glossy,
                  .record_sms_eligibility = config.caustics_is_sms(),
                  .vt_miss_page = sample.vt_miss_page,
-                 .spectral = sample.spectral_context()});
+                 .spectrum = config.spectrum.get(),
+                 .wavelengths = sample.sampled_wavelengths()});
         }
         LUISA_ASSERT(populated_surface != nullptr,
                      "Native surface population returned null.");
@@ -183,17 +184,15 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     ((path_flags & cycles_path_state::flag_transparent_background) != 0u)) {
                     const auto weight = cycles_svm::detail::surface_shader_apply_holdout(sd);
                     if (sample.is_spectral()) {
-                        const auto ctx = sample.spectral_context();
                         const auto weight_spec =
-                            cycles_spectrum::Spectrum::from_rgb_reflectance(
-                                ctx->tables, weight, &*ctx);
+                            sample.spectrum().decode_reflectance(
+                                weight, sample.effective_wavelengths());
                         const auto weighted = weight_spec * throughput;
                         sample.accumulate_transparency(
-                            cycles_spectrum::average(
-                                weighted,
-                                sample.spectral_secondary_terminated()));
+                            average(weighted,
+                                    sample.spectral_secondary_terminated()));
                     } else {
-                        const auto weighted = weight * throughput.rgb();
+                        const auto weighted = weight * throughput.vec3();
                         sample.accumulate_transparency((weighted.x + weighted.y + weighted.z) * (1.0f / 3.0f));
                     }
                     if (sample_terminated_out == nullptr) {
@@ -250,7 +249,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 const auto &aov = preparation.aov;
                 const Float3 throughput_aov =
                     sample.is_spectral() ? sample.reflectance_to_rgb(throughput)
-                                         : throughput.rgb();
+                                         : throughput.vec3();
                 sample.accumulate_albedo_pass(
                     throughput_aov * aov.albedo);
                 sample.accumulate_light_pass(
@@ -293,13 +292,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             // Cycles' diagnostic trace observes PRNG_LIGHT even when NEE
             // will be rejected. Record only the pure tuple here, never an
             // emitter-distribution lookup or a light-tree walk for tracing.
-            const auto light_sample = cycles_sampler::sample_3d(
-                invocation.sobol_table, kernel_parameters.sobol_sequence_size,
+            const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
                     cycles_rng_offset, tabulated_sobol::light_dimension));
-            const auto light_terminate_sample = cycles_sampler::sample_1d(
-                invocation.sobol_table, kernel_parameters.sobol_sequence_size,
+            const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
                     cycles_rng_offset, tabulated_sobol::light_terminate_dimension));
@@ -330,7 +327,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                               path_trace_schema::EventSlot::throughput,
                               sample.is_spectral()
                                   ? sample.reflectance_to_rgb(throughput)
-                                  : throughput.rgb());
+                                  : throughput.vec3());
             trace_write_event(
                 path_step, path_trace_schema::EventSlot::ray_p, ray->origin());
             trace_write_event(path_step,

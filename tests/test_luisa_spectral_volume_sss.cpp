@@ -10,6 +10,7 @@
 #include <psycles/luisa/cycles_svm_translator.h>
 #include <psycles/luisa/heterogeneous_volume_tracking.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/spectrum.h>
 
 #include "cycles_svm_internal.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -38,18 +39,16 @@ namespace spec = psycles::luisa_backend::cycles_spectrum;
 
 class SpectralVolumeTestKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
-  const spec::SpectralTablesGpu &_tables;
+  const b::SpectrumInstance *_spectrum;
 
 public:
   explicit SpectralVolumeTestKernelGlobals(
-      const spec::SpectralTablesGpu &tables) noexcept
-      : _tables{tables} {}
+      const b::SpectrumInstance *spectrum) noexcept
+      : _spectrum{spectrum} {}
 
-  [[nodiscard]] bool is_spectral() const noexcept override { return true; }
-
-  [[nodiscard]] const spec::SpectralTablesGpu *
-  spectral_tables() const noexcept override {
-    return &_tables;
+  [[nodiscard]] const b::SpectrumInstance *
+  spectrum() const noexcept override {
+    return _spectrum;
   }
 };
 
@@ -251,7 +250,9 @@ struct ImageStats {
                                                         Stream &stream,
                                                         std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  const auto tables = spec::upload_spectral_tables(device, stream, cs);
+  b::SpectrumTableCache spec_cache{device, stream, cs};
+  const auto spec_inst = b::SpectrumRegistry::instance().create(
+      spec_cache, {.kind = c::SpectrumKind::hero_4});
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
 
@@ -322,15 +323,15 @@ struct ImageStats {
                                   : svm::SvmBackendStrategy::direct_jit;
     auto out_buf = device.create_buffer<luisa::float4>(kCount * kStride);
     Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>> kernel =
-        [&tables, &compiled, volume_usage, strategy](
+        [&spec_inst, &compiled, volume_usage, strategy](
             BufferUInt word_buf, BufferFloat4 out) noexcept {
           const UInt idx = dispatch_x();
           const Float u_lambda =
               ((idx % 8u).cast<float>() + 0.5f) * (1.0f / 8.0f);
-          const auto wavelengths = spec::sample_visible_wavelengths(u_lambda);
+          const auto swl = spec_inst->sample_wavelengths(u_lambda);
           const auto identity = make_float4x4(1.0f);
           const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-          svm::ClosurePool pool{4u, {.spectral = true}};
+          svm::ClosurePool pool{4u, {.spectral_dim = spec_inst->dimension()}};
           svm::ShaderData sd{
               make_float3(0.0f), normal, normal, normal,
               static_cast<unsigned>(abi::PRIMITIVE_VOLUME), idx / 8u,
@@ -344,17 +345,15 @@ struct ImageStats {
           sd.prim = svm::primitive_none;
           sd.type = static_cast<unsigned>(abi::PRIMITIVE_VOLUME);
           sd.flag = svm::shader_data_is_volume_shader_eval;
-          sd.spectral = spec::SpectralContext{
-              .tables = tables.get(),
-              .wavelengths = wavelengths,
-              .secondary_terminated = false};
-          sd.spectral_extinction.emplace(make_float4(0.0f));
-          sd.spectral_scatter.emplace(make_float4(0.0f));
-          sd.spectral_emission_background.emplace(make_float4(0.0f));
+          sd.spectrum = spec_inst.get();
+          sd.wavelengths = swl;
+          sd.spectral_extinction.emplace(spec_inst->zero());
+          sd.spectral_scatter.emplace(spec_inst->zero());
+          sd.spectral_emission_background.emplace(spec_inst->zero());
           const svm::TransformState transforms{
               identity, identity, identity, identity};
           const svm::PathState path{svm::path_ray_visibility_camera, 0u};
-          const SpectralVolumeTestKernelGlobals globals{*tables};
+          const SpectralVolumeTestKernelGlobals globals{spec_inst.get()};
           svm::svm_translator_for(strategy).translate(svm::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = compiled.table,
@@ -369,11 +368,12 @@ struct ImageStats {
               .stack_size =
                   std::max<std::size_t>(1u, volume_usage.peak_stack_usage),
               .noise_usage = volume_usage.noise_usage});
-          out.write(idx * kStride + 0u, *sd.spectral_extinction);
-          out.write(idx * kStride + 1u, *sd.spectral_scatter);
-          out.write(idx * kStride + 2u, *sd.spectral_emission_background);
-          const auto bb_rgb = spec::spectrum_to_rgb(
-              *tables, *sd.spectral_emission_background, wavelengths, false);
+          out.write(idx * kStride + 0u, sd.spectral_extinction->vec4());
+          out.write(idx * kStride + 1u, sd.spectral_scatter->vec4());
+          out.write(idx * kStride + 2u,
+                    sd.spectral_emission_background->vec4());
+          const auto bb_rgb =
+              spec_inst->to_rgb(*sd.spectral_emission_background, swl);
           out.write(idx * kStride + 3u, make_float4(bb_rgb, 1.0f));
         };
     auto shader = device.compile(
@@ -1148,16 +1148,19 @@ struct ImageStats {
   auto out = device.create_buffer<luisa::float4>(4u);
   Kernel1D k = [](BufferVar<luisa::float4> buf) noexcept {
     psycles::luisa_backend::HeterogeneousVolumeTracking tracking;
-    auto coeff = psycles::luisa_backend::VolumeCoefficients::zero(true);
+    auto coeff = psycles::luisa_backend::VolumeCoefficients::zero();
     coeff.sigma_t = make_float3(0.5f, 2.5f, 1.2f);
     coeff.sigma_s = make_float3(0.3f, 1.8f, 0.7f);
     coeff.emission = make_float3(0.2f, 0.4f, 0.1f);
     coeff.has_extinction = true;
     coeff.has_scatter = true;
     coeff.has_emission = true;
-    coeff.spectral_sigma_t = make_float4(0.5f, 2.5f, 1.2f, 0.8f);
-    coeff.spectral_sigma_s = make_float4(0.3f, 1.8f, 0.7f, 0.4f);
-    coeff.spectral_emission = make_float4(0.2f, 0.4f, 0.1f, 0.05f);
+    coeff.spectral_sigma_t = psycles::luisa_backend::SampledSpectrum::from_vec4(
+        make_float4(0.5f, 2.5f, 1.2f, 0.8f));
+    coeff.spectral_sigma_s = psycles::luisa_backend::SampledSpectrum::from_vec4(
+        make_float4(0.3f, 1.8f, 0.7f, 0.4f));
+    coeff.spectral_emission = psycles::luisa_backend::SampledSpectrum::from_vec4(
+        make_float4(0.2f, 0.4f, 0.1f, 0.05f));
     const auto col = tracking.evaluate_collision_spectral(
         coeff, 1.0f, 0.2f, make_float4(1.0f), make_float4(1.0f), Bool{false});
     buf.write(0u, make_float4(select(0.0f, 1.0f, col.majorant_exceeded),

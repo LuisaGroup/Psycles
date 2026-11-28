@@ -214,8 +214,124 @@ psycles::contract::RenderSettings make_render_settings(
             ? std::clamp(params->pass_alpha_threshold, 0.0f, 1.0f)
             : imported.pass_alpha_threshold;
     settings.integrator = imported.integrator;
+    if (params != nullptr) {
+        using namespace psycles::contract;
+        switch (params->spectrum_model) {
+            case PSYCLES_SPECTRUM_SRGB:
+                settings.integrator.spectrum =
+                    SpectrumConfig{.kind = SpectrumKind::srgb};
+                settings.integrator.spectral_rendering = false;
+                settings.integrator.spectral_mode = SpectralMode::none;
+                break;
+            case PSYCLES_SPECTRUM_XYZ3:
+                settings.integrator.spectrum =
+                    SpectrumConfig{.kind = SpectrumKind::xyz3};
+                settings.integrator.spectral_rendering = true;
+                settings.integrator.spectral_mode = SpectralMode::xyz3;
+                break;
+            case PSYCLES_SPECTRUM_HERO_4:
+                settings.integrator.spectrum =
+                    SpectrumConfig{.kind = SpectrumKind::hero_4};
+                settings.integrator.spectral_rendering = true;
+                settings.integrator.spectral_mode = SpectralMode::hero4;
+                break;
+            case PSYCLES_SPECTRUM_HERO_8:
+                settings.integrator.spectrum =
+                    SpectrumConfig{.kind = SpectrumKind::hero_8};
+                settings.integrator.spectral_rendering = true;
+                settings.integrator.spectral_mode = SpectralMode::hero4;
+                break;
+            case PSYCLES_SPECTRUM_ONE:
+                settings.integrator.spectrum =
+                    SpectrumConfig{.kind = SpectrumKind::one_wavelength};
+                settings.integrator.spectral_rendering = true;
+                settings.integrator.spectral_mode = SpectralMode::hero4;
+                break;
+            default:
+                break;
+        }
+        switch (params->sampler_model) {
+            case PSYCLES_SAMPLER_TABULATED_SOBOL:
+                settings.integrator.sampler =
+                    SamplerConfig{.kind = SamplerKind::tabulated_sobol};
+                break;
+            case PSYCLES_SAMPLER_SOBOL_BURLEY:
+                settings.integrator.sampler =
+                    SamplerConfig{.kind = SamplerKind::sobol_burley};
+                break;
+            case PSYCLES_SAMPLER_PMJ02BN:
+                settings.integrator.sampler =
+                    SamplerConfig{.kind = SamplerKind::pmj02bn};
+                break;
+            case PSYCLES_SAMPLER_INDEPENDENT:
+                settings.integrator.sampler =
+                    SamplerConfig{.kind = SamplerKind::independent};
+                break;
+            default:
+                break;
+        }
+        switch (params->caustics_method) {
+            case PSYCLES_CAUSTICS_NONE:
+                settings.integrator.caustics_method = CausticsMethod::none;
+                break;
+            case PSYCLES_CAUSTICS_MNEE:
+                settings.integrator.caustics_method = CausticsMethod::mnee;
+                break;
+            case PSYCLES_CAUSTICS_SMS:
+                settings.integrator.caustics_method = CausticsMethod::sms;
+                break;
+            default:
+                break;
+        }
+        if (params->override_sms_unbiased != 0u) {
+            settings.integrator.sms_unbiased = (params->sms_unbiased != 0u);
+        }
+        if (params->sms_max_trials > 0u) {
+            settings.integrator.sms_max_trials = params->sms_max_trials;
+        }
+    }
     settings.passes = std::move(passes);
     return settings;
+}
+
+SessionSpecializationKey session_specialization_key(
+    const psycles::contract::RenderSettings &settings) {
+    return {
+        .spectrum =
+            psycles::contract::effective_spectrum_config(settings.integrator),
+        .sampler = settings.integrator.sampler,
+        .caustics_method = settings.integrator.caustics_method,
+        .sms_unbiased = settings.integrator.sms_unbiased,
+        .sms_max_trials = settings.integrator.sms_max_trials,
+    };
+}
+
+bool apply_session_reconfigure_locked(
+    SessionImpl &impl,
+    const psycles::contract::CameraDesc &camera,
+    const psycles::contract::RenderSettings &settings,
+    std::string &out_error) {
+    if (!impl.scene || !impl.scene->engine || !impl.scene->engine->renderer ||
+        !impl.scene->compiled) {
+        out_error = "session has no valid scene or renderer";
+        return false;
+    }
+    const auto new_key = session_specialization_key(settings);
+    if (!impl.session || new_key != impl.specialization_key) {
+        auto recreated = impl.scene->engine->renderer->create_session(
+            *impl.scene->compiled, settings);
+        if (!recreated) {
+            out_error = "renderer failed to recreate specialized session";
+            return false;
+        }
+        impl.session = std::move(recreated);
+        impl.specialization_key = new_key;
+    }
+    if (!impl.session->update_camera(camera, settings)) {
+        out_error = "session backend does not support reconfigure";
+        return false;
+    }
+    return true;
 }
 
 psycles::contract::CameraDesc convert_camera(const PsyclesCameraDesc &src) {
@@ -361,6 +477,7 @@ std::shared_ptr<SessionImpl> create_session_impl(
     auto session = std::make_shared<SessionImpl>();
     session->scene = scene;
     session->passes = std::move(passes);
+    session->specialization_key = session_specialization_key(settings);
     session->session =
         scene->engine->renderer->create_session(*scene->compiled, settings);
     if (!session->session) {
@@ -655,9 +772,9 @@ int psycles_session_reconfigure(
             impl->scene->imported, params, impl->passes);
         const auto cam = camera != nullptr ? convert_camera(*camera)
                                            : impl->scene->default_camera;
-        if (!impl->session->update_camera(cam, settings)) {
-            write_cstr(err_buf, err_cap,
-                       "session backend does not support reconfigure");
+        std::string err;
+        if (!apply_session_reconfigure_locked(*impl, cam, settings, err)) {
+            write_cstr(err_buf, err_cap, err);
             return -1;
         }
         return 1;

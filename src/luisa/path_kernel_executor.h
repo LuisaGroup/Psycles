@@ -56,7 +56,6 @@ struct PathKernelDispatch {
     luisa::compute::BufferView<luisa::float4> path_trace;
     std::uint32_t sample_first{};
     std::uint32_t samples{};
-    luisa::compute::BufferView<luisa::float4> sobol_table;
     luisa::compute::BufferView<float> filter_table;
     RenderKernelParameters parameters{};
     // Logical launch shape for a contiguous row band. Per-sample execution

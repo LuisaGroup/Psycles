@@ -418,17 +418,20 @@ template<typename ScenePtr, typename AccelT>
             legacy_encoded);
     }
 
-    const auto ctx = path.spectral_context();
-    const auto sec_term = path.spectral_lane_terminated();
-    const Float4 albedo4 = clamp(
-        cycles_spectrum::rgb_to_spectrum_reflectance(
-            *ctx->tables, state.albedo, ctx->wavelengths.lambdas),
-        make_float4(0.0f),
-        make_float4(1.0f));
-    const Float4 radius4 = max(
-        cycles_spectrum::scale_invariant_rgb_to_spectrum(
-            *ctx->tables, state.radius, ctx->wavelengths.lambdas),
-        make_float4(0.0f));
+    const auto &spec = path.spectrum();
+    const auto swl = path.effective_wavelengths();
+    const auto sec_term =
+        spec.dimension() == 1u
+            ? Bool{true}
+            : (path.is_xyz3() ? Bool{false}
+                              : path.spectral_secondary_terminated());
+    const Float4 albedo4 =
+        spec_clamp(spec.decode_reflectance_eval(state.albedo, swl), 0.0f, 1.0f)
+            .chunk_at(0u);
+    const Float4 radius4 =
+        clamp_nonnegative(
+            spec.decode_scale_invariant_eval(state.radius, swl))
+            .chunk_at(0u);
 
     const auto s_squared = square4(
         4.20863f * albedo4 -
@@ -457,7 +460,8 @@ template<typename ScenePtr, typename AccelT>
         };
     }
 
-    const auto eval_throughput = path.throughput_eval4();
+    const auto eval_throughput =
+        path.spectrum_to_eval(path.throughput).chunk_at(0u);
     Float4 walk_throughput = select(
         eval_throughput,
         make_float4(eval_throughput.x, 0.0f, 0.0f, 0.0f),
@@ -532,9 +536,7 @@ template<typename ScenePtr, typename AccelT>
             const auto sigma_s = select(
                 reduced_sigma_s, original_sigma_s, use_original);
 
-            const auto channel_random = cycles_sampler::sample_1d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
@@ -545,9 +547,7 @@ template<typename ScenePtr, typename AccelT>
                 alpha4, walk_throughput, channel_random, sec_term);
             Float sample_sigma_t = component4(
                 sigma_t, selected_channel.channel);
-            const auto distance_random = cycles_sampler::sample_1d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto distance_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
@@ -561,9 +561,7 @@ template<typename ScenePtr, typename AccelT>
             Float backward_pdf_factor = 0.0f;
             Float backward_stretching = 1.0f;
             $if(bounce > 0u) {
-                const auto strategy_random = cycles_sampler::sample_1d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto strategy_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
@@ -582,9 +580,7 @@ template<typename ScenePtr, typename AccelT>
                         (1.0f +
                          exp((opposite_distance - 2.0f * progress) /
                              guide_length));
-                    const auto direction_random = cycles_sampler::sample_1d(
-                        invocation.sobol_table,
-                        parameters.sobol_sequence_size,
+                    const auto direction_random = invocation.config.sampler->sample_1d(
                         path.sample_index,
                         path.rng_hash,
                         cycles_sampler::path_state_dimension(
@@ -594,9 +590,7 @@ template<typename ScenePtr, typename AccelT>
                     guide_backward = direction_random < backward_fraction;
                 };
 
-                const auto scatter_random = cycles_sampler::sample_2d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto scatter_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
@@ -717,7 +711,7 @@ template<typename ScenePtr, typename AccelT>
     };
 
     $if(hit) {
-        throughput = path.spectrum_from_eval(walk_throughput);
+        throughput = path.spectrum_canon_from_chunk0(walk_throughput);
         path.pending_subsurface_hit.store_surface(exit_hit);
         path.pending_subsurface_exit = true;
         path.ray = make_ray(
@@ -901,7 +895,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
             legacy_encoded);
     }
     const auto input_throughput =
-        path.is_spectral() ? make_float3(1.0f) : throughput.rgb();
+        path.is_spectral() ? make_float3(1.0f) : throughput.vec3();
     const auto mapped = coefficients(
         method,
         state.albedo,
@@ -974,9 +968,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
             const auto sigma_s = select(
                 reduced_sigma_s, original_sigma_s, use_original);
 
-            const auto channel_random = cycles_sampler::sample_1d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
@@ -987,9 +979,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 mapped.alpha, walk_throughput, channel_random);
             Float sample_sigma_t = component(
                 sigma_t, selected_channel.channel);
-            const auto distance_random = cycles_sampler::sample_1d(
-                invocation.sobol_table,
-                parameters.sobol_sequence_size,
+            const auto distance_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
@@ -1003,9 +993,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
             Float backward_pdf_factor = 0.0f;
             Float backward_stretching = 1.0f;
             $if(bounce > 0u) {
-                const auto strategy_random = cycles_sampler::sample_1d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto strategy_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
@@ -1024,9 +1012,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                         (1.0f +
                          exp((opposite_distance - 2.0f * progress) /
                              guide_length));
-                    const auto direction_random = cycles_sampler::sample_1d(
-                        invocation.sobol_table,
-                        parameters.sobol_sequence_size,
+                    const auto direction_random = invocation.config.sampler->sample_1d(
                         path.sample_index,
                         path.rng_hash,
                         cycles_sampler::path_state_dimension(
@@ -1036,9 +1022,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     guide_backward = direction_random < backward_fraction;
                 };
 
-                const auto scatter_random = cycles_sampler::sample_2d(
-                    invocation.sobol_table,
-                    parameters.sobol_sequence_size,
+                const auto scatter_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
@@ -1162,12 +1146,10 @@ Bool SubsurfaceRandomWalkComponent::transport(
 
     $if(hit) {
         if (path.is_spectral()) {
-            const auto ctx = path.spectral_context();
-            throughput *= cycles_spectrum::Spectrum::from_rgb_reflectance(
-                ctx->tables, walk_throughput, &*ctx);
+            throughput *= path.spectrum().decode_reflectance(
+                walk_throughput, path.effective_wavelengths());
         } else {
-            throughput =
-                cycles_spectrum::Spectrum::from_rgb_raw(walk_throughput);
+            throughput = SampledSpectrum::from_vec3(walk_throughput);
         }
         path.pending_subsurface_hit.store_surface(exit_hit);
         path.pending_subsurface_exit = true;

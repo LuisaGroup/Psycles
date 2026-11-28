@@ -412,7 +412,8 @@ class ClosestEventStageImpl final
                     parameters.min_bounces,
                     parameters.transparent_min_bounces,
                     throughput,
-                    sample.spectral_secondary_terminated());
+                    sample.spectral_secondary_terminated(),
+                    config.spectrum.get());
             const auto decision =
                 cycles_path_state::decide_closest_continuation(
                     continuation_probability,

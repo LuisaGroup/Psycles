@@ -27,7 +27,9 @@ template <bool Spectral>
     };
     const auto read_sigma_t = [](const VolumeCoefficients &c) noexcept -> ColorT {
         if constexpr (Spectral) {
-            return c.spectral_sigma_t.value_or(make_float4(c.sigma_t, 0.0f));
+            return c.spectral_sigma_t.has_value()
+                       ? c.spectral_sigma_t->chunk_at(0u)
+                       : make_float4(c.sigma_t, 0.0f);
         } else {
             return c.sigma_t;
         }

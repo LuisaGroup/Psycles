@@ -87,8 +87,21 @@ struct SpectralTablesGpu {
 };
 
 // Host builders & test/CPU reference utilities.
+[[nodiscard]] SpectralTablesHost build_spectral_base_tables_host(
+    const contract::ShaderColorSpace &color_space);
+
+void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept;
+
 [[nodiscard]] SpectralTablesHost build_spectral_tables_host(
     const contract::ShaderColorSpace &color_space);
+
+void upload_spectral_base_tables(
+    luisa::compute::Device &device, luisa::compute::Stream &stream,
+    const SpectralTablesHost &host, SpectralTablesGpu &gpu);
+
+void upload_spectral_xyz3_tables(
+    luisa::compute::Device &device, luisa::compute::Stream &stream,
+    SpectralTablesHost &host, SpectralTablesGpu &gpu);
 
 [[nodiscard]] std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
     luisa::compute::Device &device, luisa::compute::Stream &stream,

@@ -69,8 +69,15 @@ private:
   bool _may_have_shade_shadow{true};
   bool _may_continue_shadow{true};
   bool _has_fallback_light_shader{false};
-  contract::SpectralMode _spectral_mode{contract::SpectralMode::none};
+  std::shared_ptr<const SpectrumInstance> _spectrum;
   std::array<std::uint32_t, 5u> _host_counts{};
+
+  [[nodiscard]] bool is_spectral() const noexcept {
+    return _spectrum && _spectrum->is_spectral();
+  }
+  [[nodiscard]] std::uint32_t extra_spectral_bytes() const noexcept {
+    return is_spectral() ? _spectrum->extra_direct_light_queue_bytes() : 0u;
+  }
 
   static constexpr std::uint32_t k_stride_ray_origin_tmin = 0u;
   static constexpr std::uint32_t k_stride_ray_dir_tmax = 16u;
@@ -99,11 +106,7 @@ private:
     return stride_after_16() + 16u;
   }
   [[nodiscard]] std::uint32_t total_slot_stride() const noexcept {
-    const std::uint32_t spectral_bytes =
-        _spectral_mode == contract::SpectralMode::hero4
-            ? 32u
-            : (_spectral_mode == contract::SpectralMode::xyz3 ? 20u : 16u);
-    return stride_after_16() + spectral_bytes;
+    return stride_after_16() + 16u + extra_spectral_bytes();
   }
 
   [[nodiscard]] static constexpr std::uint32_t
@@ -140,12 +143,10 @@ public:
       std::shared_ptr<VirtualTextureCache> vt_cache = {}) noexcept
       : _task_buffer{device.create_byte_buffer(
             static_cast<std::size_t>(
-                (evaluator.light_emission == nullptr ? 160u : 144u) +
-                (evaluator.spectral_tables != nullptr
-                     ? (evaluator.spectral_mode == contract::SpectralMode::hero4
-                            ? 32u
-                            : 20u)
-                     : 16u)) *
+                (evaluator.light_emission == nullptr ? 160u : 144u) + 16u +
+                (evaluator.is_spectral()
+                     ? evaluator.spectrum->extra_direct_light_queue_bytes()
+                     : 0u)) *
             static_cast<std::size_t>(capacity))},
         _shadow_storage{shadow_storage
                             ? std::move(shadow_storage)
@@ -171,7 +172,7 @@ public:
         _may_have_shade_shadow{may_have_shade_shadow},
         _may_continue_shadow{may_continue_shadow},
         _has_fallback_light_shader{evaluator.light_emission == nullptr},
-        _spectral_mode{evaluator.spectral_mode} {
+        _spectrum{evaluator.spectrum} {
     if (producer_continuations.empty()) {
       _producers.push_back(
           {.continuation = path_transition::shade_surface,
@@ -380,10 +381,13 @@ public:
                 copy_chunk.operator()<luisa::float4>(k_stride_fallback_light);
               }
             };
-            if (_spectral_mode == contract::SpectralMode::hero4) {
-              copy_chunk.operator()<luisa::float4>(stride_spectral());
-            } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-              copy_chunk.operator()<float>(stride_spectral());
+            const auto extra_bytes = extra_spectral_bytes();
+            for (std::uint32_t off = 0u; off + 16u <= extra_bytes; off += 16u) {
+              copy_chunk.operator()<luisa::float4>(stride_spectral() + off);
+            }
+            for (std::uint32_t off = (extra_bytes & ~15u); off < extra_bytes;
+                 off += 4u) {
+              copy_chunk.operator()<luisa::uint>(stride_spectral() + off);
             }
             // Only this edge owns a traversal batch. Never read the scratch
             // fields of a task at NEE or INTERSECT_SHADOW.
@@ -536,19 +540,23 @@ public:
               task.light_shader = fallback_chunk.xyz();
               fallback_light_w = fallback_chunk.w;
             }
-            std::optional<DirectLightSpectralExtension> spec;
-            if (_spectral_mode == contract::SpectralMode::hero4) {
-              const auto spec_chunk =
-                  read_chunk.operator()<luisa::float4>(stride_spectral());
-              spec.emplace(DirectLightSpectralExtension{
-                  .unshadowed_contribution_w = spec_chunk.x,
-                  .nee_path_throughput_w = nee_chunk.w,
-                  .light_shader_w = fallback_light_w,
-                  .shadow_throughput_w = spec_chunk.x,
-                  .u_lambda = spec_chunk.y});
-            } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-              spec.emplace(DirectLightSpectralExtension{
-                  .u_lambda = read_chunk.operator()<float>(stride_spectral())});
+            std::optional<DirectLightSpectrumExtension> spec;
+            if (is_spectral()) {
+              spec.emplace(DirectLightSpectrumExtension{
+                  .unshadowed_contribution = _spectrum->zero(),
+                  .nee_path_throughput = _spectrum->zero(),
+                  .light_shader = _spectrum->zero(),
+                  .shadow_throughput = _spectrum->zero(),
+                  .u_lambda = 0.0f});
+              _spectrum->unpack_direct_light_ext(
+                  buf, parameters.wavefront_frame_capacity, slot,
+                  stride_spectral(), task.unshadowed_contribution,
+                  task.nee_path_throughput, nee_chunk.w, task.light_shader,
+                  fallback_light_w, spec->unshadowed_contribution,
+                  &spec->nee_path_throughput,
+                  _has_fallback_light_shader ? &spec->light_shader : nullptr,
+                  spec->u_lambda);
+              spec->shadow_throughput = spec->unshadowed_contribution;
             }
             UInt vt_miss = vt_invalid_page;
             $if(evaluator.shade_light_nee(
@@ -557,14 +565,11 @@ public:
               write_chunk.operator()<luisa::float4>(
                   k_stride_throughput_and_term,
                   def(luisa::compute::make_float4(task.shadow_throughput, 0.0f)));
-              if (_spectral_mode == contract::SpectralMode::hero4) {
-                write_chunk.operator()<luisa::float4>(
-                    stride_spectral(),
-                    def(luisa::compute::make_float4(
-                        spec->shadow_throughput_w, spec->u_lambda, 0.0f, 0.0f)));
-              } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-                write_chunk.operator()<float>(stride_spectral(),
-                                              spec->u_lambda);
+              if (is_spectral()) {
+                _spectrum->pack_direct_light_ext(
+                    buf, parameters.wavefront_frame_capacity, slot,
+                    stride_spectral(), spec->shadow_throughput, nullptr,
+                    nullptr, spec->u_lambda);
               }
               next = 2u;
             };
@@ -657,17 +662,20 @@ public:
                     task.path_depth = film.y;
                     task.path_flags = film.z;
                     task.path_visibility = film.w;
-                    std::optional<DirectLightSpectralExtension> spec;
-                    if (_spectral_mode == contract::SpectralMode::hero4) {
-                      const auto spec_chunk =
-                          read_chunk.operator()<luisa::float4>(stride_spectral());
-                      spec.emplace(DirectLightSpectralExtension{
-                          .shadow_throughput_w = spec_chunk.x,
-                          .u_lambda = spec_chunk.y});
-                    } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-                      spec.emplace(DirectLightSpectralExtension{
-                          .u_lambda =
-                              read_chunk.operator()<float>(stride_spectral())});
+                    std::optional<DirectLightSpectrumExtension> spec;
+                    if (is_spectral()) {
+                      spec.emplace(DirectLightSpectrumExtension{
+                          .unshadowed_contribution = _spectrum->zero(),
+                          .nee_path_throughput = _spectrum->zero(),
+                          .light_shader = _spectrum->zero(),
+                          .shadow_throughput = _spectrum->zero(),
+                          .u_lambda = 0.0f});
+                      _spectrum->unpack_direct_light_ext(
+                          buf, parameters.wavefront_frame_capacity, slot,
+                          stride_spectral(), task.shadow_throughput,
+                          make_float3(0.0f), 0.0f, make_float3(0.0f), 0.0f,
+                          spec->shadow_throughput, nullptr, nullptr,
+                          spec->u_lambda);
                     }
                     const auto value = evaluator.contribution(
                         task, task.shadow_throughput, parameters,
@@ -727,17 +735,20 @@ public:
                   task.path_depth = film.y;
                   task.path_flags = film.z;
                   task.path_visibility = film.w;
-                  std::optional<DirectLightSpectralExtension> spec;
-                  if (_spectral_mode == contract::SpectralMode::hero4) {
-                    const auto spec_chunk =
-                        read_chunk.operator()<luisa::float4>(stride_spectral());
-                    spec.emplace(DirectLightSpectralExtension{
-                        .shadow_throughput_w = spec_chunk.x,
-                        .u_lambda = spec_chunk.y});
-                  } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-                    spec.emplace(DirectLightSpectralExtension{
-                        .u_lambda =
-                            read_chunk.operator()<float>(stride_spectral())});
+                  std::optional<DirectLightSpectrumExtension> spec;
+                  if (is_spectral()) {
+                    spec.emplace(DirectLightSpectrumExtension{
+                        .unshadowed_contribution = _spectrum->zero(),
+                        .nee_path_throughput = _spectrum->zero(),
+                        .light_shader = _spectrum->zero(),
+                        .shadow_throughput = _spectrum->zero(),
+                        .u_lambda = 0.0f});
+                    _spectrum->unpack_direct_light_ext(
+                        buf, parameters.wavefront_frame_capacity, slot,
+                        stride_spectral(), task.shadow_throughput,
+                        make_float3(0.0f), 0.0f, make_float3(0.0f), 0.0f,
+                        spec->shadow_throughput, nullptr, nullptr,
+                        spec->u_lambda);
                   }
                   const auto value = evaluator.contribution(
                       task, task.shadow_throughput, parameters,
@@ -810,17 +821,20 @@ public:
                       slot, parameters.wavefront_frame_capacity);
                 }
                 UInt vt_miss = vt_invalid_page;
-                std::optional<DirectLightSpectralExtension> spec;
-                if (_spectral_mode == contract::SpectralMode::hero4) {
-                  const auto spec_chunk =
-                      read_chunk.operator()<luisa::float4>(stride_spectral());
-                  spec.emplace(DirectLightSpectralExtension{
-                      .shadow_throughput_w = spec_chunk.x,
-                      .u_lambda = spec_chunk.y});
-                } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-                  spec.emplace(DirectLightSpectralExtension{
-                      .u_lambda =
-                          read_chunk.operator()<float>(stride_spectral())});
+                std::optional<DirectLightSpectrumExtension> spec;
+                if (is_spectral()) {
+                  spec.emplace(DirectLightSpectrumExtension{
+                      .unshadowed_contribution = _spectrum->zero(),
+                      .nee_path_throughput = _spectrum->zero(),
+                      .light_shader = _spectrum->zero(),
+                      .shadow_throughput = _spectrum->zero(),
+                      .u_lambda = 0.0f});
+                  _spectrum->unpack_direct_light_ext(
+                      buf, parameters.wavefront_frame_capacity, slot,
+                      stride_spectral(), task.shadow_throughput,
+                      make_float3(0.0f), 0.0f, make_float3(0.0f), 0.0f,
+                      spec->shadow_throughput, nullptr, nullptr,
+                      spec->u_lambda);
                 }
                 const auto step = evaluator.shade_shadow(
                     task, batch, parameters, vt_enabled ? &vt_miss : nullptr,
@@ -847,15 +861,11 @@ public:
                           k_stride_throughput_and_term,
                           def(luisa::compute::make_float4(task.shadow_throughput,
                                                           0.0f)));
-                      if (_spectral_mode == contract::SpectralMode::hero4) {
-                        write_chunk.operator()<luisa::float4>(
-                            stride_spectral(),
-                            def(luisa::compute::make_float4(
-                                spec->shadow_throughput_w, spec->u_lambda,
-                                0.0f, 0.0f)));
-                      } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-                        write_chunk.operator()<float>(stride_spectral(),
-                                                      spec->u_lambda);
+                      if (is_spectral()) {
+                        _spectrum->pack_direct_light_ext(
+                            buf, parameters.wavefront_frame_capacity, slot,
+                            stride_spectral(), spec->shadow_throughput, nullptr,
+                            nullptr, spec->u_lambda);
                       }
                       write_chunk.operator()<luisa::uint>(
                           stride_transp_and_vol(),
@@ -1129,9 +1139,9 @@ public:
 
   void emit(Var<DirectLightTaskCall> task,
             Expr<std::uint32_t> runtime_capacity,
-            const DirectLightSpectralExtension *spectral = nullptr)
+            const DirectLightSpectrumExtension *spectral = nullptr)
       const noexcept override {
-    if (_spectral_mode != contract::SpectralMode::none) {
+    if (is_spectral()) {
       LUISA_ASSERT(spectral != nullptr,
                    "Spectral direct-light queue requires spectral extension.");
     }
@@ -1227,29 +1237,30 @@ public:
                       runtime_capacity, k_stride_nee_throughput, slot),
                   luisa::compute::make_float4(
                       task.nee_path_throughput,
-                      spectral != nullptr ? spectral->nee_path_throughput_w
-                                          : Float{0.0f}));
+                      (spectral != nullptr && is_spectral() &&
+                       _spectrum->dimension() >= 4u)
+                          ? spectral->nee_path_throughput.lane(3u)
+                          : Float{0.0f}));
         if (_has_fallback_light_shader) {
           buf.write(slot_byte_offset<luisa::float4>(
                         runtime_capacity, k_stride_fallback_light, slot),
                     luisa::compute::make_float4(
                         task.light_shader,
-                        spectral != nullptr ? spectral->light_shader_w
-                                            : Float{0.0f}));
+                        (spectral != nullptr && is_spectral() &&
+                         _spectrum->dimension() >= 4u)
+                            ? spectral->light_shader.lane(3u)
+                            : Float{0.0f}));
         }
       };
-      if (_spectral_mode == contract::SpectralMode::hero4) {
-        const auto initial_w = select(spectral->unshadowed_contribution_w,
-                                      spectral->shadow_throughput_w,
-                                      is_const_light);
-        buf.write(slot_byte_offset<luisa::float4>(
-                      runtime_capacity, stride_spectral(), slot),
-                  luisa::compute::make_float4(initial_w, spectral->u_lambda,
-                                              0.0f, 0.0f));
-      } else if (_spectral_mode == contract::SpectralMode::xyz3) {
-        buf.write(slot_byte_offset<float>(runtime_capacity, stride_spectral(),
-                                          slot),
-                  spectral->u_lambda);
+      if (is_spectral()) {
+        const auto initial_spec =
+            spec_select(spectral->unshadowed_contribution,
+                        spectral->shadow_throughput, is_const_light);
+        _spectrum->pack_direct_light_ext(
+            buf, runtime_capacity, slot, stride_spectral(), initial_spec,
+            &spectral->nee_path_throughput,
+            _has_fallback_light_shader ? &spectral->light_shader : nullptr,
+            spectral->u_lambda);
       }
       tokens.write(slot, token);
       if (_warp_size == 32u) {
@@ -1402,7 +1413,6 @@ public:
                              luisa::compute::BufferView<luisa::uint>,
                              luisa::compute::BufferView<luisa::float4>,
                              const std::uint32_t &, const std::uint32_t &,
-                             luisa::compute::BufferView<luisa::float4>,
                              luisa::compute::BufferView<float>,
                              const RenderKernelParameters &parameters) noexcept override {
     if (_vt_cache && _host_counts[4u] != 0u &&
@@ -1594,14 +1604,13 @@ public:
                       luisa::compute::BufferView<luisa::float4> path_trace,
                       const std::uint32_t &sample_first,
                       const std::uint32_t &samples,
-                      luisa::compute::BufferView<luisa::float4> sobol_table,
                       luisa::compute::BufferView<float> filter_table,
                       const RenderKernelParameters &parameters) noexcept override {
     auto commands = luisa::compute::CommandList::create(3u);
     encode_dispatch_stage(stage, stream, commands, combined, normal, albedo,
                           light_passes, sample_count, volume_guiding_raw,
                           volume_guiding_count, path_trace, sample_first,
-                          samples, sobol_table, filter_table, parameters);
+                          samples, filter_table, parameters);
     stream << commands.commit();
   }
 
@@ -1613,7 +1622,7 @@ public:
                 luisa::compute::BufferView<luisa::float4>,
                 luisa::compute::BufferView<luisa::uint>,
                 luisa::compute::BufferView<luisa::float4>, const std::uint32_t &,
-                const std::uint32_t &, luisa::compute::BufferView<luisa::float4>,
+                const std::uint32_t &,
                 luisa::compute::BufferView<float>,
                 const RenderKernelParameters &) noexcept override {
     LUISA_ERROR("A multi-stage shadow pool requires stage-aware wavefront scheduling.");

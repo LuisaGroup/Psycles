@@ -8,6 +8,7 @@ import bpy
 from bpy.props import (
     BoolProperty,
     EnumProperty,
+    FloatProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
@@ -128,11 +129,99 @@ class PsyclesSceneSettings(bpy.types.PropertyGroup):
         description="Evaluate shadow/NEE rays in a dedicated staged queue",
         default=True,
     )
+    spectrum_model: EnumProperty(
+        name="Spectrum Model",
+        description="Spectral transport representation used by the renderer",
+        items=[
+            ("SRGB", "sRGB (RGB)", "Standard 3-channel linear sRGB transport"),
+            (
+                "XYZ3",
+                "CIE XYZ 3-Channel",
+                "3-channel CIE XYZ importance-sampled spectral transport",
+            ),
+            (
+                "HERO_4",
+                "Hero Wavelength (4)",
+                "4-wavelength Hero Wavelength Spectral Sampling",
+            ),
+            (
+                "HERO_8",
+                "Hero Wavelength (8)",
+                "8-wavelength Hero Wavelength Spectral Sampling",
+            ),
+            (
+                "ONE",
+                "Single Wavelength",
+                "1-wavelength single-hero spectral transport",
+            ),
+        ],
+        default="SRGB",
+    )
+    sampler_model: EnumProperty(
+        name="Sampler",
+        description="Pixel and bounce sample sequence generator",
+        items=[
+            (
+                "TABULATED_SOBOL",
+                "Tabulated Sobol",
+                "Cycles 5.3 parity tabulated Sobol sequence",
+            ),
+            (
+                "SOBOL_BURLEY",
+                "Sobol-Burley",
+                "Zero-table Owen-scrambled Sobol-Burley sequence",
+            ),
+            (
+                "PMJ02BN",
+                "PMJ02BN",
+                "Progressive multi-jittered blue-noise sequence",
+            ),
+            (
+                "INDEPENDENT",
+                "Independent",
+                "Independent counter-based hash RNG",
+            ),
+        ],
+        default="TABULATED_SOBOL",
+    )
+    caustics_method: EnumProperty(
+        name="Caustics Method",
+        description="Guided specular caustic path solver",
+        items=[
+            ("NONE", "None", "Disable manifold/SMS caustic solver"),
+            ("MNEE", "MNEE", "Manifold Next Event Estimation"),
+            ("SMS", "SMS", "Specular Manifold Sampling"),
+        ],
+        default="NONE",
+    )
+    sms_unbiased: BoolProperty(
+        name="SMS Unbiased",
+        description="Use unbiased multi-trial reciprocal probability estimation for SMS",
+        default=True,
+    )
+    sms_max_trials: IntProperty(
+        name="SMS Max Trials",
+        description="Maximum manifold Newton trials per SMS caustic evaluation",
+        default=16,
+        min=1,
+        max=256,
+    )
+
+
+class PsyclesMaterialSettings(bpy.types.PropertyGroup):
+    dispersion_abbe: FloatProperty(
+        name="Dispersion Abbe",
+        description="Abbe number for chromatic dispersion (0 disables dispersion)",
+        default=0.0,
+        min=0.0,
+        max=200.0,
+    )
 
 
 _CLASSES = (
     PsyclesAddonPreferences,
     PsyclesSceneSettings,
+    PsyclesMaterialSettings,
 )
 
 
@@ -140,9 +229,12 @@ def register() -> None:
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.psycles = PointerProperty(type=PsyclesSceneSettings)
+    bpy.types.Material.psycles = PointerProperty(type=PsyclesMaterialSettings)
 
 
 def unregister() -> None:
+    if hasattr(bpy.types.Material, "psycles"):
+        del bpy.types.Material.psycles
     if hasattr(bpy.types.Scene, "psycles"):
         del bpy.types.Scene.psycles
     for cls in reversed(_CLASSES):

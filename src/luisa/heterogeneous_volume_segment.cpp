@@ -1084,7 +1084,8 @@ class HeterogeneousVolumeSegmentComponentImpl final
                         coefficients.sigma_s = make_float3(0.0f);
                         coefficients.has_scatter = false;
                         if (coefficients.spectral_sigma_s.has_value()) {
-                            *coefficients.spectral_sigma_s = make_float4(0.0f);
+                            *coefficients.spectral_sigma_s = SampledSpectrum::zero(
+                                coefficients.spectral_sigma_s->dim());
                         }
                     };
                     const auto collision =
@@ -1177,7 +1178,15 @@ class HeterogeneousVolumeSegmentComponentImpl final
             indirect_distance = input.ray_maximum;
         };
 
-        VolumeCoefficients selected_coefficients = VolumeCoefficients::zero(true);
+        Float3 sc_sigma_t = make_float3(0.0f);
+        Float3 sc_sigma_s = make_float3(0.0f);
+        Float3 sc_emission = make_float3(0.0f);
+        Bool sc_has_ext = false;
+        Bool sc_has_scat = false;
+        Bool sc_has_em = false;
+        Float4 sc_spec_t = make_float4(0.0f);
+        Float4 sc_spec_s = make_float4(0.0f);
+        Float4 sc_spec_e = make_float4(0.0f);
         VolumePhaseSetSample phase{
             .direction = input.phase_axis,
             .pdf = 0.0f,
@@ -1188,10 +1197,38 @@ class HeterogeneousVolumeSegmentComponentImpl final
             .valid = false};
         $if(indirect_selected) {
             VolumePhaseSet phases{_closure_allocation_budget};
-            selected_coefficients =
+            const auto ev_coefficients =
                 input.collisions.evaluate(indirect_distance, true, &phases);
+            sc_sigma_t = ev_coefficients.sigma_t;
+            sc_sigma_s = ev_coefficients.sigma_s;
+            sc_emission = ev_coefficients.emission;
+            sc_has_ext = ev_coefficients.has_extinction;
+            sc_has_scat = ev_coefficients.has_scatter;
+            sc_has_em = ev_coefficients.has_emission;
+            if (ev_coefficients.spectral_sigma_t.has_value()) {
+                sc_spec_t = ev_coefficients.spectral_sigma_t->chunk_at(0u);
+            }
+            if (ev_coefficients.spectral_sigma_s.has_value()) {
+                sc_spec_s = ev_coefficients.spectral_sigma_s->chunk_at(0u);
+            }
+            if (ev_coefficients.spectral_emission.has_value()) {
+                sc_spec_e = ev_coefficients.spectral_emission->chunk_at(0u);
+            }
             phase = phases.sample(input.phase_axis, input.phase_random);
         };
+        VolumeCoefficients selected_coefficients{
+            .sigma_t = sc_sigma_t,
+            .sigma_s = sc_sigma_s,
+            .emission = sc_emission,
+            .has_extinction = sc_has_ext,
+            .has_scatter = sc_has_scat,
+            .has_emission = sc_has_em};
+        selected_coefficients.spectral_sigma_t.emplace(
+            SampledSpectrum::from_vec4(sc_spec_t));
+        selected_coefficients.spectral_sigma_s.emplace(
+            SampledSpectrum::from_vec4(sc_spec_s));
+        selected_coefficients.spectral_emission.emplace(
+            SampledSpectrum::from_vec4(sc_spec_e));
         const auto scattered = indirect_selected & phase.valid;
 
         const auto sampling = direct.sampling();
@@ -1217,11 +1254,13 @@ class HeterogeneousVolumeSegmentComponentImpl final
             const auto equiangular = sampling.method == volume_sample_equiangular;
             $if(equiangular) {
                 const auto direct_sigma_t =
-                    direct_coefficients.spectral_sigma_t.value_or(
-                        make_float4(direct_coefficients.sigma_t, 0.0f));
+                    direct_coefficients.spectral_sigma_t.has_value()
+                        ? direct_coefficients.spectral_sigma_t->chunk_at(0u)
+                        : make_float4(direct_coefficients.sigma_t, 0.0f);
                 const auto direct_sigma_s =
-                    direct_coefficients.spectral_sigma_s.value_or(
-                        make_float4(direct_coefficients.sigma_s, 0.0f));
+                    direct_coefficients.spectral_sigma_s.has_value()
+                        ? direct_coefficients.spectral_sigma_s->chunk_at(0u)
+                        : make_float4(direct_coefficients.sigma_s, 0.0f);
                 const auto has_scatter =
                     direct_coefficients.has_scatter &
                     select(any(direct_sigma_s != make_float4(0.0f)),

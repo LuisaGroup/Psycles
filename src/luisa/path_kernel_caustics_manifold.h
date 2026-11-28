@@ -3,7 +3,7 @@
 #include "path_tracer_geometry.h"
 #include "path_kernel_direct_light_task.h"
 
-#include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/spectrum.h>
 
 #include <cstdint>
 #include <memory>
@@ -75,7 +75,9 @@ public:
   virtual ~CausticsTaskSink() noexcept = default;
   virtual void emit(
       Var<CausticTaskCall> task,
-      Expr<std::uint32_t> runtime_capacity) const noexcept = 0;
+      Expr<std::uint32_t> runtime_capacity,
+      const SampledSpectrum *ext_path_throughput = nullptr,
+      const SampledSpectrum *ext_light_shader = nullptr) const noexcept = 0;
 };
 
 struct CausticsTaskEvaluator {
@@ -83,10 +85,8 @@ struct CausticsTaskEvaluator {
   ClampLightContributionCallable clamp_contribution;
   LightComponentRatioCallable light_component_ratio;
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;
-  std::shared_ptr<const cycles_spectrum::SpectralTablesGpu> spectral_tables;
+  std::shared_ptr<const SpectrumInstance> spectrum;
   CameraProjection camera_projection{CameraProjection::perspective};
-  bool spectral_rendering{false};
-  contract::SpectralMode spectral_mode{contract::SpectralMode::none};
   bool volume_guiding{false};
   bool reflective_caustics{true};
   bool refractive_caustics{true};
@@ -94,22 +94,32 @@ struct CausticsTaskEvaluator {
   bool sms_unbiased{true};
   std::uint32_t sms_max_trials{8u};
 
+  [[nodiscard]] bool is_spectral() const noexcept {
+    return spectrum && spectrum->is_spectral();
+  }
+
   [[nodiscard]] Float3 evaluate(
       const Var<CausticTaskCall> &task,
       const Var<RenderKernelParameters> &parameters,
       Bool &valid,
       Float3 *out_diffuse_weight = nullptr,
-      Float3 *out_glossy_weight = nullptr) const noexcept;
+      Float3 *out_glossy_weight = nullptr,
+      const SampledSpectrum *ext_path_throughput = nullptr,
+      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
 
   void evaluate_and_accumulate_atomic(
       const Var<CausticTaskCall> &task,
       const DirectLightTaskFilm &film,
-      const Var<RenderKernelParameters> &parameters) const noexcept;
+      const Var<RenderKernelParameters> &parameters,
+      const SampledSpectrum *ext_path_throughput = nullptr,
+      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
 
   void evaluate_and_accumulate_sample(
       PathSampleContext &sample,
       const Var<CausticTaskCall> &task,
-      const Var<RenderKernelParameters> &parameters) const noexcept;
+      const Var<RenderKernelParameters> &parameters,
+      const SampledSpectrum *ext_path_throughput = nullptr,
+      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
 };
 
 [[nodiscard]] CausticsTaskEvaluator

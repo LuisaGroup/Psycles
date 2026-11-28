@@ -250,6 +250,27 @@ def _collect_passes(
     return passes
 
 
+def _render_params_signature(scene: Any | None) -> tuple[Any, ...]:
+    if scene is None:
+        return ()
+    cycles = getattr(scene, "cycles", None)
+    ps = getattr(scene, "psycles", None)
+    return (
+        bool(getattr(scene.render, "film_transparent", False)),
+        str(getattr(cycles, "pixel_filter_type", "")) if cycles is not None else "",
+        float(getattr(cycles, "filter_width", 0.0)) if cycles is not None else 0.0,
+        int(getattr(cycles, "seed", 0)) if cycles is not None else 0,
+        bool(getattr(cycles, "use_animated_seed", False)) if cycles is not None else False,
+        str(getattr(ps, "spectrum_model", "SRGB")) if ps is not None else "SRGB",
+        str(getattr(ps, "sampler_model", "TABULATED_SOBOL"))
+        if ps is not None
+        else "TABULATED_SOBOL",
+        str(getattr(ps, "caustics_method", "NONE")) if ps is not None else "NONE",
+        bool(getattr(ps, "sms_unbiased", True)) if ps is not None else True,
+        int(getattr(ps, "sms_max_trials", 16)) if ps is not None else 16,
+    )
+
+
 def _make_render_params(
     *,
     full_width: int,
@@ -269,6 +290,12 @@ def _make_render_params(
     override_transparent_bg = 0
     alpha_thresh = 0.5
     override_alpha_thresh = 0
+    spectrum_model = bridge.PSYCLES_SPECTRUM_FROM_SCENE
+    sampler_model = bridge.PSYCLES_SAMPLER_FROM_SCENE
+    caustics_method = bridge.PSYCLES_CAUSTICS_FROM_SCENE
+    sms_unbiased = 1
+    override_sms_unbiased = 0
+    sms_max_trials = 0
 
     if scene is not None:
         transparent_bg = 1 if bool(getattr(scene.render, "film_transparent", False)) else 0
@@ -287,6 +314,23 @@ def _make_render_params(
                 bool(getattr(cycles, "use_animated_seed", False)),
             )
             override_seed = 1
+        ps = getattr(scene, "psycles", None)
+        if ps is not None:
+            spectrum_model = bridge.SPECTRUM_MODEL_MAP.get(
+                str(getattr(ps, "spectrum_model", "SRGB")),
+                bridge.PSYCLES_SPECTRUM_FROM_SCENE,
+            )
+            sampler_model = bridge.SAMPLER_MODEL_MAP.get(
+                str(getattr(ps, "sampler_model", "TABULATED_SOBOL")),
+                bridge.PSYCLES_SAMPLER_FROM_SCENE,
+            )
+            caustics_method = bridge.CAUSTICS_METHOD_MAP.get(
+                str(getattr(ps, "caustics_method", "NONE")),
+                bridge.PSYCLES_CAUSTICS_FROM_SCENE,
+            )
+            sms_unbiased = 1 if bool(getattr(ps, "sms_unbiased", True)) else 0
+            override_sms_unbiased = 1
+            sms_max_trials = max(1, int(getattr(ps, "sms_max_trials", 16)))
     if view_layer is not None:
         alpha_thresh = max(
             0.0, min(1.0, float(getattr(view_layer, "pass_alpha_threshold", 0.5)))
@@ -309,6 +353,13 @@ def _make_render_params(
         pass_alpha_threshold=alpha_thresh,
         override_pass_alpha_threshold=override_alpha_thresh,
         reserved=(ctypes.c_uint8 * 3)(0, 0, 0),
+        spectrum_model=spectrum_model,
+        sampler_model=sampler_model,
+        caustics_method=caustics_method,
+        sms_unbiased=sms_unbiased,
+        override_sms_unbiased=override_sms_unbiased,
+        reserved_v2=(ctypes.c_uint8 * 3)(0, 0, 0),
+        sms_max_trials=sms_max_trials,
     )
 
 
@@ -362,6 +413,7 @@ class _ViewportState:
         self.engine: bridge.PsyclesEngine | None = None
         self.engine_key: tuple[Any, ...] | None = None
         self.camera_sig: tuple[Any, ...] | None = None
+        self.render_params_sig: tuple[Any, ...] | None = None
         self.rgba: np.ndarray[Any, np.dtype[np.float32]] | None = None
         self.rgba_size: tuple[int, int] = (0, 0)
         self.frame_gen: int = 0
@@ -816,6 +868,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
         )
         engine_cfg = _engine_settings_from_scene(scene)
         engine_key = tuple(sorted(engine_cfg.items()))
+        params_sig = _render_params_signature(scene)
         params = _make_render_params(
             full_width=width, full_height=height, scene=scene, view_layer=view_layer
         )
@@ -835,11 +888,13 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
         if has_live_viewport and _updates_are_camera_only(depsgraph):
             if (
                 cam_sig != st.camera_sig
+                or params_sig != st.render_params_sig
                 or st.target_samples != target_samples
                 or st.start_samples != start_samples
                 or st.last_size != (width, height)
             ):
                 st.camera_sig = cam_sig
+                st.render_params_sig = params_sig
                 st.last_size = (width, height)
                 st.start_samples = start_samples
                 st.apply_camera_change(capi_cam, params, target_samples, start_samples)
@@ -865,6 +920,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
         if has_live_viewport and st.task_content_hash == content_hash:
             if (
                 cam_sig == st.camera_sig
+                and params_sig == st.render_params_sig
                 and st.target_samples == target_samples
                 and st.start_samples == start_samples
                 and st.last_size == (width, height)
@@ -872,6 +928,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
             ):
                 return
             st.camera_sig = cam_sig
+            st.render_params_sig = params_sig
             st.last_size = (width, height)
             st.start_samples = start_samples
             if st.apply_camera_change(capi_cam, params, target_samples, start_samples):
@@ -883,6 +940,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
         st.engine = engine
         st.engine_key = engine_key
         st.camera_sig = cam_sig
+        st.render_params_sig = params_sig
         st.last_size = (width, height)
         st.rendered_samples = 0
         st.target_samples = target_samples
@@ -968,10 +1026,14 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
         _json_cam, capi_cam, cam_sig = scene_sync.extract_viewport_camera(
             region, v3d, rv3d, scene, depsgraph
         )
+        params_sig = _render_params_signature(scene)
         if (
-            cam_sig != st.camera_sig or st.last_size != (width, height)
+            cam_sig != st.camera_sig
+            or params_sig != st.render_params_sig
+            or st.last_size != (width, height)
         ) and (st.task is not None or st.cache_entry is not None):
             st.camera_sig = cam_sig
+            st.render_params_sig = params_sig
             st.last_size = (width, height)
             params = _make_render_params(
                 full_width=width, full_height=height, scene=scene, view_layer=view_layer

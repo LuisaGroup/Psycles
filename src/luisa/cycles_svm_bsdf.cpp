@@ -184,7 +184,10 @@ void assign(BsdfSpectralEvaluation &destination,
   destination.value = source.value;
   destination.pdf = source.pdf;
   if (destination.lane_pdf.has_value()) {
-    *destination.lane_pdf = source.lane_pdf.value_or(make_float4(source.pdf));
+    *destination.lane_pdf = source.lane_pdf.has_value()
+                                ? *source.lane_pdf
+                                : SampledSpectrum::constant(
+                                      destination.value.dim(), source.pdf);
   }
 }
 
@@ -198,7 +201,10 @@ void assign(BsdfSpectralSample &destination,
   destination.label = source.label;
   destination.terminated_secondary = source.terminated_secondary;
   if (destination.lane_pdf.has_value()) {
-    *destination.lane_pdf = source.lane_pdf.value_or(make_float4(source.pdf));
+    *destination.lane_pdf = source.lane_pdf.has_value()
+                                ? *source.lane_pdf
+                                : SampledSpectrum::constant(
+                                      destination.value.dim(), source.pdf);
   }
 }
 
@@ -935,7 +941,7 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
 BsdfSpectralSample bsdf_sample_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> random,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     ClosureTypeMask closure_types) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -944,7 +950,7 @@ BsdfSpectralSample bsdf_sample_spectral(
           ? select(shader_data.Ng, common.N,
                    is_curve(kernel_globals, shader_data))
           : shader_data.Ng;
-  BsdfSpectralSample result{.value = make_float4(0.0f),
+  BsdfSpectralSample result{.value = spectrum.zero(),
                             .wo = make_float3(0.0f),
                             .pdf = 0.0f,
                             .sampled_roughness = make_float2(0.0f),
@@ -952,22 +958,21 @@ BsdfSpectralSample bsdf_sample_spectral(
                             .label = closure_type::label_none,
                             .terminated_secondary = false};
   if (kernel_globals.xyz3_rough_dispersion()) {
-    result.lane_pdf.emplace(make_float4(0.0f));
+    result.lane_pdf.emplace(spectrum.zero());
   }
   const Float abbe = kernel_globals.has_dispersive_materials()
                          ? kernel_globals.shader_dispersion_abbe(
                                shader_data.shader)
                          : Float{0.0f};
   const auto to_spec_eval = [&](const BsdfSample &s) noexcept {
-    result.value = cycles_spectrum::rgb_to_spectrum_reflectance(
-        *spectral.tables, s.value, spectral.wavelengths.lambdas);
+    result.value = spectrum.decode_reflectance_eval(s.value, swl);
     result.wo = s.wo;
     result.pdf = s.pdf;
     result.sampled_roughness = s.sampled_roughness;
     result.eta = s.eta;
     result.label = s.label;
     if (result.lane_pdf.has_value()) {
-      *result.lane_pdf = make_float4(s.pdf);
+      *result.lane_pdf = spectrum.constant(s.pdf);
     }
   };
   Bool applied_tail = false;
@@ -981,7 +986,8 @@ BsdfSpectralSample bsdf_sample_spectral(
           assign(result,
                  bsdf_microfacet_ggx_sample_spectral(
                      kernel_globals, pool.microfacet(closure_index),
-                     geometric_normal, shader_data.wi, random, spectral, abbe));
+                     geometric_normal, shader_data.wi, random, spectrum, swl,
+                     abbe));
         });
     if (closure_enabled(closure_types,
                         closure_type::type_thin_glass_transmission)) {
@@ -989,7 +995,8 @@ BsdfSpectralSample bsdf_sample_spectral(
         assign(result,
                bsdf_thin_glass_transmission_sample_spectral(
                    kernel_globals, pool.microfacet(closure_index),
-                   geometric_normal, shader_data.wi, random, spectral, abbe));
+                   geometric_normal, shader_data.wi, random, spectrum, swl,
+                   abbe));
       };
     }
     closure_cases(
@@ -1001,7 +1008,8 @@ BsdfSpectralSample bsdf_sample_spectral(
           assign(result,
                  bsdf_microfacet_beckmann_sample_spectral(
                      kernel_globals, pool.microfacet(closure_index),
-                     geometric_normal, shader_data.wi, random, spectral, abbe));
+                     geometric_normal, shader_data.wi, random, spectrum, swl,
+                     abbe));
         });
     $default {
       // All remaining closures evaluate analytically in RGB and upsample to
@@ -1045,13 +1053,13 @@ BsdfSpectralSample bsdf_sample_spectral(
 BsdfSpectralEvaluation bsdf_eval_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
-    const cycles_spectrum::SpectralContext &spectral,
+    const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     ClosureTypeMask closure_types) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
-  BsdfSpectralEvaluation result{.value = make_float4(0.0f), .pdf = 0.0f};
+  BsdfSpectralEvaluation result{.value = spectrum.zero(), .pdf = 0.0f};
   if (kernel_globals.xyz3_rough_dispersion()) {
-    result.lane_pdf.emplace(make_float4(0.0f));
+    result.lane_pdf.emplace(spectrum.zero());
   }
   const auto bump =
       bump_shadowing_term(kernel_globals, shader_data, common, wo, true);
@@ -1071,7 +1079,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
             assign(result,
                    bsdf_microfacet_ggx_eval_spectral(
                        kernel_globals, pool.microfacet(closure_index),
-                       shader_data.wi, wo, spectral, abbe));
+                       shader_data.wi, wo, spectrum, swl, abbe));
           });
       if (closure_enabled(closure_types,
                           closure_type::type_thin_glass_transmission)) {
@@ -1079,7 +1087,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
           assign(result,
                  bsdf_thin_glass_transmission_eval_spectral(
                      kernel_globals, pool.microfacet(closure_index),
-                     shader_data.wi, wo, spectral, abbe));
+                     shader_data.wi, wo, spectrum, swl, abbe));
         };
       }
       closure_cases(
@@ -1091,18 +1099,17 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
             assign(result,
                    bsdf_microfacet_beckmann_eval_spectral(
                        kernel_globals, pool.microfacet(closure_index),
-                       shader_data.wi, wo, spectral, abbe));
+                       shader_data.wi, wo, spectrum, swl, abbe));
           });
       $default {
         const auto non_microfacet_types =
             closure_types & ~spectral_microfacet_type_mask;
         const auto eval_rgb = bsdf_eval(kernel_globals, shader_data,
                                         closure_index, wo, non_microfacet_types);
-        result.value = cycles_spectrum::rgb_to_spectrum_reflectance(
-            *spectral.tables, eval_rgb.value, spectral.wavelengths.lambdas);
+        result.value = spectrum.decode_reflectance_eval(eval_rgb.value, swl);
         result.pdf = eval_rgb.pdf;
         if (result.lane_pdf.has_value()) {
-          *result.lane_pdf = make_float4(eval_rgb.pdf);
+          *result.lane_pdf = spectrum.constant(eval_rgb.pdf);
         }
         applied_tail = true;
       };
