@@ -1,0 +1,312 @@
+#pragma once
+
+#include "path_kernel_direct_light_task.h"
+#include "path_kernel_scene_geometry_plan.h"
+#include "path_kernel_stage_policy.h"
+#include "path_kernel_volume_state.h"
+#include "path_tracer_camera.h"
+#include "path_tracer_environment.h"
+#include "path_tracer_geometry.h"
+#include "path_tracer_light_distribution.h"
+#include "path_tracer_light_tree.h"
+#include "path_tracer_lighting.h"
+#include "path_tracer_surfaces.h"
+
+#include <psycles/luisa/integrator.h>
+#include <psycles/luisa/sampler.h>
+#include <psycles/luisa/spectrum.h>
+#include <psycles/luisa/surface_ray.h>
+#include <psycles/luisa/volume_guiding.h>
+#include <psycles/sampling/light_distribution.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+namespace luisa::compute {
+template <typename T> class Coroutine;
+}// namespace luisa::compute
+
+namespace psycles::luisa_backend::detail {
+
+class CausticsTaskSink;
+struct CausticsTaskEvaluator;
+class DirectLightTraceRecorder;
+struct MegakernelStageProfileState;
+
+using RenderKernelSignature = void(Buffer<luisa::float4>, Buffer<luisa::float4>,
+                                   Buffer<luisa::float4>, Buffer<luisa::float4>,
+                                   Buffer<luisa::uint>, Buffer<luisa::float4>,
+                                   Buffer<luisa::uint>, Buffer<luisa::float4>,
+                                   std::uint32_t, std::uint32_t,
+                                   Buffer<float>,
+    RenderKernelParameters);
+
+template <typename Signature> struct RenderProgramTypes;
+
+template <typename... Args> struct RenderProgramTypes<void(Args...)> {
+    using SerialKernel = luisa::compute::Kernel2D<Args...>;
+    using SerialCompiledShader = luisa::compute::Shader2D<Args...>;
+    using SampleKernel = luisa::compute::Kernel3D<Args...>;
+    using SampleCompiledShader = luisa::compute::Shader3D<Args...>;
+    using Coroutine = luisa::compute::Coroutine<void(Args...)>;
+};
+
+using RenderSerialKernel =
+    RenderProgramTypes<RenderKernelSignature>::SerialKernel;
+using RenderSerialCompiledShader =
+    RenderProgramTypes<RenderKernelSignature>::SerialCompiledShader;
+using RenderSampleKernel =
+    RenderProgramTypes<RenderKernelSignature>::SampleKernel;
+using RenderSampleCompiledShader =
+    RenderProgramTypes<RenderKernelSignature>::SampleCompiledShader;
+using RenderCoroutine = RenderProgramTypes<RenderKernelSignature>::Coroutine;
+
+// All data in this object exists on the host while Luisa records the kernel
+// AST. Components may use ordinary C++ dispatch over it; the device still sees
+// one fused path-tracing kernel and no extra Callable boundary.
+struct PathKernelConfig {
+    std::shared_ptr<LuisaSceneData> scene;
+    CameraProjection camera_projection;
+    bool camera_depth_of_field{};
+    std::uint32_t camera_aperture_blades{};
+    float camera_aperture_rotation{};
+    bool next_event_estimation{};
+    bool use_light_tree{};
+    bool reflective_caustics{};
+    bool refractive_caustics{};
+    bool has_filter_glossy{true};
+    bool has_subsurface{};
+    // Host/JIT capability only: the authored bounce count remains a kernel
+    // parameter, while a scene with replacement Fast GI disabled records no
+    // AO-bounce predicate, object-distance load, or endpoint transfer at all.
+    bool ambient_occlusion_bounce_approximation{};
+    bool path_trace_enabled{};
+    // Host/JIT diagnostic policy. When false, no histogram operation or
+    // device-side enable predicate is recorded. The base addresses a private
+    // suffix of the existing diagnostic buffer and is independent of image
+    // dimensions and dispatch chunking.
+    bool surface_closure_count_histogram_enabled{};
+    std::uint32_t surface_closure_count_histogram_base{};
+    bool staged_surface_sorting{};
+    // Graph/persistent compatibility paths retain the legacy export ABI.
+    // Host wavefront uses the application's typed Extension/Handler instead.
+    bool staged_surface_sort_annotation{};
+  // Optional host/JIT execution policy. When present, the canonical direct-
+  // light transport stage publishes its reduced visibility task instead of
+  // evaluating it inline. The material/lighting algorithm remains the same
+  // PathKernelPipeline in both cases.
+  std::shared_ptr<const DirectLightTaskSink> direct_light_task_sink;
+  std::shared_ptr<const CausticsTaskSink> caustics_task_sink;
+    std::uint32_t volume_stack_size{};
+    std::uint32_t transparent_max_bounces{~0u};
+    std::uint32_t max_volume_shadow_steps{1024u};
+    bool camera_may_be_inside_volume{};
+  std::shared_ptr<const SamplerInstance> sampler;
+  std::shared_ptr<const PathVolumeStateComponent> volume_state;
+    LightTransportCallables light_transport;
+    LightDistributionSampleCallable light_distribution_sample;
+    LightTreeCallables light_tree;
+    SurfaceCallables surfaces;
+    std::shared_ptr<const BackgroundSamplingDistribution> background_sampling;
+    std::shared_ptr<const VolumeMajorantRuntime> volume_majorants;
+    // Returns the bounded hit batch as a complete value. Split kernels retain
+    // that value across INTERSECT_SHADOW -> SHADE_SHADOW; synchronous consumers
+    // keep it local. Storage policy is selected while recording the DSL.
+    std::shared_ptr<const ShadowIntersectionComponent> intersect_shadow;
+    EvaluateShadowSurfaceCallable shade_shadow_surface;
+    TraceShadowCallable trace_shadow;
+    const luisa::compute::Buffer<luisa::ulong> *megakernel_stage_profile_buffer{
+        nullptr};
+    bool enable_virtual_texture_cache{false};
+    std::shared_ptr<const SpectrumInstance> spectrum;
+    std::shared_ptr<const IntegratorInstance> integrator;
+    bool xyz3_force_collapse{false};
+    RenderTuningConfig tuning{};
+    contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
+    bool sms_unbiased{true};
+    std::uint32_t sms_max_trials{8u};
+
+    [[nodiscard]] bool is_spectral() const noexcept {
+        return spectrum && spectrum->is_spectral();
+    }
+    [[nodiscard]] std::uint32_t spectral_dimension() const noexcept {
+        return spectrum ? spectrum->dimension() : 3u;
+    }
+    [[nodiscard]] bool is_xyz3() const noexcept {
+        return spectrum && spectrum->is_xyz3();
+    }
+    [[nodiscard]] bool needs_wavefront_pdf_ratio() const noexcept {
+        return spectrum && scene &&
+               spectrum->needs_wavefront_pdf_ratio(
+                   scene->has_dispersive_materials);
+    }
+    [[nodiscard]] bool needs_rough_dispersion_lane_pdf() const noexcept {
+        return spectrum && scene &&
+               spectrum->needs_rough_dispersion_lane_pdf(
+                   scene->has_dispersive_materials);
+    }
+
+    [[nodiscard]] bool caustics_active() const noexcept {
+        return (caustics_method == contract::CausticsMethod::mnee ||
+                caustics_method == contract::CausticsMethod::sms) &&
+               scene && scene->scene_has_mnee_caustics();
+    }
+    [[nodiscard]] bool caustics_is_sms() const noexcept {
+        return caustics_method == contract::CausticsMethod::sms &&
+               scene && scene->scene_has_mnee_caustics() &&
+               scene->caustics_caster_triangle_count > 0u;
+    }
+};
+
+struct MegakernelStageProfileState {
+    static constexpr std::uint32_t stage_setup_and_film = 0u;
+    static constexpr std::uint32_t stage_closest_trace = 1u;
+    static constexpr std::uint32_t stage_volume_and_background = 2u;
+    static constexpr std::uint32_t stage_surface_geometry = 3u;
+    static constexpr std::uint32_t stage_surface_svm_shading = 4u;
+    static constexpr std::uint32_t stage_nee_light_and_bsdf_eval = 5u;
+    static constexpr std::uint32_t stage_bsdf_scatter = 6u;
+    static constexpr std::uint32_t stage_shadow_trace = 7u;
+    static constexpr std::uint32_t stage_subsurface_trace = 8u;
+    static constexpr std::uint32_t stage_shadow_light_nee = 9u;
+    static constexpr std::uint32_t stage_count = 10u;
+
+    static constexpr std::uint32_t count_closest_traces = 0u;
+    static constexpr std::uint32_t count_surface_shades = 1u;
+    static constexpr std::uint32_t count_nee_evals = 2u;
+    static constexpr std::uint32_t count_shadow_traces = 3u;
+    static constexpr std::uint32_t count_subsurface_traces = 4u;
+    static constexpr std::uint32_t counter_count = 5u;
+    static constexpr std::uint32_t stripe_stride = 16u;
+    static constexpr std::uint32_t stripe_count = 64u;
+
+    luisa::compute::ArrayVar<luisa::ulong, stage_count> cycles;
+    luisa::compute::ArrayVar<luisa::ulong, counter_count> counts;
+    luisa::compute::ULong t_last;
+    luisa::compute::UInt current_stage;
+
+    void enter(std::uint32_t next_stage) noexcept {
+        const auto now = luisa::compute::device_clock();
+        cycles[current_stage] += now - t_last;
+        t_last = now;
+        current_stage = next_stage;
+    }
+
+    void bump(std::uint32_t counter_index) noexcept {
+        counts[counter_index] += 1ull;
+    }
+};
+
+// A zero scene population is an exact proof that the corresponding emitter
+// kind can never be returned by either the flat distribution or the light
+// tree. Keep this as a host-stage plan: recording a device-side kind check for
+// a provably absent emitter still retains the complete component AST and makes
+// kernel size depend on unsupported alternatives rather than scene
+// capabilities. Positive populations remain conservative because individual
+// zero-weight emitters are intentionally not inferred from aggregate counts.
+struct DirectLightingStagePlan {
+    bool environment{};
+    bool emissive_mesh{};
+    bool analytic{};
+
+    [[nodiscard]] constexpr std::size_t size() const noexcept {
+        return static_cast<std::size_t>(environment) +
+               static_cast<std::size_t>(emissive_mesh) +
+               static_cast<std::size_t>(analytic);
+    }
+
+    // Proposal generation is specialized per reachable emitter kind, but
+    // every accepted proposal has the same shadow-transport continuation.
+    // The continuation is therefore recorded exactly once whenever at least
+    // one proposal stage exists, independently of the number of kinds.
+  [[nodiscard]] constexpr std::size_t transport_stage_count() const noexcept {
+        return size() == 0u ? 0u : 1u;
+    }
+};
+
+struct PathKernelSceneStagePlan {
+    // Analytic lamps are transparent path endpoints in Cycles, independently
+    // of whether next-event estimation is enabled. A zero uploaded population
+    // proves that neither the software intersection loop nor forward-light
+    // shading can be reached.
+    bool analytic_light_endpoints{};
+    SceneTraversalStagePlan traversal{};
+    DirectLightingStagePlan direct_lighting{};
+};
+
+[[nodiscard]] constexpr DirectLightingStagePlan
+make_direct_lighting_stage_plan(bool next_event_estimation,
+    bool environment_in_distribution,
+    std::uint32_t emissive_triangle_count,
+    std::uint32_t analytic_light_count) noexcept {
+  return {.environment = next_event_estimation && environment_in_distribution,
+        .emissive_mesh =
+              next_event_estimation && emissive_triangle_count != 0u,
+          .analytic = next_event_estimation && analytic_light_count != 0u};
+}
+
+[[nodiscard]] constexpr PathKernelSceneStagePlan
+make_path_kernel_scene_stage_plan(
+    bool next_event_estimation, bool environment_in_distribution,
+    std::uint32_t emissive_triangle_count, std::uint32_t analytic_light_count,
+    std::size_t triangle_geometry_count,
+    std::size_t curve_geometry_count,
+    std::optional<std::uint32_t> intersectable_analytic_light_count =
+        std::nullopt) noexcept {
+  const auto endpoint_light_count =
+      intersectable_analytic_light_count.value_or(analytic_light_count);
+  return {.analytic_light_endpoints = endpoint_light_count != 0u,
+          .traversal = make_scene_traversal_stage_plan(
+              triangle_geometry_count, curve_geometry_count),
+          .direct_lighting = make_direct_lighting_stage_plan(
+              next_event_estimation, environment_in_distribution,
+              emissive_triangle_count, analytic_light_count)};
+}
+
+// Exact host-stage reachability predicate for the surface -> shadow side
+// queue. A registered producer must name a materialized continuation, and a
+// queue with no possible proposal is dead work. Diagnostic path tracing stays
+// inline because its ordered event schema observes the shadow synchronously.
+[[nodiscard]] constexpr bool
+can_stage_direct_light_queue(bool requested, bool path_trace_enabled,
+                             const PathKernelSceneStagePlan &plan) noexcept {
+  return requested && !path_trace_enabled &&
+         !plan.traversal.primitives.empty() &&
+         plan.direct_lighting.transport_stage_count() != 0u;
+}
+
+// Host AST-construction state, never a device-side branch. Serial film
+// accumulation has one writer per pixel; per-sample 3D dispatch follows
+// Cycles GPU and atomically contributes each sample to the shared film.
+enum class PathFilmAccumulation : std::uint8_t {
+    serial,
+    atomic,
+    warp_reduce,
+};
+
+[[nodiscard]] inline bool simd_sample_parallel_enabled(
+    const PathKernelConfig &config) noexcept {
+    if (!config.scene || !static_cast<bool>(config.scene->device)) {
+        return false;
+    }
+    if (config.scene->device.backend_name() != "simd" ||
+        config.scene->device.compute_warp_size() != 8u ||
+        config.path_trace_enabled ||
+        config.direct_light_task_sink != nullptr) {
+        return false;
+    }
+    if (config.tuning.simd_warp_width != 8u) {
+        return false;
+    }
+    return config.tuning.simd_sample_parallel;
+}
+
+} // namespace psycles::luisa_backend::detail

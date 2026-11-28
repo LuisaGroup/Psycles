@@ -305,7 +305,7 @@ VolumeMajorantSceneComponent::plan(
                     return result;
                 }
                 const auto object =
-                    instance.cycles_object_index
+                    contract::cycles_object_index_of(instance)
                         .value_or(instance_index);
                 for (const auto material :
                      effective_materials(
@@ -345,8 +345,7 @@ VolumeMajorantSceneComponent::plan(
         if (!append_material(
                 *snapshot.world_shader,
                 result.world_range,
-                snapshot
-                    .cycles_background_object_index
+                contract::cycles_background_object_index_of(snapshot)
                     .value_or(
                         invalid_volume_identity),
                 invalid_volume_identity,

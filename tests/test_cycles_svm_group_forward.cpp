@@ -46,7 +46,8 @@ void check_literal_comparison_and_origin_hash() {
   compiler::ShaderCompiler compiler{compiler::make_core_node_registry()};
   const auto authored = compiler.compile(graph);
   require(authored.ok(), "authored graph");
-  graph.find(color)->origin = contract::ShaderNodeOrigin::blender_input_value;
+  graph.find(color)->blender_compat = contract::BlenderNodeCompatMeta{
+      .origin = contract::BlenderNodeCompatMeta::Origin::input_value};
   const auto primitive = compiler.compile(graph);
   require(primitive.ok() && authored.program->analysis().structure_signature !=
           primitive.program->analysis().structure_signature, "source origin must enter structural hash");
@@ -68,7 +69,8 @@ void check_literal_comparison_and_origin_hash() {
   auto nonfinite = original.words;
   nonfinite[weight + 1] = std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity());
   require(!constant_diffuse_literals(nonfinite, nonfinite), "non-finite fields are not literal tolerance");
-  graph.find(color)->origin = contract::ShaderNodeOrigin::blender_implicit_conversion;
+  graph.find(color)->blender_compat = contract::BlenderNodeCompatMeta{
+      .origin = contract::BlenderNodeCompatMeta::Origin::implicit_conversion};
   const auto invalid = compiler.compile(graph);
   require(invalid.ok() && !compile_shader(*invalid.program, attributes, images, ShaderCompileContext{}).valid,
           "source metadata must not turn an arbitrary node into a forwarding conversion");
@@ -89,7 +91,8 @@ void check_color_space_import() {
   input.close();
   { std::ofstream output{scene_file}; output << json; require(output.good(), "color-space test input"); }
   const auto after = psycles::adapter::load_blender_scene_bundle(bundle.path);
-  require(after.ok() && after.scene->shader_color_space.blender_luma == psycles::Vec3f{0.5f, 0.25f, 0.25f},
+  require(after.ok() && after.scene->shader_color_space.blender_compat &&
+              after.scene->shader_color_space.effective_luma_weights() == psycles::Vec3f{0.5f, 0.25f, 0.25f},
           "Blender luma must come from source metadata, not a fixed shader coefficient");
   require(after.scene->shader_color_space.xyz_to_r == before.scene->shader_color_space.xyz_to_r &&
           after.scene->shader_color_space.xyz_to_g == before.scene->shader_color_space.xyz_to_g &&

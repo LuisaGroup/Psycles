@@ -222,9 +222,10 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
       segment_count += end - first - 1u;
     }
     const auto curve_interval = curve_intervals.resolve(
-        geometry.curve_first_key.size(), geometry.cycles_curve_offset);
+        geometry.curve_first_key.size(),
+        contract::cycles_curve_offset_of(geometry));
     const auto segment_interval = segment_intervals.resolve(
-        segment_count, geometry.cycles_segment_offset);
+        segment_count, contract::cycles_segment_offset_of(geometry));
     if (!curve_interval.offset || !segment_interval.offset) {
       result.diagnostic = "Curve geometry '" + geometry.name +
                           "' has overlapping or out-of-range Cycles curve "

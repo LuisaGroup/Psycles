@@ -75,7 +75,8 @@ namespace {
   // Cycles default-light shader identity for flags, MIS and tracing.
   const auto shader_index = light.shader
       ? binding.cycles_shader_index
-      : light.cycles_shader_index.value_or(cycles_shader_identity::invalid_index);
+      : contract::cycles_shader_index_of(light).value_or(
+            cycles_shader_identity::invalid_index);
   const auto cycles_shader_id =
       shader_index != cycles_shader_identity::invalid_index
           ? cycles_shader_identity::analytic_light(
@@ -123,7 +124,7 @@ namespace {
                   .parameter_block = binding.parameter_block,
                   .cycles_object_index =
                       scene.cycles_svm->object_identities.light_indices.at(light_id),
-                  .cycles_light_group = light.cycles_light_group,
+                  .cycles_light_group = contract::cycles_light_group_of(light),
                   .cycles_shader_id = cycles_shader_id,
                   .cycles_shader_flags = cycles_shader_flags,
                   .cycles_type = cycles_shader_identity::light_type(light.type),

@@ -54,7 +54,7 @@ void run(const char *scene, const char *words, unsigned count) {
     const auto material = std::find_if(
         imported.scene->materials.begin(), imported.scene->materials.end(),
         [&](const auto &entry) {
-          return entry.second.cycles_shader_index == shader_index;
+          return ::psycles::contract::cycles_shader_index_of(entry.second) == shader_index;
         });
     require(material != imported.scene->materials.end(),
             "external material is missing");

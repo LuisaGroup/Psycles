@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include "cycles_texture_sampling.h"
 
@@ -154,13 +155,13 @@ void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
 
 } // namespace
 
-VirtualTextureCache::SampleCallable
-VirtualTextureCache::record_linear_repeat_sampler(
+VirtualTextureCache::Impl::SampleCallable
+VirtualTextureCache::Impl::record_linear_repeat_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::SampleCallable fn{
+  VirtualTextureCache::Impl::SampleCallable fn{
       [physical_tile_size, tile_border, logical_tile_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
@@ -223,13 +224,13 @@ VirtualTextureCache::record_linear_repeat_sampler(
   return fn;
 }
 
-VirtualTextureCache::SampleCallable
-VirtualTextureCache::record_linear_any_ext_sampler(
+VirtualTextureCache::Impl::SampleCallable
+VirtualTextureCache::Impl::record_linear_any_ext_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::SampleCallable fn{
+  VirtualTextureCache::Impl::SampleCallable fn{
       [physical_tile_size, tile_border, logical_tile_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
@@ -305,13 +306,13 @@ VirtualTextureCache::record_linear_any_ext_sampler(
   return fn;
 }
 
-VirtualTextureCache::SampleCallable
-VirtualTextureCache::record_general_sampler(
+VirtualTextureCache::Impl::SampleCallable
+VirtualTextureCache::Impl::record_general_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::SampleCallable fn{
+  VirtualTextureCache::Impl::SampleCallable fn{
       [physical_tile_size, tile_border, logical_tile_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
@@ -456,7 +457,7 @@ VirtualTextureCache::record_general_sampler(
   return fn;
 }
 
-Bool VirtualTextureCache::is_resident(
+Bool VirtualTextureCache::Impl::is_resident(
     Expr<luisa::uint> page_id) const noexcept {
   if (_pages.empty()) {
     return def(true);
@@ -469,7 +470,7 @@ Bool VirtualTextureCache::is_resident(
              true);
 }
 
-Float4 VirtualTextureCache::sample_2d_const(
+Float4 VirtualTextureCache::Impl::sample_2d_const(
     std::int32_t binding_id,
     Expr<luisa::float2> uv,
     UInt *miss_page_out,
@@ -509,7 +510,7 @@ Float4 VirtualTextureCache::sample_2d_const(
   return res.color;
 }
 
-Float4 VirtualTextureCache::sample_2d_dynamic(
+Float4 VirtualTextureCache::Impl::sample_2d_dynamic(
     Expr<std::int32_t> image_texture_id,
     Expr<luisa::float2> uv,
     const BindlessArray &direct_heap,
@@ -555,7 +556,7 @@ Float4 VirtualTextureCache::sample_2d_dynamic(
   return result;
 }
 
-void VirtualTextureCache::record_aux_miss(
+void VirtualTextureCache::Impl::record_aux_miss(
     Expr<luisa::uint> page_id) const noexcept {
   if (_pages.empty()) {
     return;
@@ -566,11 +567,11 @@ void VirtualTextureCache::record_aux_miss(
   };
 }
 
-VirtualTextureCache::PreflightDemandCallable
-VirtualTextureCache::record_preflight_demand_callable(
+VirtualTextureCache::Impl::PreflightDemandCallable
+VirtualTextureCache::Impl::record_preflight_demand_callable(
     std::uint32_t logical_tile_size,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::PreflightDemandCallable fn{
+  VirtualTextureCache::Impl::PreflightDemandCallable fn{
       [logical_tile_size](
           BufferVar<VtImageDescGpu> descs,
           BufferUInt aux_demand_hist,
@@ -612,7 +613,7 @@ VirtualTextureCache::record_preflight_demand_callable(
   return fn;
 }
 
-void VirtualTextureCache::record_preflight_demand_2d(
+void VirtualTextureCache::Impl::record_preflight_demand_2d(
     Expr<std::int32_t> image_texture_id,
     Expr<luisa::float2> uv,
     Expr<luisa::uint> weight) const noexcept {
@@ -627,14 +628,14 @@ void VirtualTextureCache::record_preflight_demand_2d(
   };
 }
 
-VirtualTextureCache::SampleMipCallable
-VirtualTextureCache::record_mip_sampler(
+VirtualTextureCache::Impl::SampleMipCallable
+VirtualTextureCache::Impl::record_mip_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     bool linear_repeat_only,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::SampleMipCallable fn{
+  VirtualTextureCache::Impl::SampleMipCallable fn{
       [physical_tile_size, tile_border, logical_tile_size, linear_repeat_only](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
@@ -828,11 +829,11 @@ VirtualTextureCache::record_mip_sampler(
   return fn;
 }
 
-VirtualTextureCache::PreflightMipDemandCallable
-VirtualTextureCache::record_preflight_mip_demand_callable(
+VirtualTextureCache::Impl::PreflightMipDemandCallable
+VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
     std::uint32_t logical_tile_size,
     luisa::string_view name) noexcept {
-  VirtualTextureCache::PreflightMipDemandCallable fn{
+  VirtualTextureCache::Impl::PreflightMipDemandCallable fn{
       [logical_tile_size](
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtMipLevelGpu> mip_levels,
@@ -875,7 +876,7 @@ VirtualTextureCache::record_preflight_mip_demand_callable(
   return fn;
 }
 
-Float4 VirtualTextureCache::sample_2d_const_mip(
+Float4 VirtualTextureCache::Impl::sample_2d_const_mip(
     std::int32_t binding_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
@@ -918,7 +919,7 @@ Float4 VirtualTextureCache::sample_2d_const_mip(
   return res.color;
 }
 
-Float4 VirtualTextureCache::sample_2d_dynamic_mip(
+Float4 VirtualTextureCache::Impl::sample_2d_dynamic_mip(
     Expr<std::int32_t> image_texture_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
@@ -963,7 +964,7 @@ Float4 VirtualTextureCache::sample_2d_dynamic_mip(
   return result;
 }
 
-void VirtualTextureCache::record_preflight_demand_2d(
+void VirtualTextureCache::Impl::record_preflight_demand_2d(
     Expr<std::int32_t> image_texture_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
@@ -983,6 +984,64 @@ void VirtualTextureCache::record_preflight_demand_2d(
         _image_descs_buffer, _mip_levels_buffer, _aux_demand_hist,
         cast<luisa::uint>(image_texture_id), uv, duv_dx, duv_dy, weight);
   };
+}
+
+
+Bool VirtualTextureCache::is_resident(Expr<luisa::uint> page_id) const noexcept {
+  return _impl->is_resident(page_id);
+}
+Float4 VirtualTextureCache::sample_2d_const(
+    std::int32_t binding_id,
+    Expr<luisa::float2> uv,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_2d_const(binding_id, uv, miss_page_out, record_bitset);
+}
+Float4 VirtualTextureCache::sample_2d_dynamic(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::float2> uv,
+    const BindlessArray &direct_heap,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_2d_dynamic(image_texture_id, uv, direct_heap, miss_page_out, record_bitset);
+}
+Float4 VirtualTextureCache::sample_2d_const_mip(
+    std::int32_t binding_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_2d_const_mip(
+      binding_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+}
+Float4 VirtualTextureCache::sample_2d_dynamic_mip(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    const BindlessArray &direct_heap,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_2d_dynamic_mip(
+      image_texture_id, uv, duv_dx, duv_dy, direct_heap, miss_page_out, record_bitset);
+}
+void VirtualTextureCache::record_aux_miss(Expr<luisa::uint> page_id) const noexcept {
+  _impl->record_aux_miss(page_id);
+}
+void VirtualTextureCache::record_preflight_demand_2d(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::uint> weight) const noexcept {
+  _impl->record_preflight_demand_2d(image_texture_id, uv, weight);
+}
+void VirtualTextureCache::record_preflight_demand_2d(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    Expr<luisa::uint> weight) const noexcept {
+  _impl->record_preflight_demand_2d(image_texture_id, uv, duv_dx, duv_dy, weight);
 }
 
 } // namespace psycles::luisa_backend::detail

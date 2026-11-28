@@ -143,11 +143,11 @@ constexpr std::array pass_kinds{PassKind::combined,
   scene.materials.emplace(surface_material,
                           MaterialDesc{.name = "Per-sample dispatch surface",
                                        .shader = surface_shader(),
-                                       .cycles_shader_index = 0u});
+                                       .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
   scene.materials.emplace(world_material,
                           MaterialDesc{.name = "Per-sample dispatch world",
                                        .shader = world_shader(),
-                                       .cycles_shader_index = 1u});
+                                       .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
 
   TriangleMeshDesc mesh;
   mesh.name = "Per-sample dispatch receiver";
@@ -164,7 +164,7 @@ constexpr std::array pass_kinds{PassKind::combined,
                           InstanceDesc{.name = "Per-sample dispatch receiver",
                                        .geometry = geometry,
                                        .transform = {},
-                                       .cycles_object_index = 0u});
+                                       .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
 
   scene.cameras.emplace(camera,
                         CameraDesc{.name = "Per-sample dispatch camera",
@@ -187,11 +187,10 @@ constexpr std::array pass_kinds{PassKind::combined,
                                  .use_mis = true,
                                  .cast_shadow = true,
                                  .visibility_mask = all_ray_visibility,
-                                 .cycles_shader_index = 2u,
-                                 .cycles_object_index = 1u});
+                                 .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
   scene.world_shader = world_material;
   scene.world_sampling = WorldSampling::automatic;
-  scene.cycles_background_object_index = 2u;
+  ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 2u;
   return scene;
 }
 

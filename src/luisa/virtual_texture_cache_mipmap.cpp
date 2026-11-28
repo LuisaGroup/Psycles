@@ -1,6 +1,7 @@
 #include "virtual_texture_cache_mipmap.h"
 
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include <psycles/core/parallel.h>
 
@@ -388,7 +389,7 @@ std::vector<VtFloat4MipLevel> vt_build_float4_tail_mips(
   return vt_build_float_channel_tail_mips(base_rgba, width, height, 4u);
 }
 
-std::string VirtualTextureCache::stats_json() const {
+std::string VirtualTextureCache::Impl::stats_json() const {
   const char *mode_str = "off";
   if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::memory) {
     mode_str = "memory";
@@ -519,6 +520,11 @@ std::string VirtualTextureCache::stats_json() const {
   append_u64_array(out, "tiles_loaded_per_mip", _stats.tiles_loaded_per_mip);
   out.push_back('}');
   return out;
+}
+
+
+std::string VirtualTextureCache::stats_json() const {
+  return _impl->stats_json();
 }
 
 } // namespace psycles::luisa_backend::detail

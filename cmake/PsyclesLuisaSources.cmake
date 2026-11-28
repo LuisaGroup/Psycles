@@ -1,7 +1,25 @@
+set(PSYCLES_FRONTEND_BLENDER_SOURCES
+    src/adapter/cycles_shader_graph.cpp
+    src/adapter/blender_graph_lower_closures.cpp
+    src/adapter/blender_graph_lower_inputs.cpp
+    src/adapter/blender_graph_lower_osl.cpp
+    src/adapter/blender_graph_lower_procedural.cpp
+    src/adapter/blender_graph_lower_values.cpp
+    src/adapter/blender_graph_lowering_components.cpp
+    src/adapter/blender_graph_normalizer.cpp
+    src/adapter/blender_graph_texture_mapping.cpp
+    src/adapter/blender_scene.cpp
+    src/adapter/blender_scene_geometry.cpp
+    src/adapter/blender_scene_json.cpp)
+
 set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_bsdf_tables.cpp
     src/luisa/cycles_svm.cpp
     src/luisa/cycles_svm_translator.cpp
+    src/luisa/svm_translator/cycles_svm_op_dispatch.cpp
+    src/luisa/svm_translator/cycles_svm_shadow_dce.cpp
+    src/luisa/svm_translator/cycles_svm_structural_dedup.cpp
+    src/luisa/svm_translator/cycles_svm_jit_analysis.cpp
     src/luisa/cycles_svm_ashikhmin_shirley.cpp
     src/luisa/cycles_svm_bsdf.cpp
     src/luisa/cycles_svm_surface_shader.cpp
@@ -104,20 +122,10 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/volume_shadow_interval.cpp
     src/luisa/volume_stack.cpp)
 
-set(PSYCLES_LUISA_RUNTIME_SOURCES
+set(PSYCLES_ENGINE_SOURCES
     src/luisa/volume_majorant_prepass.cpp
-    src/adapter/blender_graph_lower_closures.cpp
-    src/adapter/blender_graph_lower_inputs.cpp
-    src/adapter/blender_graph_lower_osl.cpp
-    src/adapter/blender_graph_lower_procedural.cpp
-    src/adapter/blender_graph_lower_values.cpp
-    src/adapter/blender_graph_lowering_components.cpp
-    src/adapter/blender_graph_normalizer.cpp
-    src/adapter/blender_graph_texture_mapping.cpp
-    src/adapter/blender_scene.cpp
-    src/adapter/blender_scene_geometry.cpp
-    src/adapter/blender_scene_json.cpp
     src/luisa/path_tracer.cpp
+    src/luisa/path_tracer_env_config.cpp
     src/luisa/path_tracer_analytic_light_scene.cpp
     src/luisa/path_tracer_camera.cpp
     src/luisa/path_tracer_subsurface_scene.cpp
@@ -205,6 +213,12 @@ set(PSYCLES_LUISA_RUNTIME_SOURCES
     src/luisa/path_tracer_cycles_svm_object.cpp
     src/luisa/path_tracer_cycles_svm_surface.cpp
     src/luisa/path_tracer_scene.cpp
+    src/luisa/scene/scene_images_upload.cpp
+    src/luisa/scene/scene_geometry_upload.cpp
+    src/luisa/scene/scene_caustics_upload.cpp
+    src/luisa/scene/scene_instances_upload.cpp
+    src/luisa/scene/scene_lights_upload.cpp
+    src/luisa/scene/scene_delta_sync.cpp
     src/luisa/path_tracer_scene_upload.cpp
     src/luisa/path_tracer_displacement_plan.cpp
     src/luisa/path_tracer_displacement_scene.cpp

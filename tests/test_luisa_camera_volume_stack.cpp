@@ -316,10 +316,10 @@ int main(int argc, char **argv) {
         MaterialBinding{
             .surface_tag = 50u,
             .parameter_block = 500u,
-            .cycles_shader_index = 5u,
             .material_identity = 5u,
             .flags =
-                material_flag_has_volume};
+                material_flag_has_volume,
+            .cycles_shader_index = 5u};
     scene->cycles_background_object_index =
         900u;
 

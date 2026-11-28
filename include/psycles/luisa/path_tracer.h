@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <psycles/contract/render.h>
+#include <psycles/luisa/engine_config.h>
 #include <psycles/luisa/path_trace_schema.h>
 
 #include <luisa/runtime/device.h>
@@ -396,7 +397,10 @@ struct LuisaPathTracerOptions {
   LuisaVirtualTextureCacheOptions virtual_texture_cache{};
   LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
   bool build_light_tree{true};
+  RenderTuningConfig tuning{};
 };
+
+using LuisaEngineConfig = LuisaPathTracerOptions;
 
 class LuisaPathTracerBackend final : public contract::RendererBackend {
 
@@ -416,5 +420,10 @@ public:
   create_session(const contract::CompiledScene &scene,
                  const contract::RenderSettings &settings) override;
 };
+
+// Explicitly overlays PSYCLES_* / LUISA_SIMD_WARP_WIDTH process environment
+// overrides onto `config`. CLI binaries call this during startup; library
+// embedders and multi-session processes should configure `config` directly.
+void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept;
 
 } // namespace psycles::luisa_backend

@@ -155,14 +155,16 @@ struct InputBinding {
     std::optional<SocketValue> value;
 };
 
-// Import-stage value categories, not runtime node operations. Blender forwards
-// linked implicit conversions but converts primitive input values before the
-// native Cycles graph is constructed. Numeric constancy alone is insufficient:
-// authored RGB/Value nodes still represent links at that earlier stage.
-enum class ShaderNodeOrigin : std::uint8_t {
-    authored,
-    blender_implicit_conversion,
-    blender_input_value
+// Optional Blender-frontend node origin metadata, isolated from canonical
+// ShaderNode semantics so USD, MaterialX, and standalone graph builders never
+// depend on Blender implicit-conversion or primitive-value folding rules.
+struct BlenderNodeCompatMeta {
+    enum class Origin : std::uint8_t {
+        authored = 0u,
+        implicit_conversion = 1u,
+        input_value = 2u
+    };
+    Origin origin{Origin::authored};
 };
 
 struct ShaderNode {
@@ -171,8 +173,14 @@ struct ShaderNode {
     std::string label;
     std::map<std::string, InputBinding, std::less<>> inputs;
     std::map<std::string, SocketValue, std::less<>> properties;
-    ShaderNodeOrigin origin{ShaderNodeOrigin::authored};
+    std::optional<BlenderNodeCompatMeta> blender_compat;
 };
+
+[[nodiscard]] inline BlenderNodeCompatMeta::Origin blender_node_origin_of(
+    const ShaderNode &node) noexcept {
+    return node.blender_compat ? node.blender_compat->origin
+                               : BlenderNodeCompatMeta::Origin::authored;
+}
 
 enum class ShaderDomain : std::uint8_t {
     surface,

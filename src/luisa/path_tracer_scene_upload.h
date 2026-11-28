@@ -72,6 +72,45 @@ struct SceneTableUploadResult {
     }
 };
 
+struct SceneLightTableUpdateInput {
+    std::uint32_t light_count{0u};
+    std::uint32_t emissive_triangle_count{0u};
+    std::uint32_t light_distribution_count{0u};
+    luisa::vector<LightGpu> &lights;
+    luisa::vector<EmissiveTriangleGpu> &emissive_triangles;
+    luisa::vector<LightDistributionGpu> &light_distribution;
+    luisa::vector<LightTreeNodeGpu> &light_tree_nodes;
+    luisa::vector<LightTreeEmitterGpu> &light_tree_emitters;
+    luisa::vector<luisa::uint2> &light_tree_emitter_mappings;
+    luisa::vector<luisa::uint2> &light_tree_triangle_emitter_mappings;
+    luisa::vector<luisa::uint> &light_tree_mesh_triangles;
+    luisa::vector<luisa::uint4> &light_tree_triangle_lookup;
+};
+
+struct IntersectableLightsAndGuide {
+    luisa::vector<luisa::float4> intersectable_light_bounds;
+    luisa::vector<luisa::uint> intersectable_light_indices;
+    std::uint32_t intersectable_light_count{0u};
+    std::uint32_t intersectable_light_type_mask{0u};
+    bool any_intersectable_light_camera_visible{false};
+    bool any_intersectable_light_indirect_mis{false};
+    luisa::vector<float> light_distribution_cdf;
+    luisa::vector<luisa::uint> light_distribution_cdf_guide;
+    std::uint32_t light_distribution_cdf_guide_bins{0u};
+};
+
+[[nodiscard]] IntersectableLightsAndGuide
+build_intersectable_lights_and_guide(
+    std::uint32_t light_count,
+    std::uint32_t light_distribution_count,
+    std::span<const LightGpu> lights,
+    std::span<const LightDistributionGpu> light_distribution);
+
+[[nodiscard]] bool update_scene_lights_in_place(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    Stream &stream,
+    SceneLightTableUpdateInput input);
+
 // Final host/JIT scene stage. It normalizes logically empty tables and uploads
 // every table before the acceleration structure build.
 class SceneTableUploadComponent {

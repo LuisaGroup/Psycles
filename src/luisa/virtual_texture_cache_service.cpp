@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include <psycles/core/parallel.h>
 
@@ -21,7 +22,7 @@ namespace psycles::luisa_backend::detail {
 
 using namespace luisa::compute;
 
-void VirtualTextureCache::wait_async_fence(std::uint64_t fence) const noexcept {
+void VirtualTextureCache::Impl::wait_async_fence(std::uint64_t fence) const noexcept {
   if (fence == 0ull) {
     return;
   }
@@ -32,7 +33,7 @@ void VirtualTextureCache::wait_async_fence(std::uint64_t fence) const noexcept {
   }
 }
 
-void VirtualTextureCache::wait_all_upload_fences() noexcept {
+void VirtualTextureCache::Impl::wait_all_upload_fences() noexcept {
   for (auto &pr : _pools) {
     for (std::size_t i = 0u; i < pr.staging.size(); ++i) {
       if (i < pr.slot_fence.size() && pr.slot_fence[i] != 0ull) {
@@ -78,7 +79,7 @@ void VirtualTextureCache::wait_all_upload_fences() noexcept {
   }
 }
 
-std::size_t VirtualTextureCache::acquire_chunk_slot(
+std::size_t VirtualTextureCache::Impl::acquire_chunk_slot(
     std::uint32_t pool_idx, std::uint64_t current_stream_handle) noexcept {
   auto &pr = _pools[pool_idx];
   auto &slot_fence = pr.slot_fence;
@@ -119,7 +120,7 @@ std::size_t VirtualTextureCache::acquire_chunk_slot(
   return slot;
 }
 
-std::size_t VirtualTextureCache::acquire_meta_slot(
+std::size_t VirtualTextureCache::Impl::acquire_meta_slot(
     std::uint64_t current_stream_handle) noexcept {
   std::size_t slot = _meta_ring_cursor;
   const std::uint64_t done_async =
@@ -151,7 +152,7 @@ std::size_t VirtualTextureCache::acquire_meta_slot(
   return slot;
 }
 
-void VirtualTextureCache::scan_miss_candidates(
+void VirtualTextureCache::Impl::scan_miss_candidates(
     MissSource source,
     bool any_miss_bit,
     std::uint32_t bitset_words,
@@ -276,7 +277,7 @@ void VirtualTextureCache::scan_miss_candidates(
   }
 }
 
-void VirtualTextureCache::compute_active_source_hints(
+void VirtualTextureCache::Impl::compute_active_source_hints(
     bool is_aux,
     const luisa::uint *slot_epoch_read,
     std::vector<std::uint32_t> &src_hit_slots,
@@ -349,7 +350,7 @@ void VirtualTextureCache::compute_active_source_hints(
   }
 }
 
-void VirtualTextureCache::plan_pool_misses_host(
+void VirtualTextureCache::Impl::plan_pool_misses_host(
     std::uint32_t pool_idx,
     PoolRuntime &pool_rt,
     std::vector<MissCandidate> &misses,
@@ -1065,7 +1066,7 @@ void VirtualTextureCache::plan_pool_misses_host(
   out_plan.has_work = !out_plan.misses.empty();
 }
 
-void VirtualTextureCache::service_aux_misses(Stream &stream) noexcept {
+void VirtualTextureCache::Impl::service_aux_misses(Stream &stream) noexcept {
   if (!has_virtual_images()) {
     return;
   }
@@ -1073,7 +1074,7 @@ void VirtualTextureCache::service_aux_misses(Stream &stream) noexcept {
   service_misses_impl(stream, MissSource::aux_demand);
 }
 
-void VirtualTextureCache::service_bitset_misses(Stream &stream) noexcept {
+void VirtualTextureCache::Impl::service_bitset_misses(Stream &stream) noexcept {
   if (!has_virtual_images()) {
     return;
   }
@@ -1081,7 +1082,7 @@ void VirtualTextureCache::service_bitset_misses(Stream &stream) noexcept {
   service_misses_impl(stream, MissSource::bitset_only);
 }
 
-void VirtualTextureCache::service_misses_impl(
+void VirtualTextureCache::Impl::service_misses_impl(
     Stream &stream,
     MissSource source,
     CommandList *wavefront_cmd,
@@ -1741,6 +1742,14 @@ void VirtualTextureCache::service_misses_impl(
       _profiler->record_empty_check();
     }
   }
+}
+
+
+void VirtualTextureCache::service_aux_misses(Stream &stream) noexcept {
+  _impl->service_aux_misses(stream);
+}
+void VirtualTextureCache::service_bitset_misses(Stream &stream) noexcept {
+  _impl->service_bitset_misses(stream);
 }
 
 } // namespace psycles::luisa_backend::detail

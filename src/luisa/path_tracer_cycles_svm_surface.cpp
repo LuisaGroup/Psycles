@@ -641,49 +641,33 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         const bool outline_svm_chunks = backend_name == "fallback" || is_simd_wide;
         svm_detail::surface_shader_initialize_closures(
             *_closures, path_state.visibility, path_state.flag);
-        const auto simd_chunk_groups = []() noexcept -> std::size_t {
-          if (const char *raw = std::getenv("PSYCLES_SIMD_SVM_CHUNK_GROUPS");
-              raw != nullptr && *raw != '\0') {
-            if (const auto parsed = std::strtoull(raw, nullptr, 10);
-                parsed > 0ull) {
-              return static_cast<std::size_t>(parsed);
-            }
-          }
-          return std::size_t{2u};
-        }();
-        const auto simd_chunk_weight = []() noexcept -> std::size_t {
-          if (const char *raw = std::getenv("PSYCLES_SIMD_SVM_CHUNK_WEIGHT");
-              raw != nullptr && *raw != '\0') {
-            if (const auto parsed = std::strtoull(raw, nullptr, 10);
-                parsed > 0ull) {
-              return static_cast<std::size_t>(parsed);
-            }
-          }
-          return std::size_t{180u};
-        }();
+        const auto simd_chunk_groups = _scene->tuning.simd_svm_chunk_groups;
+        const auto simd_chunk_weight = _scene->tuning.simd_svm_chunk_weight;
         svm::translate_svm_nodes_assume_valid(
-            svm::SvmTranslationRequest{
-                .kernel_globals = _kernel_globals,
-                .table = _scene->cycles_svm->compilation.table,
-                .words = words,
-                .shader_type = abi::SHADER_TYPE_SURFACE,
-                .kernel_features = _scene->cycles_svm->kernel_features,
-                .node_feature_mask = svm::kernel_feature_node_mask_surface,
-                .node_types_used = usage.node_types_used,
-                .transform_state = transform_state,
-                .shader_data = *_shader_data,
-                .path_state = path_state,
-                .stack_size =
-                    std::max<std::size_t>(1u, usage.peak_stack_usage),
-                .noise_usage = usage.noise_usage,
-                .active_shader_mask = active_mask,
-                .max_groups_per_outlined_chunk =
-                    (cpu_backend && outline_svm_chunks)
-                        ? (is_simd_wide ? simd_chunk_groups : std::size_t{16u})
-                        : std::size_t{0u},
-                .max_chunk_jit_weight =
-                    is_simd_wide ? simd_chunk_weight : std::size_t{900u},
-                .outline_chunk_dispatcher = true},
+            with_cycles_svm_tuning(
+                *_scene,
+                svm::SvmTranslationRequest{
+                    .kernel_globals = _kernel_globals,
+                    .table = _scene->cycles_svm->compilation.table,
+                    .words = words,
+                    .shader_type = abi::SHADER_TYPE_SURFACE,
+                    .kernel_features = _scene->cycles_svm->kernel_features,
+                    .node_feature_mask = svm::kernel_feature_node_mask_surface,
+                    .node_types_used = usage.node_types_used,
+                    .transform_state = transform_state,
+                    .shader_data = *_shader_data,
+                    .path_state = path_state,
+                    .stack_size =
+                        std::max<std::size_t>(1u, usage.peak_stack_usage),
+                    .noise_usage = usage.noise_usage,
+                    .active_shader_mask = active_mask,
+                    .max_groups_per_outlined_chunk =
+                        (cpu_backend && outline_svm_chunks)
+                            ? (is_simd_wide ? simd_chunk_groups : std::size_t{16u})
+                            : std::size_t{0u},
+                    .max_chunk_jit_weight =
+                        is_simd_wide ? simd_chunk_weight : std::size_t{900u},
+                    .outline_chunk_dispatcher = true}),
             cpu_backend ? svm::SvmBackendStrategy::direct_jit
                         : svm::SvmBackendStrategy::auto_select);
       };
@@ -763,10 +747,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       const bool outline_bsdf =
           _scene->device.backend_name() == "simd" &&
           _scene->device.compute_warp_size() > 1u &&
-          ([]() noexcept {
-            const char *raw = std::getenv("PSYCLES_SIMD_OUTLINE_BSDF");
-            return raw == nullptr || std::string_view{raw} != "0";
-          })();
+          _scene->tuning.simd_outline_bsdf;
       Float3 eval_sum = make_float3(0.0f);
       Float3 eval_diffuse = make_float3(0.0f);
       Float3 eval_glossy = make_float3(0.0f);

@@ -30,15 +30,6 @@ namespace psycles::luisa_backend::detail {
 
 namespace {
 
-[[nodiscard]] bool pipeline_env_enabled(const char *name,
-                                        bool def_val) noexcept {
-  const char *raw = std::getenv(name);
-  if (raw == nullptr || *raw == '\0') {
-    return def_val;
-  }
-  return std::string_view{raw} != "0" && std::string_view{raw} != "off";
-}
-
 struct LoopControl {
   Bool *outer_break{nullptr};
   Bool *outer_continue{nullptr};
@@ -163,12 +154,9 @@ void emit_serial_path_program(
       (config.scene && static_cast<bool>(config.scene->device))
           ? std::string_view{config.scene->device.backend_name()}
           : std::string_view{};
-  const auto *persistent_raw = std::getenv("PSYCLES_SIMD_PERSISTENT_SAMPLES");
   const bool persistent_simd_samples =
       !sample_parallel && backend_name == "simd" &&
-      persistent_raw != nullptr && *persistent_raw != '\0' &&
-      std::string_view{persistent_raw} != "0" &&
-      std::string_view{persistent_raw} != "off";
+      config.tuning.simd_persistent_samples;
   if (sample_parallel) {
     UInt sub_spp_index = luisa::compute::dispatch_x() & 7u;
     $while(sub_spp_index < samples) {
@@ -290,40 +278,17 @@ void emit_per_sample_path_program(
 }
 
 [[nodiscard]] luisa::uint3 resolve_megakernel_block_size(
-    std::string_view backend_name = {}, bool has_volume_state = false) noexcept {
-  static_cast<void>(has_volume_state);
+    const PathKernelConfig &config, std::string_view backend_name = {}) noexcept {
   const auto default_block =
       backend_name == "simd" ? luisa::make_uint3(4u, 8u, 1u)
                              : luisa::make_uint3(8u, 8u, 1u);
-  const auto *raw = std::getenv("PSYCLES_MEGAKERNEL_BLOCK_SIZE");
-  if (raw == nullptr || *raw == '\0') {
-    return default_block;
+  if (config.tuning.megakernel_block_size.has_value()) {
+    const auto &b = *config.tuning.megakernel_block_size;
+    if (b[0] > 0u && b[1] > 0u && b[2] > 0u && b[0] * b[1] * b[2] <= 1024u) {
+      return luisa::make_uint3(b[0], b[1], b[2]);
+    }
   }
-  std::string_view sv{raw};
-  auto next_uint = [&sv]() -> std::optional<std::uint32_t> {
-    while (!sv.empty() &&
-           (sv.front() == ' ' || sv.front() == ',' || sv.front() == 'x' ||
-            sv.front() == 'X')) {
-      sv.remove_prefix(1u);
-    }
-    if (sv.empty()) {
-      return std::nullopt;
-    }
-    std::uint32_t v = 0u;
-    const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), v);
-    if (ec != std::errc{} || v == 0u) {
-      return std::nullopt;
-    }
-    sv.remove_prefix(static_cast<std::size_t>(ptr - sv.data()));
-    return v;
-  };
-  const auto bx = next_uint();
-  const auto by = next_uint();
-  if (!bx || !by) {
-    return default_block;
-  }
-  const auto bz = next_uint().value_or(1u);
-  return luisa::make_uint3(*bx, *by, bz);
+  return default_block;
 }
 
 } // namespace
@@ -854,7 +819,7 @@ void PathKernelPipeline::emit(
           (scene->cycles_svm->kernel_features &
            cycles_svm::kernel_feature_node_portal) != 0u;
       const bool fast_post_closure =
-          pipeline_env_enabled("PSYCLES_POST_CLOSURE_ORDER", true) &&
+          config.tuning.post_closure_order.value_or(true) &&
           !config.path_trace_enabled && !has_portal &&
           config.surfaces.population != nullptr;
       const auto pipeline_backend_name =
@@ -865,9 +830,7 @@ void PathKernelPipeline::emit(
           pipeline_backend_name == "fallback" ||
           pipeline_backend_name == "simd";
       const bool force_post_closure_on_bssrdf =
-          std::getenv("PSYCLES_POST_CLOSURE_ORDER") != nullptr
-              ? pipeline_env_enabled("PSYCLES_POST_CLOSURE_ORDER", false)
-              : cpu_post_closure_bssrdf;
+          config.tuning.post_closure_order.value_or(cpu_post_closure_bssrdf);
       const bool use_multi_bucket =
           is_coro && config.staged_surface_sort_annotation &&
           _impl->surface_queue_key && bucket_plan.multi_bucket();
@@ -1092,7 +1055,7 @@ void PathKernelPipeline::emit(
             $suspend(path_transition::shade_surface,
                      make_surface_sort_annotation(
                          surface_queue_key, surface_queue_key_range(*scene),
-                         true));
+                         true, config.tuning.surface_sort_min_frames));
           } else {
             $suspend(path_transition::shade_surface,
                      coro_frame_export(path_transition::scheduler_hint,
@@ -1108,7 +1071,9 @@ void PathKernelPipeline::emit(
         const auto &spec = bucket_plan.buckets[b];
         const auto dense_key = bucket_plan.emit_dense_sort_key(b, shader_id);
         $suspend(spec.continuation_name,
-                 make_surface_sort_annotation(dense_key, spec.key_count, true));
+                 make_surface_sort_annotation(
+                     dense_key, spec.key_count, true,
+                     config.tuning.surface_sort_min_frames));
       };
 
       const auto dispatch_bucket_tree =
@@ -1424,8 +1389,7 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept {
       (config.scene && static_cast<bool>(config.scene->device))
           ? std::string_view{config.scene->device.backend_name()}
           : std::string_view{};
-  const auto block_size = resolve_megakernel_block_size(
-      backend_name, config.volume_state != nullptr);
+  const auto block_size = resolve_megakernel_block_size(config, backend_name);
   RenderSerialKernel kernel =
       [&config, block_size](
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,
@@ -1446,7 +1410,7 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept {
 
 RenderSampleKernel
 build_path_sample_kernel(const PathKernelConfig &config) noexcept {
-  const auto block_size = resolve_megakernel_block_size();
+  const auto block_size = resolve_megakernel_block_size(config);
   RenderSampleKernel kernel =
       [&config, block_size](
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,

@@ -531,27 +531,29 @@ void evaluate_masked_svm(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   svm::translate_svm_nodes_assume_valid(
-      svm::SvmTranslationRequest{
-          .kernel_globals = kg,
-          .table = scene->cycles_svm->compilation.table,
-          .words = *scene->cycles_svm->word_buffer,
-          .shader_type = abi::SHADER_TYPE_SURFACE,
-          .kernel_features = scene->cycles_svm->kernel_features,
-          .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
-          .node_types_used = usage.node_types_used,
-          .transform_state = transforms,
-          .shader_data = sd,
-          .path_state = path_state,
-          .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
-          .noise_usage = usage.noise_usage,
-          .active_shader_mask = shader_mask,
-          .max_groups_per_outlined_chunk =
-              is_simd_wide ? std::size_t{2u}
-                           : (backend_name == "fallback" ? std::size_t{16u}
-                                                         : std::size_t{0u}),
-          .max_chunk_jit_weight = is_simd_wide ? std::size_t{180u}
-                                               : std::size_t{900u},
-          .outline_chunk_dispatcher = !is_simd_wide},
+      with_cycles_svm_tuning(
+          *scene,
+          svm::SvmTranslationRequest{
+              .kernel_globals = kg,
+              .table = scene->cycles_svm->compilation.table,
+              .words = *scene->cycles_svm->word_buffer,
+              .shader_type = abi::SHADER_TYPE_SURFACE,
+              .kernel_features = scene->cycles_svm->kernel_features,
+              .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
+              .node_types_used = usage.node_types_used,
+              .transform_state = transforms,
+              .shader_data = sd,
+              .path_state = path_state,
+              .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
+              .noise_usage = usage.noise_usage,
+              .active_shader_mask = shader_mask,
+              .max_groups_per_outlined_chunk =
+                  is_simd_wide ? std::size_t{2u}
+                               : (backend_name == "fallback" ? std::size_t{16u}
+                                                             : std::size_t{0u}),
+              .max_chunk_jit_weight = is_simd_wide ? std::size_t{180u}
+                                                   : std::size_t{900u},
+              .outline_chunk_dispatcher = !is_simd_wide}),
       cpu_backend ? svm::SvmBackendStrategy::direct_jit
                   : svm::SvmBackendStrategy::auto_select);
 }

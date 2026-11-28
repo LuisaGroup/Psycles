@@ -40,8 +40,7 @@ SceneSnapshot snapshot(bool folded_principled) {
   }
   graph.set_root(ShaderDomain::surface, root);
   scene.materials.emplace(MaterialId{1u}, MaterialDesc{
-      .name = "Diffuse plus Emission", .shader = std::move(graph),
-      .cycles_shader_index = 5u});
+      .name = "Diffuse plus Emission", .shader = std::move(graph), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 5u}});
   TriangleMeshDesc mesh;
   mesh.positions = {{-1.0f, -1.0f, -2.0f}, {1.0f, -1.0f, -2.0f},
                      {0.0f, 1.0f, -2.0f}};
@@ -50,7 +49,8 @@ SceneSnapshot snapshot(bool folded_principled) {
   mesh.triangle_material_slots = {0u};
   scene.geometries.emplace(GeometryId{2u}, std::move(mesh));
   scene.instances.emplace(InstanceId{3u}, InstanceDesc{
-      .geometry = GeometryId{2u}, .cycles_object_index = 0u});
+      .geometry = GeometryId{2u},
+      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.cameras.emplace(CameraId{4u}, CameraDesc{});
   scene.active_camera = CameraId{4u};
   return scene;
@@ -68,7 +68,10 @@ int main(int argc, char **argv) {
 #endif
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
-    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}};
+    LuisaPathTracerOptions opts;
+    opts.tuning.disable_shader_cache = true;
+    LuisaPathTracerBackend renderer{
+        luisa::compute::Device{device.impl_shared()}, std::move(opts)};
     for (const auto folded : {false, true}) {
       auto result = renderer.compile_scene(snapshot(folded));
       for (const auto &diagnostic : result.diagnostics) {

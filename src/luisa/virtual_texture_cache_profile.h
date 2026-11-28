@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -114,15 +113,11 @@ public:
       : _path{std::move(path)}, _isolate_pub{isolate_pub} {}
 
   [[nodiscard]] static std::unique_ptr<VtProfileRecorder>
-  create_from_env() noexcept {
-    const char *raw = std::getenv("PSYCLES_VT_PROFILE_JSON");
-    if (raw == nullptr || raw[0] == '\0') {
+  create(std::string_view path, bool isolate_pub) noexcept {
+    if (path.empty()) {
       return nullptr;
     }
-    const char *iso_raw = std::getenv("PSYCLES_VT_PROFILE_ISOLATE_PUB");
-    const bool isolate_pub =
-        iso_raw != nullptr && std::string_view{iso_raw} == "1";
-    return std::make_unique<VtProfileRecorder>(std::string{raw}, isolate_pub);
+    return std::make_unique<VtProfileRecorder>(std::string{path}, isolate_pub);
   }
 
   [[nodiscard]] static std::uint64_t steady_ns() noexcept {

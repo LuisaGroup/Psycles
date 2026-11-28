@@ -686,7 +686,7 @@ GraphValidation validate_shader_graph(
         const auto *node = nodes.at(id);
         const auto *schema = registry.find(node->type);
         structure_hash.string(node->type);
-        structure_hash.scalar(node->origin);
+        structure_hash.scalar(static_cast<std::uint8_t>(blender_node_origin_of(*node)));
         features |= schema->required_features;
 
         for (const auto &property : schema->properties) {

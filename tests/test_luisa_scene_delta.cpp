@@ -1,0 +1,411 @@
+#include <psycles/compiler/core_nodes.h>
+#include <psycles/contract/render.h>
+#include <psycles/contract/scene.h>
+#include <psycles/io/image.h>
+#include <psycles/luisa/path_tracer.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <luisa/runtime/context.h>
+
+namespace {
+
+using namespace psycles::contract;
+using namespace psycles::compiler;
+using namespace psycles::luisa_backend;
+using psycles::Mat4f;
+using psycles::Vec3f;
+
+void expect(bool condition, const std::string &message) {
+    if (!condition) {
+        std::cerr << "test_luisa_scene_delta FAIL: " << message << std::endl;
+        throw std::runtime_error{message};
+    }
+}
+
+[[nodiscard]] Mat4f make_translation(float x, float y, float z) noexcept {
+    Mat4f m;
+    m.elements[12u] = x;
+    m.elements[13u] = y;
+    m.elements[14u] = z;
+    return m;
+}
+
+[[nodiscard]] CameraDesc make_camera(float x, float y, float z) noexcept {
+    CameraDesc cam;
+    cam.name = "Camera";
+    cam.projection = CameraProjection::perspective;
+    cam.transform.elements = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, -1.0f, 0.0f, 0.0f,
+        x, y, z, 1.0f};
+    cam.field_of_view = 0.78539816f;
+    return cam;
+}
+
+[[nodiscard]] ShaderGraph make_diffuse_shader(Vec3f color) {
+    ShaderGraph g;
+    const auto diff = g.add_node(node_type::diffuse_bsdf, "Diffuse");
+    expect(g.set_input(diff, "Color", SocketValue::color(color)),
+           "set diffuse color failed");
+    expect(g.set_input(diff, "Roughness", SocketValue::floating(0.3f)),
+           "set diffuse roughness failed");
+    g.set_root(ShaderDomain::surface,
+               OutputRef{.node = diff, .socket = "Closure"});
+    return g;
+}
+
+[[nodiscard]] ShaderGraph make_world_shader(Vec3f color) {
+    ShaderGraph g;
+    const auto bg = g.add_node(node_type::background, "Bg");
+    expect(g.set_input(bg, "Color", SocketValue::color(color)),
+           "set bg color failed");
+    expect(g.set_input(bg, "Strength", SocketValue::floating(1.0f)),
+           "set bg strength failed");
+    g.set_root(ShaderDomain::surface,
+               OutputRef{.node = bg, .socket = "Closure"});
+    return g;
+}
+
+struct ImageStats {
+    double mean_r{};
+    double mean_g{};
+    double mean_b{};
+};
+
+[[nodiscard]] std::vector<float> render_frame(
+    RenderSession &session,
+    const RenderSettings &settings) {
+    psycles::io::MemoryOutputSink sink;
+    const auto spp = 8u;
+    expect(session.render_samples(
+               SampleRange{.first = 0u, .count = spp, .offset = 0u, .total = spp},
+               sink),
+           "render_samples failed");
+    const auto *combined = sink.find(PassKind::combined);
+    expect(combined != nullptr, "Combined pass missing");
+    expect(combined->extent.width == settings.full_extent.width &&
+               combined->extent.height == settings.full_extent.height,
+           "rendered extent mismatch");
+    for (const float v : combined->pixels) {
+        expect(std::isfinite(v), "non-finite pixel in render");
+    }
+    return combined->pixels;
+}
+
+[[nodiscard]] ImageStats compute_stats(const std::vector<float> &rgba) {
+    const std::size_t n = rgba.size() / 4u;
+    ImageStats st{};
+    for (std::size_t i = 0u; i < n; ++i) {
+        st.mean_r += rgba[i * 4u + 0u];
+        st.mean_g += rgba[i * 4u + 1u];
+        st.mean_b += rgba[i * 4u + 2u];
+    }
+    st.mean_r /= static_cast<double>(n);
+    st.mean_g /= static_cast<double>(n);
+    st.mean_b /= static_cast<double>(n);
+    return st;
+}
+
+[[nodiscard]] double mean_abs_diff(const std::vector<float> &a,
+                                   const std::vector<float> &b) {
+    expect(a.size() == b.size(), "frame sizes differ");
+    double sum = 0.0;
+    const std::size_t n = a.size() / 4u;
+    for (std::size_t i = 0u; i < n; ++i) {
+        sum += std::abs(a[i * 4u + 0u] - b[i * 4u + 0u]) +
+               std::abs(a[i * 4u + 1u] - b[i * 4u + 1u]) +
+               std::abs(a[i * 4u + 2u] - b[i * 4u + 2u]);
+    }
+    return sum / static_cast<double>(n * 3u);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string backend = argc > 1 ? argv[1] : "fallback";
+    luisa::compute::Context context{argv[0]};
+    auto device = context.create_device(backend);
+
+    LuisaPathTracerOptions options;
+    options.scheduler = (backend == "fallback" || backend == "simd")
+                            ? LuisaPathScheduler::megakernel
+                            : LuisaPathScheduler::wavefront_staged;
+    options.wavefront_frame_capacity = 4096u;
+    options.tuning.dynamic_material_parameters = true;
+    LuisaPathTracerBackend renderer{std::move(device), options};
+
+    const MaterialId panel_mat{1u};
+    const MaterialId floor_mat{2u};
+    const MaterialId world_mat{3u};
+    const GeometryId panel_geom{1u};
+    const GeometryId floor_geom{2u};
+    const InstanceId panel_inst{1u};
+    const InstanceId floor_inst{2u};
+    const LightId key_light{1u};
+    const CameraId cam_id{1u};
+
+    TriangleMeshDesc panel_mesh{
+        .name = "Panel",
+        .positions = {{-0.75f, 0.0f, -0.75f},
+                      {0.75f, 0.0f, -0.75f},
+                      {0.75f, 0.0f, 0.75f},
+                      {-0.75f, 0.0f, 0.75f}},
+        .triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}},
+        .material_slots = {panel_mat}};
+
+    TriangleMeshDesc floor_mesh{
+        .name = "Floor",
+        .positions = {{-4.0f, -4.0f, -1.0f},
+                      {4.0f, -4.0f, -1.0f},
+                      {4.0f, 4.0f, -1.0f},
+                      {-4.0f, 4.0f, -1.0f}},
+        .triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}},
+        .material_slots = {floor_mat}};
+
+    LightDesc light_desc{
+        .name = "KeyPoint",
+        .type = LightType::point,
+        .transform = make_translation(0.0f, -2.5f, 1.0f),
+        .color = {1.0f, 1.0f, 1.0f},
+        .power = 320.0f,
+        .size = 0.2f};
+
+    SceneDatabase db;
+    {
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertMaterial>(
+            panel_mat,
+            MaterialDesc{.name = "PanelMat",
+                         .shader = make_diffuse_shader({0.85f, 0.08f, 0.08f})});
+        d.emplace<UpsertMaterial>(
+            floor_mat,
+            MaterialDesc{.name = "FloorMat",
+                         .shader = make_diffuse_shader({0.35f, 0.35f, 0.35f})});
+        d.emplace<UpsertMaterial>(
+            world_mat,
+            MaterialDesc{.name = "WorldMat",
+                         .shader = make_world_shader({0.02f, 0.02f, 0.02f})});
+        d.emplace<SetWorldShader>(world_mat);
+        d.emplace<UpsertGeometry>(panel_geom, panel_mesh);
+        d.emplace<UpsertGeometry>(floor_geom, floor_mesh);
+        d.emplace<UpsertInstance>(
+            panel_inst,
+            InstanceDesc{.name = "PanelInst",
+                         .geometry = panel_geom,
+                         .transform = make_translation(0.0f, 0.0f, 0.0f)});
+        d.emplace<UpsertInstance>(
+            floor_inst,
+            InstanceDesc{.name = "FloorInst",
+                         .geometry = floor_geom,
+                         .transform = make_translation(0.0f, 0.0f, 0.0f)});
+        d.emplace<UpsertLight>(key_light, light_desc);
+        d.emplace<UpsertCamera>(cam_id, make_camera(0.0f, -3.2f, 0.0f));
+        d.emplace<SetActiveCamera>(cam_id);
+        expect(db.apply(d).committed, "initial delta commit failed");
+    }
+
+    auto compiled = renderer.compile_scene(db.snapshot());
+    expect(compiled.ok() && compiled.scene != nullptr,
+           "initial compile_scene failed");
+    expect(compiled.scene->blas_build_count() == 1u, "initial blas != 1");
+    expect(compiled.scene->tlas_build_count() == 1u, "initial tlas != 1");
+
+    RenderSettings settings{
+        .full_extent = {.width = 32u, .height = 32u},
+        .seed = 7u,
+        .pixel_filter = PixelFilter::box,
+        .filter_width = 1.0f,
+        .passes = {PassRequest{
+            .kind = PassKind::combined,
+            .name = "Combined",
+            .channels = 4u}}};
+    auto session = renderer.create_session(*compiled.scene, settings);
+    expect(session != nullptr, "create_session failed");
+    expect(session->executor_build_count() == 1u,
+           "initial executor_build_count != 1");
+
+    const auto img_base = render_frame(*session, settings);
+    const auto stats_base = compute_stats(img_base);
+    expect(stats_base.mean_r > stats_base.mean_b * 1.5,
+           "initial panel must read predominantly red");
+
+    // (a) Stale base revision must be rejected safely.
+    {
+        SceneDelta stale{.base_revision = 999999u};
+        stale.emplace<UpsertCamera>(cam_id, make_camera(1.0f, -3.2f, 0.0f));
+        const auto res =
+            compiled.scene->apply_delta(db.snapshot(), stale, change_bit(SceneChange::cameras));
+        expect(!res.updated && !res.diagnostics.empty(),
+               "stale base revision should be rejected");
+        expect(compiled.scene->blas_build_count() == 1u &&
+                   compiled.scene->tlas_build_count() == 1u,
+               "stale delta must not rebuild accels");
+    }
+
+    // (b) Camera-only delta -> zero BLAS/TLAS/executor rebuilds.
+    std::vector<float> img_cam;
+    {
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertCamera>(cam_id, make_camera(0.8f, -3.2f, 0.2f));
+        const auto applied = db.apply(d);
+        expect(applied.committed, "camera delta commit failed");
+        const auto res = compiled.scene->apply_delta(
+            db.snapshot(), d, applied.changes);
+        expect(res.updated && !res.blas_rebuilt && !res.tlas_rebuilt,
+               "camera delta should not rebuild BLAS or TLAS");
+        expect(compiled.scene->blas_build_count() == 1u &&
+                   compiled.scene->tlas_build_count() == 1u,
+               "camera delta mutated accel counts");
+        session->reset(settings);
+        expect(session->executor_build_count() == 1u,
+               "camera delta must reuse executor");
+        img_cam = render_frame(*session, settings);
+        expect(mean_abs_diff(img_base, img_cam) > 1.0e-2,
+               "camera delta did not change image");
+    }
+
+    // (c) Instance transform-only delta -> TLAS PREFER_UPDATE only.
+    std::vector<float> img_inst;
+    {
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertInstance>(
+            panel_inst,
+            InstanceDesc{.name = "PanelInst",
+                         .geometry = panel_geom,
+                         .transform = make_translation(1.1f, 0.0f, 0.0f)});
+        const auto applied = db.apply(d);
+        expect(applied.committed, "instance transform commit failed");
+        const auto res = compiled.scene->apply_delta(
+            db.snapshot(), d, applied.changes);
+        expect(res.updated && !res.blas_rebuilt && res.tlas_rebuilt,
+               "instance transform delta must rebuild TLAS only");
+        expect(compiled.scene->blas_build_count() == 1u &&
+                   compiled.scene->tlas_build_count() == 2u,
+               "instance transform delta unexpected accel build counts");
+        session->reset(settings);
+        expect(session->executor_build_count() == 1u,
+               "instance transform delta must reuse executor");
+        img_inst = render_frame(*session, settings);
+        expect(mean_abs_diff(img_cam, img_inst) > 1.0e-2,
+               "instance transform delta did not change image");
+    }
+
+    // (d) Analytic light intensity/color delta -> zero BLAS/TLAS/executor rebuilds.
+    std::vector<float> img_light;
+    {
+        LightDesc boosted = light_desc;
+        boosted.power = 1200.0f;
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertLight>(key_light, boosted);
+        const auto applied = db.apply(d);
+        expect(applied.committed, "light delta commit failed");
+        const auto res = compiled.scene->apply_delta(
+            db.snapshot(), d, applied.changes);
+        expect(res.updated && res.lights_rebuilt && !res.blas_rebuilt &&
+                   !res.tlas_rebuilt,
+               "analytic light delta must update in place (updated=" +
+                   std::to_string(res.updated) +
+                   ", lights=" + std::to_string(res.lights_rebuilt) +
+                   ", blas=" + std::to_string(res.blas_rebuilt) +
+                   ", tlas=" + std::to_string(res.tlas_rebuilt) + ")");
+        expect(compiled.scene->blas_build_count() == 1u &&
+                   compiled.scene->tlas_build_count() == 2u,
+               "light delta mutated accel build counts");
+        session->reset(settings);
+        expect(session->executor_build_count() == 1u,
+               "analytic light delta must reuse executor");
+        img_light = render_frame(*session, settings);
+        const auto st_inst = compute_stats(img_inst);
+        const auto st_light = compute_stats(img_light);
+        expect(st_light.mean_r > st_inst.mean_r * 1.5,
+               "boosted light did not increase radiance");
+    }
+
+    // (e) Dynamic material parameter color delta -> word buffer update, zero rebuilds.
+    {
+        // Re-center camera + panel first so color shift is large across pixels.
+        {
+            SceneDelta d_rec{.base_revision = db.snapshot().revision};
+            d_rec.emplace<UpsertCamera>(cam_id, make_camera(0.0f, -3.2f, 0.0f));
+            const auto a1 = db.apply(d_rec);
+            expect(compiled.scene->apply_delta(db.snapshot(), d_rec, a1.changes).updated,
+                   "re-center camera failed");
+            SceneDelta d_inst{.base_revision = db.snapshot().revision};
+            d_inst.emplace<UpsertInstance>(
+                panel_inst,
+                InstanceDesc{.name = "PanelInst",
+                             .geometry = panel_geom,
+                             .transform = make_translation(0.0f, 0.0f, 0.0f)});
+            const auto a2 = db.apply(d_inst);
+            expect(compiled.scene->apply_delta(db.snapshot(), d_inst, a2.changes).updated,
+                   "re-center instance failed");
+        }
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertMaterial>(
+            panel_mat,
+            MaterialDesc{.name = "PanelMat",
+                         .shader = make_diffuse_shader({0.08f, 0.08f, 0.85f})});
+        const auto applied = db.apply(d);
+        expect(applied.committed, "material delta commit failed");
+        const auto res = compiled.scene->apply_delta(
+            db.snapshot(), d, applied.changes);
+        expect(res.updated && res.materials_rebuilt && !res.blas_rebuilt &&
+                   !res.tlas_rebuilt,
+               "dynamic material delta should not rebuild BLAS or TLAS");
+        expect(compiled.scene->blas_build_count() == 1u &&
+                   compiled.scene->tlas_build_count() == 3u,
+               "material delta unexpected accel build counts");
+        session->reset(settings);
+        expect(session->executor_build_count() == 1u,
+               "dynamic material delta must reuse executor");
+        const auto img_mat = render_frame(*session, settings);
+        const auto st_mat = compute_stats(img_mat);
+        expect(st_mat.mean_b > st_mat.mean_r * 1.5,
+               "blue material delta did not turn panel blue");
+    }
+
+    // (f) Structural geometry delta -> triggers BLAS + TLAS + executor rebuild.
+    {
+        TriangleMeshDesc larger_panel{
+            .name = "LargerPanel",
+            .positions = {{-1.4f, 0.0f, -0.9f},
+                          {1.4f, 0.0f, -0.9f},
+                          {1.4f, 0.0f, 0.9f},
+                          {-1.4f, 0.0f, 0.9f},
+                          {0.0f, -0.3f, 0.0f}},
+            .triangles = {{0u, 1u, 4u},
+                          {1u, 2u, 4u},
+                          {2u, 3u, 4u},
+                          {3u, 0u, 4u}},
+            .material_slots = {panel_mat}};
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertGeometry>(panel_geom, larger_panel);
+        const auto applied = db.apply(d);
+        expect(applied.committed, "geometry delta commit failed");
+        const auto res = compiled.scene->apply_delta(
+            db.snapshot(), d, applied.changes);
+        expect(res.updated && res.blas_rebuilt && res.tlas_rebuilt,
+               "geometry delta must rebuild BLAS and TLAS");
+        expect(compiled.scene->blas_build_count() == 2u &&
+                   compiled.scene->tlas_build_count() == 4u,
+               "geometry delta build count mismatch");
+        session->reset(settings);
+        expect(session->executor_build_count() == 2u,
+               "geometry structural fallback must increment executor_build_count");
+        const auto img_struct = render_frame(*session, settings);
+        const auto st_struct = compute_stats(img_struct);
+        expect(st_struct.mean_b > 0.05,
+               "post-structural render should stay valid and lit");
+    }
+
+    std::cout << "test_luisa_scene_delta(" << backend << "): PASS\n";
+    return 0;
+}

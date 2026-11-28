@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include "virtual_texture_cache_bc.h"
 
@@ -21,7 +22,7 @@
 namespace psycles::luisa_backend::detail {
 
 using namespace luisa::compute;
-using DecodedSourcePayload = VirtualTextureCache::DecodedSourcePayload;
+using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 
 namespace {
 
@@ -34,8 +35,8 @@ namespace {
 
 } // namespace
 
-VirtualTextureCache::PackedChunkMeta
-VirtualTextureCache::prepare_chunk_staging(
+VirtualTextureCache::Impl::PackedChunkMeta
+VirtualTextureCache::Impl::prepare_chunk_staging(
     std::uint32_t pool_idx,
     PoolRuntime &pool_rt,
     const PoolAdmissionPlan &plan,
@@ -824,7 +825,7 @@ VirtualTextureCache::prepare_chunk_staging(
   return out_chunk;
 }
 
-void VirtualTextureCache::emit_chunk_atlas_upload(
+void VirtualTextureCache::Impl::emit_chunk_atlas_upload(
     CommandList &target_cmd,
     const PackedChunkMeta &chunk,
     std::uint64_t *atlas_bytes_out) noexcept {
@@ -879,7 +880,7 @@ void VirtualTextureCache::emit_chunk_atlas_upload(
   }
 }
 
-void VirtualTextureCache::append_staged_chunk_h2d(
+void VirtualTextureCache::Impl::append_staged_chunk_h2d(
     CommandList &target_cmd,
     std::uint32_t pool_index,
     std::size_t chunk_slot,
@@ -900,7 +901,7 @@ void VirtualTextureCache::append_staged_chunk_h2d(
   }
 }
 
-std::uint64_t VirtualTextureCache::submit_staged_batch_h2d(
+std::uint64_t VirtualTextureCache::Impl::submit_staged_batch_h2d(
     CommandList &h2d_cmd) noexcept {
   if (!_use_host_cached_staging || !_use_copy_stream || h2d_cmd.empty()) {
     return 0ull;
@@ -917,7 +918,7 @@ std::uint64_t VirtualTextureCache::submit_staged_batch_h2d(
   return fence;
 }
 
-std::uint64_t VirtualTextureCache::submit_staged_chunk_h2d(
+std::uint64_t VirtualTextureCache::Impl::submit_staged_chunk_h2d(
     std::uint32_t pool_index,
     std::size_t chunk_slot,
     std::size_t chunk_count,
@@ -937,7 +938,7 @@ std::uint64_t VirtualTextureCache::submit_staged_chunk_h2d(
   return 0ull;
 }
 
-std::uint64_t VirtualTextureCache::signal_copy_h2d_event() noexcept {
+std::uint64_t VirtualTextureCache::Impl::signal_copy_h2d_event() noexcept {
   if (!_use_copy_stream) {
     return 0ull;
   }
@@ -948,7 +949,7 @@ std::uint64_t VirtualTextureCache::signal_copy_h2d_event() noexcept {
   return fence;
 }
 
-void VirtualTextureCache::submit_direct_copy_chunks(
+void VirtualTextureCache::Impl::submit_direct_copy_chunks(
     Stream &stream,
     std::span<const PackedChunkMeta> chunks,
     std::uint64_t *atlas_bytes_out) noexcept {

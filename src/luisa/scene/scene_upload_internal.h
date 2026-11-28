@@ -1,0 +1,116 @@
+#pragma once
+
+#include "../path_tracer_ambient_occlusion_scene.h"
+#include "../path_tracer_attribute_residency.h"
+#include "../path_tracer_curve_scene.h"
+#include "../path_tracer_cycles_svm_scene.h"
+#include "../path_tracer_internal.h"
+#include "../path_tracer_scene_geometry.h"
+#include "../path_tracer_subsurface_scene.h"
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <vector>
+
+namespace psycles::luisa_backend::detail {
+
+struct SceneImageUploadScratch {
+    std::vector<std::vector<std::uint8_t>> compact_byte_uploads;
+    std::vector<std::vector<float>> compact_float_uploads;
+    std::vector<luisa::vector<luisa::float4>> float_texture_uploads;
+    std::vector<luisa::uint4> direct_mip_desc_upload;
+};
+
+struct InstanceDeltaRecord {
+    contract::GeometryId geometry_id{};
+    Mat4f transform{};
+    std::vector<contract::MaterialId> material_overrides;
+    std::uint32_t visibility_mask{~std::uint32_t{0u}};
+    bool is_shadow_catcher{false};
+    bool is_caustics_caster{false};
+    bool is_caustics_receiver{false};
+    float ambient_occlusion_distance{0.0f};
+    float random{0.0f};
+    std::uint32_t particle_index{0u};
+    bool transform_applied{false};
+    bool has_emissive{false};
+    bool in_subsurface{false};
+    bool in_ao_local{false};
+    bool in_volume{false};
+    std::uint32_t accel_index{0u};
+    std::uint32_t instance_index{0u};
+    std::uint32_t cycles_object_index{0u};
+};
+
+struct SceneDeltaHostState {
+    LuisaPathTracerOptions options{};
+    bool apply_static_mesh_bvh{false};
+    std::map<contract::InstanceId, InstanceDeltaRecord> instances;
+    luisa::vector<InstanceGpu> instance_gpu;
+    luisa::vector<EmissiveTriangleGpu> emissive_triangles;
+    std::vector<float> emissive_triangle_areas;
+    std::vector<GeometryUpload> light_tree_uploads;
+    bool include_environment{false};
+    std::uint32_t light_type_mask{0u};
+    bool has_caustics_lights{false};
+    std::uint32_t portal_count{0u};
+    std::uint32_t light_distribution_count{0u};
+    std::uint32_t light_tree_node_count{0u};
+    bool environment_in_light_distribution{false};
+    std::uint32_t intersectable_light_type_mask{0u};
+    bool any_intersectable_light_camera_visible{false};
+    bool any_intersectable_light_indirect_mis{false};
+    std::map<contract::MaterialId, std::uint32_t> material_shader_indices;
+};
+
+struct SceneUploadBuildState {
+    luisa::compute::Device device;
+    LuisaPathTracerOptions options{};
+    std::shared_ptr<LuisaSceneData> data;
+    std::shared_ptr<SceneDeltaHostState> delta_state;
+    std::optional<Stream> stream;
+    std::vector<contract::RenderDiagnostic> diagnostics;
+
+    std::set<contract::MaterialId> surface_bssrdf_materials;
+    SubsurfaceSceneComponent subsurface_scene{};
+    SubsurfaceScenePlan subsurface_scene_plan{};
+    std::optional<AmbientOcclusionSceneComponent> ambient_occlusion_scene;
+    std::vector<CyclesInstanceIntersectionPlan> cycles_instance_intersection_plan;
+    std::map<contract::GeometryId, Mat4f> cycles_static_transform_by_geometry;
+    std::set<contract::InstanceId> volume_object_instances;
+    SceneAttributeResidencyPlan attribute_residency{};
+    std::uint32_t next_attribute_slot{0u};
+
+    SceneImageUploadScratch image_scratch{};
+
+    std::vector<GeometryUpload> uploads;
+    std::map<contract::GeometryId, std::uint32_t> geometry_indices;
+    std::map<contract::GeometryId, std::uint32_t> cycles_primitive_offsets;
+    CurveSceneUploadResult curve_upload{};
+    luisa::vector<GeometryGpu> geometry_gpu;
+    luisa::vector<MaterialBindingGpu> geometry_materials;
+
+    luisa::vector<InstanceGpu> instances;
+    luisa::vector<float> ambient_occlusion_object_distances;
+    bool has_ambient_occlusion_object_distance{false};
+    luisa::vector<MaterialBindingGpu> override_materials;
+    luisa::vector<EmissiveTriangleGpu> emissive_triangles;
+    std::vector<float> emissive_triangle_areas;
+    luisa::vector<CausticsCasterTriangleGpu> caustics_caster_tris;
+    luisa::vector<CausticsCasterObjectGpu> caustics_caster_objs;
+};
+
+struct CompiledSceneDataResult {
+    std::shared_ptr<LuisaSceneData> data;
+    std::shared_ptr<SceneDeltaHostState> delta_state;
+    std::vector<contract::RenderDiagnostic> diagnostics;
+};
+
+[[nodiscard]] CompiledSceneDataResult compile_scene_data(
+    luisa::compute::Device device,
+    const LuisaPathTracerOptions &options,
+    const contract::SceneSnapshot &snapshot);
+
+}// namespace psycles::luisa_backend::detail

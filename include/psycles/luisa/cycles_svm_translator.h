@@ -56,6 +56,14 @@ struct SvmTranslationRequest {
   // transparency-capable closures (Transparent, Ray Portal, Principled alpha/thin-wall)
   // affect shader output, so opaque BSDFs and dead feeding graphs can be pruned.
   bool shadow_eval_only{false};
+  bool dynamic_material_parameters{false};
+  // Explicit JIT/translator tuning propagated from RenderTuningConfig (never getenv).
+  bool structural_dedup{true};
+  std::size_t direct_jit_max_shaders{80u};
+  std::size_t direct_jit_max_weight{9000u};
+  SvmBackendStrategy backend_override{SvmBackendStrategy::auto_select};
+  std::optional<std::size_t> outline_chunk_groups_override;
+  std::optional<std::size_t> outline_chunk_weight_override;
 };
 
 // Re-targetable SVM backend translator interface. Concrete translators lower
@@ -100,7 +108,8 @@ public:
     const compiler::cycles_svm::SvmBlockIr &rhs,
     bool shadow_eval_only,
     const std::function<
-        std::optional<DirectImageSlotInfo>(std::int32_t)> &slot_query = {}) noexcept;
+        std::optional<DirectImageSlotInfo>(std::int32_t)> &slot_query = {},
+    bool allow_structural = true) noexcept;
 
 [[nodiscard]] std::size_t svm_block_jit_weight(
     const compiler::cycles_svm::SvmBlockIr &block,

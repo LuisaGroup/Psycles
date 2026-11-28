@@ -324,17 +324,20 @@ template <typename Geometry>
               uv->second.values, [](Vec2f value) { return pack(value); })});
       continue;
     }
-    if (const auto bytes = geometry.cycles_byte_color_attributes.find(name);
-        bytes != geometry.cycles_byte_color_attributes.end()) {
-      input.attributes.emplace_back(GeometryAttributeSource{
-          .named_id = id,
-          .element = ATTR_ELEMENT_CORNER_BYTE,
-          .type = NODE_ATTR_RGBA,
-          .payload = convert_values<uchar4>(
-              bytes->second.values, [](const std::array<std::uint8_t, 4u> &v) {
-                return uchar4{v[0u], v[1u], v[2u], v[3u]};
-              })});
-      continue;
+    if (const auto *bytes_map =
+            contract::cycles_byte_color_attributes_of(geometry);
+        bytes_map != nullptr) {
+      if (const auto bytes = bytes_map->find(name); bytes != bytes_map->end()) {
+        input.attributes.emplace_back(GeometryAttributeSource{
+            .named_id = id,
+            .element = ATTR_ELEMENT_CORNER_BYTE,
+            .type = NODE_ATTR_RGBA,
+            .payload = convert_values<uchar4>(
+                bytes->second.values, [](const std::array<std::uint8_t, 4u> &v) {
+                  return uchar4{v[0u], v[1u], v[2u], v[3u]};
+                })});
+        continue;
+      }
     }
     if (const auto color = geometry.color_attributes.find(name);
         color != geometry.color_attributes.end()) {
@@ -609,15 +612,17 @@ template <typename Geometry>
   }
   if (geometry.default_color_attribute) {
     const auto &name = *geometry.default_color_attribute;
-    if (const auto bytes = geometry.cycles_byte_color_attributes.find(name);
-        bytes != geometry.cycles_byte_color_attributes.end()) {
+    const auto *bytes_map =
+        contract::cycles_byte_color_attributes_of(geometry);
+    if (bytes_map != nullptr && bytes_map->contains(name)) {
+      const auto &bytes = bytes_map->at(name);
       input.attributes.emplace_back(GeometryAttributeSource{
           .standard = ATTR_STD_VERTEX_COLOR,
           .named_id = std::nullopt,
           .element = ATTR_ELEMENT_CORNER_BYTE,
           .type = NODE_ATTR_RGBA,
           .payload = convert_values<uchar4>(
-              bytes->second.values, [](const std::array<std::uint8_t, 4u> &v) {
+              bytes.values, [](const std::array<std::uint8_t, 4u> &v) {
                 return uchar4{v[0u], v[1u], v[2u], v[3u]};
               })});
     } else if (const auto color = geometry.color_attributes.find(name);

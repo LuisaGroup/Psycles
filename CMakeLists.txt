@@ -72,8 +72,12 @@ if(PSYCLES_BUILD_TESTS)
     include(cmake/PsyclesBlenderTest.cmake)
     include(cmake/PsyclesLuisaBackendTest.cmake)
 endif()
-add_library(psycles_core
-    src/adapter/cycles_shader_graph.cpp
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PsyclesLuisaSources.cmake")
+
+add_library(psycles_contract
+    src/contract/cycles_pointiness.cpp
+    src/contract/scene.cpp
+    src/contract/shader_graph.cpp
     src/compiler/core_nodes.cpp
     src/compiler/cycles_hash.cpp
     src/compiler/cycles_ies.cpp
@@ -118,10 +122,8 @@ add_library(psycles_core
     src/compiler/cycles_camera.cpp
     src/compiler/cycles_emission_sampling.cpp
     src/compiler/shader_program.cpp
-    src/contract/cycles_pointiness.cpp
-    src/contract/scene.cpp
-    src/contract/shader_graph.cpp
     src/io/image.cpp
+    src/io/post_process.cpp
     src/io/progressive_pixel_probe.cpp
     src/sampling/background_distribution.cpp
     src/sampling/light_distribution.cpp
@@ -131,39 +133,69 @@ add_library(psycles_core
     third_party/sky_hosek/sky_hosek.cpp
     third_party/sky_nishita/sky_single_scattering.cpp
     third_party/sky_nishita/sky_multiple_scattering.cpp)
-add_library(Psycles::core ALIAS psycles_core)
+add_library(Psycles::contract ALIAS psycles_contract)
 if(WIN32)
     set_target_properties(
-        psycles_core
+        psycles_contract
         PROPERTIES
             WINDOWS_EXPORT_ALL_SYMBOLS ON
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
 
-target_include_directories(psycles_core
+target_include_directories(psycles_contract
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
-target_compile_features(psycles_core PUBLIC cxx_std_20)
+target_compile_features(psycles_contract PUBLIC cxx_std_20)
 
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     find_package(OpenImageIO CONFIG REQUIRED)
-    target_sources(psycles_core PRIVATE src/io/openexr.cpp)
+    target_sources(psycles_contract PRIVATE src/io/openexr.cpp)
     target_compile_definitions(
-        psycles_core PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
+        psycles_contract PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
     target_link_libraries(
-        psycles_core PRIVATE OpenImageIO::OpenImageIO)
+        psycles_contract PRIVATE OpenImageIO::OpenImageIO)
 endif()
 
 if(MSVC)
-    target_compile_options(psycles_core PRIVATE /W4 /permissive-)
+    target_compile_options(psycles_contract PRIVATE /W4 /permissive-)
 else()
-    target_compile_options(psycles_core PRIVATE
+    target_compile_options(psycles_contract PRIVATE
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
+
+add_library(psycles_frontend_blender
+    ${PSYCLES_FRONTEND_BLENDER_SOURCES})
+add_library(Psycles::frontend_blender ALIAS psycles_frontend_blender)
+if(WIN32)
+    set_target_properties(
+        psycles_frontend_blender
+        PROPERTIES
+            WINDOWS_EXPORT_ALL_SYMBOLS ON
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+target_include_directories(psycles_frontend_blender
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+target_compile_features(psycles_frontend_blender PUBLIC cxx_std_20)
+target_link_libraries(psycles_frontend_blender PUBLIC Psycles::contract)
+if(MSVC)
+    target_compile_options(psycles_frontend_blender PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(psycles_frontend_blender PRIVATE
+        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+
+add_library(psycles_core INTERFACE)
+add_library(Psycles::core ALIAS psycles_core)
+target_link_libraries(psycles_core
+    INTERFACE
+        Psycles::contract
+        Psycles::frontend_blender)
 
 if(PSYCLES_ENABLE_LUISA)
     # Psycles uses the platform C++20 library throughout its host-side graph
@@ -338,15 +370,15 @@ if(PSYCLES_ENABLE_LUISA)
     endif()
 
     if(TARGET luisa::compute)
-        include(
-            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PsyclesLuisaSources.cmake")
+        target_link_libraries(psycles_frontend_blender
+            PRIVATE luisa::compute)
         add_library(
             psycles_luisa
             STATIC
             ${PSYCLES_LUISA_SOURCES})
-        # The Luisa DSL archive is linked into psycles_luisa_runtime, which is
-        # a shared library when BUILD_SHARED_LIBS is enabled.  Keep every
-        # object in the archive position-independent; in particular,
+        # The Luisa DSL archive is linked exclusively into psycles_engine,
+        # which is a shared library when BUILD_SHARED_LIBS is enabled. Keep
+        # every object in the archive position-independent; in particular,
         # Type::of<T>() owns function-local TLS whose local-exec relocations
         # cannot be promoted by the shared-library link step.
         set_target_properties(
@@ -359,7 +391,7 @@ if(PSYCLES_ENABLE_LUISA)
         target_compile_features(psycles_luisa PUBLIC cxx_std_20)
         target_compile_definitions(psycles_luisa PUBLIC PSYCLES_WITH_LUISA=1)
         target_link_libraries(psycles_luisa PUBLIC
-            Psycles::core
+            Psycles::contract
             luisa::compute)
         if(TARGET luisa-compute-osl)
             target_link_libraries(psycles_luisa PUBLIC luisa-compute-osl)
@@ -378,43 +410,83 @@ if(PSYCLES_ENABLE_LUISA)
                     -Wconversion -Wsign-conversion)
         endif()
         add_library(
-            psycles_luisa_runtime
-            ${PSYCLES_LUISA_RUNTIME_SOURCES})
+            psycles_engine
+            ${PSYCLES_ENGINE_SOURCES})
         add_library(
-            Psycles::luisa_runtime
-            ALIAS psycles_luisa_runtime)
+            Psycles::engine
+            ALIAS psycles_engine)
         if(WIN32)
             set_target_properties(
-                psycles_luisa_runtime
+                psycles_engine
                 PROPERTIES
                     WINDOWS_EXPORT_ALL_SYMBOLS ON
                     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
         endif()
-        target_include_directories(psycles_luisa_runtime
+        target_include_directories(psycles_engine
             PUBLIC
                 $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                 $<INSTALL_INTERFACE:include>)
-        target_include_directories(psycles_luisa_runtime
+        target_include_directories(psycles_engine
             SYSTEM PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mikktspace)
         target_compile_features(
-            psycles_luisa_runtime
+            psycles_engine
             PUBLIC cxx_std_20)
         target_link_libraries(
-            psycles_luisa_runtime
+            psycles_engine
             PUBLIC Psycles::luisa)
 
         if(MSVC)
             target_compile_options(
-                psycles_luisa_runtime
+                psycles_engine
                 PRIVATE /W4 /permissive-)
         else()
             target_compile_options(
-                psycles_luisa_runtime
+                psycles_engine
                 PRIVATE
                     -Wall -Wextra -Wpedantic
                     -Wconversion -Wsign-conversion)
         endif()
+
+        add_library(psycles_luisa_runtime INTERFACE)
+        add_library(Psycles::luisa_runtime ALIAS psycles_luisa_runtime)
+        target_link_libraries(psycles_luisa_runtime
+            INTERFACE
+                Psycles::engine
+                Psycles::frontend_blender)
+
+        add_library(psycles_capi SHARED
+            src/capi/psycles_capi.cpp
+            src/capi/psycles_capi_viewport.cpp)
+        add_library(Psycles::capi ALIAS psycles_capi)
+        target_compile_definitions(psycles_capi
+            PRIVATE PSYCLES_CAPI_BUILD=1)
+        target_include_directories(psycles_capi
+            PUBLIC
+                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+                $<INSTALL_INTERFACE:include>)
+        target_link_libraries(psycles_capi
+            PRIVATE Psycles::engine)
+        target_compile_features(psycles_capi
+            PUBLIC cxx_std_20)
+        set_target_properties(
+            psycles_capi
+            PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        if(MSVC)
+            target_compile_options(psycles_capi PRIVATE /W4 /permissive-)
+        else()
+            target_compile_options(psycles_capi PRIVATE
+                -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+        endif()
+        foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+            if(TARGET luisa-compute-backend-${_backend})
+                add_dependencies(
+                    psycles_capi
+                    luisa-compute-backend-${_backend})
+            endif()
+        endforeach()
 
         if(PSYCLES_BUILD_TESTS)
             add_executable(
@@ -443,6 +515,43 @@ if(PSYCLES_ENABLE_LUISA)
                 LIBRARIES
                     Psycles::luisa_runtime
                     luisa-compute-xir)
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_scene_delta_tests
+                SOURCE
+                    tests/test_luisa_scene_delta.cpp
+                TEST_STEM
+                    luisa_scene_delta
+                LIBRARIES
+                    Psycles::engine)
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_multi_session_isolation_tests
+                SOURCE
+                    tests/test_luisa_multi_session_isolation.cpp
+                TEST_STEM
+                    luisa_multi_session_isolation
+                LIBRARIES
+                    Psycles::engine)
+
+            if(TARGET psycles_capi)
+                add_executable(psycles_capi_tests tests/test_psycles_capi.cpp)
+                target_link_libraries(psycles_capi_tests PRIVATE Psycles::capi)
+                target_compile_features(psycles_capi_tests PRIVATE cxx_std_20)
+                set_target_properties(
+                    psycles_capi_tests
+                    PROPERTIES
+                        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+                if(TARGET luisa-compute-backend-fallback)
+                    add_dependencies(psycles_capi_tests luisa-compute-backend-fallback)
+                endif()
+                if(TARGET luisa-compute-backend-dx)
+                    add_dependencies(psycles_capi_tests luisa-compute-backend-dx)
+                endif()
+                add_test(NAME psycles.capi COMMAND psycles_capi_tests)
+            endif()
 
             add_executable(
                 psycles_luisa_sample_dispatch_film_tests
@@ -2264,6 +2373,35 @@ if(PSYCLES_ENABLE_LUISA)
                 PROPERTIES
                     RUNTIME_OUTPUT_DIRECTORY
                         "${CMAKE_BINARY_DIR}/bin")
+
+            add_executable(
+                psycles_render_core_minimal
+                examples/render_core_minimal.cpp)
+            target_link_libraries(
+                psycles_render_core_minimal
+                PRIVATE
+                    Psycles::engine)
+            target_compile_features(
+                psycles_render_core_minimal
+                PRIVATE cxx_std_20)
+            set_target_properties(
+                psycles_render_core_minimal
+                PROPERTIES
+                    RUNTIME_OUTPUT_DIRECTORY
+                        "${CMAKE_BINARY_DIR}/bin")
+            if(MSVC)
+                target_link_options(
+                    psycles_render_core_minimal
+                    PRIVATE
+                        /STACK:8388608)
+            endif()
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TARGET luisa-compute-backend-${_backend})
+                    add_dependencies(
+                        psycles_render_core_minimal
+                        luisa-compute-backend-${_backend})
+                endif()
+            endforeach()
         endif()
 
         if(PSYCLES_BUILD_BLENDER_PLUGIN)
@@ -2278,7 +2416,9 @@ if(PSYCLES_ENABLE_LUISA)
                     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                     $<INSTALL_INTERFACE:include>)
             target_link_libraries(psycles_blender
-                PRIVATE Psycles::luisa_runtime)
+                PRIVATE
+                    Psycles::engine
+                    Psycles::frontend_blender)
             target_compile_features(psycles_blender
                 PUBLIC cxx_std_20)
             set_target_properties(

@@ -11,6 +11,9 @@
 #include "scheduler_tiling.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_profile.h"
+#include "virtual_texture_cache_profile.h"
+
+#include <psycles/luisa/cycles_fast_math.h>
 
 #include <algorithm>
 #include <array>
@@ -57,8 +60,8 @@ template <typename... Args> struct RenderSchedulerTypes<void(Args...)> {
 using RenderSchedulers = RenderSchedulerTypes<RenderKernelSignature>;
 
 void log_coroutine_frame_if_requested(
-    const RenderCoroutine &coroutine) noexcept {
-  if (std::getenv("PSYCLES_DUMP_COROUTINE_FRAME") != nullptr) {
+    const RenderCoroutine &coroutine, bool dump_coroutine_frame) noexcept {
+  if (dump_coroutine_frame) {
     LUISA_INFO("Psycles coroutine frame layout:\n{}",
                coroutine.frame().dump());
   }
@@ -166,14 +169,11 @@ void populate_common_wavefront_scheduler_config(
   scheduler_config.thread_count = config.wavefront_frame_capacity;
   scheduler_config.execution_block_size = execution_block_size;
   scheduler_config.shader_compile_threads =
+  scheduler_config.shader_compile_threads =
       std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
-  if (const auto *override_threads =
-          std::getenv("PSYCLES_SHADER_COMPILE_THREADS")) {
-    const auto parsed = static_cast<std::uint32_t>(
-        std::strtoul(override_threads, nullptr, 10));
-    if (parsed != 0u) {
-      scheduler_config.shader_compile_threads = parsed;
-    }
+  if (config.tuning.shader_compile_threads != 0u) {
+    scheduler_config.shader_compile_threads =
+        config.tuning.shader_compile_threads;
   }
   scheduler_config.shader_option = config.shader_option;
   if (vt_active && path.scene->virtual_texture_cache->async_worker_enabled()) {
@@ -311,11 +311,6 @@ public:
 };
 
 namespace {
-
-[[nodiscard]] bool megakernel_stage_profile_enabled() noexcept {
-  const char *raw = std::getenv("PSYCLES_MEGAKERNEL_STAGE_PROFILE");
-  return raw != nullptr && std::string_view{raw} == "1";
-}
 
 class SerialMegakernelExecutor final : public PathKernelExecutorImpl {
 
@@ -585,6 +580,8 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
+    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        config.tuning.native_sfu_fast_math};
     const bool vt_supported_scheduler =
         config.scheduler == LuisaPathScheduler::wavefront ||
         config.scheduler == LuisaPathScheduler::wavefront_staged;
@@ -606,7 +603,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         case LuisaPathScheduler::megakernel: {
             std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer;
             auto profiled_path = path;
-            if (megakernel_stage_profile_enabled()) {
+            if (config.tuning.megakernel_stage_profile) {
               profile_buffer = device.create_buffer<luisa::ulong>(
                   MegakernelStageProfileState::stripe_count *
                   MegakernelStageProfileState::stripe_stride);
@@ -646,7 +643,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (vt_active) {
         validate_vt_extension_abi(coroutine);
     }
-    log_coroutine_frame_if_requested(coroutine);
+    log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles wavefront path coroutine: subroutines={} "
                 "frame_fields={} frame_bytes={} capacity={}.",
                 coroutine.subroutine_count(),
@@ -691,7 +688,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             auto shadow_path = make_local_shadow_path(path);
             auto coroutine = build_cycles_stage_coroutine(
                 shadow_path, config.scheduler);
-            log_coroutine_frame_if_requested(coroutine);
+            log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
             luisa::compute::coro::GraphWavefrontCoroSchedulerConfig
                 scheduler_config;
             scheduler_config.thread_count = config.wavefront_frame_capacity;
@@ -769,13 +766,11 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     const auto backend_name = device.backend_name();
     auto effective_execution_block_size = config.wavefront_execution_block_size;
-    if (const auto *override_ebs =
-            std::getenv("PSYCLES_WAVEFRONT_EXECUTION_BLOCK_SIZE")) {
-      const auto parsed =
-          static_cast<std::uint32_t>(std::strtoul(override_ebs, nullptr, 10));
-      if (valid_luisa_execution_block_size(parsed)) {
-        effective_execution_block_size = parsed;
-      }
+    if (config.tuning.wavefront_execution_block_size_override.has_value() &&
+        valid_luisa_execution_block_size(
+            *config.tuning.wavefront_execution_block_size_override)) {
+      effective_execution_block_size =
+          *config.tuning.wavefront_execution_block_size_override;
     }
     if (can_publish_direct_light) {
       direct_light_queue = make_direct_light_task_queue(
@@ -795,7 +790,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             if (vt_active) {
               validate_vt_extension_abi(coroutine);
             }
-            log_coroutine_frame_if_requested(coroutine);
+            log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles staged wavefront path coroutine: "
                 "subroutines={} frame_fields={} frame_bytes={} capacity={}.",
                 coroutine.subroutine_count(),
@@ -805,25 +800,19 @@ build_path_kernel_executor(luisa::compute::Device &device,
     bool has_surface_block_override = false;
     auto shade_surface_block_size =
         (backend_name == "vk") ? 32u : 64u;
-    if (const auto *override_block =
-            std::getenv("PSYCLES_SHADE_SURFACE_BLOCK_SIZE")) {
-      const auto parsed =
-          static_cast<std::uint32_t>(std::strtoul(override_block, nullptr, 10));
-      if (valid_luisa_execution_block_size(parsed)) {
-        shade_surface_block_size = parsed;
-        has_surface_block_override = true;
-      }
+    if (config.tuning.shade_surface_block_size.has_value() &&
+        valid_luisa_execution_block_size(
+            *config.tuning.shade_surface_block_size)) {
+      shade_surface_block_size = *config.tuning.shade_surface_block_size;
+      has_surface_block_override = true;
     }
     bool has_bucket0_block_override = false;
     auto bucket0_block_size = shade_surface_block_size;
-    if (const auto *override_b0 =
-            std::getenv("PSYCLES_SHADE_SURFACE_BUCKET0_BLOCK_SIZE")) {
-      const auto parsed =
-          static_cast<std::uint32_t>(std::strtoul(override_b0, nullptr, 10));
-      if (valid_luisa_execution_block_size(parsed)) {
-        bucket0_block_size = parsed;
-        has_bucket0_block_override = true;
-      }
+    if (config.tuning.shade_surface_bucket0_block_size.has_value() &&
+        valid_luisa_execution_block_size(
+            *config.tuning.shade_surface_bucket0_block_size)) {
+      bucket0_block_size = *config.tuning.shade_surface_bucket0_block_size;
+      has_bucket0_block_override = true;
     }
     const auto surface_buckets = make_path_surface_bucket_plan(staged_path);
     luisa::compute::coro::WavefrontCoroSchedulerConfig scheduler_config;
@@ -854,35 +843,23 @@ build_path_kernel_executor(luisa::compute::Device &device,
             scheduler_config.largest_continuation_first = true;
             scheduler_config.incremental_continuation_counts = true;
             scheduler_config.fused_continuation_counts = true;
-            scheduler_config.frame_buffer_compaction = true;
-            if (const auto *override_compact =
-                    std::getenv("PSYCLES_WAVEFRONT_FRAME_COMPACTION")) {
-                scheduler_config.frame_buffer_compaction =
-                    std::string_view{override_compact} != "0";
-            }
+            scheduler_config.frame_buffer_compaction =
+                config.tuning.wavefront_frame_compaction;
             if (coroutine.graph().node_by_name(
                     path_transition::intersect_closest) != nullptr) {
               scheduler_config.refill_continuations = {
                   path_transition::intersect_closest};
-              const bool collect_intersect = [&]() noexcept {
-                const char *raw = std::getenv("PSYCLES_WAVEFRONT_COLLECT_INTERSECT");
-                if (raw != nullptr && *raw != '\0') {
-                  return std::string_view{raw} != "0";
-                }
-                return caps.supports_surface_sorting &&
-                       surface_buckets.buckets.size() >= 3u;
-              }();
+              const bool collect_intersect =
+                  config.tuning.wavefront_collect_intersect.value_or(
+                      caps.supports_surface_sorting &&
+                      surface_buckets.buckets.size() >= 3u);
               if (collect_intersect) {
                 scheduler_config.collect_continuations = {
                     path_transition::intersect_closest};
               }
             }
-    float refill_ratio = 0.5f;
-    if (const auto *override_ratio =
-            std::getenv("PSYCLES_WAVEFRONT_REFILL_RATIO")) {
-        refill_ratio = std::clamp(
-            std::strtof(override_ratio, nullptr), 0.0f, 1.0f);
-    }
+    const float refill_ratio =
+        std::clamp(config.tuning.wavefront_refill_ratio, 0.0f, 1.0f);
     scheduler_config.refill_threshold =
         std::clamp<std::uint32_t>(
             static_cast<std::uint32_t>(
@@ -890,10 +867,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                             static_cast<double>(
                                 scheduler_config.thread_count))),
             1u, scheduler_config.thread_count);
-    if (const auto *override_refill =
-            std::getenv("PSYCLES_WAVEFRONT_REFILL_THRESHOLD")) {
-        scheduler_config.refill_threshold = static_cast<std::uint32_t>(
-            std::strtoul(override_refill, nullptr, 10));
+    if (config.tuning.wavefront_refill_threshold.has_value()) {
+        scheduler_config.refill_threshold =
+            *config.tuning.wavefront_refill_threshold;
     }
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
@@ -954,7 +930,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     auto shadow_path = make_local_shadow_path(path);
     auto coroutine =
         build_cycles_stage_coroutine(shadow_path, config.scheduler);
-    log_coroutine_frame_if_requested(coroutine);
+    log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     luisa::compute::coro::PersistentThreadsCoroSchedulerConfig scheduler_config;
     scheduler_config.thread_count = config.persistent_worker_count;
     scheduler_config.block_size = config.persistent_block_size;

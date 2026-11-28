@@ -327,6 +327,310 @@ Vec3f from_luisa(luisa::float3 value) noexcept {
     return {value.x, value.y, value.z};
 }
 
+namespace {
+
+template<typename T>
+void ensure_non_empty_light_vector(luisa::vector<T> &values) {
+    if (values.empty()) {
+        values.emplace_back();
+    }
+}
+
+template<typename T>
+bool prepare_light_buffer(luisa::compute::Device &device,
+                          Buffer<T> &buffer,
+                          std::size_t required_size,
+                          bool force_recreate) {
+    const bool reused = !force_recreate && buffer && buffer.size() == required_size;
+    if (!reused) {
+        buffer = device.create_buffer<T>(required_size);
+    }
+    return reused;
+}
+
+template<typename InputLike>
+bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
+                               const InputLike &input,
+                               const IntersectableLightsAndGuide &guide,
+                               bool force_recreate) {
+    bool all_reused = true;
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_buffer, input.lights.size(),
+        force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->intersectable_light_bounds,
+        guide.intersectable_light_bounds.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->intersectable_light_indices,
+        guide.intersectable_light_indices.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->emissive_triangle_buffer,
+        input.emissive_triangles.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_distribution_buffer,
+        input.light_distribution.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_distribution_cdf_buffer,
+        guide.light_distribution_cdf.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_distribution_cdf_guide_buffer,
+        guide.light_distribution_cdf_guide.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_node_buffer,
+        input.light_tree_nodes.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_emitter_buffer,
+        input.light_tree_emitters.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_emitter_mapping_buffer,
+        input.light_tree_emitter_mappings.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_triangle_emitter_mapping_buffer,
+        input.light_tree_triangle_emitter_mappings.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_mesh_triangle_buffer,
+        input.light_tree_mesh_triangles.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
+        scene->device, scene->light_tree_triangle_lookup_buffer,
+        input.light_tree_triangle_lookup.size(), force_recreate);
+    return all_reused;
+}
+
+template<typename InputLike>
+void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
+                               Stream &stream,
+                               const InputLike &input,
+                               const IntersectableLightsAndGuide &guide) {
+    stream << scene->light_buffer.copy_from(luisa::span{input.lights})
+           << scene->intersectable_light_bounds.copy_from(
+                  luisa::span{guide.intersectable_light_bounds})
+           << scene->intersectable_light_indices.copy_from(
+                  luisa::span{guide.intersectable_light_indices})
+           << scene->emissive_triangle_buffer.copy_from(
+                  luisa::span{input.emissive_triangles})
+           << scene->light_distribution_buffer.copy_from(
+                  luisa::span{input.light_distribution})
+           << scene->light_distribution_cdf_buffer.copy_from(
+                  luisa::span{guide.light_distribution_cdf})
+           << scene->light_distribution_cdf_guide_buffer.copy_from(
+                  luisa::span{guide.light_distribution_cdf_guide})
+           << scene->light_tree_node_buffer.copy_from(
+                  luisa::span{input.light_tree_nodes})
+           << scene->light_tree_emitter_buffer.copy_from(
+                  luisa::span{input.light_tree_emitters})
+           << scene->light_tree_emitter_mapping_buffer.copy_from(
+                  luisa::span{input.light_tree_emitter_mappings})
+           << scene->light_tree_triangle_emitter_mapping_buffer.copy_from(
+                  luisa::span{input.light_tree_triangle_emitter_mappings})
+           << scene->light_tree_mesh_triangle_buffer.copy_from(
+                  luisa::span{input.light_tree_mesh_triangles})
+           << scene->light_tree_triangle_lookup_buffer.copy_from(
+                  luisa::span{input.light_tree_triangle_lookup});
+}
+
+}// namespace
+
+IntersectableLightsAndGuide
+build_intersectable_lights_and_guide(
+    std::uint32_t light_count,
+    std::uint32_t light_distribution_count,
+    std::span<const LightGpu> lights,
+    std::span<const LightDistributionGpu> light_distribution) {
+    IntersectableLightsAndGuide out;
+    const std::size_t regular_light_count = std::min<std::size_t>(
+        light_count, lights.size());
+    out.intersectable_light_bounds.reserve(regular_light_count);
+    out.intersectable_light_indices.reserve(regular_light_count);
+    constexpr auto area_type = static_cast<std::uint32_t>(LightType::area);
+    constexpr auto point_type = static_cast<std::uint32_t>(LightType::point);
+    constexpr auto spot_type = static_cast<std::uint32_t>(LightType::spot);
+    for (std::size_t light_index = 0u;
+         light_index < regular_light_count; ++light_index) {
+        const auto &light = lights[light_index];
+        const bool use_mis = (light.flags & light_flag_use_mis) != 0u;
+        if (!use_mis && light.visibility_mask == 0u) {
+            continue;
+        }
+        float bound_w = 0.0f;
+        if (light.type == area_type) {
+            if (!(light.size_u > 0.0f && light.size_v > 0.0f)) {
+                continue;
+            }
+            const auto az = light.axis_z;
+            const auto dot3 = [](luisa::float3 a, luisa::float3 b) noexcept {
+                return a.x * b.x + a.y * b.y + a.z * b.z;
+            };
+            const auto ax_z = dot3(light.axis_x, az);
+            const auto ay_z = dot3(light.axis_y, az);
+            const auto u_proj = luisa::make_float3(
+                light.axis_x.x - ax_z * az.x,
+                light.axis_x.y - ax_z * az.y,
+                light.axis_x.z - ax_z * az.z);
+            const auto v_proj = luisa::make_float3(
+                light.axis_y.x - ay_z * az.x,
+                light.axis_y.y - ay_z * az.y,
+                light.axis_y.z - ay_z * az.z);
+            const double a = static_cast<double>(dot3(u_proj, u_proj));
+            const double b = static_cast<double>(dot3(u_proj, v_proj));
+            const double d = static_cast<double>(dot3(v_proj, v_proj));
+            const double det = a * d - b * b;
+            if (det > 1.0e-12) {
+                const double inv_det = 1.0 / det;
+                const double su = 0.5 * static_cast<double>(light.size_u);
+                const double sv = 0.5 * static_cast<double>(light.size_v);
+                const double ex = (d * static_cast<double>(u_proj.x) -
+                                   b * static_cast<double>(v_proj.x)) *
+                                  inv_det;
+                const double ey = (d * static_cast<double>(u_proj.y) -
+                                   b * static_cast<double>(v_proj.y)) *
+                                  inv_det;
+                const double ez = (d * static_cast<double>(u_proj.z) -
+                                   b * static_cast<double>(v_proj.z)) *
+                                  inv_det;
+                const double fx = (a * static_cast<double>(v_proj.x) -
+                                   b * static_cast<double>(u_proj.x)) *
+                                  inv_det;
+                const double fy = (a * static_cast<double>(v_proj.y) -
+                                   b * static_cast<double>(u_proj.y)) *
+                                  inv_det;
+                const double fz = (a * static_cast<double>(v_proj.z) -
+                                   b * static_cast<double>(u_proj.z)) *
+                                  inv_det;
+                const double hux = su * ex;
+                const double huy = su * ey;
+                const double huz = su * ez;
+                const double hvx = sv * fx;
+                const double hvy = sv * fy;
+                const double hvz = sv * fz;
+                const double px = hux + hvx;
+                const double py = huy + hvy;
+                const double pz = huz + hvz;
+                const double mx = hux - hvx;
+                const double my = huy - hvy;
+                const double mz = huz - hvz;
+                const double r_sq = std::max(
+                    px * px + py * py + pz * pz,
+                    mx * mx + my * my + mz * mz);
+                const double r = std::sqrt(std::max(r_sq, 0.0));
+                const double r_pad = r * 1.01 + 1.0e-2;
+                const double bound_w_d = std::min(r_pad * r_pad, 1.0e36);
+                bound_w = std::isfinite(bound_w_d)
+                              ? static_cast<float>(bound_w_d)
+                              : 1.0e38f;
+            } else {
+                bound_w = 1.0e38f;
+            }
+        } else if (light.type == point_type || light.type == spot_type) {
+            if (!(light.radius > 0.0f)) {
+                continue;
+            }
+            const double r_pad =
+                static_cast<double>(light.radius) * 1.01 + 1.0e-2;
+            const double bound_w_d = std::min(r_pad * r_pad, 1.0e36);
+            bound_w = std::isfinite(bound_w_d)
+                          ? static_cast<float>(bound_w_d)
+                          : 1.0e38f;
+        } else {
+            continue;
+        }
+        out.intersectable_light_bounds.emplace_back(
+            luisa::make_float4(light.position.x, light.position.y,
+                               light.position.z, bound_w));
+        out.intersectable_light_indices.emplace_back(
+            static_cast<luisa::uint>(light_index));
+        out.intersectable_light_type_mask |= (1u << light.type);
+        out.any_intersectable_light_camera_visible |=
+            ((light.visibility_mask & camera_visibility) != 0u);
+        out.any_intersectable_light_indirect_mis |= use_mis;
+    }
+    out.intersectable_light_count =
+        static_cast<std::uint32_t>(out.intersectable_light_indices.size());
+    if (out.intersectable_light_bounds.empty()) {
+        out.intersectable_light_bounds.emplace_back(luisa::make_float4(0.0f));
+        out.intersectable_light_indices.emplace_back(0u);
+    }
+
+    out.light_distribution_cdf.reserve(light_distribution.size());
+    for (const auto &entry : light_distribution) {
+        out.light_distribution_cdf.emplace_back(entry.cumulative);
+    }
+    constexpr std::uint32_t k_light_dist_guide_bins = 8192u;
+    std::uint32_t guide_bins = 0u;
+    if (light_distribution_count > 64u &&
+        out.light_distribution_cdf.size() >
+            static_cast<std::size_t>(light_distribution_count)) {
+        const auto cdf_len =
+            static_cast<std::size_t>(light_distribution_count) + 1u;
+        bool monotonic = std::isfinite(out.light_distribution_cdf[0u]);
+        for (std::size_t i = 1u; monotonic && i < cdf_len; ++i) {
+            if (!(out.light_distribution_cdf[i] >=
+                  out.light_distribution_cdf[i - 1u])) {
+                monotonic = false;
+            }
+        }
+        if (monotonic) {
+            guide_bins = k_light_dist_guide_bins;
+            out.light_distribution_cdf_guide.resize(
+                static_cast<std::size_t>(guide_bins) + 1u);
+            out.light_distribution_cdf_guide[0u] = 0u;
+            out.light_distribution_cdf_guide[guide_bins] =
+                light_distribution_count + 1u;
+            std::size_t cursor = 0u;
+            for (std::uint32_t b = 1u; b < guide_bins; ++b) {
+                const float t = static_cast<float>(b) /
+                                static_cast<float>(guide_bins);
+                while (cursor < cdf_len &&
+                       !(t < out.light_distribution_cdf[cursor])) {
+                    ++cursor;
+                }
+                out.light_distribution_cdf_guide[b] =
+                    static_cast<luisa::uint>(cursor);
+            }
+        }
+    }
+    if (out.light_distribution_cdf_guide.empty()) {
+        out.light_distribution_cdf_guide.emplace_back(0u);
+    }
+    out.light_distribution_cdf_guide_bins = guide_bins;
+    return out;
+}
+
+bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
+                                  Stream &stream,
+                                  SceneLightTableUpdateInput input) {
+    ensure_non_empty_light_vector(input.lights);
+    ensure_non_empty_light_vector(input.emissive_triangles);
+    ensure_non_empty_light_vector(input.light_distribution);
+    ensure_non_empty_light_vector(input.light_tree_nodes);
+    ensure_non_empty_light_vector(input.light_tree_emitters);
+    ensure_non_empty_light_vector(input.light_tree_emitter_mappings);
+    ensure_non_empty_light_vector(input.light_tree_triangle_emitter_mappings);
+    ensure_non_empty_light_vector(input.light_tree_mesh_triangles);
+    ensure_non_empty_light_vector(input.light_tree_triangle_lookup);
+
+    const auto guide = build_intersectable_lights_and_guide(
+        input.light_count,
+        input.light_distribution_count,
+        std::span<const LightGpu>{input.lights.data(), input.lights.size()},
+        std::span<const LightDistributionGpu>{
+            input.light_distribution.data(), input.light_distribution.size()});
+
+    scene->intersectable_light_count = guide.intersectable_light_count;
+    scene->intersectable_light_type_mask = guide.intersectable_light_type_mask;
+    scene->any_intersectable_light_camera_visible =
+        guide.any_intersectable_light_camera_visible;
+    scene->any_intersectable_light_indirect_mis =
+        guide.any_intersectable_light_indirect_mis;
+    scene->light_distribution_cdf_guide_bins =
+        guide.light_distribution_cdf_guide_bins;
+
+    const bool reused_all =
+        prepare_all_light_buffers(scene, input, guide, false);
+    enqueue_light_buffer_copies(scene, stream, input, guide);
+    stream << synchronize();
+    return reused_all;
+}
+
 SceneTableUploadResult
 SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
                                   Stream &stream,
@@ -442,215 +746,22 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     scene->traversal_material_flags_buffer =
         scene->device.create_buffer<luisa::uint>(
             traversal_tables.material_flags.size());
-    scene->light_buffer =
-        scene->device.create_buffer<LightGpu>(input.lights.size());
-    luisa::vector<luisa::float4> intersectable_light_bounds;
-    luisa::vector<luisa::uint> intersectable_light_indices;
-    std::uint32_t intersectable_light_type_mask = 0u;
-    bool any_intersectable_light_camera_visible = false;
-    bool any_intersectable_light_indirect_mis = false;
-    {
-        const std::size_t regular_light_count = std::min<std::size_t>(
-            scene->light_count, input.lights.size());
-        intersectable_light_bounds.reserve(regular_light_count);
-        intersectable_light_indices.reserve(regular_light_count);
-        constexpr auto area_type =
-            static_cast<std::uint32_t>(LightType::area);
-        constexpr auto point_type =
-            static_cast<std::uint32_t>(LightType::point);
-        constexpr auto spot_type =
-            static_cast<std::uint32_t>(LightType::spot);
-        for (std::size_t light_index = 0u;
-             light_index < regular_light_count; ++light_index) {
-            const auto &light = input.lights[light_index];
-            const bool use_mis = (light.flags & light_flag_use_mis) != 0u;
-            if (!use_mis && light.visibility_mask == 0u) {
-                continue;
-            }
-            float bound_w = 0.0f;
-            if (light.type == area_type) {
-                if (!(light.size_u > 0.0f && light.size_v > 0.0f)) {
-                    continue;
-                }
-                const auto az = light.axis_z;
-                const auto dot3 = [](luisa::float3 a, luisa::float3 b) noexcept {
-                    return a.x * b.x + a.y * b.y + a.z * b.z;
-                };
-                const auto ax_z = dot3(light.axis_x, az);
-                const auto ay_z = dot3(light.axis_y, az);
-                const auto u_proj = luisa::make_float3(
-                    light.axis_x.x - ax_z * az.x,
-                    light.axis_x.y - ax_z * az.y,
-                    light.axis_x.z - ax_z * az.z);
-                const auto v_proj = luisa::make_float3(
-                    light.axis_y.x - ay_z * az.x,
-                    light.axis_y.y - ay_z * az.y,
-                    light.axis_y.z - ay_z * az.z);
-                const double a = static_cast<double>(dot3(u_proj, u_proj));
-                const double b = static_cast<double>(dot3(u_proj, v_proj));
-                const double d = static_cast<double>(dot3(v_proj, v_proj));
-                const double det = a * d - b * b;
-                if (det > 1.0e-12) {
-                    const double inv_det = 1.0 / det;
-                    const double su = 0.5 * static_cast<double>(light.size_u);
-                    const double sv = 0.5 * static_cast<double>(light.size_v);
-                    const double ex = (d * static_cast<double>(u_proj.x) -
-                                       b * static_cast<double>(v_proj.x)) *
-                                      inv_det;
-                    const double ey = (d * static_cast<double>(u_proj.y) -
-                                       b * static_cast<double>(v_proj.y)) *
-                                      inv_det;
-                    const double ez = (d * static_cast<double>(u_proj.z) -
-                                       b * static_cast<double>(v_proj.z)) *
-                                      inv_det;
-                    const double fx = (a * static_cast<double>(v_proj.x) -
-                                       b * static_cast<double>(u_proj.x)) *
-                                      inv_det;
-                    const double fy = (a * static_cast<double>(v_proj.y) -
-                                       b * static_cast<double>(u_proj.y)) *
-                                      inv_det;
-                    const double fz = (a * static_cast<double>(v_proj.z) -
-                                       b * static_cast<double>(u_proj.z)) *
-                                      inv_det;
-                    const double hux = su * ex;
-                    const double huy = su * ey;
-                    const double huz = su * ez;
-                    const double hvx = sv * fx;
-                    const double hvy = sv * fy;
-                    const double hvz = sv * fz;
-                    const double px = hux + hvx;
-                    const double py = huy + hvy;
-                    const double pz = huz + hvz;
-                    const double mx = hux - hvx;
-                    const double my = huy - hvy;
-                    const double mz = huz - hvz;
-                    const double r_sq = std::max(
-                        px * px + py * py + pz * pz,
-                        mx * mx + my * my + mz * mz);
-                    const double r = std::sqrt(std::max(r_sq, 0.0));
-                    const double r_pad = r * 1.01 + 1.0e-2;
-                    const double bound_w_d = std::min(r_pad * r_pad, 1.0e36);
-                    bound_w = std::isfinite(bound_w_d)
-                                  ? static_cast<float>(bound_w_d)
-                                  : 1.0e38f;
-                } else {
-                    bound_w = 1.0e38f;
-                }
-            } else if (light.type == point_type || light.type == spot_type) {
-                if (!(light.radius > 0.0f)) {
-                    continue;
-                }
-                const double r_pad =
-                    static_cast<double>(light.radius) * 1.01 + 1.0e-2;
-                const double bound_w_d = std::min(r_pad * r_pad, 1.0e36);
-                bound_w = std::isfinite(bound_w_d)
-                              ? static_cast<float>(bound_w_d)
-                              : 1.0e38f;
-            } else {
-                continue;
-            }
-            intersectable_light_bounds.emplace_back(
-                luisa::make_float4(light.position.x, light.position.y,
-                                   light.position.z, bound_w));
-            intersectable_light_indices.emplace_back(
-                static_cast<luisa::uint>(light_index));
-            intersectable_light_type_mask |= (1u << light.type);
-            any_intersectable_light_camera_visible |=
-                ((light.visibility_mask & camera_visibility) != 0u);
-            any_intersectable_light_indirect_mis |= use_mis;
-        }
-    }
-    scene->intersectable_light_count =
-        static_cast<std::uint32_t>(intersectable_light_indices.size());
-    scene->intersectable_light_type_mask = intersectable_light_type_mask;
+    const auto light_guide = build_intersectable_lights_and_guide(
+        scene->light_count,
+        scene->light_distribution_count,
+        std::span<const LightGpu>{input.lights.data(), input.lights.size()},
+        std::span<const LightDistributionGpu>{
+            input.light_distribution.data(), input.light_distribution.size()});
+    scene->intersectable_light_count = light_guide.intersectable_light_count;
+    scene->intersectable_light_type_mask =
+        light_guide.intersectable_light_type_mask;
     scene->any_intersectable_light_camera_visible =
-        any_intersectable_light_camera_visible;
+        light_guide.any_intersectable_light_camera_visible;
     scene->any_intersectable_light_indirect_mis =
-        any_intersectable_light_indirect_mis;
-    if (intersectable_light_bounds.empty()) {
-        intersectable_light_bounds.emplace_back(luisa::make_float4(0.0f));
-        intersectable_light_indices.emplace_back(0u);
-    }
-    scene->intersectable_light_bounds =
-        scene->device.create_buffer<luisa::float4>(
-            intersectable_light_bounds.size());
-    scene->intersectable_light_indices =
-        scene->device.create_buffer<luisa::uint>(
-            intersectable_light_indices.size());
-    scene->emissive_triangle_buffer =
-        scene->device.create_buffer<EmissiveTriangleGpu>(
-            input.emissive_triangles.size());
-    luisa::vector<float> light_distribution_cdf;
-    light_distribution_cdf.reserve(input.light_distribution.size());
-    for (const auto &entry : input.light_distribution) {
-        light_distribution_cdf.emplace_back(entry.cumulative);
-    }
-    constexpr std::uint32_t k_light_dist_guide_bins = 8192u;
-    luisa::vector<luisa::uint> light_distribution_cdf_guide;
-    std::uint32_t guide_bins = 0u;
-    if (scene->light_distribution_count > 64u &&
-        light_distribution_cdf.size() >
-            static_cast<std::size_t>(scene->light_distribution_count)) {
-        const auto cdf_len =
-            static_cast<std::size_t>(scene->light_distribution_count) + 1u;
-        bool monotonic = std::isfinite(light_distribution_cdf[0u]);
-        for (std::size_t i = 1u; monotonic && i < cdf_len; ++i) {
-            if (!(light_distribution_cdf[i] >=
-                  light_distribution_cdf[i - 1u])) {
-                monotonic = false;
-            }
-        }
-        if (monotonic) {
-            guide_bins = k_light_dist_guide_bins;
-            light_distribution_cdf_guide.resize(
-                static_cast<std::size_t>(guide_bins) + 1u);
-            light_distribution_cdf_guide[0u] = 0u;
-            light_distribution_cdf_guide[guide_bins] =
-                scene->light_distribution_count + 1u;
-            std::size_t cursor = 0u;
-            for (std::uint32_t b = 1u; b < guide_bins; ++b) {
-                const float t = static_cast<float>(b) /
-                                static_cast<float>(guide_bins);
-                while (cursor < cdf_len &&
-                       !(t < light_distribution_cdf[cursor])) {
-                    ++cursor;
-                }
-                light_distribution_cdf_guide[b] =
-                    static_cast<luisa::uint>(cursor);
-            }
-        }
-    }
-    if (light_distribution_cdf_guide.empty()) {
-        light_distribution_cdf_guide.emplace_back(0u);
-    }
-    scene->light_distribution_cdf_guide_bins = guide_bins;
-
-    scene->light_distribution_buffer =
-        scene->device.create_buffer<LightDistributionGpu>(
-            input.light_distribution.size());
-    scene->light_distribution_cdf_buffer =
-        scene->device.create_buffer<float>(light_distribution_cdf.size());
-    scene->light_distribution_cdf_guide_buffer =
-        scene->device.create_buffer<luisa::uint>(
-            light_distribution_cdf_guide.size());
-    scene->light_tree_node_buffer =
-        scene->device.create_buffer<LightTreeNodeGpu>(
-            input.light_tree_nodes.size());
-    scene->light_tree_emitter_buffer =
-        scene->device.create_buffer<LightTreeEmitterGpu>(
-            input.light_tree_emitters.size());
-    scene->light_tree_emitter_mapping_buffer =
-        scene->device.create_buffer<luisa::uint2>(
-            input.light_tree_emitter_mappings.size());
-    scene->light_tree_triangle_emitter_mapping_buffer =
-        scene->device.create_buffer<luisa::uint2>(
-            input.light_tree_triangle_emitter_mappings.size());
-    scene->light_tree_mesh_triangle_buffer =
-        scene->device.create_buffer<luisa::uint>(
-            input.light_tree_mesh_triangles.size());
-    scene->light_tree_triangle_lookup_buffer =
-        scene->device.create_buffer<luisa::uint4>(
-            input.light_tree_triangle_lookup.size());
+        light_guide.any_intersectable_light_indirect_mis;
+    scene->light_distribution_cdf_guide_bins =
+        light_guide.light_distribution_cdf_guide_bins;
+    (void)prepare_all_light_buffers(scene, input, light_guide, true);
 
     stream << scene->geometry_buffer.copy_from(luisa::span{input.geometries})
            << scene->instance_buffer.copy_from(luisa::span{input.instances})
@@ -663,32 +774,8 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
            << scene->traversal_instance_buffer.copy_from(
                   luisa::span{traversal_tables.instances})
            << scene->traversal_material_flags_buffer.copy_from(
-                  luisa::span{traversal_tables.material_flags})
-           << scene->light_buffer.copy_from(luisa::span{input.lights})
-           << scene->intersectable_light_bounds.copy_from(
-                  luisa::span{intersectable_light_bounds})
-           << scene->intersectable_light_indices.copy_from(
-                  luisa::span{intersectable_light_indices})
-           << scene->emissive_triangle_buffer.copy_from(
-                  luisa::span{input.emissive_triangles})
-           << scene->light_distribution_buffer.copy_from(
-                  luisa::span{input.light_distribution})
-           << scene->light_distribution_cdf_buffer.copy_from(
-                  luisa::span{light_distribution_cdf})
-           << scene->light_distribution_cdf_guide_buffer.copy_from(
-                  luisa::span{light_distribution_cdf_guide})
-           << scene->light_tree_node_buffer.copy_from(
-                  luisa::span{input.light_tree_nodes})
-           << scene->light_tree_emitter_buffer.copy_from(
-                  luisa::span{input.light_tree_emitters})
-           << scene->light_tree_emitter_mapping_buffer.copy_from(
-                  luisa::span{input.light_tree_emitter_mappings})
-           << scene->light_tree_triangle_emitter_mapping_buffer.copy_from(
-                  luisa::span{input.light_tree_triangle_emitter_mappings})
-           << scene->light_tree_mesh_triangle_buffer.copy_from(
-                  luisa::span{input.light_tree_mesh_triangles})
-           << scene->light_tree_triangle_lookup_buffer.copy_from(
-                  luisa::span{input.light_tree_triangle_lookup});
+                  luisa::span{traversal_tables.material_flags});
+    enqueue_light_buffer_copies(scene, stream, input, light_guide);
     if (scene->traversal_object_instance_buffer) {
         stream << scene->traversal_object_instance_buffer->copy_from(
             luisa::span{traversal_tables.object_to_instance});

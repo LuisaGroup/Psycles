@@ -8,6 +8,7 @@
 #include "path_tracer_cycles_svm_shadow.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 #include "virtual_texture_cache_profile.h"
 
 #include <psycles/compiler/cycles_svm_ir.h>
@@ -566,22 +567,24 @@ struct VtPreflightCacheEntry {
           const svm::PathState bg_path_state{
               svm_vis, UInt(0u), bounce, transparent_steps, bounce,
               UInt(0u), UInt(0u), UInt(0u)};
-          translator.translate(svm::SvmTranslationRequest{
-              .kernel_globals = bg_kg,
-              .table = preflight_svm.table,
-              .words = preflight_words,
-              .shader_type = abi::SHADER_TYPE_SURFACE,
-              .kernel_features = scene->cycles_svm->kernel_features,
-              .node_feature_mask = bg_node_feature_mask,
-              .node_types_used = preflight_svm.bg_nodes_used,
-              .transform_state = transforms,
-              .shader_data = bg_sd,
-              .path_state = bg_path_state,
-              .stack_size = bg_stack_size,
-              .noise_usage = bg_noise,
-              .active_shader_mask = preflight_svm.bg_active_mask,
-              .max_groups_per_outlined_chunk = 0u,
-              .outline_chunk_dispatcher = false});
+          translator.translate(with_cycles_svm_tuning(
+              *scene,
+              svm::SvmTranslationRequest{
+                  .kernel_globals = bg_kg,
+                  .table = preflight_svm.table,
+                  .words = preflight_words,
+                  .shader_type = abi::SHADER_TYPE_SURFACE,
+                  .kernel_features = scene->cycles_svm->kernel_features,
+                  .node_feature_mask = bg_node_feature_mask,
+                  .node_types_used = preflight_svm.bg_nodes_used,
+                  .transform_state = transforms,
+                  .shader_data = bg_sd,
+                  .path_state = bg_path_state,
+                  .stack_size = bg_stack_size,
+                  .noise_usage = bg_noise,
+                  .active_shader_mask = preflight_svm.bg_active_mask,
+                  .max_groups_per_outlined_chunk = 0u,
+                  .outline_chunk_dispatcher = false}));
         };
       };
 
@@ -613,22 +616,24 @@ struct VtPreflightCacheEntry {
               const svm::PathState surf_path_state{
                   svm_vis, UInt(0u), bounce, transparent_steps, bounce,
                   UInt(0u), UInt(0u), UInt(0u)};
-              translator.translate(svm::SvmTranslationRequest{
-                  .kernel_globals = surf_kg,
-                  .table = preflight_svm.table,
-                  .words = preflight_words,
-                  .shader_type = abi::SHADER_TYPE_SURFACE,
-                  .kernel_features = scene->cycles_svm->kernel_features,
-                  .node_feature_mask = node_feature_mask,
-                  .node_types_used = preflight_svm.surface_nodes_used,
-                  .transform_state = setup.transforms,
-                  .shader_data = sd,
-                  .path_state = surf_path_state,
-                  .stack_size = surface_stack_size,
-                  .noise_usage = surface_noise,
-                  .active_shader_mask = preflight_svm.surface_active_mask,
-                  .max_groups_per_outlined_chunk = 0u,
-                  .outline_chunk_dispatcher = false});
+              translator.translate(with_cycles_svm_tuning(
+                  *scene,
+                  svm::SvmTranslationRequest{
+                      .kernel_globals = surf_kg,
+                      .table = preflight_svm.table,
+                      .words = preflight_words,
+                      .shader_type = abi::SHADER_TYPE_SURFACE,
+                      .kernel_features = scene->cycles_svm->kernel_features,
+                      .node_feature_mask = node_feature_mask,
+                      .node_types_used = preflight_svm.surface_nodes_used,
+                      .transform_state = setup.transforms,
+                      .shader_data = sd,
+                      .path_state = surf_path_state,
+                      .stack_size = surface_stack_size,
+                      .noise_usage = surface_noise,
+                      .active_shader_mask = preflight_svm.surface_active_mask,
+                      .max_groups_per_outlined_chunk = 0u,
+                      .outline_chunk_dispatcher = false}));
             };
           }
 
@@ -897,7 +902,7 @@ PreflightOverlapHandle start_vt_preflight(
   return handle;
 }
 
-void VirtualTextureCache::clear_preflight_demand_buffers(
+void VirtualTextureCache::Impl::clear_preflight_demand_buffers(
     luisa::compute::CommandList &cmd) noexcept {
   if (_pages.empty() || !_clear_u32_shader) {
     return;
@@ -906,7 +911,7 @@ void VirtualTextureCache::clear_preflight_demand_buffers(
   cmd << _clear_u32_shader(_aux_demand_hist, total_pages).dispatch(total_pages);
 }
 
-void VirtualTextureCache::enqueue_preflight_demand_readback(
+void VirtualTextureCache::Impl::enqueue_preflight_demand_readback(
     luisa::compute::CommandList &cmd) noexcept {
   if (_pages.empty() || !_use_pinned_readback) {
     return;
@@ -914,7 +919,7 @@ void VirtualTextureCache::enqueue_preflight_demand_readback(
   cmd << _readback_aux_demand_hist.copy_from(_aux_demand_hist);
 }
 
-void VirtualTextureCache::record_preflight_event(
+void VirtualTextureCache::Impl::record_preflight_event(
     std::uint64_t start_ns,
     std::uint64_t end_ns,
     std::string name,
@@ -925,7 +930,7 @@ void VirtualTextureCache::record_preflight_event(
   }
 }
 
-void VirtualTextureCache::record_pso_compile_event(
+void VirtualTextureCache::Impl::record_pso_compile_event(
     std::uint64_t start_ns,
     std::uint64_t end_ns,
     std::string name,
@@ -936,7 +941,7 @@ void VirtualTextureCache::record_pso_compile_event(
   }
 }
 
-void VirtualTextureCache::set_preflight_timing_stats(
+void VirtualTextureCache::Impl::set_preflight_timing_stats(
     bool enabled,
     bool overlapped,
     std::uint32_t stride,
@@ -955,11 +960,11 @@ void VirtualTextureCache::set_preflight_timing_stats(
   _stats.preflight_total_ms = total_ms;
 }
 
-void VirtualTextureCache::set_pso_compile_ms(double ms) noexcept {
+void VirtualTextureCache::Impl::set_pso_compile_ms(double ms) noexcept {
   _stats.pso_compile_ms = ms;
 }
 
-void VirtualTextureCache::service_preflight_misses(
+void VirtualTextureCache::Impl::service_preflight_misses(
     luisa::compute::Stream &stream,
     bool readback_already_synced) noexcept {
   if (_pages.empty()) {
@@ -1370,6 +1375,50 @@ void VirtualTextureCache::service_preflight_misses(
   _stats.copy_queue_atlas_bytes = saved_cq_atlas_bytes;
   _stats.copy_queue_submit_ms = saved_cq_submit_ms;
   _stats.host_decode_evictions = saved_decode_evictions;
+}
+
+
+void VirtualTextureCache::clear_preflight_demand_buffers(
+    luisa::compute::CommandList &cmd) noexcept {
+  _impl->clear_preflight_demand_buffers(cmd);
+}
+void VirtualTextureCache::enqueue_preflight_demand_readback(
+    luisa::compute::CommandList &cmd) noexcept {
+  _impl->enqueue_preflight_demand_readback(cmd);
+}
+void VirtualTextureCache::record_preflight_event(
+    std::uint64_t start_ns,
+    std::uint64_t end_ns,
+    std::string name,
+    std::string detail) const noexcept {
+  _impl->record_preflight_event(start_ns, end_ns, std::move(name), std::move(detail));
+}
+void VirtualTextureCache::record_pso_compile_event(
+    std::uint64_t start_ns,
+    std::uint64_t end_ns,
+    std::string name,
+    std::string detail) const noexcept {
+  _impl->record_pso_compile_event(start_ns, end_ns, std::move(name), std::move(detail));
+}
+void VirtualTextureCache::set_preflight_timing_stats(
+    bool enabled,
+    bool overlapped,
+    std::uint32_t stride,
+    std::uint32_t bounces,
+    double compile_ms,
+    double trace_ms,
+    double service_ms,
+    double total_ms) noexcept {
+  _impl->set_preflight_timing_stats(
+      enabled, overlapped, stride, bounces, compile_ms, trace_ms, service_ms, total_ms);
+}
+void VirtualTextureCache::set_pso_compile_ms(double ms) noexcept {
+  _impl->set_pso_compile_ms(ms);
+}
+void VirtualTextureCache::service_preflight_misses(
+    luisa::compute::Stream &stream,
+    bool readback_already_synced) noexcept {
+  _impl->service_preflight_misses(stream, readback_already_synced);
 }
 
 } // namespace psycles::luisa_backend::detail

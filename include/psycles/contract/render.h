@@ -273,11 +273,39 @@ struct RenderDiagnostic {
     std::string message;
 };
 
+struct SceneUpdateResult {
+    bool updated{false};
+    bool requires_session_reset{false};
+    bool blas_rebuilt{false};
+    bool tlas_rebuilt{false};
+    bool lights_rebuilt{false};
+    bool materials_rebuilt{false};
+    bool runtime_parameters_updated{false};
+    std::uint64_t applied_changes{};
+    std::uint64_t new_revision{};
+    std::vector<RenderDiagnostic> diagnostics;
+};
+
 class CompiledScene {
 
 public:
     virtual ~CompiledScene() noexcept = default;
     [[nodiscard]] virtual std::uint64_t source_revision() const noexcept = 0;
+    [[nodiscard]] virtual SceneUpdateResult apply_delta(
+        const SceneSnapshot &snapshot,
+        const SceneDelta &delta,
+        std::uint64_t change_mask) {
+        (void)snapshot;
+        (void)delta;
+        (void)change_mask;
+        return {};
+    }
+    [[nodiscard]] virtual std::uint64_t blas_build_count() const noexcept {
+        return 0u;
+    }
+    [[nodiscard]] virtual std::uint64_t tlas_build_count() const noexcept {
+        return 0u;
+    }
 };
 
 struct SceneCompilation {
@@ -310,6 +338,9 @@ public:
     [[nodiscard]] virtual std::optional<RenderSampleTimings>
     last_render_timings() const noexcept {
         return std::nullopt;
+    }
+    [[nodiscard]] virtual std::uint64_t executor_build_count() const noexcept {
+        return 0u;
     }
 };
 

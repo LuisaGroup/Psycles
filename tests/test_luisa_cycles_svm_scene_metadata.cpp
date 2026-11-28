@@ -49,11 +49,11 @@ SceneSnapshot make_snapshot() {
       emitter, MaterialDesc{.name = "Native emitter",
                             .shader = emission_graph({0.25f, 0.5f, 1.0f}, 4.0f),
                             .emission_sampling = EmissionSampling::front,
-                            .cycles_shader_index = 5u});
+                            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 5u}});
   snapshot.materials.emplace(
       dark, MaterialDesc{.name = "Native dark",
                          .shader = emission_graph({1.0f, 1.0f, 1.0f}, 0.0f),
-                         .cycles_shader_index = 7u});
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 7u}});
   TriangleMeshDesc mesh;
   mesh.positions = {{0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}};
   mesh.triangles = {{0u, 1u, 2u}};
@@ -63,15 +63,15 @@ SceneSnapshot make_snapshot() {
   snapshot.instances.emplace(InstanceId{4u},
                              InstanceDesc{.name = "Emitter instance",
                                           .geometry = geometry,
-                                          .cycles_object_index = 0u});
+                                          .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   snapshot.lights.emplace(LightId{5u}, LightDesc{.name = "Emitting point",
                                                  .type = LightType::point,
                                                  .shader = emitter,
-                                                 .cycles_object_index = 1u});
+                                                 .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 1u}});
   snapshot.lights.emplace(LightId{6u}, LightDesc{.name = "Dark point",
                                                  .type = LightType::point,
                                                  .shader = dark,
-                                                 .cycles_object_index = 2u});
+                                                 .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
   return snapshot;
 }
 
@@ -265,8 +265,8 @@ int main(int argc, char **argv) {
       auto authored = snapshot;
       for (auto &[id, light] : authored.lights) {
         static_cast<void>(id);
-        light.cycles_object_index.reset();
-        light.cycles_shader_index.reset();
+        ::psycles::contract::ensure_cycles_compat(light).object_index.reset();
+        ::psycles::contract::ensure_cycles_compat(light).shader_index.reset();
       }
       auto scene = make_scene(device, authored);
       const auto lights = AnalyticLightSceneComponent{}.build(authored, *scene);

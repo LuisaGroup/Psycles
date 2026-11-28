@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
@@ -69,7 +70,7 @@ void collect_block_image_ids(
 
 void init_pool_geometry(
     luisa::compute::Device &device,
-    VirtualTextureCache::PoolConfig &pool,
+    VirtualTextureCache::Impl::PoolConfig &pool,
     std::uint32_t tile_size,
     std::uint32_t capacity,
     std::uint32_t total_pages,
@@ -149,7 +150,7 @@ void init_pool_geometry(
 }
 
 [[nodiscard]] VtPoolConfigGpu make_pool_config_gpu(
-    const VirtualTextureCache::PoolConfig &pool) noexcept {
+    const VirtualTextureCache::Impl::PoolConfig &pool) noexcept {
   return VtPoolConfigGpu{
       .num_atlases = static_cast<luisa::uint>(pool.atlases.size()),
       .atlas_tiles_x_log2 = pool.atlas_tiles_x_log2,
@@ -169,7 +170,7 @@ class VtWavefrontExtensionHandler final
     : public luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler {
 
 public:
-  using CollectShader = VirtualTextureCache::CollectShaderEntry;
+  using CollectShader = VirtualTextureCache::Impl::CollectShaderEntry;
 
 private:
   std::shared_ptr<VirtualTextureCache> _cache;
@@ -397,7 +398,7 @@ void TemporaryDirectTextureScope::release() noexcept {
   _active = false;
 }
 
-bool VirtualTextureCache::CollectShaderKey::operator==(
+bool VirtualTextureCache::Impl::CollectShaderKey::operator==(
     const CollectShaderKey &other) const noexcept {
   return soa == other.soa && single_field == other.single_field &&
          field_index == other.field_index && layout_hash == other.layout_hash &&
@@ -412,22 +413,25 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    const compiler::cycles_svm::CompiledShaderTable *compilation) {
+    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const RenderTuningConfig &tuning) {
   return std::make_shared<VirtualTextureCache>(
       device, stream, options, probed_images, svm_image_handles,
-      svm_image_bindings, compilation);
+      svm_image_bindings, compilation, tuning);
 }
 
-VirtualTextureCache::VirtualTextureCache(
+VirtualTextureCache::Impl::Impl(
     Device device,
     Stream &stream,
     const LuisaVirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    const compiler::cycles_svm::CompiledShaderTable *compilation)
+    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const RenderTuningConfig &tuning)
     : _device{std::move(device)},
       _options{options},
+      _tuning{tuning},
       _physical_tile_size{valid_luisa_virtual_texture_tile_size(options.physical_tile_size)
                               ? options.physical_tile_size
                               : 64u},
@@ -446,9 +450,7 @@ VirtualTextureCache::VirtualTextureCache(
         luisa_virtual_texture_compression_mode_name(_compression_mode));
     _compression_mode = LuisaVirtualTextureCompressionMode::off;
   }
-  if (const char *filt_raw = std::getenv("PSYCLES_VT_FILTERED_ADVANCE")) {
-    _filtered_advance_enabled = (std::string_view{filt_raw} != "0");
-  }
+  _filtered_advance_enabled = _tuning.vt_filtered_advance;
   _sources.reserve(probed_images.size());
   for (std::size_t i = 0u; i < probed_images.size(); ++i) {
     const auto &src = probed_images[i];
@@ -1034,10 +1036,7 @@ VirtualTextureCache::VirtualTextureCache(
       std::max<std::size_t>(2u * total_slots, 1u);
 
   if (_pinned_ext != nullptr) {
-    bool use_wb_cached = false;
-    if (const char *env = std::getenv("PSYCLES_VT_STAGING_HOST_CACHED")) {
-      use_wb_cached = (std::strcmp(env, "1") == 0);
-    }
+    const bool use_wb_cached = _tuning.vt_staging_host_cached;
     const PinnedMemoryOption staging_opt =
         _use_host_cached_staging
             ? (use_wb_cached
@@ -1423,7 +1422,21 @@ VirtualTextureCache::VirtualTextureCache(
           return VtGpuBcQuality::balanced;
       }
     }();
-    _gpu_bc = std::make_unique<VtGpuBcCompressor>(_device, gpu_bc_quality);
+    const auto gpu_bc_mode = [&]() noexcept -> VtGpuBcMode {
+      switch (_tuning.vt_gpu_bc_mode) {
+        case LuisaVtGpuBcMode::force_ext:
+          return VtGpuBcMode::force_ext;
+        case LuisaVtGpuBcMode::force_dsl:
+          return VtGpuBcMode::force_dsl;
+        case LuisaVtGpuBcMode::off:
+          return VtGpuBcMode::off;
+        case LuisaVtGpuBcMode::auto_select:
+        default:
+          return VtGpuBcMode::auto_select;
+      }
+    }();
+    _gpu_bc = std::make_unique<VtGpuBcCompressor>(_device, gpu_bc_mode,
+                                                  gpu_bc_quality);
     _stats.gpu_bc_backend = _gpu_bc->backend_name();
     std::vector<VtTileFormat> pool_formats;
     pool_formats.reserve(_pools.size());
@@ -1448,12 +1461,13 @@ VirtualTextureCache::VirtualTextureCache(
     }
   }
 
-  _profiler = VtProfileRecorder::create_from_env();
+  _profiler = VtProfileRecorder::create(
+      _tuning.vt_profile_json_path, _tuning.vt_profile_isolate_pub);
   register_timeline_labels_if_active();
   stream << synchronize();
 }
 
-void VirtualTextureCache::sync_prepack_stats() noexcept {
+void VirtualTextureCache::Impl::sync_prepack_stats() noexcept {
   if (_prepack_cache) {
     const auto s = _prepack_cache->stats();
     _stats.prepack_hits = s.hits;
@@ -1465,7 +1479,7 @@ void VirtualTextureCache::sync_prepack_stats() noexcept {
   }
 }
 
-void VirtualTextureCache::warm_prepack_on_init() noexcept {
+void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
   if (!_prepack_cache || _pages.empty()) {
     return;
   }
@@ -1592,7 +1606,7 @@ void VirtualTextureCache::warm_prepack_on_init() noexcept {
   sync_prepack_stats();
 }
 
-bool VirtualTextureCache::is_virtual_binding(
+bool VirtualTextureCache::Impl::is_virtual_binding(
     std::int32_t binding_id) const noexcept {
   if (binding_id < 0 ||
       static_cast<std::size_t>(binding_id) >= _descs.size()) {
@@ -1604,13 +1618,13 @@ bool VirtualTextureCache::is_virtual_binding(
 
 // VirtualTextureCache::stats_json() is implemented in virtual_texture_cache_mipmap.cpp.
 
-void VirtualTextureCache::dump_profile_if_enabled() const noexcept {
+void VirtualTextureCache::Impl::dump_profile_if_enabled() const noexcept {
   if (_profiler) {
     _profiler->write_json();
   }
 }
 
-std::uint64_t VirtualTextureCache::query_vk_timeline_submit_seq() const noexcept {
+std::uint64_t VirtualTextureCache::Impl::query_vk_timeline_submit_seq() const noexcept {
   if (!_device) {
     return 0ull;
   }
@@ -1621,7 +1635,7 @@ std::uint64_t VirtualTextureCache::query_vk_timeline_submit_seq() const noexcept
   return static_cast<std::uint64_t>(std::strtoull(res.c_str(), nullptr, 10));
 }
 
-void VirtualTextureCache::register_timeline_labels_if_active() const noexcept {
+void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexcept {
   if (_timeline_labels_registered || !_device) {
     return;
   }
@@ -1738,7 +1752,7 @@ void VtWavefrontExtensionHandler::dispatch(
 
 } // namespace
 
-void VirtualTextureCache::encode_wavefront_filter_ready(
+void VirtualTextureCache::Impl::encode_wavefront_filter_ready(
     const coro::WavefrontCoroAdvanceFilterContext &ctx,
     const FilterReadyShader &filter_shader) noexcept {
   if (!has_virtual_images() || ctx.frame_count == 0u) {
@@ -1750,7 +1764,7 @@ void VirtualTextureCache::encode_wavefront_filter_ready(
              .dispatch(ctx.frame_count);
 }
 
-void VirtualTextureCache::dispatch_wavefront_collect(
+void VirtualTextureCache::Impl::dispatch_wavefront_collect(
     const coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) noexcept {
   if (!has_virtual_images() || ctx.frame_count == 0u) {
@@ -1832,7 +1846,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
       }
     }
 
-    const CollectShaderKey key{
+    const Impl::CollectShaderKey key{
         .soa = ctx.global_memory_soa,
         .single_field = single_field,
         .field_index = single_field ? field_index : 0u,
@@ -1845,7 +1859,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
 
     const CollectShader *cached_ptr = nullptr;
     const FilterReadyShader *cached_filter_ptr = nullptr;
-    for (const auto &entry : self->_collect_shader_cache) {
+    for (const auto &entry : self->_impl->_collect_shader_cache) {
       if (entry.key == key) {
         cached_ptr = &entry.shader;
         cached_filter_ptr = &entry.filter_shader;
@@ -1854,7 +1868,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
     }
 
     if (cached_ptr == nullptr) {
-      const auto total_pages = static_cast<luisa::uint>(self->_pages.size());
+      const auto total_pages = static_cast<luisa::uint>(self->_impl->_pages.size());
       const coro::CoroSlotAccess *binding_ptr = &page_binding;
       const luisa::compute::CoroFrameDesc *desc_ptr = &ctx.frame_desc;
       luisa::vector<size_t> fields_copy{fields.begin(), fields.end()};
@@ -1909,7 +1923,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
         };
         ready_flags.write(x, ready);
       };
-      auto &emplaced = self->_collect_shader_cache.emplace_back(CollectShaderEntry{
+      auto &emplaced = self->_impl->_collect_shader_cache.emplace_back(Impl::CollectShaderEntry{
           .key = key,
           .shader = ctx.device.compile(collect, ctx.shader_option),
           .filter_shader =
@@ -1939,7 +1953,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
   };
 }
 
-VirtualTextureCache::~VirtualTextureCache() noexcept {
+VirtualTextureCache::Impl::~Impl() noexcept {
   stop_async_worker();
   stop_bg_decode_workers();
   if (_use_copy_stream && _copy_stream) {
@@ -1947,6 +1961,87 @@ VirtualTextureCache::~VirtualTextureCache() noexcept {
   }
   wait_all_upload_fences();
   dump_profile_if_enabled();
+}
+
+
+VirtualTextureCache::VirtualTextureCache(
+    Device device,
+    Stream &stream,
+    const LuisaVirtualTextureCacheOptions &options,
+    std::span<const VtProbedSceneImage> probed_images,
+    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const RenderTuningConfig &tuning)
+    : _impl{std::make_unique<Impl>(
+          std::move(device), stream, options, probed_images,
+          svm_image_handles, svm_image_bindings, compilation, tuning)} {}
+
+VirtualTextureCache::~VirtualTextureCache() noexcept = default;
+
+bool VirtualTextureCache::has_virtual_images() const noexcept {
+  return _impl->has_virtual_images();
+}
+LuisaTextureMipMode VirtualTextureCache::mip_mode() const noexcept {
+  return _impl->mip_mode();
+}
+bool VirtualTextureCache::async_worker_enabled() const noexcept {
+  return _impl->async_worker_enabled();
+}
+std::uint32_t VirtualTextureCache::async_batch_slots() const noexcept {
+  return _impl->async_batch_slots();
+}
+std::uint32_t VirtualTextureCache::current_async_in_flight_limit() const noexcept {
+  return _impl->current_async_in_flight_limit();
+}
+LuisaVirtualTextureCopyQueueMode VirtualTextureCache::active_copy_queue_mode() const noexcept {
+  return _impl->active_copy_queue_mode();
+}
+LuisaVirtualTextureCompressionMode VirtualTextureCache::active_compression_mode() const noexcept {
+  return _impl->active_compression_mode();
+}
+bool VirtualTextureCache::prefer_deferred_entry_drain() const noexcept {
+  return _impl->prefer_deferred_entry_drain();
+}
+bool VirtualTextureCache::filtered_advance_enabled() const noexcept {
+  return _impl->filtered_advance_enabled();
+}
+bool VirtualTextureCache::eager_fallback_active() const noexcept {
+  return _impl->eager_fallback_active();
+}
+bool VirtualTextureCache::is_virtual_binding(std::int32_t binding_id) const noexcept {
+  return _impl->is_virtual_binding(binding_id);
+}
+std::size_t VirtualTextureCache::binding_count() const noexcept {
+  return _impl->binding_count();
+}
+std::uint32_t VirtualTextureCache::physical_tile_size() const noexcept {
+  return _impl->physical_tile_size();
+}
+std::uint32_t VirtualTextureCache::logical_tile_size() const noexcept {
+  return _impl->logical_tile_size();
+}
+const VirtualTextureCacheStats &VirtualTextureCache::stats() const noexcept {
+  return _impl->stats();
+}
+void VirtualTextureCache::dump_profile_if_enabled() const noexcept {
+  _impl->dump_profile_if_enabled();
+}
+void VirtualTextureCache::prepare_timeline_labels_host() const noexcept {
+  _impl->prepare_timeline_labels_host();
+}
+bool VirtualTextureCache::has_profiler() const noexcept {
+  return _impl->has_profiler();
+}
+void VirtualTextureCache::encode_wavefront_filter_ready(
+    const coro::WavefrontCoroAdvanceFilterContext &ctx,
+    const FilterReadyShader &filter_shader) noexcept {
+  _impl->encode_wavefront_filter_ready(ctx, filter_shader);
+}
+void VirtualTextureCache::dispatch_wavefront_collect(
+    const coro::WavefrontCoroExtensionDispatchContext &ctx,
+    const CollectShader &collect_shader) noexcept {
+  _impl->dispatch_wavefront_collect(ctx, collect_shader);
 }
 
 } // namespace psycles::luisa_backend::detail

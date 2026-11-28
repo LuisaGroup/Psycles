@@ -70,7 +70,7 @@ int main() {
             "real color name was reinterpreted as a generated tangent");
 
     mesh.color_attributes.erase("map.tangent");
-    mesh.cycles_byte_color_attributes["map.tangent"].values.resize(3u);
+    ::psycles::contract::ensure_cycles_compat(mesh).byte_color_attributes["map.tangent"].values.resize(3u);
     plan = build_scene_attribute_residency_plan(snapshot, table, shaders);
     require(!plan.geometry(mesh_id).contains(uv_tangent_attribute_id("map")),
             "native byte-color name was reinterpreted as a generated tangent");

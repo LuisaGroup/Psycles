@@ -1,4 +1,5 @@
 #include <psycles/io/image.h>
+#include <psycles/io/post_process.h>
 
 #include <algorithm>
 #include <array>
@@ -111,41 +112,21 @@ bool write_ppm(
            << image.extent.width << ' '
            << image.extent.height << "\n255\n";
     const auto exposure = std::exp2(options.exposure_stops);
-    auto convert = [&](float value) {
-        value = std::max(value * exposure, 0.0f);
-        if (options.apply_aces_tonemap) {
-            value = std::clamp(
-                value * (2.51f * value + 0.03f) /
-                    (value * (2.43f * value + 0.59f) + 0.14f),
-                0.0f,
-                1.0f);
-        } else {
-            value = std::clamp(value, 0.0f, 1.0f);
-        }
-        if (options.apply_srgb_transfer) {
-            value =
-                value <= 0.0031308f
-                    ? 12.92f * value
-                    : 1.055f *
-                              std::pow(value, 1.0f / 2.4f) -
-                          0.055f;
-        }
-        return static_cast<unsigned char>(
-            std::clamp(
-                static_cast<int>(
-                    std::lround(value * 255.0f)),
-                0,
-                255));
-    };
+    const DisplayTransformOptions display{
+        .exposure_stops = options.exposure_stops,
+        .apply_aces_tonemap = options.apply_aces_tonemap,
+        .apply_srgb_transfer = options.apply_srgb_transfer};
     const auto count =
         static_cast<std::size_t>(image.extent.width) *
         static_cast<std::size_t>(image.extent.height);
     for (std::size_t pixel = 0u; pixel < count; ++pixel) {
         const auto base = pixel * image.channels;
-        const std::array<unsigned char, 3u> rgb{
-            convert(image.pixels[base]),
-            convert(image.pixels[base + 1u]),
-            convert(image.pixels[base + 2u])};
+        const auto rgb = linear_rgb_to_srgb8(
+            image.pixels[base],
+            image.pixels[base + 1u],
+            image.pixels[base + 2u],
+            exposure,
+            display);
         stream.write(
             reinterpret_cast<const char *>(rgb.data()),
             static_cast<std::streamsize>(rgb.size()));

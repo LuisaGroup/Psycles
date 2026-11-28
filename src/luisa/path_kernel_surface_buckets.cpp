@@ -33,34 +33,27 @@ enum class SurfaceBucketMode : std::uint8_t {
   split_closures = 3u,
 };
 
-[[nodiscard]] SurfaceBucketMode configured_bucket_mode() noexcept {
-  const char *raw = std::getenv("PSYCLES_SURFACE_BUCKET_MODE");
-  if (raw == nullptr || *raw == '\0') {
-    return SurfaceBucketMode::auto_select;
+[[nodiscard]] SurfaceBucketMode
+configured_bucket_mode(const LuisaSceneData &scene) noexcept {
+  switch (scene.tuning.surface_bucket_mode) {
+    case LuisaSurfaceBucketMode::single_bucket:
+      return SurfaceBucketMode::off;
+    case LuisaSurfaceBucketMode::multi_bucket:
+    case LuisaSurfaceBucketMode::large_only:
+      return SurfaceBucketMode::large_only;
+    case LuisaSurfaceBucketMode::split_closures:
+      return SurfaceBucketMode::split_closures;
+    case LuisaSurfaceBucketMode::auto_select:
+    default:
+      return SurfaceBucketMode::auto_select;
   }
-  const std::string_view v{raw};
-  if (v == "0" || v == "off" || v == "none") {
-    return SurfaceBucketMode::off;
-  }
-  if (v == "large" || v == "large_only") {
-    return SurfaceBucketMode::large_only;
-  }
-  if (v == "split" || v == "split_closures" || v == "aggressive") {
-    return SurfaceBucketMode::split_closures;
-  }
-  return SurfaceBucketMode::auto_select;
 }
 
-[[nodiscard]] std::size_t configured_bucket_max_shaders() noexcept {
-  const char *raw = std::getenv("PSYCLES_SURFACE_BUCKET_MAX_SHADERS");
-  if (raw != nullptr && *raw != '\0') {
-    char *end = nullptr;
-    const unsigned long parsed = std::strtoul(raw, &end, 10);
-    if (end != raw && *end == '\0' && parsed >= 8ul) {
-      return static_cast<std::size_t>(parsed);
-    }
-  }
-  return 44u;
+[[nodiscard]] std::size_t
+configured_bucket_max_shaders(const LuisaSceneData &scene) noexcept {
+  return scene.tuning.surface_bucket_max_shaders >= 8u
+             ? static_cast<std::size_t>(scene.tuning.surface_bucket_max_shaders)
+             : std::size_t{44u};
 }
 
 [[nodiscard]] bool configured_post_closure_substage(
@@ -74,12 +67,7 @@ enum class SurfaceBucketMode : std::uint8_t {
   if ((features & svm::kernel_feature_node_portal) != 0u) {
     return false;
   }
-  const char *raw = std::getenv("PSYCLES_SURFACE_POST_SUBSTAGE");
-  if (raw == nullptr || *raw == '\0') {
-    return false;
-  }
-  const std::string_view v{raw};
-  return v == "1" || v == "true" || v == "on";
+  return scene.tuning.surface_post_substage;
 }
 
 [[nodiscard]] std::size_t count_ir_ops(const abi::SvmBlockIr &block) noexcept {
@@ -331,7 +319,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto domain_mask = cycles_svm_domain_shader_mask(
       scene, PathCyclesSvmShaderDomain::surface_only);
 
-  const auto mode = configured_bucket_mode();
+  const auto mode = configured_bucket_mode(scene);
   const auto backend_name =
       static_cast<bool>(scene.device)
           ? std::string_view{scene.device.backend_name()}
@@ -381,7 +369,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       bool merged = false;
       for (const abi::SvmBlockIr *existing : domain_unique_routines) {
         if (svm::can_merge_svm_blocks_structurally(
-                host_words, *existing, routine, false, direct_slot_query)) {
+                host_words, *existing, routine, false, direct_slot_query,
+                scene.tuning.svm_structural_dedup)) {
           merged = true;
           break;
         }
@@ -395,11 +384,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     }
   }
   const std::size_t jit_weight_cap =
-      std::max<std::size_t>(svm::direct_jit_max_weight(), 1u);
-  const bool explicit_weight_env = []() noexcept {
-    const char *raw = std::getenv("PSYCLES_SVM_JIT_MAX_WEIGHT");
-    return raw != nullptr && *raw != '\0';
-  }();
+      std::max<std::size_t>(scene.tuning.svm_jit_max_weight, 1u);
+  const bool explicit_weight_env = scene.tuning.svm_jit_max_weight_explicit;
   std::size_t bucket_weight_cap = jit_weight_cap;
   if (!explicit_weight_env &&
       (backend_name == "hip" || backend_name == "dx" || backend_name == "vk")) {
@@ -420,7 +406,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     // severely degrades DX/VK throughput, so split into <=80-shader buckets.
     if (!has_subsurface &&
         (backend_name == "dx" || backend_name == "vk") &&
-        domain_unique_routines.size() <= svm::direct_jit_max_shaders() &&
+        domain_unique_routines.size() <= scene.tuning.svm_jit_max_shaders &&
         domain_unique_jit_weight <= bucket_weight_cap) {
       return SurfaceBucketMode::off;
     }
@@ -490,7 +476,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     bool merged = false;
     for (auto &g : groups) {
       if (svm::can_merge_svm_blocks_structurally(
-              host_words, *g.routine, routine, false, direct_slot_query)) {
+              host_words, *g.routine, routine, false, direct_slot_query,
+              scene.tuning.svm_structural_dedup)) {
         g.shader_ids.push_back(i);
         g.max_closures = std::max(g.max_closures, meta.surface_num_closures);
         g.has_bssrdf = g.has_bssrdf || meta.has_surface_bssrdf;
@@ -586,9 +573,9 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     }
   }
 
-  const std::size_t max_per_bucket = configured_bucket_max_shaders();
+  const std::size_t max_per_bucket = configured_bucket_max_shaders(scene);
   const std::size_t jit_shader_cap =
-      std::max<std::size_t>(svm::direct_jit_max_shaders(), 1u);
+      std::max<std::size_t>(scene.tuning.svm_jit_max_shaders, 1u);
 
   std::vector<std::size_t> suffix_min_buckets(groups.size() + 1u, 0u);
   for (std::size_t i = groups.size(); i-- > 0u;) {

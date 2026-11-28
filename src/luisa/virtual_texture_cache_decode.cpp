@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
@@ -24,7 +25,7 @@ namespace psycles::luisa_backend::detail {
 namespace {
 
 using namespace luisa::compute;
-using DecodedSourcePayload = VirtualTextureCache::DecodedSourcePayload;
+using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 
 [[nodiscard]] std::uint8_t float_to_unorm8(float v) noexcept {
   const float c = std::clamp(v, 0.0f, 1.0f) * 255.0f;
@@ -32,7 +33,7 @@ using DecodedSourcePayload = VirtualTextureCache::DecodedSourcePayload;
 }
 
 [[nodiscard]] DecodedSourcePayload decode_source_payload(
-    const VirtualTextureCache::SourceImageEntry &src,
+    const VirtualTextureCache::Impl::SourceImageEntry &src,
     bool build_mips) noexcept {
   DecodedSourcePayload out;
   auto decoded = decode_scene_image(src.encoded_data, src.name);
@@ -87,7 +88,7 @@ using DecodedSourcePayload = VirtualTextureCache::DecodedSourcePayload;
 
 } // namespace
 
-void VirtualTextureCache::apply_decoded_source_payload(
+void VirtualTextureCache::Impl::apply_decoded_source_payload(
     SourceImageEntry &src,
     DecodedSourcePayload &&payload) noexcept {
   src.last_use_seq = ++_decode_use_seq;
@@ -113,7 +114,7 @@ void VirtualTextureCache::apply_decoded_source_payload(
   }
 }
 
-void VirtualTextureCache::decode_sources_batch(
+void VirtualTextureCache::Impl::decode_sources_batch(
     std::span<const std::uint32_t> source_indices) noexcept {
   if (source_indices.empty()) {
     return;
@@ -140,7 +141,7 @@ void VirtualTextureCache::decode_sources_batch(
   }
 }
 
-void VirtualTextureCache::bg_decode_worker_loop() noexcept {
+void VirtualTextureCache::Impl::bg_decode_worker_loop() noexcept {
   while (true) {
     std::uint32_t idx = std::numeric_limits<std::uint32_t>::max();
     {
@@ -173,7 +174,7 @@ void VirtualTextureCache::bg_decode_worker_loop() noexcept {
   }
 }
 
-void VirtualTextureCache::ensure_bg_decode_workers_started() noexcept {
+void VirtualTextureCache::Impl::ensure_bg_decode_workers_started() noexcept {
   if (!_bg_workers.empty() || _bg_stop) {
     return;
   }
@@ -185,7 +186,7 @@ void VirtualTextureCache::ensure_bg_decode_workers_started() noexcept {
   }
 }
 
-void VirtualTextureCache::stop_bg_decode_workers() noexcept {
+void VirtualTextureCache::Impl::stop_bg_decode_workers() noexcept {
   {
     std::lock_guard lock(_bg_mutex);
     _bg_stop = true;
@@ -200,7 +201,7 @@ void VirtualTextureCache::stop_bg_decode_workers() noexcept {
   _bg_workers.clear();
 }
 
-void VirtualTextureCache::enqueue_bg_decode(std::uint32_t source_index) noexcept {
+void VirtualTextureCache::Impl::enqueue_bg_decode(std::uint32_t source_index) noexcept {
   if (source_index >= _sources.size()) {
     return;
   }
@@ -219,7 +220,7 @@ void VirtualTextureCache::enqueue_bg_decode(std::uint32_t source_index) noexcept
   _bg_cv.notify_one();
 }
 
-void VirtualTextureCache::decode_source_on_demand(
+void VirtualTextureCache::Impl::decode_source_on_demand(
     std::uint32_t source_index) noexcept {
   if (source_index >= _sources.size()) {
     return;
@@ -284,13 +285,13 @@ void VirtualTextureCache::decode_source_on_demand(
   }
 }
 
-void VirtualTextureCache::trim_host_decoded_cache(
+void VirtualTextureCache::Impl::trim_host_decoded_cache(
     std::uint32_t protect_source_index) noexcept {
   const std::array<std::uint32_t, 1u> single{protect_source_index};
   trim_host_decoded_cache(std::span<const std::uint32_t>{single});
 }
 
-void VirtualTextureCache::trim_host_decoded_cache(
+void VirtualTextureCache::Impl::trim_host_decoded_cache(
     std::span<const std::uint32_t> protected_sources) noexcept {
   const auto budget = _options.host_decoded_cache_budget_bytes;
   if (budget == 0ull || _host_decoded_bytes <= budget) {
@@ -343,7 +344,7 @@ void VirtualTextureCache::trim_host_decoded_cache(
   }
 }
 
-void VirtualTextureCache::ensure_eager_direct_textures_uploaded(
+void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     LuisaSceneData &scene) {
   if (_eager_fallback_uploaded || _sources.empty() || !scene.cycles_svm) {
     _eager_fallback_uploaded = true;
@@ -418,7 +419,7 @@ void VirtualTextureCache::ensure_eager_direct_textures_uploaded(
   _eager_fallback_uploaded = true;
 }
 
-void VirtualTextureCache::populate_temporary_direct_textures(
+void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     LuisaSceneData &scene,
     Stream &stream,
     const std::set<contract::ImageId> &image_ids,
@@ -499,6 +500,20 @@ void VirtualTextureCache::populate_temporary_direct_textures(
     stream << scene.texture_heap.update() << synchronize();
     trim_host_decoded_cache(last_src);
   }
+}
+
+
+void VirtualTextureCache::ensure_eager_direct_textures_uploaded(LuisaSceneData &scene) {
+  _impl->ensure_eager_direct_textures_uploaded(scene);
+}
+void VirtualTextureCache::populate_temporary_direct_textures(
+    LuisaSceneData &scene,
+    Stream &stream,
+    const std::set<contract::ImageId> &image_ids,
+    std::vector<Image<float>> &temp_images,
+    std::vector<std::uint32_t> &rebound_slots) {
+  _impl->populate_temporary_direct_textures(
+      scene, stream, image_ids, temp_images, rebound_slots);
 }
 
 } // namespace psycles::luisa_backend::detail

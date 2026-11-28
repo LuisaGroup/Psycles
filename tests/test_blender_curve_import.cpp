@@ -200,15 +200,15 @@ void test_native_curve_bundle_round_trip() {
   expect_near(curves.intercept[1u], 0.45f, "middle Intercept");
   expect_near(curves.length[0u], 2.0311289f, "curve Length");
   expect_near(curves.random[0u], 0.86031276f, "curve Random");
-  expect(curves.cycles_curve_offset == 7u &&
-             curves.cycles_segment_offset == 19u,
+  expect(::psycles::contract::cycles_curve_offset_of(curves) == 7u &&
+             ::psycles::contract::cycles_segment_offset_of(curves) == 19u,
          "Cycles curve primitive offsets mismatch");
   expect(imported.scene->instances.size() == 1u, "curve instance is missing");
   const auto &instance = imported.scene->instances.begin()->second;
   expect(instance.geometry == GeometryId{1u},
          "curve-local geometry index was not resolved");
-  expect(instance.cycles_object_index == 11u, "hair object identity mismatch");
-  expect(instance.is_blender_instance,
+  expect(::psycles::contract::cycles_object_index_of(instance) == 11u, "hair object identity mismatch");
+  expect(::psycles::contract::is_blender_instance_of(instance),
          "dependency-graph instance representation was dropped");
   expect(instance.object_color == psycles::Vec3f{0.2f, 0.4f, 0.6f} &&
              std::abs(instance.object_alpha - 0.8f) <= 1.0e-6f &&
@@ -222,7 +222,7 @@ void test_native_curve_bundle_round_trip() {
               "curve shading terminator source offset");
   expect_near(instance.shadow_terminator_geometry_offset, 0.7f,
               "curve geometry terminator source offset");
-  const auto &particle = instance.cycles_particle_source;
+  const auto &particle = ::psycles::contract::cycles_particle_source_of(instance);
   expect(particle && particle->system == 4u &&
              particle->source_index == 7u &&
              particle->location == psycles::Vec3f{1.0f, 2.0f, 3.0f} &&

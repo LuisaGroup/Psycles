@@ -49,15 +49,15 @@ void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
 CyclesSvmObjectSceneImage finalize(float first_offset, float second_offset,
                                   bool reject_geometry = false) {
   SceneSnapshot snapshot;
-  snapshot.cycles_object_count = 5u;
+  ::psycles::contract::ensure_cycles_compat(snapshot).object_count = 5u;
   LightDesc first;
   first.name = "arbitrary first object";
-  first.cycles_object_index = 1u;
+  ::psycles::contract::ensure_cycles_compat(first).object_index = 1u;
   first.shadow_terminator_shading_offset = first_offset;
   first.shadow_terminator_geometry_offset = 0.9f;
   auto second = first;
   second.name = "different object and identity";
-  second.cycles_object_index = 3u;
+  ::psycles::contract::ensure_cycles_compat(second).object_index = 3u;
   second.shadow_terminator_shading_offset = second_offset;
   snapshot.lights.emplace(LightId{19u}, first);
   snapshot.lights.emplace(LightId{7u}, second);

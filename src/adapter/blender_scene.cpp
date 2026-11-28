@@ -281,10 +281,13 @@ using detail::unsigned_number;
         SceneSnapshot scene;
         scene.revision = 1u;
         auto *scene_cycles_sync = member(root, "cycles_sync");
-        scene.cycles_object_count = optional_unsigned_number(
-            member(scene_cycles_sync, "object_count"));
-        scene.cycles_uses_light_linking = boolean(
-            member(scene_cycles_sync, "uses_light_linking"), false);
+        if (scene_cycles_sync != nullptr && !yyjson_is_null(scene_cycles_sync)) {
+            auto &compat = contract::ensure_cycles_compat(scene);
+            compat.object_count = optional_unsigned_number(
+                member(scene_cycles_sync, "object_count"));
+            compat.uses_light_linking = boolean(
+                member(scene_cycles_sync, "uses_light_linking"), false);
+        }
 
         std::map<std::string, ImageId, std::less<>>
             image_ids;
@@ -348,7 +351,7 @@ using detail::unsigned_number;
             MaterialDesc{
                 .name = "__cycles_default_surface__",
                 .shader = cycles_default_surface_graph(),
-                .cycles_shader_index = std::nullopt});
+                .cycles_compat = contract::CyclesMaterialCompatMeta{}});
 
         auto *materials = member(root, "materials");
         std::vector<yyjson_val *> material_vals;
@@ -399,11 +402,6 @@ using detail::unsigned_number;
                     volume_interpolation(text(
                         member(material, "volume_interpolation"), "LINEAR")),
                 .displacement_method = authored_displacement_method,
-                .cycles_shader_index =
-                    optional_unsigned_number(
-                        member(cycles_sync, "shader_index")),
-                .cycles_pass_id = static_cast<std::int32_t>(
-                    signed_number(member(cycles_sync, "pass_id"), 0)),
                 .dispersion_abbe = [&]() noexcept -> float {
                     if (auto *v = member(material, "dispersion_abbe"); v != nullptr) {
                         return number(v, 0.0f);
@@ -412,7 +410,12 @@ using detail::unsigned_number;
                         return number(v, 0.0f);
                     }
                     return 0.0f;
-                }()};
+                }(),
+                .cycles_compat = contract::CyclesMaterialCompatMeta{
+                    .shader_index = optional_unsigned_number(
+                        member(cycles_sync, "shader_index")),
+                    .pass_id = static_cast<std::int32_t>(
+                        signed_number(member(cycles_sync, "pass_id"), 0))}};
         });
         for (std::size_t i = 0u; i < parsed_materials.size(); ++i) {
             for (auto &diag : material_diags[i]) {
@@ -525,9 +528,12 @@ using detail::unsigned_number;
             result.color_management.use_curve_mapping);
         auto *shader_transforms =
             member(color_management, "shader_transforms");
-        scene.shader_color_space.blender_luma = float3(
+        const auto parsed_luma = float3(
             member(shader_transforms, "blender_luma"),
-            scene.shader_color_space.blender_luma);
+            scene.shader_color_space.luma_weights);
+        scene.shader_color_space.luma_weights = parsed_luma;
+        scene.shader_color_space.blender_compat =
+            contract::BlenderColorSpaceCompatMeta{.luma_weights = parsed_luma};
         auto *xyz_to_rgb =
             member(shader_transforms, "xyz_to_rgb");
         auto *rec709_to_rgb =
@@ -1081,8 +1087,6 @@ using detail::unsigned_number;
                 InstanceId{instance_index++},
                 contract::InstanceDesc{
                     .name = text(member(instance, "name")),
-                    .cycles_asset_name = text(
-                        member(instance, "asset_name")),
                     .geometry = geometry_id,
                     .transform =
                         matrix(member(instance, "transform")),
@@ -1093,8 +1097,6 @@ using detail::unsigned_number;
                             4294967295.0f,
                         0.0f,
                         1.0f),
-                    .cycles_random_id = optional_unsigned_number(
-                        member(instance, "random_id")),
                     .particle_index = static_cast<std::uint32_t>(
                         unsigned_number(
                             member(instance, "particle_index"))),
@@ -1114,17 +1116,6 @@ using detail::unsigned_number;
                             0.0f),
                     .visibility_mask =
                         ray_visibility_mask(visibility),
-                    .cycles_object_index =
-                        optional_unsigned_number(member(
-                            cycles_sync,
-                            "object_index")),
-                    .cycles_light_group =
-                        static_cast<std::int32_t>(
-                            signed_number(
-                                member(
-                                    cycles_sync,
-                                    "light_group"),
-                                -1)),
                     .is_shadow_catcher =
                         boolean(
                             member(
@@ -1137,10 +1128,6 @@ using detail::unsigned_number;
                         member(instance, "is_caustics_caster"), false),
                     .is_caustics_receiver = boolean(
                         member(instance, "is_caustics_receiver"), false),
-                    .is_blender_instance =
-                        boolean(
-                            member(instance, "is_instance"),
-                            false),
                     .object_color = float3(
                         member(instance, "object_color")),
                     .object_alpha = number(
@@ -1157,8 +1144,24 @@ using detail::unsigned_number;
                             instance,
                             "shadow_terminator_shading_offset"),
                         0.0f),
-                    .cycles_particle_source = cycles_particle_source(
-                        member(instance, "cycles_particle_source"))});
+                    .cycles_compat = contract::CyclesInstanceCompatMeta{
+                        .asset_name = text(member(instance, "asset_name")),
+                        .random_id = optional_unsigned_number(
+                            member(instance, "random_id")),
+                        .object_index = optional_unsigned_number(member(
+                            cycles_sync,
+                            "object_index")),
+                        .light_group = static_cast<std::int32_t>(
+                            signed_number(
+                                member(
+                                    cycles_sync,
+                                    "light_group"),
+                                -1)),
+                        .is_blender_instance = boolean(
+                            member(instance, "is_instance"),
+                            false),
+                        .particle_source = cycles_particle_source(
+                            member(instance, "cycles_particle_source"))}});
         }
 
         auto *lights = member(root, "lights");
@@ -1215,20 +1218,18 @@ using detail::unsigned_number;
                                 image_alpha_types,
                                 node_groups,
                                 result.diagnostics),
-                        .cycles_shader_index =
-                            optional_unsigned_number(member(
+                        .cycles_compat = contract::CyclesMaterialCompatMeta{
+                            .shader_index = optional_unsigned_number(member(
                                 cycles_sync,
                                 "shader_index")),
-                        .cycles_pass_id = static_cast<std::int32_t>(
-                            signed_number(
-                                member(cycles_sync, "pass_id"), 0))});
+                            .pass_id = static_cast<std::int32_t>(
+                                signed_number(
+                                    member(cycles_sync, "pass_id"), 0))}});
             }
             scene.lights.emplace(
                 LightId{light_index++},
                 LightDesc{
                     .name = light_name,
-                    .cycles_asset_name = text(
-                        member(light, "asset_name")),
                     .type =
                         type == "AREA"
                             ? LightType::area
@@ -1290,21 +1291,6 @@ using detail::unsigned_number;
                         member(light, "is_caustics_receiver"), false),
                     .is_caustics_light = boolean(
                         member(light, "is_caustics_light"), false),
-                    .cycles_shader_index =
-                        optional_unsigned_number(member(
-                            cycles_sync,
-                            "shader_index")),
-                    .cycles_object_index =
-                        optional_unsigned_number(member(
-                            cycles_sync,
-                            "object_index")),
-                    .cycles_light_group =
-                        static_cast<std::int32_t>(
-                            signed_number(
-                                member(
-                                    cycles_sync,
-                                    "light_group"),
-                                -1)),
                     .max_bounces =
                         static_cast<std::uint32_t>(
                             unsigned_number(
@@ -1322,8 +1308,6 @@ using detail::unsigned_number;
                             4294967295.0f,
                         0.0f,
                         1.0f),
-                    .cycles_random_id = optional_unsigned_number(
-                        member(light, "random_id")),
                     .particle_index = static_cast<std::uint32_t>(
                         unsigned_number(
                             member(light, "particle_index"))),
@@ -1341,8 +1325,24 @@ using detail::unsigned_number;
                             light,
                             "shadow_terminator_geometry_offset"),
                         0.1f),
-                    .cycles_particle_source = cycles_particle_source(
-                        member(light, "cycles_particle_source"))});
+                    .cycles_compat = contract::CyclesLightCompatMeta{
+                        .asset_name = text(member(light, "asset_name")),
+                        .shader_index = optional_unsigned_number(member(
+                            cycles_sync,
+                            "shader_index")),
+                        .object_index = optional_unsigned_number(member(
+                            cycles_sync,
+                            "object_index")),
+                        .light_group = static_cast<std::int32_t>(
+                            signed_number(
+                                member(
+                                    cycles_sync,
+                                    "light_group"),
+                                -1)),
+                        .random_id = optional_unsigned_number(
+                            member(light, "random_id")),
+                        .particle_source = cycles_particle_source(
+                            member(light, "cycles_particle_source"))}});
         }
 
         auto *world = member(root, "world");
@@ -1402,27 +1402,23 @@ using detail::unsigned_number;
                         volume_interpolation(text(
                             member(world, "volume_interpolation"),
                             "LINEAR")),
-                    .cycles_shader_index =
-                        optional_unsigned_number(member(
+                    .cycles_compat = contract::CyclesMaterialCompatMeta{
+                        .shader_index = optional_unsigned_number(member(
                             world_cycles_sync,
                             "shader_index")),
-                    .cycles_pass_id = static_cast<std::int32_t>(
-                        signed_number(
-                            member(world_cycles_sync, "pass_id"), 0))});
+                        .pass_id = static_cast<std::int32_t>(
+                            signed_number(
+                                member(world_cycles_sync, "pass_id"), 0))}});
             scene.world_shader = world_id;
-            scene.cycles_background_asset_name =
-                text(member(world, "name"));
-            scene.cycles_background_object_index =
-                optional_unsigned_number(member(
-                    world_cycles_sync,
-                    "object_index"));
-            scene.cycles_background_light_group =
-                static_cast<std::int32_t>(
+            {
+                auto &compat = contract::ensure_cycles_compat(scene);
+                compat.background_asset_name = text(member(world, "name"));
+                compat.background_object_index = optional_unsigned_number(
+                    member(world_cycles_sync, "object_index"));
+                compat.background_light_group = static_cast<std::int32_t>(
                     signed_number(
-                        member(
-                            world_cycles_sync,
-                            "light_group"),
-                        -1));
+                        member(world_cycles_sync, "light_group"), -1));
+            }
             if (auto nishita =
                     find_simple_world_nishita(world)) {
                 scene.environment = EnvironmentDesc{

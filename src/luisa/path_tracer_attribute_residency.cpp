@@ -177,8 +177,15 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                 demand.ids.emplace(contract::uv_attribute_id(name));
                 continue;
             }
-            if constexpr (requires { geometry.cycles_byte_color_attributes; }) {
-                if (geometry.cycles_byte_color_attributes.contains(name)) { continue; }
+            if constexpr (requires {
+                              contract::cycles_byte_color_attributes_of(
+                                  geometry);
+                          }) {
+                if (const auto *bytes =
+                        contract::cycles_byte_color_attributes_of(geometry);
+                    bytes != nullptr && bytes->contains(name)) {
+                    continue;
+                }
             }
             if (geometry.color_attributes.contains(name)) {
                 demand.ids.emplace(contract::attribute_id(name));

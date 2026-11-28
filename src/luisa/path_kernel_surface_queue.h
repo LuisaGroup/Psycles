@@ -2,7 +2,9 @@
 
 #include "path_kernel_builder.h"
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 
@@ -29,8 +31,9 @@ make_surface_queue_key_stage(ScenePrimitiveStagePlan plan);
 [[nodiscard]] std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept;
 
 [[nodiscard]] luisa::compute::CoroSuspendExtensionPtr
-make_surface_sort_annotation(UInt shader, std::uint32_t shader_count,
-                             bool native_cycles) noexcept;
+make_surface_sort_annotation(
+    UInt shader, std::uint32_t shader_count, bool native_cycles,
+    std::optional<std::uint32_t> min_sort_frames = std::nullopt) noexcept;
 
 // Cycles locality policy belongs to Psycles. The SDK sees only the generic
 // typed binding and the exact pre-resume queue handoff.

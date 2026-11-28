@@ -196,7 +196,7 @@ public:
   scene.materials.emplace(c::MaterialId{10u},
                           c::MaterialDesc{.name = "World",
                                           .shader = std::move(bg),
-                                          .cycles_shader_index = 0u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
@@ -209,7 +209,7 @@ public:
   scene.materials.emplace(c::MaterialId{1u},
                           c::MaterialDesc{.name = "GrayDiff",
                                           .shader = std::move(diff),
-                                          .cycles_shader_index = 1u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
 
   c::TriangleMeshDesc quad;
   quad.positions = {
@@ -224,7 +224,7 @@ public:
   scene.geometries.emplace(c::GeometryId{1u}, std::move(quad));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_object_index = 0u});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 2.0f;

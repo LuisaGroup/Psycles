@@ -192,7 +192,7 @@ cycles_visibility(std::uint32_t visibility) noexcept {
 [[nodiscard]] std::string
 source_asset_name(const contract::SceneSnapshot &snapshot,
                   std::string_view name, std::string_view asset_name) {
-  if (!asset_name.empty() || snapshot.cycles_object_count) {
+  if (!asset_name.empty() || contract::cycles_object_count_of(snapshot)) {
     return std::string{asset_name};
   }
   return std::string{name};
@@ -246,11 +246,11 @@ instance_source(const contract::SceneSnapshot &snapshot,
   return {.transform = instance.transform,
           .name = instance.name,
           .asset_name = source_asset_name(snapshot, instance.name,
-                                          instance.cycles_asset_name),
+                                          contract::cycles_asset_name_of(instance)),
           .color = instance.object_color,
           .alpha = instance.object_alpha,
           .pass_id = instance.object_pass_id,
-          .random_id = instance.cycles_random_id.value_or(
+          .random_id = contract::cycles_random_id_of(instance).value_or(
               quantize_legacy_random(instance.random)),
           .particle_index = particle,
           .dupli_generated = instance.dupli_generated,
@@ -263,7 +263,7 @@ instance_source(const contract::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               instance.shadow_terminator_geometry_offset,
           .ao_distance = instance.ambient_occlusion_distance,
-          .lightgroup = instance.cycles_light_group,
+          .lightgroup = contract::cycles_light_group_of(instance),
           .visibility = visibility,
           .use_holdout = instance.use_holdout,
           .is_shadow_catcher = instance.is_shadow_catcher,
@@ -277,12 +277,12 @@ light_source(const contract::SceneSnapshot &snapshot,
              std::uint32_t visibility) {
   return {.transform = light.transform,
           .name = light.name,
-          .asset_name =
-              source_asset_name(snapshot, light.name, light.cycles_asset_name),
+          .asset_name = source_asset_name(
+              snapshot, light.name, contract::cycles_asset_name_of(light)),
           .color = light.object_color,
           .alpha = light.object_alpha,
           .pass_id = light.object_pass_id,
-          .random_id = light.cycles_random_id.value_or(
+          .random_id = contract::cycles_random_id_of(light).value_or(
               quantize_legacy_random(light.object_random)),
           .particle_index = particle,
           .dupli_generated = light.dupli_generated,
@@ -295,7 +295,7 @@ light_source(const contract::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               light.shadow_terminator_geometry_offset,
           .ao_distance = 0.0f,
-          .lightgroup = light.cycles_light_group,
+          .lightgroup = contract::cycles_light_group_of(light),
           .visibility = visibility,
           .use_holdout = light.use_holdout,
           .is_shadow_catcher = light.is_shadow_catcher,
@@ -306,9 +306,9 @@ light_source(const contract::SceneSnapshot &snapshot,
 [[nodiscard]] KernelObjectSource
 background_source(const contract::SceneSnapshot &snapshot) {
   KernelObjectSource source;
-  source.asset_name = snapshot.cycles_background_asset_name;
+  source.asset_name = std::string{contract::cycles_background_asset_name_of(snapshot)};
   source.shadow_terminator_geometry_offset = 0.1f;
-  source.lightgroup = snapshot.cycles_background_light_group;
+  source.lightgroup = contract::cycles_background_light_group_of(snapshot);
   source.visibility = PATH_RAY_VISIBILITY_ALL;
   source.is_shadow_catcher = true;
   return source;
@@ -347,7 +347,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
   if (!geometry_image.valid || !geometry_image.attributes.valid) {
     return reject("Cycles object image received an invalid geometry image");
   }
-  if (snapshot.cycles_uses_light_linking) {
+  if (contract::cycles_uses_light_linking_of(snapshot)) {
     return reject("Cycles light/shadow linking is enabled, but the scene "
                   "contract does not preserve native object link sets");
   }

@@ -233,6 +233,14 @@ static_scene_accel_option() noexcept {
         .allow_update = false};
 }
 
+[[nodiscard]] inline constexpr luisa::compute::AccelOption
+dynamic_tlas_accel_option() noexcept {
+    return {
+        .hint = luisa::compute::AccelOption::UsageHint::FAST_TRACE,
+        .allow_compaction = false,
+        .allow_update = true};
+}
+
 struct GeometryResource {
     Buffer<luisa::float3> positions;
     Buffer<Triangle> triangles;
@@ -370,9 +378,17 @@ struct VolumeMajorantRuntime {
     std::uint32_t world_range{~0u};
 };
 
+struct SceneDeltaHostState;
+
 struct LuisaSceneData {
     luisa::compute::Device device;
+    RenderTuningConfig tuning{};
     std::uint64_t revision{};
+    std::uint64_t blas_build_count{0u};
+    std::uint64_t tlas_build_count{0u};
+    std::uint64_t structural_generation{1u};
+    bool has_cycles_compat{false};
+    std::unordered_map<std::uint64_t, std::size_t> instance_id_to_accel_index;
     std::unique_ptr<CyclesSvmRuntime> cycles_svm;
     bool has_subsurface{};
     std::uint32_t subsurface_instance_count{};
@@ -530,11 +546,14 @@ class LuisaCompiledScene final : public contract::CompiledScene {
 
 private:
     std::shared_ptr<LuisaSceneData> _data;
+    std::shared_ptr<SceneDeltaHostState> _delta_state;
 
 public:
     explicit LuisaCompiledScene(
-        std::shared_ptr<LuisaSceneData> data) noexcept
-        : _data{std::move(data)} {}
+        std::shared_ptr<LuisaSceneData> data,
+        std::shared_ptr<SceneDeltaHostState> delta_state = {}) noexcept
+        : _data{std::move(data)},
+          _delta_state{std::move(delta_state)} {}
 
     [[nodiscard]] std::uint64_t source_revision()
         const noexcept override {
@@ -544,6 +563,26 @@ public:
     [[nodiscard]] const std::shared_ptr<LuisaSceneData> &
     data() const noexcept {
         return _data;
+    }
+
+    [[nodiscard]] const std::shared_ptr<SceneDeltaHostState> &
+    delta_state() const noexcept {
+        return _delta_state;
+    }
+
+    [[nodiscard]] contract::SceneUpdateResult apply_delta(
+        const contract::SceneSnapshot &snapshot,
+        const contract::SceneDelta &delta,
+        std::uint64_t change_mask) override;
+
+    [[nodiscard]] std::uint64_t blas_build_count()
+        const noexcept override {
+        return _data ? _data->blas_build_count : 0u;
+    }
+
+    [[nodiscard]] std::uint64_t tlas_build_count()
+        const noexcept override {
+        return _data ? _data->tlas_build_count : 0u;
     }
 };
 
@@ -615,12 +654,14 @@ struct FilmPassAccessorGpu {
 [[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
 get_or_compile_film_pass_accessor(
     luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &slot);
+    std::shared_ptr<const FilmPassAccessorGpu> &slot,
+    bool enable_shader_cache = true);
 
 void attach_scene_film_pass_accessor(
     luisa::compute::Device &device,
     std::shared_ptr<const FilmPassAccessorGpu> &device_cache,
-    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot);
+    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
+    bool enable_shader_cache = true);
 
 struct SessionKernelSignature {
     CameraProjection camera_projection{CameraProjection::perspective};
@@ -692,8 +733,18 @@ private:
     bool _path_trace_delivered{false};
     std::optional<contract::RenderSampleTimings> _last_render_timings;
     std::atomic_bool _cancelled{false};
+    std::uint64_t _executor_build_count{0u};
+    std::uint64_t _built_structural_generation{0u};
+    std::uint64_t _synced_scene_revision{0u};
+
+public:
+    [[nodiscard]] std::uint64_t executor_build_count()
+        const noexcept override {
+        return _executor_build_count;
+    }
 
 private:
+    void refresh_environment_and_volume_runtime();
     [[nodiscard]] std::size_t pixel_count() const noexcept;
     void prepare_film_pass_accessor();
     void prepare_film_buffers(std::size_t count, const RenderSettings &settings,

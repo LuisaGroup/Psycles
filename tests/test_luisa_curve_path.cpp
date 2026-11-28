@@ -90,13 +90,13 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
         MaterialDesc{
             .name = "Hair Intercept emission",
             .shader = hair_intercept_emission(),
-            .cycles_shader_index = 11u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 11u}});
     scene.materials.emplace(
         unused_material_id,
         MaterialDesc{
             .name = "Unused curve slot",
             .shader = diffuse_shader(),
-            .cycles_shader_index = 15u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 15u}});
     scene.curve_geometries.emplace(
         geometry_id,
         CurveGeometryDesc{
@@ -114,15 +114,14 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
             .intercept = {0.0f, 1.0f},
             .length = {2.0f},
             .random = {0.25f},
-            .cycles_curve_offset = 23u,
-            .cycles_segment_offset = 31u});
+            .cycles_compat = ::psycles::contract::CyclesCurveCompatMeta{.curve_offset = 23u, .segment_offset = 31u}});
     scene.instances.emplace(
         instance_id,
         InstanceDesc{
             .name = "Native Cycles ribbon",
             .geometry = geometry_id,
             .transform = {},
-            .cycles_object_index = 7u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 7u}});
     scene.cameras.emplace(
         camera_id,
         CameraDesc{
@@ -150,13 +149,13 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
         MaterialDesc{
             .name = "Diffuse receiver",
             .shader = diffuse_shader(),
-            .cycles_shader_index = 12u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 12u}});
     scene.materials.emplace(
         blocker_material,
         MaterialDesc{
             .name = "Opaque ribbon blocker",
             .shader = diffuse_shader(),
-            .cycles_shader_index = 13u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 13u}});
 
     TriangleMeshDesc receiver;
     receiver.name = "Shadow receiver";
@@ -171,7 +170,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     receiver.material_slots = {receiver_material};
     receiver.triangle_material_slots = {0u, 0u};
     receiver.triangle_smooth = {0u, 0u};
-    receiver.cycles_primitive_offset = 40u;
+    ::psycles::contract::ensure_cycles_compat(receiver).primitive_offset = 40u;
     scene.geometries.emplace(receiver_geometry, std::move(receiver));
     scene.instances.emplace(
         InstanceId{15u},
@@ -179,7 +178,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
             .name = "Shadow receiver",
             .geometry = receiver_geometry,
             .transform = {},
-            .cycles_object_index = 8u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 8u}});
 
     if (with_curve) {
         scene.curve_geometries.emplace(
@@ -197,15 +196,14 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
                 .intercept = {0.0f, 1.0f},
                 .length = {2.0f},
                 .random = {0.5f},
-                .cycles_curve_offset = 50u,
-                .cycles_segment_offset = 60u});
+                .cycles_compat = ::psycles::contract::CyclesCurveCompatMeta{.curve_offset = 50u, .segment_offset = 60u}});
         scene.instances.emplace(
             InstanceId{16u},
             InstanceDesc{
                 .name = "Shadow-blocking Cycles ribbon",
                 .geometry = blocker_geometry,
                 .transform = {},
-                .cycles_object_index = 9u});
+                .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 9u}});
     }
 
     scene.cameras.emplace(
@@ -232,8 +230,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_shader_index = 14u,
-            .cycles_object_index = 10u});
+            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 14u, .object_index = 10u}});
     return scene;
 }
 

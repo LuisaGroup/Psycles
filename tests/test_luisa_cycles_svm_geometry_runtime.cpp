@@ -65,13 +65,12 @@ void require(bool condition, std::string_view message) {
                    .use_bump_map_correction = false,
                    .emission_sampling = EmissionSampling::front,
                    .volume_sampling = VolumeSampling::distance,
-                   .cycles_shader_index = 7u,
-                   .cycles_pass_id = 23});
+                   .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 7u, .pass_id = 23}});
   scene.materials.emplace(
       unused_material_id,
       MaterialDesc{.name = "unused Cycles geometry slot",
                    .shader = named_attribute_shader("earlier-by-shader-index"),
-                   .cycles_shader_index = 2u});
+                   .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
   scene.geometries.emplace(
       geometry_id,
       TriangleMeshDesc{.name = "post-displacement triangle",
@@ -81,12 +80,12 @@ void require(bool condition, std::string_view message) {
                        .triangles = {{0u, 1u, 2u}},
                        .material_slots = {material_id, unused_material_id},
                        .triangle_material_slots = {0u},
-                       .cycles_primitive_offset = 3u});
+                       .cycles_compat = ::psycles::contract::CyclesMeshCompatMeta{.primitive_offset = 3u}});
   scene.instances.emplace(instance_id,
                           InstanceDesc{.name = "typed geometry runtime",
                                        .geometry = geometry_id,
-                                       .cycles_object_index = 0u});
-  scene.cycles_object_count = 1u;
+                                       .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+  ::psycles::contract::ensure_cycles_compat(scene).object_count = 1u;
   return scene;
 }
 
@@ -424,13 +423,11 @@ void test_geometry_feature_projection(Device &device) {
                              .curve_first_key = {0u},
                              .material_slots = {MaterialId{1u}},
                              .curve_material_slots = {0u},
-                             .cycles_curve_offset = 0u,
-                             .cycles_segment_offset = 0u});
+                             .cycles_compat = ::psycles::contract::CyclesCurveCompatMeta{.curve_offset = 0u, .segment_offset = 0u}});
       if (instanced) {
         snapshot.instances.emplace(
-            InstanceId{7u}, InstanceDesc{.geometry = curve_id,
-                                         .cycles_object_index = 1u});
-        snapshot.cycles_object_count = 2u;
+            InstanceId{7u}, InstanceDesc{.geometry = curve_id, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
+        ::psycles::contract::ensure_cycles_compat(snapshot).object_count = 2u;
       }
       auto scene = std::make_shared<LuisaSceneData>();
       scene->device = Device{device.impl_shared()};

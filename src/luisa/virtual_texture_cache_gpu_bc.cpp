@@ -25,39 +25,6 @@ using namespace luisa::compute;
 inline constexpr std::uint32_t kMaxGpuBcBatchTiles = 256u;
 inline constexpr std::uint32_t kMaxExtStripHeight = 16384u;
 
-[[nodiscard]] VtGpuBcMode parse_gpu_bc_mode_from_env() noexcept {
-  const char *env = std::getenv("PSYCLES_VT_GPU_BC");
-  if (env == nullptr || *env == '\0') {
-    return VtGpuBcMode::auto_select;
-  }
-  const std::string_view sv{env};
-  if (sv == "off" || sv == "OFF" || sv == "0" || sv == "false" || sv == "FALSE") {
-    return VtGpuBcMode::off;
-  }
-  if (sv == "ext" || sv == "EXT") {
-    return VtGpuBcMode::force_ext;
-  }
-  if (sv == "dsl" || sv == "DSL") {
-    return VtGpuBcMode::force_dsl;
-  }
-  return VtGpuBcMode::auto_select;
-}
-
-[[nodiscard]] VtGpuBcQuality parse_gpu_bc_quality_from_env() noexcept {
-  const char *env = std::getenv("PSYCLES_VT_GPU_BC_QUALITY");
-  if (env == nullptr || *env == '\0') {
-    return VtGpuBcQuality::balanced;
-  }
-  const std::string_view sv{env};
-  if (sv == "fast" || sv == "FAST" || sv == "low" || sv == "0") {
-    return VtGpuBcQuality::fast;
-  }
-  if (sv == "high" || sv == "HIGH" || sv == "hq" || sv == "slow" || sv == "2") {
-    return VtGpuBcQuality::high;
-  }
-  return VtGpuBcQuality::balanced;
-}
-
 [[nodiscard]] std::uint32_t next_pow2_u32(std::uint32_t v) noexcept {
   std::uint32_t p = 1u;
   while (p < v && p < kMaxGpuBcBatchTiles) {
@@ -389,8 +356,8 @@ void compute_block_origin_dsl(
 
 VtGpuBcCompressor::VtGpuBcCompressor(Device &device) noexcept
     : _device{device},
-      _mode{parse_gpu_bc_mode_from_env()},
-      _quality{parse_gpu_bc_quality_from_env()} {
+      _mode{VtGpuBcMode::auto_select},
+      _quality{VtGpuBcQuality::balanced} {
   init_backend();
 }
 
@@ -398,7 +365,7 @@ VtGpuBcCompressor::VtGpuBcCompressor(
     Device &device,
     VtGpuBcQuality quality_override) noexcept
     : _device{device},
-      _mode{parse_gpu_bc_mode_from_env()},
+      _mode{VtGpuBcMode::auto_select},
       _quality{quality_override} {
   init_backend();
 }

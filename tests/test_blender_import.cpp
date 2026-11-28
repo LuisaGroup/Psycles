@@ -762,11 +762,11 @@ void test_integrator_settings_round_trip() {
   expect(imported.scene->world_max_bounces == 23u,
          "world max-bounces policy did not round-trip");
   expect(!imported.scene->world_cast_shadow &&
-             imported.scene->cycles_background_light_group == 4,
+             ::psycles::contract::cycles_background_light_group_of(*imported.scene) == 4,
          "world shadow/light-group policy did not round-trip");
-  expect(imported.scene->cycles_background_asset_name == "Nishita World",
+  expect(::psycles::contract::cycles_background_asset_name_of(*imported.scene) == "Nishita World",
          "world asset identity did not round-trip");
-  expect(imported.scene->cycles_uses_light_linking,
+  expect(::psycles::contract::cycles_uses_light_linking_of(*imported.scene),
          "light-linking capability did not round-trip");
   expect(imported.scene->world_visibility_mask ==
              (psycles::contract::visibility_bit(
@@ -802,9 +802,9 @@ void test_integrator_settings_round_trip() {
                  psycles::contract::VolumeSampling::equiangular &&
              imported_material->second.volume_interpolation ==
                  psycles::contract::VolumeInterpolation::cubic &&
-             imported_material->second.cycles_shader_index ==
+             ::psycles::contract::cycles_shader_index_of(imported_material->second) ==
                  std::optional<std::uint32_t>{6u} &&
-             imported_material->second.cycles_pass_id == 27,
+             ::psycles::contract::cycles_pass_id_of(imported_material->second) == 27,
          "material sampling policies did not round-trip");
   expect(imported_material->second.shader
              .root(psycles::contract::ShaderDomain::volume)
@@ -864,14 +864,14 @@ void test_integrator_settings_round_trip() {
              !imported_light->second.use_mis &&
              !imported_light->second.cast_shadow &&
              imported_light->second.is_shadow_catcher &&
-             imported_light->second.cycles_asset_name ==
+             ::psycles::contract::cycles_asset_name_of(imported_light->second) ==
                  "Lighting Collection" &&
              imported_light->second.use_holdout &&
              imported_light->second.is_caustics_caster &&
              !imported_light->second.is_caustics_receiver &&
-             imported_light->second.cycles_shader_index ==
+             ::psycles::contract::cycles_shader_index_of(imported_light->second) ==
                  std::optional<std::uint32_t>{5u} &&
-             imported_light->second.cycles_object_index ==
+             ::psycles::contract::cycles_object_index_of(imported_light->second) ==
                  std::optional<std::uint32_t>{9u} &&
              imported_light->second.object_color ==
                  psycles::Vec3f{0.125f, 0.25f, 0.5f} &&
@@ -880,7 +880,7 @@ void test_integrator_settings_round_trip() {
              imported_light->second.object_pass_id == 19 &&
              std::abs(imported_light->second.object_random -
                       (2147483648.0f / 4294967295.0f)) <= 1.0e-6f &&
-             imported_light->second.cycles_random_id ==
+             ::psycles::contract::cycles_random_id_of(imported_light->second) ==
                  std::optional<std::uint32_t>{2147483648u} &&
              imported_light->second.particle_index == 7u &&
              imported_light->second.dupli_generated ==
@@ -893,15 +893,15 @@ void test_integrator_settings_round_trip() {
              std::abs(imported_light->second
                           .shadow_terminator_geometry_offset -
                       0.625f) <= 1.0e-6f &&
-             imported_light->second.cycles_particle_source &&
-             imported_light->second.cycles_particle_source->system == 3u &&
-             imported_light->second.cycles_particle_source->source_index ==
+             ::psycles::contract::cycles_particle_source_of(imported_light->second) &&
+             ::psycles::contract::cycles_particle_source_of(imported_light->second)->system == 3u &&
+             ::psycles::contract::cycles_particle_source_of(imported_light->second)->source_index ==
                  5u &&
-             imported_light->second.cycles_particle_source->location ==
+             ::psycles::contract::cycles_particle_source_of(imported_light->second)->location ==
                  psycles::Vec3f{1.0f, 2.0f, 3.0f} &&
-             imported_light->second.cycles_particle_source->rotation ==
+             ::psycles::contract::cycles_particle_source_of(imported_light->second)->rotation ==
                  psycles::Vec4f{0.1f, 0.2f, 0.3f, 0.4f} &&
-             imported_light->second.cycles_light_group == 2 &&
+             ::psycles::contract::cycles_light_group_of(imported_light->second) == 2 &&
              imported_light->second.max_bounces == 13u &&
              imported_light->second.visibility_mask ==
                  (psycles::contract::visibility_bit(
@@ -914,15 +914,15 @@ void test_integrator_settings_round_trip() {
   const auto imported_world =
       imported.scene->materials.find(psycles::contract::MaterialId{3u});
   expect(imported_world != imported.scene->materials.end() &&
-             imported_world->second.cycles_shader_index ==
+             ::psycles::contract::cycles_shader_index_of(imported_world->second) ==
                  std::optional<std::uint32_t>{3u} &&
              imported_world->second.volume_sampling ==
                  psycles::contract::VolumeSampling::distance &&
              imported_world->second.volume_interpolation ==
                  psycles::contract::VolumeInterpolation::cubic &&
-             imported.scene->cycles_background_object_index ==
+             ::psycles::contract::cycles_background_object_index_of(*imported.scene) ==
                  std::optional<std::uint32_t>{12u} &&
-             imported.scene->cycles_object_count ==
+             ::psycles::contract::cycles_object_count_of(*imported.scene) ==
                  std::optional<std::uint32_t>{13u},
          "world object/shader identity did not round-trip");
   expect(imported.scene->environment->nishita.has_value(),
@@ -1595,7 +1595,7 @@ void test_cycles_float_to_boolean_conversion() {
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "linked float Thin Wall scene did not import");
-  expect(!imported.scene->cycles_uses_light_linking,
+  expect(!::psycles::contract::cycles_uses_light_linking_of(*imported.scene),
          "absent light-linking capability did not default to false");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {

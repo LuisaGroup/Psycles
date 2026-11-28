@@ -138,7 +138,7 @@ public:
                           c::MaterialDesc{.name = "World",
                                           .shader = background_graph(
                                               {0.0f, 0.0f, 0.0f}, 0.0f),
-                                          .cycles_shader_index = 0u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
   scene.world_shader = c::MaterialId{10u};
   scene.world_sampling = c::WorldSampling::automatic;
 
@@ -146,22 +146,22 @@ public:
                           c::MaterialDesc{.name = "FloorGreen",
                                           .shader = diffuse_graph(
                                               {0.2f, 0.7f, 0.3f}),
-                                          .cycles_shader_index = 1u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
   scene.materials.emplace(c::MaterialId{2u},
                           c::MaterialDesc{.name = "BaffleRed",
                                           .shader = diffuse_graph(
                                               {0.8f, 0.15f, 0.1f}),
-                                          .cycles_shader_index = 2u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
   scene.materials.emplace(c::MaterialId{3u},
                           c::MaterialDesc{.name = "BounceWhite",
                                           .shader = diffuse_graph(
                                               {0.9f, 0.9f, 0.9f}),
-                                          .cycles_shader_index = 3u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 3u}});
   scene.materials.emplace(c::MaterialId{4u},
                           c::MaterialDesc{.name = "LightQuad",
                                           .shader = emission_graph(
                                               {1.0f, 0.95f, 0.85f}, 18.0f),
-                                          .cycles_shader_index = 4u});
+                                          .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 4u}});
 
   // Floor at z = 0 spanning [-0.85, 0.85]^2 (outer corners miss into sky).
   scene.geometries.emplace(
@@ -173,7 +173,7 @@ public:
                 c::MaterialId{1u}));
   scene.instances.emplace(
       c::InstanceId{1u},
-      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_object_index = 0u});
+      c::InstanceDesc{.geometry = c::GeometryId{1u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
 
   // Baffle blocker at x in [-0.15, 0.15], y in [-0.85, 0.85], z in [0.0, 0.65]
   // casting direct shadow to the left floor (x < -0.15) while creating an AO
@@ -188,7 +188,7 @@ public:
                 c::MaterialId{2u}));
   scene.instances.emplace(
       c::InstanceId{2u},
-      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_object_index = 1u});
+      c::InstanceDesc{.geometry = c::GeometryId{2u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
 
   scene.geometries.emplace(
       c::GeometryId{3u},
@@ -199,7 +199,7 @@ public:
                 c::MaterialId{2u}));
   scene.instances.emplace(
       c::InstanceId{3u},
-      c::InstanceDesc{.geometry = c::GeometryId{3u}, .cycles_object_index = 2u});
+      c::InstanceDesc{.geometry = c::GeometryId{3u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
 
   scene.geometries.emplace(
       c::GeometryId{4u},
@@ -210,7 +210,7 @@ public:
                 c::MaterialId{2u}));
   scene.instances.emplace(
       c::InstanceId{4u},
-      c::InstanceDesc{.geometry = c::GeometryId{4u}, .cycles_object_index = 3u});
+      c::InstanceDesc{.geometry = c::GeometryId{4u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
 
   // Off-camera bounce card at y = 1.25 (facing -Y) to deliver indirect bounce
   // light over the baffle into the shadowed left floor.
@@ -223,7 +223,7 @@ public:
                 c::MaterialId{3u}));
   scene.instances.emplace(
       c::InstanceId{5u},
-      c::InstanceDesc{.geometry = c::GeometryId{5u}, .cycles_object_index = 4u});
+      c::InstanceDesc{.geometry = c::GeometryId{5u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 4u}});
 
   // Off-camera emissive light quad on the right facing (-1, 0, -0.5).
   scene.geometries.emplace(
@@ -235,7 +235,7 @@ public:
                 c::MaterialId{4u}));
   scene.instances.emplace(
       c::InstanceId{6u},
-      c::InstanceDesc{.geometry = c::GeometryId{6u}, .cycles_object_index = 5u});
+      c::InstanceDesc{.geometry = c::GeometryId{6u}, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 5u}});
 
   psycles::Mat4f cam_tfm;
   cam_tfm.elements[14] = 3.0f;

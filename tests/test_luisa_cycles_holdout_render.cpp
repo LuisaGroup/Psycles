@@ -79,7 +79,10 @@ int main(int argc, char **argv) {
 #endif
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-  backend::LuisaPathTracerBackend compiler{luisa::compute::Device{device.impl_shared()}};
+  backend::LuisaPathTracerOptions opts;
+  opts.tuning.disable_shader_cache = true;
+  backend::LuisaPathTracerBackend compiler{
+      luisa::compute::Device{device.impl_shared()}, std::move(opts)};
   bool passed = true;
   for (const auto name : f::cases) {
     try {

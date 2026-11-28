@@ -4,6 +4,7 @@
 
 #include <psycles/compiler/cycles_svm_compiler.h>
 #include <psycles/luisa/cycles_svm.h>
+#include <psycles/luisa/cycles_svm_translator.h>
 
 #include <cstdint>
 #include <memory>
@@ -297,5 +298,31 @@ class PathCyclesSvmKernelGlobals final
         const Var<luisa::compute::Ray> &ray,
         UInt &lcg_state) const noexcept override;
 };
+
+[[nodiscard]] inline cycles_svm::SvmTranslationRequest
+with_cycles_svm_tuning(const LuisaSceneData &scene,
+                       cycles_svm::SvmTranslationRequest request) noexcept {
+  const auto &t = scene.tuning;
+  request.structural_dedup = t.svm_structural_dedup;
+  request.direct_jit_max_shaders = t.svm_jit_max_shaders;
+  request.direct_jit_max_weight = t.svm_jit_max_weight;
+  switch (t.svm_backend) {
+    case LuisaSvmBackendMode::bytecode_vm:
+      request.backend_override = cycles_svm::SvmBackendStrategy::bytecode_vm;
+      break;
+    case LuisaSvmBackendMode::direct_jit:
+      request.backend_override = cycles_svm::SvmBackendStrategy::direct_jit;
+      break;
+    case LuisaSvmBackendMode::auto_select:
+    default:
+      request.backend_override = cycles_svm::SvmBackendStrategy::auto_select;
+      break;
+  }
+  request.outline_chunk_groups_override = t.svm_outline_chunk_groups;
+  request.outline_chunk_weight_override = t.svm_outline_chunk_weight;
+  request.dynamic_material_parameters =
+      (!scene.has_cycles_compat || t.dynamic_material_parameters);
+  return request;
+}
 
 } // namespace psycles::luisa_backend::detail

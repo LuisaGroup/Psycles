@@ -74,7 +74,8 @@ class SurfaceSortHandler final
 
 public:
   SurfaceSortHandler(Prepare &context, const Stage &stage, unsigned range,
-                     unsigned partition, unsigned composite_range)
+                     unsigned partition, unsigned composite_range,
+                     std::optional<unsigned> min_sort_frames = std::nullopt)
       : _range{std::max(range, 1u)}, _partition{partition},
         _composite_range{std::max(composite_range, 1u)},
         _warp32{context.device.compute_warp_size() == 32u},
@@ -85,9 +86,8 @@ public:
     _use_fused_partition_sort =
         _warp32 && _range <= max_fused_shader_range &&
         _composite_range <= max_fused_composite_range;
-    if (const char *raw = std::getenv("PSYCLES_SURFACE_SORT_MIN_FRAMES");
-        raw != nullptr && *raw != '\0') {
-      _min_sort_frames = static_cast<unsigned>(std::strtoul(raw, nullptr, 10));
+    if (min_sort_frames.has_value()) {
+      _min_sort_frames = *min_sort_frames;
     }
     _indices = context.device.create_buffer<luisa::uint>(context.frame_capacity);
     const auto *binding = &stage.binding("shader");
@@ -707,12 +707,17 @@ std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept {
 }
 
 luisa::compute::CoroSuspendExtensionPtr
-make_surface_sort_annotation(UInt shader, std::uint32_t shader_count,
-                             bool native_cycles) noexcept {
+make_surface_sort_annotation(
+    UInt shader, std::uint32_t shader_count, bool native_cycles,
+    std::optional<std::uint32_t> min_sort_frames) noexcept {
   auto annotation = luisa::compute::coro_annotation(surface_sort_schema, 1u);
   annotation.read("shader", shader)
       .attribute("shader_count", shader_count)
       .attribute("native_cycles", native_cycles);
+  if (min_sort_frames.has_value()) {
+    annotation.attribute("min_sort_frames",
+                         static_cast<std::uint64_t>(*min_sort_frames));
+  }
   return std::move(annotation).build();
 }
 
@@ -729,6 +734,7 @@ make_surface_sort_handler(
                "Unsupported Psycles surface-sort schema version.");
   std::uint64_t range = 0u;
   bool native = false, has_native = false;
+  std::optional<unsigned> min_sort_frames;
   for (const auto &attribute : stage.extension->attributes()) {
     if (attribute.name == "shader_count") {
       range = luisa::get<std::uint64_t>(attribute.value);
@@ -736,6 +742,10 @@ make_surface_sort_handler(
     if (attribute.name == "native_cycles") {
       native = luisa::get<bool>(attribute.value);
       has_native = true;
+    }
+    if (attribute.name == "min_sort_frames") {
+      min_sort_frames = static_cast<unsigned>(
+          luisa::get<std::uint64_t>(attribute.value));
     }
   }
   LUISA_ASSERT(range != 0u && range <= std::numeric_limits<unsigned>::max() &&
@@ -761,8 +771,9 @@ make_surface_sort_handler(
         sort::warp_size);
     return nullptr;
   }
-  return luisa::make_unique<SurfaceSortHandler>(context, stage, shader_count, partition,
-                                                static_cast<unsigned>(composite));
+  return luisa::make_unique<SurfaceSortHandler>(
+      context, stage, shader_count, partition, static_cast<unsigned>(composite),
+      min_sort_frames);
 }
 
 } // namespace psycles::luisa_backend::detail

@@ -306,7 +306,8 @@ contract::TriangleMeshDesc parse_blender_triangle_mesh(
                 domain == MeshAttributeDomain::corner) {
                 if (auto *byte_section = member(attribute, "byte_values");
                     byte_section != nullptr && !yyjson_is_null(byte_section)) {
-                    auto &raw = mesh.cycles_byte_color_attributes[name];
+                    auto &raw =
+                        contract::ensure_cycles_compat(mesh).byte_color_attributes[name];
                     raw.domain = domain;
                     raw.values = read_packed_values<std::array<std::uint8_t, 4u>>(
                         geometry_bin,
@@ -390,8 +391,10 @@ contract::TriangleMeshDesc parse_blender_triangle_mesh(
         mesh.triangle_random_per_island.assign(triangle_count, 0.0f);
     }
 
-    mesh.cycles_primitive_offset = optional_unsigned_number(
-        member(member(geometry, "cycles_sync"), "primitive_offset"));
+    if (auto prim_off = optional_unsigned_number(
+            member(member(geometry, "cycles_sync"), "primitive_offset"))) {
+        contract::ensure_cycles_compat(mesh).primitive_offset = prim_off;
+    }
     mesh.uses_adaptive_subdivision = boolean(
         member(geometry, "uses_adaptive_subdivision"), false);
 
@@ -467,10 +470,14 @@ contract::CurveGeometryDesc parse_blender_curve_geometry(
         geometry_bin, section_offset(geometry, "length"), curve_count);
     curves.random = read_packed_values<float>(
         geometry_bin, section_offset(geometry, "random"), curve_count);
-    curves.cycles_curve_offset = optional_unsigned_number(
-        member(member(geometry, "cycles_sync"), "curve_offset"));
-    curves.cycles_segment_offset = optional_unsigned_number(
-        member(member(geometry, "cycles_sync"), "segment_offset"));
+    if (auto curve_off = optional_unsigned_number(
+            member(member(geometry, "cycles_sync"), "curve_offset"))) {
+        contract::ensure_cycles_compat(curves).curve_offset = curve_off;
+    }
+    if (auto seg_off = optional_unsigned_number(
+            member(member(geometry, "cycles_sync"), "segment_offset"))) {
+        contract::ensure_cycles_compat(curves).segment_offset = seg_off;
+    }
 
     auto *slots = member(geometry, "material_slots");
     yyjson_arr_iter slot_iterator = yyjson_arr_iter_with(slots);

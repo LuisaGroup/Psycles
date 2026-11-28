@@ -1,0 +1,736 @@
+#include "scene_images_upload.h"
+
+#include "../path_tracer_image_decode.h"
+#include "../virtual_texture_cache.h"
+#include "../virtual_texture_cache_mipmap.h"
+
+#include <psycles/compiler/cycles_nishita.h>
+#include <psycles/core/parallel.h>
+#include <psycles/luisa/cycles_nishita.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <set>
+#include <unordered_map>
+
+namespace psycles::luisa_backend::detail {
+
+bool upload_scene_images(SceneUploadBuildState &state,
+                         const contract::SceneSnapshot &snapshot) {
+    auto &data = state.data;
+    auto &stream = *state.stream;
+    const auto &options = state.options;
+
+    std::size_t texture_slot_count = 1u;
+    for (const auto &[image_id, image] : snapshot.images) {
+        static_cast<void>(image);
+        texture_slot_count = std::max(
+            texture_slot_count,
+            static_cast<std::size_t>(image_id.value) + 1u);
+    }
+    for (const auto &image : data->cycles_svm->image_bindings) {
+        texture_slot_count = std::max(
+            texture_slot_count,
+            static_cast<std::size_t>(image.texture_slot) + 1u);
+    }
+    if (snapshot.environment) {
+        const auto &environment = *snapshot.environment;
+        if (environment.nishita) {
+            const auto &sky = *environment.nishita;
+            data->environment_width = cycles_nishita::lut_width;
+            data->environment_height = cycles_nishita::lut_height;
+            const auto cosine_elevation = std::cos(sky.sun_elevation);
+            data->nishita_environment = NishitaEnvironmentRuntime{
+                .parameters = sky,
+                .pixel_bottom_xyz = {},
+                .pixel_top_xyz = {},
+                .sun_direction = luisa::make_float3(
+                    -cosine_elevation * std::sin(sky.sun_rotation),
+                    cosine_elevation * std::cos(sky.sun_rotation),
+                    std::sin(sky.sun_elevation)),
+                .angular_radius =
+                    std::max(sky.angular_diameter * 0.5f, 0.0f)};
+        } else {
+            const auto expected_pixels =
+                static_cast<std::size_t>(environment.width) *
+                static_cast<std::size_t>(environment.height);
+            if (environment.width == 0u ||
+                environment.height == 0u ||
+                environment.pixels.size() != expected_pixels) {
+                diagnose(
+                    state.diagnostics,
+                    "Environment '" + environment.name +
+                        "' has an invalid precomputed texture payload.");
+                return false;
+            }
+            data->environment_width = environment.width;
+            data->environment_height = environment.height;
+        }
+        data->environment_suns = environment.suns;
+        if (data->cycles_background_shader_id == ~0u) {
+            // Native world nodes own their image/SkyLoader resources.
+            // EnvironmentDesc contributes sampling metadata only; do not
+            // upload or precompute a second world texture or solar spectrum.
+            data->environment_texture_slot =
+                static_cast<std::uint32_t>(texture_slot_count);
+            ++texture_slot_count;
+        }
+    }
+    data->texture_heap =
+        data->device.create_bindless_array(texture_slot_count);
+    data->images.reserve(
+        snapshot.images.size() +
+        data->cycles_svm->nishita_images.size() +
+        (snapshot.environment ? 2u : 1u));
+
+    auto &compact_byte_uploads = state.image_scratch.compact_byte_uploads;
+    auto &compact_float_uploads = state.image_scratch.compact_float_uploads;
+    auto &float_texture_uploads = state.image_scratch.float_texture_uploads;
+    auto &direct_mip_desc_upload = state.image_scratch.direct_mip_desc_upload;
+
+    compact_byte_uploads.reserve(snapshot.images.size() + 1u);
+    compact_float_uploads.reserve(snapshot.images.size());
+    float_texture_uploads.reserve(
+        data->cycles_svm->nishita_images.size() +
+        (snapshot.environment ? 1u : 0u));
+
+    auto &dummy_pixels = compact_byte_uploads.emplace_back(4u);
+    dummy_pixels[0u] = 255u;
+    dummy_pixels[1u] = 0u;
+    dummy_pixels[2u] = 255u;
+    dummy_pixels[3u] = 255u;
+    auto &dummy_image = data->images.emplace_back(
+        data->device.create_image<float>(
+            luisa::compute::PixelStorage::BYTE4, 1u, 1u));
+    data->texture_heap.emplace_on_update(
+        0u,
+        dummy_image,
+        luisa::compute::Sampler::linear_point_repeat());
+    stream << dummy_image.copy_from(luisa::span{dummy_pixels});
+
+    const auto bind_scene_image = [&](contract::ImageId image_id,
+                                      const Image<float> &resource) {
+        // Retained only for the private displacement bridge. Native handles
+        // have separate immutable sampler descriptors sharing this storage.
+        data->texture_heap.emplace_on_update(
+            static_cast<std::uint32_t>(image_id.value), resource,
+            luisa::compute::Sampler::linear_point_repeat());
+        const auto &handles = data->cycles_svm->compilation.images;
+        for (auto i = std::size_t{}; i < handles.size(); ++i) {
+            const auto &handle = handles[i];
+            if (!handle.nishita && handle.resource_id == image_id.value) {
+                data->texture_heap.emplace_on_update(
+                    data->cycles_svm->image_bindings[i].texture_slot, resource,
+                    cycles_svm_texture_sampler(handle.interpolation,
+                                               handle.extension));
+            }
+        }
+    };
+
+    data->direct_texture_mip_mode = options.direct_texture_mip_mode;
+    const bool use_vt =
+        options.virtual_texture_cache.enabled && !snapshot.images.empty();
+    const bool build_direct_mips =
+        (options.direct_texture_mip_mode == LuisaTextureMipMode::isotropic) ||
+        (use_vt &&
+         options.virtual_texture_cache.mip_mode ==
+             LuisaTextureMipMode::isotropic);
+    std::set<contract::ImageId> vt_force_direct_ids;
+    if (use_vt && data->cycles_svm) {
+        const auto shader_count = static_cast<std::uint32_t>(
+            data->cycles_svm->compilation.table.ir.shaders.size());
+        std::vector<std::uint32_t> all_shaders(shader_count);
+        for (std::uint32_t s = 0u; s < shader_count; ++s) {
+            all_shaders[s] = s;
+        }
+        vt_force_direct_ids = collect_shader_routine_image_ids(
+            data->cycles_svm->compilation,
+            all_shaders,
+            compiler::cycles_svm::SHADER_TYPE_VOLUME);
+    }
+
+    struct DecodedImageSlot {
+        contract::ImageId id{};
+        bool skip{false};
+        bool has_clip{false};
+        std::optional<std::size_t> duplicate_of;
+        std::uint64_t encoded_hash{};
+        std::string diagnostic;
+        bool is_unorm8{false};
+        std::uint8_t channels{4u};
+        DecodedImageChannelMode channel_mode{DecodedImageChannelMode::rgba};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        std::uint32_t mip_count{1u};
+        std::vector<std::uint8_t> byte_pixels;
+        std::vector<float> float_pixels;
+        std::vector<VtUnorm8MipLevel> unorm8_mips;
+        std::vector<VtFloat4MipLevel> float_mips;
+        bool is_virtual{false};
+        VtProbedSceneImage vt_probed{};
+    };
+    std::set<contract::ImageId> clip_extension_image_ids;
+    if (data->cycles_svm) {
+        for (const auto &handle : data->cycles_svm->compilation.images) {
+            if (!handle.nishita &&
+                handle.extension ==
+                    compiler::cycles_svm::ImageExtension::clip) {
+                clip_extension_image_ids.emplace(
+                    contract::ImageId{handle.resource_id});
+            }
+        }
+    }
+    std::vector<std::pair<contract::ImageId, const contract::ImageDesc *>>
+        image_entries;
+    image_entries.reserve(snapshot.images.size());
+    for (const auto &[image_id, image] : snapshot.images) {
+        image_entries.emplace_back(image_id, &image);
+    }
+    std::vector<DecodedImageSlot> decoded_images(image_entries.size());
+    if (!use_vt) {
+        psycles::parallel_for(image_entries.size(), [&](std::size_t i) {
+            const auto [image_id, image_ptr] = image_entries[i];
+            const auto &image = *image_ptr;
+            auto &slot = decoded_images[i];
+            slot.id = image_id;
+            slot.has_clip = clip_extension_image_ids.contains(image_id);
+            if (image.load_failed) {
+                slot.skip = true;
+                return;
+            }
+            if (image.encoded_data.empty() ||
+                image.encoded_data.size() >
+                    static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+                slot.diagnostic =
+                    "Image '" + image.name + "' has no decodable payload.";
+                return;
+            }
+            std::uint64_t h = 14695981039346656037ull;
+            for (const std::uint8_t b : image.encoded_data) {
+                h ^= static_cast<std::uint64_t>(b);
+                h *= 1099511628211ull;
+            }
+            slot.encoded_hash = h;
+        });
+        std::unordered_map<std::uint64_t, std::vector<std::size_t>> hash_buckets;
+        hash_buckets.reserve(image_entries.size());
+        for (std::size_t i = 0u; i < image_entries.size(); ++i) {
+            auto &slot = decoded_images[i];
+            if (slot.skip || !slot.diagnostic.empty()) {
+                continue;
+            }
+            const auto &img = *image_entries[i].second;
+            auto &bucket = hash_buckets[slot.encoded_hash];
+            for (const std::size_t canonical : bucket) {
+                const auto &c_img = *image_entries[canonical].second;
+                if (decoded_images[canonical].has_clip == slot.has_clip &&
+                    c_img.alpha_type == img.alpha_type &&
+                    c_img.color_space == img.color_space &&
+                    c_img.encoded_data.size() == img.encoded_data.size() &&
+                    std::memcmp(c_img.encoded_data.data(),
+                                img.encoded_data.data(),
+                                img.encoded_data.size()) == 0) {
+                    slot.duplicate_of = canonical;
+                    break;
+                }
+            }
+            if (!slot.duplicate_of) {
+                bucket.push_back(i);
+            }
+        }
+    }
+    psycles::parallel_for(image_entries.size(), [&](std::size_t i) {
+        const auto [image_id, image_ptr] = image_entries[i];
+        const auto &image = *image_ptr;
+        auto &slot = decoded_images[i];
+        slot.id = image_id;
+        if (slot.skip || !slot.diagnostic.empty() || slot.duplicate_of) {
+            return;
+        }
+        if (image.load_failed) {
+            slot.skip = true;
+            if (use_vt) {
+                slot.vt_probed.id = image_id;
+                slot.vt_probed.name = image.name;
+                slot.vt_probed.load_failed = true;
+            }
+            return;
+        }
+        if (image.encoded_data.empty() ||
+            image.encoded_data.size() >
+                static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            slot.diagnostic =
+                "Image '" + image.name + "' has no decodable payload.";
+            return;
+        }
+        const bool force_direct =
+            !use_vt || vt_force_direct_ids.contains(image_id);
+        if (use_vt) {
+            auto probed = probe_scene_image_info(image.encoded_data, image.name);
+            if (!probed) {
+                slot.diagnostic =
+                    "Failed to probe image '" + image.name + "'.";
+                return;
+            }
+            const auto [lim_w, lim_h] = compute_texture_limit_extent(
+                probed->width, probed->height, snapshot.texture_limit);
+            probed->width = lim_w;
+            probed->height = lim_h;
+            slot.vt_probed = VtProbedSceneImage{
+                .id = image_id,
+                .name = image.name,
+                .encoded_data = image.encoded_data,
+                .alpha_type = image.alpha_type,
+                .color_space = image.color_space,
+                .load_failed = false,
+                .force_direct = force_direct,
+                .texture_limit = snapshot.texture_limit,
+                .probed = *probed};
+            if (!force_direct) {
+                slot.is_virtual = true;
+                return;
+            }
+        }
+        CompactDecodedImage compacted;
+        bool decoded_ok = false;
+        const bool allow_opaque_gray = !use_vt && !slot.has_clip;
+        if (!use_vt && !slot.has_clip) {
+            if (const auto probed =
+                    probe_scene_image_info(image.encoded_data, image.name);
+                probed && probed->storage == io::DecodedImageStorage::unorm8 &&
+                probed->channels == 1u && !probed->has_alpha &&
+                compute_texture_limit_shift(
+                    probed->width, probed->height, snapshot.texture_limit) == 0u) {
+                if (auto gray = decode_scene_image_gray8(
+                        image.encoded_data, image.name)) {
+                    compacted = std::move(*gray);
+                    decoded_ok = true;
+                }
+            }
+        }
+        if (!decoded_ok) {
+            auto decoded = decode_scene_image(image.encoded_data, image.name);
+            if (!decoded) {
+                slot.diagnostic =
+                    "Failed to decode image '" + image.name + "'.";
+                return;
+            }
+            apply_scene_image_alpha(
+                *decoded, image.alpha_type, image.color_space);
+            downscale_scene_image_to_limit(*decoded, snapshot.texture_limit);
+            if (!use_vt) {
+                compacted = compact_decoded_scene_image(
+                    std::move(*decoded), allow_opaque_gray);
+            } else {
+                compacted.width = decoded->width;
+                compacted.height = decoded->height;
+                compacted.is_unorm8 =
+                    decoded->storage == io::DecodedImageStorage::unorm8;
+                compacted.channels = 4u;
+                compacted.channel_mode = DecodedImageChannelMode::rgba;
+                if (compacted.is_unorm8) {
+                    compacted.byte_pixels = std::move(decoded->unorm8_pixels);
+                } else {
+                    compacted.float_pixels = std::move(decoded->float_pixels);
+                }
+            }
+        }
+        slot.width = compacted.width;
+        slot.height = compacted.height;
+        slot.is_unorm8 = compacted.is_unorm8;
+        slot.channels = compacted.channels;
+        slot.channel_mode = compacted.channel_mode;
+        if (slot.is_unorm8) {
+            slot.byte_pixels = std::move(compacted.byte_pixels);
+        } else {
+            slot.float_pixels = std::move(compacted.float_pixels);
+        }
+        if (build_direct_mips) {
+            slot.mip_count = vt_compute_mip_count(slot.width, slot.height);
+            if (slot.is_unorm8) {
+                slot.unorm8_mips = vt_build_unorm8_channel_tail_mips(
+                    std::span<const std::uint8_t>{slot.byte_pixels},
+                    slot.width,
+                    slot.height,
+                    slot.channels,
+                    image.color_space == contract::ImageColorSpace::srgb);
+            } else {
+                slot.float_mips = vt_build_float_channel_tail_mips(
+                    std::span<const float>{slot.float_pixels},
+                    slot.width,
+                    slot.height,
+                    slot.channels);
+            }
+        }
+    });
+    std::vector<VtProbedSceneImage> vt_entries;
+    if (use_vt) {
+        vt_entries.reserve(decoded_images.size());
+    }
+    std::vector<std::size_t> slot_image_index(
+        decoded_images.size(), std::numeric_limits<std::size_t>::max());
+    std::size_t dedup_count = 0u;
+    std::size_t byte1_count = 0u;
+    std::size_t byte2_count = 0u;
+    std::size_t float1_count = 0u;
+    std::size_t float2_count = 0u;
+    std::size_t saved_base_bytes = 0u;
+    for (std::size_t slot_idx = 0u; slot_idx < decoded_images.size();
+         ++slot_idx) {
+        auto &slot = decoded_images[slot_idx];
+        if (!slot.diagnostic.empty()) {
+            diagnose(state.diagnostics, std::move(slot.diagnostic));
+            continue;
+        }
+        if (slot.skip) {
+            if (use_vt) {
+                vt_entries.push_back(std::move(slot.vt_probed));
+            }
+            continue;
+        }
+        if (use_vt && slot.is_virtual) {
+            bind_scene_image(slot.id, dummy_image);
+            vt_entries.push_back(std::move(slot.vt_probed));
+            continue;
+        }
+        if (use_vt) {
+            vt_entries.push_back(std::move(slot.vt_probed));
+        }
+        if (slot.duplicate_of) {
+            const auto canonical_idx = *slot.duplicate_of;
+            const auto img_idx = slot_image_index[canonical_idx];
+            if (img_idx < data->images.size()) {
+                const auto &c_slot = decoded_images[canonical_idx];
+                slot.width = c_slot.width;
+                slot.height = c_slot.height;
+                slot.mip_count = c_slot.mip_count;
+                slot.is_unorm8 = c_slot.is_unorm8;
+                slot.channels = c_slot.channels;
+                slot.channel_mode = c_slot.channel_mode;
+                slot_image_index[slot_idx] = img_idx;
+                bind_scene_image(slot.id, data->images[img_idx]);
+                ++dedup_count;
+                saved_base_bytes +=
+                    static_cast<std::size_t>(slot.width) *
+                    static_cast<std::size_t>(slot.height) *
+                    (slot.is_unorm8 ? 4u : 16u);
+            }
+            continue;
+        }
+        const auto px_count =
+            static_cast<std::size_t>(slot.width) *
+            static_cast<std::size_t>(slot.height);
+        if (slot.is_unorm8) {
+            auto &pixels =
+                compact_byte_uploads.emplace_back(std::move(slot.byte_pixels));
+            const std::uint32_t mip_levels =
+                static_cast<std::uint32_t>(1u + slot.unorm8_mips.size());
+            const auto storage =
+                slot.channels == 1u
+                    ? luisa::compute::PixelStorage::BYTE1
+                    : (slot.channels == 2u
+                           ? luisa::compute::PixelStorage::BYTE2
+                           : luisa::compute::PixelStorage::BYTE4);
+            if (slot.channels == 1u) {
+                ++byte1_count;
+                saved_base_bytes += px_count * 3u;
+            } else if (slot.channels == 2u) {
+                ++byte2_count;
+                saved_base_bytes += px_count * 2u;
+            }
+            slot_image_index[slot_idx] = data->images.size();
+            auto &resource = data->images.emplace_back(
+                data->device.create_image<float>(
+                    storage,
+                    slot.width,
+                    slot.height,
+                    mip_levels));
+            bind_scene_image(slot.id, resource);
+            stream << resource.view(0u).copy_from(luisa::span{pixels});
+            for (std::size_t m = 0u; m < slot.unorm8_mips.size(); ++m) {
+                const auto &src_mip = slot.unorm8_mips[m];
+                auto &mip_upload =
+                    compact_byte_uploads.emplace_back(src_mip.rgba);
+                stream << resource.view(static_cast<std::uint32_t>(m + 1u))
+                              .copy_from(luisa::span{mip_upload});
+            }
+        } else {
+            auto &pixels =
+                compact_float_uploads.emplace_back(std::move(slot.float_pixels));
+            const std::uint32_t mip_levels =
+                static_cast<std::uint32_t>(1u + slot.float_mips.size());
+            const auto storage =
+                slot.channels == 1u
+                    ? luisa::compute::PixelStorage::FLOAT1
+                    : (slot.channels == 2u
+                           ? luisa::compute::PixelStorage::FLOAT2
+                           : luisa::compute::PixelStorage::FLOAT4);
+            if (slot.channels == 1u) {
+                ++float1_count;
+                saved_base_bytes += px_count * 12u;
+            } else if (slot.channels == 2u) {
+                ++float2_count;
+                saved_base_bytes += px_count * 8u;
+            }
+            slot_image_index[slot_idx] = data->images.size();
+            auto &resource = data->images.emplace_back(
+                data->device.create_image<float>(
+                    storage,
+                    slot.width,
+                    slot.height,
+                    mip_levels));
+            bind_scene_image(slot.id, resource);
+            stream << resource.view(0u).copy_from(luisa::span{pixels});
+            for (std::size_t m = 0u; m < slot.float_mips.size(); ++m) {
+                const auto &src_mip = slot.float_mips[m];
+                auto &mip_upload =
+                    compact_float_uploads.emplace_back(src_mip.rgba);
+                stream << resource.view(static_cast<std::uint32_t>(m + 1u))
+                              .copy_from(luisa::span{mip_upload});
+            }
+        }
+    }
+    if (dedup_count != 0u || byte1_count != 0u || byte2_count != 0u ||
+        float1_count != 0u || float2_count != 0u) {
+        LUISA_INFO(
+            "Psycles scene images: byte1={}, byte2={}, float1={}, float2={}, "
+            "dedup={}, saved_mip0_mb={:.1f}.",
+            byte1_count, byte2_count, float1_count, float2_count,
+            dedup_count, static_cast<double>(saved_base_bytes) / 1.0e6);
+    }
+    if (data->cycles_svm) {
+        const auto &handles = data->cycles_svm->compilation.images;
+        auto &bindings = data->cycles_svm->image_bindings;
+        const std::size_t mip_desc_count =
+            std::max<std::size_t>(handles.size(), 1u);
+        direct_mip_desc_upload.assign(
+            mip_desc_count, luisa::make_uint4(1u, 1u, 1u, 0u));
+        std::vector<std::pair<std::uint64_t, std::size_t>> id_to_slot;
+        id_to_slot.reserve(decoded_images.size());
+        for (std::size_t si = 0u; si < decoded_images.size(); ++si) {
+            id_to_slot.emplace_back(decoded_images[si].id.value, si);
+        }
+        std::sort(
+            id_to_slot.begin(),
+            id_to_slot.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+        bool updated_bindings = false;
+        for (std::size_t i = 0u; i < handles.size(); ++i) {
+            const auto &h = handles[i];
+            if (h.nishita) {
+                const std::uint32_t sampler_bits =
+                    i < bindings.size() ? bindings[i].sampler : 0u;
+                direct_mip_desc_upload[i] = luisa::make_uint4(
+                    compiler::cycles_svm::nishita_texture_width,
+                    compiler::cycles_svm::nishita_texture_height,
+                    1u,
+                    sampler_bits);
+            } else {
+                const auto it = std::lower_bound(
+                    id_to_slot.begin(),
+                    id_to_slot.end(),
+                    h.resource_id,
+                    [](const auto &entry, std::uint64_t key) {
+                        return entry.first < key;
+                    });
+                if (it != id_to_slot.end() && it->first == h.resource_id) {
+                    const auto &s = decoded_images[it->second];
+                    if (i < bindings.size() &&
+                        s.channel_mode != DecodedImageChannelMode::rgba) {
+                        const auto mode_bits =
+                            static_cast<std::uint32_t>(s.channel_mode)
+                            << cycles_svm_image_channel_mode_shift;
+                        bindings[i].sampler =
+                            (bindings[i].sampler &
+                             ~cycles_svm_image_channel_mode_mask) |
+                            mode_bits;
+                        updated_bindings = true;
+                    }
+                    const std::uint32_t sampler_bits =
+                        i < bindings.size() ? bindings[i].sampler : 0u;
+                    direct_mip_desc_upload[i] = luisa::make_uint4(
+                        std::max(s.width, 1u),
+                        std::max(s.height, 1u),
+                        std::max(s.mip_count, 1u),
+                        sampler_bits);
+                }
+            }
+        }
+        if (updated_bindings && data->cycles_svm->image_binding_buffer) {
+            stream << data->cycles_svm->image_binding_buffer->copy_from(
+                luisa::span{bindings});
+        }
+        data->direct_image_mip_descs =
+            data->device.create_buffer<luisa::uint4>(mip_desc_count);
+        stream << data->direct_image_mip_descs.copy_from(
+            luisa::span{direct_mip_desc_upload});
+    }
+    if (use_vt && state.diagnostics.empty()) {
+        data->virtual_texture_cache = VirtualTextureCache::create(
+            data->device,
+            stream,
+            options.virtual_texture_cache,
+            vt_entries,
+            data->cycles_svm->compilation.images,
+            data->cycles_svm->image_bindings,
+            &data->cycles_svm->compilation,
+            data->tuning);
+    }
+
+    const auto &nishita_bindings = data->cycles_svm->nishita_images;
+    std::vector<luisa::vector<luisa::float4>> nishita_uploads(
+        nishita_bindings.size());
+    psycles::parallel_for(nishita_bindings.size(), [&](std::size_t i) {
+        const auto &binding = nishita_bindings[i];
+        const auto source = compiler::cycles_svm::precompute_nishita_texture(
+            binding.parameters);
+        const auto pixel_count =
+            compiler::cycles_svm::nishita_texture_width *
+            compiler::cycles_svm::nishita_texture_height;
+        auto &pixels = nishita_uploads[i];
+        pixels.reserve(pixel_count);
+        for (std::size_t pixel = 0u; pixel < pixel_count; ++pixel) {
+            const auto offset =
+                pixel * compiler::cycles_svm::nishita_texture_channels;
+            pixels.emplace_back(luisa::make_float4(
+                source[offset],
+                source[offset + 1u],
+                source[offset + 2u],
+                source[offset + 3u]));
+        }
+    });
+    for (std::size_t i = 0u; i < nishita_bindings.size(); ++i) {
+        const auto &binding = nishita_bindings[i];
+        auto &pixels = float_texture_uploads.emplace_back(
+            std::move(nishita_uploads[i]));
+        auto &resource = data->images.emplace_back(
+            data->device.create_image<float>(
+                luisa::compute::PixelStorage::FLOAT4,
+                compiler::cycles_svm::nishita_texture_width,
+                compiler::cycles_svm::nishita_texture_height));
+        data->texture_heap.emplace_on_update(
+            binding.texture_slot,
+            resource,
+            luisa::compute::Sampler::linear_point_edge());
+        stream << resource.copy_from(luisa::span{pixels});
+    }
+    const auto has_nishita_environment =
+        snapshot.environment &&
+        snapshot.environment->nishita.has_value() &&
+        data->environment_texture_slot.has_value();
+    if (has_nishita_environment) {
+        Kernel2D precompute_nishita =
+            [](ImageFloat image,
+               BufferFloat4 sun_pixels,
+               Float sun_elevation,
+               Float angular_diameter,
+               Float altitude,
+               Float air_density,
+               Float dust_density,
+               Float ozone_density) noexcept {
+                set_block_size(8u, 8u, 1u);
+                UInt2 coordinate = dispatch_id().xy();
+                Float3 xyz = cycles_nishita::sky_lut_texel(
+                    coordinate.x,
+                    coordinate.y,
+                    sun_elevation,
+                    altitude,
+                    air_density,
+                    dust_density,
+                    ozone_density);
+                Float4 pixel = make_float4(xyz, 1.0f);
+                image.write(coordinate, pixel);
+                image.write(
+                    make_uint2(
+                        cycles_nishita::lut_width - coordinate.x - 1u,
+                        coordinate.y),
+                    pixel);
+                $if ((coordinate.x == 0u) & (coordinate.y == 0u)) {
+                    const auto diameter =
+                        max(abs(angular_diameter), 1.0e-7f);
+                    const auto values = cycles_nishita::sun_pixels(
+                        sun_elevation,
+                        diameter,
+                        altitude,
+                        air_density,
+                        dust_density);
+                    sun_pixels.write(0u, make_float4(values.bottom_xyz, 1.0f));
+                    sun_pixels.write(1u, make_float4(values.top_xyz, 1.0f));
+                };
+            };
+        auto precompute_shader = data->device.compile(precompute_nishita);
+        auto sun_output = data->device.create_buffer<luisa::float4>(2u);
+        luisa::vector<luisa::float4> sun_readback(2u);
+        const auto precompute =
+            [&](std::uint32_t texture_slot,
+                const contract::NishitaSkyDesc &sky,
+                luisa::float3 &pixel_bottom,
+                luisa::float3 &pixel_top) {
+                auto &resource = data->images.emplace_back(
+                    data->device.create_image<float>(
+                        luisa::compute::PixelStorage::FLOAT4,
+                        cycles_nishita::lut_width,
+                        cycles_nishita::lut_height));
+                data->texture_heap.emplace_on_update(
+                    texture_slot,
+                    resource,
+                    luisa::compute::Sampler::linear_point_edge());
+                stream
+                    << precompute_shader(
+                           resource,
+                           sun_output,
+                           sky.sun_elevation,
+                           sky.angular_diameter,
+                           sky.altitude,
+                           sky.air_density,
+                           sky.dust_density,
+                           sky.ozone_density)
+                           .dispatch(
+                               cycles_nishita::half_lut_width,
+                               cycles_nishita::lut_height)
+                    << sun_output.copy_to(luisa::span{sun_readback})
+                    << synchronize();
+                pixel_bottom = sun_readback[0u].xyz();
+                pixel_top = sun_readback[1u].xyz();
+            };
+        precompute(
+            *data->environment_texture_slot,
+            *snapshot.environment->nishita,
+            data->nishita_environment->pixel_bottom_xyz,
+            data->nishita_environment->pixel_top_xyz);
+    }
+    if (snapshot.environment &&
+        data->environment_texture_slot &&
+        !snapshot.environment->nishita) {
+        const auto &environment = *snapshot.environment;
+        auto &pixels = float_texture_uploads.emplace_back();
+        pixels.reserve(environment.pixels.size());
+        for (const auto value : environment.pixels) {
+            pixels.emplace_back(
+                luisa::make_float4(value.x, value.y, value.z, 1.0f));
+        }
+        auto &resource = data->images.emplace_back(
+            data->device.create_image<float>(
+                luisa::compute::PixelStorage::FLOAT4,
+                environment.width,
+                environment.height));
+        data->texture_heap.emplace_on_update(
+            *data->environment_texture_slot,
+            resource,
+            luisa::compute::Sampler::linear_point_repeat());
+        stream << resource.copy_from(luisa::span{pixels});
+    }
+    if (!state.diagnostics.empty()) {
+        return false;
+    }
+
+    // Every texture inserted into this scene's heap is created in the two
+    // explicit branches above: BYTE4 for decoded UNORM8 and FLOAT4 for wider
+    // or generated data.
+    data->may_have_packed_textures = false;
+    return true;
+}
+
+}// namespace psycles::luisa_backend::detail

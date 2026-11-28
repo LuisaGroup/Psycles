@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/virtual_texture_cache_detail.h"
 
 #include "virtual_texture_cache_bc.h"
 
@@ -21,7 +22,7 @@
 namespace psycles::luisa_backend::detail {
 
 using namespace luisa::compute;
-using DecodedSourcePayload = VirtualTextureCache::DecodedSourcePayload;
+using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 
 namespace {
 
@@ -35,7 +36,7 @@ namespace {
 } // namespace
 
 
-void VirtualTextureCache::ensure_async_worker_started() noexcept {
+void VirtualTextureCache::Impl::ensure_async_worker_started() noexcept {
   std::lock_guard lock{_vt_worker_mtx};
   if (_vt_worker_thread.joinable()) {
     return;
@@ -46,7 +47,7 @@ void VirtualTextureCache::ensure_async_worker_started() noexcept {
   });
 }
 
-void VirtualTextureCache::stop_async_worker() noexcept {
+void VirtualTextureCache::Impl::stop_async_worker() noexcept {
   {
     std::unique_lock lock{_vt_worker_mtx};
     auto any_slot_busy = [&]() noexcept {
@@ -70,7 +71,7 @@ void VirtualTextureCache::stop_async_worker() noexcept {
   }
 }
 
-void VirtualTextureCache::vt_async_worker_loop() noexcept {
+void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
   const auto total_pages = static_cast<std::uint32_t>(_pages.size());
   const auto bitset_words = static_cast<std::uint32_t>(_host_miss_bitset.size());
   const auto total_slots = static_cast<std::uint32_t>(_host_slot_epoch.size());
@@ -689,7 +690,7 @@ void VirtualTextureCache::vt_async_worker_loop() noexcept {
   }
 }
 
-bool VirtualTextureCache::submit_async_wavefront_collect(
+bool VirtualTextureCache::Impl::submit_async_wavefront_collect(
     const coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) noexcept {
   if (!has_virtual_images() || ctx.frame_count == 0u ||
@@ -820,7 +821,7 @@ bool VirtualTextureCache::submit_async_wavefront_collect(
   return true;
 }
 
-bool VirtualTextureCache::update_scheduler_progress_locked(
+bool VirtualTextureCache::Impl::update_scheduler_progress_locked(
     const coro::WavefrontCoroSchedulerSnapshot &snapshot,
     bool waiting_for_progress) noexcept {
   bool changed = false;
@@ -889,7 +890,7 @@ bool VirtualTextureCache::update_scheduler_progress_locked(
   return false;
 }
 
-void VirtualTextureCache::notify_async_scheduler_progress(
+void VirtualTextureCache::Impl::notify_async_scheduler_progress(
     const coro::WavefrontCoroSchedulerSnapshot &snapshot,
     bool waiting_for_progress) noexcept {
   bool wake_worker = false;
@@ -903,7 +904,7 @@ void VirtualTextureCache::notify_async_scheduler_progress(
   }
 }
 
-bool VirtualTextureCache::batch_has_unsatisfied_dep(
+bool VirtualTextureCache::Impl::batch_has_unsatisfied_dep(
     const PreparedAsyncBatch &batch) const noexcept {
   const std::size_t dep_count =
       std::min(batch.dep_slot_gens.size(), _async_slots.size());
@@ -919,7 +920,7 @@ bool VirtualTextureCache::batch_has_unsatisfied_dep(
 }
 
 coro::WavefrontCoroAsyncPollResult
-VirtualTextureCache::poll_async_wavefront() noexcept {
+VirtualTextureCache::Impl::poll_async_wavefront() noexcept {
   coro::WavefrontCoroAsyncBatchTicket ticket{};
   if (poll_async_wavefront_ready(ticket)) {
     return coro::WavefrontCoroAsyncPollResult::ready;
@@ -933,7 +934,7 @@ VirtualTextureCache::poll_async_wavefront() noexcept {
   return coro::WavefrontCoroAsyncPollResult::idle;
 }
 
-bool VirtualTextureCache::poll_async_wavefront_ready(
+bool VirtualTextureCache::Impl::poll_async_wavefront_ready(
     coro::WavefrontCoroAsyncBatchTicket &out_ticket) noexcept {
   std::lock_guard lock{_vt_worker_mtx};
   const std::size_t n = _async_slots.size();
@@ -978,12 +979,12 @@ bool VirtualTextureCache::poll_async_wavefront_ready(
   return false;
 }
 
-void VirtualTextureCache::wait_async_wavefront() noexcept {
+void VirtualTextureCache::Impl::wait_async_wavefront() noexcept {
   coro::WavefrontCoroAsyncBatchTicket ticket{};
   static_cast<void>(wait_async_wavefront_any(ticket));
 }
 
-bool VirtualTextureCache::wait_async_wavefront_any(
+bool VirtualTextureCache::Impl::wait_async_wavefront_any(
     coro::WavefrontCoroAsyncBatchTicket &out_ticket) noexcept {
   std::unique_lock lock{_vt_worker_mtx};
   const std::size_t n = _async_slots.size();
@@ -1087,7 +1088,7 @@ bool VirtualTextureCache::wait_async_wavefront_any(
   return false;
 }
 
-void VirtualTextureCache::publish_prepared_batch(
+void VirtualTextureCache::Impl::publish_prepared_batch(
     std::size_t slot_idx,
     Stream &stream,
     CommandList &cmd,
@@ -1376,7 +1377,7 @@ void VirtualTextureCache::publish_prepared_batch(
   _vt_ready_cv.notify_all();
 }
 
-void VirtualTextureCache::publish_async_wavefront(
+void VirtualTextureCache::Impl::publish_async_wavefront(
     const coro::WavefrontCoroAsyncPublishContext &ctx) noexcept {
   if (_async_slots.empty()) {
     return;
@@ -1484,7 +1485,7 @@ void VirtualTextureCache::publish_async_wavefront(
   publish_prepared_batch(slot_idx, ctx.stream, ctx.command_list, false);
 }
 
-void VirtualTextureCache::drain_async_if_in_flight(Stream &stream) noexcept {
+void VirtualTextureCache::Impl::drain_async_if_in_flight(Stream &stream) noexcept {
   if (_async_slots.empty()) {
     return;
   }
@@ -1568,6 +1569,36 @@ void VirtualTextureCache::drain_async_if_in_flight(Stream &stream) noexcept {
     publish_prepared_batch(publish_slot, stream, local_cmd, true);
     ++_stats.async_aux_drains;
   }
+}
+
+
+bool VirtualTextureCache::submit_async_wavefront_collect(
+    const coro::WavefrontCoroExtensionDispatchContext &ctx,
+    const CollectShader &collect_shader) noexcept {
+  return _impl->submit_async_wavefront_collect(ctx, collect_shader);
+}
+void VirtualTextureCache::notify_async_scheduler_progress(
+    const coro::WavefrontCoroSchedulerSnapshot &snapshot,
+    bool waiting_for_progress) noexcept {
+  _impl->notify_async_scheduler_progress(snapshot, waiting_for_progress);
+}
+coro::WavefrontCoroAsyncPollResult VirtualTextureCache::poll_async_wavefront() noexcept {
+  return _impl->poll_async_wavefront();
+}
+bool VirtualTextureCache::poll_async_wavefront_ready(
+    coro::WavefrontCoroAsyncBatchTicket &out_ticket) noexcept {
+  return _impl->poll_async_wavefront_ready(out_ticket);
+}
+void VirtualTextureCache::wait_async_wavefront() noexcept {
+  _impl->wait_async_wavefront();
+}
+bool VirtualTextureCache::wait_async_wavefront_any(
+    coro::WavefrontCoroAsyncBatchTicket &out_ticket) noexcept {
+  return _impl->wait_async_wavefront_any(out_ticket);
+}
+void VirtualTextureCache::publish_async_wavefront(
+    const coro::WavefrontCoroAsyncPublishContext &ctx) noexcept {
+  _impl->publish_async_wavefront(ctx);
 }
 
 } // namespace psycles::luisa_backend::detail

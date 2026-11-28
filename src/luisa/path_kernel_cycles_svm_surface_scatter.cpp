@@ -23,8 +23,7 @@ namespace {
       config.scene->device.compute_warp_size() <= 1u) {
     return false;
   }
-  const char *raw = std::getenv("PSYCLES_SIMD_OUTLINE_BSDF");
-  return raw == nullptr || std::string_view{raw} != "0";
+  return config.tuning.simd_outline_bsdf;
 }
 
 } // namespace

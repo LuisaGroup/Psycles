@@ -230,8 +230,8 @@ make_scene(
             .volume_sampling =
                 VolumeSampling::
                     multiple_importance,
-            .cycles_shader_index =
-                0u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index =
+                0u}});
     scene.materials.emplace(
         world_material,
         MaterialDesc{
@@ -239,8 +239,8 @@ make_scene(
                 "Cycles black world",
             .shader =
                 black_world_shader(),
-            .cycles_shader_index =
-                1u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index =
+                1u}});
     scene.materials.emplace(
         emitter_material,
         MaterialDesc{
@@ -250,8 +250,8 @@ make_scene(
                 emission_shader(),
             .emission_sampling =
                 EmissionSampling::front,
-            .cycles_shader_index =
-                2u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{
+                .shader_index = 2u}});
     scene.geometries.emplace(
         volume_geometry,
         volume_box(
@@ -267,8 +267,8 @@ make_scene(
             .geometry =
                 volume_geometry,
             .transform = {},
-            .cycles_object_index =
-                0u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index =
+                0u}});
     scene.instances.emplace(
         emitter_instance,
         InstanceDesc{
@@ -280,8 +280,8 @@ make_scene(
                 reflected_x(),
             .visibility_mask =
                 emitter_visibility,
-            .cycles_object_index =
-                1u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{
+                .object_index = 1u}});
     scene.cameras.emplace(
         camera,
         CameraDesc{
@@ -303,7 +303,7 @@ make_scene(
         world_material;
     scene.world_sampling =
         WorldSampling::none;
-    scene.cycles_background_object_index =
+    ::psycles::contract::ensure_cycles_compat(scene).background_object_index =
         2u;
     return scene;
 }

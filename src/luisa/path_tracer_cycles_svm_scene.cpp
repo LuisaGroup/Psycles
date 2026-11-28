@@ -139,7 +139,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index = runtime.object_identities.instance_indices.at(
             instance_id),
         .needs_particle = needs_particle,
-        .source = instance.cycles_particle_source});
+        .source = contract::cycles_particle_source_of(instance)});
   }
   for (const auto &[light_id, light] : snapshot.lights) {
     bool needs_particle = false;
@@ -152,7 +152,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index =
             runtime.object_identities.light_indices.at(light_id),
         .needs_particle = needs_particle,
-        .source = light.cycles_particle_source});
+        .source = contract::cycles_particle_source_of(light)});
   }
   if (runtime.object_identities.background_index) {
     objects.emplace_back(compiler::cycles_svm::ParticleTableObject{
@@ -266,10 +266,9 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   auto has_source_index = false;
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    if (source.cycles_shader_index) {
-      occupied_indices.emplace(*source.cycles_shader_index);
-      maximum_source_index =
-          std::max(maximum_source_index, *source.cycles_shader_index);
+    if (const auto src_idx = contract::cycles_shader_index_of(source)) {
+      occupied_indices.emplace(*src_idx);
+      maximum_source_index = std::max(maximum_source_index, *src_idx);
       has_source_index = true;
     }
   }
@@ -279,7 +278,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                        : std::uint64_t{};
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    auto shader_index = source.cycles_shader_index;
+    auto shader_index = contract::cycles_shader_index_of(source);
     if (!shader_index) {
       while (next_authored_index <= std::numeric_limits<std::uint32_t>::max() &&
              occupied_indices.contains(
@@ -325,7 +324,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                    .emission_sampling = source.emission_sampling,
                    .volume_sampling = source.volume_sampling,
                    .volume_interpolation = source.volume_interpolation,
-                   .pass_id = source.cycles_pass_id}});
+                   .pass_id = contract::cycles_pass_id_of(source)}});
   }
 
   runtime->compilation = compiler::cycles_svm::compile_shader_table(units);

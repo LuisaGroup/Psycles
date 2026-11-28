@@ -110,6 +110,16 @@ enum class DisplacementMethod : std::uint8_t {
            method == DisplacementMethod::both;
 }
 
+struct CyclesMaterialCompatMeta {
+    // Index in Cycles' Scene::shaders vector, before per-hit shader flags
+    // such as SHADER_CAST_SHADOW and SHADER_SMOOTH_NORMAL are applied.
+    std::optional<std::uint32_t> shader_index;
+    // Cycles Shader::pass_id, sourced from Blender Material.pass_index. This
+    // remains independent of Scene::shaders identity: the SVM Object Info
+    // node exposes it as Material Index without inspecting the shader graph.
+    std::int32_t pass_id{};
+};
+
 struct MaterialDesc {
     std::string name;
     ShaderGraph shader;
@@ -141,18 +151,11 @@ struct MaterialDesc {
     // the exact authored BUMP/DISPLACEMENT/BOTH policy.
     DisplacementMethod displacement_method{
         DisplacementMethod::bump};
-    // Index in Cycles' Scene::shaders vector, before per-hit shader flags
-    // such as SHADER_CAST_SHADOW and SHADER_SMOOTH_NORMAL are applied.
-    // This source identity is optional for programmatically built scenes;
-    // Blender bundles exported for differential validation always carry it.
-    std::optional<std::uint32_t> cycles_shader_index;
-    // Cycles Shader::pass_id, sourced from Blender Material.pass_index. This
-    // remains independent of Scene::shaders identity: the SVM Object Info
-    // node exposes it as Material Index without inspecting the shader graph.
-    std::int32_t cycles_pass_id{};
     // Optional optical Abbe number (V_d) for Cauchy spectral dispersion in
     // refractive closures. Non-positive disables dispersion.
     float dispersion_abbe{0.0f};
+    // Optional Cycles-differential metadata omitted by USD / DCC builders.
+    std::optional<CyclesMaterialCompatMeta> cycles_compat;
 };
 
 enum class ImageColorSpace : std::uint8_t {
@@ -168,6 +171,21 @@ enum class ImageAlphaType : std::uint8_t {
     ignore
 };
 
+struct ImageUdimTileDesc {
+    std::uint32_t tile_id{1001u};
+    std::uint32_t width{};
+    std::uint32_t height{};
+    std::vector<std::uint8_t> encoded_data;
+    std::string source_path;
+    bool load_failed{};
+};
+
+struct ImageUdimDesc {
+    std::vector<ImageUdimTileDesc> tiles;
+
+    [[nodiscard]] bool empty() const noexcept { return tiles.empty(); }
+};
+
 struct ImageDesc {
     std::string name;
     std::string source_format;
@@ -180,6 +198,8 @@ struct ImageDesc {
     // Cycles keeps its ImageManager identity and sampler, but full-image
     // sampling returns IMAGE_MISSING_RGBA before wrapping or texture access.
     bool load_failed{};
+    // Optional UDIM tile mapping (designed to map onto VirtualTextureCache).
+    std::optional<ImageUdimDesc> udim;
 };
 
 enum class MeshAttributeDomain : std::uint8_t {
@@ -201,6 +221,37 @@ struct MeshAttribute {
 struct MeshPointinessSource {
     std::vector<Vec3f> point_normals;
     std::vector<std::array<std::uint32_t, 2u>> edges;
+};
+
+enum class VolumeGridFormat : std::uint8_t {
+    dense_float32 = 0u,
+    nanovdb = 1u,
+    openvdb = 2u
+};
+
+// Optional sparse or dense volumetric grid descriptor for NanoVDB/OpenVDB
+// buffers attached cleanly to meshes or scene-level volume containers.
+struct VolumeGridDesc {
+    std::string name;
+    VolumeGridFormat format{VolumeGridFormat::nanovdb};
+    std::uint32_t channels{1u};
+    Mat4f index_to_object{};
+    Vec3f bounds_min{};
+    Vec3f bounds_max{};
+    std::vector<std::uint8_t> payload;
+    std::string source_path;
+};
+
+struct CyclesMeshCompatMeta {
+    // Cycles keeps CORNER/BYTE_COLOR in its original four-byte storage and
+    // performs sRGB plus working-space conversion in the attribute fetch.
+    std::map<
+        std::string,
+        MeshAttribute<std::array<std::uint8_t, 4u>>,
+        std::less<>>
+        byte_color_attributes;
+    // First triangle in Cycles' global primitive array.
+    std::optional<std::uint32_t> primitive_offset;
 };
 
 struct TriangleMeshDesc {
@@ -238,8 +289,7 @@ struct TriangleMeshDesc {
     // preserve that affine transform explicitly; programmatic scenes may
     // omit it and let the runtime derive the ordinary bounds mapping.
     std::optional<Mat4f> generated_transform;
-    // Named vertex/corner values are stored in scene-linear space;
-    // BYTE_COLOR conversion therefore matches Cycles before device upload.
+    // Named vertex/corner values are stored in scene-linear space.
     std::map<std::string, MeshAttribute<Vec4f>, std::less<>>
         color_attributes;
     std::map<std::string, MeshAttribute<float>, std::less<>>
@@ -248,16 +298,6 @@ struct TriangleMeshDesc {
         float2_attributes;
     std::map<std::string, MeshAttribute<Vec3f>, std::less<>>
         float3_attributes;
-    // Cycles keeps CORNER/BYTE_COLOR in its original four-byte storage and
-    // performs sRGB plus working-space conversion in the attribute fetch.
-    // The parallel scene-linear map above remains available to the legacy
-    // expanded path during the SVM migration; this map is the lossless source
-    // for the native attributes_uchar4 table.
-    std::map<
-        std::string,
-        MeshAttribute<std::array<std::uint8_t, 4u>>,
-        std::less<>>
-        cycles_byte_color_attributes;
     // Blender's ID-level default color name, used by Cycles to bind
     // ATTR_STD_VERTEX_COLOR independently from explicitly named requests.
     std::optional<std::string> default_color_attribute;
@@ -272,14 +312,14 @@ struct TriangleMeshDesc {
     // Face-domain ATTR_STD_RANDOM_PER_ISLAND values, already hashed with the
     // Cycles hash. This must not be interpolated across a triangle.
     std::vector<float> triangle_random_per_island;
-    // First triangle in Cycles' global primitive array. Blender bundles carry
-    // the exact GeometryManager prefix; renderer-authored scenes may omit it
-    // and let the backend assign a deterministic geometry-order prefix.
-    std::optional<std::uint32_t> cycles_primitive_offset;
     // Adaptive subdivision meshes are never eligible for Cycles' static
     // object-transform application. This is source geometry metadata, not a
     // tessellation or baking result.
     bool uses_adaptive_subdivision{};
+    // Optional volumetric grids attached to this mesh's bounding volume.
+    std::vector<VolumeGridDesc> volume_grids;
+    // Optional Cycles-differential metadata omitted by USD / DCC builders.
+    std::optional<CyclesMeshCompatMeta> cycles_compat;
 };
 
 // Cycles keeps legacy particle hair as an independent Geometry rather than
@@ -291,6 +331,13 @@ enum class CurveShape : std::uint8_t {
     ribbon,
     thick,
     thick_linear
+};
+
+struct CyclesCurveCompatMeta {
+    // Curves and curve segments occupy independent Cycles primitive spaces;
+    // neither offset may be reconstructed from triangle primitive offsets.
+    std::optional<std::uint32_t> curve_offset;
+    std::optional<std::uint32_t> segment_offset;
 };
 
 struct CurveGeometryDesc {
@@ -322,16 +369,15 @@ struct CurveGeometryDesc {
     std::vector<float> intercept;
     std::vector<float> length;
     std::vector<float> random;
-    // Curves and curve segments occupy independent Cycles primitive spaces;
-    // neither offset may be reconstructed from triangle primitive offsets.
-    std::optional<std::uint32_t> cycles_curve_offset;
-    std::optional<std::uint32_t> cycles_segment_offset;
+    // Optional Cycles-differential metadata omitted by USD / DCC builders.
+    std::optional<CyclesCurveCompatMeta> cycles_compat;
 };
 
-struct MotionTransform {
+struct MotionTransformKey {
     float time{};
     Mat4f transform;
 };
+using MotionTransform = MotionTransformKey;
 
 // Raw source record passed to BlenderSync::sync_dupli_particle. `system`
 // preserves equality of Cycles ParticleSystemKey groups but is deliberately
@@ -348,6 +394,19 @@ struct CyclesParticleSource {
     float size{};
     Vec3f velocity{};
     Vec3f angular_velocity{};
+};
+
+struct CyclesInstanceCompatMeta {
+    // Topmost Blender parent name copied to Cycles Object::asset_name for
+    // Cryptomatte.
+    std::string asset_name;
+    // Lossless source integer used by KernelObject.
+    std::optional<std::uint32_t> random_id;
+    // Stable index produced by BlenderSync/ObjectManager.
+    std::optional<std::uint32_t> object_index;
+    std::int32_t light_group{-1};
+    bool is_blender_instance{};
+    std::optional<CyclesParticleSource> particle_source;
 };
 
 enum class RayVisibility : std::uint32_t {
@@ -374,18 +433,12 @@ inline constexpr auto all_ray_visibility =
 
 struct InstanceDesc {
     std::string name;
-    // Topmost Blender parent name copied to Cycles Object::asset_name for
-    // Cryptomatte. Empty keeps the renderer-authored fallback to `name`.
-    std::string cycles_asset_name;
     GeometryId geometry;
     Mat4f transform;
-    std::vector<MotionTransform> motion;
+    std::vector<MotionTransformKey> motion;
     std::vector<MaterialId> material_overrides;
     // Cycles Object Info.Random in [0, 1], computed from Object::random_id.
     float random{};
-    // Lossless source integer used by KernelObject. The float above remains
-    // for the legacy route; reconstructing this word from it is not exact.
-    std::optional<std::uint32_t> cycles_random_id;
     // Cycles Particle Info indexes its particle table separately from object
     // identity. Zero is the non-particle sentinel used by ordinary objects.
     std::uint32_t particle_index{};
@@ -396,11 +449,6 @@ struct InstanceDesc {
     // non-zero values replace it for the ray leaving this exact object.
     float ambient_occlusion_distance{};
     std::uint32_t visibility_mask{all_ray_visibility};
-    // Stable indices produced by BlenderSync/ObjectManager and Film's
-    // light-group map. They are source-scene identities, not Psycles map or
-    // TLAS indices.
-    std::optional<std::uint32_t> cycles_object_index;
-    std::int32_t cycles_light_group{-1};
     // Cycles folds shadow-catcher membership into sampled-emitter shader
     // identity. Keep it per instance because shared geometry may be instanced
     // both as a catcher and as an ordinary object.
@@ -408,11 +456,6 @@ struct InstanceDesc {
     bool use_holdout{};
     bool is_caustics_caster{};
     bool is_caustics_receiver{};
-    // Preserve whether this entry came from a dependency-graph dupli. Cycles'
-    // static-transform decision is based on geometry users rather than this
-    // bit, but keeping the source representation prevents later adapters from
-    // having to infer it from names or persistent IDs.
-    bool is_blender_instance{};
     // Raw BlenderSync Object inputs consumed by Cycles' KernelObject table.
     // These are deliberately not folded into material parameters: Object
     // Info and Texture Coordinate read them per instance at shader runtime.
@@ -425,7 +468,8 @@ struct InstanceDesc {
     // correction while constructing KernelObject; retaining the source value
     // keeps the scene contract lossless.
     float shadow_terminator_shading_offset{};
-    std::optional<CyclesParticleSource> cycles_particle_source;
+    // Optional Cycles-differential metadata omitted by USD / DCC builders.
+    std::optional<CyclesInstanceCompatMeta> cycles_compat;
 };
 
 enum class CameraProjection : std::uint8_t {
@@ -450,6 +494,8 @@ struct CameraDesc {
     std::string name;
     CameraProjection projection{CameraProjection::perspective};
     Mat4f transform;
+    // Optional multi-key camera motion transforms (time in [0, 1] shutter interval).
+    std::vector<MotionTransformKey> motion;
     // field_of_view is the vertical sensor angle. Blender also exposes a
     // horizontal sensor angle; keeping both avoids baking the source
     // render aspect ratio into the scene contract.
@@ -482,9 +528,17 @@ enum class LightType : std::uint8_t {
     background
 };
 
+struct CyclesLightCompatMeta {
+    std::string asset_name;
+    std::optional<std::uint32_t> shader_index;
+    std::optional<std::uint32_t> object_index;
+    std::int32_t light_group{-1};
+    std::optional<std::uint32_t> random_id;
+    std::optional<CyclesParticleSource> particle_source;
+};
+
 struct LightDesc {
     std::string name;
-    std::string cycles_asset_name;
     LightType type{LightType::point};
     Mat4f transform;
     Vec3f color{1.0f, 1.0f, 1.0f};
@@ -510,9 +564,6 @@ struct LightDesc {
     bool is_caustics_caster{};
     bool is_caustics_receiver{};
     bool is_caustics_light{};
-    std::optional<std::uint32_t> cycles_shader_index;
-    std::optional<std::uint32_t> cycles_object_index;
-    std::int32_t cycles_light_group{-1};
     // CyclesLightSettings::max_bounces. This limits NEE selection of lamp
     // emitters; it does not hide a lamp reached by forward path tracing.
     std::uint32_t max_bounces{1024u};
@@ -522,13 +573,13 @@ struct LightDesc {
     float object_alpha{};
     std::int32_t object_pass_id{};
     float object_random{};
-    std::optional<std::uint32_t> cycles_random_id;
     std::uint32_t particle_index{};
     Vec3f dupli_generated{};
     Vec2f dupli_uv{};
     float shadow_terminator_shading_offset{};
     float shadow_terminator_geometry_offset{0.1f};
-    std::optional<CyclesParticleSource> cycles_particle_source;
+    // Optional Cycles-differential metadata omitted by USD / DCC builders.
+    std::optional<CyclesLightCompatMeta> cycles_compat;
 };
 
 struct EnvironmentSunDesc {
@@ -572,9 +623,13 @@ enum class WorldSampling : std::uint8_t {
     manual
 };
 
-// Cycles derives these transforms from the active OCIO configuration and
-// uploads them with film data. Shader nodes such as Blackbody and Wavelength
-// must use the same scene-linear working space as the rest of the graph.
+struct BlenderColorSpaceCompatMeta {
+    Vec3f luma_weights{0.2126f, 0.7152f, 0.0722f};
+};
+
+// Working-space colorimetry transforms (scene-linear RGB <-> CIE XYZ / Rec.709).
+// DCC frontends convert authored color spaces here; Shader nodes such as Blackbody
+// and Wavelength consume the canonical transforms directly.
 struct ShaderColorSpace {
     Vec3f xyz_to_r{3.2404542f, -1.5371385f, -0.4985314f};
     Vec3f xyz_to_g{-0.9692660f, 1.8760108f, 0.0415560f};
@@ -582,13 +637,49 @@ struct ShaderColorSpace {
     Vec3f rec709_to_r{1.0f, 0.0f, 0.0f};
     Vec3f rec709_to_g{0.0f, 1.0f, 0.0f};
     Vec3f rec709_to_b{0.0f, 0.0f, 1.0f};
-    // Blender's implicit primitive conversion uses OCIO default luma coefs,
-    // not Cycles ShaderManager::rgb_to_y derived from the XYZ transform.
-    Vec3f blender_luma{0.2126f, 0.7152f, 0.0722f};
+    Vec3f luma_weights{0.2126f, 0.7152f, 0.0722f};
+    // Optional Blender OCIO primitive conversion luma override.
+    std::optional<BlenderColorSpaceCompatMeta> blender_compat;
+
+    [[nodiscard]] constexpr Vec3f effective_luma_weights() const noexcept {
+        return blender_compat ? blender_compat->luma_weights : luma_weights;
+    }
 };
+
+enum class CoordinateHandedness : std::uint8_t {
+    right_handed = 0u,
+    left_handed = 1u
+};
+
+enum class UpAxis : std::uint8_t {
+    z_up = 0u,
+    y_up = 1u
+};
+
+// Canonical Psycles core coordinate and unit convention:
+//   - Handedness: right-handed
+//   - World/object space: Z-up, 1 world unit = 1 meter
+//   - Camera local space: +X right, +Y up, -Z forward (lower-left raster UV)
+// DCC frontends (e.g., Y-up USD stages) convert at their frontend boundary
+// into this canonical basis before submitting SceneSnapshot / SceneDelta.
+struct SceneCoordinateConvention {
+    CoordinateHandedness handedness{CoordinateHandedness::right_handed};
+    UpAxis up_axis{UpAxis::z_up};
+    float meters_per_unit{1.0f};
+};
+
+struct CyclesSceneCompatMeta {
+    std::optional<std::uint32_t> background_object_index;
+    std::string background_asset_name;
+    std::optional<std::uint32_t> object_count;
+    bool uses_light_linking{};
+    std::int32_t background_light_group{-1};
+};
+using CyclesCompatMeta = CyclesSceneCompatMeta;
 
 struct SceneSnapshot {
     std::uint64_t revision{};
+    SceneCoordinateConvention coordinate_convention{};
     std::map<MaterialId, MaterialDesc> materials;
     std::map<ImageId, ImageDesc> images;
     std::map<GeometryId, TriangleMeshDesc> geometries;
@@ -596,27 +687,9 @@ struct SceneSnapshot {
     std::map<InstanceId, InstanceDesc> instances;
     std::map<CameraId, CameraDesc> cameras;
     std::map<LightId, LightDesc> lights;
+    std::map<std::string, VolumeGridDesc, std::less<>> volume_grids;
     std::optional<CameraId> active_camera;
     std::optional<MaterialId> world_shader;
-    // Cycles represents the world as a background-light object. Volume-stack
-    // identity needs that exact object index independently of the world
-    // shader index retained by MaterialDesc.
-    std::optional<std::uint32_t>
-        cycles_background_object_index;
-    // Exact Blender World ID name used by Cycles' synthetic background
-    // object's Cryptomatte asset field. This is source object state and must
-    // not be reconstructed from MaterialDesc::name.
-    std::string cycles_background_asset_name;
-    // Size of Cycles' dense scene->objects device domain. It includes source
-    // objects that Psycles cannot render and therefore has no InstanceDesc
-    // for. Explicit source object indices must be interpreted in this domain,
-    // never compacted around the omitted entries.
-    std::optional<std::uint32_t> cycles_object_count;
-    // The current bundle schema does not yet preserve Cycles' four light and
-    // shadow linking fields per object. A true value therefore makes native
-    // KernelObject construction fail closed instead of silently substituting
-    // the unlinked default masks.
-    bool cycles_uses_light_linking{};
     std::optional<EnvironmentDesc> environment;
     ShaderColorSpace shader_color_space;
     // Preserve Cycles' world-light policy independently from the raw world
@@ -628,18 +701,151 @@ struct SceneSnapshot {
     // categories.
     std::uint32_t world_visibility_mask{all_ray_visibility};
     bool world_cast_shadow{true};
-    std::int32_t cycles_background_light_group{-1};
     // CyclesWorldSettings::max_bounces follows the same inclusive NEE limit
     // as analytic lamps.
     std::uint32_t world_max_bounces{1024u};
-    // Blender World.light_settings.distance. Cycles mirrors this scene value
-    // into kernel_data.integrator.ao_bounces_distance; shader AO nodes with
-    // Global Radius enabled read it instead of their authored Distance.
+    // World Fast GI / AO radius (meters).
     float ambient_occlusion_distance{10.0f};
-    // Blender RenderSettings.use_simplify + CyclesRenderSettings.texture_limit_render
-    // (0 = unlimited).
+    // Maximum decoded texture resolution clamp (0 = unlimited).
     std::uint32_t texture_limit{0u};
+    // Optional Cycles-differential scene metadata omitted by USD / DCC builders.
+    std::optional<CyclesSceneCompatMeta> cycles_compat;
 };
+
+[[nodiscard]] inline CyclesMaterialCompatMeta &ensure_cycles_compat(
+    MaterialDesc &desc) {
+    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+}
+[[nodiscard]] inline CyclesMeshCompatMeta &ensure_cycles_compat(
+    TriangleMeshDesc &desc) {
+    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+}
+[[nodiscard]] inline CyclesCurveCompatMeta &ensure_cycles_compat(
+    CurveGeometryDesc &desc) {
+    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+}
+[[nodiscard]] inline CyclesInstanceCompatMeta &ensure_cycles_compat(
+    InstanceDesc &desc) {
+    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+}
+[[nodiscard]] inline CyclesLightCompatMeta &ensure_cycles_compat(
+    LightDesc &desc) {
+    return desc.cycles_compat ? *desc.cycles_compat : desc.cycles_compat.emplace();
+}
+[[nodiscard]] inline CyclesSceneCompatMeta &ensure_cycles_compat(
+    SceneSnapshot &scene) {
+    return scene.cycles_compat ? *scene.cycles_compat
+                               : scene.cycles_compat.emplace();
+}
+
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_shader_index_of(
+    const MaterialDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->shader_index : std::nullopt;
+}
+[[nodiscard]] inline std::int32_t cycles_pass_id_of(
+    const MaterialDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->pass_id : 0;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_primitive_offset_of(
+    const TriangleMeshDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->primitive_offset
+                              : std::nullopt;
+}
+[[nodiscard]] inline const std::map<
+    std::string,
+    MeshAttribute<std::array<std::uint8_t, 4u>>,
+    std::less<>> *
+cycles_byte_color_attributes_of(const TriangleMeshDesc &desc) noexcept {
+    return desc.cycles_compat ? &desc.cycles_compat->byte_color_attributes
+                              : nullptr;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_curve_offset_of(
+    const CurveGeometryDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->curve_offset : std::nullopt;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_segment_offset_of(
+    const CurveGeometryDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->segment_offset
+                              : std::nullopt;
+}
+[[nodiscard]] inline std::string_view cycles_asset_name_of(
+    const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? std::string_view{desc.cycles_compat->asset_name}
+                              : std::string_view{};
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_random_id_of(
+    const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->random_id : std::nullopt;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_index_of(
+    const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->object_index : std::nullopt;
+}
+[[nodiscard]] inline std::int32_t cycles_light_group_of(
+    const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->light_group : -1;
+}
+[[nodiscard]] inline bool is_blender_instance_of(
+    const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->is_blender_instance : false;
+}
+[[nodiscard]] inline std::optional<CyclesParticleSource>
+cycles_particle_source_of(const InstanceDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->particle_source
+                              : std::nullopt;
+}
+[[nodiscard]] inline std::string_view cycles_asset_name_of(
+    const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? std::string_view{desc.cycles_compat->asset_name}
+                              : std::string_view{};
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_shader_index_of(
+    const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->shader_index : std::nullopt;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_index_of(
+    const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->object_index : std::nullopt;
+}
+[[nodiscard]] inline std::int32_t cycles_light_group_of(
+    const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->light_group : -1;
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_random_id_of(
+    const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->random_id : std::nullopt;
+}
+[[nodiscard]] inline std::optional<CyclesParticleSource>
+cycles_particle_source_of(const LightDesc &desc) noexcept {
+    return desc.cycles_compat ? desc.cycles_compat->particle_source
+                              : std::nullopt;
+}
+[[nodiscard]] inline std::optional<std::uint32_t>
+cycles_background_object_index_of(const SceneSnapshot &scene) noexcept {
+    return scene.cycles_compat ? scene.cycles_compat->background_object_index
+                               : std::nullopt;
+}
+[[nodiscard]] inline std::string_view cycles_background_asset_name_of(
+    const SceneSnapshot &scene) noexcept {
+    return scene.cycles_compat
+               ? std::string_view{scene.cycles_compat->background_asset_name}
+               : std::string_view{};
+}
+[[nodiscard]] inline std::optional<std::uint32_t> cycles_object_count_of(
+    const SceneSnapshot &scene) noexcept {
+    return scene.cycles_compat ? scene.cycles_compat->object_count
+                               : std::nullopt;
+}
+[[nodiscard]] inline bool cycles_uses_light_linking_of(
+    const SceneSnapshot &scene) noexcept {
+    return scene.cycles_compat ? scene.cycles_compat->uses_light_linking
+                               : false;
+}
+[[nodiscard]] inline std::int32_t cycles_background_light_group_of(
+    const SceneSnapshot &scene) noexcept {
+    return scene.cycles_compat ? scene.cycles_compat->background_light_group
+                               : -1;
+}
 
 struct UpsertMaterial {
     MaterialId id;
@@ -770,6 +976,9 @@ private:
     SceneSnapshot _snapshot;
 
 public:
+    SceneDatabase() = default;
+    explicit SceneDatabase(SceneSnapshot snapshot) noexcept
+        : _snapshot{std::move(snapshot)} {}
     [[nodiscard]] const SceneSnapshot &snapshot() const noexcept { return _snapshot; }
     [[nodiscard]] SceneApplyResult apply(const SceneDelta &delta);
 };

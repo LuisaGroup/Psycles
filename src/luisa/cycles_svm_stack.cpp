@@ -380,7 +380,8 @@ Cursor::Cursor(
     const luisa::compute::Constant<luisa::uint> *param_lut,
     const luisa::compute::UInt *param_base,
     const std::uint32_t *param_indices,
-    std::optional<std::uint32_t> direct_image_ch_mode) noexcept
+    std::optional<std::uint32_t> direct_image_ch_mode,
+    std::uint64_t dynamic_word_mask) noexcept
     : _words{words},
       _offset{nullptr},
       _static_words{static_words.data()},
@@ -390,7 +391,8 @@ Cursor::Cursor(
       _param_lut{param_lut},
       _param_base{param_base},
       _param_indices{param_indices},
-      _direct_image_ch_mode{direct_image_ch_mode} {}
+      _direct_image_ch_mode{direct_image_ch_mode},
+      _dynamic_word_mask{dynamic_word_mask} {}
 
 std::optional<std::uint32_t>
 Cursor::static_word_at(std::uint32_t relative_word) const noexcept {
@@ -399,6 +401,10 @@ Cursor::static_word_at(std::uint32_t relative_word) const noexcept {
   }
   const auto idx = _static_index + static_cast<std::size_t>(relative_word);
   if (idx >= _static_count) {
+    return std::nullopt;
+  }
+  if ((idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) ||
+      (_param_indices != nullptr && _param_indices[idx] != ~0u)) {
     return std::nullopt;
   }
   return _static_words[idx];
@@ -413,6 +419,11 @@ luisa::compute::Expr<std::uint32_t> Cursor::word() noexcept {
     if (_param_indices != nullptr && _param_lut != nullptr &&
         _param_base != nullptr && _param_indices[idx] != ~0u) {
       return (*_param_lut)[*_param_base + _param_indices[idx]];
+    }
+    if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
+      return _words.read(
+          luisa::compute::def<std::uint32_t>(_global_base_offset +
+                                             static_cast<std::uint32_t>(idx)));
     }
     return luisa::compute::Expr<std::uint32_t>{_static_words[idx]};
   }
@@ -432,6 +443,10 @@ luisa::compute::Expr<std::uint32_t> Cursor::word_at(
       if (_param_indices != nullptr && _param_lut != nullptr &&
           _param_base != nullptr && _param_indices[idx] != ~0u) {
         return (*_param_lut)[*_param_base + _param_indices[idx]];
+      }
+      if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
+        return _words.read(luisa::compute::def<std::uint32_t>(
+            _global_base_offset + static_cast<std::uint32_t>(idx)));
       }
       return luisa::compute::Expr<std::uint32_t>{_static_words[idx]};
     }
@@ -454,6 +469,12 @@ luisa::compute::Expr<float> Cursor::floating() noexcept {
         _param_base != nullptr && _param_indices[idx] != ~0u) {
       return (*_param_lut)[*_param_base + _param_indices[idx]].bitcast<float>();
     }
+    if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
+      return _words.read(luisa::compute::def<std::uint32_t>(
+                             _global_base_offset +
+                             static_cast<std::uint32_t>(idx)))
+          .bitcast<float>();
+    }
     return luisa::compute::Expr<float>{
         std::bit_cast<float>(_static_words[idx])};
   }
@@ -472,6 +493,12 @@ luisa::compute::Expr<float> Cursor::floating_at(
       if (_param_indices != nullptr && _param_lut != nullptr &&
           _param_base != nullptr && _param_indices[idx] != ~0u) {
         return (*_param_lut)[*_param_base + _param_indices[idx]].bitcast<float>();
+      }
+      if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
+        return _words.read(luisa::compute::def<std::uint32_t>(
+                               _global_base_offset +
+                               static_cast<std::uint32_t>(idx)))
+            .bitcast<float>();
       }
       return luisa::compute::Expr<float>{
           std::bit_cast<float>(_static_words[idx])};

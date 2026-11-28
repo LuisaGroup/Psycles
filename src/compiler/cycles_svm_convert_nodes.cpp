@@ -201,7 +201,7 @@ public:
   }
 
   void inline_blender_constant_fold(const ConstantFolder &folder) override {
-    if (origin != contract::ShaderNodeOrigin::blender_implicit_conversion ||
+    if (origin != contract::BlenderNodeCompatMeta::Origin::implicit_conversion ||
         !folder.all_inputs_constant() || inputs.size() != 1u || outputs.size() != 1u) {
       return;
     }

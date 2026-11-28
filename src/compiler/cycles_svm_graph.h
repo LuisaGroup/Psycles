@@ -143,7 +143,8 @@ struct GraphNode {
   float bump_filter_width{};
   bool added_to_svm{};
   bool need_derivatives{};
-  contract::ShaderNodeOrigin origin{contract::ShaderNodeOrigin::authored};
+  contract::BlenderNodeCompatMeta::Origin origin{
+      contract::BlenderNodeCompatMeta::Origin::authored};
 
   virtual void compile(SVMCompiler &compiler) = 0;
   virtual void attributes(const GraphAttributeContext &context,
@@ -237,7 +238,7 @@ public:
   rec709_to_scene_linear(Vec3f value) const noexcept;
   [[nodiscard]] float linear_rgb_to_gray(Vec3f value) const noexcept;
   [[nodiscard]] float blender_rgb_to_gray(Vec3f value) const noexcept {
-    const auto weights = _color_space.blender_luma;
+    const auto weights = _color_space.effective_luma_weights();
     return weights.x * value.x + weights.y * value.y + weights.z * value.z;
   }
   [[nodiscard]] GraphOutput *root(GraphDomain domain) const noexcept;

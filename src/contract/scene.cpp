@@ -36,16 +36,40 @@ template<typename Id>
                 SceneDiagnosticCode::invalid_id,
                 "scene contains an invalid image identifier");
         }
-        if (!image.load_failed && (image.width == 0u || image.height == 0u ||
-            image.encoded_data.empty())) {
-            diagnose(
-                SceneDiagnosticCode::invalid_reference,
-                "image '" + image.name +
-                    "' has no encoded pixels or dimensions");
-        }
-        if (image.load_failed && !image.encoded_data.empty()) {
-            diagnose(SceneDiagnosticCode::invalid_reference,
-                     "image '" + image.name + "' has both failed-load state and pixels");
+        if (image.udim && !image.udim->empty()) {
+            for (const auto &tile : image.udim->tiles) {
+                if (tile.tile_id < 1001u) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_reference,
+                        "image '" + image.name + "' has invalid UDIM tile id");
+                }
+                if (!tile.load_failed &&
+                    (tile.width == 0u || tile.height == 0u ||
+                     (tile.encoded_data.empty() && tile.source_path.empty()))) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_reference,
+                        "image '" + image.name +
+                            "' UDIM tile has no encoded pixels or dimensions");
+                }
+                if (tile.load_failed && !tile.encoded_data.empty()) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_reference,
+                        "image '" + image.name +
+                            "' UDIM tile has both failed-load state and pixels");
+                }
+            }
+        } else {
+            if (!image.load_failed && (image.width == 0u || image.height == 0u ||
+                image.encoded_data.empty())) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "image '" + image.name +
+                        "' has no encoded pixels or dimensions");
+            }
+            if (image.load_failed && !image.encoded_data.empty()) {
+                diagnose(SceneDiagnosticCode::invalid_reference,
+                         "image '" + image.name + "' has both failed-load state and pixels");
+            }
         }
     }
 
@@ -108,26 +132,28 @@ template<typename Id>
                     true);
             }
         }
-        for (const auto &[name, attribute] :
-             mesh.cycles_byte_color_attributes) {
-            if (name.empty()) {
-                diagnose(
-                    SceneDiagnosticCode::invalid_mesh,
-                    "mesh '" + mesh.name +
-                        "' has an unnamed Cycles BYTE_COLOR attribute");
-                continue;
+        if (const auto *bytes = cycles_byte_color_attributes_of(mesh);
+            bytes != nullptr) {
+            for (const auto &[name, attribute] : *bytes) {
+                if (name.empty()) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_mesh,
+                        "mesh '" + mesh.name +
+                            "' has an unnamed Cycles BYTE_COLOR attribute");
+                    continue;
+                }
+                if (attribute.domain != MeshAttributeDomain::corner) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_mesh,
+                        "mesh '" + mesh.name + "' Cycles BYTE_COLOR attribute '" +
+                            name + "' is not corner-domain");
+                    continue;
+                }
+                validate_attribute(
+                    "Cycles BYTE_COLOR attribute '" + name + "'",
+                    attribute,
+                    true);
             }
-            if (attribute.domain != MeshAttributeDomain::corner) {
-                diagnose(
-                    SceneDiagnosticCode::invalid_mesh,
-                    "mesh '" + mesh.name + "' Cycles BYTE_COLOR attribute '" +
-                        name + "' is not corner-domain");
-                continue;
-            }
-            validate_attribute(
-                "Cycles BYTE_COLOR attribute '" + name + "'",
-                attribute,
-                true);
         }
         const auto validate_named_map =
             [&](std::string_view label, const auto &attributes) {
@@ -150,13 +176,15 @@ template<typename Id>
         validate_named_map("float3 attribute", mesh.float3_attributes);
         if (mesh.default_color_attribute &&
             !mesh.color_attributes.contains(
-                *mesh.default_color_attribute) &&
-            !mesh.cycles_byte_color_attributes.contains(
                 *mesh.default_color_attribute)) {
-            diagnose(
-                SceneDiagnosticCode::invalid_mesh,
-                "mesh '" + mesh.name +
-                    "' references a missing default color attribute");
+            const auto *bytes = cycles_byte_color_attributes_of(mesh);
+            if (bytes == nullptr ||
+                !bytes->contains(*mesh.default_color_attribute)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_mesh,
+                    "mesh '" + mesh.name +
+                        "' references a missing default color attribute");
+            }
         }
         for (const auto &[name, attribute] :
              mesh.uv_layers) {

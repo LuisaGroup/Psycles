@@ -11,6 +11,7 @@
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_lod.h"
+#include "virtual_texture_cache_mipmap.h"
 
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/context.h>

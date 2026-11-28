@@ -5,17 +5,17 @@
 
 namespace psycles::compiler::cycles_svm {
 
-bool set_blender_value_origin(GraphNode &node, contract::ShaderNodeOrigin origin) noexcept {
-  using Origin = contract::ShaderNodeOrigin;
+bool set_blender_value_origin(GraphNode &node, contract::BlenderNodeCompatMeta::Origin origin) noexcept {
+  using Origin = contract::BlenderNodeCompatMeta::Origin;
   switch (origin) {
     case Origin::authored:
       break;
-    case Origin::blender_input_value:
+    case Origin::input_value:
       if (node.type != node_type::constant_color && node.type != node_type::constant_float) {
         return false;
       }
       break;
-    case Origin::blender_implicit_conversion:
+    case Origin::implicit_conversion:
       if (node.shader_node_type() != NODE_CONVERT ||
           node.inputs.size() != 1u || node.outputs.size() != 1u) {
         return false;
@@ -30,10 +30,10 @@ bool set_blender_value_origin(GraphNode &node, contract::ShaderNodeOrigin origin
 
 void inline_blender_socket_value(const ConstantFolder &folder) {
   auto *node = folder.node;
-  using Origin = contract::ShaderNodeOrigin;
-  if (node->origin == Origin::blender_input_value) {
+  using Origin = contract::BlenderNodeCompatMeta::Origin;
+  if (node->origin == Origin::input_value) {
     node->constant_fold(folder);
-  } else if (node->origin == Origin::blender_implicit_conversion &&
+  } else if (node->origin == Origin::implicit_conversion &&
              node->inputs.front().link != nullptr) {
     // Original ShaderNodesInliner::handle_implicit_conversion forwards the
     // actual LinkedSocketValue even through differently typed group sockets.
@@ -51,7 +51,7 @@ void finish_blender_socket_values(CyclesGraph &graph) noexcept {
   // All links now have native Cycles types. Source-only metadata must not
   // enter deduplication, bump clones, node compilation or the interpreter.
   for (const auto &node : graph.nodes()) {
-    node->origin = contract::ShaderNodeOrigin::authored;
+    node->origin = contract::BlenderNodeCompatMeta::Origin::authored;
     for (auto &output : node->outputs) { output.blender_source = nullptr; }
   }
 }

@@ -19,14 +19,33 @@ inline constexpr float quarter_pi = 0.78539816339744830962f;
 inline constexpr float ln_two = 0.69314718055994530942f;
 inline constexpr float inverse_ln_two = 1.44269504088896340736f;
 
+namespace detail {
+
+[[nodiscard]] bool &native_sfu_fast_math_flag() noexcept;
+
+} // namespace detail
+
 [[nodiscard]] inline bool native_sfu_fast_math_enabled() noexcept {
-    const char *raw = std::getenv("PSYCLES_NATIVE_FAST_MATH");
-    if (raw == nullptr || *raw == '\0') {
-        return true;
-    }
-    const std::string_view v{raw};
-    return !(v == "0" || v == "off" || v == "false");
+    return detail::native_sfu_fast_math_flag();
 }
+
+class ScopedNativeSfuFastMathGuard final {
+private:
+    bool _previous{true};
+
+public:
+    explicit ScopedNativeSfuFastMathGuard(bool enabled) noexcept
+        : _previous{detail::native_sfu_fast_math_flag()} {
+        detail::native_sfu_fast_math_flag() = enabled;
+    }
+
+    ~ScopedNativeSfuFastMathGuard() noexcept {
+        detail::native_sfu_fast_math_flag() = _previous;
+    }
+
+    ScopedNativeSfuFastMathGuard(const ScopedNativeSfuFastMathGuard &) = delete;
+    ScopedNativeSfuFastMathGuard &operator=(const ScopedNativeSfuFastMathGuard &) = delete;
+};
 
 struct SineCosine {
     luisa::compute::Float sine;

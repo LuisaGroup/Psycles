@@ -37,7 +37,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       g.set_input(bg, "Strength", c::SocketValue::floating(0.0f)));
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{
-      .name = "World", .shader = std::move(g), .cycles_shader_index = shader_idx};
+      .name = "World", .shader = std::move(g), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_diffuse_material(
@@ -51,7 +51,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_glass_material(
@@ -67,7 +67,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glass, "Closure"});
   c::MaterialDesc mat{.name = std::move(name),
                       .shader = std::move(g),
-                      .cycles_shader_index = shader_idx};
+                      .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
   mat.dispersion_abbe = abbe;
   return mat;
 }
@@ -85,7 +85,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glossy, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_receiver_plane(
@@ -512,18 +512,18 @@ inline constexpr float kPi = 3.14159265358979323846f;
   scene.instances.emplace(
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
-                      .cycles_object_index = 0u,
-                      .is_caustics_receiver = true});
+                      .is_caustics_receiver = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = left_geo,
-                      .cycles_object_index = 1u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
       c::InstanceDesc{.geometry = right_geo,
-                      .cycles_object_index = 2u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -547,7 +547,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_object_index = 3u});
+                   .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 3u}});
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mnee, out_bia, out_mega, out_wf;
@@ -627,13 +627,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
   scene.instances.emplace(
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
-                      .cycles_object_index = 0u,
-                      .is_caustics_receiver = true});
+                      .is_caustics_receiver = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = mirror_geo,
-                      .cycles_object_index = 1u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -658,7 +658,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_object_index = 2u});
+                   .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mega, out_wf;
@@ -732,13 +732,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
   scene.instances.emplace(
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
-                      .cycles_object_index = 0u,
-                      .is_caustics_receiver = true});
+                      .is_caustics_receiver = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = lens_geo,
-                      .cycles_object_index = 1u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -762,7 +762,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_object_index = 2u});
+                   .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> ref_pt, out_mega, out_wf;
@@ -818,13 +818,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
     scene.instances.emplace(
         c::InstanceId{1u},
         c::InstanceDesc{.geometry = floor_geo,
-                        .cycles_object_index = 0u,
-                        .is_caustics_receiver = true});
+                        .is_caustics_receiver = true,
+                        .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
     scene.instances.emplace(
         c::InstanceId{2u},
         c::InstanceDesc{.geometry = lens_geo,
-                        .cycles_object_index = 1u,
-                        .is_caustics_caster = true});
+                        .is_caustics_caster = true,
+                        .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -846,7 +846,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_object_index = 2u});
+                     .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
 
     constexpr std::uint32_t kSize = 24u;
     std::vector<float> unb_wf, b_mega, b_wf;
@@ -897,13 +897,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
     scene.instances.emplace(
         c::InstanceId{1u},
         c::InstanceDesc{.geometry = floor_geo,
-                        .cycles_object_index = 0u,
-                        .is_caustics_receiver = true});
+                        .is_caustics_receiver = true,
+                        .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
     scene.instances.emplace(
         c::InstanceId{2u},
         c::InstanceDesc{.geometry = sphere_geo,
-                        .cycles_object_index = 1u,
-                        .is_caustics_caster = true});
+                        .is_caustics_caster = true,
+                        .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
     scene.cameras.emplace(
         c::CameraId{1u},
         c::CameraDesc{.projection = c::CameraProjection::orthographic,
@@ -923,7 +923,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .cast_shadow = true,
                      .visibility_mask = c::all_ray_visibility,
                      .is_caustics_light = true,
-                     .cycles_object_index = 2u});
+                     .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
 
     constexpr std::uint32_t kSize = 32u;
     for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {

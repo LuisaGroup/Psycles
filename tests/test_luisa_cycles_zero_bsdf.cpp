@@ -124,7 +124,10 @@ int main(int argc, char **argv) {
     require(imported.ok(), "external zero-BSDF fixture failed to import");
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-    backend::LuisaPathTracerBackend compiler{luisa::compute::Device{device.impl_shared()}};
+    backend::LuisaPathTracerOptions opts;
+    opts.tuning.disable_shader_cache = true;
+    backend::LuisaPathTracerBackend compiler{
+        luisa::compute::Device{device.impl_shared()}, std::move(opts)};
     auto compiled = compiler.compile_scene(*imported.scene);
     for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
     require(compiled.ok(), "external zero-BSDF fixture did not compile");
@@ -146,16 +149,16 @@ int main(int argc, char **argv) {
     // Renderer-authored scenes have no Blender indices. Reserve a sparse
     // explicit index as well: container order is not the native object ID.
     auto authored = *imported.scene;
-    authored.cycles_object_count.reset();
-    authored.cycles_background_object_index.reset();
+    ::psycles::contract::ensure_cycles_compat(authored).object_count.reset();
+    ::psycles::contract::ensure_cycles_compat(authored).background_object_index.reset();
     for (auto &[id, instance] : authored.instances) {
       static_cast<void>(id);
-      instance.cycles_object_index.reset();
+      ::psycles::contract::ensure_cycles_compat(instance).object_index.reset();
     }
-    authored.instances.begin()->second.cycles_object_index = 8u;
+    ::psycles::contract::ensure_cycles_compat(authored.instances.begin()->second).object_index = 8u;
     for (auto &[id, light] : authored.lights) {
       static_cast<void>(id);
-      light.cycles_object_index.reset();
+      ::psycles::contract::ensure_cycles_compat(light).object_index.reset();
     }
     const auto assigned = compiler.compile_scene(authored);
     require(assigned.ok(), "authored native identity fixture did not compile");

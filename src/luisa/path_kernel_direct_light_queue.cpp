@@ -71,6 +71,7 @@ private:
   bool _may_have_shade_shadow{true};
   bool _may_continue_shadow{true};
   bool _has_fallback_light_shader{false};
+  std::optional<std::uint32_t> _shadow_chain_max_rounds;
   std::shared_ptr<const SpectrumInstance> _spectrum;
   std::array<std::uint32_t, 5u> _host_counts{};
 
@@ -142,7 +143,8 @@ public:
       bool may_have_shade_shadow = true,
       bool may_continue_shadow = true,
       std::span<const std::string_view> producer_continuations = {},
-      std::shared_ptr<VirtualTextureCache> vt_cache = {}) noexcept
+      std::shared_ptr<VirtualTextureCache> vt_cache = {},
+      std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt) noexcept
       : _task_buffer{device.create_byte_buffer(
             static_cast<std::size_t>(
                 (evaluator.light_emission == nullptr ? 160u : 144u) + 16u +
@@ -174,6 +176,7 @@ public:
         _may_have_shade_shadow{may_have_shade_shadow},
         _may_continue_shadow{may_continue_shadow},
         _has_fallback_light_shader{evaluator.light_emission == nullptr},
+        _shadow_chain_max_rounds{shadow_chain_max_rounds},
         _spectrum{evaluator.spectrum} {
     if (producer_continuations.empty()) {
       _producers.push_back(
@@ -1443,13 +1446,10 @@ public:
         } else {
           rounds = (_consecutive_stage1_dispatches == 0u) ? 1u : 2u;
         }
-        if (const auto *raw = std::getenv("PSYCLES_SHADOW_CHAIN_MAX_ROUNDS");
-            raw != nullptr && raw[0] != '\0') {
-          char *end = nullptr;
-          const auto parsed = std::strtoul(raw, &end, 10);
-          if (end != raw && *end == '\0' && parsed >= 1ul && parsed <= 16ul) {
-            rounds = static_cast<std::uint32_t>(parsed);
-          }
+        if (_shadow_chain_max_rounds.has_value() &&
+            *_shadow_chain_max_rounds >= 1u &&
+            *_shadow_chain_max_rounds <= 16u) {
+          rounds = *_shadow_chain_max_rounds;
         }
       }
       ++_consecutive_stage1_dispatches;
@@ -1544,13 +1544,14 @@ make_direct_light_task_queue_impl(
     bool may_have_shade_shadow = true,
     bool may_continue_shadow = true,
     std::span<const std::string_view> producer_continuations = {},
-    std::shared_ptr<VirtualTextureCache> vt_cache = {}) noexcept {
+    std::shared_ptr<VirtualTextureCache> vt_cache = {},
+    std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt) noexcept {
   LUISA_ASSERT(capacity != 0u, "Direct-light task queue capacity must be positive.");
   auto queue = std::make_shared<DirectLightTaskQueue>(
       device, std::move(evaluator), capacity, execution_block_size,
       shader_option, fuse_unoccluded_shadow, std::move(shadow_storage),
       may_have_shade_shadow, may_continue_shadow, producer_continuations,
-      std::move(vt_cache));
+      std::move(vt_cache), shadow_chain_max_rounds);
   LUISA_INFO("Psycles direct-light shadow queue: capacity={} "
              "payload_fields={} payload_aos_bytes={} task_soa_bytes={} "
              "traversal_soa_bytes={} queue_bytes={} stages={} fused_unoccluded={}.",
@@ -1606,7 +1607,8 @@ make_direct_light_task_queue(luisa::compute::Device &device,
   return make_direct_light_task_queue_impl(
       device, std::move(evaluator), capacity, execution_block_size,
       shader_option, true, std::move(shadow_storage), may_have_shade_shadow,
-      may_continue_shadow, producers, std::move(vt_cache));
+      may_continue_shadow, producers, std::move(vt_cache),
+      config.tuning.shadow_chain_max_rounds);
 }
 
 } // namespace psycles::luisa_backend::detail

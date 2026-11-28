@@ -81,9 +81,11 @@ reject_final_object(std::string diagnostic) {
 
 ObjectIdentityPlan
 plan_object_identities(const contract::SceneSnapshot &scene) {
-  const auto declared_count = scene.cycles_object_count;
+  const auto declared_count = contract::cycles_object_count_of(scene);
+  const auto background_object_index =
+      contract::cycles_background_object_index_of(scene);
   const auto has_background = scene.world_shader.has_value() ||
-                              scene.cycles_background_object_index.has_value();
+                              background_object_index.has_value();
   std::map<std::uint32_t, std::string> owners;
 
   const auto claim = [&](std::uint32_t index,
@@ -109,37 +111,33 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
 
   ObjectIdentityPlan result;
   for (const auto &[instance_id, instance] : scene.instances) {
-    if (instance.cycles_object_index) {
-      if (auto error = claim(*instance.cycles_object_index,
-                             instance_label(instance_id))) {
+    if (const auto obj_idx = contract::cycles_object_index_of(instance)) {
+      if (auto error = claim(*obj_idx, instance_label(instance_id))) {
         return reject(std::move(*error));
       }
-      result.instance_indices.emplace(instance_id,
-                                      *instance.cycles_object_index);
+      result.instance_indices.emplace(instance_id, *obj_idx);
     } else if (declared_count) {
       return reject(instance_label(instance_id) +
                     " omits its index in a declared Cycles object domain");
     }
   }
   for (const auto &[light_id, light] : scene.lights) {
-    if (light.cycles_object_index) {
-      if (auto error =
-              claim(*light.cycles_object_index, light_label(light_id))) {
+    if (const auto obj_idx = contract::cycles_object_index_of(light)) {
+      if (auto error = claim(*obj_idx, light_label(light_id))) {
         return reject(std::move(*error));
       }
-      result.light_indices.emplace(light_id, *light.cycles_object_index);
+      result.light_indices.emplace(light_id, *obj_idx);
     } else if (declared_count) {
       return reject(light_label(light_id) +
                     " omits its index in a declared Cycles object domain");
     }
   }
   if (has_background) {
-    if (scene.cycles_background_object_index) {
-      if (auto error = claim(*scene.cycles_background_object_index,
-                             "background object")) {
+    if (background_object_index) {
+      if (auto error = claim(*background_object_index, "background object")) {
         return reject(std::move(*error));
       }
-      result.background_index = *scene.cycles_background_object_index;
+      result.background_index = *background_object_index;
     } else if (declared_count) {
       return reject("background object omits its index in a declared Cycles "
                     "object domain");
@@ -171,7 +169,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
     };
 
     for (const auto &[instance_id, instance] : scene.instances) {
-      if (instance.cycles_object_index) {
+      if (contract::cycles_object_index_of(instance)) {
         continue;
       }
       const auto index = allocate();
@@ -182,7 +180,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
       result.instance_indices.emplace(instance_id, *index);
     }
     for (const auto &[light_id, light] : scene.lights) {
-      if (light.cycles_object_index) {
+      if (contract::cycles_object_index_of(light)) {
         continue;
       }
       const auto index = allocate();
@@ -192,7 +190,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
       owners.emplace(*index, light_label(light_id));
       result.light_indices.emplace(light_id, *index);
     }
-    if (has_background && !scene.cycles_background_object_index) {
+    if (has_background && !background_object_index) {
       const auto index = allocate();
       if (!index) {
         return reject("renderer-authored Cycles object domain is exhausted");

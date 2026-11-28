@@ -27,35 +27,6 @@ using namespace psycles::contract;
 using namespace psycles::luisa_backend;
 using namespace luisa::compute;
 
-void set_test_env(const char *name, const char *value) noexcept {
-#ifdef _WIN32
-    _putenv_s(name, value != nullptr ? value : "");
-#else
-    if (value != nullptr && value[0] != '\0') {
-        setenv(name, value, 1);
-    } else {
-        unsetenv(name);
-    }
-#endif
-}
-
-struct ScopedEnvGuard {
-    std::string key;
-    std::string old_value;
-    bool had_old{false};
-
-    ScopedEnvGuard(const char *k, const char *v) : key{k} {
-        if (const char *prev = std::getenv(k); prev != nullptr) {
-            had_old = true;
-            old_value = prev;
-        }
-        set_test_env(key.c_str(), v);
-    }
-    ~ScopedEnvGuard() {
-        set_test_env(key.c_str(), had_old ? old_value.c_str() : "");
-    }
-};
-
 [[nodiscard]] ShaderGraph black_world_shader() {
     ShaderGraph graph;
     const auto emission =
@@ -223,13 +194,13 @@ struct ScopedEnvGuard {
         MaterialDesc{
             .name = "Scatter slab",
             .shader = volume_scatter_shader(0.5f),
-            .cycles_shader_index = 0u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
     scene.materials.emplace(
         world_mat,
         MaterialDesc{
             .name = "Black world",
             .shader = black_world_shader(),
-            .cycles_shader_index = 1u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
     // Camera at origin looks down -Z. Scattering medium lies in z in [-2.0, -0.5].
     scene.geometries.emplace(
         scatter_geom, unit_box_mesh(scatter_mat, 10.0f, -2.0f, -0.5f));
@@ -239,7 +210,7 @@ struct ScopedEnvGuard {
             .name = "Scatter slab",
             .geometry = scatter_geom,
             .transform = {},
-            .cycles_object_index = 0u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
     scene.cameras.emplace(
         camera,
         CameraDesc{
@@ -268,7 +239,7 @@ struct ScopedEnvGuard {
             MaterialDesc{
                 .name = "Absorber slab",
                 .shader = volume_absorption_shader(1.0f),
-                .cycles_shader_index = 2u});
+                .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
         // Single shared mesh of thickness 0.5 in Z ([-0.25, +0.25]), instanced 3 times
         // with narrow gaps so all 3 distinct instances share identical prim IDs 0..11.
         scene.geometries.emplace(
@@ -281,7 +252,7 @@ struct ScopedEnvGuard {
                     .name = "Absorber instance " + std::to_string(i),
                     .geometry = slab_geom,
                     .transform = translated(0.0f, 0.0f, z_centers[i]),
-                    .cycles_object_index = next_obj++});
+                    .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = next_obj++}});
         }
     }
     scene.lights.emplace(
@@ -297,9 +268,10 @@ struct ScopedEnvGuard {
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_shader_index = with_absorbers ? 3u : 2u,
-            .cycles_object_index = next_obj++});
-    scene.cycles_background_object_index = next_obj;
+            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{
+                .shader_index = with_absorbers ? 3u : 2u,
+                .object_index = next_obj++}});
+    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = next_obj;
     return scene;
 }
 
@@ -313,7 +285,7 @@ struct ScopedEnvGuard {
         MaterialDesc{
             .name = "Nested absorber (sigma_a=0.7)",
             .shader = volume_absorption_shader(0.7f),
-            .cycles_shader_index = 2u});
+            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
     // Shared unit cube in z in [-0.5, 0.5]; distinct nested instances differ only by
     // transform, keeping geometry, material, and primitive indices 0..11 identical.
     scene.geometries.emplace(
@@ -325,7 +297,7 @@ struct ScopedEnvGuard {
             .name = "Outer nested absorber",
             .geometry = unit_cube_geom,
             .transform = scaled_translated(10.0f, 10.0f, 1.2f, 0.0f, 0.0f, -3.2f),
-            .cycles_object_index = 1u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
     // Inner covers z in [-3.6, -2.8] (thickness 0.8, sigma_a=0.7 -> tau_inner=0.56).
     // Combined optical depth across the nested boundary crossings is 1.40.
     scene.instances.emplace(
@@ -334,7 +306,7 @@ struct ScopedEnvGuard {
             .name = "Inner nested absorber",
             .geometry = unit_cube_geom,
             .transform = scaled_translated(10.0f, 10.0f, 0.8f, 0.0f, 0.0f, -3.2f),
-            .cycles_object_index = 2u});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
     scene.lights.emplace(
         LightId{1u},
         LightDesc{
@@ -348,9 +320,10 @@ struct ScopedEnvGuard {
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_shader_index = 3u,
-            .cycles_object_index = 3u});
-    scene.cycles_background_object_index = 4u;
+            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{
+                .shader_index = 3u,
+                .object_index = 3u}});
+    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 4u;
     return scene;
 }
 
@@ -542,12 +515,12 @@ int main(int argc, char **argv) {
 
     // Force step guard trigger on the 7-boundary multi-instance scene by capping steps to 3.
     {
-        ScopedEnvGuard max_steps_guard{"PSYCLES_VOLUME_SHADOW_MAX_STEPS", "3"};
-        ScopedEnvGuard no_cache_guard{"PSYCLES_DISABLE_SHADER_CACHE", "1"};
         auto dev = context.create_device(backend);
         LuisaPathTracerBackend renderer{
             std::move(dev),
-            {.next_event_estimation = true}};
+            {.next_event_estimation = true,
+             .tuning = {.disable_shader_cache = true,
+                        .volume_shadow_max_steps = 3u}}};
         RenderedResult guarded_res{};
         if (!run_render(renderer, make_multi_instance_absorber_scene(4u, true),
                         settings, guarded_res)) {

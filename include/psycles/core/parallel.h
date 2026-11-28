@@ -16,19 +16,8 @@
 
 namespace psycles {
 
-/// Returns the default worker thread count (including the calling thread),
-/// respecting a positive `PSYCLES_THREADS` environment variable override.
+/// Returns the default worker thread count (including the calling thread).
 [[nodiscard]] inline std::size_t default_parallel_threads() noexcept {
-    if (const char *raw = std::getenv("PSYCLES_THREADS");
-        raw != nullptr && *raw != '\0') {
-        const std::string_view sv{raw};
-        std::size_t parsed = 0u;
-        const auto [ptr, ec] = std::from_chars(
-            sv.data(), sv.data() + sv.size(), parsed);
-        if (ec == std::errc{} && ptr == sv.data() + sv.size() && parsed > 0u) {
-            return std::clamp<std::size_t>(parsed, 1u, 64u);
-        }
-    }
     const auto hw = static_cast<std::size_t>(std::thread::hardware_concurrency());
     return std::clamp<std::size_t>(hw == 0u ? 1u : hw, 1u, 32u);
 }

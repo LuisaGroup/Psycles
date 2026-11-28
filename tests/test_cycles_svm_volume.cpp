@@ -78,7 +78,7 @@ void run(std::string_view stem, unsigned expected_count) {
     require(!oracle.fail(), "truncated external word image");
     const auto material =
         std::ranges::find_if(imported.scene->materials, [&](const auto &entry) {
-          return entry.second.cycles_shader_index == index + 5u;
+          return ::psycles::contract::cycles_shader_index_of(entry.second) == index + 5u;
         });
     require(material != imported.scene->materials.end(),
             "external shader identity missing");

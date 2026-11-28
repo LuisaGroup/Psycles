@@ -71,7 +71,7 @@ contract::SceneSnapshot fixture() {
   scene.geometries.emplace(geometry, std::move(mesh));
   scene.instances.emplace(
       contract::InstanceId{1},
-      contract::InstanceDesc{.geometry = geometry, .cycles_object_index = 0});
+      contract::InstanceDesc{.geometry = geometry, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0}});
   for (unsigned i = 0; i < f::light_count; ++i) {
     psycles::Mat4f transform;
     transform.elements[0] = transform.elements[10] = f::axis;
@@ -91,7 +91,7 @@ contract::SceneSnapshot fixture() {
                             .normalize = true,
                             .is_sphere = true,
                             .use_mis = true,
-                            .cycles_object_index = f::first_light_object + i});
+                            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = f::first_light_object + i}});
   }
   return scene;
 }

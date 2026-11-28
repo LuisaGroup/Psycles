@@ -44,42 +44,6 @@ void require(bool condition, std::string_view message) {
   }
 }
 
-class ScopedEnvVar final {
-private:
-  std::string _name;
-  std::string _prev;
-  bool _had_prev{false};
-
-public:
-  ScopedEnvVar(std::string name, std::string_view value)
-      : _name{std::move(name)} {
-    if (const char *old = std::getenv(_name.c_str())) {
-      _had_prev = true;
-      _prev = old;
-    }
-#ifdef _WIN32
-    _putenv_s(_name.c_str(), std::string{value}.c_str());
-#else
-    setenv(_name.c_str(), std::string{value}.c_str(), 1);
-#endif
-  }
-
-  ~ScopedEnvVar() noexcept {
-#ifdef _WIN32
-    _putenv_s(_name.c_str(), _had_prev ? _prev.c_str() : "");
-#else
-    if (_had_prev) {
-      setenv(_name.c_str(), _prev.c_str(), 1);
-    } else {
-      unsetenv(_name.c_str());
-    }
-#endif
-  }
-
-  ScopedEnvVar(const ScopedEnvVar &) = delete;
-  ScopedEnvVar &operator=(const ScopedEnvVar &) = delete;
-};
-
 [[nodiscard]] Mat4f translated(float x, float y, float z) noexcept {
   Mat4f m{};
   m.elements[12u] = x;
@@ -280,14 +244,16 @@ struct RenderOutcome {
     Device &device, const SceneSnapshot &scene,
     const LuisaVirtualTextureCacheOptions &vt_options,
     std::uint32_t width, std::uint32_t height, std::uint32_t spp,
-    bool test_second_session = false) {
+    bool test_second_session = false,
+    const RenderTuningConfig &tuning = {}) {
   LuisaPathTracerBackend renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .enable_fast_math = true,
        .scheduler = LuisaPathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u,
-       .virtual_texture_cache = vt_options}};
+       .virtual_texture_cache = vt_options,
+       .tuning = tuning}};
   const auto compilation = renderer.compile_scene(scene);
   require(compilation.ok(), "scene compilation failed");
   const auto *native =
@@ -583,18 +549,16 @@ void test_preflight_pso_overlap_and_profile_json(Device &device) {
       .preflight_bounces = 1u,
       .preflight_overlap_pso = false};
 
-  RenderOutcome sync_res;
-  {
-    ScopedEnvVar env_prof{"PSYCLES_VT_PROFILE_JSON", prof_sync};
-    sync_res = run_scene_with_options(device, bounce_scene, opts, 32u, 32u, 2u);
-  }
+  RenderTuningConfig sync_tuning{};
+  sync_tuning.vt_profile_json_path = prof_sync;
+  const RenderOutcome sync_res = run_scene_with_options(
+      device, bounce_scene, opts, 32u, 32u, 2u, false, sync_tuning);
 
-  RenderOutcome ovl_res;
   opts.preflight_overlap_pso = true;
-  {
-    ScopedEnvVar env_prof{"PSYCLES_VT_PROFILE_JSON", prof_ovl};
-    ovl_res = run_scene_with_options(device, bounce_scene, opts, 32u, 32u, 2u, true);
-  }
+  RenderTuningConfig ovl_tuning{};
+  ovl_tuning.vt_profile_json_path = prof_ovl;
+  const RenderOutcome ovl_res = run_scene_with_options(
+      device, bounce_scene, opts, 32u, 32u, 2u, true, ovl_tuning);
 
   const auto d = compare_combined_pass(sync_res.sink, ovl_res.sink);
   std::cout << "  sync pso=" << sync_res.post_init_stats.pso_compile_ms

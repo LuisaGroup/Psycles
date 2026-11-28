@@ -1240,33 +1240,35 @@ int main(int argc, char **argv) {
     emit_phase("device_created", "backend=" + std::string{backend_name} +
                                      " device_s=" +
                                      std::to_string(device_seconds));
+    psycles::luisa_backend::LuisaEngineConfig backend_options{
+        .next_event_estimation = true,
+        .enable_fast_math = enable_fast_math,
+        .scheduler = scheduler,
+        .wavefront_frame_capacity = wavefront_frame_capacity,
+        .wavefront_execution_block_size = wavefront_execution_block_size,
+        .wavefront_graph_worker_count = wavefront_graph_worker_count,
+        .wavefront_graph_selective_scheduling = wavefront_graph_selective,
+        .wavefront_graph_refill_threshold = wavefront_graph_refill_threshold,
+        .wavefront_counter_readback_batch_size =
+            wavefront_counter_readback_batch_size,
+        .wavefront_counter_readback_pipeline_depth =
+            wavefront_counter_readback_pipeline_depth,
+        .wavefront_tail_megakernel_threshold =
+            wavefront_tail_megakernel_threshold,
+        .staged_surface_sorting = staged_surface_sorting,
+        .staged_direct_light_queue = staged_direct_light_queue,
+        .persistent_worker_count = persistent_worker_count,
+        .persistent_block_size = persistent_block_size,
+        .persistent_fetch_size = persistent_fetch_size,
+        .path_trace = path_trace_request,
+        .surface_closure_count_histogram =
+            surface_closure_count_histogram_request,
+        .virtual_texture_cache = vt_options,
+        .direct_texture_mip_mode = direct_texture_mip_mode,
+        .build_light_tree = imported.integrator.use_light_tree};
+    psycles::luisa_backend::apply_psycles_env_overrides(backend_options);
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
-        std::move(device),
-        {.next_event_estimation = true,
-         .enable_fast_math = enable_fast_math,
-         .scheduler = scheduler,
-         .wavefront_frame_capacity = wavefront_frame_capacity,
-         .wavefront_execution_block_size = wavefront_execution_block_size,
-         .wavefront_graph_worker_count = wavefront_graph_worker_count,
-         .wavefront_graph_selective_scheduling = wavefront_graph_selective,
-         .wavefront_graph_refill_threshold = wavefront_graph_refill_threshold,
-         .wavefront_counter_readback_batch_size =
-             wavefront_counter_readback_batch_size,
-         .wavefront_counter_readback_pipeline_depth =
-             wavefront_counter_readback_pipeline_depth,
-         .wavefront_tail_megakernel_threshold =
-             wavefront_tail_megakernel_threshold,
-         .staged_surface_sorting = staged_surface_sorting,
-         .staged_direct_light_queue = staged_direct_light_queue,
-         .persistent_worker_count = persistent_worker_count,
-         .persistent_block_size = persistent_block_size,
-         .persistent_fetch_size = persistent_fetch_size,
-         .path_trace = path_trace_request,
-         .surface_closure_count_histogram =
-             surface_closure_count_histogram_request,
-         .virtual_texture_cache = vt_options,
-         .direct_texture_mip_mode = direct_texture_mip_mode,
-         .build_light_tree = imported.integrator.use_light_tree}};
+        std::move(device), std::move(backend_options)};
     const auto compile_begin = std::chrono::steady_clock::now();
     auto compilation = renderer.compile_scene(*imported.scene);
     if (!compilation.ok()) {

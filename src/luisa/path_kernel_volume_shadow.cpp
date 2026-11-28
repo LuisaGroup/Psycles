@@ -24,19 +24,6 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
-[[nodiscard]] std::uint32_t resolve_max_volume_shadow_steps(
-    std::uint32_t configured) noexcept {
-    if (const auto *raw = std::getenv("PSYCLES_VOLUME_SHADOW_MAX_STEPS");
-        raw != nullptr && raw[0] != '\0') {
-        char *end = nullptr;
-        const auto parsed = std::strtoul(raw, &end, 10);
-        if (end != raw && parsed > 0ul) {
-            return static_cast<std::uint32_t>(parsed);
-        }
-    }
-    return std::max(configured, 1u);
-}
-
 class VolumeShadowComponentImpl final
     : public VolumeShadowComponent {
 
@@ -92,9 +79,10 @@ class VolumeShadowComponentImpl final
                   std::size_t{
                       config.volume_stack_size},
                   std::size_t{1u})},
-          _max_volume_shadow_steps{
-              resolve_max_volume_shadow_steps(
-                  config.max_volume_shadow_steps)},
+          _max_volume_shadow_steps{std::max(
+              config.tuning.volume_shadow_max_steps.value_or(
+                  config.max_volume_shadow_steps),
+              1u)},
           _boundary{
               make_triangle_volume_boundary_component()},
           _heterogeneous{

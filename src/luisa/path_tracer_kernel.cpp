@@ -23,22 +23,20 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
-[[nodiscard]] bool render_shader_cache_enabled() noexcept {
-  const auto *disabled = std::getenv("PSYCLES_DISABLE_SHADER_CACHE");
-  return disabled == nullptr || std::string_view{disabled} != "1";
+[[nodiscard]] bool render_shader_cache_enabled(
+    const RenderTuningConfig &tuning) noexcept {
+  return !tuning.disable_shader_cache;
 }
 
 [[nodiscard]] bool render_shader_driver_optimization_enabled(
     const luisa::compute::Device &device,
-    LuisaPathScheduler scheduler) noexcept {
+    LuisaPathScheduler scheduler,
+    const RenderTuningConfig &tuning) noexcept {
     if (device.backend_name() != "vk") {
         return true;
     }
-    if (const auto *enabled =
-            std::getenv("PSYCLES_VULKAN_ENABLE_DRIVER_OPTIMIZATION");
-        enabled != nullptr && *enabled != '\0') {
-        const std::string_view value{enabled};
-        return value == "1" || value == "true" || value == "on";
+    if (tuning.vulkan_enable_driver_optimization.has_value()) {
+        return *tuning.vulkan_enable_driver_optimization;
     }
     // The monolithic megakernel retains a runtime-indexed Cycles closure array
     // whose full RADV optimization can consume unbounded host memory on a cold
@@ -309,13 +307,9 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio};
 
     const auto spectrum_cfg = contract::effective_spectrum_config(integrator);
-    const bool xyz3_force_collapse = [&]() noexcept {
-        if (spectrum_cfg.kind != contract::SpectrumKind::xyz3) {
-            return false;
-        }
-        const char *raw = std::getenv("PSYCLES_XYZ3_FORCE_COLLAPSE");
-        return raw != nullptr && std::string_view{raw} == "1";
-    }();
+    const bool xyz3_force_collapse =
+        spectrum_cfg.kind == contract::SpectrumKind::xyz3 &&
+        _options.tuning.xyz3_force_collapse;
     return SessionKernelSignature{
         .camera_projection = camera_projection,
         .camera_depth_of_field = camera_depth_of_field,
@@ -405,6 +399,7 @@ void LuisaRenderSession::initialize_executor(
         .spectrum = _spectrum,
         .integrator = _integrator,
         .xyz3_force_collapse = signature.xyz3_force_collapse,
+        .tuning = _options.tuning,
         .caustics_method = signature.caustics_method,
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials};
@@ -433,12 +428,13 @@ void LuisaRenderSession::initialize_executor(
         .persistent_global_memory_extension =
             _options.persistent_global_memory_extension,
         .shader_option = {
-            .enable_cache = render_shader_cache_enabled(),
+            .enable_cache = render_shader_cache_enabled(_options.tuning),
             .enable_fast_math = _options.enable_fast_math,
             .assume_no_packed_textures = !_scene->may_have_packed_textures,
             .enable_driver_optimization =
                 render_shader_driver_optimization_enabled(
-                    _scene->device, _options.scheduler)}};
+                    _scene->device, _options.scheduler, _options.tuning)},
+        .tuning = _options.tuning};
 
     PreflightOverlapHandle preflight_handle;
     const bool vt_sched =
@@ -480,6 +476,9 @@ void LuisaRenderSession::initialize_executor(
     const auto pso_t0 = std::chrono::steady_clock::now();
     _render_executor = build_path_kernel_executor(
         _scene->device, kernel_config, executor_config);
+    ++_executor_build_count;
+    _built_structural_generation =
+        _scene ? _scene->structural_generation : 0u;
     const auto pso_t1 = std::chrono::steady_clock::now();
     preflight_handle.join();
     if (clear_film_on_build && !film_cleared) {
@@ -496,6 +495,20 @@ void LuisaRenderSession::initialize_executor(
     }
 }
 
+void LuisaRenderSession::refresh_environment_and_volume_runtime() {
+    _background_sampling = build_background_sampling_distribution(
+        _scene, _stream, _kernel_parameters);
+    if (_scene && _scene->volume_majorant_plan) {
+        auto majorants = VolumeMajorantSceneComponent{}.build(
+            _scene, _stream, *_scene->volume_majorant_plan, _kernel_parameters);
+        LUISA_ASSERT(majorants.ok(), "Native Cycles volume density bake failed: {}",
+                     majorants.diagnostic);
+        _volume_majorants = std::move(majorants.runtime);
+    } else {
+        _volume_majorants.reset();
+    }
+}
+
 void LuisaRenderSession::initialize(const RenderSettings &settings) {
     const bool tl_active =
         _scene && _scene->device &&
@@ -504,6 +517,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
     if (tl_active) {
         static_cast<void>(
             _scene->device.impl()->query("vk_timeline_mark:session_init_begin"));
+    }
+    if (_scene) {
+        _camera = _scene->camera;
+        _synced_scene_revision = _scene->revision;
     }
     _settings = settings;
     _total_aa_samples = 0u;
@@ -528,20 +545,21 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
         _sampler = SamplerRegistry::instance().create(
             _scene->device, _stream, signature.sampler);
     }
-    _background_sampling = build_background_sampling_distribution(
-        _scene, _stream, _kernel_parameters);
-    if (_scene->volume_majorant_plan) {
-        auto majorants = VolumeMajorantSceneComponent{}.build(
-            _scene, _stream, *_scene->volume_majorant_plan, _kernel_parameters);
-        LUISA_ASSERT(majorants.ok(), "Native Cycles volume density bake failed: {}",
-                     majorants.diagnostic);
-        _volume_majorants = std::move(majorants.runtime);
-    } else {
-        _volume_majorants.reset();
-    }
+    refresh_environment_and_volume_runtime();
 
-    initialize_executor(signature, count, /*clear_film_on_build=*/true);
-    _kernel_signature = signature;
+    const auto target_generation =
+        _scene ? _scene->structural_generation : 0u;
+    const bool needs_executor_rebuild =
+        (_executor_build_count == 0u) ||
+        !_kernel_signature.valid ||
+        !(signature == _kernel_signature) ||
+        (_built_structural_generation != target_generation);
+    if (needs_executor_rebuild) {
+        initialize_executor(signature, count, /*clear_film_on_build=*/true);
+        _kernel_signature = signature;
+    } else {
+        clear_film_buffers(count);
+    }
 }
 
 bool LuisaRenderSession::update_camera(
@@ -556,7 +574,15 @@ bool LuisaRenderSession::update_camera(
     _window = effective_window(settings);
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
     const auto signature = update_kernel_parameters(settings);
-    if (_kernel_signature.valid && signature == _kernel_signature) {
+    const auto target_generation =
+        _scene ? _scene->structural_generation : 0u;
+    if (_executor_build_count > 0u &&
+        _kernel_signature.valid &&
+        signature == _kernel_signature &&
+        _built_structural_generation == target_generation) {
+        if (_scene) {
+            _synced_scene_revision = _scene->revision;
+        }
         _total_aa_samples = 0u;
         _rendered_samples = 0u;
         _path_trace_delivered = false;

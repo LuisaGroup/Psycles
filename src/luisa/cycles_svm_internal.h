@@ -141,6 +141,7 @@ private:
   const luisa::compute::UInt *_param_base{nullptr};
   const std::uint32_t *_param_indices{nullptr};
   std::optional<std::uint32_t> _direct_image_ch_mode{std::nullopt};
+  std::uint64_t _dynamic_word_mask{0ull};
 
 public:
   Cursor(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
@@ -151,7 +152,8 @@ public:
          const luisa::compute::Constant<luisa::uint> *param_lut = nullptr,
          const luisa::compute::UInt *param_base = nullptr,
          const std::uint32_t *param_indices = nullptr,
-         std::optional<std::uint32_t> direct_image_ch_mode = std::nullopt) noexcept;
+         std::optional<std::uint32_t> direct_image_ch_mode = std::nullopt,
+         std::uint64_t dynamic_word_mask = 0ull) noexcept;
 
   [[nodiscard]] bool is_static() const noexcept {
     return _static_words != nullptr;

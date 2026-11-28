@@ -105,8 +105,8 @@ void add_instance(
             .transform = std::move(matrix),
             .material_overrides =
                 std::move(overrides),
-            .cycles_object_index =
-                cycles_object});
+            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index =
+                cycles_object}});
 }
 
 void test_scene_plan() {
@@ -213,7 +213,7 @@ void test_scene_plan() {
         collapsed_geometry,
         transform({7.0f, 8.0f, 9.0f}));
     scene.world_shader = world;
-    scene.cycles_background_object_index = 99u;
+    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 99u;
 
     const VolumeMajorantSceneComponent component;
     const auto plan =

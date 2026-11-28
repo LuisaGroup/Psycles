@@ -130,7 +130,7 @@ struct Fixture {
                                      {world_material, 3u}};
 
   fixture.snapshot.materials.emplace(
-      mesh_material, MaterialDesc{.name = "mesh", .cycles_shader_index = 0u});
+      mesh_material, MaterialDesc{.name = "mesh", .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
   ShaderGraph curve_shader;
   const auto volume =
       curve_shader.add_node(compiler::node_type::volume_absorption,
@@ -141,13 +141,13 @@ struct Fixture {
       curve_material,
       MaterialDesc{.name = "curve volume",
                    .shader = std::move(curve_shader),
-                   .cycles_shader_index = 1u});
+                   .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
   fixture.snapshot.materials.emplace(
       light_material,
-      MaterialDesc{.name = "light", .cycles_shader_index = 2u});
+      MaterialDesc{.name = "light", .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
   fixture.snapshot.materials.emplace(
       world_material,
-      MaterialDesc{.name = "world", .cycles_shader_index = 3u});
+      MaterialDesc{.name = "world", .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 3u}});
 
   TriangleMeshDesc mesh;
   mesh.name = "post-displacement mesh";
@@ -161,7 +161,7 @@ struct Fixture {
       "UVMap", MeshAttribute<Vec2f>{
                    .domain = MeshAttributeDomain::corner,
                    .values = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}}});
-  mesh.cycles_byte_color_attributes.emplace(
+  ::psycles::contract::ensure_cycles_compat(mesh).byte_color_attributes.emplace(
       "Color",
       MeshAttribute<std::array<std::uint8_t, 4u>>{
           .domain = MeshAttributeDomain::corner,
@@ -186,18 +186,18 @@ struct Fixture {
   fixture.snapshot.instances.emplace(curve_instance_id,
                                      InstanceDesc{.name = "hair object",
                                                   .geometry = curve_id,
-                                                  .cycles_object_index = 1u});
+                                                  .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
   fixture.snapshot.instances.emplace(mesh_instance_id,
                                      InstanceDesc{.name = "mesh object",
                                                   .geometry = mesh_id,
-                                                  .cycles_object_index = 4u});
+                                                  .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 4u}});
   fixture.snapshot.lights.emplace(light_id,
                                   LightDesc{.name = "analytic light",
                                             .shader = light_material,
-                                            .cycles_object_index = 2u});
+                                            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 2u}});
   fixture.snapshot.world_shader = world_material;
-  fixture.snapshot.cycles_object_count = 8u;
-  fixture.snapshot.cycles_background_object_index = 7u;
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).object_count = 8u;
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).background_object_index = 7u;
 
   GeometryUpload upload;
   upload.attribute_domains = geometry_uv_corner | geometry_uv_tangent_corner;
@@ -369,7 +369,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     fixture.snapshot.instances.emplace(
         InstanceId{42u}, InstanceDesc{.name = "incompatible mesh user",
                                       .geometry = mesh_id,
-                                      .cycles_object_index = 3u});
+                                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
     // A shared mesh is object-space in Cycles; remove the single-user static
     // transform image so this case reaches the independent shader-array
     // consistency proof.
@@ -427,8 +427,8 @@ void test_dense_object_image_uses_exact_post_geometry_state() {
   auto fixture = make_fixture();
   auto &mesh_instance =
       fixture.snapshot.instances.at(mesh_instance_id);
-  mesh_instance.cycles_asset_name = "Geometry collection";
-  mesh_instance.cycles_random_id = 0x12345678u;
+  ::psycles::contract::ensure_cycles_compat(mesh_instance).asset_name = "Geometry collection";
+  ::psycles::contract::ensure_cycles_compat(mesh_instance).random_id = 0x12345678u;
   mesh_instance.object_color = {0.125f, 0.25f, 0.5f};
   mesh_instance.object_alpha = 0.75f;
   mesh_instance.object_pass_id = 19;
@@ -437,10 +437,10 @@ void test_dense_object_image_uses_exact_post_geometry_state() {
       visibility_bit(RayVisibility::transmission) |
       visibility_bit(RayVisibility::shadow);
   mesh_instance.is_shadow_catcher = true;
-  mesh_instance.cycles_particle_source =
+  ::psycles::contract::ensure_cycles_compat(mesh_instance).particle_source =
       CyclesParticleSource{.system = 11u, .source_index = 37u};
-  fixture.snapshot.cycles_background_asset_name = "World asset";
-  fixture.snapshot.cycles_background_light_group = 6;
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).background_asset_name = "World asset";
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).background_light_group = 6;
 
   // Catmull--Rom's first two segments overshoot below the minimum authored
   // key x=0. The post-displacement mesh occupies only that overshoot region,
@@ -472,7 +472,7 @@ void test_dense_object_image_uses_exact_post_geometry_state() {
       ParticleTableObject{
           .object_index = 4u,
           .needs_particle = true,
-          .source = mesh_instance.cycles_particle_source},
+          .source = ::psycles::contract::cycles_particle_source_of(mesh_instance)},
       ParticleTableObject{.object_index = 7u}};
   const auto particles = pack_particle_table(particle_inputs);
   require(particles.valid, particles.diagnostic);
@@ -544,7 +544,7 @@ void test_object_image_rejects_unpreserved_relations() {
   const auto particles = pack_particle_table(particle_inputs);
   require(particles.valid, particles.diagnostic);
 
-  fixture.snapshot.cycles_uses_light_linking = true;
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).uses_light_linking = true;
   auto plans = fixture.intersection_plans();
   require(!build_cycles_svm_object_scene_image(
                fixture.snapshot, identities, particles, geometry_image, plans,
@@ -552,7 +552,7 @@ void test_object_image_rejects_unpreserved_relations() {
                .valid,
           "unpreserved Cycles light-link sets were silently defaulted");
 
-  fixture.snapshot.cycles_uses_light_linking = false;
+  ::psycles::contract::ensure_cycles_compat(fixture.snapshot).uses_light_linking = false;
   fixture.snapshot.instances.at(mesh_instance_id).motion.emplace_back(
       MotionTransform{});
   plans = fixture.intersection_plans();
@@ -597,7 +597,7 @@ void test_invalid_relations_reject_the_whole_transaction() {
     fixture.snapshot.instances.emplace(
         InstanceId{42u}, InstanceDesc{.name = "second mesh user",
                                       .geometry = mesh_id,
-                                      .cycles_object_index = 3u});
+                                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
     auto plans = fixture.intersection_plans();
     const auto first_mesh = std::ranges::find_if(
         plans, [](const CyclesInstanceIntersectionPlan &plan) {
@@ -629,7 +629,7 @@ void test_invalid_relations_reject_the_whole_transaction() {
     fixture.snapshot.instances.emplace(
         InstanceId{42u}, InstanceDesc{.name = "overlapping object",
                                       .geometry = second_mesh_id,
-                                      .cycles_object_index = 3u});
+                                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
     fixture.uploads.emplace_back(fixture.uploads.front());
     fixture.resource_geometry_indices.emplace(second_mesh_id, 1u);
     fixture.triangle_primitive_offsets.emplace(second_mesh_id, 5u);

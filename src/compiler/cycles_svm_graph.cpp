@@ -1129,7 +1129,7 @@ CyclesGraph CyclesGraph::project(
                                 std::move(inputs), std::move(outputs),
                                 special_type(target_type),
                                 std::move(properties));
-    if (!set_blender_value_origin(*node, source.origin)) {
+    if (!set_blender_value_origin(*node, contract::blender_node_origin_of(source))) {
       graph.reject("Invalid Blender source value category: " + source.type);
       return graph;
     }

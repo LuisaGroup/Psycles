@@ -188,10 +188,7 @@ class PathVolumeSegmentStageImpl final
             _scene && static_cast<bool>(_scene->device) &&
             _scene->device.backend_name() == "simd" &&
             _scene->device.compute_warp_size() > 1u &&
-            ([]() noexcept {
-                const char *raw = std::getenv("PSYCLES_SIMD_OUTLINE_VOLUME");
-                return raw == nullptr || std::string_view{raw} != "0";
-            })();
+            _scene->tuning.simd_outline_volume;
         std::unique_ptr<
             VolumeDirectLightProvider>
             direct_provider;

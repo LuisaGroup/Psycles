@@ -20,11 +20,6 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
-[[nodiscard]] bool film_shader_cache_enabled() noexcept {
-  const auto *disabled = std::getenv("PSYCLES_DISABLE_SHADER_CACHE");
-  return disabled == nullptr || std::string_view{disabled} != "1";
-}
-
 [[nodiscard]] Float3 safe_divide_even_color_device(
     const Float4 &numerator,
     const Float4 &denominator) noexcept {
@@ -64,7 +59,8 @@ namespace {
 }
 
 [[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
-compile_film_pass_accessor(luisa::compute::Device &device) {
+compile_film_pass_accessor(luisa::compute::Device &device,
+                           bool enable_cache) {
   Kernel1D verify_kernel =
       [](BufferUInt sample_count,
          BufferUInt mismatch_flag,
@@ -258,7 +254,6 @@ compile_film_pass_accessor(luisa::compute::Device &device) {
         };
       };
 
-  const auto enable_cache = film_shader_cache_enabled();
   const luisa::compute::ShaderOption option{.enable_cache = enable_cache};
   auto accessor = std::make_shared<FilmPassAccessorGpu>();
   psycles::parallel_for(3u, [&](std::size_t stage) {
@@ -283,10 +278,11 @@ std::mutex &film_pass_accessor_mutex() noexcept {
 std::shared_ptr<const FilmPassAccessorGpu>
 get_or_compile_film_pass_accessor(
     luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &slot) {
+    std::shared_ptr<const FilmPassAccessorGpu> &slot,
+    bool enable_shader_cache) {
   std::scoped_lock lock{film_pass_accessor_mutex()};
   if (!slot) {
-    slot = compile_film_pass_accessor(device);
+    slot = compile_film_pass_accessor(device, enable_shader_cache);
   }
   return slot;
 }
@@ -294,10 +290,11 @@ get_or_compile_film_pass_accessor(
 void attach_scene_film_pass_accessor(
     luisa::compute::Device &device,
     std::shared_ptr<const FilmPassAccessorGpu> &device_cache,
-    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot) {
+    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
+    bool enable_shader_cache) {
   std::scoped_lock lock{film_pass_accessor_mutex()};
   if (!device_cache) {
-    device_cache = compile_film_pass_accessor(device);
+    device_cache = compile_film_pass_accessor(device, enable_shader_cache);
   }
   if (!scene_slot) {
     scene_slot = device_cache;
@@ -392,7 +389,8 @@ void LuisaRenderSession::deliver_surface_closure_count_histogram() {
 
 void LuisaRenderSession::prepare_film_pass_accessor() {
   static_cast<void>(get_or_compile_film_pass_accessor(
-      _scene->device, _scene->film_pass_accessor));
+      _scene->device, _scene->film_pass_accessor,
+      !_options.tuning.disable_shader_cache));
   std::uint32_t max_channels = 4u;
   for (const auto &pass : _settings.passes) {
     if (supported_pass(pass.kind)) {
@@ -483,7 +481,8 @@ LuisaRenderSession::LuisaRenderSession(std::shared_ptr<LuisaSceneData> scene,
                                        LuisaPathTracerOptions options,
                                        const RenderSettings &settings)
     : _scene{std::move(scene)}, _options{options}, _camera{_scene->camera},
-      _stream{_scene->device.create_stream()} {
+      _stream{_scene->device.create_stream()},
+      _synced_scene_revision{_scene ? _scene->revision : 0u} {
   initialize(settings);
 }
 
@@ -524,6 +523,18 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   if (tl_active) {
     static_cast<void>(
         _scene->device.impl()->query("vk_timeline_mark:integration_begin"));
+  }
+  if (_scene && _scene->revision != _synced_scene_revision) {
+    _camera = _scene->camera;
+    _synced_scene_revision = _scene->revision;
+    const auto sig = update_kernel_parameters(_settings);
+    if (_built_structural_generation != _scene->structural_generation ||
+        !(sig == _kernel_signature)) {
+      refresh_environment_and_volume_runtime();
+      initialize_executor(sig, std::max<std::size_t>(pixel_count(), 1u),
+                          /*clear_film_on_build=*/false);
+      _kernel_signature = sig;
+    }
   }
   if (_sampler &&
       _sampler->prepare_for_total_samples(_scene->device, _stream,
@@ -611,8 +622,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   if (_scene && _scene->virtual_texture_cache) {
     _scene->virtual_texture_cache->dump_profile_if_enabled();
   }
-  if (const auto *raw_util = std::getenv("PSYCLES_PRINT_RENDER_UTILIZATION");
-      raw_util != nullptr && std::string_view{raw_util} == "1") {
+  if (_options.tuning.print_render_utilization) {
     std::printf(
         "PSYCLES_SESSION_DISPATCH_SUMMARY_JSON: "
         "{\"total_samples\":%u,\"volume_guided\":%s,"

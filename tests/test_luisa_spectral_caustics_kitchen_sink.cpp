@@ -67,7 +67,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       g.set_input(bg, "Strength", c::SocketValue::floating(0.03f)));
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
   return c::MaterialDesc{
-      .name = "World", .shader = std::move(g), .cycles_shader_index = shader_idx};
+      .name = "World", .shader = std::move(g), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_diffuse_material(
@@ -81,7 +81,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{diff, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_glass_material(
@@ -97,7 +97,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glass, "Closure"});
   c::MaterialDesc mat{.name = std::move(name),
                       .shader = std::move(g),
-                      .cycles_shader_index = shader_idx};
+                      .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
   mat.dispersion_abbe = abbe;
   return mat;
 }
@@ -117,7 +117,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{glossy, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_thin_film_material(
@@ -137,7 +137,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_het_blackbody_volume_material(
@@ -187,7 +187,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::volume, c::OutputRef{pv, "Volume"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::MaterialDesc make_rw_sss_material(
@@ -211,7 +211,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   g.set_root(c::ShaderDomain::surface, c::OutputRef{sss, "Closure"});
   return c::MaterialDesc{.name = std::move(name),
                          .shader = std::move(g),
-                         .cycles_shader_index = shader_idx};
+                         .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = shader_idx}};
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_receiver_plane(
@@ -426,7 +426,7 @@ struct ImageMetrics {
                                      std::string_view backend) {
   c::SceneSnapshot scene;
   scene.world_sampling = c::WorldSampling::none;
-  scene.cycles_background_object_index = 7u;
+  ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 7u;
 
   const c::MaterialId world_mat{10u}, floor_mat{1u}, glass_mat{2u}, gold_mat{3u},
       thin_film_mat{4u}, vol_mat{5u}, sss_mat{6u};
@@ -470,29 +470,29 @@ struct ImageMetrics {
   scene.instances.emplace(
       c::InstanceId{1u},
       c::InstanceDesc{.geometry = floor_geo,
-                      .cycles_object_index = 0u,
-                      .is_caustics_receiver = true});
+                      .is_caustics_receiver = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.instances.emplace(
       c::InstanceId{2u},
       c::InstanceDesc{.geometry = glass_geo,
-                      .cycles_object_index = 1u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
   scene.instances.emplace(
       c::InstanceId{3u},
       c::InstanceDesc{.geometry = gold_geo,
-                      .cycles_object_index = 2u,
-                      .is_caustics_caster = true});
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
   scene.instances.emplace(
       c::InstanceId{4u},
-      c::InstanceDesc{.geometry = tf_geo, .cycles_object_index = 3u});
+      c::InstanceDesc{.geometry = tf_geo, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
   scene.instances.emplace(
       c::InstanceId{5u},
       c::InstanceDesc{.geometry = vol_geo,
                       .transform = make_translation(-1.15f, 1.15f, 0.65f),
-                      .cycles_object_index = 4u});
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 4u}});
   scene.instances.emplace(
       c::InstanceId{6u},
-      c::InstanceDesc{.geometry = sss_geo, .cycles_object_index = 5u});
+      c::InstanceDesc{.geometry = sss_geo, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 5u}});
 
   scene.cameras.emplace(
       c::CameraId{1u},
@@ -519,7 +519,7 @@ struct ImageMetrics {
                    .cast_shadow = true,
                    .visibility_mask = c::all_ray_visibility,
                    .is_caustics_light = true,
-                   .cycles_object_index = 6u});
+                   .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 6u}});
 
   constexpr std::uint32_t kSize = 24u;
   constexpr std::uint32_t kSpp = 32u;
