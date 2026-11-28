@@ -1,4 +1,5 @@
 set(PSYCLES_FRONTEND_BLENDER_SOURCES
+    src/adapter/cycles_shader_frontend.cpp
     src/adapter/cycles_shader_graph.cpp
     src/adapter/blender_graph_lower_closures.cpp
     src/adapter/blender_graph_lower_inputs.cpp
@@ -11,6 +12,11 @@ set(PSYCLES_FRONTEND_BLENDER_SOURCES
     src/adapter/blender_scene.cpp
     src/adapter/blender_scene_geometry.cpp
     src/adapter/blender_scene_json.cpp)
+
+set(PSYCLES_FRONTEND_USD_SOURCES
+    src/frontend_usd/usd_scene_loader.cpp
+    src/frontend_usd/usd_space.cpp
+    src/frontend_usd/usda_parser.cpp)
 
 set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_bsdf_tables.cpp

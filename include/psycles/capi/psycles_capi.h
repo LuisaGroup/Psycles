@@ -199,6 +199,83 @@ PSYCLES_CAPI_EXPORT uint64_t psycles_core_scene_builder_set_background_color(
     float b,
     float strength);
 
+PSYCLES_CAPI_EXPORT uint64_t psycles_core_scene_builder_add_pbr_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float metallic,
+    float roughness,
+    float ior,
+    float transmission,
+    float dispersion_abbe,
+    float emission_r,
+    float emission_g,
+    float emission_b,
+    float emission_strength);
+
+PSYCLES_CAPI_EXPORT uint64_t
+psycles_core_scene_builder_add_dispersive_glass_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float roughness,
+    float ior,
+    float abbe_number);
+
+PSYCLES_CAPI_EXPORT uint64_t psycles_core_scene_builder_add_conductor_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float base_r,
+    float base_g,
+    float base_b,
+    float edge_r,
+    float edge_g,
+    float edge_b,
+    float roughness);
+
+PSYCLES_CAPI_EXPORT uint64_t psycles_core_scene_builder_add_thin_film_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float roughness,
+    float base_ior,
+    float film_thickness_nm,
+    float film_ior,
+    uint8_t metallic_substrate);
+
+PSYCLES_CAPI_EXPORT uint64_t
+psycles_core_scene_builder_add_principled_volume_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float density,
+    float anisotropy,
+    float absorption_r,
+    float absorption_g,
+    float absorption_b);
+
+PSYCLES_CAPI_EXPORT uint64_t
+psycles_core_scene_builder_add_random_walk_sss_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float scale,
+    float radius_r,
+    float radius_g,
+    float radius_b,
+    float ior,
+    float roughness);
+
 PSYCLES_CAPI_EXPORT uint64_t psycles_core_scene_builder_add_mesh(
     PsyclesCoreSceneBuilder *builder,
     const PsyclesCoreMeshDesc *mesh);

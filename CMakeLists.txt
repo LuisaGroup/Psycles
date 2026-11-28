@@ -12,6 +12,8 @@ option(PSYCLES_BUILD_TESTS "Build Psycles contract tests" ON)
 option(PSYCLES_BUILD_EXAMPLES "Build Psycles executable examples" ON)
 option(PSYCLES_BUILD_BLENDER_PLUGIN
     "Build Psycles native Blender plugin bridge shared library" ON)
+option(PSYCLES_ENABLE_USD
+    "Build Psycles USD/Hydra frontend (Psycles::frontend_usd)" ON)
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
 option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
@@ -121,7 +123,10 @@ add_library(psycles_contract
     src/compiler/cycles_transform.cpp
     src/compiler/cycles_camera.cpp
     src/compiler/cycles_emission_sampling.cpp
+    src/compiler/direct_material_builder.cpp
+    src/compiler/shader_frontend.cpp
     src/compiler/shader_program.cpp
+    src/compiler/usd_material_frontend.cpp
     src/io/image.cpp
     src/io/post_process.cpp
     src/io/progressive_pixel_probe.cpp
@@ -196,6 +201,38 @@ target_link_libraries(psycles_core
     INTERFACE
         Psycles::contract
         Psycles::frontend_blender)
+
+if(PSYCLES_ENABLE_USD)
+    find_package(pxr QUIET)
+    add_library(psycles_frontend_usd
+        ${PSYCLES_FRONTEND_USD_SOURCES})
+    add_library(Psycles::frontend_usd ALIAS psycles_frontend_usd)
+    if(WIN32)
+        set_target_properties(
+            psycles_frontend_usd
+            PROPERTIES
+                WINDOWS_EXPORT_ALL_SYMBOLS ON
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    endif()
+    target_include_directories(psycles_frontend_usd
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>)
+    target_compile_features(psycles_frontend_usd PUBLIC cxx_std_20)
+    target_link_libraries(psycles_frontend_usd PUBLIC Psycles::contract)
+    if(pxr_FOUND)
+        target_sources(psycles_frontend_usd PRIVATE
+            src/frontend_usd/hydra/hd_psycles_render_delegate.cpp)
+        target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)
+        target_link_libraries(psycles_frontend_usd PRIVATE hd tf gf sdf)
+    endif()
+    if(MSVC)
+        target_compile_options(psycles_frontend_usd PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(psycles_frontend_usd PRIVATE
+            -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+    endif()
+endif()
 
 if(PSYCLES_ENABLE_LUISA)
     # Psycles uses the platform C++20 library throughout its host-side graph
@@ -536,6 +573,29 @@ if(PSYCLES_ENABLE_LUISA)
                 LIBRARIES
                     Psycles::engine)
 
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_usd_material_frontend_tests
+                SOURCE
+                    tests/test_luisa_usd_material_frontend.cpp
+                TEST_STEM
+                    luisa_usd_material_frontend
+                LIBRARIES
+                    Psycles::engine)
+
+            if(TARGET Psycles::frontend_usd)
+                psycles_add_luisa_backend_test(
+                    TARGET
+                        psycles_luisa_frontend_usd_tests
+                    SOURCE
+                        tests/test_luisa_frontend_usd.cpp
+                    TEST_STEM
+                        luisa_frontend_usd
+                    LIBRARIES
+                        Psycles::engine
+                        Psycles::frontend_usd)
+            endif()
+
             if(TARGET psycles_capi)
                 add_executable(psycles_capi_tests tests/test_psycles_capi.cpp)
                 target_link_libraries(psycles_capi_tests PRIVATE Psycles::capi)
@@ -551,6 +611,18 @@ if(PSYCLES_ENABLE_LUISA)
                     add_dependencies(psycles_capi_tests luisa-compute-backend-dx)
                 endif()
                 add_test(NAME psycles.capi COMMAND psycles_capi_tests)
+
+                find_package(Python3 COMPONENTS Interpreter QUIET)
+                if(Python3_Interpreter_FOUND)
+                    add_test(
+                        NAME psycles.python_direct_material_builder
+                        COMMAND
+                            "${Python3_EXECUTABLE}"
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
+                            "$<TARGET_FILE_DIR:psycles_capi>"
+                            fallback
+                            dx)
+                endif()
             endif()
 
             add_executable(

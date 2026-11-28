@@ -1,6 +1,7 @@
 #include "psycles_capi_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/direct_material_builder.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
@@ -536,6 +537,168 @@ uint64_t psycles_core_scene_builder_set_background_color(
         MaterialDesc{.name = "World", .shader = std::move(graph)});
     delta.emplace<SetWorldShader>(MaterialId{id_val});
     return builder->database.apply(delta).committed ? id_val : 0u;
+}
+
+namespace {
+
+uint64_t commit_builder_material(
+    PsyclesCoreSceneBuilder *builder,
+    psycles::contract::MaterialDesc material) {
+    if (builder == nullptr) return 0u;
+    using namespace psycles::contract;
+    const auto id_val = builder->next_id++;
+    SceneDelta delta{.base_revision = builder->database.snapshot().revision};
+    delta.emplace<UpsertMaterial>(MaterialId{id_val}, std::move(material));
+    return builder->database.apply(delta).committed ? id_val : 0u;
+}
+
+}// namespace
+
+uint64_t psycles_core_scene_builder_add_pbr_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float metallic,
+    float roughness,
+    float ior,
+    float transmission,
+    float dispersion_abbe,
+    float emission_r,
+    float emission_g,
+    float emission_b,
+    float emission_strength) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_pbr({
+            .name = name != nullptr ? name : "PbrMaterial",
+            .base_color = {r, g, b},
+            .metallic = metallic,
+            .roughness = roughness,
+            .ior = ior,
+            .transmission = transmission,
+            .emission_color = {emission_r, emission_g, emission_b},
+            .emission_strength = emission_strength,
+            .dispersion_abbe = dispersion_abbe}));
+}
+
+uint64_t psycles_core_scene_builder_add_dispersive_glass_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float roughness,
+    float ior,
+    float abbe_number) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_dispersive_glass({
+            .name = name != nullptr ? name : "DispersiveGlass",
+            .color = {r, g, b},
+            .roughness = roughness,
+            .ior = ior,
+            .abbe_number = abbe_number}));
+}
+
+uint64_t psycles_core_scene_builder_add_conductor_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float base_r,
+    float base_g,
+    float base_b,
+    float edge_r,
+    float edge_g,
+    float edge_b,
+    float roughness) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_conductor({
+            .name = name != nullptr ? name : "Conductor",
+            .use_physical_nk = false,
+            .base_color = {base_r, base_g, base_b},
+            .edge_tint = {edge_r, edge_g, edge_b},
+            .roughness = roughness}));
+}
+
+uint64_t psycles_core_scene_builder_add_thin_film_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float roughness,
+    float base_ior,
+    float film_thickness_nm,
+    float film_ior,
+    uint8_t metallic_substrate) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_thin_film({
+            .name = name != nullptr ? name : "ThinFilm",
+            .metallic_substrate = metallic_substrate != 0u,
+            .base_color = {r, g, b},
+            .roughness = roughness,
+            .base_ior = base_ior,
+            .film_thickness_nm = film_thickness_nm,
+            .film_ior = film_ior}));
+}
+
+uint64_t psycles_core_scene_builder_add_principled_volume_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float density,
+    float anisotropy,
+    float absorption_r,
+    float absorption_g,
+    float absorption_b) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_principled_volume({
+            .name = name != nullptr ? name : "PrincipledVolume",
+            .color = {r, g, b},
+            .density = density,
+            .anisotropy = anisotropy,
+            .absorption_color = {absorption_r, absorption_g, absorption_b}}));
+}
+
+uint64_t psycles_core_scene_builder_add_random_walk_sss_material(
+    PsyclesCoreSceneBuilder *builder,
+    const char *name,
+    float r,
+    float g,
+    float b,
+    float scale,
+    float radius_r,
+    float radius_g,
+    float radius_b,
+    float ior,
+    float roughness) {
+    if (builder == nullptr) return 0u;
+    const psycles::compiler::DirectMaterialBuilder dmb;
+    return commit_builder_material(
+        builder,
+        dmb.build_random_walk_sss({
+            .name = name != nullptr ? name : "RandomWalkSSS",
+            .color = {r, g, b},
+            .scale = scale,
+            .radius = {radius_r, radius_g, radius_b},
+            .ior = ior,
+            .roughness = roughness}));
 }
 
 uint64_t psycles_core_scene_builder_add_mesh(

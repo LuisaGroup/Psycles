@@ -1,4 +1,4 @@
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/direct_material_builder.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
@@ -63,33 +63,20 @@ int main(int argc, char **argv) {
     using namespace psycles::compiler;
 
     SceneDatabase db;
-    ShaderGraph floor_graph;
-    {
-        const auto diff = floor_graph.add_node(node_type::diffuse_bsdf, "Floor");
-        (void)floor_graph.set_input(
-            diff, "Color", SocketValue::color({0.75f, 0.72f, 0.68f}));
-        (void)floor_graph.set_input(
-            diff, "Roughness", SocketValue::floating(0.4f));
-        floor_graph.set_root(
-            ShaderDomain::surface, OutputRef{.node = diff, .socket = "Closure"});
-    }
-    ShaderGraph box_graph;
-    {
-        const auto diff = box_graph.add_node(node_type::diffuse_bsdf, "Accent");
-        (void)box_graph.set_input(
-            diff, "Color", SocketValue::color({0.25f, 0.55f, 0.85f}));
-        box_graph.set_root(
-            ShaderDomain::surface, OutputRef{.node = diff, .socket = "Closure"});
-    }
-    ShaderGraph world_graph;
-    {
-        const auto bg = world_graph.add_node(node_type::background, "Sky");
-        (void)world_graph.set_input(
-            bg, "Color", SocketValue::color({0.18f, 0.22f, 0.28f}));
-        (void)world_graph.set_input(bg, "Strength", SocketValue::floating(1.0f));
-        world_graph.set_root(
-            ShaderDomain::surface, OutputRef{.node = bg, .socket = "Closure"});
-    }
+    const DirectMaterialBuilder materials;
+    auto floor_mat = materials.build_pbr({
+        .name = "FloorMat",
+        .base_color = {0.75f, 0.72f, 0.68f},
+        .roughness = 0.45f});
+    auto wedge_mat = materials.build_pbr({
+        .name = "WedgeMat",
+        .base_color = {0.25f, 0.55f, 0.85f},
+        .metallic = 0.2f,
+        .roughness = 0.25f});
+    auto world_mat = materials.build_background({
+        .name = "WorldMat",
+        .color = {0.18f, 0.22f, 0.28f},
+        .strength = 1.0f});
 
     TriangleMeshDesc floor_mesh{
         .name = "Floor",
@@ -134,12 +121,9 @@ int main(int argc, char **argv) {
         .size = 0.25f};
 
     SceneDelta delta{.base_revision = db.snapshot().revision};
-    delta.emplace<UpsertMaterial>(
-        MaterialId{1u}, MaterialDesc{.name = "FloorMat", .shader = floor_graph});
-    delta.emplace<UpsertMaterial>(
-        MaterialId{2u}, MaterialDesc{.name = "WedgeMat", .shader = box_graph});
-    delta.emplace<UpsertMaterial>(
-        MaterialId{3u}, MaterialDesc{.name = "WorldMat", .shader = world_graph});
+    delta.emplace<UpsertMaterial>(MaterialId{1u}, std::move(floor_mat));
+    delta.emplace<UpsertMaterial>(MaterialId{2u}, std::move(wedge_mat));
+    delta.emplace<UpsertMaterial>(MaterialId{3u}, std::move(world_mat));
     delta.emplace<SetWorldShader>(MaterialId{3u});
     delta.emplace<UpsertGeometry>(GeometryId{1u}, floor_mesh);
     delta.emplace<UpsertGeometry>(GeometryId{2u}, wedge_mesh);

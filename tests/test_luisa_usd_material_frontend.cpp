@@ -1,0 +1,437 @@
+#include <psycles/compiler/direct_material_builder.h>
+#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/contract/render.h>
+#include <psycles/contract/scene.h>
+#include <psycles/io/image.h>
+#include <psycles/luisa/path_tracer.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <luisa/runtime/context.h>
+
+namespace {
+
+using namespace psycles::contract;
+using namespace psycles::compiler;
+using namespace psycles::luisa_backend;
+using psycles::Mat4f;
+using psycles::Vec2f;
+using psycles::Vec3f;
+
+void expect(bool condition, const std::string &message) {
+    if (!condition) {
+        std::cerr << "test_luisa_usd_material_frontend FAIL: " << message << std::endl;
+        throw std::runtime_error{message};
+    }
+}
+
+[[nodiscard]] Mat4f make_translation(float x, float y, float z) noexcept {
+    Mat4f m{};
+    m.elements[12u] = x;
+    m.elements[13u] = y;
+    m.elements[14u] = z;
+    return m;
+}
+
+[[nodiscard]] CameraDesc make_camera(float x, float y, float z) noexcept {
+    CameraDesc cam;
+    cam.name = "Camera";
+    cam.projection = CameraProjection::perspective;
+    cam.transform.elements = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, -1.0f, 0.0f, 0.0f,
+        x, y, z, 1.0f};
+    cam.field_of_view = 0.78539816f;
+    return cam;
+}
+
+[[nodiscard]] ImageDesc make_ppm_checker_image(std::string name,
+                                               std::uint32_t width,
+                                               std::uint32_t height) {
+    std::string header =
+        "P6\n" + std::to_string(width) + " " + std::to_string(height) + "\n255\n";
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(header.size() + static_cast<std::size_t>(width) * height * 3u);
+    bytes.insert(bytes.end(), header.begin(), header.end());
+    for (std::uint32_t y = 0u; y < height; ++y) {
+        for (std::uint32_t x = 0u; x < width; ++x) {
+            const bool alt = (((x / 4u) + (y / 4u)) & 1u) != 0u;
+            bytes.push_back(alt ? 235u : 40u);
+            bytes.push_back(alt ? 40u : 225u);
+            bytes.push_back(25u);
+        }
+    }
+    ImageDesc img;
+    img.name = std::move(name);
+    img.source_format = "ppm";
+    img.color_space = ImageColorSpace::srgb;
+    img.width = width;
+    img.height = height;
+    img.encoded_data = std::move(bytes);
+    return img;
+}
+
+[[nodiscard]] TriangleMeshDesc make_panel_mesh(std::string name,
+                                               float half_w,
+                                               float half_h,
+                                               MaterialId mat_id) {
+    TriangleMeshDesc mesh;
+    mesh.name = std::move(name);
+    mesh.positions = {
+        {-half_w, 0.0f, -half_h},
+        {half_w, 0.0f, -half_h},
+        {half_w, 0.0f, half_h},
+        {-half_w, 0.0f, half_h}};
+    mesh.triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}};
+    mesh.material_slots = {mat_id};
+    mesh.uv.domain = MeshAttributeDomain::point;
+    mesh.uv.values = {
+        {0.0f, 0.0f},
+        {1.0f, 0.0f},
+        {1.0f, 1.0f},
+        {0.0f, 1.0f}};
+    mesh.default_uv_available = true;
+    mesh.uv_layers["st"] = mesh.uv;
+    mesh.uv_layers["UVMap"] = mesh.uv;
+    return mesh;
+}
+
+[[nodiscard]] TriangleMeshDesc make_closed_box_mesh(std::string name,
+                                                    Vec3f half_extents,
+                                                    MaterialId mat_id) {
+    const float hx = half_extents.x;
+    const float hy = half_extents.y;
+    const float hz = half_extents.z;
+    TriangleMeshDesc mesh;
+    mesh.name = std::move(name);
+    mesh.positions = {
+        {-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {-hx, hy, -hz},
+        {-hx, -hy, hz},  {hx, -hy, hz},  {hx, hy, hz},  {-hx, hy, hz}};
+    // Watertight closed cube with consistent outward CCW winding.
+    mesh.triangles = {
+        {0u, 3u, 2u}, {0u, 2u, 1u}, // -Z
+        {4u, 5u, 6u}, {4u, 6u, 7u}, // +Z
+        {0u, 1u, 5u}, {0u, 5u, 4u}, // -Y (camera side)
+        {3u, 7u, 6u}, {3u, 6u, 2u}, // +Y
+        {0u, 4u, 7u}, {0u, 7u, 3u}, // -X
+        {1u, 2u, 6u}, {1u, 6u, 5u}  // +X
+    };
+    mesh.material_slots = {mat_id};
+    return mesh;
+}
+
+struct ImageStats {
+    double mean_r{};
+    double mean_g{};
+    double mean_b{};
+    [[nodiscard]] double mean_lum() const noexcept {
+        return (mean_r + mean_g + mean_b) / 3.0;
+    }
+};
+
+[[nodiscard]] ImageStats render_and_stats(LuisaPathTracerBackend &renderer,
+                                          const SceneSnapshot &snapshot,
+                                          SpectrumKind spectrum_kind,
+                                          std::uint32_t samples = 8u) {
+    auto compiled = renderer.compile_scene(snapshot);
+    expect(compiled.ok() && compiled.scene != nullptr, "compile_scene failed");
+
+    RenderSettings settings{
+        .full_extent = {.width = 32u, .height = 32u},
+        .seed = 19u,
+        .pixel_filter = PixelFilter::box,
+        .filter_width = 1.0f,
+        .passes = {PassRequest{
+            .kind = PassKind::combined,
+            .name = "Combined",
+            .channels = 4u}}};
+    settings.integrator.spectrum.kind = spectrum_kind;
+
+    auto session = renderer.create_session(*compiled.scene, settings);
+    expect(session != nullptr, "create_session failed");
+
+    psycles::io::MemoryOutputSink sink;
+    expect(session->render_samples(
+               SampleRange{.first = 0u, .count = samples, .offset = 0u, .total = samples},
+               sink),
+           "render_samples failed");
+
+    const auto *combined = sink.find(PassKind::combined);
+    expect(combined != nullptr, "Combined pass missing");
+    const std::size_t pixel_count =
+        static_cast<std::size_t>(settings.full_extent.width) *
+        settings.full_extent.height;
+    ImageStats st{};
+    for (std::size_t i = 0u; i < pixel_count; ++i) {
+        const float r = combined->pixels[i * 4u + 0u];
+        const float g = combined->pixels[i * 4u + 1u];
+        const float b = combined->pixels[i * 4u + 2u];
+        expect(std::isfinite(r) && std::isfinite(g) && std::isfinite(b),
+               "non-finite pixel in render output");
+        st.mean_r += r;
+        st.mean_g += g;
+        st.mean_b += b;
+    }
+    st.mean_r /= static_cast<double>(pixel_count);
+    st.mean_g /= static_cast<double>(pixel_count);
+    st.mean_b /= static_cast<double>(pixel_count);
+    return st;
+}
+
+[[nodiscard]] ImageStats render_single_object_scene(
+    LuisaPathTracerBackend &renderer,
+    const MaterialDesc &surface_mat,
+    bool closed_box,
+    Vec3f world_color,
+    bool with_key_light,
+    SpectrumKind spectrum_kind,
+    const std::optional<ImageDesc> &opt_image = std::nullopt,
+    ImageId opt_image_id = ImageId{1u}) {
+    const DirectMaterialBuilder dmb;
+    SceneDatabase db;
+    const MaterialId surf_id{1u};
+    const MaterialId world_id{2u};
+    const GeometryId geom_id{1u};
+    const InstanceId inst_id{1u};
+    const LightId light_id{1u};
+    const CameraId cam_id{1u};
+
+    SceneDelta d{.base_revision = db.snapshot().revision};
+    if (opt_image) {
+        d.emplace<UpsertImage>(opt_image_id, *opt_image);
+    }
+    d.emplace<UpsertMaterial>(surf_id, surface_mat);
+    d.emplace<UpsertMaterial>(
+        world_id,
+        dmb.build_background({.name = "World", .color = world_color, .strength = 1.0f}));
+    d.emplace<SetWorldShader>(world_id);
+    if (closed_box) {
+        d.emplace<UpsertGeometry>(
+            geom_id, make_closed_box_mesh("Box", {0.75f, 0.45f, 0.75f}, surf_id));
+    } else {
+        d.emplace<UpsertGeometry>(
+            geom_id, make_panel_mesh("Panel", 1.1f, 1.1f, surf_id));
+    }
+    d.emplace<UpsertInstance>(
+        inst_id,
+        InstanceDesc{.name = "Obj", .geometry = geom_id, .transform = Mat4f{}});
+    if (with_key_light) {
+        d.emplace<UpsertLight>(
+            light_id,
+            LightDesc{
+                .name = "KeyPoint",
+                .type = LightType::point,
+                .transform = make_translation(0.35f, -2.4f, 0.9f),
+                .color = {1.0f, 1.0f, 1.0f},
+                .power = 480.0f,
+                .size = 0.2f});
+    }
+    d.emplace<UpsertCamera>(cam_id, make_camera(0.0f, -3.0f, 0.0f));
+    d.emplace<SetActiveCamera>(cam_id);
+    expect(db.apply(d).committed, "SceneDatabase commit failed");
+    return render_and_stats(renderer, db.snapshot(), spectrum_kind, 8u);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string backend = argc > 1 ? argv[1] : "fallback";
+    luisa::compute::Context context{argv[0]};
+    auto device = context.create_device(backend);
+
+    LuisaPathTracerOptions options;
+    options.scheduler = (backend == "fallback" || backend == "simd")
+                            ? LuisaPathScheduler::megakernel
+                            : LuisaPathScheduler::wavefront_staged;
+    options.wavefront_frame_capacity = 4096u;
+    LuisaPathTracerBackend renderer{std::move(device), options};
+
+    const UsdMaterialFrontend usd_fe;
+    const DirectMaterialBuilder dmb;
+
+    // 1a. UsdPreviewSurface with UsdPrimvarReader_float2 -> UsdTransform2d -> UsdUVTexture (PPM)
+    {
+        UsdShaderNetwork net;
+        net.material_name = "UsdTexturedChecker";
+        auto &pv = net.add_node("Primvar", "UsdPrimvarReader_float2");
+        pv.inputs["varname"].value = std::string{"st"};
+        auto &xf = net.add_node("Xform", "UsdTransform2d");
+        xf.inputs["in"].connection = UsdShaderConnection{"Primvar", "result"};
+        xf.inputs["scale"].value = Vec2f{1.0f, 1.0f};
+        auto &tex = net.add_node("DiffTex", "UsdUVTexture");
+        tex.inputs["file"].value = UsdShaderAsset{"usd_checker.ppm"};
+        tex.inputs["st"].connection = UsdShaderConnection{"Xform", "result"};
+        auto &ps = net.add_node("PreviewSurface", "UsdPreviewSurface");
+        ps.inputs["diffuseColor"].connection = UsdShaderConnection{"DiffTex", "rgb"};
+        ps.inputs["roughness"].value = 0.45f;
+        net.surface_output = UsdShaderConnection{"PreviewSurface", "surface"};
+
+        const ImageId tex_id{10u};
+        const auto lowered = usd_fe.lower(
+            net, [&](std::string_view, ImageColorSpace) { return tex_id; });
+        expect(lowered.ok(), "UsdPreviewSurface textured lowering failed");
+
+        const auto checker_img = make_ppm_checker_image("usd_checker.ppm", 16u, 16u);
+        const auto st = render_single_object_scene(
+            renderer, *lowered.material, false, {0.02f, 0.02f, 0.02f}, true,
+            SpectrumKind::srgb, checker_img, tex_id);
+        expect(st.mean_r > 0.08 && st.mean_g > 0.08 && st.mean_b < st.mean_g * 0.5,
+               "textured UsdPreviewSurface checkerboard did not tint R/G cleanly");
+        std::cout << "[PASS] UsdPreviewSurface textured (" << backend
+                  << "): rgb=(" << st.mean_r << ", " << st.mean_g << ", " << st.mean_b << ")\n";
+    }
+
+    // 1b. UsdPreviewSurface metallic gold vs emissive blue
+    {
+        UsdShaderNetwork net_metal;
+        net_metal.material_name = "UsdMetal";
+        auto &ps_m = net_metal.add_node("PS", "UsdPreviewSurface");
+        ps_m.inputs["diffuseColor"].value = Vec3f{0.96f, 0.72f, 0.25f};
+        ps_m.inputs["metallic"].value = 1.0f;
+        ps_m.inputs["roughness"].value = 0.25f;
+        net_metal.surface_output = UsdShaderConnection{"PS", "surface"};
+        const auto m_res = usd_fe.lower(net_metal);
+        expect(m_res.ok(), "UsdPreviewSurface metallic lowering failed");
+        const auto st_metal = render_single_object_scene(
+            renderer, *m_res.material, false, {0.12f, 0.12f, 0.12f}, true,
+            SpectrumKind::srgb);
+        expect(st_metal.mean_r > 0.04 && st_metal.mean_r > st_metal.mean_b * 1.4,
+               "metallic UsdPreviewSurface did not produce warm reflection");
+
+        UsdShaderNetwork net_emit;
+        net_emit.material_name = "UsdEmissive";
+        auto &ps_e = net_emit.add_node("PS", "UsdPreviewSurface");
+        ps_e.inputs["diffuseColor"].value = Vec3f{0.05f, 0.05f, 0.05f};
+        ps_e.inputs["emissiveColor"].value = Vec3f{0.15f, 0.35f, 1.8f};
+        net_emit.surface_output = UsdShaderConnection{"PS", "surface"};
+        const auto e_res = usd_fe.lower(net_emit);
+        expect(e_res.ok(), "UsdPreviewSurface emissive lowering failed");
+        const auto st_emit = render_single_object_scene(
+            renderer, *e_res.material, false, {0.0f, 0.0f, 0.0f}, false,
+            SpectrumKind::srgb);
+        expect(st_emit.mean_b > 0.1 && st_emit.mean_b > st_emit.mean_r * 2.0,
+               "emissive UsdPreviewSurface did not emit blue radiance");
+        std::cout << "[PASS] UsdPreviewSurface metallic & emissive (" << backend << ")\n";
+    }
+
+    // 2. MaterialX / OpenPBR dispersive glass under SpectrumKind::xyz3
+    {
+        UsdShaderNetwork net;
+        net.material_name = "OpenPbrDispersiveGlass";
+        auto &opbr = net.add_node("OpenPBR", "ND_open_pbr_surface_surfaceshader");
+        opbr.inputs["transmission_weight"].value = 1.0f;
+        opbr.inputs["transmission_color"].value = Vec3f{0.96f, 0.99f, 1.0f};
+        opbr.inputs["specular_ior"].value = 1.54f;
+        opbr.inputs["specular_roughness"].value = 0.02f;
+        opbr.inputs["transmission_dispersion_abbe_number"].value = 22.0f;
+        net.surface_output = UsdShaderConnection{"OpenPBR", "out"};
+
+        const auto lowered = usd_fe.lower(net);
+        expect(lowered.ok() && lowered.material->dispersion_abbe == 22.0f,
+               "OpenPBR dispersive glass lowering failed");
+
+        SceneDatabase db;
+        const MaterialId glass_id{1u}, back_id{2u}, world_id{3u};
+        const GeometryId box_geom{1u}, back_geom{2u};
+        const InstanceId box_inst{1u}, back_inst{2u};
+        const LightId light_id{1u};
+        const CameraId cam_id{1u};
+
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        d.emplace<UpsertMaterial>(glass_id, *lowered.material);
+        d.emplace<UpsertMaterial>(
+            back_id, dmb.build_diffuse({.name = "Back", .color = {0.85f, 0.75f, 0.65f}}));
+        d.emplace<UpsertMaterial>(
+            world_id,
+            dmb.build_background({.name = "World", .color = {0.35f, 0.35f, 0.4f}, .strength = 1.0f}));
+        d.emplace<SetWorldShader>(world_id);
+        d.emplace<UpsertGeometry>(
+            box_geom, make_closed_box_mesh("GlassBox", {0.7f, 0.35f, 0.7f}, glass_id));
+        d.emplace<UpsertGeometry>(
+            back_geom, make_panel_mesh("BackPanel", 2.0f, 2.0f, back_id));
+        d.emplace<UpsertInstance>(
+            box_inst, InstanceDesc{.name = "Glass", .geometry = box_geom, .transform = Mat4f{}});
+        d.emplace<UpsertInstance>(
+            back_inst,
+            InstanceDesc{.name = "Back",
+                         .geometry = back_geom,
+                         .transform = make_translation(0.0f, 1.4f, 0.0f)});
+        d.emplace<UpsertLight>(
+            light_id,
+            LightDesc{
+                .name = "Key",
+                .type = LightType::point,
+                .transform = make_translation(1.2f, -1.6f, 1.2f),
+                .color = {1.0f, 1.0f, 1.0f},
+                .power = 600.0f,
+                .size = 0.25f});
+        d.emplace<UpsertCamera>(cam_id, make_camera(0.0f, -2.8f, 0.0f));
+        d.emplace<SetActiveCamera>(cam_id);
+        expect(db.apply(d).committed, "OpenPBR scene commit failed");
+
+        const auto st = render_and_stats(renderer, db.snapshot(), SpectrumKind::xyz3, 8u);
+        expect(st.mean_lum() > 0.05,
+               "OpenPBR dispersive glass xyz3 render too dark");
+        std::cout << "[PASS] MaterialX OpenPBR dispersive glass xyz3 (" << backend
+                  << "): lum=" << st.mean_lum() << "\n";
+    }
+
+    // 3. DirectMaterialBuilder: conductor, thin-film, random-walk SSS, principled volume
+    {
+        const auto cond = dmb.build_conductor({
+            .name = "GoldConductor",
+            .use_physical_nk = true,
+            .roughness = 0.14f});
+        const auto st_cond = render_single_object_scene(
+            renderer, cond, false, {0.15f, 0.15f, 0.15f}, true, SpectrumKind::srgb);
+        expect(st_cond.mean_r > 0.04 && st_cond.mean_r > st_cond.mean_b * 1.2,
+               "DirectMaterialBuilder conductor failed warm metal check");
+
+        const auto film = dmb.build_thin_film({
+            .name = "SoapBubbleFilm",
+            .transmissive = true,
+            .base_color = {0.95f, 0.95f, 0.95f},
+            .roughness = 0.03f,
+            .base_ior = 1.45f,
+            .film_thickness_nm = 520.0f,
+            .film_ior = 1.38f,
+            .dispersion_abbe = 30.0f});
+        const auto st_film = render_single_object_scene(
+            renderer, film, true, {0.4f, 0.45f, 0.5f}, true, SpectrumKind::xyz3);
+        expect(st_film.mean_lum() > 0.04,
+               "DirectMaterialBuilder thin-film render failed");
+
+        const auto sss = dmb.build_random_walk_sss({
+            .name = "MarbleSSS",
+            .color = {0.92f, 0.45f, 0.3f},
+            .scale = 0.06f});
+        const auto st_sss = render_single_object_scene(
+            renderer, sss, true, {0.03f, 0.03f, 0.03f}, true, SpectrumKind::srgb);
+        expect(st_sss.mean_r > 0.04 && st_sss.mean_r > st_sss.mean_b * 1.2,
+               "DirectMaterialBuilder random-walk SSS failed");
+
+        const auto vol = dmb.build_principled_volume({
+            .name = "GlowingSmoke",
+            .color = {0.8f, 0.65f, 0.5f},
+            .density = 1.2f,
+            .emission_strength = 1.5f,
+            .emission_color = {0.95f, 0.5f, 0.2f}});
+        const auto st_vol = render_single_object_scene(
+            renderer, vol, true, {0.01f, 0.01f, 0.01f}, false, SpectrumKind::srgb);
+        expect(st_vol.mean_r > 0.03 && st_vol.mean_r > st_vol.mean_b * 1.2,
+               "DirectMaterialBuilder principled volume on closed cube failed");
+
+        std::cout << "[PASS] DirectMaterialBuilder conductor/thin_film/sss/volume ("
+                  << backend << ")\n";
+    }
+
+    return 0;
+}

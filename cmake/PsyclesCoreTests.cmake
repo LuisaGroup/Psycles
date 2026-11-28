@@ -42,6 +42,18 @@ if(PSYCLES_BUILD_TESTS)
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.film_post_processor COMMAND psycles_film_post_processor_tests)
 
+    add_executable(psycles_shader_frontends_tests tests/test_shader_frontends.cpp)
+    target_link_libraries(psycles_shader_frontends_tests
+        PRIVATE
+            Psycles::contract
+            Psycles::frontend_blender)
+    target_compile_features(psycles_shader_frontends_tests PRIVATE cxx_std_20)
+    set_target_properties(
+        psycles_shader_frontends_tests
+        PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME psycles.shader_frontends COMMAND psycles_shader_frontends_tests)
+
     add_executable(psycles_tests tests/test_main.cpp)
     target_link_libraries(psycles_tests PRIVATE Psycles::core)
     target_compile_features(psycles_tests PRIVATE cxx_std_20)
