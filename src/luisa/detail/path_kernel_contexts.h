@@ -316,6 +316,8 @@ struct ClosestPathEvent {
     // same predicate: EmissionSampling::NONE remains visibly emissive but has
     // no competing light-sampling PDF.
     Bool surface_may_emit;
+    UInt surface_shader_id{0u};
+    Bool has_surface_shader_id{false};
 };
 
 struct VolumeSegmentEvent {
@@ -409,6 +411,8 @@ struct DirectLightingContext {
     PathBounceContext &bounce;
     SurfaceGeometryContext &surface;
     SurfaceShadingState &shading;
+    Bool opaque_upper_hemisphere_only{false};
+    Float3 opaque_upper_hemisphere_normal{make_float3(0.0f)};
 };
 
 // Cycles' LightSample-equivalent state after one emitter-specific proposal

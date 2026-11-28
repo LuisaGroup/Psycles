@@ -485,6 +485,25 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             _data->any_intersectable_light_indirect_mis;
 
         _data->background = to_luisa(analytic_lights.background);
+        if (_data->cycles_background_shader_id != ~0u && _data->cycles_svm) {
+            if (_data->environment_emission_is_constant) {
+                const auto &shader = _data->cycles_svm->compilation.kernel_shaders.at(
+                    _data->cycles_background_shader_id & cycles_svm::shader_mask);
+                const float total_x =
+                    _data->background.x + shader.constant_emission.x;
+                const float total_y =
+                    _data->background.y + shader.constant_emission.y;
+                const float total_z =
+                    _data->background.z + shader.constant_emission.z;
+                _data->environment_emission_is_zero =
+                    total_x == 0.0f && total_y == 0.0f && total_z == 0.0f;
+            }
+        } else if (_data->environment_emission_is_constant) {
+            _data->environment_emission_is_zero =
+                _data->background.x == 0.0f &&
+                _data->background.y == 0.0f &&
+                _data->background.z == 0.0f;
+        }
         _data->light_count = analytic_lights.regular_count;
         _data->light_type_mask = new_light_type_mask;
         _data->has_caustics_lights = new_has_caustics_lights;
@@ -524,6 +543,8 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
                           luisa::span{obj_img.object_flags});
         }
         auto emissive_triangles_upload = _delta_state->emissive_triangles;
+        auto emissive_triangle_geometries_upload =
+            _delta_state->emissive_triangle_geometries;
         const bool reused_all = update_scene_lights_in_place(
             _data,
             stream,
@@ -532,6 +553,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
              .light_distribution_count = _data->light_distribution_count,
              .lights = analytic_lights.device_lights,
              .emissive_triangles = emissive_triangles_upload,
+             .emissive_triangle_geometries = emissive_triangle_geometries_upload,
              .light_distribution = light_sampling.distribution,
              .light_tree_nodes = light_sampling.tree_nodes,
              .light_tree_emitters = light_sampling.tree_emitters,

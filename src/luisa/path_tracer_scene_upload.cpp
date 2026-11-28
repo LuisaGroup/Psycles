@@ -44,6 +44,10 @@ void provide_inert_storage(SceneTableUploadInput input) {
     if (input.emissive_triangles.empty()) {
         input.emissive_triangles.emplace_back(EmissiveTriangleGpu{});
     }
+    if (input.emissive_triangle_geometries.empty()) {
+        input.emissive_triangle_geometries.emplace_back(
+            EmissiveTriangleGeometryGpu{});
+    }
     if (input.geometry_materials.empty()) {
         input.geometry_materials.emplace_back(inert_material_binding());
     }
@@ -348,6 +352,19 @@ bool prepare_light_buffer(luisa::compute::Device &device,
     return reused;
 }
 
+template<typename T>
+bool prepare_optional_light_buffer(luisa::compute::Device &device,
+                                   std::optional<Buffer<T>> &buffer,
+                                   std::size_t required_size,
+                                   bool force_recreate) {
+    const bool reused = !force_recreate && buffer.has_value() &&
+                        buffer->size() == required_size;
+    if (!reused) {
+        buffer.emplace(device.create_buffer<T>(required_size));
+    }
+    return reused;
+}
+
 template<typename InputLike>
 bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
                                const InputLike &input,
@@ -366,9 +383,15 @@ bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
     all_reused &= prepare_light_buffer(
         scene->device, scene->emissive_triangle_buffer,
         input.emissive_triangles.size(), force_recreate);
+    all_reused &= prepare_optional_light_buffer(
+        scene->device, scene->emissive_triangle_geometry_buffer,
+        input.emissive_triangle_geometries.size(), force_recreate);
     all_reused &= prepare_light_buffer(
         scene->device, scene->light_distribution_buffer,
         input.light_distribution.size(), force_recreate);
+    all_reused &= prepare_optional_light_buffer(
+        scene->device, scene->light_distribution_payload_buffer,
+        guide.light_distribution_payload.size(), force_recreate);
     all_reused &= prepare_light_buffer(
         scene->device, scene->light_distribution_cdf_buffer,
         guide.light_distribution_cdf.size(), force_recreate);
@@ -408,8 +431,12 @@ void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
                   luisa::span{guide.intersectable_light_indices})
            << scene->emissive_triangle_buffer.copy_from(
                   luisa::span{input.emissive_triangles})
+           << scene->emissive_triangle_geometry_buffer->copy_from(
+                  luisa::span{input.emissive_triangle_geometries})
            << scene->light_distribution_buffer.copy_from(
                   luisa::span{input.light_distribution})
+           << scene->light_distribution_payload_buffer->copy_from(
+                  luisa::span{guide.light_distribution_payload})
            << scene->light_distribution_cdf_buffer.copy_from(
                   luisa::span{guide.light_distribution_cdf})
            << scene->light_distribution_cdf_guide_buffer.copy_from(
@@ -550,11 +577,22 @@ build_intersectable_lights_and_guide(
         out.intersectable_light_indices.emplace_back(0u);
     }
 
+    out.light_distribution_payload.reserve(light_distribution.size());
+    for (const auto &entry : light_distribution) {
+        out.light_distribution_payload.emplace_back(LightDistributionPayloadGpu{
+            .selection_pdf = entry.selection_pdf,
+            .kind = entry.kind,
+            .index = entry.index,
+            .emitter_id = entry.emitter_id});
+    }
     out.light_distribution_cdf.reserve(light_distribution.size());
     for (const auto &entry : light_distribution) {
         out.light_distribution_cdf.emplace_back(entry.cumulative);
     }
-    constexpr std::uint32_t k_light_dist_guide_bins = 8192u;
+    const std::uint32_t k_light_dist_guide_bins =
+        light_distribution_count > 65536u
+            ? 65536u
+            : (light_distribution_count > 16384u ? 32768u : 8192u);
     std::uint32_t guide_bins = 0u;
     if (light_distribution_count > 64u &&
         out.light_distribution_cdf.size() >
@@ -600,6 +638,7 @@ bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
                                   SceneLightTableUpdateInput input) {
     ensure_non_empty_light_vector(input.lights);
     ensure_non_empty_light_vector(input.emissive_triangles);
+    ensure_non_empty_light_vector(input.emissive_triangle_geometries);
     ensure_non_empty_light_vector(input.light_distribution);
     ensure_non_empty_light_vector(input.light_tree_nodes);
     ensure_non_empty_light_vector(input.light_tree_emitters);
@@ -758,9 +797,12 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     scene->any_intersectable_light_camera_visible =
         light_guide.any_intersectable_light_camera_visible;
     scene->any_intersectable_light_indirect_mis =
+    scene->any_intersectable_light_indirect_mis =
         light_guide.any_intersectable_light_indirect_mis;
     scene->light_distribution_cdf_guide_bins =
         light_guide.light_distribution_cdf_guide_bins;
+    scene->emissive_triangle_geometry_has_packed_meta =
+        input.emissive_triangle_geometry_has_packed_meta;
     (void)prepare_all_light_buffers(scene, input, light_guide, true);
 
     stream << scene->geometry_buffer.copy_from(luisa::span{input.geometries})

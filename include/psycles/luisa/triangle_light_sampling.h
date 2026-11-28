@@ -14,6 +14,7 @@ struct TriangleLightSampleInput {
     luisa::compute::Float3 p1;
     luisa::compute::Float3 p2;
     luisa::compute::Float2 random;
+    bool warp_uniform_branch{false};
 };
 
 struct TriangleLightSample {

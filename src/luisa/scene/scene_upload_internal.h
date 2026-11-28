@@ -50,6 +50,8 @@ struct SceneDeltaHostState {
     std::map<contract::InstanceId, InstanceDeltaRecord> instances;
     luisa::vector<InstanceGpu> instance_gpu;
     luisa::vector<EmissiveTriangleGpu> emissive_triangles;
+    luisa::vector<EmissiveTriangleGeometryGpu> emissive_triangle_geometries;
+    bool emissive_triangle_geometry_has_packed_meta{true};
     std::vector<float> emissive_triangle_areas;
     std::vector<GeometryUpload> light_tree_uploads;
     bool include_environment{false};
@@ -97,6 +99,8 @@ struct SceneUploadBuildState {
     bool has_ambient_occlusion_object_distance{false};
     luisa::vector<MaterialBindingGpu> override_materials;
     luisa::vector<EmissiveTriangleGpu> emissive_triangles;
+    luisa::vector<EmissiveTriangleGeometryGpu> emissive_triangle_geometries;
+    bool emissive_triangle_geometry_has_packed_meta{true};
     std::vector<float> emissive_triangle_areas;
     luisa::vector<CausticsCasterTriangleGpu> caustics_caster_tris;
     luisa::vector<CausticsCasterObjectGpu> caustics_caster_objs;

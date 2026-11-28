@@ -450,6 +450,9 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   if (std::getenv("PSYCLES_DUMP_COROUTINE_FRAME") != nullptr) {
     t.dump_coroutine_frame = true;
   }
+  if (const auto v = parse_env_bool("PSYCLES_INLINE_CONSTANT_BACKGROUND")) {
+    t.inline_constant_background = *v;
+  }
   if (const auto v = parse_env_bool("PSYCLES_MEGAKERNEL_STAGE_PROFILE")) {
     t.megakernel_stage_profile = *v;
   }

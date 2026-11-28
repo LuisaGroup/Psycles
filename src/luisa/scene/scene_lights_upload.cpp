@@ -46,10 +46,24 @@ bool upload_scene_lights(SceneUploadBuildState &state,
             data->cycles_background_shader_id & cycles_svm::shader_mask);
         data->environment_emission_is_constant =
             (shader.flags & compiler::cycles_svm::SD_HAS_CONSTANT_EMISSION) != 0;
+        if (data->environment_emission_is_constant) {
+            const float total_x = data->background.x + shader.constant_emission.x;
+            const float total_y = data->background.y + shader.constant_emission.y;
+            const float total_z = data->background.z + shader.constant_emission.z;
+            data->environment_emission_is_zero =
+                total_x == 0.0f && total_y == 0.0f && total_z == 0.0f;
+        } else {
+            data->environment_emission_is_zero = false;
+        }
     } else {
         data->environment_emission_is_constant =
             !data->environment_texture_slot && data->environment_suns.empty() &&
             !data->nishita_environment;
+        data->environment_emission_is_zero =
+            data->environment_emission_is_constant &&
+            data->background.x == 0.0f &&
+            data->background.y == 0.0f &&
+            data->background.z == 0.0f;
     }
 
     bool world_is_spatially_varying = false;
@@ -110,6 +124,9 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     auto &delta = *state.delta_state;
     delta.instance_gpu = state.instances;
     delta.emissive_triangles = state.emissive_triangles;
+    delta.emissive_triangle_geometries = state.emissive_triangle_geometries;
+    delta.emissive_triangle_geometry_has_packed_meta =
+        state.emissive_triangle_geometry_has_packed_meta;
     delta.emissive_triangle_areas = state.emissive_triangle_areas;
 
     const auto table_upload = SceneTableUploadComponent{}.upload(
@@ -123,6 +140,9 @@ bool upload_scene_lights(SceneUploadBuildState &state,
          .override_materials = state.override_materials,
          .lights = analytic_lights.device_lights,
          .emissive_triangles = state.emissive_triangles,
+         .emissive_triangle_geometries = state.emissive_triangle_geometries,
+         .emissive_triangle_geometry_has_packed_meta =
+             state.emissive_triangle_geometry_has_packed_meta,
          .light_distribution = light_sampling.distribution,
          .light_tree_nodes = light_sampling.tree_nodes,
          .light_tree_emitters = light_sampling.tree_emitters,

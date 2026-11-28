@@ -68,6 +68,7 @@ struct RenderTuningConfig {
   float wavefront_refill_ratio{0.5f};
   std::optional<std::uint32_t> wavefront_refill_threshold;
   std::optional<bool> post_closure_order;
+  bool inline_constant_background{true};
   std::optional<std::uint32_t> shadow_chain_max_rounds;
 
   // Megakernel, SIMD, and host thread configuration.

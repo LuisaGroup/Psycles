@@ -63,7 +63,8 @@ TriangleLightSampling::from_position(
             input.p0,
             input.p1,
             input.p2,
-            input.random);
+            input.random,
+            input.warp_uniform_branch);
     return {
         .position = sample.position,
         .barycentric = sample.barycentric,

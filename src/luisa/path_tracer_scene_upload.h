@@ -54,6 +54,8 @@ struct SceneTableUploadInput {
     luisa::vector<MaterialBindingGpu> &override_materials;
     luisa::vector<LightGpu> &lights;
     luisa::vector<EmissiveTriangleGpu> &emissive_triangles;
+    luisa::vector<EmissiveTriangleGeometryGpu> &emissive_triangle_geometries;
+    bool emissive_triangle_geometry_has_packed_meta{false};
     luisa::vector<LightDistributionGpu> &light_distribution;
     luisa::vector<LightTreeNodeGpu> &light_tree_nodes;
     luisa::vector<LightTreeEmitterGpu> &light_tree_emitters;
@@ -78,6 +80,7 @@ struct SceneLightTableUpdateInput {
     std::uint32_t light_distribution_count{0u};
     luisa::vector<LightGpu> &lights;
     luisa::vector<EmissiveTriangleGpu> &emissive_triangles;
+    luisa::vector<EmissiveTriangleGeometryGpu> &emissive_triangle_geometries;
     luisa::vector<LightDistributionGpu> &light_distribution;
     luisa::vector<LightTreeNodeGpu> &light_tree_nodes;
     luisa::vector<LightTreeEmitterGpu> &light_tree_emitters;
@@ -94,6 +97,7 @@ struct IntersectableLightsAndGuide {
     std::uint32_t intersectable_light_type_mask{0u};
     bool any_intersectable_light_camera_visible{false};
     bool any_intersectable_light_indirect_mis{false};
+    luisa::vector<LightDistributionPayloadGpu> light_distribution_payload;
     luisa::vector<float> light_distribution_cdf;
     luisa::vector<luisa::uint> light_distribution_cdf_guide;
     std::uint32_t light_distribution_cdf_guide_bins{0u};

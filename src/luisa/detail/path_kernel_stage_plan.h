@@ -21,7 +21,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -40,6 +39,7 @@ class CausticsTaskSink;
 struct CausticsTaskEvaluator;
 class DirectLightTraceRecorder;
 struct MegakernelStageProfileState;
+struct PathSurfaceBucketPlan;
 
 using RenderKernelSignature = void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                                    Buffer<luisa::float4>, Buffer<luisa::float4>,
@@ -105,6 +105,7 @@ struct PathKernelConfig {
   // PathKernelPipeline in both cases.
   std::shared_ptr<const DirectLightTaskSink> direct_light_task_sink;
   std::shared_ptr<const CausticsTaskSink> caustics_task_sink;
+  std::shared_ptr<const PathSurfaceBucketPlan> cached_surface_buckets;
     std::uint32_t volume_stack_size{};
     std::uint32_t transparent_max_bounces{~0u};
     std::uint32_t max_volume_shadow_steps{1024u};
@@ -133,6 +134,7 @@ struct PathKernelConfig {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    bool transparent_background{true};
 
     [[nodiscard]] bool is_spectral() const noexcept {
         return spectrum && spectrum->is_spectral();
@@ -163,6 +165,16 @@ struct PathKernelConfig {
         return caustics_method == contract::CausticsMethod::sms &&
                scene && scene->scene_has_mnee_caustics() &&
                scene->caustics_caster_triangle_count > 0u;
+    }
+    [[nodiscard]] bool inline_constant_background() const noexcept {
+        if (!staged_surface_sort_annotation || path_trace_enabled || !scene) {
+            return false;
+        }
+        if (!scene->environment_emission_is_constant ||
+            scene->environment_in_light_distribution) {
+            return false;
+        }
+        return tuning.inline_constant_background;
     }
 };
 

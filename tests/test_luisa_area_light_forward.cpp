@@ -42,7 +42,10 @@ using EmissiveProposalFunction =
         UInt,
         Float3,
         Float2,
-        Float) const noexcept;
+        Float,
+        bool,
+        std::optional<Float3>,
+        std::optional<Bool>) const noexcept;
 using EmissiveConstantEvaluationFunction =
     Float3 (EmissiveTriangleComponent::*)(
         PathSampleContext &,

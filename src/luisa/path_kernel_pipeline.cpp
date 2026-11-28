@@ -18,7 +18,6 @@
 #include <psycles/sampling/light_distribution.h>
 
 #include <charconv>
-#include <cstdlib>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -316,6 +315,12 @@ DirectLightTransportState emit_direct_light_nee(
   bounce_random.with_active_state(
       sample, has_evaluable_bsdf, [&](PathBounceRandomState &random) {
         bounce.random_state = &random;
+        if (!config.path_trace_enabled && lighting.shading.populated_surface) {
+          const auto guard =
+              lighting.shading.populated_surface->opaque_upper_hemisphere();
+          lighting.opaque_upper_hemisphere_only = guard.valid;
+          lighting.opaque_upper_hemisphere_normal = guard.normal;
+        }
         if (config.use_light_tree) {
           random.selected_light = config.light_tree.surface_sample(
               random.light_sample.z, lighting.surface.hit_position,
@@ -465,7 +470,14 @@ DirectLightTransportState emit_direct_light_nee(
         auto evaluation = SurfaceEvaluation::zero(
             config.spectrum.get(),
             config.scene && config.scene->has_dispersive_materials);
-        $if(direct_light.valid) {
+        const auto eval_active =
+            !config.path_trace_enabled
+                ? (direct_light.valid &
+                   !(lighting.opaque_upper_hemisphere_only &
+                     (dot(direct_light.direction,
+                          lighting.opaque_upper_hemisphere_normal) < 0.0f)))
+                : direct_light.valid;
+        $if(eval_active) {
           if (prof != nullptr) {
             prof->bump(MegakernelStageProfileState::count_nee_evals);
           }
@@ -474,7 +486,7 @@ DirectLightTransportState emit_direct_light_nee(
               lighting.surface.point, direct_light.direction,
               lighting.surface.path_surface_query, direct_light.shader_flags);
         };
-        $if(direct_light.valid) {
+        $if(eval_active) {
           const auto cycles_mis_weight =
               config.light_transport.nee_light_weight(
                   direct_light.pdf,
@@ -660,7 +672,9 @@ public:
       }
       if (direct_lighting_plan.transport_stage_count() != 0u) {
         direct_light_transport = make_direct_light_transport_stage(
-            direct_light_trace, make_direct_light_task_evaluator(config),
+            direct_light_trace,
+            make_direct_light_task_evaluator(
+                config, !static_cast<bool>(config.direct_light_task_sink)),
             config.direct_light_task_sink, config.path_trace_enabled);
       }
       if (config.caustics_active() && !config.caustics_task_sink) {
@@ -735,6 +749,13 @@ void PathKernelPipeline::emit(
     Bool search_events = true;
     Bool path_terminated = false;
     Bool volume_scattered = false;
+    const bool can_reuse_closest_shader_id =
+        (_impl->volume_segment == nullptr) && !sample.vt_wait_resident &&
+        (pipeline_config.scene != nullptr) &&
+        (pipeline_config.scene->cycles_svm != nullptr) &&
+        (pipeline_config.scene->cycles_svm->geometry != nullptr) &&
+        pipeline_config.scene->cycles_svm->kernel_shader_buffer.has_value();
+    UInt cached_surface_shader_id = 0u;
     $while(search_events & !path_terminated) {
       suspend_before_closest_intersection(
           cut_policy, static_cast<bool>(_impl->subsurface_transport),
@@ -750,6 +771,11 @@ void PathKernelPipeline::emit(
         prof->bump(MegakernelStageProfileState::count_closest_traces);
       }
       auto event = _impl->closest_event->emit(bounce, previous_analytic_light);
+      if (can_reuse_closest_shader_id) {
+        $if(event.surface) {
+          cached_surface_shader_id = event.surface_shader_id;
+        };
+      }
       if (prof != nullptr) {
         prof->enter(MegakernelStageProfileState::stage_volume_and_background);
       }
@@ -773,12 +799,16 @@ void PathKernelPipeline::emit(
         auto emit_background_stage = [&]() noexcept {
           search_events = false;
           $if(event.background) {
-            emit_with_vt_retry(
-                sample,
-                [&]() noexcept {
-                  maybe_suspend(is_coro, path_transition::shade_background);
-                },
-                [&]() noexcept { _impl->background->emit(event); });
+            if (pipeline_config.inline_constant_background()) {
+              _impl->background->emit(event);
+            } else {
+              emit_with_vt_retry(
+                  sample,
+                  [&]() noexcept {
+                    maybe_suspend(is_coro, path_transition::shade_background);
+                  },
+                  [&]() noexcept { _impl->background->emit(event); });
+            }
             path_terminated = true;
           };
         };
@@ -1044,13 +1074,26 @@ void PathKernelPipeline::emit(
         }
       };
 
+      const auto emit_surface_shader_id = [&]() noexcept -> UInt {
+        if (can_reuse_closest_shader_id) {
+          if (_impl->subsurface_transport != nullptr) {
+            UInt resolved = cached_surface_shader_id;
+            $if(bounce.subsurface_exit) {
+              resolved = _impl->surface_queue_key->emit(scene, bounce.hit);
+            };
+            return resolved;
+          }
+          return cached_surface_shader_id;
+        }
+        return _impl->surface_queue_key->emit(scene, bounce.hit);
+      };
+
       const auto emit_single_surface_suspend = [&]() noexcept {
         if (!is_coro) {
           return;
         }
         if (_impl->surface_queue_key) {
-          const auto surface_queue_key =
-              _impl->surface_queue_key->emit(scene, bounce.hit);
+          const auto surface_queue_key = emit_surface_shader_id();
           if (config.staged_surface_sort_annotation) {
             $suspend(path_transition::shade_surface,
                      make_surface_sort_annotation(
@@ -1153,7 +1196,7 @@ void PathKernelPipeline::emit(
         };
 
         if (use_multi_bucket) {
-          const auto shader_id = _impl->surface_queue_key->emit(scene, bounce.hit);
+          const auto shader_id = emit_surface_shader_id();
           const auto bucket_idx = bucket_plan.emit_bucket_index(shader_id);
           dispatch_bucket_tree(
               dispatch_bucket_tree, bucket_idx, 0u, bucket_plan.buckets.size(),
@@ -1292,7 +1335,7 @@ void PathKernelPipeline::emit(
         };
 
         if (use_multi_bucket) {
-          const auto shader_id = _impl->surface_queue_key->emit(scene, bounce.hit);
+          const auto shader_id = emit_surface_shader_id();
           const auto bucket_idx = bucket_plan.emit_bucket_index(shader_id);
           Bool vt_outer_break = false;
           Bool vt_outer_continue = false;

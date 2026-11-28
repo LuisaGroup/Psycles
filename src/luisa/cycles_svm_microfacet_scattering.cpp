@@ -610,7 +610,7 @@ template<MicrofacetDistribution Distribution>
     const Float3 raw_h = eta_k * wo + wi;
     const Float len2_k = dot(raw_h, raw_h);
     $if(len2_k > 1.0e-12f) {
-      const Float inv_k = 1.0f / sqrt(len2_k);
+      const Float inv_k = rsqrt(len2_k);
       const Float3 h_k = select(-raw_h, raw_h, eta_k < 1.0f) * inv_k;
       const Float chi = dot(h_k, wi);
       const Float cho = dot(h_k, wo);
@@ -803,7 +803,7 @@ template<MicrofacetDistribution Distribution>
                    is_transmission);
         const Float len2_h = dot(raw_h, raw_h);
         $if(len2_h > 1.0e-12f) {
-          const Float inverse_half_length = 1.0f / sqrt(len2_h);
+          const Float inverse_half_length = rsqrt(len2_h);
           const Float3 half_vector = raw_h * inverse_half_length;
           const auto cosine_normal_half = dot(normal, half_vector);
           const auto cosine_half_incoming = dot(half_vector, wi);

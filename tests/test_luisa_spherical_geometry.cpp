@@ -84,7 +84,8 @@ int main(int argc, char **argv) {
         device.create_buffer<luisa::float4>(triangle_random.size());
     auto sample_d_buffer =
         device.create_buffer<luisa::float4>(triangle_random.size());
-    Kernel1D sample_triangle = [](BufferFloat2 randoms,
+    const bool warp_uniform_branch = device.compute_warp_size() > 1u;
+    Kernel1D sample_triangle = [warp_uniform_branch](BufferFloat2 randoms,
                                   BufferFloat4 sample_a,
                                   BufferFloat4 sample_b,
                                   BufferFloat4 sample_c,
@@ -97,7 +98,7 @@ int main(int argc, char **argv) {
         const auto p1 = make_float3(2.0f, -2.0f, z);
         const auto p2 = make_float3(0.0f, 2.0f, z);
         const auto result = spherical_geometry::sample_triangle(
-            reference, p0, p1, p2, randoms.read(index));
+            reference, p0, p1, p2, randoms.read(index), warp_uniform_branch);
         const auto forward = spherical_geometry::triangle_directional_pdf(
             reference, result.position, p0, p1, p2);
         sample_a.write(index,
