@@ -241,8 +241,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
-       .wavefront_frame_capacity = std::max<std::uint32_t>(size * size * 4u, 4096u),
-       .max_samples_per_dispatch = spp}};
+       .wavefront_frame_capacity = std::max<std::uint32_t>(size * size * 4u, 4096u)}};
   auto compiled = renderer.compile_scene(scene);
   if (!compiled.ok()) {
     for (const auto &d : compiled.diagnostics) {

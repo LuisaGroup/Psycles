@@ -62,8 +62,7 @@ bool camera_integration(Device &device, const Oracle &oracle) {
       b::LuisaPathTracerBackend renderer{Device{device.impl_shared()},
                                          {.next_event_estimation = nee,
                                           .scheduler = scheduler,
-                                          .wavefront_frame_capacity = 32u,
-                                          .max_samples_per_dispatch = 4u}};
+                                          .wavefront_frame_capacity = 32u}};
       auto compiled = renderer.compile_scene(scene);
       for (const auto &d : compiled.diagnostics) {
         std::cerr << d.message << '\n';

@@ -792,7 +792,6 @@ struct ImageDiffMetrics {
        .enable_fast_math = true,
        .scheduler = scheduler,
        .wavefront_frame_capacity = 4096u,
-       .max_samples_per_dispatch = spp,
        .virtual_texture_cache = vt_options}};
   const auto compilation = renderer.compile_scene(scene);
   for (const auto &d : compilation.diagnostics) {

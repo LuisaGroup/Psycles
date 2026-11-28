@@ -384,18 +384,6 @@ struct LuisaPathTracerOptions {
   std::uint32_t persistent_fetch_size{1u};
   bool persistent_shared_memory_soa{true};
   bool persistent_global_memory_extension{true};
-  // Each batch is submitted and synchronized independently. Per-sample
-  // schedulers launch this as dispatch.z; the serial megakernel uses the
-  // same runtime value as its loop bound. It is never part of shader AST or
-  // cache identity. Setting it to one is the deterministic diagnostic path:
-  // each pixel has only one atomic contributor between stream barriers, so
-  // exact hashes remain meaningful. Zero is invalid.
-  std::uint32_t max_samples_per_dispatch{64u};
-  // Upper bound on pixel/sample work submitted in one kernel dispatch.
-  // Backends without a practical watchdog use the unbounded default;
-  // Metal and Vulkan apply a conservative device-safe cap.
-  std::uint32_t max_pixel_samples_per_dispatch{
-      std::numeric_limits<std::uint32_t>::max()};
   // Diagnostic-only, observational trace. The kernel writes this fixed
   // schema only for the requested full-film pixel and absolute sample.
   std::optional<LuisaPathTraceRequest> path_trace;

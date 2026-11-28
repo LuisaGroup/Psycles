@@ -1,5 +1,4 @@
 #include "path_tracer_internal.h"
-#include "path_tracer_backend_policy.h"
 
 #include <charconv>
 #include <cstdlib>
@@ -10,21 +9,6 @@ namespace psycles::luisa_backend {
 using namespace detail;
 
 namespace {
-
-[[nodiscard]] std::optional<std::uint32_t>
-env_max_pixel_samples_per_dispatch() noexcept {
-    const auto *raw = std::getenv("PSYCLES_MAX_PIXEL_SAMPLES_PER_DISPATCH");
-    if (raw == nullptr || *raw == '\0') {
-        return std::nullopt;
-    }
-    const std::string_view sv{raw};
-    std::uint32_t val = 0u;
-    const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), val);
-    if (ec != std::errc{} || ptr != sv.data() + sv.size() || val == 0u) {
-        return std::nullopt;
-    }
-    return val;
-}
 
 [[nodiscard]] std::optional<bool>
 env_bool_override(const char *name) noexcept {
@@ -237,21 +221,6 @@ LuisaPathTracerBackend::LuisaPathTracerBackend(
     LuisaPathTracerOptions options) noexcept
     : _device{std::move(device)},
       _options{options} {
-    if (_device) {
-        const bool is_wavefront =
-            _options.scheduler == LuisaPathScheduler::wavefront ||
-            _options.scheduler == LuisaPathScheduler::wavefront_staged ||
-            _options.scheduler == LuisaPathScheduler::wavefront_graph;
-        _options.max_pixel_samples_per_dispatch =
-            std::min(
-                _options.max_pixel_samples_per_dispatch,
-                backend_max_pixel_samples_per_dispatch(
-                    _device.backend_name(), is_wavefront));
-    }
-    if (const auto env_limit = env_max_pixel_samples_per_dispatch()) {
-        _options.max_pixel_samples_per_dispatch =
-            std::min(_options.max_pixel_samples_per_dispatch, *env_limit);
-    }
     apply_virtual_texture_env_overrides(_options.virtual_texture_cache);
     apply_direct_mip_env_overrides(_options.direct_texture_mip_mode);
 }
@@ -264,8 +233,6 @@ LuisaPathTracerBackend::create_session(
         static_cast<const LuisaCompiledScene &>(scene);
     if (settings.full_extent.width == 0u ||
         settings.full_extent.height == 0u ||
-        _options.max_samples_per_dispatch == 0u ||
-        _options.max_pixel_samples_per_dispatch == 0u ||
         !valid_scheduler_options(_options)) {
         return nullptr;
     }

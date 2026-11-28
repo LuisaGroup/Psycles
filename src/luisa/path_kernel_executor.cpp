@@ -7,7 +7,8 @@
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
 #include "cycles_surface_sort.h"
-#include "sample_dispatch_partition.h"
+#include "path_tracer_backend_policy.h"
+#include "scheduler_tiling.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_profile.h"
 
@@ -123,6 +124,64 @@ bind_path_program(Program &program,
                  dispatch.filter_table, dispatch.parameters);
 }
 
+[[nodiscard]] PathKernelDispatch slice_dispatch_for_tile(
+    const PathKernelDispatch &base, const SchedulerTile &tile) noexcept {
+  auto tiled = base;
+  tiled.parameters.window_y += tile.first_row;
+  const auto px_off = static_cast<std::size_t>(tile.first_pixel);
+  const auto px_cnt = static_cast<std::size_t>(tile.pixel_count);
+  tiled.combined = base.combined.subview(px_off, px_cnt);
+  tiled.normal = base.normal.subview(px_off, px_cnt);
+  tiled.albedo = base.albedo.subview(px_off, px_cnt);
+  const auto light_off = px_off * light_pass_buffer_count;
+  const auto light_cnt = px_cnt * light_pass_buffer_count;
+  if (base.light_passes.size() >= light_off + light_cnt) {
+    tiled.light_passes = base.light_passes.subview(light_off, light_cnt);
+  }
+  tiled.sample_count = base.sample_count.subview(px_off, px_cnt);
+  const auto vg_raw_off = px_off * volume_guiding::raw_pixel_stride;
+  const auto vg_raw_cnt = px_cnt * volume_guiding::raw_pixel_stride;
+  if (base.volume_guiding_raw.size() >= vg_raw_off + vg_raw_cnt) {
+    tiled.volume_guiding_raw =
+        base.volume_guiding_raw.subview(vg_raw_off, vg_raw_cnt);
+  }
+  const auto vg_den_off = px_off * volume_guiding::denoised_pixel_stride;
+  const auto vg_den_cnt = px_cnt * volume_guiding::denoised_pixel_stride;
+  if (base.volume_guiding_denoised.size() >= vg_den_off + vg_den_cnt) {
+    tiled.volume_guiding_denoised =
+        base.volume_guiding_denoised.subview(vg_den_off, vg_den_cnt);
+  }
+  tiled.sample_first = tile.sample_first;
+  tiled.samples = tile.sample_count;
+  tiled.height = tile.row_count;
+  tiled.pixel_count = tile.pixel_count;
+  return tiled;
+}
+
+template <typename SchedulerConfig>
+void populate_common_wavefront_scheduler_config(
+    SchedulerConfig &scheduler_config, const PathKernelConfig &path,
+    const PathKernelExecutorConfig &config,
+    std::uint32_t execution_block_size, bool vt_active) noexcept {
+  scheduler_config.thread_count = config.wavefront_frame_capacity;
+  scheduler_config.execution_block_size = execution_block_size;
+  scheduler_config.shader_compile_threads =
+      std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
+  if (const auto *override_threads =
+          std::getenv("PSYCLES_SHADER_COMPILE_THREADS")) {
+    const auto parsed = static_cast<std::uint32_t>(
+        std::strtoul(override_threads, nullptr, 10));
+    if (parsed != 0u) {
+      scheduler_config.shader_compile_threads = parsed;
+    }
+  }
+  scheduler_config.shader_option = config.shader_option;
+  if (vt_active && path.scene->virtual_texture_cache->async_worker_enabled()) {
+    scheduler_config.max_async_in_flight_batches =
+        path.scene->virtual_texture_cache->async_batch_slots();
+  }
+}
+
 void validate_surface_queue_hint_abi(
     const RenderCoroutine &coroutine) noexcept {
     const auto *surface_node =
@@ -227,12 +286,16 @@ void validate_cycles_stage_partition_abi(
     const auto surface_buckets = make_path_surface_bucket_plan(path);
     auto coroutine = build_path_coroutine(
         path, PathCoroutineCutPolicy::cycles_wavefront);
-    validate_cycles_stage_partition_abi(
-        coroutine, stage_plan, surface_buckets, path.volume_state != nullptr,
-        path.has_subsurface,
-        !path.path_trace_enabled &&
-            path.direct_light_task_sink == nullptr &&
-            stage_plan.direct_lighting.transport_stage_count() != 0u);
+    const auto caps =
+        path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
+    if (caps.uses_cycles_stage_partition) {
+      validate_cycles_stage_partition_abi(
+          coroutine, stage_plan, surface_buckets, path.volume_state != nullptr,
+          path.has_subsurface,
+          !path.path_trace_enabled &&
+              path.direct_light_task_sink == nullptr &&
+              stage_plan.direct_lighting.transport_stage_count() != 0u);
+    }
     return coroutine;
 }
 
@@ -260,16 +323,21 @@ private:
     RenderSerialCompiledShader _shader;
     std::optional<luisa::compute::Buffer<luisa::ulong>> _profile_buffer;
     bool _simd_sample_parallel{false};
+    std::uint32_t _max_pixel_samples{
+        std::numeric_limits<std::uint32_t>::max()};
 
 public:
   SerialMegakernelExecutor(
       RenderSerialCompiledShader shader,
       std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer =
           std::nullopt,
-      bool simd_sample_parallel = false) noexcept
+      bool simd_sample_parallel = false,
+      std::uint32_t max_pixel_samples =
+          std::numeric_limits<std::uint32_t>::max()) noexcept
       : _shader{std::move(shader)},
         _profile_buffer{std::move(profile_buffer)},
-        _simd_sample_parallel{simd_sample_parallel} {}
+        _simd_sample_parallel{simd_sample_parallel},
+        _max_pixel_samples{std::max(1u, max_pixel_samples)} {}
 
   [[nodiscard]] LuisaPathScheduler scheduler() const noexcept override {
         return LuisaPathScheduler::megakernel;
@@ -277,12 +345,27 @@ public:
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept override {
-    const auto dispatch_w =
-        _simd_sample_parallel ? dispatch.width * 8u : dispatch.width;
+    const auto tiles = SchedulerTilePlan::make_megakernel(
+        dispatch.width, dispatch.height, dispatch.sample_first, dispatch.samples,
+        _max_pixel_samples);
+    LUISA_ASSERT(!tiles.empty(), "Invalid serial megakernel dispatch tile plan.");
+    auto launch_tiles = [&](bool sync_final) noexcept {
+      for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
+        const auto tile_dispatch =
+            tiles.size() == 1u ? dispatch
+                               : slice_dispatch_for_tile(dispatch, tiles[ti]);
+        const auto dispatch_w =
+            _simd_sample_parallel ? tile_dispatch.width * 8u
+                                  : tile_dispatch.width;
+        stream << bind_path_program(_shader, tile_dispatch)
+                      .dispatch(dispatch_w, tile_dispatch.height);
+        if ((tiles.size() > 1u && ti + 1u < tiles.size()) || sync_final) {
+          stream << luisa::compute::synchronize();
+        }
+      }
+    };
     if (!_profile_buffer.has_value()) {
-      stream
-          << bind_path_program(_shader, dispatch)
-                 .dispatch(dispatch_w, dispatch.height);
+      launch_tiles(/*sync_final=*/false);
       return;
     }
     constexpr std::size_t total_words =
@@ -298,9 +381,7 @@ public:
 #else
     const std::uint64_t tsc_t0 = 0ull;
 #endif
-    stream << bind_path_program(_shader, dispatch)
-                  .dispatch(dispatch_w, dispatch.height)
-           << luisa::compute::synchronize();
+    launch_tiles(/*sync_final=*/true);
 #if defined(_M_X64) || defined(__x86_64__)
     const std::uint64_t tsc_t1 = __rdtsc();
 #else
@@ -383,10 +464,16 @@ class SampleMegakernelExecutor final : public PathKernelExecutorImpl {
 
 private:
     RenderSampleCompiledShader _shader;
+    std::uint32_t _max_pixel_samples{
+        std::numeric_limits<std::uint32_t>::max()};
 
 public:
-  explicit SampleMegakernelExecutor(RenderSampleCompiledShader shader) noexcept
-        : _shader{std::move(shader)} {}
+  SampleMegakernelExecutor(
+      RenderSampleCompiledShader shader,
+      std::uint32_t max_pixel_samples =
+          std::numeric_limits<std::uint32_t>::max()) noexcept
+      : _shader{std::move(shader)},
+        _max_pixel_samples{std::max(1u, max_pixel_samples)} {}
 
   [[nodiscard]] LuisaPathScheduler scheduler() const noexcept override {
         return LuisaPathScheduler::megakernel_per_sample;
@@ -394,8 +481,22 @@ public:
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept override {
-        stream << bind_path_program(_shader, dispatch)
-                  .dispatch(dispatch.width, dispatch.height, dispatch.samples);
+        const auto tiles = SchedulerTilePlan::make_megakernel(
+            dispatch.width, dispatch.height, dispatch.sample_first,
+            dispatch.samples, _max_pixel_samples);
+        LUISA_ASSERT(!tiles.empty(),
+                     "Invalid per-sample megakernel dispatch tile plan.");
+        for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
+          const auto tile_dispatch =
+              tiles.size() == 1u ? dispatch
+                                 : slice_dispatch_for_tile(dispatch, tiles[ti]);
+          stream << bind_path_program(_shader, tile_dispatch)
+                        .dispatch(tile_dispatch.width, tile_dispatch.height,
+                                  tile_dispatch.samples);
+          if (tiles.size() > 1u && ti + 1u < tiles.size()) {
+            stream << luisa::compute::synchronize();
+          }
+        }
     }
 };
 
@@ -417,8 +518,22 @@ public:
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept override {
-        stream << bind_path_program(*_scheduler, dispatch)
-                      .dispatch(dispatch.width, dispatch.height, dispatch.samples);
+        const auto tiles = SchedulerTilePlan::make_wavefront(
+            dispatch.width, dispatch.height, dispatch.sample_first,
+            dispatch.samples);
+        LUISA_ASSERT(!tiles.empty(),
+                     "Invalid coroutine dispatch tile plan.");
+        for (std::size_t ti = 0u; ti < tiles.size(); ++ti) {
+          const auto tile_dispatch =
+              tiles.size() == 1u ? dispatch
+                                 : slice_dispatch_for_tile(dispatch, tiles[ti]);
+          stream << bind_path_program(*_scheduler, tile_dispatch)
+                        .dispatch(tile_dispatch.width, tile_dispatch.height,
+                                  tile_dispatch.samples);
+          if (tiles.size() > 1u && ti + 1u < tiles.size()) {
+            stream << luisa::compute::synchronize();
+          }
+        }
     }
 };
 
@@ -483,6 +598,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
         path.scene->virtual_texture_cache->ensure_eager_direct_textures_uploaded(
             *path.scene);
     }
+    const auto caps =
+        path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
+    const auto watchdog_limit =
+        backend_watchdog_max_pixel_samples(device.backend_name());
     switch (config.scheduler) {
         case LuisaPathScheduler::megakernel: {
             std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer;
@@ -504,7 +623,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             return PathKernelExecutor{
                 std::make_unique<SerialMegakernelExecutor>(
                     std::move(shader), std::move(profile_buffer),
-                    sample_parallel)};
+                    sample_parallel, watchdog_limit)};
         }
         case LuisaPathScheduler::megakernel_per_sample: {
             auto kernel = build_path_sample_kernel(path);
@@ -513,7 +632,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
                     device.compile(kernel, config.shader_option),
                     "path_megakernel_per_sample");
             return PathKernelExecutor{
-        std::make_unique<SampleMegakernelExecutor>(std::move(shader))};
+                std::make_unique<SampleMegakernelExecutor>(
+                    std::move(shader), watchdog_limit)};
         }
         case LuisaPathScheduler::wavefront: {
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
@@ -534,24 +654,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 coroutine.frame().frame_type()->size(),
                 config.wavefront_frame_capacity);
     luisa::compute::coro::WavefrontCoroSchedulerConfig scheduler_config;
-    scheduler_config.thread_count = config.wavefront_frame_capacity;
-            scheduler_config.execution_block_size =
-                config.wavefront_execution_block_size;
-    scheduler_config.shader_compile_threads =
-        std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
-    if (const auto *override_threads =
-            std::getenv("PSYCLES_SHADER_COMPILE_THREADS")) {
-        const auto parsed = static_cast<std::uint32_t>(
-            std::strtoul(override_threads, nullptr, 10));
-        if (parsed != 0u) {
-            scheduler_config.shader_compile_threads = parsed;
-        }
-    }
-    scheduler_config.shader_option = config.shader_option;
-    if (vt_active && shadow_path.scene->virtual_texture_cache->async_worker_enabled()) {
-        scheduler_config.max_async_in_flight_batches =
-            shadow_path.scene->virtual_texture_cache->async_batch_slots();
-    }
+    populate_common_wavefront_scheduler_config(
+        scheduler_config, shadow_path, config,
+        config.wavefront_execution_block_size, vt_active);
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
@@ -598,7 +703,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 config.wavefront_graph_selective_scheduling;
             scheduler_config.refill_threshold =
                 config.wavefront_graph_refill_threshold;
-            if (config.wavefront_graph_selective_scheduling) {
+            if (config.wavefront_graph_selective_scheduling &&
+                coroutine.graph().node_by_name(
+                    path_transition::intersect_closest) != nullptr) {
                 scheduler_config.refill_continuations = {
                     path_transition::intersect_closest};
             }
@@ -611,6 +718,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             scheduler_config.tail_megakernel_threshold =
                 config.wavefront_tail_megakernel_threshold;
             const auto has_surface_queue_hint =
+                caps.supports_surface_sorting &&
                 config.wavefront_graph_selective_scheduling &&
                 configure_surface_queue_hint(
                     shadow_path, coroutine, scheduler_config);
@@ -644,7 +752,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                 "Staged wavefront frame capacity must be positive.");
     auto staged_path = make_local_shadow_path(path, vt_active);
-    staged_path.staged_surface_sort_annotation = true;
+    staged_path.staged_surface_sort_annotation = caps.supports_surface_sorting;
     staged_path.enable_virtual_texture_cache = vt_active;
     DirectLightTaskQueueBinding direct_light_queue;
     CausticsTaskQueueBinding caustics_queue;
@@ -654,8 +762,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
         path.scene->emissive_triangle_count, path.scene->light_count,
         path.scene->geometries.size(), path.scene->curve_geometries.size(),
         path.scene->intersectable_light_count);
-    const auto can_publish_direct_light = can_stage_direct_light_queue(
-        config.staged_direct_light_queue, path.path_trace_enabled, stage_plan);
+    const auto can_publish_direct_light =
+        caps.supports_direct_light_queue &&
+        can_stage_direct_light_queue(config.staged_direct_light_queue,
+                                     path.path_trace_enabled, stage_plan);
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     const auto backend_name = device.backend_name();
     auto effective_execution_block_size = config.wavefront_execution_block_size;
@@ -673,7 +783,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
           effective_execution_block_size, config.shader_option);
       staged_path.direct_light_task_sink = direct_light_queue.sink;
     }
-    if (staged_path.caustics_active() && !path.path_trace_enabled) {
+    if (caps.supports_caustics_queue && staged_path.caustics_active() &&
+        !path.path_trace_enabled) {
       caustics_queue = make_caustics_task_queue(
           device, staged_path, config.wavefront_frame_capacity,
           effective_execution_block_size, config.shader_option);
@@ -716,26 +827,29 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     const auto surface_buckets = make_path_surface_bucket_plan(staged_path);
     luisa::compute::coro::WavefrontCoroSchedulerConfig scheduler_config;
-    scheduler_config.thread_count = config.wavefront_frame_capacity;
-    scheduler_config.execution_block_size = effective_execution_block_size;
-    for (std::size_t b = 0u; b < surface_buckets.buckets.size(); ++b) {
-      std::uint32_t block_size = shade_surface_block_size;
-      if (b == 0u && has_bucket0_block_override) {
-        block_size = bucket0_block_size;
-      } else if (!has_surface_block_override && backend_name == "vk") {
-        const auto &spec = surface_buckets.buckets[b];
-        block_size =
-            (spec.max_surface_closures <= 4u && !spec.may_have_bssrdf) ? 64u
-                                                                       : 32u;
+    populate_common_wavefront_scheduler_config(
+        scheduler_config, staged_path, config, effective_execution_block_size,
+        vt_active);
+    if (caps.supports_surface_sorting) {
+      for (std::size_t b = 0u; b < surface_buckets.buckets.size(); ++b) {
+        std::uint32_t block_size = shade_surface_block_size;
+        if (b == 0u && has_bucket0_block_override) {
+          block_size = bucket0_block_size;
+        } else if (!has_surface_block_override && backend_name == "vk") {
+          const auto &spec = surface_buckets.buckets[b];
+          block_size =
+              (spec.max_surface_closures <= 4u && !spec.may_have_bssrdf) ? 64u
+                                                                         : 32u;
+        }
+        scheduler_config.continuation_block_sizes.push_back(
+            {.continuation = surface_buckets.buckets[b].continuation_name,
+             .execution_block_size = block_size});
       }
-      scheduler_config.continuation_block_sizes.push_back(
-          {.continuation = surface_buckets.buckets[b].continuation_name,
-           .execution_block_size = block_size});
-    }
-    if (surface_buckets.post_closure_substage) {
-      scheduler_config.continuation_block_sizes.push_back(
-          {.continuation = path_transition::shade_surface_post,
-           .execution_block_size = effective_execution_block_size});
+      if (surface_buckets.post_closure_substage) {
+        scheduler_config.continuation_block_sizes.push_back(
+            {.continuation = path_transition::shade_surface_post,
+             .execution_block_size = effective_execution_block_size});
+      }
     }
             scheduler_config.largest_continuation_first = true;
             scheduler_config.incremental_continuation_counts = true;
@@ -746,51 +860,40 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 scheduler_config.frame_buffer_compaction =
                     std::string_view{override_compact} != "0";
             }
-            scheduler_config.refill_continuations = {
-                path_transition::intersect_closest};
-            const bool collect_intersect = [&]() noexcept {
-              const char *raw = std::getenv("PSYCLES_WAVEFRONT_COLLECT_INTERSECT");
-              if (raw != nullptr && *raw != '\0') {
-                return std::string_view{raw} != "0";
-              }
-              return surface_buckets.buckets.size() >= 3u;
-            }();
-            if (collect_intersect) {
-              scheduler_config.collect_continuations = {
+            if (coroutine.graph().node_by_name(
+                    path_transition::intersect_closest) != nullptr) {
+              scheduler_config.refill_continuations = {
                   path_transition::intersect_closest};
+              const bool collect_intersect = [&]() noexcept {
+                const char *raw = std::getenv("PSYCLES_WAVEFRONT_COLLECT_INTERSECT");
+                if (raw != nullptr && *raw != '\0') {
+                  return std::string_view{raw} != "0";
+                }
+                return caps.supports_surface_sorting &&
+                       surface_buckets.buckets.size() >= 3u;
+              }();
+              if (collect_intersect) {
+                scheduler_config.collect_continuations = {
+                    path_transition::intersect_closest};
+              }
             }
-            float refill_ratio = 0.5f;
-            if (const auto *override_ratio =
-                    std::getenv("PSYCLES_WAVEFRONT_REFILL_RATIO")) {
-                refill_ratio = std::clamp(
-                    std::strtof(override_ratio, nullptr), 0.0f, 1.0f);
-            }
-            scheduler_config.refill_threshold =
-                std::clamp<std::uint32_t>(
-                    static_cast<std::uint32_t>(
-                        std::lround(static_cast<double>(refill_ratio) *
-                                    static_cast<double>(
-                                        scheduler_config.thread_count))),
-                    1u, scheduler_config.thread_count);
-            if (const auto *override_refill =
-                    std::getenv("PSYCLES_WAVEFRONT_REFILL_THRESHOLD")) {
-                scheduler_config.refill_threshold = static_cast<std::uint32_t>(
-                    std::strtoul(override_refill, nullptr, 10));
-            }
-    scheduler_config.shader_compile_threads =
-        std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
-    if (const auto *override_threads =
-            std::getenv("PSYCLES_SHADER_COMPILE_THREADS")) {
-        const auto parsed = static_cast<std::uint32_t>(
-            std::strtoul(override_threads, nullptr, 10));
-        if (parsed != 0u) {
-            scheduler_config.shader_compile_threads = parsed;
-        }
+    float refill_ratio = 0.5f;
+    if (const auto *override_ratio =
+            std::getenv("PSYCLES_WAVEFRONT_REFILL_RATIO")) {
+        refill_ratio = std::clamp(
+            std::strtof(override_ratio, nullptr), 0.0f, 1.0f);
     }
-    scheduler_config.shader_option = config.shader_option;
-    if (vt_active && staged_path.scene->virtual_texture_cache->async_worker_enabled()) {
-        scheduler_config.max_async_in_flight_batches =
-            staged_path.scene->virtual_texture_cache->async_batch_slots();
+    scheduler_config.refill_threshold =
+        std::clamp<std::uint32_t>(
+            static_cast<std::uint32_t>(
+                std::lround(static_cast<double>(refill_ratio) *
+                            static_cast<double>(
+                                scheduler_config.thread_count))),
+            1u, scheduler_config.thread_count);
+    if (const auto *override_refill =
+            std::getenv("PSYCLES_WAVEFRONT_REFILL_THRESHOLD")) {
+        scheduler_config.refill_threshold = static_cast<std::uint32_t>(
+            std::strtoul(override_refill, nullptr, 10));
     }
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
@@ -806,15 +909,21 @@ build_path_kernel_executor(luisa::compute::Device &device,
         config.on_before_register_extensions();
     }
     const auto ext_t0 = VtProfileRecorder::steady_ns();
-    auto preparation_stream = device.create_stream();
-    scheduler->register_extension_handler(preparation_stream, make_surface_sort_handler);
-    if (vt_active) {
-      scheduler->register_extension_handler(
-          preparation_stream,
-          staged_path.scene->virtual_texture_cache
-              ->make_wavefront_extension_handler());
+    std::optional<luisa::compute::Stream> preparation_stream;
+    if (caps.supports_surface_sorting || vt_active) {
+      preparation_stream.emplace(device.create_stream());
+      if (caps.supports_surface_sorting) {
+        scheduler->register_extension_handler(
+            *preparation_stream, make_surface_sort_handler);
+      }
+      if (vt_active) {
+        scheduler->register_extension_handler(
+            *preparation_stream,
+            staged_path.scene->virtual_texture_cache
+                ->make_wavefront_extension_handler());
+      }
+      *preparation_stream << luisa::compute::synchronize();
     }
-    preparation_stream << luisa::compute::synchronize();
     const auto ext_t1 = VtProfileRecorder::steady_ns();
     if (vt_active) {
         staged_path.scene->virtual_texture_cache->record_pso_compile_event(

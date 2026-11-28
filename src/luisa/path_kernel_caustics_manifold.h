@@ -14,6 +14,7 @@ namespace psycles::luisa_backend::detail {
 inline constexpr float kMaxSmsAlpha = 0.25f;
 inline constexpr float kMaxSmsAlphaSquared = kMaxSmsAlpha * kMaxSmsAlpha;
 
+class FilmAccumulator;
 struct PathKernelConfig;
 struct PathSampleContext;
 
@@ -104,6 +105,13 @@ struct CausticsTaskEvaluator {
       Bool &valid,
       Float3 *out_diffuse_weight = nullptr,
       Float3 *out_glossy_weight = nullptr,
+      const SampledSpectrum *ext_path_throughput = nullptr,
+      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
+
+  void evaluate_and_accumulate(
+      const FilmAccumulator &film,
+      const Var<CausticTaskCall> &task,
+      const Var<RenderKernelParameters> &parameters,
       const SampledSpectrum *ext_path_throughput = nullptr,
       const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
 

@@ -808,6 +808,49 @@ using detail::unsigned_number;
                     static_cast<std::uint32_t>(unsigned_number(
                         trials_val, result.integrator.sms_max_trials)));
             }
+            auto *integrator_val = member(psycles_cfg, "integrator");
+            if (integrator_val == nullptr || yyjson_is_null(integrator_val)) {
+                integrator_val = member(psycles_cfg, "integrator_kind");
+            }
+            if (integrator_val != nullptr && !yyjson_is_null(integrator_val)) {
+                const auto raw_int = text(integrator_val);
+                const auto model = lower_ascii(raw_int);
+                auto cfg = result.integrator.integrator_config;
+                if (model == "cycles_path" || model == "path") {
+                    cfg.kind = contract::IntegratorKind::cycles_path;
+                    cfg.plugin_name.clear();
+                } else if (model == "direct_lighting" || model == "direct") {
+                    cfg.kind = contract::IntegratorKind::direct_lighting;
+                    cfg.plugin_name.clear();
+                } else if (model == "debug_albedo" || model == "albedo") {
+                    cfg.kind = contract::IntegratorKind::debug_albedo;
+                    cfg.plugin_name.clear();
+                } else if (model == "debug_normal" || model == "normal") {
+                    cfg.kind = contract::IntegratorKind::debug_normal;
+                    cfg.plugin_name.clear();
+                } else if (model == "debug_ao" || model == "ao") {
+                    cfg.kind = contract::IntegratorKind::debug_ao;
+                    cfg.plugin_name.clear();
+                } else if (!raw_int.empty()) {
+                    cfg.kind = contract::IntegratorKind::custom;
+                    cfg.plugin_name = raw_int;
+                }
+                result.integrator.integrator_config = std::move(cfg);
+            }
+            if (auto *ao_s = member(psycles_cfg, "ao_samples");
+                ao_s != nullptr && !yyjson_is_null(ao_s)) {
+                result.integrator.integrator_config.ao_samples =
+                    std::max<std::uint32_t>(
+                        1u,
+                        static_cast<std::uint32_t>(unsigned_number(
+                            ao_s, result.integrator.integrator_config.ao_samples)));
+            }
+            if (auto *ao_d = member(psycles_cfg, "ao_distance");
+                ao_d != nullptr && !yyjson_is_null(ao_d)) {
+                result.integrator.integrator_config.ao_distance = std::max(
+                    1.0e-4f,
+                    number(ao_d, result.integrator.integrator_config.ao_distance));
+            }
         }
         if (result.adaptive_sampling) {
             warning(

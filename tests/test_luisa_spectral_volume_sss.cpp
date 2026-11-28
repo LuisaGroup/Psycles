@@ -187,8 +187,7 @@ struct ImageStats {
       Device{device.impl_shared()},
       {.next_event_estimation = nee_enabled,
        .scheduler = scheduler,
-       .wavefront_frame_capacity = 2048u,
-       .max_samples_per_dispatch = spp}};
+       .wavefront_frame_capacity = 2048u}};
   auto compiled = renderer.compile_scene(scene);
   if (!compiled.ok()) {
     std::cerr << "FAIL compile_scene for " << label << " on " << backend << ":\n";

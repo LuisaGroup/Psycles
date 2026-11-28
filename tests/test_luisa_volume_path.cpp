@@ -835,8 +835,7 @@ int main(int argc, char **argv) {
     psycles::luisa_backend::LuisaPathTracerBackend
         renderer{
             std::move(device),
-            {.next_event_estimation = true,
-             .max_samples_per_dispatch = 8u}};
+            {.next_event_estimation = true}};
     if (argc > 2 &&
         std::string_view{argv[2]} ==
             "heterogeneous") {

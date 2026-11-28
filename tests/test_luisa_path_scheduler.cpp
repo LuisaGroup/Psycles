@@ -81,8 +81,7 @@ int main() {
       options.persistent_block_size != 32u ||
       options.persistent_fetch_size != 1u ||
       !options.persistent_shared_memory_soa ||
-      !options.persistent_global_memory_extension ||
-      options.max_samples_per_dispatch != 64u) {
+      !options.persistent_global_memory_extension) {
     return EXIT_FAILURE;
   }
   static_assert(!valid_luisa_wavefront_execution_block_size(0u));

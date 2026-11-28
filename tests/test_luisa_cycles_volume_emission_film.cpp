@@ -46,8 +46,7 @@ void render(luisa::compute::Context &context, std::string_view device_name,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{
       context.create_device(device_name),
-      {.scheduler = scheduler, .wavefront_frame_capacity = 64u,
-       .max_samples_per_dispatch = 16u}};
+      {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
   auto compiled = renderer.compile_scene(*imported.scene);
   for (const auto &diagnostic : compiled.diagnostics) { std::cerr << diagnostic.message << '\n'; }
   require(compiled.ok(), "original volume scene did not compile");

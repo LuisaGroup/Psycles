@@ -41,9 +41,9 @@ std::pair<std::size_t, std::size_t> append_section(
 } // namespace
 
 int main(int, char **argv) {
-    static_assert(PSYCLES_CAPI_VERSION == 2u);
+    static_assert(PSYCLES_CAPI_VERSION == 3u);
     if (psycles_capi_version() != PSYCLES_CAPI_VERSION ||
-        psycles_capi_version() != 2u) {
+        psycles_capi_version() != 3u) {
         std::cerr << "unexpected C API version\n";
         return 1;
     }

@@ -132,6 +132,9 @@ set(PSYCLES_LUISA_RUNTIME_SOURCES
     src/luisa/path_kernel_bounce_random.cpp
     src/luisa/path_kernel_bounce_setup.cpp
     src/luisa/path_kernel_caustics_manifold.cpp
+    src/luisa/caustics/manifold_walk_core.cpp
+    src/luisa/caustics/mnee_caustics_solver.cpp
+    src/luisa/caustics/sms_caustics_solver.cpp
     src/luisa/path_kernel_caustics_queue.cpp
     src/luisa/path_kernel_closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp
@@ -233,4 +236,8 @@ set(PSYCLES_LUISA_RUNTIME_SOURCES
     src/luisa/sampler/tabulated_sobol_sampler.cpp
     src/luisa/sampler/sobol_burley_sampler.cpp
     src/luisa/sampler/pmj02bn_sampler.cpp
-    src/luisa/sampler/independent_sampler.cpp)
+    src/luisa/sampler/independent_sampler.cpp
+    src/luisa/integrator/integrator_registry.cpp
+    src/luisa/integrator/cycles_path_integrator.cpp
+    src/luisa/integrator/direct_lighting_integrator.cpp
+    src/luisa/integrator/debug_preview_integrator.cpp)

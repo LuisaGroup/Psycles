@@ -24,7 +24,7 @@ bool render(luisa::compute::Device &device, std::string_view name,
             const psycles::adapter::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
-      {.scheduler = scheduler, .wavefront_frame_capacity = 64u, .max_samples_per_dispatch = 1u}};
+      {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
   contract::RenderSettings settings{
       .full_extent = {16u, 16u}, .seed = imported.seed,
       .transparent_background = imported.transparent_background,

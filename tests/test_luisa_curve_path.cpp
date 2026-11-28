@@ -323,7 +323,6 @@ int main(int argc, char **argv) {
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
         std::move(device),
         {.next_event_estimation = true,
-         .max_samples_per_dispatch = 1u,
          .path_trace = psycles::luisa_backend::LuisaPathTraceRequest{
              .pixel_x = 0u,
              .pixel_y = 0u,

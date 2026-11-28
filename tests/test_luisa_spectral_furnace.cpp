@@ -366,8 +366,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
           Device{device.impl_shared()},
           {.next_event_estimation = true,
            .scheduler = scheduler,
-           .wavefront_frame_capacity = 2048u,
-           .max_samples_per_dispatch = kSpp}};
+           .wavefront_frame_capacity = 2048u}};
       auto compiled = renderer.compile_scene(scene);
       if (!compiled.ok()) {
         for (const auto &d : compiled.diagnostics) {
@@ -547,8 +546,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         Device{device.impl_shared()},
         {.next_event_estimation = true,
          .scheduler = scheduler,
-         .wavefront_frame_capacity = 2048u,
-         .max_samples_per_dispatch = kSpp}};
+         .wavefront_frame_capacity = 2048u}};
     auto compiled = renderer.compile_scene(scene);
     if (!compiled.ok()) {
       for (const auto &d : compiled.diagnostics) {
@@ -728,8 +726,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
           Device{device.impl_shared()},
           {.next_event_estimation = true,
            .scheduler = scheduler,
-           .wavefront_frame_capacity = 2048u,
-           .max_samples_per_dispatch = kSpp}};
+           .wavefront_frame_capacity = 2048u}};
       auto compiled = renderer.compile_scene(scene);
       if (!compiled.ok()) {
         for (const auto &d : compiled.diagnostics) {

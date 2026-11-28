@@ -12,6 +12,7 @@
 #include "path_tracer_lighting.h"
 #include "path_tracer_surfaces.h"
 
+#include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>
 #include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/surface_ray.h>
@@ -24,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -35,7 +37,9 @@ template <typename T> class Coroutine;
 namespace psycles::luisa_backend::detail {
 
 class CausticsTaskSink;
+struct CausticsTaskEvaluator;
 class DirectLightTraceRecorder;
+struct MegakernelStageProfileState;
 
 using RenderKernelSignature = void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                                    Buffer<luisa::float4>, Buffer<luisa::float4>,
@@ -123,6 +127,7 @@ struct PathKernelConfig {
         nullptr};
     bool enable_virtual_texture_cache{false};
     std::shared_ptr<const SpectrumInstance> spectrum;
+    std::shared_ptr<const IntegratorInstance> integrator;
     bool xyz3_force_collapse{false};
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
@@ -1043,6 +1048,16 @@ class PathKernelPipeline {
               PathCoroutineCutPolicy cut_policy,
               const SampleCompleteHandler &on_sample_complete = {}) const noexcept;
 };
+
+[[nodiscard]] DirectLightTransportState emit_direct_light_nee(
+    DirectLightingContext &lighting,
+    const PathBounceRandomStage &bounce_random,
+    std::span<const std::unique_ptr<DirectLightingComponent>> direct_lighting,
+    const DirectLightTransportStage *direct_light_transport,
+    const CausticsTaskEvaluator *caustics_evaluator,
+    const DirectLightTraceRecorder *direct_light_trace,
+    MegakernelStageProfileState *prof,
+    bool allow_caustics) noexcept;
 
 [[nodiscard]] RenderSerialKernel
 build_path_serial_kernel(const PathKernelConfig &config) noexcept;

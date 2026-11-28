@@ -516,9 +516,7 @@ int main(int argc, char **argv) {
         LuisaPathTracerBackend renderer{
             std::move(device),
             {.next_event_estimation =
-                 true,
-             .max_samples_per_dispatch =
-                 8u}};
+                 true}};
     const auto settings =
         make_settings();
     psycles::io::MemoryOutputSink

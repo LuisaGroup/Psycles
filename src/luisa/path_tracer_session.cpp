@@ -1,5 +1,5 @@
 #include "path_tracer_internal.h"
-#include "sample_dispatch_partition.h"
+#include "scheduler_tiling.h"
 #include "virtual_texture_cache.h"
 
 #include <luisa/core/logging.h>
@@ -536,71 +536,51 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     static_cast<void>(
         _scene->device.impl()->query("vk_timeline_mark:sobol_ready"));
   }
-  auto dispatches = _volume_guiding_filter
-                        ? SampleDispatchPartition::make_volume_guided(
-                              static_cast<std::uint32_t>(sample_begin),
-                              samples.count, _options.max_samples_per_dispatch,
-                              _rendered_samples, samples.total)
-                        : SampleDispatchPartition::make(
-                              static_cast<std::uint32_t>(sample_begin),
-                              samples.count, _options.max_samples_per_dispatch);
-  if (!dispatches) {
+  LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
+  const auto batches = _integrator->plan_sample_batches(
+      static_cast<std::uint32_t>(sample_begin), samples.count,
+      _rendered_samples, samples.total, _volume_guiding_filter != nullptr);
+  if (batches.empty()) {
     return false;
   }
   std::uint32_t actual_path_dispatches = 0u;
   std::uint32_t actual_vspg_dispatches = 0u;
   std::vector<std::uint32_t> batch_counts_log;
-  while (const auto batch = dispatches->next()) {
+  const auto total_pixels = pixel_count();
+  const auto light_count = total_pixels * light_pass_buffer_count;
+  const auto volume_raw_count =
+      total_pixels * volume_guiding::raw_pixel_stride;
+  const auto volume_denoised_count =
+      total_pixels * volume_guiding::denoised_pixel_stride;
+  for (const auto &batch : batches) {
     if (_cancelled.load()) {
       return false;
     }
-    auto row_dispatches = PixelRowDispatchPartition::make(
-        _window.width, _window.height, batch->count,
-        _options.max_pixel_samples_per_dispatch);
-    if (!row_dispatches) {
-      return false;
-    }
-    while (const auto rows = row_dispatches->next()) {
-      auto parameters = _kernel_parameters;
-      parameters.window_y += rows->first_row;
-      const auto pixel_offset = static_cast<std::size_t>(rows->first_pixel);
-      const auto pixel_count = static_cast<std::size_t>(rows->pixel_count);
-      const auto light_offset = pixel_offset * light_pass_buffer_count;
-      const auto light_count = pixel_count * light_pass_buffer_count;
-      const auto volume_raw_offset =
-          pixel_offset * volume_guiding::raw_pixel_stride;
-      const auto volume_raw_count =
-          pixel_count * volume_guiding::raw_pixel_stride;
-      const auto volume_denoised_offset =
-          pixel_offset * volume_guiding::denoised_pixel_stride;
-      const auto volume_denoised_count =
-          pixel_count * volume_guiding::denoised_pixel_stride;
-      _render_executor.dispatch(
-          _stream,
-          PathKernelDispatch{
-              .combined = _combined.view(pixel_offset, pixel_count),
-              .normal = _normal.view(pixel_offset, pixel_count),
-              .albedo = _albedo.view(pixel_offset, pixel_count),
-              .light_passes = _light_passes.view(light_offset, light_count),
-              .sample_count = _sample_count.view(pixel_offset, pixel_count),
-              .volume_guiding_raw =
-                  _volume_guiding_raw.view(volume_raw_offset, volume_raw_count),
-              .volume_guiding_denoised = _volume_guiding_denoised.view(
-                  volume_denoised_offset, volume_denoised_count),
-              .path_trace = _path_trace.view(),
-              .sample_first = batch->first,
-              .samples = batch->count,
-              .filter_table = _pixel_filter_table.view(),
-              .parameters = parameters,
-              .width = _window.width,
-              .height = rows->row_count,
-              .pixel_count = rows->pixel_count});
-      _stream << synchronize();
-      ++actual_path_dispatches;
-      batch_counts_log.push_back(batch->count);
-    }
-    _rendered_samples += batch->count;
-    if (batch->filter_volume_guiding) {
+    _render_executor.dispatch(
+        _stream,
+        PathKernelDispatch{
+            .combined = _combined.view(0u, total_pixels),
+            .normal = _normal.view(0u, total_pixels),
+            .albedo = _albedo.view(0u, total_pixels),
+            .light_passes = _light_passes.view(0u, light_count),
+            .sample_count = _sample_count.view(0u, total_pixels),
+            .volume_guiding_raw =
+                _volume_guiding_raw.view(0u, volume_raw_count),
+            .volume_guiding_denoised =
+                _volume_guiding_denoised.view(0u, volume_denoised_count),
+            .path_trace = _path_trace.view(),
+            .sample_first = batch.first,
+            .samples = batch.count,
+            .filter_table = _pixel_filter_table.view(),
+            .parameters = _kernel_parameters,
+            .width = _window.width,
+            .height = _window.height,
+            .pixel_count = static_cast<std::uint32_t>(total_pixels)});
+    _stream << synchronize();
+    ++actual_path_dispatches;
+    batch_counts_log.push_back(batch.count);
+    _rendered_samples += batch.count;
+    if (batch.filter_volume_guiding) {
       _volume_guiding_filter->dispatch(
           _stream, _volume_guiding_raw, _sample_count,
           _volume_guiding_intermediate, _volume_guiding_denoised,
@@ -635,14 +615,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       raw_util != nullptr && std::string_view{raw_util} == "1") {
     std::printf(
         "PSYCLES_SESSION_DISPATCH_SUMMARY_JSON: "
-        "{\"total_samples\":%u,\"max_samples_per_dispatch\":%u,"
-        "\"max_pixel_samples_per_dispatch\":%u,\"volume_guided\":%s,"
+        "{\"total_samples\":%u,\"volume_guided\":%s,"
         "\"path_dispatches\":%u,\"vspg_filter_dispatches\":%u,"
         "\"batch_sample_counts\":[",
-        samples.count, _options.max_samples_per_dispatch,
-        _options.max_pixel_samples_per_dispatch,
-        _volume_guiding_filter ? "true" : "false", actual_path_dispatches,
-        actual_vspg_dispatches);
+        samples.count, _volume_guiding_filter ? "true" : "false",
+        actual_path_dispatches, actual_vspg_dispatches);
     for (std::size_t bi = 0u; bi < batch_counts_log.size(); ++bi) {
       std::printf("%s%u", bi == 0u ? "" : ",", batch_counts_log[bi]);
     }

@@ -2,6 +2,7 @@
 
 #include "path_kernel_builder.h"
 #include "path_kernel_surface_buckets.h"
+#include "warp_append_task_queue.h"
 
 #include <luisa/coro/schedulers/wavefront.h>
 
@@ -124,19 +125,9 @@ public:
             const SampledSpectrum *ext_path_throughput = nullptr,
             const SampledSpectrum *ext_light_shader = nullptr)
       const noexcept override {
-    UInt slot = 0u;
-    if (_warp_size == 32u) {
-      const auto lane_prefix = luisa::compute::warp_prefix_count_bits(true);
-      const auto warp_total = luisa::compute::warp_active_count_bits(true);
-      UInt warp_base = 0u;
-      $if(lane_prefix == 0u) {
-        warp_base = _count->atomic(0u).fetch_add(warp_total);
-      };
-      warp_base = luisa::compute::warp_read_first_active_lane(warp_base);
-      slot = warp_base + lane_prefix;
-    } else {
-      slot = _count->atomic(0u).fetch_add(1u);
-    }
+    const auto slot = warp_append_slot(
+        luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{_count}, 0u,
+        _warp_size);
     $if(slot < runtime_capacity) {
       const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
       const UInt base = slot * _task_stride_bytes;

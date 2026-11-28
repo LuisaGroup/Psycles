@@ -121,6 +121,24 @@ struct SamplerConfig {
     [[nodiscard]] bool operator==(const SamplerConfig &) const noexcept = default;
 };
 
+enum class IntegratorKind : std::uint8_t {
+    cycles_path = 0u,
+    direct_lighting = 1u,
+    debug_albedo = 2u,
+    debug_normal = 3u,
+    debug_ao = 4u,
+    custom = 255u
+};
+
+struct IntegratorConfig {
+    IntegratorKind kind{IntegratorKind::cycles_path};
+    std::string plugin_name;
+    std::uint32_t ao_samples{1u};
+    float ao_distance{1.0f};
+
+    [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
+};
+
 // Transport controls are part of the render contract, not backend tuning.
 // A scene imported from Blender must carry the same values that Cycles uses so
 // a backend cannot silently render with convenient hard-coded limits.
@@ -158,6 +176,7 @@ struct PathIntegratorSettings {
     SpectralMode spectral_mode{SpectralMode::none};
     SpectrumConfig spectrum{};
     SamplerConfig sampler{};
+    IntegratorConfig integrator_config{};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};

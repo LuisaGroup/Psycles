@@ -472,7 +472,7 @@ int main(int argc, char **argv) {
         auto dev = context.create_device(backend);
         LuisaPathTracerBackend renderer{
             std::move(dev),
-            {.next_event_estimation = true, .max_samples_per_dispatch = 8u}};
+            {.next_event_estimation = true}};
         if (!run_render(renderer, make_multi_instance_absorber_scene(1u, false),
                         settings, ref_res)) {
             return EXIT_FAILURE;
@@ -547,7 +547,7 @@ int main(int argc, char **argv) {
         auto dev = context.create_device(backend);
         LuisaPathTracerBackend renderer{
             std::move(dev),
-            {.next_event_estimation = true, .max_samples_per_dispatch = 8u}};
+            {.next_event_estimation = true}};
         RenderedResult guarded_res{};
         if (!run_render(renderer, make_multi_instance_absorber_scene(4u, true),
                         settings, guarded_res)) {

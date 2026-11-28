@@ -2,7 +2,7 @@
 #include "cycles_integrator_limits.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_executor.h"
-#include "sample_dispatch_partition.h"
+#include "scheduler_tiling.h"
 #include "path_tracer_internal.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "virtual_texture_cache.h"
@@ -126,7 +126,9 @@ void LuisaRenderSession::prepare_film_buffers(
     if (clear_now) {
         clear_film_buffers(count);
     }
-    if (_scene->volume_metadata.has_volumes()) {
+    if (_scene->volume_metadata.has_volumes() &&
+        (!_integrator ||
+         _integrator->capabilities().supports_volume_guiding)) {
         if (!_volume_guiding_filter) {
             _volume_guiding_filter =
                 std::make_unique<VolumeGuidingFilter>(_scene->device);
@@ -240,9 +242,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         std::clamp(settings.pass_alpha_threshold, 0.0f, 1.0f);
     const auto wavefront_capacity_plan =
         WavefrontFrameCapacityPlan::make(
-            count, _options.max_samples_per_dispatch,
-            _options.max_pixel_samples_per_dispatch,
-            _options.wavefront_frame_capacity);
+            count, _options.wavefront_frame_capacity);
     // A zero frame request is permitted for schedulers that do not allocate
     // coroutine frames. Keep their otherwise-unused ABI value valid without
     // weakening the nonzero validation of every wavefront scheduler.
@@ -335,6 +335,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .spectrum = spectrum_cfg,
         .xyz3_force_collapse = xyz3_force_collapse,
         .sampler = integrator.sampler,
+        .integrator_config = integrator.integrator_config,
         .caustics_method = integrator.caustics_method,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
@@ -402,6 +403,7 @@ void LuisaRenderSession::initialize_executor(
         .enable_virtual_texture_cache =
             _options.virtual_texture_cache.enabled,
         .spectrum = _spectrum,
+        .integrator = _integrator,
         .xyz3_force_collapse = signature.xyz3_force_collapse,
         .caustics_method = signature.caustics_method,
         .sms_unbiased = signature.sms_unbiased,
@@ -510,9 +512,12 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
     _last_render_timings.reset();
     _window = effective_window(settings);
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
-    prepare_film_buffers(count, settings, /*clear_now=*/false);
-
     const auto signature = update_kernel_parameters(settings);
+    if (!_integrator || _integrator->config() != signature.integrator_config) {
+        _integrator = IntegratorRegistry::instance().create(
+            signature.integrator_config);
+    }
+    prepare_film_buffers(count, settings, /*clear_now=*/false);
     LUISA_ASSERT(_scene && _scene->spectrum_cache,
                  "LuisaSceneData requires SpectrumTableCache.");
     if (!_spectrum || _spectrum->config() != signature.spectrum) {

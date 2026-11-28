@@ -320,7 +320,6 @@ render(luisa::compute::Context &context, std::string_view backend,
        .persistent_worker_count = 128u,
        .persistent_block_size = 64u,
        .persistent_fetch_size = 4u,
-       .max_samples_per_dispatch = samples_per_dispatch,
        .path_trace = trace_request,
        .surface_closure_count_histogram = closure_histogram_request}};
   auto scene = make_scene();
@@ -355,6 +354,20 @@ render(luisa::compute::Context &context, std::string_view backend,
                                   .total = sample_count},
                                  output)) {
       return std::nullopt;
+    }
+  } else if (samples_per_dispatch > 0u && samples_per_dispatch < sample_count) {
+    psycles::io::MemoryOutputSink partial;
+    for (std::uint32_t offset = 0u; offset < sample_count;) {
+      const auto chunk = std::min(samples_per_dispatch, sample_count - offset);
+      const bool is_last = (offset + chunk) >= sample_count;
+      if (!session->render_samples({.first = offset,
+                                    .count = chunk,
+                                    .offset = 0u,
+                                    .total = sample_count},
+                                   is_last ? output : partial)) {
+        return std::nullopt;
+      }
+      offset += chunk;
     }
   } else if (!session->render_samples({.first = 0u,
                                        .count = sample_count,

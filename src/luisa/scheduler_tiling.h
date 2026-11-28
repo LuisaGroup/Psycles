@@ -1,0 +1,248 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <vector>
+
+namespace psycles::luisa_backend::detail {
+
+struct VspgSampleMilestone {
+  std::uint32_t first{};
+  std::uint32_t count{};
+  bool filter_volume_guiding{false};
+};
+
+// Effective per-dispatch coroutine slot capacity requested by the host
+// wavefront scheduler configuration.
+struct WavefrontFrameCapacityPlan {
+  std::uint32_t effective_capacity{};
+
+  [[nodiscard]] static constexpr std::optional<WavefrontFrameCapacityPlan>
+  make(std::uint64_t pixel_count, std::uint32_t requested_capacity) noexcept {
+    if (pixel_count == 0u || requested_capacity == 0u) {
+      return std::nullopt;
+    }
+    return WavefrontFrameCapacityPlan{.effective_capacity = requested_capacity};
+  }
+};
+
+struct PixelSampleDispatchIndex {
+  std::uint32_t pixel{};
+  std::uint32_t sample_offset{};
+};
+
+// A sample-major flattening of the Cartesian product
+//
+//   [0, pixel_count) x [0, sample_count).
+//
+// The bijection is
+//
+//   work = sample_offset * pixel_count + pixel,
+//
+// with inverse pixel = work % pixel_count and
+// sample_offset = work / pixel_count. Adjacent work items therefore visit
+// distinct pixels before advancing to the next sample plane, which avoids
+// concentrating same-pixel film atomics in one hardware wave. The checked
+// host plan is also the single source of truth for the device mapping.
+struct PixelSampleDispatchPlan {
+  std::uint32_t pixel_count{};
+  std::uint32_t sample_count{};
+  std::uint32_t work_count{};
+
+  [[nodiscard]] static constexpr std::optional<PixelSampleDispatchPlan>
+  make(std::uint32_t pixels, std::uint32_t samples) noexcept {
+    if (pixels == 0u || samples == 0u) {
+      return std::nullopt;
+    }
+    const auto work =
+        static_cast<std::uint64_t>(pixels) * static_cast<std::uint64_t>(samples);
+    if (work >
+        static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())) {
+      return std::nullopt;
+    }
+    return PixelSampleDispatchPlan{
+        .pixel_count = pixels,
+        .sample_count = samples,
+        .work_count = static_cast<std::uint32_t>(work)};
+  }
+
+  [[nodiscard]] constexpr std::optional<PixelSampleDispatchIndex>
+  decode(std::uint32_t work) const noexcept {
+    if (pixel_count == 0u || sample_count == 0u || work >= work_count) {
+      return std::nullopt;
+    }
+    return PixelSampleDispatchIndex{
+        .pixel = work % pixel_count, .sample_offset = work / pixel_count};
+  }
+
+  [[nodiscard]] constexpr std::optional<std::uint32_t>
+  encode(std::uint32_t pixel, std::uint32_t sample_offset) const noexcept {
+    if (pixel >= pixel_count || sample_offset >= sample_count) {
+      return std::nullopt;
+    }
+    return sample_offset * pixel_count + pixel;
+  }
+};
+
+// Splits a sample interval [sample_first, sample_first + sample_count) along
+// volumetric statistical guiding (VSPG) power-of-two sample milestones (1, 2, 4,
+// 8, ...) without dividing at arbitrary dispatch boundaries.
+struct VspgSampleMilestonePlan {
+  [[nodiscard]] static std::uint32_t
+  next_milestone(std::uint32_t rendered_samples) noexcept {
+    if (rendered_samples == 0u) {
+      return 1u;
+    }
+    std::uint64_t milestone = 1u;
+    while (milestone <= rendered_samples &&
+           milestone <=
+               static_cast<std::uint64_t>(
+                   std::numeric_limits<std::uint32_t>::max())) {
+      milestone <<= 1u;
+    }
+    return static_cast<std::uint32_t>(std::min<std::uint64_t>(
+        milestone, std::numeric_limits<std::uint32_t>::max()));
+  }
+
+  [[nodiscard]] static std::vector<VspgSampleMilestone>
+  make(std::uint32_t sample_first, std::uint32_t sample_count,
+       std::uint32_t rendered_samples, std::uint32_t total_samples) {
+    if (sample_count == 0u || total_samples == 0u) {
+      return {};
+    }
+    const auto end_sample =
+        static_cast<std::uint64_t>(sample_first) +
+        static_cast<std::uint64_t>(sample_count);
+    const auto end_rendered =
+        static_cast<std::uint64_t>(rendered_samples) +
+        static_cast<std::uint64_t>(sample_count);
+    if (end_sample >
+            static_cast<std::uint64_t>(
+                std::numeric_limits<std::uint32_t>::max()) ||
+        end_rendered > static_cast<std::uint64_t>(total_samples)) {
+      return {};
+    }
+    std::vector<VspgSampleMilestone> batches;
+    auto cursor = sample_first;
+    auto remaining = sample_count;
+    auto rendered = rendered_samples;
+    while (remaining != 0u) {
+      const auto milestone = next_milestone(rendered);
+      const auto until_milestone =
+          milestone > rendered ? (milestone - rendered) : remaining;
+      const auto count = std::min(remaining, until_milestone);
+      const auto rendered_after =
+          static_cast<std::uint64_t>(rendered) +
+          static_cast<std::uint64_t>(count);
+      const bool hit_milestone =
+          rendered_after >= static_cast<std::uint64_t>(milestone);
+      const bool has_remaining_total =
+          rendered_after < static_cast<std::uint64_t>(total_samples);
+      batches.push_back(VspgSampleMilestone{
+          .first = cursor,
+          .count = count,
+          .filter_volume_guiding = hit_milestone && has_remaining_total});
+      cursor += count;
+      remaining -= count;
+      rendered = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          rendered_after, std::numeric_limits<std::uint32_t>::max()));
+    }
+    return batches;
+  }
+};
+
+struct SchedulerTile {
+  std::uint32_t first_row{};
+  std::uint32_t row_count{};
+  std::uint32_t first_pixel{};
+  std::uint32_t pixel_count{};
+  std::uint32_t sample_first{};
+  std::uint32_t sample_count{};
+};
+
+// Scheduler-owned internal dispatch tiling.
+// Megakernels use row bands (with sample-slice fallback if even 1 row * samples
+// exceeds the GPU watchdog bound) so every finite render extent makes bounded
+// forward progress. Wavefront schedulers perform zero watchdog slicing and split
+// only when the 32-bit work count (width * height * samples) overflows uint32.
+struct SchedulerTilePlan {
+  [[nodiscard]] static std::vector<SchedulerTile>
+  make_megakernel(std::uint32_t width, std::uint32_t height,
+                  std::uint32_t sample_first, std::uint32_t sample_count,
+                  std::uint32_t max_pixel_samples) {
+    if (width == 0u || height == 0u || sample_count == 0u ||
+        max_pixel_samples == 0u) {
+      return {};
+    }
+    const auto pixel_count =
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+    const auto end_sample =
+        static_cast<std::uint64_t>(sample_first) +
+        static_cast<std::uint64_t>(sample_count);
+    if (pixel_count >
+            static_cast<std::uint64_t>(
+                std::numeric_limits<std::uint32_t>::max()) ||
+        end_sample >
+            static_cast<std::uint64_t>(
+                std::numeric_limits<std::uint32_t>::max())) {
+      return {};
+    }
+    const auto bound = static_cast<std::uint64_t>(max_pixel_samples);
+    const auto width_u64 = static_cast<std::uint64_t>(width);
+    const auto work_per_row =
+        width_u64 * static_cast<std::uint64_t>(sample_count);
+    std::vector<SchedulerTile> tiles;
+    if (work_per_row <= bound) {
+      const auto max_rows = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          height, std::max<std::uint64_t>(1u, bound / work_per_row)));
+      for (std::uint32_t row = 0u; row < height; row += max_rows) {
+        const auto rows = std::min(max_rows, height - row);
+        tiles.push_back(SchedulerTile{
+            .first_row = row,
+            .row_count = rows,
+            .first_pixel = row * width,
+            .pixel_count = rows * width,
+            .sample_first = sample_first,
+            .sample_count = sample_count});
+      }
+      return tiles;
+    }
+    // Even 1 complete row * all samples exceeds `bound`: split sample_count
+    // into slices so every row band still covers all pixels cleanly without
+    // sub-row partial buffer views.
+    const auto max_slice_samples = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(
+            sample_count, std::max<std::uint64_t>(1u, bound / width_u64)));
+    for (std::uint32_t s_off = 0u; s_off < sample_count;
+         s_off += max_slice_samples) {
+      const auto slice_spp =
+          std::min(max_slice_samples, sample_count - s_off);
+      const auto slice_work_per_row =
+          width_u64 * static_cast<std::uint64_t>(slice_spp);
+      const auto max_rows = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          height, std::max<std::uint64_t>(1u, bound / slice_work_per_row)));
+      for (std::uint32_t row = 0u; row < height; row += max_rows) {
+        const auto rows = std::min(max_rows, height - row);
+        tiles.push_back(SchedulerTile{
+            .first_row = row,
+            .row_count = rows,
+            .first_pixel = row * width,
+            .pixel_count = rows * width,
+            .sample_first = sample_first + s_off,
+            .sample_count = slice_spp});
+      }
+    }
+    return tiles;
+  }
+
+  [[nodiscard]] static std::vector<SchedulerTile>
+  make_wavefront(std::uint32_t width, std::uint32_t height,
+                 std::uint32_t sample_first, std::uint32_t sample_count) {
+    return make_megakernel(width, height, sample_first, sample_count,
+                           std::numeric_limits<std::uint32_t>::max());
+  }
+};
+
+} // namespace psycles::luisa_backend::detail

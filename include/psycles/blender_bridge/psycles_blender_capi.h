@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-constexpr std::uint32_t PSYCLES_CAPI_VERSION = 2u;
+constexpr std::uint32_t PSYCLES_CAPI_VERSION = 3u;
 
 constexpr std::uint32_t PSYCLES_SCHEDULER_AUTO = 0xFFFFFFFFu;
 constexpr std::uint32_t PSYCLES_SCHEDULER_MEGAKERNEL = 0u;
@@ -90,7 +90,6 @@ struct PsyclesEngineConfig {
     std::uint32_t scheduler;
     std::uint32_t wavefront_frame_capacity;
     std::uint32_t wavefront_execution_block_size;
-    std::uint32_t max_samples_per_dispatch;
     std::uint8_t enable_fast_math;
     std::uint8_t staged_surface_sorting;
     std::uint8_t staged_direct_light_queue;

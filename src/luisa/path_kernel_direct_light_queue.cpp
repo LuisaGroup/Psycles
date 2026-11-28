@@ -2,10 +2,12 @@
 
 #include "cycles_wavefront_policy.h"
 #include "path_kernel_film.h"
+#include "path_kernel_film_accumulator.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_transitions.h"
 #include "virtual_texture_cache.h"
+#include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>
 
@@ -455,6 +457,19 @@ public:
         }
         UInt slot = 0u;
         UInt next = 0u;
+        const auto accumulate_visible =
+            [&](const Var<DirectLightTaskCall> &task,
+                const DirectLightSpectrumExtension *spec_ext) noexcept {
+              const auto value = evaluator.contribution(
+                  task, task.shadow_throughput, parameters, spec_ext);
+              const DirectLightTaskFilm film{
+                  .combined = combined,
+                  .light_passes = light_passes,
+                  .volume_guiding_raw = volume_guiding_raw};
+              const AtomicBufferFilmAccumulator film_acc{
+                  film, evaluator.volume_guiding};
+              accumulate_direct_light_to_film(film_acc, task, value);
+            };
         $if(x < active_count) {
           if (stage == 0u || !fuse_unoccluded_shadow) {
             slot = _indices->read(x);
@@ -677,16 +692,7 @@ public:
                           spec->shadow_throughput, nullptr, nullptr,
                           spec->u_lambda);
                     }
-                    const auto value = evaluator.contribution(
-                        task, task.shadow_throughput, parameters,
-                        spec ? &*spec : nullptr);
-                    atomic_accumulate_radiance(combined, volume_guiding_raw, task.pixel,
-                                               task.pixel * volume_guiding::raw_pixel_stride,
-                                               evaluator.volume_guiding, task.path_flags,
-                                               task.path_visibility, task.path_depth, value);
-                    evaluator.accumulate_passes_atomic(light_passes,
-                                                       task.pixel * light_pass_buffer_count,
-                                                       task, value);
+                    accumulate_visible(task, spec ? &*spec : nullptr);
                   };
                 }
                 $else {
@@ -750,16 +756,7 @@ public:
                         spec->shadow_throughput, nullptr, nullptr,
                         spec->u_lambda);
                   }
-                  const auto value = evaluator.contribution(
-                      task, task.shadow_throughput, parameters,
-                      spec ? &*spec : nullptr);
-                  atomic_accumulate_radiance(combined, volume_guiding_raw, task.pixel,
-                                             task.pixel * volume_guiding::raw_pixel_stride,
-                                             evaluator.volume_guiding, task.path_flags,
-                                             task.path_visibility, task.path_depth, value);
-                  evaluator.accumulate_passes_atomic(light_passes,
-                                                     task.pixel * light_pass_buffer_count,
-                                                     task, value);
+                  accumulate_visible(task, spec ? &*spec : nullptr);
                 };
               }
               $else {
@@ -882,31 +879,11 @@ public:
                       next = 2u;
                     }
                     $elif(step.visible) {
-                      const auto value = evaluator.contribution(
-                          task, task.shadow_throughput, parameters,
-                          spec ? &*spec : nullptr);
-                      atomic_accumulate_radiance(
-                          combined, volume_guiding_raw, task.pixel,
-                          task.pixel * volume_guiding::raw_pixel_stride,
-                          evaluator.volume_guiding, task.path_flags,
-                          task.path_visibility, task.path_depth, value);
-                      evaluator.accumulate_passes_atomic(
-                          light_passes, task.pixel * light_pass_buffer_count,
-                          task, value);
+                      accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   } else {
                     $if(step.visible) {
-                      const auto value = evaluator.contribution(
-                          task, task.shadow_throughput, parameters,
-                          spec ? &*spec : nullptr);
-                      atomic_accumulate_radiance(
-                          combined, volume_guiding_raw, task.pixel,
-                          task.pixel * volume_guiding::raw_pixel_stride,
-                          evaluator.volume_guiding, task.path_flags,
-                          task.path_visibility, task.path_depth, value);
-                      evaluator.accumulate_passes_atomic(
-                          light_passes, task.pixel * light_pass_buffer_count,
-                          task, value);
+                      accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   }
                 };
@@ -960,28 +937,11 @@ public:
             }
             const auto append_chained =
                 [&](const luisa::compute::Buffer<luisa::uint> &dst_indices) noexcept {
-                  if (_warp_size == 32u) {
-                    $if(survived) {
-                      const auto lane_prefix =
-                          luisa::compute::warp_prefix_count_bits(true);
-                      const auto warp_total =
-                          luisa::compute::warp_active_count_bits(true);
-                      UInt warp_base = 0u;
-                      $if(lane_prefix == 0u) {
-                        warp_base = _scratch_count->atomic(out_count_slot)
-                                        .fetch_add(warp_total);
-                      };
-                      warp_base =
-                          luisa::compute::warp_read_first_active_lane(warp_base);
-                      dst_indices->write(warp_base + lane_prefix, slot);
-                    };
-                  } else {
-                    $if(survived) {
-                      const auto out_idx =
-                          _scratch_count->atomic(out_count_slot).fetch_add(1u);
-                      dst_indices->write(out_idx, slot);
-                    };
-                  }
+                  $if(survived) {
+                    const auto out_idx = warp_append_slot(
+                        _scratch_count, out_count_slot, _warp_size);
+                    dst_indices->write(out_idx, slot);
+                  };
                 };
             if (stage == 0u || !may_have_shade_shadow) {
               append_chained(_chained_indices[0u]);
@@ -1004,25 +964,7 @@ public:
                   _count->atomic(stage).fetch_sub(active_count);
                 };
               }
-              if (_warp_size == 32u) {
-                $if(luisa::compute::warp_active_all_equal(next)) {
-                  const auto total =
-                      luisa::compute::warp_active_count_bits(true);
-                  $if((next != 0u) &
-                      (luisa::compute::warp_prefix_count_bits(true) == 0u)) {
-                    _count->atomic(next - 1u).fetch_add(total);
-                  };
-                }
-                $else {
-                  $if(next != 0u) {
-                    _count->atomic(next - 1u).fetch_add(1u);
-                  };
-                };
-              } else {
-                $if(next != 0u) {
-                  _count->atomic(next - 1u).fetch_add(1u);
-                };
-              }
+              warp_atomic_add_token_count(_count, next, _warp_size);
             };
           };
         } else {
@@ -1032,25 +974,7 @@ public:
               _count->atomic(stage).fetch_sub(active_count);
             };
             if (!(stage == 2u && !_may_continue_shadow && !vt_enabled)) {
-              if (_warp_size == 32u) {
-                $if(luisa::compute::warp_active_all_equal(next)) {
-                  const auto total =
-                      luisa::compute::warp_active_count_bits(true);
-                  $if((next != 0u) &
-                      (luisa::compute::warp_prefix_count_bits(true) == 0u)) {
-                    _count->atomic(next - 1u).fetch_add(total);
-                  };
-                }
-                $else {
-                  $if(next != 0u) {
-                    _count->atomic(next - 1u).fetch_add(1u);
-                  };
-                };
-              } else {
-                $if(next != 0u) {
-                  _count->atomic(next - 1u).fetch_add(1u);
-                };
-              }
+              warp_atomic_add_token_count(_count, next, _warp_size);
             }
           };
         }
@@ -1150,18 +1074,7 @@ public:
         Expr<luisa::compute::Buffer<luisa::uint>>{_tokens};
     const auto queue_count = Expr<luisa::compute::Buffer<luisa::uint>>{_count};
 
-    UInt slot = 0u;
-    if (_warp_size == 32u) {
-      const auto active_lanes = luisa::compute::warp_active_count_bits(true);
-      const auto lane_prefix = luisa::compute::warp_prefix_count_bits(true);
-      UInt base_slot = 0u;
-      $if(lane_prefix == 0u) {
-        base_slot = queue_count.atomic(3u).fetch_add(active_lanes);
-      };
-      slot = luisa::compute::warp_read_first_active_lane(base_slot) + lane_prefix;
-    } else {
-      slot = queue_count.atomic(3u).fetch_add(1u);
-    }
+    const auto slot = warp_append_slot(queue_count, 3u, _warp_size);
 
     const auto valid_slot = slot < runtime_capacity;
     const auto is_const_light = task.constant_light_shader != 0u;
@@ -1263,17 +1176,7 @@ public:
             spectral->u_lambda);
       }
       tokens.write(slot, token);
-      if (_warp_size == 32u) {
-        $if(luisa::compute::warp_active_all_equal(token)) {
-          const auto total = luisa::compute::warp_active_count_bits(true);
-          $if(luisa::compute::warp_prefix_count_bits(true) == 0u) {
-            queue_count.atomic(token - 1u).fetch_add(total);
-          };
-        }
-        $else { queue_count.atomic(token - 1u).fetch_add(1u); };
-      } else {
-        queue_count.atomic(token - 1u).fetch_add(1u);
-      }
+      warp_atomic_add_token_count(queue_count, token, _warp_size, true);
     };
   }
 

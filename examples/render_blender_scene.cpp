@@ -240,6 +240,9 @@ int main(int argc, char **argv) {
     std::optional<psycles::contract::SpectralMode> spectral_mode_override;
     std::optional<psycles::contract::SpectrumConfig> spectrum_override;
     std::optional<psycles::contract::SamplerConfig> sampler_override;
+    std::optional<psycles::contract::IntegratorConfig> integrator_override;
+    std::optional<std::uint32_t> ao_samples_override;
+    std::optional<float> ao_distance_override;
     std::optional<psycles::contract::CausticsMethod> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
@@ -628,6 +631,90 @@ int main(int argc, char **argv) {
             sampler_override = std::move(cfg);
             continue;
         }
+        if (arg.starts_with("--integrator")) {
+            std::string_view model;
+            if (arg == "--integrator") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --integrator requires a value "
+                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|<custom>)\n";
+                    return EXIT_FAILURE;
+                }
+                model = argv[++i];
+            } else if (arg.starts_with("--integrator=")) {
+                model = arg.substr(13u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            psycles::contract::IntegratorConfig cfg{};
+            if (model == "cycles_path" || model == "path") {
+                cfg.kind = psycles::contract::IntegratorKind::cycles_path;
+            } else if (model == "direct_lighting" || model == "direct") {
+                cfg.kind = psycles::contract::IntegratorKind::direct_lighting;
+            } else if (model == "debug_albedo" || model == "albedo") {
+                cfg.kind = psycles::contract::IntegratorKind::debug_albedo;
+            } else if (model == "debug_normal" || model == "normal") {
+                cfg.kind = psycles::contract::IntegratorKind::debug_normal;
+            } else if (model == "debug_ao" || model == "ao") {
+                cfg.kind = psycles::contract::IntegratorKind::debug_ao;
+            } else if (!model.empty()) {
+                cfg.kind = psycles::contract::IntegratorKind::custom;
+                cfg.plugin_name = std::string{model};
+            } else {
+                std::cerr << "error: --integrator requires a non-empty value\n";
+                return EXIT_FAILURE;
+            }
+            integrator_override = std::move(cfg);
+            continue;
+        }
+        if (arg.starts_with("--ao-samples")) {
+            std::string_view val_sv;
+            if (arg == "--ao-samples") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --ao-samples requires a value\n";
+                    return EXIT_FAILURE;
+                }
+                val_sv = argv[++i];
+            } else if (arg.starts_with("--ao-samples=")) {
+                val_sv = arg.substr(13u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            const auto v = parse_unsigned<std::uint32_t>(val_sv);
+            if (!v || *v == 0u) {
+                std::cerr << "error: --ao-samples must be >= 1\n";
+                return EXIT_FAILURE;
+            }
+            ao_samples_override = *v;
+            continue;
+        }
+        if (arg.starts_with("--ao-distance")) {
+            std::string_view val_sv;
+            if (arg == "--ao-distance") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --ao-distance requires a value\n";
+                    return EXIT_FAILURE;
+                }
+                val_sv = argv[++i];
+            } else if (arg.starts_with("--ao-distance=")) {
+                val_sv = arg.substr(14u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            float dist = 0.0f;
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            dist = std::strtof(val_str.c_str(), &end_ptr);
+            if (end_ptr != val_str.c_str() + val_str.size() ||
+                !(dist > 0.0f)) {
+                std::cerr << "error: --ao-distance must be positive\n";
+                return EXIT_FAILURE;
+            }
+            ao_distance_override = dist;
+            continue;
+        }
         if (arg == "--sms-unbiased") {
             sms_unbiased_override = true;
             continue;
@@ -725,7 +812,7 @@ int main(int argc, char **argv) {
       std::cerr << "usage: psycles_render_blender_scene "
                    "<export-directory> <output.ppm> "
                    "[backend=fallback] [width] [height] [samples] "
-                   "[max-samples-per-dispatch=64] "
+                   "[host-progressive-chunk=0] "
                    "[path-trace.json|-] [trace-x] [trace-y] "
                    "[trace-sample=0] [sample-first=0] "
                    "[sample-count=samples-sample-first] "
@@ -807,6 +894,23 @@ int main(int argc, char **argv) {
     if (sampler_override.has_value()) {
         imported.integrator.sampler = *sampler_override;
     }
+    if (integrator_override.has_value()) {
+        const auto prev_samples =
+            imported.integrator.integrator_config.ao_samples;
+        const auto prev_distance =
+            imported.integrator.integrator_config.ao_distance;
+        imported.integrator.integrator_config = *integrator_override;
+        imported.integrator.integrator_config.ao_samples = prev_samples;
+        imported.integrator.integrator_config.ao_distance = prev_distance;
+    }
+    if (ao_samples_override.has_value()) {
+        imported.integrator.integrator_config.ao_samples =
+            *ao_samples_override;
+    }
+    if (ao_distance_override.has_value()) {
+        imported.integrator.integrator_config.ao_distance =
+            *ao_distance_override;
+    }
     if (caustics_override.has_value()) {
         imported.integrator.caustics_method = *caustics_override;
     }
@@ -820,10 +924,7 @@ int main(int argc, char **argv) {
     auto width = imported.width;
     auto height = imported.height;
     auto samples = imported.samples;
-    auto max_samples_per_dispatch =
-        (backend_name == "fallback" || backend_name == "simd")
-            ? std::uint32_t{256u}
-            : std::uint32_t{64u};
+    std::optional<std::uint32_t> host_progressive_chunk_samples;
     if (argc > 4) {
         auto value = parse_unsigned<std::uint32_t>(argv[4]);
         if (!value || *value == 0u) {
@@ -847,10 +948,12 @@ int main(int argc, char **argv) {
     }
     if (argc > 7) {
         auto value = parse_unsigned<std::uint32_t>(argv[7]);
-        if (!value || *value == 0u) {
+        if (!value) {
             return EXIT_FAILURE;
         }
-        max_samples_per_dispatch = *value;
+        if (*value > 0u) {
+            host_progressive_chunk_samples = *value;
+        }
     }
     std::optional<std::filesystem::path> path_trace_output;
     auto path_trace_x = width / 2u;
@@ -1158,7 +1261,6 @@ int main(int argc, char **argv) {
          .persistent_worker_count = persistent_worker_count,
          .persistent_block_size = persistent_block_size,
          .persistent_fetch_size = persistent_fetch_size,
-         .max_samples_per_dispatch = max_samples_per_dispatch,
          .path_trace = path_trace_request,
          .surface_closure_count_histogram =
              surface_closure_count_histogram_request,
@@ -1444,10 +1546,32 @@ int main(int argc, char **argv) {
             return "none";
         }
     }();
+    const auto integrator_name = [&]() -> std::string {
+        switch (imported.integrator.integrator_config.kind) {
+        case psycles::contract::IntegratorKind::direct_lighting:
+            return "direct_lighting";
+        case psycles::contract::IntegratorKind::debug_albedo:
+            return "debug_albedo";
+        case psycles::contract::IntegratorKind::debug_normal:
+            return "debug_normal";
+        case psycles::contract::IntegratorKind::debug_ao:
+            return "debug_ao";
+        case psycles::contract::IntegratorKind::custom:
+            return imported.integrator.integrator_config.plugin_name.empty()
+                       ? "custom"
+                       : imported.integrator.integrator_config.plugin_name;
+        case psycles::contract::IntegratorKind::cycles_path:
+        default:
+            return imported.integrator.integrator_config.plugin_name.empty()
+                       ? "cycles_path"
+                       : imported.integrator.integrator_config.plugin_name;
+        }
+    }();
     emit_phase("render_begin",
                "width=" + std::to_string(width) +
                    " height=" + std::to_string(height) +
                    " samples=" + std::to_string(sample_count) +
+                   " integrator=" + integrator_name +
                    " spectral=" +
                    std::string{resolved_spectral_mode !=
                                        psycles::contract::SpectralMode::none
@@ -1463,11 +1587,34 @@ int main(int argc, char **argv) {
                    std::string{psycles::luisa_backend::luisa_path_scheduler_name(
                        scheduler)});
     const auto render_begin = std::chrono::steady_clock::now();
-  if (!session->render_samples({.first = sample_first,
+    bool render_ok = true;
+    if (host_progressive_chunk_samples.has_value() &&
+        *host_progressive_chunk_samples < sample_count) {
+        psycles::io::MemoryOutputSink chunk_sink;
+        for (std::uint32_t offset = 0u; offset < sample_count;) {
+            const auto step = std::min(*host_progressive_chunk_samples,
+                                       sample_count - offset);
+            const bool is_last = (offset + step) >= sample_count;
+            if (!session->render_samples(
+                    {.first = sample_first + offset,
+                     .count = step,
+                     .offset = 0u,
+                     .total = samples},
+                    is_last ? sink : chunk_sink)) {
+                render_ok = false;
+                break;
+            }
+            offset += step;
+        }
+    } else {
+        render_ok = session->render_samples(
+            {.first = sample_first,
              .count = sample_count,
              .offset = 0u,
              .total = samples},
-            sink)) {
+            sink);
+    }
+    if (!render_ok) {
     emit_phase("render_failed");
     std::cerr << "error: rendering failed or returned incomplete "
                "sample coverage\n";

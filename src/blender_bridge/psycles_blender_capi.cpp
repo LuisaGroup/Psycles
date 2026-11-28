@@ -642,10 +642,6 @@ PsyclesEngine *psycles_engine_create(
                 options.wavefront_execution_block_size =
                     cfg->wavefront_execution_block_size;
             }
-            if (cfg->max_samples_per_dispatch > 0u) {
-                options.max_samples_per_dispatch =
-                    cfg->max_samples_per_dispatch;
-            }
         }
         engine->renderer =
             std::make_unique<psycles::luisa_backend::LuisaPathTracerBackend>(

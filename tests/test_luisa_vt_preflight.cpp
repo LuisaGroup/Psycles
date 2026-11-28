@@ -287,7 +287,6 @@ struct RenderOutcome {
        .enable_fast_math = true,
        .scheduler = LuisaPathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u,
-       .max_samples_per_dispatch = spp,
        .virtual_texture_cache = vt_options}};
   const auto compilation = renderer.compile_scene(scene);
   require(compilation.ok(), "scene compilation failed");
@@ -843,7 +842,6 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
         .enable_fast_math = true,
         .scheduler = LuisaPathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 4096u,
-        .max_samples_per_dispatch = 2u,
         .virtual_texture_cache = base_opts};
     pf_opt.virtual_texture_cache.enable_preflight = true;
     pf_opt.virtual_texture_cache.preflight_stride = 1u;

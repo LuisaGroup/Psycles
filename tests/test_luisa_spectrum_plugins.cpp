@@ -473,8 +473,7 @@ public:
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = b::LuisaPathScheduler::wavefront_staged,
-       .wavefront_frame_capacity = 4096u,
-       .max_samples_per_dispatch = 48u}};
+       .wavefront_frame_capacity = 4096u}};
   auto compiled = renderer.compile_scene(scene);
   if (!compiled.ok()) {
     for (const auto &d : compiled.diagnostics) {

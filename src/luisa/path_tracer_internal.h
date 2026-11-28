@@ -7,6 +7,7 @@
 #include <psycles/luisa/cycles_path_state.h>
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_spectrum.h>
+#include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>
 #include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/volume_majorant_hierarchy.h>
@@ -640,6 +641,7 @@ struct SessionKernelSignature {
     contract::SpectrumConfig spectrum{};
     bool xyz3_force_collapse{false};
     contract::SamplerConfig sampler{};
+    contract::IntegratorConfig integrator_config{};
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
@@ -669,6 +671,7 @@ private:
     Buffer<luisa::float4> _path_trace;
     std::shared_ptr<const SpectrumInstance> _spectrum;
     std::shared_ptr<SamplerInstance> _sampler;
+    std::shared_ptr<IntegratorInstance> _integrator;
     Buffer<float> _pixel_filter_table;
     Buffer<luisa::uint> _sample_mismatch_flag;
     Buffer<float> _resolved_pass_staging;

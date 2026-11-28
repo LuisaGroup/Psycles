@@ -1,6 +1,7 @@
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_film.h"
+#include "path_kernel_film_accumulator.h"
 #include "path_kernel_transitions.h"
 #include "virtual_texture_cache.h"
 #include "path_tracer_cycles_svm_light.h"
@@ -56,48 +57,14 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
       parameters);
 }
 
-void DirectLightTaskEvaluator::trace_spectral(
-    Var<DirectLightTaskCall> &task, DirectLightSpectrumExtension &spectral,
-    const Var<RenderKernelParameters> &parameters, Bool &visible,
-    const std::function<void(Expr<luisa::uint>)> &vt_wait_resident)
-    const noexcept {
-  Bool active = true;
-  $while(active) {
-    const auto shadow_batch = intersect(task, parameters);
-    $if(shadow_batch.blocked != 0u) { active = false; }
-    $else {
-      if (vt_wait_resident) {
-        $loop {
-          UInt vt_miss = vt_invalid_page;
-          const auto step = shade_shadow(task, shadow_batch, parameters,
-                                         &vt_miss, &spectral);
-          $if(vt_miss != vt_invalid_page) {
-            vt_wait_resident(vt_miss);
-            $continue;
-          };
-          active = step.continue_shadow;
-          visible |= step.visible;
-          $break;
-        };
-      } else {
-        const auto step =
-            shade_shadow(task, shadow_batch, parameters, nullptr, &spectral);
-        active = step.continue_shadow;
-        visible |= step.visible;
-      }
-    };
-  };
-}
-
-void DirectLightTaskEvaluator::trace_staged(
+void DirectLightTaskEvaluator::trace_shadow_loop(
     Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, Bool &active,
-    Bool &visible,
+    Bool &visible, bool is_coro,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
-    DirectLightSpectrumExtension *spectral)
-    const noexcept {
+    DirectLightSpectrumExtension *spectral) const noexcept {
   $while(active) {
-    $suspend(path_transition::intersect_shadow);
+    maybe_suspend(is_coro, path_transition::intersect_shadow);
     const auto shadow_batch = intersect(task, parameters);
     // Cycles integrator_intersect_shadow terminates opaque paths here. An
     // empty, unblocked batch still needs SHADE_SHADOW for film output.
@@ -105,7 +72,7 @@ void DirectLightTaskEvaluator::trace_staged(
     $else {
       if (vt_wait_resident) {
         $loop {
-          $suspend(path_transition::shade_shadow);
+          maybe_suspend(is_coro, path_transition::shade_shadow);
           UInt vt_miss = vt_invalid_page;
           const auto step =
               shade_shadow(task, shadow_batch, parameters, &vt_miss, spectral);
@@ -118,7 +85,7 @@ void DirectLightTaskEvaluator::trace_staged(
           $break;
         };
       } else {
-        $suspend(path_transition::shade_shadow);
+        maybe_suspend(is_coro, path_transition::shade_shadow);
         const auto step =
             shade_shadow(task, shadow_batch, parameters, nullptr, spectral);
         active = step.continue_shadow;
@@ -126,6 +93,27 @@ void DirectLightTaskEvaluator::trace_staged(
       }
     };
   };
+}
+
+void DirectLightTaskEvaluator::trace_spectral(
+    Var<DirectLightTaskCall> &task, DirectLightSpectrumExtension &spectral,
+    const Var<RenderKernelParameters> &parameters, Bool &visible,
+    const std::function<void(Expr<luisa::uint>)> &vt_wait_resident)
+    const noexcept {
+  Bool active = true;
+  trace_shadow_loop(task, parameters, active, visible, false, vt_wait_resident,
+                    &spectral);
+}
+
+void DirectLightTaskEvaluator::trace_staged(
+    Var<DirectLightTaskCall> &task,
+    const Var<RenderKernelParameters> &parameters, Bool &active,
+    Bool &visible,
+    const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
+    DirectLightSpectrumExtension *spectral)
+    const noexcept {
+  trace_shadow_loop(task, parameters, active, visible, true, vt_wait_resident,
+                    spectral);
 }
 
 Bool DirectLightTaskEvaluator::shade_light_nee(
@@ -333,30 +321,6 @@ Float3 DirectLightTaskEvaluator::contribution(
   return clamp_contribution(throughput,
                             task.path_depth, parameters.sample_clamp_direct,
                             parameters.sample_clamp_indirect);
-}
-
-void DirectLightTaskEvaluator::emit_atomic(
-    const Var<DirectLightTaskCall> &input, const DirectLightTaskFilm &film,
-    const Var<RenderKernelParameters> &parameters) const noexcept {
-  auto task = def(input);
-  Bool active = true;
-  $if(task.constant_light_shader == 0u) {
-    active = shade_light_nee(task, parameters);
-  };
-  $if(active) {
-    const auto shadow = trace(task, parameters);
-    $if(any(shadow->throughput != 0.0f)) {
-      const auto value =
-          contribution(task, shadow->throughput, parameters);
-      atomic_accumulate_radiance(
-          film.combined, film.volume_guiding_raw, task.pixel,
-          task.pixel * volume_guiding::raw_pixel_stride, volume_guiding,
-          task.path_flags, task.path_visibility, task.path_depth, value);
-      accumulate_passes_atomic(
-          film.light_passes, task.pixel * light_pass_buffer_count,
-          task, value);
-    };
-  };
 }
 
 DirectLightTaskEvaluator

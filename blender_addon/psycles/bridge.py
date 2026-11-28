@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-PSYCLES_CAPI_VERSION = 2
+PSYCLES_CAPI_VERSION = 3
 
 PSYCLES_SCHEDULER_AUTO = 0xFFFFFFFF
 PSYCLES_SCHEDULER_MEGAKERNEL = 0
@@ -132,7 +132,6 @@ class PsyclesEngineConfig(ctypes.Structure):
         ("scheduler", ctypes.c_uint32),
         ("wavefront_frame_capacity", ctypes.c_uint32),
         ("wavefront_execution_block_size", ctypes.c_uint32),
-        ("max_samples_per_dispatch", ctypes.c_uint32),
         ("enable_fast_math", ctypes.c_uint8),
         ("staged_surface_sorting", ctypes.c_uint8),
         ("staged_direct_light_queue", ctypes.c_uint8),
@@ -1106,7 +1105,6 @@ def get_or_create_engine(
             scheduler=sched_id,
             wavefront_frame_capacity=0,
             wavefront_execution_block_size=0,
-            max_samples_per_dispatch=0,
             enable_fast_math=1 if enable_fast_math else 0,
             staged_surface_sorting=1 if staged_surface_sorting else 0,
             staged_direct_light_queue=1 if staged_direct_light_queue else 0,

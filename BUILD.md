@@ -162,7 +162,7 @@ Key positional arguments (`examples/render_blender_scene.cpp`):
 4. `width` *(optional)* — render width (default: scene width)
 5. `height` *(optional)* — render height (default: scene height)
 6. `samples` *(optional)* — total AA sample count (`SampleRange.total`, which keys the full Tabulated Sobol sequence)
-7. `max_samples_per_dispatch` *(optional)*
+7. `host_progressive_chunk_samples` *(optional)* — if set below `sample_count`, chunks host `render_samples(...)` submissions for progressive inspection (dispatch tiling is owned internally by schedulers)
 8. `path_trace_output` *(optional, `-` to skip)*, followed by `pixel_x`, `pixel_y`, `sample_index`, `sample_first`, `sample_count`, `chunk_probe_json` (`-` to skip), `chunk_size`, `probe_full_frame`
 9. `scheduler` *(optional, position 17)* — `megakernel` *(default)*, `megakernel-per-sample`, `wavefront`, `wavefront-graph`, `wavefront-staged`, or `persistent`
 10. `wavefront_block_size` *(optional, position 18, multiple of 32 in `[32, 1024]`, default `32`)*

@@ -61,7 +61,6 @@ bool render(luisa::compute::Device &device,
   backend::LuisaPathTracerBackend renderer{
       luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u,
-       .max_samples_per_dispatch = 16u,
        .path_trace = backend::LuisaPathTraceRequest{
            .pixel_x = pixel_x, .pixel_y = 2u, .sample = 0u, .sink = sink}}};
   contract::RenderSettings settings{

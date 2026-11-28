@@ -258,8 +258,7 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
         std::move(device),
-        {.next_event_estimation = true,
-            .max_samples_per_dispatch = 1u}};
+        {.next_event_estimation = true}};
 
     {
         auto unreachable = make_scene();

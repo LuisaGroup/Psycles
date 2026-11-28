@@ -126,6 +126,12 @@ struct DirectLightTaskEvaluator {
   [[nodiscard]] Var<ShadowTraceResultCall>
   trace(const Var<DirectLightTaskCall> &task,
         const Var<RenderKernelParameters> &parameters) const noexcept;
+  void trace_shadow_loop(
+      Var<DirectLightTaskCall> &task,
+      const Var<RenderKernelParameters> &parameters, Bool &active,
+      Bool &visible, bool is_coro,
+      const std::function<void(Expr<luisa::uint>)> &vt_wait_resident = {},
+      DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   void
   trace_spectral(Var<DirectLightTaskCall> &task,
                  DirectLightSpectrumExtension &spectral,
@@ -165,10 +171,6 @@ struct DirectLightTaskEvaluator {
   void accumulate_passes_atomic(const BufferFloat4 &film, UInt base,
                                 const Var<DirectLightTaskCall> &task,
                                 Float3 contribution) const noexcept;
-  void
-  emit_atomic(const Var<DirectLightTaskCall> &task,
-              const DirectLightTaskFilm &film,
-              const Var<RenderKernelParameters> &parameters) const noexcept;
 };
 
 [[nodiscard]] DirectLightTaskEvaluator
