@@ -1,6 +1,6 @@
 # Building & Running Psycles
 
-Psycles embeds `third_party/LuisaCompute` (`next@2beb5a275`) as a CMake subdirectory so standard builds configure, compile, and test in one pass.
+Psycles embeds `third_party/LuisaCompute` (`next@d260a3eaa`) as a CMake subdirectory so standard builds configure, compile, and test in one pass.
 
 ---
 
@@ -71,9 +71,10 @@ git submodule update --init --recursive
 | `LUISA_COMPUTE_ENABLE_VK_XIR_SPIRV` | `ON` | Use LuisaCompute native XIR-to-SPIR-V instead of DXC for `vk` |
 | `PSYCLES_ENABLE_LUISA_METAL` | `ON` on Apple | Build Apple Metal backend |
 | `PSYCLES_ENABLE_LUISA_METAL4` | `OFF` | Build Apple Metal 4 AIR backend |
-| `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI shared library for the Blender extension |
+| `PSYCLES_ENABLE_USD` | `ON` | Build USD/Hydra frontend (`psycles_frontend_usd`, plus `HdPsyclesRenderDelegate` when OpenUSD `pxr` is found) |
+| `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
-| `PSYCLES_BUILD_EXAMPLES` | `ON` | Build `psycles_luisa_render_demo`, `psycles_render_blender_scene`, `psycles_probe_nishita` |
+| `PSYCLES_BUILD_EXAMPLES` | `ON` | Build `psycles_luisa_render_demo`, `psycles_render_blender_scene`, `psycles_probe_nishita`, `psycles_render_core_minimal` |
 | `PSYCLES_FETCH_LUISA_NEXT` | `OFF` | Fetch Luisa `next` only when `third_party/LuisaCompute` is absent |
 
 CMake enforces strict backend postconditions: if an enabled `PSYCLES_ENABLE_LUISA_*` backend target cannot be created by LuisaCompute, configuration fails explicitly rather than silently dropping the backend.
@@ -100,10 +101,14 @@ cmake -S . -B build -G Ninja \
 
 ## Build Targets & Module Layout
 
-- `psycles_core` (`Psycles::core`): scene contract (`src/contract/`), Blender scene adapter (`src/adapter/`), core node schema & native Cycles SVM IR/bytecode compiler (`src/compiler/`), pass I/O & OpenEXR writer (`src/io/`), LightTree/Sobol/pixel filter sampling (`src/sampling/`), Nishita/Hosek sky tables (`third_party/`).
-- `psycles_luisa` & `psycles_luisa_runtime`: native Cycles SVM device handlers (`src/luisa/cycles_svm*.cpp`), `DirectJitTranslator` (`src/luisa/cycles_svm_translator.cpp`), path-kernel stages (`src/luisa/path_kernel_*.cpp`), and backend session/scene runtime (`src/luisa/path_tracer_*.cpp`).
-- `psycles_blender` (`src/blender_bridge/`) & `blender_addon/psycles/`: in-process C ABI bridge and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport display-space rendering).
+- `psycles_contract` (`Psycles::contract`) & `psycles_compiler`: immutable scene/graph/render contracts (`src/contract/`), core node schema, direct material builder, and Cycles SVM IR/bytecode compiler (`src/compiler/`), LightTree/Sobol/PMJ/pixel-filter sampling (`src/sampling/`), pass I/O & OpenEXR writer (`src/io/`), and Nishita/Hosek sky tables (`third_party/`).
+- `psycles_frontend_blender` (`Psycles::frontend_blender`) & `psycles_core` (`Psycles::core`): Blender scene adapter (`src/adapter/`) paired with `Psycles::contract`.
+- `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/frontend_usd/hydra/hd_psycles_render_delegate.cpp` when `pxr` is available).
+- `psycles_engine` / `psycles_luisa` / `psycles_luisa_runtime`: native Cycles SVM device handlers (`src/luisa/cycles_svm*.cpp`, including `NODE_OSL_SCRIPT` when `PSYCLES_WITH_LUISA_OSL=1`), `DirectJitTranslator` (`src/luisa/cycles_svm_translator.cpp`), host-polymorphic `Spectrum` / `Sampler` / `Integrator` / `Caustics` plugins, path-kernel stages (`src/luisa/path_kernel_*.cpp`), and backend session/scene runtime (`src/luisa/path_tracer_*.cpp`).
+- `psycles_capi` (`Psycles::capi`) & `python/psycles_core.py`: Blender-free C API shared library (`include/psycles/capi/psycles_capi.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
+- `psycles_blender` (`src/blender_bridge/`) & `blender_addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
 - Examples (`examples/`):
+  - `psycles_render_core_minimal`: minimal Blender-free standalone core + `DirectMaterialBuilder` renderer
   - `psycles_luisa_render_demo`: self-contained demo scene renderer
   - `psycles_render_blender_scene`: exported Blender bundle renderer & diagnostic trace CLI
   - `psycles_probe_nishita`: Nishita sky probe utility
@@ -167,7 +172,14 @@ Key positional arguments (`examples/render_blender_scene.cpp`):
 9. `scheduler` *(optional, position 17)* — `megakernel` *(default)*, `megakernel-per-sample`, `wavefront`, `wavefront-graph`, `wavefront-staged`, or `persistent`
 10. `wavefront_block_size` *(optional, position 18, multiple of 32 in `[32, 1024]`, default `32`)*
 
-When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.
+Optional plugin & spectral CLI flags (may be appended after positional arguments):
+
+- **Spectrum:** `--spectrum=srgb|xyz3|hero_4|hero_8|one|<custom>` (and legacy `--spectral` / `--no-spectral` / `--spectral-mode=none|hero4|xyz3`)
+- **Sampler:** `--sampler=tabulated_sobol|sobol_burley|pmj02bn|independent|<custom>`
+- **Integrator:** `--integrator=cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|<custom>`, `--ao-samples=<n>`
+- **Caustics:** `--caustics=none|mnee|sms`, `--sms-unbiased` / `--sms-biased`, `--sms-max-trials=<n>`
+
+Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass_output_seconds`, and `render_call_seconds` across progressive chunks when `host_progressive_chunk_samples > 0`. When running `vk`, `psycles_render_blender_scene` enforces `LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1` unless already set in the environment. On multi-GPU AMD systems (APU iGPU + discrete Radeon GPU), set `HIP_VISIBLE_DEVICES=1` before running `hip`.
 
 ### Shader Cache Behavior
 
@@ -202,7 +214,7 @@ LUISA_VULKAN_DISABLE_DXC=1 \
 ctest --test-dir build --output-on-failure --parallel 1 -R '<vulkan-test-regex>'
 ```
 
-Keep GPU CTest runs sequential or bounded on a single GPU to avoid device-queue contention. Note that on Windows systems with `fallback`, six pre-existing `LuisaCompute` `fallback`-only tests (`luisa_homogeneous_volume_fallback`, `luisa_volume_triangle_fallback`, `luisa_volume_environment_fallback`, `luisa_background_sampling_fallback`, `luisa_cycles_ray_portal_render_fallback`, and `luisa_cycles_svm_hair_scattering_fallback`) are tracked upstream (`simd` and GPU variants pass).
+Keep GPU CTest runs sequential (`-j1`) on a single GPU to avoid device-queue contention. All six previously failing `fallback`-only volume/portal/background/hair tests (`luisa_homogeneous_volume_fallback`, `luisa_volume_triangle_fallback`, `luisa_volume_environment_fallback`, `luisa_background_sampling_fallback`, `luisa_cycles_ray_portal_render_fallback`, and `luisa_cycles_svm_hair_scattering_fallback`) pass (`6/6`), and post-merge (`LuisaCompute next@d260a3eaa`, `972` registered CTests) core/plugin/spectral/caustics/USD/CAPI/Blender suites (`76/76`) and policy/binding oracle scripts pass cleanly across `fallback`, `simd`, `hip`, `vk`, and `dx`. *(Note: `tools/check_source_size.py` flags 6 pre-existing legacy files over 2,000 lines after `DEBT_BUDGETS` was cleared.)*
 
 ---
 

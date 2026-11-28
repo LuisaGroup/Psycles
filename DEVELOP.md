@@ -9,20 +9,24 @@ This guide documents Psycles' repository structure, semantic and performance inv
 ```text
 Psycles/
   include/psycles/
-    adapter/       Blender scene importer public API
-    blender_bridge/ Native C ABI declarations for host application plugins
-    compiler/      Core node registry, Cycles SVM IR & bytecode compiler, sky/camera helpers
-    contract/      Immutable SceneDatabase, ShaderGraph, pass & transport contracts
-    io/            Multilayer OpenEXR & PFM image I/O, progressive pixel probe
-    luisa/         Luisa backend API, surface/volume/sampling headers, DirectJit translator
-    sampling/      Tabulated Sobol, LightTree, background & pixel-filter builders
-  src/             Implementations matching each include module above
-  blender_addon/   Official Blender 4.2+ / 5.x Render Engine extension (`psycles/`)
-  examples/        CLI executables (render_demo, render_blender_scene, probe_nishita)
-  tools/           Blender packaging, Cycles benchmark runner, path-trace oracle, policy scripts
-  tests/           C++ core/device tests, Cycles oracle fixtures, Python contract suites
-  docs/            Design manuals, optimization reference, compatibility spec, Cycles probe JSONs
-  third_party/     Pinned LuisaCompute submodule and sky lookup tables
+    adapter/        Blender scene importer public API
+    blender_bridge/ Native C ABI v2 declarations for the Blender extension
+    capi/           Blender-free C ABI (psycles_capi) for standalone/DCC hosts
+    compiler/       Core node registry, direct material builder, Cycles SVM IR & compiler
+    contract/       Immutable SceneDatabase, ShaderGraph, pass, plugin & transport contracts
+    core/           Core utility headers (thread pool, parallel helpers)
+    frontend_usd/   Blender-free USD/USDA loader and optional Hydra render delegate
+    io/             Multilayer OpenEXR & PFM image I/O, progressive pixel probe
+    luisa/          Luisa backend API, plugin interfaces (Spectrum/Sampler/Integrator), DirectJit
+    sampling/       Tabulated Sobol, Sobol-Burley, PMJ02BN, LightTree, filter builders
+  src/              Implementations matching each include module above
+  blender_addon/    Official Blender 4.2+ / 5.x Render Engine extension (`psycles/`)
+  python/           Zero-Blender `psycles_core.py` ctypes wrapper over `psycles_capi`
+  examples/         CLI executables (render_core_minimal, render_demo, render_blender_scene, probe_nishita)
+  tools/            Blender packaging, Cycles benchmark runner, path-trace oracle, policy scripts
+  tests/            C++ core/device tests, Cycles oracle fixtures, Python contract suites
+  docs/             Design manuals, optimization reference, compatibility spec, Cycles probe JSONs
+  third_party/      Pinned LuisaCompute submodule and sky/spectral lookup tables
 ```
 
 ---
@@ -36,11 +40,15 @@ Psycles/
 - Unsupported reachable nodes/features must emit explicit compiler diagnostics (`ShaderCompileDiagnostic`) rather than silent fallbacks or placeholder defaults.
 - Specialization happens only at host recording time using immutable finalized scene/session facts (active shaders, static stack high-water mark, closure bounds, attribute residency, feature masks). Never key specialization off scene names, asset hashes, or pre-render heuristics.
 
-### 2. Structural-Parity Performance Policy
+### 2. Structural-Parity Performance Policy & Pluggable Core Hygiene
 
 - Keep native fast math enabled (`enable_fast_math = true`); never trade runtime performance for non-structural 1-ULP bit matching.
 - Never replace native hardware math or texture filtering (`nearest`, linear bilinear `1x`, Cycles bicubic `4x`) with software loops or scalar `sqrt`/division normalization where `native_vector_math.h` `rsqrt` applies.
+- Dispatch pluggable `Spectrum`, `Sampler`, `Integrator`, and `Caustics` extensions strictly on the **host** during Luisa DSL AST recording — never emit device virtual calls or runtime mode branches for inactive features. Keep `SampledSpectrum` register-backed (`Float`, `Float3`, `Float4`, `std::array<Float4, 2>`, never GPU `Local<float>`), and guard warp-wide intrinsics (e.g. `warp_active_any` in `spherical_geometry.h`) on `compute_warp_size() > 1u` so scalar `fallback` stays valid.
 - Express per-shader/per-bucket specialization and surface sorting cleanly in Psycles host builders or generic Luisa `Coro` scheduler facilities; never add renderer-specific branches inside `third_party/LuisaCompute` compiler passes or runtime allocators.
+- Keep `include/` and `src/luisa/` free of scattered `std::getenv` calls — parse env overrides centrally in `src/luisa/path_tracer_env_config.cpp` into `RenderTuningConfig` so multiple render sessions coexist safely in one DCC process.
+- Keep `contract/`, `compiler/`, `capi/`, `frontend_usd/`, and `examples/render_core_minimal.cpp` strictly decoupled from `adapter/` and `frontend_blender`.
+- Keep tiling and dispatch chunking inside schedulers (`RenderSettings::window` expresses border/region render only; progressive refresh cadence belongs to the caller).
 - Keep `auto`-inlining heuristics natural unless a controlled cross-scene measurement demonstrates an instruction/register win (never sprinkle `noinline` pragmas ad hoc).
 
 ### 3. Source Hygiene & Submodule Discipline

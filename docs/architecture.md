@@ -1,33 +1,38 @@
 # System Architecture
 
-Psycles translates Blender Cycles scenes into an immutable typed scene/graph contract, compiles shader networks directly into Cycles 5.2/5.3 SVM bytecode, and executes the complete renderer on LuisaCompute across GPU (`hip`, `dx`, `vk`, `metal`, `metal4`) and CPU (`fallback`, `simd`) backends.
+Psycles translates Blender Cycles scenes, OpenUSD stages, or standalone API scenes into an immutable typed scene/graph contract, compiles shader networks directly into Cycles 5.2/5.3 SVM bytecode, and executes the complete renderer on LuisaCompute across GPU (`hip`, `dx`, `vk`, `metal`, `metal4`) and CPU (`fallback`, `simd`) backends using a host-polymorphic pluggable render core.
 
-For performance strategies and verified multi-backend measurements, see [optimization.md](optimization.md). For compatibility boundaries, see [cycles-compatibility.md](cycles-compatibility.md).
+For performance strategies and verified post-merge measurements, see [optimization.md](optimization.md). For compatibility boundaries, see [cycles-compatibility.md](cycles-compatibility.md).
 
 ---
 
-## 1. End-to-End Pipeline
+## 1. End-to-End Pipeline (DCC-Decoupled)
 
 ```text
-Blender evaluated scene + node graph
-  -> Immutable scene & typed ShaderGraph contract   (src/contract/, src/adapter/)
-  -> Native Cycles SVM IR, bytecode & scene image   (src/compiler/)
-  -> Scene-specialized DirectJit / Luisa DSL kernel (src/luisa/)
-  -> Coroutine / megakernel session & EXR pass I/O  (src/luisa/, src/io/)
+Blender (`src/adapter/`, `src/blender_bridge/`, `blender_addon/`)
+  OR OpenUSD/Hydra (`src/frontend_usd/`, `hd_psycles_render_delegate`)
+  OR C++/Python (`psycles_capi`, `python/psycles_core.py`, `DirectMaterialBuilder`)
+    -> Immutable Scene & ShaderGraph Contract (`include/psycles/contract/`)
+    -> Native Cycles SVM IR, Bytecode & Tables (`src/compiler/`, `src/sampling/`)
+    -> Pluggable Luisa Render Core (`Spectrum`, `Sampler`, `Integrator`, `Caustics`)
+    -> Unified `is_coro` Megakernel / `wavefront-staged` Execution & EXR I/O (`src/luisa/`, `src/io/`)
 ```
 
-All material evaluation consumers — **surface, background, light emission, volume, and true/bump displacement** — share this single native SVM execution pipeline. No legacy pre-SVM surface evaluator or secondary displacement bridge remains.
+All material evaluation consumers — **surface, background, light emission (including OSL `NODE_OSL_SCRIPT`), volume, and true/bump displacement** — share this single native SVM execution pipeline. No legacy pre-SVM surface evaluator or secondary displacement bridge remains, and core/compiler/`capi`/`frontend_usd` targets have zero dependency on Blender (`adapter/` or `frontend_blender`).
 
 ---
 
-## 2. Scene Contract & Blender Adapter
+## 2. Scene Contract & Frontends
 
-- **Graph Normalization (`src/adapter/`):** Preserves Blender node sockets, defaults, properties, node-group recursion/memoization, mapping transforms, and light/world trees. Unsupported nodes or sockets raise explicit diagnostics rather than host approximations.
-- **Typed `ShaderGraph` & `SceneDatabase` (`include/psycles/contract/`):**
-  - Explicit `surface`, `volume`, and `displacement` shader roots plus surface-normal bump projection.
-  - Atomic `SceneDelta` transitions into an immutable `SceneSnapshot` with stable resource IDs (never raw Luisa handles or GPU pointers).
-  - Domain-aware mesh attribute storage (`point`, `corner`, `face`) and static ribbon curve descriptors (containing-curve identity + packed segment index).
-  - Displacement and normal/tangent attribute requests drive minimal GPU buffer residency.
+- **Contracts (`include/psycles/contract/`):**
+  - Immutable `SceneSnapshot` produced from atomic `SceneDelta` updates with stable resource IDs (never raw Luisa handles or GPU pointers).
+  - Typed `ShaderGraph` (`surface`, `volume`, `displacement` roots plus bump projection), domain-aware mesh attributes (`point`, `corner`, `face`), ribbon curves, and `RenderSettings` (`PixelWindow` region render, plugin configs, caustics settings).
+- **Blender Adapter & C API v2 (`src/adapter/`, `src/blender_bridge/`, `blender_addon/psycles/`):**
+  - Preserves Blender node sockets, defaults, node-group recursion, mapping transforms, and light/world trees. Explicit diagnostics report unsupported nodes/sockets cleanly.
+  - `PsyclesRenderParams` exposes `spectrum_model`, `sampler_model`, `caustics_method`, `sms_unbiased`, and `sms_max_trials`; `psycles_session_update_camera` enables fast camera-only viewport re-renders.
+- **Standalone C API & USD Frontend (`src/capi/`, `src/frontend_usd/`):**
+  - `psycles_capi` (`PSYCLES_CORE_CAPI_VERSION == 1`) provides synchronous and async viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) wrapped by `python/psycles_core.py`.
+  - `psycles_frontend_usd` parses `.usda` stages (`UsdSceneSession`) into `SceneDatabase`/`SceneDelta` and optionally compiles `HdPsyclesRenderDelegate` when OpenUSD (`pxr`) is present.
 
 ---
 
@@ -48,14 +53,18 @@ All material evaluation consumers — **surface, background, light emission, vol
 
 ---
 
-## 4. Transport & Coroutine Scheduling
+## 4. Pluggable Core & Unified Coroutine Scheduling
 
-- **Entrypoints (`include/psycles/luisa/path_tracer.h`, `src/luisa/path_tracer_kernel.cpp`, `src/luisa/path_tracer_session.cpp`):**
-  - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution / LightTree (`src/sampling/`), and `cycles_svm` tables into an immutable compiled scene.
-  - `create_session` initializes camera-dependent volume/background resources and compiles device kernels (`Luisa shader JIT`).
-  - `SampleRange.total` anchors Tabulated Sobol sequence hashes consistently across progressive renders and single-pixel diagnostic captures.
-- **Schedulers (`src/luisa/path_kernel_pipeline.cpp`, `src/luisa/path_kernel_executor.cpp`):**
-  - **`megakernel`:** Single monolithic path kernel loop per thread/packet (default on CPU `fallback` / `simd`).
-  - **`wavefront-staged`:** Splits path tracing into persistent pool-allocated coroutine frames (`intersect_closest`, optional volume stage, surface-sorted multi-bucket shading, and scatter + fused direct-light shadow queue `shade_light_nee -> intersect_shadow -> shade_shadow`). See [optimization.md](optimization.md) for bucket planning, refill thresholds, and shader-sorting strategy.
+- **Host-Polymorphic Plugins (Zero Device Virtual Dispatch):**
+  - **Spectrum (`include/psycles/luisa/spectrum.h`):** `srgb` (3-lane RGB default with zero spectral LUT uploads and zero extra sidecar bytes on `DirectLightTaskCall`), `xyz3` (3-channel CIE-XYZ importance sampling with mixed-PDF collapse for dispersion, rough-dispersion 3-lane MIS, and unbiased MNEE/SMS local collapse), `hero_4`, `hero_8`, and `one`. `SampledSpectrum` uses register-friendly `Float`/`Float3`/`Float4`/`std::array<Float4, 2>` variants (never GPU `Local<float>`).
+  - **Sampler (`include/psycles/luisa/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
+  - **Integrator (`include/psycles/luisa/integrator.h`):** `cycles_path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
+  - **Caustics (`path_kernel_caustics*.cpp`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
+- **Entrypoints & Multi-Instance Isolation (`include/psycles/luisa/path_tracer.h`, `engine_config.h`, `path_tracer_env_config.cpp`):**
+  - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/sampling/`), and `cycles_svm` tables into an immutable compiled scene.
+  - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/luisa/path_tracer_env_config.cpp`), enabling concurrent sessions inside one host process.
+- **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/luisa/path_kernel_pipeline.cpp`, `src/luisa/path_kernel_executor.cpp`):**
+  - The same DSL path program records both **`megakernel`** (`is_coro == false`, unsplit loop with local register `LocalRegisterFilmAccumulator`) and **`wavefront-staged`** (`is_coro == true`, `$suspend` coroutine boundaries, `AtomicBufferFilmAccumulator`, and detached shadow/caustics queues).
+  - `RenderSettings::window` defines region/border rendering, while GPU watchdog row splitting, `wavefront_frame_capacity` throttling, and cache-shared `SurfaceSortShaderCache` surface sorting are owned internally by the schedulers; guiding milestones belong to the `IntegratorInstance`.
 - **Pass Routing & Output (`src/luisa/path_kernel_film*.cpp`, `src/io/`):**
   - Supports Combined, Normal, Albedo, Diffuse/Glossy/Transmission direct/indirect, Emission, Background, Volume Direct/Indirect, and diagnostic 344-AOV `PsyTraceNNN` capture, writing 32-bit float multilayer OpenEXR (`ViewLayer.<pass>.<component>`) alongside diagnostic PFM outputs.

@@ -2,7 +2,7 @@
 
 `tools/run_scene_benchmark.py` compares official Blender Cycles (5.2.x / 5.3.0) against Psycles across CPU and GPU Luisa backends on unmodified `.blend` scenes using identical resolution, scene-owned seeds, fixed sample counts, disabled adaptive sampling, and disabled denoising.
 
-For the verified five-scene, six-backend performance results (`LuisaCompute next@2beb5a275` vs Cycles 5.3.0), see [optimization.md](optimization.md).
+For the verified post-merge (`LuisaCompute next@d260a3eaa`) GPU, CPU, spectral, caustics, and plugin benchmark results, see [optimization.md](optimization.md).
 
 ---
 
@@ -70,8 +70,9 @@ python3 tools/run_scene_benchmark.py \
    - Pass name aliases (e.g. `VolumeDir`) are normalized during EXR validation; unexpected or missing channels fail the run.
 2. **Clean Timing Boundaries (`benchmark.json`, `psycles.scene-benchmark.v3`):**
    - **Cycles render time (`render_seconds`):** extracted from `--debug-cycles` `Rendering in main loop is done in ... seconds.` (excludes scene sync/Python wrapper overhead).
-   - **Psycles render time (`render_seconds`):** render-only integration wall time (`Rendered ... in ... s`).
-   - **Separate overhead metrics:** scene compilation time, session initialization (`shader_jit_seconds`, covering JIT compile + PSO creation + setup/baking), total render call time, and full process wall time are recorded independently. Always report cold (`r0`) vs warm (`r1+`) initialization explicitly.
+   - **Psycles render time (`render_seconds`):** render-only integration wall time (`Rendered ... in ... s` / aggregated `integration_s` across progressive sample chunks in `psycles_render_blender_scene`).
+   - **Separate overhead metrics:** scene compilation time (`compile_scene_s`), session initialization (`shader_jit_seconds` / `session_compile_pso_s`, covering JIT compile + PSO creation + setup/baking), total render call time (`render_call_s` + `pass_output_s`), and full process wall time are recorded independently. Always report first post-compile (`r0`) vs warm (`r1+`) initialization explicitly.
+   - Standalone `psycles_render_blender_scene` invocations also accept optional plugin/spectral flags (`--spectrum`, `--sampler`, `--integrator`, `--caustics`) after the positional arguments when benchmarking non-default configurations.
 3. **Differential Reports & Visual Inspection:**
    - Every `(Cycles device, Psycles backend)` pair writes JSON error metrics (RMSE, MAE, relative error, invalid/non-finite counts) and labeled reference/actual/absolute-difference EXR/PNG triptychs across all 15 passes.
    - Always inspect invalid pixel counts and visual triptychs alongside timing; never overlap timed benchmarks with background builds or concurrent renders.
