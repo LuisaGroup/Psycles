@@ -1,0 +1,177 @@
+/* SPDX-FileCopyrightText: 2026 Psycles Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#include <psycles/luisa/path_tracer.h>
+
+#include <luisa/coro/schedulers/wavefront_extension.h>
+#include <luisa/dsl/sugar.h>
+#include <luisa/runtime/buffer.h>
+#include <luisa/runtime/device.h>
+#include <luisa/runtime/rtx/accel.h>
+#include <luisa/runtime/rtx/procedural_primitive.h>
+#include <luisa/runtime/stream.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace psycles::luisa_backend::detail {
+
+struct LuisaSceneData;
+
+inline constexpr std::uint32_t ooc_invalid_geometry = ~std::uint32_t{0u};
+inline constexpr std::uint32_t shadow_result_ooc_miss = 2u;
+inline constexpr std::string_view ooc_accel_extension_schema = "psycles.ooc_accel";
+inline constexpr std::string_view ooc_accel_extension_binding = "geometry_index";
+
+struct OocAccelGeometryInit {
+  std::uint32_t geometry_index{};
+  std::size_t vertex_count{};
+  std::size_t triangle_count{};
+  luisa::float3 bounds_min{};
+  luisa::float3 bounds_max{};
+  luisa::Hash128 geometry_content_hash{};
+  bool use_cycles_intersection_positions{false};
+};
+
+struct OocAccelCacheStats {
+  std::uint64_t total_geometries{0ull};
+  std::uint64_t ooc_eligible_geometries{0ull};
+  std::uint64_t pinned_geometries{0ull};
+  std::uint64_t initial_resident_geometries{0ull};
+  std::uint64_t archive_cache_hits{0ull};
+  std::uint64_t archive_cache_builds{0ull};
+  std::uint64_t archive_exports{0ull};
+  std::uint64_t demand_service_passes{0ull};
+  std::uint64_t aux_service_passes{0ull};
+  std::uint64_t blas_imports{0ull};
+  std::uint64_t direct_file_imports{0ull};
+  std::uint64_t pinned_staging_imports{0ull};
+  std::uint64_t host_buffer_imports{0ull};
+  std::uint64_t fallback_rebuilds{0ull};
+  std::uint64_t evictions{0ull};
+  std::uint64_t thrash_guard_expansions{0ull};
+  std::uint64_t tlas_rebuilds{0ull};
+  std::uint64_t total_archive_bytes_on_disk{0ull};
+  std::uint64_t total_unpacked_blas_bytes{0ull};
+  std::uint64_t resident_blas_bytes{0ull};
+  std::uint64_t peak_resident_blas_bytes{0ull};
+  std::uint64_t gpu_budget_bytes{0ull};
+  std::uint64_t bytes_imported{0ull};
+  std::uint64_t os_vram_usage_bytes{0ull};
+  std::uint64_t os_vram_budget_bytes{0ull};
+  double compile_build_ms{0.0};
+  double compile_export_ms{0.0};
+  double compile_validate_ms{0.0};
+  double import_ms{0.0};
+  double evict_ms{0.0};
+  double tlas_rebuild_ms{0.0};
+  bool supported{false};
+  bool backend_supports_direct_file{false};
+  bool backend_supports_pinned_staging{false};
+  bool backend_requires_geometry_rebind{false};
+  LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::memory};
+
+  [[nodiscard]] std::string stats_json() const;
+};
+
+class OocAccelCache final : public std::enable_shared_from_this<OocAccelCache> {
+
+public:
+  using FilterReadyShader = luisa::compute::Shader1D<
+      luisa::compute::ByteBuffer, luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::Buffer<luisa::uint>, luisa::compute::Buffer<luisa::uint>,
+      luisa::uint, luisa::uint>;
+  using CollectShader = luisa::compute::Shader1D<
+      luisa::compute::ByteBuffer, luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::Buffer<luisa::uint>, luisa::uint, luisa::uint>;
+
+  OocAccelCache(luisa::compute::Device device,
+                const LuisaOocAccelCacheOptions &options);
+  ~OocAccelCache() noexcept;
+
+  [[nodiscard]] bool supported() const noexcept;
+  [[nodiscard]] bool has_ooc_geometries() const noexcept;
+  [[nodiscard]] const LuisaOocAccelCacheOptions &options() const noexcept;
+
+  // Builds/validates/exports archives for all static triangle geometries in
+  // compile_batch-sized groups and allocates single-AABB proxy primitives.
+  void build_and_archive_all(
+      LuisaSceneData &scene, luisa::compute::Stream &stream,
+      std::span<const OocAccelGeometryInit> inits);
+
+  // Marks a geometry index as permanently pinned (SSS / volume / caustics /
+  // bevel / AO-local consumers) so it is loaded initially and never evicted.
+  void pin_geometry(std::uint32_t geometry_index) noexcept;
+
+  // Loads pinned geometries and up to `initial_resident_limit` OOC-eligible
+  // geometries within `gpu_budget_bytes` before TLAS instance emplacement.
+  void prepare_initial_residency(LuisaSceneData &scene,
+                                 luisa::compute::Stream &stream);
+
+  // Records a primary or ambient-occlusion-local TLAS slot backed by this
+  // geometry so evictions and imports swap handles safely in lockstep.
+  void register_tlas_instance(std::uint32_t geometry_index,
+                              std::uint32_t accel_index) noexcept;
+  void register_ao_local_instance(std::uint32_t geometry_index,
+                                  std::uint32_t ao_accel_index) noexcept;
+
+  [[nodiscard]] bool
+  is_geometry_resident_host(std::uint32_t geometry_index) const noexcept;
+  [[nodiscard]] const luisa::compute::ProceduralPrimitive &
+  proxy_primitive(std::uint32_t geometry_index) const noexcept;
+
+  // Creates & uploads GPU proxy bounds, residency flags, demand counters, and
+  // auxiliary shadow miss bitset after all scene instances have been registered.
+  void upload_device_tables(luisa::compute::Stream &stream);
+
+  // Eagerly restores every evicted geometry into VRAM and rebuilds TLASes
+  // (used by non-wavefront schedulers and caustics solvers to keep warm-start
+  // disk archive benefits without proxy suspensions).
+  void ensure_all_resident_eager(LuisaSceneData &scene);
+
+  // Services accumulated primary/surface/shadow misses from the device tables.
+  void service_demands(luisa::compute::Stream &stream);
+  void service_aux_misses(luisa::compute::Stream &stream);
+
+  // Device-side DSL emission helpers used by traversal and shadow queue stages.
+  [[nodiscard]] luisa::compute::Bool
+  is_resident(luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
+  [[nodiscard]] std::pair<luisa::compute::Float3, luisa::compute::Float3>
+  proxy_bounds(luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
+  void record_resident_hit(
+      luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
+  void record_aux_miss(
+      luisa::compute::Expr<luisa::uint> geometry_index) const noexcept;
+
+  [[nodiscard]] bool prefer_deferred_entry_drain() const noexcept;
+  [[nodiscard]] const OocAccelCacheStats &stats() const noexcept;
+  [[nodiscard]] std::string stats_json() const;
+
+  [[nodiscard]] std::function<luisa::unique_ptr<
+      luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>(
+      const luisa::compute::coro::WavefrontCoroExtensionPrepareContext &,
+      const luisa::compute::coro::WavefrontCoroExtensionStage &)>
+  make_wavefront_extension_handler();
+
+  void encode_wavefront_filter_ready(
+      const luisa::compute::coro::WavefrontCoroAdvanceFilterContext &ctx,
+      const FilterReadyShader &filter_shader) noexcept;
+  void dispatch_wavefront_collect(
+      const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx,
+      const CollectShader &collect_shader);
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> _impl;
+};
+
+} // namespace psycles::luisa_backend::detail

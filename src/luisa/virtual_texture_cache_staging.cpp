@@ -132,10 +132,20 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
 
     slot_disk_ok.resize(chunk_count);
     std::fill(slot_disk_ok.begin(), slot_disk_ok.end(), std::uint8_t{0u});
+    auto &slot_dstorage_ok = scratch.slot_dstorage_ok;
+    auto &dstorage_slots = scratch.dstorage_slots;
+    slot_dstorage_ok.assign(chunk_count, std::uint8_t{0u});
+    const bool ds_enabled =
+        use_disk_prepack && (_dstorage_ext != nullptr) &&
+        (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
+    if (ds_enabled) {
+      dstorage_slots.assign(chunk_count, DStorageTileDesc{});
+    }
     if (use_disk_prepack) {
       struct DiskMemoEntry {
         VtPrepackedImageKey key;
         bool ok{false};
+        const DStorageFile *ds_file{nullptr};
       };
       std::vector<DiskMemoEntry> disk_memo;
       const auto disk_chk_t0 = std::chrono::steady_clock::now();
@@ -150,22 +160,67 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           continue;
         }
         const auto &img_key = _page_prepack_keys[chunk_page_ids[k]].image;
-        bool found = false;
-        bool ok = false;
-        for (const auto &m : disk_memo) {
+        DiskMemoEntry *memo = nullptr;
+        for (auto &m : disk_memo) {
           if (m.key == img_key) {
-            found = true;
-            ok = m.ok;
+            memo = &m;
             break;
           }
         }
-        if (!found) {
-          ok = _prepack_disk->has_valid_file(img_key, pm.tiles_x, pm.tiles_y);
-          disk_memo.push_back(DiskMemoEntry{.key = img_key, .ok = ok});
+        if (memo == nullptr) {
+          DiskMemoEntry entry{.key = img_key};
+          if (ds_enabled) {
+            VtPrepackedDiskStore::DiskPageLocation loc{};
+            if (_prepack_disk->lookup_page_location(
+                    _page_prepack_keys[chunk_page_ids[k]], pm.tiles_x,
+                    pm.tiles_y, loc) &&
+                loc.size_bytes == tile_bytes) {
+              entry.ok = true;
+              entry.ds_file = acquire_dstorage_file(loc.file_path);
+              if (entry.ds_file == nullptr) {
+                ++_stats.dstorage_fallback_reads;
+              }
+            }
+          } else {
+            entry.ok = _prepack_disk->has_valid_file(img_key, pm.tiles_x,
+                                                     pm.tiles_y);
+          }
+          disk_memo.push_back(entry);
+          memo = &disk_memo.back();
         }
-        if (ok) {
+        if (memo->ok) {
+          if (memo->ds_file != nullptr) {
+            VtPrepackedDiskStore::DiskPageLocation loc{};
+            if (_prepack_disk->lookup_page_location(
+                    _page_prepack_keys[chunk_page_ids[k]], pm.tiles_x,
+                    pm.tiles_y, loc) &&
+                loc.size_bytes == tile_bytes) {
+              slot_disk_ok[k] = 1u;
+              slot_dstorage_ok[k] = 1u;
+              prepack_slots[k].skip_populate = true;
+              dstorage_slots[k] = DStorageTileDesc{
+                  .file = memo->ds_file,
+                  .offset_bytes = loc.offset_bytes,
+                  .size_bytes = loc.size_bytes};
+              continue;
+            }
+          }
           slot_disk_ok[k] = 1u;
           disk_read_indices.push_back(k);
+        }
+      }
+      if (ds_enabled) {
+        for (std::size_t k = 0u; k < chunk_count; ++k) {
+          const auto &s = prepack_slots[k];
+          if (s.duplicate_of < 0) {
+            continue;
+          }
+          const std::size_t owner_k = static_cast<std::size_t>(s.duplicate_of);
+          if (owner_k < chunk_count && slot_dstorage_ok[owner_k] != 0u) {
+            slot_disk_ok[k] = 1u;
+            slot_dstorage_ok[k] = 1u;
+            dstorage_slots[k] = dstorage_slots[owner_k];
+          }
         }
       }
       _stats.prepack_disk_ms += elapsed_ms_since(disk_chk_t0);
@@ -770,7 +825,9 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     const auto dup_t0 = std::chrono::steady_clock::now();
     for (std::size_t k = 0u; k < chunk_count; ++k) {
       const auto &s = prepack_slots[k];
-      if (s.duplicate_of < 0) {
+      if (s.duplicate_of < 0 ||
+          (k < scratch.slot_dstorage_ok.size() &&
+           scratch.slot_dstorage_ok[k] != 0u)) {
         continue;
       }
       const std::size_t owner_k = static_cast<std::size_t>(s.duplicate_of);
@@ -787,9 +844,57 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   out_chunk.pool_index = pool_idx;
   out_chunk.chunk_slot = target.chunk_slot;
   out_chunk.chunk_count = static_cast<std::uint32_t>(chunk_count);
+  const bool ds_chunk_enabled =
+      use_disk_prepack && (_dstorage_ext != nullptr) &&
+      (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
+  const bool ds_direct =
+      ds_chunk_enabled &&
+      (pool.dstorage_mode == LuisaVirtualTextureDStorageMode::direct_atlas);
+  std::uint32_t cpu_upload_count = 0u;
   out_chunk.atlas_counts.assign(num_atlases, 0u);
   for (const auto &a : assigned) {
-    ++out_chunk.atlas_counts[a.atlas_idx];
+    const bool is_ds =
+        ds_chunk_enabled &&
+        (a.staging_idx < scratch.slot_dstorage_ok.size()) &&
+        (scratch.slot_dstorage_ok[a.staging_idx] != 0u);
+    if (is_ds) {
+      const auto &ds = scratch.dstorage_slots[a.staging_idx];
+      out_chunk.dstorage_reqs.push_back(DStorageChunkRequest{
+          .file = ds.file,
+          .file_offset_bytes = ds.offset_bytes,
+          .size_bytes = ds.size_bytes,
+          .staging_idx = a.staging_idx,
+          .atlas_idx = a.atlas_idx,
+          .dst_ox = a.dst_ox,
+          .dst_oy = a.dst_oy});
+      if (ds_direct) {
+        out_chunk.dstorage_direct_bytes += ds.size_bytes;
+      }
+    } else if (ds_chunk_enabled && !ds_direct) {
+      if (!out_chunk.cpu_staging_ranges.empty() &&
+          out_chunk.cpu_staging_ranges.back().end_idx == a.staging_idx) {
+        out_chunk.cpu_staging_ranges.back().end_idx = a.staging_idx + 1u;
+      } else {
+        out_chunk.cpu_staging_ranges.push_back(CpuStagingRange{
+            .begin_idx = a.staging_idx,
+            .end_idx = a.staging_idx + 1u});
+      }
+    }
+    if (!ds_direct || !is_ds) {
+      ++out_chunk.atlas_counts[a.atlas_idx];
+      ++cpu_upload_count;
+    }
+  }
+  out_chunk.dstorage_direct_atlas =
+      ds_direct && !out_chunk.dstorage_reqs.empty();
+  out_chunk.used_device_staging =
+      (!ds_direct) && !out_chunk.dstorage_reqs.empty();
+  if (!out_chunk.used_device_staging) {
+    out_chunk.cpu_staging_ranges.clear();
+  }
+  out_chunk.cpu_upload_count = cpu_upload_count;
+  if (!out_chunk.dstorage_reqs.empty()) {
+    _stats.prepack_disk_reads += out_chunk.dstorage_reqs.size();
   }
   out_chunk.atlas_offsets.assign(num_atlases, 0u);
   for (std::size_t a = 1u; a < num_atlases; ++a) {
@@ -801,9 +906,13 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   std::copy(out_chunk.atlas_offsets.begin(), out_chunk.atlas_offsets.end(),
             atlas_write_cursor.begin());
   if (pool.use_batch_copy_upload) {
-    out_chunk.atlas_regions.resize(chunk_count);
+    out_chunk.atlas_regions.resize(cpu_upload_count);
     const std::uint64_t tile_bytes_u64 = static_cast<std::uint64_t>(tile_bytes);
     for (const auto &a : assigned) {
+      if (ds_direct && (a.staging_idx < scratch.slot_dstorage_ok.size()) &&
+          (scratch.slot_dstorage_ok[a.staging_idx] != 0u)) {
+        continue;
+      }
       const auto pos = atlas_write_cursor[a.atlas_idx]++;
       out_chunk.atlas_regions[pos] = BufferToTextureCopyRegion{
           .buffer_offset =
@@ -815,8 +924,12 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           .texture_extent = luisa::make_uint3(_physical_tile_size,
                                               _physical_tile_size, 1u)};
     }
-  } else {
+  } else if (cpu_upload_count > 0u) {
     for (const auto &a : assigned) {
+      if (ds_direct && (a.staging_idx < scratch.slot_dstorage_ok.size()) &&
+          (scratch.slot_dstorage_ok[a.staging_idx] != 0u)) {
+        continue;
+      }
       const auto pos = atlas_write_cursor[a.atlas_idx]++;
       target.um_dst[pos] =
           luisa::make_uint4(a.staging_idx, a.dst_ox, a.dst_oy, a.atlas_idx);
@@ -829,12 +942,16 @@ void VirtualTextureCache::Impl::emit_chunk_atlas_upload(
     CommandList &target_cmd,
     const PackedChunkMeta &chunk,
     std::uint64_t *atlas_bytes_out) noexcept {
+  if (chunk.cpu_upload_count == 0u) {
+    return;
+  }
   const auto &pr = _pools[chunk.pool_index];
   const auto &pool = pr.config;
   const std::size_t num_atlases = pool.atlases.size();
-  const auto &src_buf = _use_host_cached_staging
-                            ? pr.device_staging[chunk.chunk_slot]
-                            : pr.staging[chunk.chunk_slot];
+  const auto &src_buf =
+      (_use_host_cached_staging || chunk.used_device_staging)
+          ? pr.device_staging[chunk.chunk_slot]
+          : pr.staging[chunk.chunk_slot];
   const std::uint64_t tile_bytes = pool.tile_bytes;
   const std::uint64_t src_handle = src_buf.handle();
   const PixelStorage storage = pool.atlas_storage;
@@ -983,5 +1100,156 @@ void VirtualTextureCache::Impl::submit_direct_copy_chunks(
   stream << _copy_done_event.wait(done_fence);
 }
 
+const luisa::compute::DStorageFile *
+VirtualTextureCache::Impl::acquire_dstorage_file(
+    const std::filesystem::path &file_path) noexcept {
+  if (_dstorage_ext == nullptr || file_path.empty()) {
+    return nullptr;
+  }
+  const auto u8 = file_path.u8string();
+  std::string key{reinterpret_cast<const char *>(u8.data()), u8.size()};
+  std::lock_guard lock{_dstorage_mtx};
+  if (const auto it = _dstorage_files.find(key); it != _dstorage_files.end()) {
+    return it->second ? &it->second : nullptr;
+  }
+  const DStorageFileOpenOption opt{
+      .sequential_access = false,
+      .bypass_os_cache = _options.dstorage_bypass_os_cache,
+      .allow_full_mmap = false};
+  auto opened = _dstorage_ext->open_file(key, opt);
+  if (!opened) {
+    return nullptr;
+  }
+  auto [it, inserted] = _dstorage_files.emplace(std::move(key), std::move(opened));
+  return &it->second;
+}
+
+std::uint64_t VirtualTextureCache::Impl::submit_dstorage_chunks(
+    std::span<const PackedChunkMeta> chunks) noexcept {
+  if (_dstorage_ext == nullptr || chunks.empty()) {
+    return 0ull;
+  }
+  std::size_t total_reqs = 0u;
+  for (const auto &c : chunks) {
+    total_reqs += c.dstorage_reqs.size();
+  }
+  if (total_reqs == 0u) {
+    return 0ull;
+  }
+  const auto submit_t0 = std::chrono::steady_clock::now();
+  luisa::vector<DStorageReadDesc> requests;
+  requests.reserve(total_reqs);
+  std::uint64_t staging_cnt = 0ull;
+  std::uint64_t staging_bytes = 0ull;
+  std::uint64_t direct_cnt = 0ull;
+  std::uint64_t direct_bytes = 0ull;
+  for (const auto &c : chunks) {
+    if (c.dstorage_reqs.empty()) {
+      continue;
+    }
+    const auto &pr = _pools[c.pool_index];
+    const auto &pool = pr.config;
+    if (c.dstorage_direct_atlas) {
+      for (const auto &r : c.dstorage_reqs) {
+        DStorageReadCommand::TextureRequest dst{};
+        dst.handle = pool.atlases[r.atlas_idx].handle();
+        dst.level = 0u;
+        dst.storage = pool.atlas_storage;
+        dst.offset[0] = r.dst_ox;
+        dst.offset[1] = r.dst_oy;
+        dst.offset[2] = 0u;
+        dst.size[0] = _physical_tile_size;
+        dst.size[1] = _physical_tile_size;
+        dst.size[2] = 1u;
+        dst.layout = DStorageTextureLayout::Tight;
+        requests.push_back(DStorageReadDesc{
+            .source = DStorageReadCommand::FileSource{
+                .handle = r.file->handle(),
+                .offset_bytes = r.file_offset_bytes,
+                .size_bytes = r.size_bytes},
+            .request = dst,
+            .compression = DStorageCompression::None});
+        ++direct_cnt;
+        direct_bytes += r.size_bytes;
+      }
+    } else {
+      const std::uint64_t dst_handle = pr.device_staging[c.chunk_slot].handle();
+      const std::size_t tile_bytes_sz =
+          static_cast<std::size_t>(pool.tile_bytes);
+      for (const auto &r : c.dstorage_reqs) {
+        requests.push_back(DStorageReadDesc{
+            .source = DStorageReadCommand::FileSource{
+                .handle = r.file->handle(),
+                .offset_bytes = r.file_offset_bytes,
+                .size_bytes = r.size_bytes},
+            .request = DStorageReadCommand::BufferRequest{
+                .handle = dst_handle,
+                .offset_bytes = static_cast<std::size_t>(r.staging_idx) *
+                                tile_bytes_sz,
+                .size_bytes = r.size_bytes},
+            .compression = DStorageCompression::None});
+        ++staging_cnt;
+        staging_bytes += r.size_bytes;
+      }
+    }
+  }
+  std::uint64_t fence = 0ull;
+  {
+    std::lock_guard lock{_dstorage_mtx};
+    auto sig = _dstorage_event.signal();
+    fence = sig.fence;
+    CommandList ds_cmd;
+    ds_cmd << luisa::make_unique<DStorageReadBatchCommand>(
+        std::move(requests), DStorageBatchFlags::UnorderedDestinations);
+    _dstorage_stream << ds_cmd.commit() << std::move(sig);
+    _stats.dstorage_staging_reads += staging_cnt;
+    _stats.dstorage_staging_bytes += staging_bytes;
+    _stats.dstorage_direct_reads += direct_cnt;
+    _stats.dstorage_direct_bytes += direct_bytes;
+    _stats.dstorage_submit_ms += elapsed_ms_since(submit_t0);
+  }
+  return fence;
+}
+
+void VirtualTextureCache::Impl::emit_mixed_dstorage_cpu_staging_copy(
+    CommandList &target_cmd,
+    const PackedChunkMeta &chunk,
+    const luisa::uint *opt_host_src) noexcept {
+  if (!chunk.used_device_staging || chunk.cpu_staging_ranges.empty()) {
+    return;
+  }
+  auto &pr = _pools[chunk.pool_index];
+  const std::size_t tile_u32s =
+      static_cast<std::size_t>(pr.config.tile_staging_u32s);
+  if (tile_u32s == 0u) {
+    return;
+  }
+  auto &dev_buf = pr.device_staging[chunk.chunk_slot];
+  if (_use_pinned_upload) {
+    const auto &src_buf = pr.staging[chunk.chunk_slot];
+    for (const auto &r : chunk.cpu_staging_ranges) {
+      const std::size_t begin_el = static_cast<std::size_t>(r.begin_idx) * tile_u32s;
+      const std::size_t count_el =
+          static_cast<std::size_t>(r.end_idx - r.begin_idx) * tile_u32s;
+      target_cmd << src_buf.view(begin_el, count_el)
+                        .copy_to(dev_buf.view(begin_el, count_el));
+    }
+  } else {
+    const luisa::uint *host_ptr =
+        (opt_host_src != nullptr) ? opt_host_src : chunk.fallback_staging.data();
+    const std::size_t total_el =
+        (opt_host_src != nullptr)
+            ? static_cast<std::size_t>(chunk.chunk_count) * tile_u32s
+            : chunk.fallback_staging.size();
+    const luisa::span<const luisa::uint> host_span{host_ptr, total_el};
+    for (const auto &r : chunk.cpu_staging_ranges) {
+      const std::size_t begin_el = static_cast<std::size_t>(r.begin_idx) * tile_u32s;
+      const std::size_t count_el =
+          static_cast<std::size_t>(r.end_idx - r.begin_idx) * tile_u32s;
+      target_cmd << dev_buf.view(begin_el, count_el)
+                        .copy_from(host_span.subspan(begin_el, count_el));
+    }
+  }
+}
 
 } // namespace psycles::luisa_backend::detail

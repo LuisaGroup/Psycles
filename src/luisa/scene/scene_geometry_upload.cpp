@@ -1,11 +1,13 @@
 #include "scene_geometry_upload.h"
 
 #include "scene_caustics_upload.h"
+#include "../ooc_accel_cache.h"
 #include "../path_tracer_displacement_scene.h"
 #include "../path_tracer_generated_coordinates.h"
 #include "../path_tracer_scene_upload.h"
 #include "../path_tracer_tangent_space.h"
 
+#include <luisa/backends/ext/accel_archive_ext_interface.h>
 #include <psycles/contract/cycles_pointiness.h>
 #include <psycles/core/parallel.h>
 
@@ -332,6 +334,16 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         return false;
     }
 
+    std::shared_ptr<OocAccelCache> ooc_cache;
+    if (state.options.ooc_accel_cache.enabled && !mesh_entries.empty()) {
+        auto candidate = std::make_shared<OocAccelCache>(
+            data->device, state.options.ooc_accel_cache);
+        if (candidate->supported()) {
+            ooc_cache = std::move(candidate);
+            data->ooc_accel_cache = ooc_cache;
+        }
+    }
+
     for (std::size_t i = 0u; i < mesh_entries.size(); ++i) {
         const auto &entry = mesh_entries[i];
         const auto geometry_id = entry.id;
@@ -368,12 +380,14 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 data->device.create_buffer<luisa::float3>(
                     upload.cycles_intersection_positions.size()));
         }
-        resource.mesh = data->device.create_mesh(
-            (apply_static_mesh_bvh && resource.cycles_intersection_positions)
-                ? *resource.cycles_intersection_positions
-                : resource.positions,
-            resource.triangles,
-            static_scene_accel_option());
+        if (!ooc_cache) {
+            resource.mesh = data->device.create_mesh(
+                (apply_static_mesh_bvh && resource.cycles_intersection_positions)
+                    ? *resource.cycles_intersection_positions
+                    : resource.positions,
+                resource.triangles,
+                static_scene_accel_option());
+        }
         data->heap.emplace_on_update(bindless_base, resource.triangles);
         data->heap.emplace_on_update(bindless_base + 1u, resource.positions);
         data->heap.emplace_on_update(
@@ -438,6 +452,48 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     if (!displacement.ok()) {
         diagnose(state.diagnostics, displacement.diagnostic);
         return false;
+    }
+    if (ooc_cache && !data->geometries.empty()) {
+        std::vector<OocAccelGeometryInit> inits;
+        inits.resize(data->geometries.size());
+        psycles::parallel_for(
+            data->geometries.size(), [&](std::size_t g) {
+                const auto &res = data->geometries[g];
+                const auto &up = state.uploads[g];
+                const bool use_cycles_pos =
+                    apply_static_mesh_bvh &&
+                    static_cast<bool>(res.cycles_intersection_positions);
+                const auto &pos_vec =
+                    use_cycles_pos ? up.cycles_intersection_positions
+                                   : up.positions;
+                luisa::float3 bmin = luisa::make_float3(0.0f);
+                luisa::float3 bmax = luisa::make_float3(0.0f);
+                if (!pos_vec.empty()) {
+                    bmin = pos_vec[0u];
+                    bmax = pos_vec[0u];
+                    for (const auto &p : pos_vec) {
+                        bmin = luisa::min(bmin, p);
+                        bmax = luisa::max(bmax, p);
+                    }
+                }
+                const auto hash =
+                    (!pos_vec.empty() && !up.triangles.empty())
+                        ? luisa::compute::accel_archive::
+                              compute_static_triangle_geometry_hash(
+                                  pos_vec.data(), pos_vec.size(),
+                                  sizeof(luisa::float3), up.triangles.data(),
+                                  up.triangles.size())
+                        : luisa::Hash128{};
+                inits[g] = OocAccelGeometryInit{
+                    .geometry_index = static_cast<std::uint32_t>(g),
+                    .vertex_count = pos_vec.size(),
+                    .triangle_count = up.triangles.size(),
+                    .bounds_min = bmin,
+                    .bounds_max = bmax,
+                    .geometry_content_hash = hash,
+                    .use_cycles_intersection_positions = use_cycles_pos};
+            });
+        ooc_cache->build_and_archive_all(*data, stream, inits);
     }
     if (!data->geometries.empty() || !data->curve_geometries.empty()) {
         // Sync BLAS builds before TLAS emplace so backends compact in place and

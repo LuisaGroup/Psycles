@@ -18,6 +18,7 @@ struct PathSurfaceAmbientOcclusionContext {
     luisa::compute::UInt rng_hash{0u};
     luisa::compute::UInt rng_offset{0u};
     luisa::compute::Float minimum_bsdf_pdf{std::numeric_limits<float>::max()};
+    luisa::compute::UInt *ooc_miss_geometry{nullptr};
 };
 
 struct SurfacePopulationContext {

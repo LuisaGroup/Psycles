@@ -993,6 +993,55 @@ VirtualTextureCache::Impl::Impl(
     _copy_done_event = _device.create_event();
   }
 
+  if (_options.dstorage_mode != LuisaVirtualTextureDStorageMode::off) {
+    if (_options.prepack_mode != LuisaVirtualTexturePrepackMode::disk) {
+      if (_options.dstorage_mode !=
+          LuisaVirtualTextureDStorageMode::auto_select) {
+        LUISA_WARNING(
+            "VT dstorage_mode={} requires prepack_mode=disk; falling back to off.",
+            luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
+      }
+    } else if (!_pages.empty() && !_pools.empty()) {
+      _dstorage_ext = _device.extension<DStorageExt>();
+      if (_dstorage_ext == nullptr) {
+        if (_options.dstorage_mode !=
+            LuisaVirtualTextureDStorageMode::auto_select) {
+          LUISA_WARNING(
+              "VT dstorage_mode={} requires DStorageExt; falling back to off.",
+              luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
+        }
+      } else {
+        _dstorage_caps = _dstorage_ext->query_capabilities();
+        _stats.dstorage_hardware_direct_io =
+            _dstorage_caps.hardware_direct_io;
+        _dstorage_stream = _dstorage_ext->create_stream();
+        _dstorage_event = _device.create_event();
+        std::size_t n_staging = 0u;
+        std::size_t n_direct = 0u;
+        for (auto &pr : _pools) {
+          LuisaVirtualTextureDStorageMode chosen = _options.dstorage_mode;
+          if (chosen == LuisaVirtualTextureDStorageMode::auto_select) {
+            chosen = LuisaVirtualTextureDStorageMode::staging;
+          }
+          pr.config.dstorage_mode = chosen;
+          if (chosen == LuisaVirtualTextureDStorageMode::staging) {
+            ++n_staging;
+          } else if (chosen == LuisaVirtualTextureDStorageMode::direct_atlas) {
+            ++n_direct;
+          }
+        }
+        if (n_staging > 0u && n_direct > 0u) {
+          _dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+        } else if (n_direct > 0u) {
+          _dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+        } else if (n_staging > 0u) {
+          _dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+        }
+      }
+    }
+  }
+  _stats.active_dstorage_mode = _dstorage_mode;
+
   _async_batch_slots =
       _options.enable_async_worker
           ? std::clamp<std::uint32_t>(_options.async_batch_slots, 1u, 8u)
@@ -1008,7 +1057,8 @@ VirtualTextureCache::Impl::Impl(
                   pr.config.chunks_per_batch_slot
             : kSyncUploadRingSize;
     pr.staging.resize(pool_upload_slots);
-    if (_use_host_cached_staging) {
+    if (_use_host_cached_staging ||
+        pr.config.dstorage_mode == LuisaVirtualTextureDStorageMode::staging) {
       pr.device_staging.resize(pool_upload_slots);
     }
     pr.upload_meta.resize(pool_upload_slots);
@@ -1140,7 +1190,10 @@ VirtualTextureCache::Impl::Impl(
     if (_use_host_cached_staging) {
       _use_host_cached_staging = false;
       for (auto &pr : _pools) {
-        pr.device_staging.clear();
+        if (pr.config.dstorage_mode !=
+            LuisaVirtualTextureDStorageMode::staging) {
+          pr.device_staging.clear();
+        }
       }
       _copy_queue_mode = _use_batch_texture_copy
                              ? LuisaVirtualTextureCopyQueueMode::direct
@@ -1166,8 +1219,9 @@ VirtualTextureCache::Impl::Impl(
       _slot_epoch_updates[i] = _device.create_buffer<luisa::uint2>(total_slots);
     }
   }
-  if (_use_host_cached_staging) {
-    for (auto &pr : _pools) {
+  for (auto &pr : _pools) {
+    if (_use_host_cached_staging ||
+        pr.config.dstorage_mode == LuisaVirtualTextureDStorageMode::staging) {
       const std::size_t st_len = std::max<std::size_t>(
           static_cast<std::size_t>(pr.config.staging_capacity) *
               pr.config.tile_staging_u32s,
@@ -1222,6 +1276,7 @@ VirtualTextureCache::Impl::Impl(
   _host_current_epoch.assign(cfg_count, 0u);
   std::uint64_t host_sync_staging_bytes = 0ull;
   std::uint64_t upload_staging_bytes_total = 0ull;
+  std::uint64_t dev_staging_bytes_total = 0ull;
   std::uint64_t upload_meta_bytes_total = 0ull;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     auto &pr = _pools[p];
@@ -1242,6 +1297,9 @@ VirtualTextureCache::Impl::Impl(
         std::max<std::size_t>(pr.config.staging_capacity, 1u);
     upload_staging_bytes_total +=
         static_cast<std::uint64_t>(pr.staging.size()) * st_len * sizeof(luisa::uint);
+    dev_staging_bytes_total +=
+        static_cast<std::uint64_t>(pr.device_staging.size()) * st_len *
+        sizeof(luisa::uint);
     upload_meta_bytes_total +=
         static_cast<std::uint64_t>(pr.upload_meta.size()) * mt_cap * sizeof(luisa::uint4);
     if (!_use_pinned_upload) {
@@ -1281,14 +1339,13 @@ VirtualTextureCache::Impl::Impl(
       resident_dev_meta_bytes + upload_staging_bytes_total +
       upload_meta_bytes_total + meta_upd_bytes +
       (_use_pinned_readback ? sync_rb_bytes : 0ull) +
-      (_use_host_cached_staging ? upload_staging_bytes_total : 0ull) +
-      async_rb_pinned_bytes;
+      dev_staging_bytes_total + async_rb_pinned_bytes;
   _stats.device_allocated_vt_bytes =
       _stats.gpu_allocated_atlas_bytes + resident_dev_meta_bytes +
       (_use_pinned_upload
            ? 0ull
            : (upload_staging_bytes_total + upload_meta_bytes_total + meta_upd_bytes)) +
-      (_use_host_cached_staging ? upload_staging_bytes_total : 0ull);
+      dev_staging_bytes_total;
   _stats.host_allocated_vt_bytes =
       (_use_pinned_upload
            ? (upload_staging_bytes_total + upload_meta_bytes_total + meta_upd_bytes)
@@ -1677,7 +1734,7 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
     for (std::size_t i = 0u; i < pr.staging.size(); ++i) {
       lbl("buffer", pr.staging[i].handle(), "vt_staging");
       lbl("buffer", pr.upload_meta[i].handle(), "vt_upload_meta");
-      if (_use_host_cached_staging && i < pr.device_staging.size()) {
+      if (i < pr.device_staging.size()) {
         lbl("buffer", pr.device_staging[i].handle(), "vt_dev_staging");
       }
     }
@@ -1960,6 +2017,16 @@ VirtualTextureCache::Impl::~Impl() noexcept {
     _copy_stream.synchronize();
   }
   wait_all_upload_fences();
+  if (_dstorage_ext != nullptr) {
+    if (_dstorage_event && _dstorage_event.last_fence() > 0ull) {
+      _dstorage_event.synchronize();
+    }
+    if (_dstorage_stream) {
+      _dstorage_stream.synchronize();
+    }
+    std::lock_guard lock{_dstorage_mtx};
+    _dstorage_files.clear();
+  }
   dump_profile_if_enabled();
 }
 

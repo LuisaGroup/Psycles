@@ -79,6 +79,7 @@ struct SceneUploadBuildState {
     SubsurfaceSceneComponent subsurface_scene{};
     SubsurfaceScenePlan subsurface_scene_plan{};
     std::optional<AmbientOcclusionSceneComponent> ambient_occlusion_scene;
+    std::vector<std::uint8_t> ao_local_pin_instance_mask;
     std::vector<CyclesInstanceIntersectionPlan> cycles_instance_intersection_plan;
     std::map<contract::GeometryId, Mat4f> cycles_static_transform_by_geometry;
     std::set<contract::InstanceId> volume_object_instances;

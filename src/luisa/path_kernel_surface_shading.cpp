@@ -2,6 +2,7 @@
 #include "path_kernel_emissive_triangle.h"
 #include "path_kernel_surface_emission.h"
 #include "cycles_svm_surface_shader.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_sampler.h>
@@ -109,7 +110,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 .sample_index = sample.sample_index,
                 .rng_hash = sample.rng_hash,
                 .rng_offset = sample.cycles_rng_offset,
-                .minimum_bsdf_pdf = sample.minimum_bsdf_pdf};
+                .minimum_bsdf_pdf = sample.minimum_bsdf_pdf,
+                .ooc_miss_geometry = sample.ooc_miss_geometry};
             populated_surface = population_component->populate(
                 {.surface_tag = surface_tag,
                  .point = point,
@@ -422,8 +424,18 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             };
         }
         };
-        if (sample.vt_miss_page != nullptr) {
+        if (sample.vt_miss_page != nullptr &&
+            sample.ooc_miss_geometry != nullptr) {
+            $if((*sample.vt_miss_page == vt_invalid_page) &
+                (*sample.ooc_miss_geometry == ooc_invalid_geometry)) {
+                commit_surface_post_populate();
+            };
+        } else if (sample.vt_miss_page != nullptr) {
             $if(*sample.vt_miss_page == vt_invalid_page) {
+                commit_surface_post_populate();
+            };
+        } else if (sample.ooc_miss_geometry != nullptr) {
+            $if(*sample.ooc_miss_geometry == ooc_invalid_geometry) {
                 commit_surface_post_populate();
             };
         } else {

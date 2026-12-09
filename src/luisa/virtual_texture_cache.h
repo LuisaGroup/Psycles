@@ -217,6 +217,15 @@ struct VirtualTextureCacheStats {
   const char *gpu_bc_backend{"off"};
   std::uint64_t gpu_bc_tiles_encoded{};
   double gpu_bc_ms{};
+  LuisaVirtualTextureDStorageMode active_dstorage_mode{
+      LuisaVirtualTextureDStorageMode::off};
+  bool dstorage_hardware_direct_io{false};
+  std::uint64_t dstorage_staging_reads{};
+  std::uint64_t dstorage_staging_bytes{};
+  std::uint64_t dstorage_direct_reads{};
+  std::uint64_t dstorage_direct_bytes{};
+  std::uint64_t dstorage_fallback_reads{};
+  double dstorage_submit_ms{};
 };
 
 [[nodiscard]] std::set<contract::ImageId> collect_shader_routine_image_ids(

@@ -250,6 +250,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         _data->subsurface_accel.reset();
         _data->accel = luisa::compute::Accel{};
         _data->virtual_texture_cache.reset();
+        _data->ooc_accel_cache.reset();
         _data->geometries.clear();
         _data->curve_geometries.clear();
 

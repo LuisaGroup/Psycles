@@ -10,6 +10,7 @@
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
 #include "path_tracer_cycles_svm_surface.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_closure.h>
@@ -232,7 +233,9 @@ void emit_per_sample_path_program(
   UInt pixel;
   UInt sub_spp_index;
   if (cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
-      config.enable_virtual_texture_cache && !config.path_trace_enabled) {
+      (config.enable_virtual_texture_cache ||
+       config.enable_ooc_accel_cache) &&
+      !config.path_trace_enabled) {
     // 128x128 serpentine screen-tile ordering keeps active wavefront samples
     // spatially coherent to shrink the simultaneous virtual-texture working set.
     const auto w = luisa::compute::dispatch_size().x;
@@ -603,7 +606,8 @@ public:
         config.scene->environment_in_light_distribution,
         config.scene->emissive_triangle_count, config.scene->light_count,
         config.scene->geometries.size(), config.scene->curve_geometries.size(),
-        config.scene->intersectable_light_count);
+        config.scene->intersectable_light_count,
+        config.enable_ooc_accel_cache);
     const auto traversal_plan = stage_plan.traversal;
     primitive_plan = traversal_plan.primitives;
     surface_buckets = make_path_surface_bucket_plan(config);
@@ -725,6 +729,25 @@ void PathKernelPipeline::emit(
       };
     };
   }
+  const auto pipeline_ooc =
+      (is_coro && pipeline_config.enable_ooc_accel_cache &&
+       pipeline_config.scene && pipeline_config.scene->ooc_accel_cache &&
+       pipeline_config.scene->ooc_accel_cache->has_ooc_geometries())
+          ? pipeline_config.scene->ooc_accel_cache
+          : std::shared_ptr<OocAccelCache>{};
+  if (pipeline_ooc) {
+    sample.ooc_wait_resident =
+        [ooc = pipeline_ooc](Expr<luisa::uint> geometry_index) noexcept {
+      UInt missed_geom = geometry_index;
+      $loop {
+        $suspend(
+            path_transition::accel_cache,
+            luisa::compute::coro_stage(luisa::string{ooc_accel_extension_schema})
+                .read(luisa::string{ooc_accel_extension_binding}, missed_geom));
+        $if(ooc->is_resident(missed_geom)) { $break; };
+      };
+    };
+  }
 
   UInt path_step = ~0u;
   $loop {
@@ -751,6 +774,7 @@ void PathKernelPipeline::emit(
     Bool volume_scattered = false;
     const bool can_reuse_closest_shader_id =
         (_impl->volume_segment == nullptr) && !sample.vt_wait_resident &&
+        !sample.ooc_wait_resident &&
         (pipeline_config.scene != nullptr) &&
         (pipeline_config.scene->cycles_svm != nullptr) &&
         (pipeline_config.scene->cycles_svm->geometry != nullptr) &&
@@ -766,6 +790,40 @@ void PathKernelPipeline::emit(
       const auto next = _impl->bounce_setup->emit(sample, path_step);
       bounce.hit = next.hit;
       bounce.subsurface_exit = next.subsurface_exit;
+      if (sample.ooc_wait_resident) {
+        if (_impl->primitive_plan.curves) {
+          $if(!bounce.subsurface_exit & bounce.hit->is_procedural()) {
+            const auto kind =
+                pipeline_config.scene->traversal_instance_buffer
+                    ->read(bounce.hit->inst)
+                    .primitive_kind_and_curve_subdivision &
+                scene_traversal_primitive_kind_mask;
+            $if(kind != geometry_kind_curve) {
+              sample.ooc_wait_resident(
+                  pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
+                      .geometry_index);
+              $continue;
+            };
+          }
+          $elif(!bounce.subsurface_exit & bounce.hit->is_triangle()) {
+            pipeline_config.scene->ooc_accel_cache->record_resident_hit(
+                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
+                    .geometry_index);
+          };
+        } else {
+          $if(!bounce.subsurface_exit & bounce.hit->is_procedural()) {
+            sample.ooc_wait_resident(
+                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
+                    .geometry_index);
+            $continue;
+          }
+          $elif(!bounce.subsurface_exit & bounce.hit->is_triangle()) {
+            pipeline_config.scene->ooc_accel_cache->record_resident_hit(
+                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
+                    .geometry_index);
+          };
+        }
+      }
       $if(bounce.subsurface_exit) { $break; };
       if (prof != nullptr) {
         prof->bump(MegakernelStageProfileState::count_closest_traces);
@@ -1041,7 +1099,7 @@ void PathKernelPipeline::emit(
       const auto run_surface_stage_with_vt =
           [&](std::size_t b, auto &&emit_suspend, auto &&commit_body,
               const LoopControl &vt_ctrl) noexcept {
-        if (sample.vt_wait_resident) {
+        if (sample.vt_wait_resident || sample.ooc_wait_resident) {
           $loop {
             emit_suspend();
             *vt_ctrl.outer_break = false;
@@ -1050,15 +1108,29 @@ void PathKernelPipeline::emit(
             emit_volume_only_skip(surface, vt_ctrl);
             $if(!*vt_ctrl.outer_break & !*vt_ctrl.outer_continue) {
               UInt vt_miss = vt_invalid_page;
-              sample.vt_miss_page = &vt_miss;
+              UInt ooc_miss = ooc_invalid_geometry;
+              sample.vt_miss_page =
+                  sample.vt_wait_resident ? &vt_miss : nullptr;
+              sample.ooc_miss_geometry =
+                  sample.ooc_wait_resident ? &ooc_miss : nullptr;
               auto shading = _impl->bucket_surface_shading[b]->emit(
                   surface, vt_ctrl.outer_break);
               sample.vt_miss_page = nullptr;
-              $if(vt_miss != vt_invalid_page) {
-                *vt_ctrl.outer_break = false;
-                sample.vt_wait_resident(vt_miss);
-                $continue;
-              };
+              sample.ooc_miss_geometry = nullptr;
+              if (sample.vt_wait_resident) {
+                $if(vt_miss != vt_invalid_page) {
+                  *vt_ctrl.outer_break = false;
+                  sample.vt_wait_resident(vt_miss);
+                  $continue;
+                };
+              }
+              if (sample.ooc_wait_resident) {
+                $if(ooc_miss != ooc_invalid_geometry) {
+                  *vt_ctrl.outer_break = false;
+                  sample.ooc_wait_resident(ooc_miss);
+                  $continue;
+                };
+              }
               $if(!*vt_ctrl.outer_break) {
                 commit_body(surface, shading, vt_ctrl);
               };
@@ -1219,7 +1291,7 @@ void PathKernelPipeline::emit(
               },
               vt_ctrl);
         }
-        if (sample.vt_wait_resident) {
+        if (sample.vt_wait_resident || sample.ooc_wait_resident) {
           $if(vt_outer_break) { $break; };
           $if(vt_outer_continue) { $continue; };
         }
@@ -1353,11 +1425,11 @@ void PathKernelPipeline::emit(
                     },
                     vt_ctrl);
               });
-          if (sample.vt_wait_resident) {
+          if (sample.vt_wait_resident || sample.ooc_wait_resident) {
             $if(vt_outer_break) { $break; };
             $if(vt_outer_continue) { $continue; };
           }
-        } else if (sample.vt_wait_resident) {
+        } else if (sample.vt_wait_resident || sample.ooc_wait_resident) {
           Bool vt_outer_break = false;
           Bool vt_outer_continue = false;
           LoopControl vt_ctrl{.outer_break = &vt_outer_break,

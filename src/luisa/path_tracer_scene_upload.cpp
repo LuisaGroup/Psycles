@@ -1,6 +1,7 @@
 #include "path_tracer_scene_upload.h"
 
 #include "cycles_shader_identity.h"
+#include "ooc_accel_cache.h"
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -833,6 +834,9 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     if (scene->primary_to_volume_local_buffer) {
         stream << scene->primary_to_volume_local_buffer->copy_from(
             luisa::span{scene->primary_to_volume_local_host});
+    }
+    if (scene->ooc_accel_cache) {
+        scene->ooc_accel_cache->upload_device_tables(stream);
     }
     stream << scene->texture_heap.update() << scene->heap.update()
            << scene->accel.build();

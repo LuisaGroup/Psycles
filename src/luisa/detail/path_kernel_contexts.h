@@ -160,6 +160,8 @@ struct PathSampleContext {
     PendingSubsurfaceHit pending_subsurface_hit;
     UInt *vt_miss_page{nullptr};
     std::function<void(luisa::compute::Expr<luisa::uint>)> vt_wait_resident;
+    UInt *ooc_miss_geometry{nullptr};
+    std::function<void(luisa::compute::Expr<luisa::uint>)> ooc_wait_resident;
 
     // Traversal visibility is a pure projection of the canonical Cycles path
     // visibility. Re-materializing it at each use prevents a duplicate frame

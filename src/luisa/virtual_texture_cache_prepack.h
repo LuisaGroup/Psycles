@@ -117,6 +117,7 @@ public:
     std::size_t entry_index{kInvalidSlot};
     std::int32_t duplicate_of{-1};
     bool is_hit{false};
+    bool skip_populate{false};
   };
 
 private:
@@ -214,11 +215,18 @@ public:
   static constexpr std::size_t kHeaderAlignedBytes = 4096u;
 
   struct OpenFileHandle {
+    std::filesystem::path path;
     std::uint32_t tiles_x{};
     std::uint32_t tiles_y{};
     std::uint32_t tile_bytes{};
     void *os_handle{nullptr};
     int posix_fd{-1};
+  };
+
+  struct DiskPageLocation {
+    std::filesystem::path file_path;
+    std::uint64_t offset_bytes{0ull};
+    std::uint32_t size_bytes{0u};
   };
 
 private:
@@ -271,6 +279,12 @@ public:
       std::uint32_t tiles_x,
       std::uint32_t tiles_y,
       std::span<std::uint8_t> dst) noexcept;
+
+  [[nodiscard]] bool lookup_page_location(
+      const VtPrepackedPageKey &page_key,
+      std::uint32_t tiles_x,
+      std::uint32_t tiles_y,
+      DiskPageLocation &out) noexcept;
 };
 
 } // namespace psycles::luisa_backend::detail

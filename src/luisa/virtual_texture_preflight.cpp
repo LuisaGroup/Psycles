@@ -1195,22 +1195,35 @@ void VirtualTextureCache::Impl::service_preflight_misses(
           false, gpu_state_dirty, dummy_b4, dummy_f4, dummy_pool,
           _sync_planning_scratch);
 
-      const auto chunk_u32 = static_cast<luisa::uint>(chunk_count);
+      const auto chunk_u32 = packed.cpu_upload_count;
       const auto elem_count = static_cast<luisa::uint>(
           chunk_count * pool.tile_staging_u32s);
+      const bool need_host_staging_upload =
+          packed.used_device_staging
+              ? !packed.cpu_staging_ranges.empty()
+              : (!packed.dstorage_direct_atlas || packed.cpu_upload_count > 0u);
       if (_use_pinned_upload) {
-        if (!pool.use_batch_copy_upload) {
+        if (!pool.use_batch_copy_upload && chunk_u32 > 0u) {
           _pinned_ext->flush_range(
               pool_rt.upload_meta[chunk_slot].handle(), 0ull,
-              static_cast<std::uint64_t>(chunk_count) * sizeof(luisa::uint4));
+              static_cast<std::uint64_t>(chunk_u32) * sizeof(luisa::uint4));
         }
-        _pinned_ext->flush_range(
-            pool_rt.staging[chunk_slot].handle(), 0ull,
-            static_cast<std::uint64_t>(elem_count) * sizeof(luisa::uint));
+        if (need_host_staging_upload && elem_count > 0u) {
+          _pinned_ext->flush_range(
+              pool_rt.staging[chunk_slot].handle(), 0ull,
+              static_cast<std::uint64_t>(elem_count) * sizeof(luisa::uint));
+        }
+      }
+
+      std::uint64_t ds_fence = 0ull;
+      if (!packed.dstorage_reqs.empty()) {
+        std::array<PackedChunkMeta, 1u> ds_one{packed};
+        ds_fence = submit_dstorage_chunks(ds_one);
       }
 
       std::uint64_t h2d_fence = 0ull;
-      if (_use_host_cached_staging && _use_copy_stream && chunk_count > 0u) {
+      if (_use_host_cached_staging && _use_copy_stream && chunk_count > 0u &&
+          !packed.used_device_staging && need_host_staging_upload) {
         h2d_fence = submit_staged_chunk_h2d(
             static_cast<std::uint32_t>(p), chunk_slot, chunk_count, true);
       }
@@ -1219,24 +1232,35 @@ void VirtualTextureCache::Impl::service_preflight_misses(
         if (_use_pinned_upload) {
           return;
         }
-        if (!pool.use_batch_copy_upload) {
+        if (!pool.use_batch_copy_upload && chunk_u32 > 0u) {
           target_cmd << pool_rt.upload_meta[chunk_slot]
                             .view(0u, chunk_u32)
                             .copy_from(luisa::span{_host_upload_meta}
-                                           .subspan(0u, chunk_count));
+                                           .subspan(0u, chunk_u32));
         }
-        target_cmd << pool_rt.staging[chunk_slot]
-                          .view(0u, elem_count)
-                          .copy_from(luisa::span{pool_rt.host_staging}
-                                         .subspan(0u, elem_count));
+        if (!packed.used_device_staging && need_host_staging_upload &&
+            elem_count > 0u) {
+          target_cmd << pool_rt.staging[chunk_slot]
+                            .view(0u, elem_count)
+                            .copy_from(luisa::span{pool_rt.host_staging}
+                                           .subspan(0u, elem_count));
+        }
       };
 
-      std::uint64_t atlas_bytes = 0ull;
-      if (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct) {
+      std::uint64_t atlas_bytes = packed.dstorage_direct_bytes;
+      const bool use_direct_copy_queue =
+          (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct) &&
+          !packed.used_device_staging && (packed.cpu_upload_count > 0u);
+      if (use_direct_copy_queue) {
+        if (ds_fence != 0ull) {
+          stream << _dstorage_event.wait(ds_fence);
+        }
         if (!_use_pinned_upload) {
           CommandList pre_cmd;
           emit_fallback_uploads(pre_cmd);
-          stream << pre_cmd.commit();
+          if (!pre_cmd.empty()) {
+            stream << pre_cmd.commit();
+          }
         }
         std::array<PackedChunkMeta, 1u> one_chunk{packed};
         submit_direct_copy_chunks(stream, one_chunk, &atlas_bytes);
@@ -1249,19 +1273,27 @@ void VirtualTextureCache::Impl::service_preflight_misses(
           stream << synchronize();
         }
       } else {
+        if (ds_fence != 0ull) {
+          stream << _dstorage_event.wait(ds_fence);
+        }
         if (h2d_fence != 0ull) {
           stream << _copy_h2d_event.wait(h2d_fence);
         }
         CommandList upload_cmd;
         emit_fallback_uploads(upload_cmd);
+        emit_mixed_dstorage_cpu_staging_copy(
+            upload_cmd, packed,
+            _use_pinned_upload ? nullptr : pool_rt.host_staging.data());
         emit_chunk_atlas_upload(upload_cmd, packed, &atlas_bytes);
-        if (_use_pinned_upload) {
-          auto sig = _upload_event.signal();
-          const auto fence = sig.fence;
-          stream << upload_cmd.commit() << std::move(sig);
-          pool_rt.slot_fence[chunk_slot] = fence;
-        } else {
-          stream << upload_cmd.commit() << synchronize();
+        if (!upload_cmd.empty()) {
+          if (_use_pinned_upload) {
+            auto sig = _upload_event.signal();
+            const auto fence = sig.fence;
+            stream << upload_cmd.commit() << std::move(sig);
+            pool_rt.slot_fence[chunk_slot] = fence;
+          } else {
+            stream << upload_cmd.commit() << synchronize();
+          }
         }
       }
       _stats.gpu_upload_bytes += atlas_bytes;

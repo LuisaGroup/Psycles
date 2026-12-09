@@ -234,6 +234,7 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     psycles::luisa_backend::LuisaVirtualTextureCacheOptions vt_options{};
+    psycles::luisa_backend::LuisaOocAccelCacheOptions ooc_accel_options{};
     auto direct_texture_mip_mode =
         psycles::luisa_backend::LuisaTextureMipMode::mip0;
     std::optional<bool> spectral_override;
@@ -259,6 +260,157 @@ int main(int argc, char **argv) {
         }
         if (arg == "--no-virtual-texture-cache") {
             vt_options.enabled = false;
+            continue;
+        }
+        if (arg == "--ooc-accel") {
+            ooc_accel_options.enabled = true;
+            continue;
+        }
+        if (arg == "--no-ooc-accel") {
+            ooc_accel_options.enabled = false;
+            continue;
+        }
+        if (arg == "--ooc-accel-stats") {
+            ooc_accel_options.report_stats = true;
+            continue;
+        }
+        if (arg.starts_with("--ooc-accel-budget-mb")) {
+            std::string_view val_sv;
+            if (arg == "--ooc-accel-budget-mb") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --ooc-accel-budget-mb requires a value\n";
+                    return EXIT_FAILURE;
+                }
+                val_sv = argv[++i];
+            } else if (arg.starts_with("--ooc-accel-budget-mb=")) {
+                val_sv = arg.substr(22u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            const auto mb = parse_unsigned<std::uint64_t>(val_sv);
+            if (!mb || *mb == 0ull) {
+                std::cerr << "error: invalid --ooc-accel-budget-mb value\n";
+                return EXIT_FAILURE;
+            }
+            ooc_accel_options.gpu_budget_bytes = *mb * 1024ull * 1024ull;
+            continue;
+        }
+        if (arg.starts_with("--ooc-accel-storage")) {
+            std::string_view mode;
+            if (arg == "--ooc-accel-storage") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --ooc-accel-storage requires auto|disk|memory\n";
+                    return EXIT_FAILURE;
+                }
+                mode = argv[++i];
+            } else if (arg.starts_with("--ooc-accel-storage=")) {
+                mode = arg.substr(20u);
+            } else {
+                std::cerr << "error: unknown option " << arg << '\n';
+                return EXIT_FAILURE;
+            }
+            if (mode == "auto") {
+                ooc_accel_options.storage_mode =
+                    psycles::luisa_backend::LuisaOocAccelStorageMode::auto_select;
+            } else if (mode == "disk") {
+                ooc_accel_options.storage_mode =
+                    psycles::luisa_backend::LuisaOocAccelStorageMode::disk;
+            } else if (mode == "memory") {
+                ooc_accel_options.storage_mode =
+                    psycles::luisa_backend::LuisaOocAccelStorageMode::memory;
+            } else {
+                std::cerr << "error: --ooc-accel-storage must be auto, disk, or memory\n";
+                return EXIT_FAILURE;
+            }
+            continue;
+        }
+        if (arg == "--ooc-accel-dir" || arg.starts_with("--ooc-accel-dir=")) {
+            if (arg == "--ooc-accel-dir") {
+                if (i + 1 >= argc) {
+                    std::cerr << "error: --ooc-accel-dir requires a path\n";
+                    return EXIT_FAILURE;
+                }
+                ooc_accel_options.disk_dir = argv[++i];
+            } else {
+                ooc_accel_options.disk_dir = std::string{arg.substr(16u)};
+            }
+            continue;
+        }
+        if (arg == "--ooc-accel-build-batch") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --ooc-accel-build-batch requires a value\n";
+                return EXIT_FAILURE;
+            }
+            const auto batch = parse_unsigned<std::uint32_t>(argv[++i]);
+            if (!batch || *batch == 0u) {
+                std::cerr << "error: --ooc-accel-build-batch must be >= 1\n";
+                return EXIT_FAILURE;
+            }
+            ooc_accel_options.build_batch_size = *batch;
+            continue;
+        }
+        if (arg == "--ooc-accel-max-imports") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --ooc-accel-max-imports requires a value\n";
+                return EXIT_FAILURE;
+            }
+            const auto m = parse_unsigned<std::uint32_t>(argv[++i]);
+            if (!m || *m == 0u || *m > 256u) {
+                std::cerr << "error: --ooc-accel-max-imports must be in [1, 256]\n";
+                return EXIT_FAILURE;
+            }
+            ooc_accel_options.max_imports_per_step = *m;
+            continue;
+        }
+        if (arg == "--ooc-accel-initial-resident") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --ooc-accel-initial-resident requires a value\n";
+                return EXIT_FAILURE;
+            }
+            const auto n = parse_unsigned<std::uint32_t>(argv[++i]);
+            if (!n) {
+                std::cerr << "error: invalid --ooc-accel-initial-resident value\n";
+                return EXIT_FAILURE;
+            }
+            ooc_accel_options.initial_resident_limit = *n;
+            continue;
+        }
+        if (arg == "--ooc-accel-lru-pin-steps") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --ooc-accel-lru-pin-steps requires a value\n";
+                return EXIT_FAILURE;
+            }
+            const auto s = parse_unsigned<std::uint32_t>(argv[++i]);
+            if (!s) {
+                std::cerr << "error: invalid --ooc-accel-lru-pin-steps value\n";
+                return EXIT_FAILURE;
+            }
+            ooc_accel_options.lru_pin_steps = *s;
+            continue;
+        }
+        if (arg == "--ooc-accel-direct-storage") {
+            ooc_accel_options.prefer_direct_storage = true;
+            continue;
+        }
+        if (arg == "--no-ooc-accel-direct-storage") {
+            ooc_accel_options.prefer_direct_storage = false;
+            continue;
+        }
+        if (arg == "--ooc-accel-pinned-staging") {
+            ooc_accel_options.use_pinned_staging = true;
+            continue;
+        }
+        if (arg == "--no-ooc-accel-pinned-staging") {
+            ooc_accel_options.use_pinned_staging = false;
+            continue;
+        }
+        if (arg == "--ooc-accel-verify-checksum") {
+            ooc_accel_options.verify_checksum = true;
+            continue;
+        }
+        if (arg == "--ooc-accel-bypass-os-cache") {
+            ooc_accel_options.bypass_os_file_cache = true;
             continue;
         }
         if (arg == "--vt-stats") {
@@ -497,6 +649,46 @@ int main(int argc, char **argv) {
         }
         if (arg == "--no-vt-preflight-overlap") {
             vt_options.preflight_overlap_pso = false;
+            continue;
+        }
+        if (arg == "--vt-dstorage") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --vt-dstorage requires off|staging|direct_atlas|auto\n";
+                return EXIT_FAILURE;
+            }
+            const std::string_view mode{argv[++i]};
+            if (mode == "off" || mode == "0" || mode == "false" ||
+                mode == "none") {
+                vt_options.dstorage_mode =
+                    psycles::luisa_backend::LuisaVirtualTextureDStorageMode::off;
+            } else if (mode == "staging" || mode == "stage" || mode == "1") {
+                vt_options.dstorage_mode =
+                    psycles::luisa_backend::LuisaVirtualTextureDStorageMode::staging;
+            } else if (mode == "direct_atlas" || mode == "direct-atlas" ||
+                       mode == "direct" || mode == "2") {
+                vt_options.dstorage_mode =
+                    psycles::luisa_backend::LuisaVirtualTextureDStorageMode::direct_atlas;
+            } else if (mode == "auto" || mode == "auto_select" ||
+                       mode == "auto-select" || mode == "3") {
+                vt_options.dstorage_mode =
+                    psycles::luisa_backend::LuisaVirtualTextureDStorageMode::auto_select;
+            } else {
+                std::cerr << "error: --vt-dstorage must be off, staging, direct_atlas, or auto\n";
+                return EXIT_FAILURE;
+            }
+            continue;
+        }
+        if (arg == "--no-vt-dstorage") {
+            vt_options.dstorage_mode =
+                psycles::luisa_backend::LuisaVirtualTextureDStorageMode::off;
+            continue;
+        }
+        if (arg == "--vt-dstorage-bypass-os-cache") {
+            vt_options.dstorage_bypass_os_cache = true;
+            continue;
+        }
+        if (arg == "--no-vt-dstorage-bypass-os-cache") {
+            vt_options.dstorage_bypass_os_cache = false;
             continue;
         }
         if (arg == "--vt-mip-mode" || arg == "--direct-mip-mode" ||
@@ -1264,6 +1456,7 @@ int main(int argc, char **argv) {
         .surface_closure_count_histogram =
             surface_closure_count_histogram_request,
         .virtual_texture_cache = vt_options,
+        .ooc_accel_cache = ooc_accel_options,
         .direct_texture_mip_mode = direct_texture_mip_mode,
         .build_light_tree = imported.integrator.use_light_tree};
     psycles::luisa_backend::apply_psycles_env_overrides(backend_options);

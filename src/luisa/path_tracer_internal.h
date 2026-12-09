@@ -241,6 +241,14 @@ dynamic_tlas_accel_option() noexcept {
         .allow_update = true};
 }
 
+[[nodiscard]] inline constexpr luisa::compute::AccelOption
+ooc_dynamic_tlas_accel_option() noexcept {
+    return {
+        .hint = luisa::compute::AccelOption::UsageHint::FAST_BUILD,
+        .allow_compaction = false,
+        .allow_update = true};
+}
+
 struct GeometryResource {
     Buffer<luisa::float3> positions;
     Buffer<Triangle> triangles;
@@ -432,6 +440,7 @@ struct LuisaSceneData {
     LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
     Buffer<luisa::uint4> direct_image_mip_descs;
     std::shared_ptr<VirtualTextureCache> virtual_texture_cache;
+    std::shared_ptr<class OocAccelCache> ooc_accel_cache;
     std::shared_ptr<struct VtPreflightShaderCache> vt_preflight_cache;
     // The scene image upload below has one closed set of storage choices:
     // decoded UNORM8 images become BYTE4 and wider/HDR images become FLOAT4.

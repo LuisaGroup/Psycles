@@ -223,6 +223,24 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
   apply_mip("PSYCLES_VT_MIP_MODE", vt.mip_mode);
   apply_mip("PSYCLES_TEXTURE_MIP_MODE", config.direct_texture_mip_mode);
   apply_mip("PSYCLES_DIRECT_MIP_MODE", config.direct_texture_mip_mode);
+  if (const char *raw = std::getenv("PSYCLES_VT_DSTORAGE");
+      raw != nullptr && *raw != '\0') {
+    const std::string_view v{raw};
+    if (v == "off" || v == "0" || v == "false" || v == "none") {
+      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::off;
+    } else if (v == "staging" || v == "stage" || v == "1") {
+      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+    } else if (v == "direct_atlas" || v == "direct-atlas" || v == "direct" ||
+               v == "2") {
+      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+    } else if (v == "auto" || v == "auto_select" || v == "auto-select" ||
+               v == "3") {
+      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+    }
+  }
+  if (const auto v = parse_env_bool("PSYCLES_VT_DSTORAGE_BYPASS_OS_CACHE")) {
+    vt.dstorage_bypass_os_cache = *v;
+  }
 }
 
 void apply_tuning_env(RenderTuningConfig &t) noexcept {
@@ -461,10 +479,86 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   }
 }
 
+void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
+  auto &ooc = config.ooc_accel_cache;
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL")) {
+    ooc.enabled = *v;
+  }
+  if (const auto mb = parse_env_uint<std::uint64_t>("PSYCLES_OOC_ACCEL_BUDGET_MB")) {
+    if (*mb > 0ull) {
+      ooc.gpu_budget_bytes = *mb * 1024ull * 1024ull;
+    }
+  }
+  if (const auto bytes =
+          parse_env_uint<std::uint64_t>("PSYCLES_OOC_ACCEL_BUDGET_BYTES")) {
+    if (*bytes > 0ull) {
+      ooc.gpu_budget_bytes = *bytes;
+    }
+  }
+  if (const char *raw = std::getenv("PSYCLES_OOC_ACCEL_STORAGE");
+      raw != nullptr && *raw != '\0') {
+    const std::string_view mode{raw};
+    if (mode == "auto") {
+      ooc.storage_mode = LuisaOocAccelStorageMode::auto_select;
+    } else if (mode == "disk") {
+      ooc.storage_mode = LuisaOocAccelStorageMode::disk;
+    } else if (mode == "memory") {
+      ooc.storage_mode = LuisaOocAccelStorageMode::memory;
+    }
+  }
+  if (const char *raw = std::getenv("PSYCLES_OOC_ACCEL_DIR");
+      raw != nullptr && *raw != '\0') {
+    ooc.disk_dir = raw;
+  }
+  if (const auto mb =
+          parse_env_uint<std::uint64_t>("PSYCLES_OOC_ACCEL_HOST_MB")) {
+    ooc.host_archive_budget_bytes = *mb * 1024ull * 1024ull;
+  }
+  if (const auto batch =
+          parse_env_uint<std::uint32_t>("PSYCLES_OOC_ACCEL_BUILD_BATCH")) {
+    if (*batch > 0u) {
+      ooc.build_batch_size = *batch;
+    }
+  }
+  if (const auto imports =
+          parse_env_uint<std::uint32_t>("PSYCLES_OOC_ACCEL_MAX_IMPORTS")) {
+    if (*imports > 0u) {
+      ooc.max_imports_per_step = std::clamp<std::uint32_t>(*imports, 1u, 1024u);
+    }
+  }
+  if (const auto init_res = parse_env_uint<std::uint32_t>(
+          "PSYCLES_OOC_ACCEL_INITIAL_RESIDENT")) {
+    ooc.initial_resident_limit = *init_res;
+  }
+  if (const auto pin =
+          parse_env_uint<std::uint32_t>("PSYCLES_OOC_ACCEL_LRU_PIN_STEPS")) {
+    ooc.lru_pin_steps = *pin;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_DIRECT_STORAGE")) {
+    ooc.prefer_direct_storage = *v;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_PINNED_STAGING")) {
+    ooc.use_pinned_staging = *v;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_VERIFY_CHECKSUM")) {
+    ooc.verify_checksum = *v;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_BYPASS_OS_CACHE")) {
+    ooc.bypass_os_file_cache = *v;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_PIN_AUX")) {
+    ooc.pin_auxiliary_geometries = *v;
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_STATS")) {
+    ooc.report_stats = *v;
+  }
+}
+
 } // namespace
 
 void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept {
   apply_vt_and_mip_env(config);
+  apply_ooc_accel_env(config);
   apply_tuning_env(config.tuning);
 }
 

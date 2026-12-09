@@ -454,7 +454,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     if (is_coro) {
                         _evaluator.trace_shadow_loop(
                             task, invocation.parameters, active, visible, true,
-                            sample.vt_wait_resident, spectral_ptr);
+                            sample.vt_wait_resident, spectral_ptr,
+                            sample.ooc_wait_resident);
                     } else {
                         $if(active) {
                             if (cut_policy == PathCoroutineCutPolicy::none &&

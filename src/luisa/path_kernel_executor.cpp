@@ -9,6 +9,7 @@
 #include "cycles_surface_sort.h"
 #include "path_tracer_backend_policy.h"
 #include "scheduler_tiling.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_profile.h"
 #include "virtual_texture_cache_profile.h"
@@ -68,17 +69,54 @@ void log_coroutine_frame_if_requested(
 }
 
 [[nodiscard]] PathKernelConfig make_local_shadow_path(
-    const PathKernelConfig &path, bool enable_vt = false) {
+    const PathKernelConfig &path, bool enable_vt = false,
+    bool enable_ooc = false) {
     auto scheduled_path = path;
     // The traversal returns a complete bounded batch. Coro lowering owns its
     // cross-stage lifetime; no second invocation-indexed hit buffer is needed.
     auto shadow = make_shadow_trace_callables(
         scheduled_path.scene, scheduled_path.light_transport.safe_normalize, {},
-        enable_vt);
+        enable_vt, enable_ooc);
     scheduled_path.intersect_shadow = std::move(shadow.intersect);
     scheduled_path.shade_shadow_surface = std::move(shadow.shade_surface);
     scheduled_path.trace_shadow = std::move(shadow.trace);
     return scheduled_path;
+}
+
+void validate_ooc_extension_abi(const RenderCoroutine &coroutine) noexcept {
+    const auto *ooc_node =
+        coroutine.graph().node_by_name(path_transition::accel_cache);
+    if (ooc_node == nullptr) {
+        return;
+    }
+    bool matched = false;
+    for (const auto &boundary : coroutine.graph().boundaries()) {
+        if (boundary.to_index != ooc_node->index) {
+            continue;
+        }
+        for (const auto &ext : boundary.extensions) {
+            if (!ext || ext->schema() != ooc_accel_extension_schema) {
+                continue;
+            }
+            for (const auto &desc : ext->bindings()) {
+                if (desc.name == ooc_accel_extension_binding &&
+                    desc.index < boundary.bindings.size()) {
+                    const auto &binding = boundary.bindings[desc.index];
+                    LUISA_ASSERT(
+                        binding.type() ==
+                                luisa::compute::Type::of<luisa::uint>() &&
+                            binding.readable(),
+                        "Invalid OOC accel extension '{}' binding '{}'.",
+                        ooc_accel_extension_schema,
+                        ooc_accel_extension_binding);
+                    matched = true;
+                }
+            }
+        }
+    }
+    LUISA_ASSERT(matched,
+                 "OOC accel_cache continuation did not bind '{}' '{}'.",
+                 ooc_accel_extension_schema, ooc_accel_extension_binding);
 }
 
 void validate_vt_extension_abi(const RenderCoroutine &coroutine) noexcept {
@@ -282,7 +320,7 @@ void validate_cycles_stage_partition_abi(
         path.scene->environment_in_light_distribution,
         path.scene->emissive_triangle_count, path.scene->light_count,
         path.scene->geometries.size(), path.scene->curve_geometries.size(),
-        path.scene->intersectable_light_count);
+        path.scene->intersectable_light_count, path.enable_ooc_accel_cache);
     const auto surface_buckets = make_path_surface_bucket_plan(path);
     auto coroutine = build_path_coroutine(
         path, PathCoroutineCutPolicy::cycles_wavefront);
@@ -583,6 +621,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelExecutorConfig &config) {
     const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         config.tuning.native_sfu_fast_math};
+    const auto caps =
+        path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =
         config.scheduler == LuisaPathScheduler::wavefront ||
         config.scheduler == LuisaPathScheduler::wavefront_staged;
@@ -596,8 +636,17 @@ build_path_kernel_executor(luisa::compute::Device &device,
         path.scene->virtual_texture_cache->ensure_eager_direct_textures_uploaded(
             *path.scene);
     }
-    const auto caps =
-        path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
+    const bool ooc_supported_scheduler =
+        vt_supported_scheduler && !path.caustics_active() &&
+        caps.uses_cycles_stage_partition;
+    const bool ooc_active =
+        ooc_supported_scheduler && path.enable_ooc_accel_cache &&
+        path.scene && path.scene->ooc_accel_cache &&
+        path.scene->ooc_accel_cache->has_ooc_geometries();
+    if (!ooc_active && path.scene && path.scene->ooc_accel_cache &&
+        path.scene->ooc_accel_cache->has_ooc_geometries()) {
+        path.scene->ooc_accel_cache->ensure_all_resident_eager(*path.scene);
+    }
     const auto watchdog_limit =
         backend_watchdog_max_pixel_samples(device.backend_name());
     switch (config.scheduler) {
@@ -636,13 +685,17 @@ build_path_kernel_executor(luisa::compute::Device &device,
         case LuisaPathScheduler::wavefront: {
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                 "Wavefront frame capacity must be positive.");
-    auto shadow_path = make_local_shadow_path(path, vt_active);
+    auto shadow_path = make_local_shadow_path(path, vt_active, ooc_active);
     shadow_path.enable_virtual_texture_cache = vt_active;
+    shadow_path.enable_ooc_accel_cache = ooc_active;
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     auto coroutine =
         build_cycles_stage_coroutine(shadow_path, config.scheduler);
     if (vt_active) {
         validate_vt_extension_abi(coroutine);
+    }
+    if (ooc_active) {
+        validate_ooc_extension_abi(coroutine);
     }
     log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles wavefront path coroutine: subroutines={} "
@@ -668,17 +721,27 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (config.on_before_register_extensions) {
         config.on_before_register_extensions();
     }
-    if (vt_active) {
+    if (vt_active || ooc_active) {
         const auto ext_t0 = VtProfileRecorder::steady_ns();
         auto preparation_stream = device.create_stream();
-        scheduler->register_extension_handler(
-            preparation_stream,
-            shadow_path.scene->virtual_texture_cache
-                ->make_wavefront_extension_handler());
+        if (vt_active) {
+            scheduler->register_extension_handler(
+                preparation_stream,
+                shadow_path.scene->virtual_texture_cache
+                    ->make_wavefront_extension_handler());
+        }
+        if (ooc_active) {
+            scheduler->register_extension_handler(
+                preparation_stream,
+                shadow_path.scene->ooc_accel_cache
+                    ->make_wavefront_extension_handler());
+        }
         preparation_stream << luisa::compute::synchronize();
         const auto ext_t1 = VtProfileRecorder::steady_ns();
-        shadow_path.scene->virtual_texture_cache->record_pso_compile_event(
-            ext_t0, ext_t1, "VT Extension Handler Compile");
+        if (vt_active) {
+            shadow_path.scene->virtual_texture_cache->record_pso_compile_event(
+                ext_t0, ext_t1, "VT Extension Handler Compile");
+        }
     }
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
         config.scheduler, std::move(scheduler))};
@@ -749,9 +812,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
         case LuisaPathScheduler::wavefront_staged: {
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                 "Staged wavefront frame capacity must be positive.");
-    auto staged_path = make_local_shadow_path(path, vt_active);
+    auto staged_path = make_local_shadow_path(path, vt_active, ooc_active);
     staged_path.staged_surface_sort_annotation = caps.supports_surface_sorting;
     staged_path.enable_virtual_texture_cache = vt_active;
+    staged_path.enable_ooc_accel_cache = ooc_active;
     staged_path.cached_surface_buckets = std::make_shared<PathSurfaceBucketPlan>(
         make_path_surface_bucket_plan(staged_path));
     DirectLightTaskQueueBinding direct_light_queue;
@@ -761,7 +825,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         path.scene->environment_in_light_distribution,
         path.scene->emissive_triangle_count, path.scene->light_count,
         path.scene->geometries.size(), path.scene->curve_geometries.size(),
-        path.scene->intersectable_light_count);
+        path.scene->intersectable_light_count, staged_path.enable_ooc_accel_cache);
     const auto can_publish_direct_light =
         caps.supports_direct_light_queue &&
         can_stage_direct_light_queue(config.staged_direct_light_queue,
@@ -792,6 +856,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 build_cycles_stage_coroutine(staged_path, config.scheduler);
             if (vt_active) {
               validate_vt_extension_abi(coroutine);
+            }
+            if (ooc_active) {
+              validate_ooc_extension_abi(coroutine);
             }
             log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     LUISA_INFO("Psycles staged wavefront path coroutine: "
@@ -889,7 +956,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     const auto ext_t0 = VtProfileRecorder::steady_ns();
     std::optional<luisa::compute::Stream> preparation_stream;
-    if (caps.supports_surface_sorting || vt_active) {
+    if (caps.supports_surface_sorting || vt_active || ooc_active) {
       preparation_stream.emplace(device.create_stream());
       if (caps.supports_surface_sorting) {
         scheduler->register_extension_handler(
@@ -899,6 +966,12 @@ build_path_kernel_executor(luisa::compute::Device &device,
         scheduler->register_extension_handler(
             *preparation_stream,
             staged_path.scene->virtual_texture_cache
+                ->make_wavefront_extension_handler());
+      }
+      if (ooc_active) {
+        scheduler->register_extension_handler(
+            *preparation_stream,
+            staged_path.scene->ooc_accel_cache
                 ->make_wavefront_extension_handler());
       }
       *preparation_stream << luisa::compute::synchronize();

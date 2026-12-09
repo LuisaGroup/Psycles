@@ -1429,7 +1429,8 @@ Bool PathCyclesSvmKernelGlobals::ambient_occluded(
                "NODE_AMBIENT_OCCLUSION requires an AmbientOcclusion traversal context.");
   static_cast<void>(shader_data);
   return _ambient_occlusion->traversal->ambient_occluded(
-      _scene, ray, _ambient_occlusion->source, only_local);
+      _scene, ray, _ambient_occlusion->source, only_local,
+      _ambient_occlusion->ooc_miss_geometry);
 }
 
 UInt PathCyclesSvmKernelGlobals::triangle_shader(

@@ -127,6 +127,7 @@ struct PathKernelConfig {
     const luisa::compute::Buffer<luisa::ulong> *megakernel_stage_profile_buffer{
         nullptr};
     bool enable_virtual_texture_cache{false};
+    bool enable_ooc_accel_cache{false};
     std::shared_ptr<const SpectrumInstance> spectrum;
     std::shared_ptr<const IntegratorInstance> integrator;
     bool xyz3_force_collapse{false};
@@ -272,12 +273,13 @@ make_path_kernel_scene_stage_plan(
     std::size_t triangle_geometry_count,
     std::size_t curve_geometry_count,
     std::optional<std::uint32_t> intersectable_analytic_light_count =
-        std::nullopt) noexcept {
+        std::nullopt,
+    bool ooc_accel_cache = false) noexcept {
   const auto endpoint_light_count =
       intersectable_analytic_light_count.value_or(analytic_light_count);
   return {.analytic_light_endpoints = endpoint_light_count != 0u,
           .traversal = make_scene_traversal_stage_plan(
-              triangle_geometry_count, curve_geometry_count),
+              triangle_geometry_count, curve_geometry_count, ooc_accel_cache),
           .direct_lighting = make_direct_lighting_stage_plan(
               next_event_estimation, environment_in_distribution,
               emissive_triangle_count, analytic_light_count)};

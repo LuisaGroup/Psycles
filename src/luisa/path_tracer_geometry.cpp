@@ -136,10 +136,12 @@ std::shared_ptr<const ShadowIntersectionComponent>
 make_shadow_intersection_component(
     const std::shared_ptr<LuisaSceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
-    std::uint32_t max_transparent_bounces) noexcept {
+    std::uint32_t max_transparent_bounces,
+    bool enable_ooc_accel_cache) noexcept {
   const auto traversal =
       make_scene_traversal_component(make_scene_traversal_stage_plan(
-          scene->geometries.size(), scene->curve_geometries.size()));
+          scene->geometries.size(), scene->curve_geometries.size(),
+          enable_ooc_accel_cache));
   std::shared_ptr<const ShadowIntersectionComponent> intersection;
   if (storage) {
     auto captured_storage = storage;
@@ -179,9 +181,10 @@ make_shadow_intersection_component(
 ShadowTraceCallables make_shadow_trace_callables(
     const std::shared_ptr<LuisaSceneData> &scene, const SafeNormalizeCallable &,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
-    bool enable_vt) noexcept {
-  auto intersection =
-      make_shadow_intersection_component(scene, std::move(storage));
+    bool enable_vt,
+    bool enable_ooc_accel_cache) noexcept {
+  auto intersection = make_shadow_intersection_component(
+      scene, std::move(storage), ~0u, enable_ooc_accel_cache);
   auto evaluate_shadow_surface =
       make_evaluate_shadow_surface_callable(scene, enable_vt);
   auto trace_shadow = make_fused_shadow_trace_callable(

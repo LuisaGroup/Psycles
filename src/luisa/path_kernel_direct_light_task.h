@@ -131,7 +131,9 @@ struct DirectLightTaskEvaluator {
       const Var<RenderKernelParameters> &parameters, Bool &active,
       Bool &visible, bool is_coro,
       const std::function<void(Expr<luisa::uint>)> &vt_wait_resident = {},
-      DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
+      DirectLightSpectrumExtension *spectral = nullptr,
+      const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident = {})
+      const noexcept;
   void
   trace_spectral(Var<DirectLightTaskCall> &task,
                  DirectLightSpectrumExtension &spectral,
@@ -146,7 +148,9 @@ struct DirectLightTaskEvaluator {
                Bool &visible,
                const std::function<void(Expr<luisa::uint>)> &vt_wait_resident =
                    {},
-               DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
+               DirectLightSpectrumExtension *spectral = nullptr,
+               const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident =
+                   {}) const noexcept;
   [[nodiscard]] Bool
   shade_light_nee(Var<DirectLightTaskCall> &task,
                   const Var<RenderKernelParameters> &parameters,

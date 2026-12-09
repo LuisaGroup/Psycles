@@ -3,6 +3,7 @@
 #include "path_kernel_film.h"
 #include "path_kernel_film_accumulator.h"
 #include "path_kernel_transitions.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 #include "path_tracer_cycles_svm_light.h"
 
@@ -62,14 +63,13 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
     const Var<RenderKernelParameters> &parameters, Bool &active,
     Bool &visible, bool is_coro,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
-    DirectLightSpectrumExtension *spectral) const noexcept {
+    DirectLightSpectrumExtension *spectral,
+    const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident)
+    const noexcept {
   $while(active) {
     maybe_suspend(is_coro, path_transition::intersect_shadow);
     const auto shadow_batch = intersect(task, parameters);
-    // Cycles integrator_intersect_shadow terminates opaque paths here. An
-    // empty, unblocked batch still needs SHADE_SHADOW for film output.
-    $if(shadow_batch.blocked != 0u) { active = false; }
-    $else {
+    const auto run_shade = [&]() noexcept {
       if (vt_wait_resident) {
         $loop {
           maybe_suspend(is_coro, path_transition::shade_shadow);
@@ -92,6 +92,18 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
         visible |= step.visible;
       }
     };
+    // Cycles integrator_intersect_shadow terminates opaque paths here. An
+    // empty, unblocked batch still needs SHADE_SHADOW for film output.
+    if (ooc_wait_resident) {
+      $if(shadow_batch.blocked == 1u) { active = false; }
+      $elif(shadow_batch.blocked == shadow_result_ooc_miss) {
+        ooc_wait_resident(shadow_batch.total);
+      }
+      $else { run_shade(); };
+    } else {
+      $if(shadow_batch.blocked != 0u) { active = false; }
+      $else { run_shade(); };
+    }
   };
 }
 
@@ -110,10 +122,11 @@ void DirectLightTaskEvaluator::trace_staged(
     const Var<RenderKernelParameters> &parameters, Bool &active,
     Bool &visible,
     const std::function<void(Expr<luisa::uint>)> &vt_wait_resident,
-    DirectLightSpectrumExtension *spectral)
+    DirectLightSpectrumExtension *spectral,
+    const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident)
     const noexcept {
   trace_shadow_loop(task, parameters, active, visible, true, vt_wait_resident,
-                    spectral);
+                    spectral, ooc_wait_resident);
 }
 
 Bool DirectLightTaskEvaluator::shade_light_nee(

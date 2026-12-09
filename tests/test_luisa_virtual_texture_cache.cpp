@@ -11,6 +11,8 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
+#include <luisa/backends/ext/dstorage_ext.hpp>
+
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
@@ -465,6 +467,18 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
   }
 }
 
+struct TempDirGuard {
+  std::filesystem::path dir;
+  explicit TempDirGuard(std::filesystem::path d) : dir{std::move(d)} {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+  }
+  ~TempDirGuard() {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+  }
+};
+
 void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
   std::cout << "[VT Test 2] NPOT 127x73 4x3 wrap x filter const & dynamic parity...\n";
   constexpr std::uint32_t w = 127u;
@@ -568,17 +582,6 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
   auto miss_count = device.create_buffer<luisa::uint>(1u);
   stream << uv_buf.copy_from(luisa::span{all_uvs}) << synchronize();
 
-  struct TempDirGuard {
-    std::filesystem::path dir;
-    explicit TempDirGuard(std::filesystem::path d) : dir{std::move(d)} {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-    ~TempDirGuard() {
-      std::error_code ec;
-      std::filesystem::remove_all(dir, ec);
-    }
-  };
   const TempDirGuard disk_guard{
       std::filesystem::temp_directory_path() / "psycles_vt_npot_disk_test"};
 
@@ -742,8 +745,64 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
                 disk_warm_res.stats.prepack_disk_reads > 0u,
             "Test 2 " + ptag +
                 " disk_warm expected images_decoded==0 and disk_reads>0");
+
+    if (device.extension<DStorageExt>() != nullptr) {
+      LuisaVirtualTextureCacheOptions ds_staging = disk_opts;
+      ds_staging.host_prepacked_cache_budget_bytes = 0ull;
+      ds_staging.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+      const auto ds_st_res = run_vt_matrix_case(
+          ptag + "_dstorage_staging", ds_staging, &off_res.h_c, &off_res.h_d);
+      require(ds_st_res.stats.active_dstorage_mode ==
+                      LuisaVirtualTextureDStorageMode::staging &&
+                  ds_st_res.stats.images_decoded == 0u &&
+                  ds_st_res.stats.dstorage_staging_reads > 0u &&
+                  ds_st_res.stats.dstorage_staging_bytes > 0u,
+              "Test 2 " + ptag + " dstorage staging assertions failed");
+
+      LuisaVirtualTextureCacheOptions ds_bypass = ds_staging;
+      ds_bypass.dstorage_bypass_os_cache = true;
+      const auto ds_bp_res = run_vt_matrix_case(
+          ptag + "_dstorage_staging_bypass", ds_bypass, &off_res.h_c,
+          &off_res.h_d);
+      require(ds_bp_res.stats.images_decoded == 0u &&
+                  ds_bp_res.stats.dstorage_staging_reads > 0u,
+              "Test 2 " + ptag + " dstorage bypass_os_cache assertions failed");
+
+      LuisaVirtualTextureCacheOptions ds_direct = ds_staging;
+      ds_direct.dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+      const auto ds_dir_res = run_vt_matrix_case(
+          ptag + "_dstorage_direct_atlas", ds_direct, &off_res.h_c,
+          &off_res.h_d);
+      require(ds_dir_res.stats.active_dstorage_mode ==
+                      LuisaVirtualTextureDStorageMode::direct_atlas &&
+                  ds_dir_res.stats.images_decoded == 0u &&
+                  ds_dir_res.stats.dstorage_direct_reads > 0u &&
+                  ds_dir_res.stats.dstorage_direct_bytes > 0u,
+              "Test 2 " + ptag + " dstorage direct_atlas assertions failed");
+
+      LuisaVirtualTextureCacheOptions ds_auto = ds_staging;
+      ds_auto.dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+      const auto ds_auto_res = run_vt_matrix_case(
+          ptag + "_dstorage_auto", ds_auto, &off_res.h_c, &off_res.h_d);
+      require(ds_auto_res.stats.active_dstorage_mode !=
+                      LuisaVirtualTextureDStorageMode::off &&
+                  ds_auto_res.stats.images_decoded == 0u &&
+                  (ds_auto_res.stats.dstorage_staging_reads +
+                   ds_auto_res.stats.dstorage_direct_reads) > 0u,
+              "Test 2 " + ptag + " dstorage auto assertions failed");
+
+      LuisaVirtualTextureCacheOptions ds_fallback = off_opts;
+      ds_fallback.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+      const auto ds_fb_res = run_vt_matrix_case(
+          ptag + "_dstorage_prepack_off_fallback", ds_fallback, &off_res.h_c,
+          &off_res.h_d);
+      require(ds_fb_res.stats.active_dstorage_mode ==
+                  LuisaVirtualTextureDStorageMode::off,
+              "Test 2 " + ptag +
+                  " dstorage without prepack=disk must fall back to off");
+    }
   }
-  std::cout << "  all 12 wrap x filter combos passed across P=64/128 x prepack={off,mem_warm,mem_lazy,disk_cold,disk_warm}!\n";
+  std::cout << "  all 12 wrap x filter combos passed across P=64/128 x prepack={off,mem_warm,mem_lazy,disk_cold,disk_warm,dstorage}!\n";
 }
 
 struct ImageDiffMetrics {
@@ -1956,6 +2015,211 @@ void run_disk_layout_microbench(std::string_view out_json_path) {
 #endif
 }
 
+void test_dstorage_integration(Device &device) {
+  if (device.extension<DStorageExt>() == nullptr) {
+    std::cout << "[VT Test 6] Skipping DStorage test (no DStorageExt on backend).\n";
+    return;
+  }
+  std::cout << "[VT Test 6] VirtualTextureCache DStorage integration, skip_populate, async, preflight, mixed chunk...\n";
+  auto make_tex = [](std::uint32_t s, std::uint32_t salt) {
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(s) * s * 4u);
+    for (std::uint32_t y = 0u; y < s; ++y) {
+      for (std::uint32_t x = 0u; x < s; ++x) {
+        const std::size_t i = (static_cast<std::size_t>(y) * s + x) * 4u;
+        px[i + 0u] = static_cast<std::uint8_t>((x * 3u + y + salt * 41u) & 0xffu);
+        px[i + 1u] = static_cast<std::uint8_t>((y * 5u + x * 2u + salt * 17u) & 0xffu);
+        px[i + 2u] = static_cast<std::uint8_t>(((x ^ y) + salt * 73u) & 0xffu);
+        px[i + 3u] = 255u;
+      }
+    }
+    return encode_png_rgba8(s, s, px);
+  };
+
+  SceneSnapshot scene;
+  scene.images.emplace(ImageId{1u}, ImageDesc{.name = "left_512.png",
+                                              .color_space = ImageColorSpace::data,
+                                              .alpha_type = ImageAlphaType::straight,
+                                              .width = 512u,
+                                              .height = 512u,
+                                              .encoded_data = make_tex(512u, 1u)});
+  scene.images.emplace(ImageId{2u}, ImageDesc{.name = "right_256.png",
+                                              .color_space = ImageColorSpace::data,
+                                              .alpha_type = ImageAlphaType::straight,
+                                              .width = 256u,
+                                              .height = 256u,
+                                              .encoded_data = make_tex(256u, 5u)});
+  scene.materials.emplace(
+      MaterialId{1u}, MaterialDesc{.name = "MatLeft",
+                                   .shader = make_textured_emission_shader(ImageId{1u})});
+  scene.materials.emplace(
+      MaterialId{2u}, MaterialDesc{.name = "MatRight",
+                                   .shader = make_textured_emission_shader(ImageId{2u})});
+  scene.geometries.emplace(
+      GeometryId{1u}, make_quad_mesh(-1.0f, 0.0f, -1.0f, 1.0f, 0.0f, MaterialId{1u}));
+  scene.geometries.emplace(
+      GeometryId{2u}, make_quad_mesh(0.0f, 1.0f, -1.0f, 1.0f, 0.0f, MaterialId{2u}));
+  scene.instances.emplace(InstanceId{1u}, InstanceDesc{.name = "QuadL", .geometry = GeometryId{1u}});
+  scene.instances.emplace(InstanceId{2u}, InstanceDesc{.name = "QuadR", .geometry = GeometryId{2u}});
+  scene.cameras.emplace(CameraId{1u},
+                        CameraDesc{.name = "Cam",
+                                   .projection = CameraProjection::orthographic,
+                                   .transform = translated(0.0f, 0.0f, 3.0f),
+                                   .orthographic_scale = 2.0f});
+  scene.active_camera = CameraId{1u};
+  scene.world_sampling = WorldSampling::none;
+
+  const TempDirGuard ds_guard{
+      std::filesystem::temp_directory_path() / "psycles_vt_dstorage_int_test"};
+
+  LuisaVirtualTextureCacheOptions base_opts{
+      .enabled = true,
+      .gpu_cache_budget_bytes = 256ull * 1024ull,
+      .physical_tile_size = 64u,
+      .prepack_mode = LuisaVirtualTexturePrepackMode::disk,
+      .host_prepacked_cache_budget_bytes = 0ull,
+      .prepack_disk_dir = ds_guard.dir.string(),
+      .enable_async_worker = false};
+  // Cold pass builds .vtpages cache files.
+  VirtualTextureCacheStats cold_stats{};
+  const auto cold_sink = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      48u, 48u, 4u, &cold_stats);
+  require(cold_stats.prepack_disk_writes >= 2u,
+          "Test 6 expected >= 2 .vtpages files written in warm-up");
+
+  // Warm CPU disk prepack baseline under tiny GPU cache (forces eviction/reloads).
+  VirtualTextureCacheStats off_stats{};
+  const auto warm_off = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      48u, 48u, 4u, &off_stats);
+  require(off_stats.images_decoded == 0u && off_stats.prepack_disk_reads > 0u,
+          "Test 6 warm_off expected disk reads with 0 decodes");
+
+  // (a) Sync modes: staging, staging+bypass_os_cache, direct_atlas, auto_select.
+  for (const auto &[label, ds_mode, bypass] : std::array{
+           std::tuple{"sync_staging", LuisaVirtualTextureDStorageMode::staging, false},
+           std::tuple{"sync_staging_bypass", LuisaVirtualTextureDStorageMode::staging, true},
+           std::tuple{"sync_direct_atlas", LuisaVirtualTextureDStorageMode::direct_atlas, false},
+           std::tuple{"sync_auto", LuisaVirtualTextureDStorageMode::auto_select, false}}) {
+    auto opts = base_opts;
+    opts.dstorage_mode = ds_mode;
+    opts.dstorage_bypass_os_cache = bypass;
+    VirtualTextureCacheStats stats{};
+    const auto sink = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        48u, 48u, 4u, &stats);
+    const auto diff = compare_combined_pass(sink, warm_off);
+    const std::uint64_t total_ds =
+        stats.dstorage_staging_reads + stats.dstorage_direct_reads;
+    std::cout << "  " << label << " ds_reads=" << total_ds
+              << " evicted=" << stats.tiles_evicted
+              << " rmse=" << diff.rmse << '\n';
+    require(stats.images_decoded == 0u && total_ds > 0u && stats.tiles_evicted > 0u,
+            std::string{"Test 6 "} + label + " missing dstorage reads/evictions");
+    require(diff.invalid_pixels == 0u && diff.rmse <= 1e-5,
+            std::string{"Test 6 "} + label + " Combined parity failed: rmse=" +
+                std::to_string(diff.rmse));
+  }
+
+  // (b) Async worker + non-zero host_prepacked_cache_budget_bytes across 2 passes
+  //     (guards skip_populate against exposing unpopulated RAM cache slots on reuse).
+  for (const auto &[label, ds_mode] : std::array{
+           std::pair{"async_staging_skip_pop", LuisaVirtualTextureDStorageMode::staging},
+           std::pair{"async_direct_skip_pop", LuisaVirtualTextureDStorageMode::direct_atlas}}) {
+    auto opts = base_opts;
+    opts.dstorage_mode = ds_mode;
+    opts.enable_async_worker = true;
+    opts.async_batch_slots = 2u;
+    opts.host_prepacked_cache_budget_bytes = 256ull * 1024ull;
+    VirtualTextureCacheStats s1{}, s2{};
+    io::MemoryOutputSink sink2;
+    const auto sink1 = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        48u, 48u, 4u, &s1, nullptr, &sink2, &s2);
+    const auto d1 = compare_combined_pass(sink1, warm_off);
+    const auto d2 = compare_combined_pass(sink2, warm_off);
+    std::cout << "  " << label
+              << " p1_ds=" << (s1.dstorage_staging_reads + s1.dstorage_direct_reads)
+              << " p2_ds=" << (s2.dstorage_staging_reads + s2.dstorage_direct_reads)
+              << " async_batches=" << s1.async_batches
+              << " rmse1=" << d1.rmse << " rmse2=" << d2.rmse << '\n';
+    require((s1.dstorage_staging_reads + s1.dstorage_direct_reads) > 0u &&
+                (s2.dstorage_staging_reads + s2.dstorage_direct_reads) > 0u &&
+                s1.async_batches > 0u,
+            std::string{"Test 6 "} + label + " expected async batches + dstorage reads");
+    require(d1.invalid_pixels == 0u && d1.rmse <= 1e-5 &&
+                d2.invalid_pixels == 0u && d2.rmse <= 1e-5,
+            std::string{"Test 6 "} + label + " parity failed");
+  }
+
+  // (c) Preflight + DStorage.
+  {
+    auto pf_off_opts = base_opts;
+    pf_off_opts.enable_preflight = true;
+    pf_off_opts.gpu_cache_budget_bytes = 4ull * 1024ull * 1024ull;
+    VirtualTextureCacheStats pf_off_stats{};
+    const auto pf_off_sink = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, pf_off_opts,
+        48u, 48u, 4u, &pf_off_stats);
+
+    auto opts = pf_off_opts;
+    opts.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+    VirtualTextureCacheStats pf_stats{};
+    const auto pf_sink = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        48u, 48u, 4u, &pf_stats);
+    const auto diff_pf = compare_combined_pass(pf_sink, pf_off_sink);
+    const auto diff_cold = compare_combined_pass(pf_sink, cold_sink);
+    std::cout << "  preflight+dstorage pf_loaded=" << pf_stats.preflight_tiles_loaded
+              << " ds_reads=" << pf_stats.dstorage_staging_reads
+              << " rmse_vs_pf_off=" << diff_pf.rmse
+              << " max_abs_pf=" << diff_pf.max_abs
+              << " rmse_vs_cold=" << diff_cold.rmse << '\n';
+    require(pf_stats.preflight_tiles_loaded > 0u &&
+                pf_stats.dstorage_staging_reads > 0u,
+            "Test 6 preflight+dstorage expected preflight_tiles_loaded & ds reads");
+    require(diff_pf.invalid_pixels == 0u && diff_pf.rmse <= 1e-5,
+            "Test 6 preflight+dstorage vs pf_off parity failed: rmse=" +
+                std::to_string(diff_pf.rmse));
+    require(diff_cold.invalid_pixels == 0u && diff_cold.rmse <= 5e-5,
+            "Test 6 preflight+dstorage vs cold parity failed: rmse=" +
+                std::to_string(diff_cold.rmse));
+  }
+
+  // (d) Mixed cold/warm chunk: delete one .vtpages file so one texture loads via
+  //     DStorage while the other decodes/packs on CPU within the same session/chunks.
+  {
+    std::size_t removed = 0u;
+    for (const auto &entry : std::filesystem::directory_iterator(ds_guard.dir)) {
+      if (entry.is_regular_file() && entry.path().extension() == ".vtpages") {
+        std::filesystem::remove(entry.path());
+        ++removed;
+        break;
+      }
+    }
+    require(removed == 1u, "Test 6 mixed chunk failed to remove one .vtpages file");
+    auto opts = base_opts;
+    opts.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+    opts.enable_async_worker = true;
+    opts.async_batch_slots = 2u;
+    VirtualTextureCacheStats mixed_stats{};
+    const auto mixed_sink = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        48u, 48u, 4u, &mixed_stats);
+    const auto diff = compare_combined_pass(mixed_sink, warm_off);
+    std::cout << "  mixed_cold_warm decodes=" << mixed_stats.images_decoded
+              << " writes=" << mixed_stats.prepack_disk_writes
+              << " ds_reads=" << mixed_stats.dstorage_staging_reads
+              << " rmse=" << diff.rmse << '\n';
+    require(mixed_stats.images_decoded == 1u &&
+                mixed_stats.prepack_disk_writes == 1u &&
+                mixed_stats.dstorage_staging_reads > 0u,
+            "Test 6 mixed_cold_warm expected 1 decode/write and dstorage reads");
+    require(diff.invalid_pixels == 0u && diff.rmse <= 1e-5,
+            "Test 6 mixed_cold_warm parity failed");
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1980,8 +2244,11 @@ int main(int argc, char **argv) {
       test_tiny_budget_eviction_stress(device);
     }
     test_multistage_parity(device);
+    if (!test5_only) {
+      test_dstorage_integration(device);
+    }
 
-    std::cout << (test5_only ? "VT TEST 5 PASSED on " : "ALL 5 VT TESTS PASSED on ")
+    std::cout << (test5_only ? "VT TEST 5 PASSED on " : "ALL 6 VT TESTS PASSED on ")
               << backend << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &e) {

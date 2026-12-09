@@ -671,11 +671,39 @@ void VtPrepackedPageCache::unpin_batch(
     if (entry.active == 0u) {
       continue;
     }
-    if (!s.is_hit) {
-      entry.populated = 1u;
-    }
     if (entry.pin_count > 0u) {
       --entry.pin_count;
+    }
+    if (s.skip_populate && !s.is_hit && entry.populated == 0u &&
+        entry.pin_count == 0u) {
+      if (entry.owner_img != nullptr) {
+        const std::size_t flat_idx =
+            static_cast<std::size_t>(entry.owner_ty) *
+                entry.owner_img->tiles_x +
+            entry.owner_tx;
+        if (flat_idx < entry.owner_img->tile_to_slot.size() &&
+            entry.owner_img->tile_to_slot[flat_idx] ==
+                static_cast<std::uint32_t>(s.entry_index)) {
+          entry.owner_img->tile_to_slot[flat_idx] = kInvalidSlot32;
+        }
+      }
+      if (entry.data != nullptr) {
+        release_block_locked(entry.data, entry.size_bytes);
+      }
+      if (_resident_bytes >= entry.size_bytes) {
+        _resident_bytes -= entry.size_bytes;
+      } else {
+        _resident_bytes = 0ull;
+      }
+      if (_entry_count > 0u) {
+        --_entry_count;
+      }
+      entry = CacheEntry{};
+      _free_entry_indices.push_back(s.entry_index);
+      continue;
+    }
+    if (!s.is_hit && !s.skip_populate) {
+      entry.populated = 1u;
     }
   }
 }
@@ -863,6 +891,7 @@ VtPrepackedDiskStore::try_open_existing_locked(
   }
 
   auto handle = std::make_shared<OpenFileHandle>();
+  handle->path = path;
   handle->tiles_x = tiles_x;
   handle->tiles_y = tiles_y;
   handle->tile_bytes = expected_tile_bytes;
@@ -1107,6 +1136,32 @@ bool VtPrepackedDiskStore::read_single_page(
   }
   return true;
 #endif
+}
+
+bool VtPrepackedDiskStore::lookup_page_location(
+    const VtPrepackedPageKey &page_key,
+    std::uint32_t tiles_x,
+    std::uint32_t tiles_y,
+    DiskPageLocation &out) noexcept {
+  if (page_key.tile_x >= tiles_x || page_key.tile_y >= tiles_y) {
+    return false;
+  }
+  std::shared_ptr<OpenFileHandle> handle;
+  {
+    std::lock_guard lock{_mutex};
+    handle = try_open_existing_locked(page_key.image, tiles_x, tiles_y);
+  }
+  if (!handle || handle->path.empty()) {
+    return false;
+  }
+  const std::uint64_t linear_page =
+      static_cast<std::uint64_t>(page_key.tile_y) * tiles_x + page_key.tile_x;
+  out.file_path = handle->path;
+  out.offset_bytes =
+      static_cast<std::uint64_t>(kHeaderAlignedBytes) +
+      linear_page * handle->tile_bytes;
+  out.size_bytes = handle->tile_bytes;
+  return true;
 }
 
 } // namespace psycles::luisa_backend::detail

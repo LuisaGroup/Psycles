@@ -1,6 +1,7 @@
 #include "path_kernel_scene_traversal.h"
 
 #include "curve_ribbon_component.h"
+#include "ooc_accel_cache.h"
 #include "path_kernel_shadow_storage.h"
 
 #include <psycles/luisa/surface_ray.h>
@@ -327,6 +328,42 @@ private:
     return flags;
   }
 
+  struct OocProxySlabHit {
+    Bool hit{false};
+    Float t_enter{0.0f};
+  };
+
+  [[nodiscard]] OocProxySlabHit emit_ooc_proxy_aabb_test(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &object_ray,
+      Expr<std::uint32_t> geometry_index) const noexcept {
+    const auto bounds = scene->ooc_accel_cache->proxy_bounds(geometry_index);
+    const auto o = object_ray->origin();
+    const auto d = object_ray->direction();
+    Float t0 = object_ray->t_min();
+    Float t1 = object_ray->t_max();
+    Bool inside_parallel = true;
+    const auto clip_axis = [&](Expr<float> ox, Expr<float> dx,
+                               Expr<float> bmin, Expr<float> bmax) noexcept {
+      $if(abs(dx) < 1.0e-12f) {
+        inside_parallel &= (ox >= bmin) & (ox <= bmax);
+      }
+      $else {
+        const auto inv_d = 1.0f / dx;
+        const auto a = (bmin - ox) * inv_d;
+        const auto b = (bmax - ox) * inv_d;
+        t0 = max(t0, min(a, b));
+        t1 = min(t1, max(a, b));
+      };
+    };
+    clip_axis(o.x, d.x, bounds.first.x, bounds.second.x);
+    clip_axis(o.y, d.y, bounds.first.y, bounds.second.y);
+    clip_axis(o.z, d.z, bounds.first.z, bounds.second.z);
+    const Bool hit = inside_parallel & (t0 <= t1) & (t1 >= object_ray->t_min());
+    const Float t_enter = min(object_ray->t_max(), max(t0, object_ray->t_min()));
+    return {.hit = hit, .t_enter = t_enter};
+  }
+
   [[nodiscard]] Var<luisa::compute::CommittedHit>
   trace(const std::shared_ptr<LuisaSceneData> &scene,
         const Var<luisa::compute::Ray> &ray,
@@ -357,33 +394,53 @@ private:
       return hit;
     };
 
+    const bool has_ooc_proxies =
+        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
     const auto handle_procedural =
         [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
           const auto hit = candidate.hit();
-          const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
-          $if(curve.primitive.primitive_kind == geometry_kind_curve) {
-            const auto object =
-                curve.primitive.instance.cycles_object_index;
-            const auto primitive = curve.segment.cycles_curve_index;
-            const auto excluded =
-                has_light_exclusion
-                    ? (source.matches(object, primitive) |
-                       light.matches(object, primitive))
-                    : source.matches(object, primitive);
-            $if(!excluded) {
-              // The backend already owns the candidate instance transform.
-              // Consume its native object-space traversal ray directly; its
-              // unnormalized direction preserves the world-ray parameter t.
-              const auto object_ray = candidate.object_ray();
-              const auto control_points = emit_curve_control_points(scene, curve);
-              const auto intersection =
-                  _ribbons->intersect(object_ray, control_points,
-                                      curve.primitive.curve_subdivision_level);
-              $if(intersection.valid) {
-                candidate.commit(intersection.distance);
+          if (_plan.primitives.curves) {
+            const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
+            $if(curve.primitive.primitive_kind == geometry_kind_curve) {
+              const auto object =
+                  curve.primitive.instance.cycles_object_index;
+              const auto primitive = curve.segment.cycles_curve_index;
+              const auto excluded =
+                  has_light_exclusion
+                      ? (source.matches(object, primitive) |
+                         light.matches(object, primitive))
+                      : source.matches(object, primitive);
+              $if(!excluded) {
+                // The backend already owns the candidate instance transform.
+                // Consume its native object-space traversal ray directly; its
+                // unnormalized direction preserves the world-ray parameter t.
+                const auto object_ray = candidate.object_ray();
+                const auto control_points = emit_curve_control_points(scene, curve);
+                const auto intersection =
+                    _ribbons->intersect(object_ray, control_points,
+                                        curve.primitive.curve_subdivision_level);
+                $if(intersection.valid) {
+                  candidate.commit(intersection.distance);
+                };
               };
+            }
+            $else {
+              if (has_ooc_proxies) {
+                const auto geom_idx =
+                    scene->instance_buffer->read(hit->inst).geometry_index;
+                const auto slab = emit_ooc_proxy_aabb_test(
+                    scene, candidate.object_ray(), geom_idx);
+                $if(slab.hit) { candidate.commit(slab.t_enter); };
+              }
             };
-          };
+          } else if (has_ooc_proxies) {
+            const auto geom_idx =
+                scene->instance_buffer->read(hit->inst).geometry_index;
+            const auto slab = emit_ooc_proxy_aabb_test(
+                scene, candidate.object_ray(), geom_idx);
+            $if(slab.hit) { candidate.commit(slab.t_enter); };
+          }
         };
 
     if (_plan.primitives.triangles &&
@@ -397,7 +454,7 @@ private:
                 candidate.commit();
               };
             };
-        if (_plan.primitives.curves) {
+        if (has_procedural) {
           return finish(
               scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
                   .on_surface_candidate(handle_excluded_src)
@@ -434,7 +491,7 @@ private:
                 ((hit->inst == dst.inst) & (hit->prim == dst.prim));
             $if(!excluded) { candidate.commit(); };
           };
-      if (_plan.primitives.curves) {
+      if (has_procedural) {
         return finish(
             scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
                 .on_surface_candidate(handle_excluded_both)
@@ -470,7 +527,7 @@ private:
           };
         };
 
-    if (_plan.primitives.mixed()) {
+    if (_plan.primitives.triangles && has_procedural) {
       return finish(
           scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
               .on_surface_candidate(handle_surface)
@@ -589,6 +646,10 @@ private:
                        light.matches(object, primitive);
           }
           $if(!excluded) {
+            if (_plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr) {
+              scene->ooc_accel_cache->record_resident_hit(
+                  scene->instance_buffer->read(hit->inst).geometry_index);
+            }
             Bool has_transparent = false;
             if (scene->traversal_shadow_opacity_buffer.has_value()) {
               if (scene->has_transparent_shadow_materials) {
@@ -630,47 +691,76 @@ private:
                            transparent_maximum);
           };
         };
+    const bool has_ooc_proxies =
+        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
+    std::optional<UInt> ooc_miss_geom;
+    if (has_ooc_proxies) {
+      ooc_miss_geom.emplace(ooc_invalid_geometry);
+    }
+    const auto record_ooc_shadow_proxy =
+        [&](luisa::compute::ProceduralCandidate &candidate,
+            Expr<std::uint32_t> inst_idx) noexcept {
+          if (!has_ooc_proxies) {
+            return;
+          }
+          const auto geom_idx =
+              scene->instance_buffer->read(inst_idx).geometry_index;
+          const auto slab =
+              emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), geom_idx);
+          $if(slab.hit) {
+            *ooc_miss_geom = select(*ooc_miss_geom, geom_idx,
+                                    *ooc_miss_geom == ooc_invalid_geometry);
+          };
+        };
     const auto handle_procedural = [&](luisa::compute::ProceduralCandidate
                                            &candidate) noexcept {
       const auto hit = candidate.hit();
-      const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
-      $if(curve.primitive.primitive_kind == geometry_kind_curve) {
-        const auto object = curve.primitive.instance.cycles_object_index;
-        const auto primitive = curve.segment.cycles_curve_index;
-        const auto excluded = source.matches(object, primitive) |
-                              light.matches(object, primitive);
-        $if(!excluded) {
-          const auto object_ray = candidate.object_ray();
-          const auto control_points = emit_curve_control_points(scene, curve);
-          const auto exact =
-              _ribbons->intersect(object_ray, control_points,
-                                  curve.primitive.curve_subdivision_level);
-          $if(exact.valid) {
-            const auto material_slot = scene->heap
-                                           ->buffer<luisa::uint>(
-                                               curve.primitive.instance
-                                                       .bindless_base +
-                                               4u)
-                                           .read(curve.segment.curve_index);
-            const auto material_flags = resolve_material_flags(
-                scene, curve.primitive, material_slot);
-            Var<ShadowIntersectionCall> intersection;
-            intersection->instance = hit->inst;
-            intersection->primitive = hit->prim;
-            intersection->hit_type =
-                static_cast<std::uint32_t>(luisa::compute::HitType::Procedural);
-            intersection->distance = exact.distance;
-            intersection->barycentric = make_float2(exact.u, exact.v);
-            reducer.reduce(
-                candidate, intersection,
-                (material_flags & material_flag_has_transparent_shadow) != 0u,
-                transparent_maximum);
+      if (_plan.primitives.curves) {
+        const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
+        $if(curve.primitive.primitive_kind == geometry_kind_curve) {
+          const auto object = curve.primitive.instance.cycles_object_index;
+          const auto primitive = curve.segment.cycles_curve_index;
+          const auto excluded = source.matches(object, primitive) |
+                                light.matches(object, primitive);
+          $if(!excluded) {
+            const auto object_ray = candidate.object_ray();
+            const auto control_points = emit_curve_control_points(scene, curve);
+            const auto exact =
+                _ribbons->intersect(object_ray, control_points,
+                                    curve.primitive.curve_subdivision_level);
+            $if(exact.valid) {
+              const auto material_slot = scene->heap
+                                             ->buffer<luisa::uint>(
+                                                 curve.primitive.instance
+                                                         .bindless_base +
+                                                 4u)
+                                             .read(curve.segment.curve_index);
+              const auto material_flags = resolve_material_flags(
+                  scene, curve.primitive, material_slot);
+              Var<ShadowIntersectionCall> intersection;
+              intersection->instance = hit->inst;
+              intersection->primitive = hit->prim;
+              intersection->hit_type =
+                  static_cast<std::uint32_t>(luisa::compute::HitType::Procedural);
+              intersection->distance = exact.distance;
+              intersection->barycentric = make_float2(exact.u, exact.v);
+              reducer.reduce(
+                  candidate, intersection,
+                  (material_flags & material_flag_has_transparent_shadow) != 0u,
+                  transparent_maximum);
+            };
           };
+        }
+        $else {
+          record_ooc_shadow_proxy(candidate, hit->inst);
         };
-      };
+      } else {
+        record_ooc_shadow_proxy(candidate, hit->inst);
+      }
     };
 
-    if (_plan.primitives.mixed()) {
+    if (_plan.primitives.triangles && has_procedural) {
       const auto ignored =
           scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
               .on_surface_candidate(handle_surface)
@@ -690,7 +780,15 @@ private:
               .trace();
       static_cast<void>(ignored);
     }
-    return reducer.summary();
+    auto out_summary = reducer.summary();
+    if (has_ooc_proxies) {
+      $if((out_summary->blocked == 0u) &
+          (*ooc_miss_geom != ooc_invalid_geometry)) {
+        out_summary->blocked = shadow_result_ooc_miss;
+        out_summary->total = *ooc_miss_geom;
+      };
+    }
+    return out_summary;
   }
 
   [[nodiscard]] static bool is_cpu_scene(
@@ -727,13 +825,62 @@ private:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum) const noexcept {
+      Expr<std::uint32_t> transparent_maximum,
+      UInt *ooc_miss_geometry = nullptr) const noexcept {
     const bool cpu_unordered_shadow = is_cpu_scene(scene);
     const bool cpu_occluded_shadow = is_cpu_scene(scene);
     const bool has_curves = _plan.primitives.curves;
+    const bool has_ooc_proxies =
+        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+    std::optional<UInt> local_ooc_miss;
+    if (has_ooc_proxies) {
+      local_ooc_miss.emplace(ooc_invalid_geometry);
+    }
+    const auto record_resident_hit = [&](Expr<std::uint32_t> inst_idx) noexcept {
+      if (has_ooc_proxies) {
+        scene->ooc_accel_cache->record_resident_hit(
+            scene->instance_buffer->read(inst_idx).geometry_index);
+      }
+    };
+    const auto handle_ooc_proxy =
+        [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+          if (!has_ooc_proxies) {
+            return;
+          }
+          const auto hit = candidate.hit();
+          const auto geom_idx =
+              scene->instance_buffer->read(hit->inst).geometry_index;
+          const auto slab = emit_ooc_proxy_aabb_test(
+              scene, candidate.object_ray(), geom_idx);
+          $if(slab.hit) {
+            *local_ooc_miss = select(*local_ooc_miss, geom_idx,
+                                     *local_ooc_miss == ooc_invalid_geometry);
+          };
+        };
     Var<CompactTriangleShadowState> state;
     state->packed_state = 0u;
     state->max_dist = ray->t_max();
+    const auto propagate_ooc_miss = [&]() noexcept {
+      if (has_ooc_proxies && ooc_miss_geometry != nullptr) {
+        const Bool blocked = ((state->packed_state >> 5u) & 1u) != 0u;
+        $if((!blocked) & (*local_ooc_miss != ooc_invalid_geometry)) {
+          *ooc_miss_geometry = *local_ooc_miss;
+        };
+      }
+    };
+    const auto terminate_opaque_candidate =
+        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          if (has_ooc_proxies) {
+            state->packed_state |= (1u << 5u);
+            if (cpu_occluded_shadow) {
+              candidate.commit();
+            }
+            candidate.terminate();
+          } else {
+            candidate.commit();
+            candidate.terminate();
+          }
+        };
     if (!scene->has_transparent_shadow_materials && !has_curves) {
       const auto src = resolve_excluded_triangle_identity(scene, source);
       const auto dst = resolve_excluded_triangle_identity(scene, light);
@@ -744,35 +891,56 @@ private:
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
                 ((hit->inst == dst.inst) & (hit->prim == dst.prim));
             $if(!excluded) {
-              candidate.commit();
-              candidate.terminate();
+              record_resident_hit(hit->inst);
+              terminate_opaque_candidate(candidate);
             };
           };
       if (cpu_unordered_shadow) {
-        const Bool bypass_excl =
-            (src.inst == surface_ray::invalid_primitive) &
-            (dst.inst == surface_ray::invalid_primitive);
-        Bool occluded = false;
-        $if(bypass_excl & (ray->t_min() == 0.0f)) {
-          occluded = scene->accel->intersect_any(
-              ray, {.visibility_mask = visibility_mask});
-        }
-        $else {
-          const auto any_hit =
+        if (has_ooc_proxies) {
+          const auto ignored =
               scene->accel
-                  ->traverse_any(ray, {.visibility_mask = visibility_mask})
+                  ->traverse(ray, {.visibility_mask = visibility_mask})
                   .on_surface_candidate(handle_opaque_shadow)
+                  .on_procedural_candidate(handle_ooc_proxy)
                   .trace();
-          occluded = !any_hit->miss();
-        };
-        state->packed_state = select(0u, 1u << 5u, occluded);
+          static_cast<void>(ignored);
+        } else {
+          const Bool bypass_excl =
+              (src.inst == surface_ray::invalid_primitive) &
+              (dst.inst == surface_ray::invalid_primitive);
+          Bool occluded = false;
+          $if(bypass_excl & (ray->t_min() == 0.0f)) {
+            occluded = scene->accel->intersect_any(
+                ray, {.visibility_mask = visibility_mask});
+          }
+          $else {
+            const auto any_hit =
+                scene->accel
+                    ->traverse_any(ray, {.visibility_mask = visibility_mask})
+                    .on_surface_candidate(handle_opaque_shadow)
+                    .trace();
+            occluded = !any_hit->miss();
+          };
+          state->packed_state = select(0u, 1u << 5u, occluded);
+        }
+        propagate_ooc_miss();
         return state;
       }
-      const auto any_hit =
-          scene->accel->traverse_any(ray, {.visibility_mask = visibility_mask})
-              .on_surface_candidate(handle_opaque_shadow)
-              .trace();
-      state->packed_state = select(0u, 1u << 5u, !any_hit->miss());
+      if (has_ooc_proxies) {
+        const auto ignored =
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle_opaque_shadow)
+                .on_procedural_candidate(handle_ooc_proxy)
+                .trace();
+        static_cast<void>(ignored);
+      } else {
+        const auto any_hit =
+            scene->accel->traverse_any(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle_opaque_shadow)
+                .trace();
+        state->packed_state = select(0u, 1u << 5u, !any_hit->miss());
+      }
+      propagate_ooc_miss();
       return state;
     }
     const auto src = resolve_excluded_triangle_identity(scene, source);
@@ -882,6 +1050,10 @@ private:
               ((hit->inst == src.inst) & (hit->prim == src.prim)) |
               ((hit->inst == dst.inst) & (hit->prim == dst.prim));
           $if(!excluded) {
+            if (_plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr) {
+              scene->ooc_accel_cache->record_resident_hit(
+                  scene->instance_buffer->read(hit->inst).geometry_index);
+            }
             Bool has_transparent = false;
             if (scene->has_transparent_shadow_materials) {
               const auto code = opacity_words.read(hit->inst);
@@ -955,9 +1127,12 @@ private:
                   };
                 };
               };
+            }
+            $else {
+              handle_ooc_proxy(candidate);
             };
           };
-      if (cpu_occluded_shadow) {
+      if (cpu_occluded_shadow && !has_ooc_proxies) {
         const auto ignored =
             scene->accel
                 ->traverse_any(ray, {.visibility_mask = visibility_mask})
@@ -973,6 +1148,7 @@ private:
                 .trace();
         static_cast<void>(ignored);
       }
+      propagate_ooc_miss();
       return state;
     }
 
@@ -984,18 +1160,34 @@ private:
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
                 ((hit->inst == dst.inst) & (hit->prim == dst.prim));
             $if(!excluded) {
-              candidate.commit();
-              candidate.terminate();
+              record_resident_hit(hit->inst);
+              terminate_opaque_candidate(candidate);
             };
           };
-      const auto any_hit =
-          scene->accel->traverse_any(ray, {.visibility_mask = visibility_mask})
-              .on_surface_candidate(handle_zero_trans_shadow)
-              .trace();
-      state->packed_state = select(0u, 1u << 5u, !any_hit->miss());
+      if (has_ooc_proxies) {
+        const auto ignored =
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle_zero_trans_shadow)
+                .on_procedural_candidate(handle_ooc_proxy)
+                .trace();
+        static_cast<void>(ignored);
+      } else {
+        const auto any_hit =
+            scene->accel->traverse_any(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle_zero_trans_shadow)
+                .trace();
+        state->packed_state = select(0u, 1u << 5u, !any_hit->miss());
+      }
     }
     $else {
-      if (cpu_occluded_shadow) {
+      if (has_ooc_proxies) {
+        const auto ignored =
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle_transparent_shadow)
+                .on_procedural_candidate(handle_ooc_proxy)
+                .trace();
+        static_cast<void>(ignored);
+      } else if (cpu_occluded_shadow) {
         const auto ignored =
             scene->accel
                 ->traverse_any(ray, {.visibility_mask = visibility_mask})
@@ -1010,6 +1202,7 @@ private:
         static_cast<void>(ignored);
       }
     };
+    propagate_ooc_miss();
     return state;
   }
 
@@ -1017,7 +1210,11 @@ private:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       const ScenePrimitiveIdentity &source,
-      Expr<bool> only_local) const noexcept {
+      Expr<bool> only_local,
+      UInt *ooc_miss_geometry) const noexcept {
+    const bool check_ooc_global_ao =
+        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr &&
+        ooc_miss_geometry != nullptr;
     if (_plan.primitives.triangles && !_plan.primitives.curves &&
         scene->traversal_object_instance_buffer.has_value()) {
       Bool occluded = false;
@@ -1054,17 +1251,60 @@ private:
                 candidate.terminate();
               };
             };
-        const auto any_hit =
-            scene->accel
-                ->traverse_any(ray, {.visibility_mask = shadow_visibility})
-                .on_surface_candidate(handle_global_ao)
-                .trace();
-        occluded = !any_hit->miss();
+        if (check_ooc_global_ao) {
+          UInt local_ooc_miss = ooc_invalid_geometry;
+          const auto handle_global_ao_ooc_surface =
+              [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+                const auto hit = candidate.hit();
+                $if(!((hit->inst == src.inst) & (hit->prim == src.prim))) {
+                  occluded = true;
+                  if (is_cpu_scene(scene)) {
+                    candidate.commit();
+                  }
+                  candidate.terminate();
+                };
+              };
+          const auto handle_global_ao_ooc =
+              [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+                const auto hit = candidate.hit();
+                const auto geom_idx =
+                    scene->instance_buffer->read(hit->inst).geometry_index;
+                const auto slab = emit_ooc_proxy_aabb_test(
+                    scene, candidate.object_ray(), geom_idx);
+                $if(slab.hit) {
+                  local_ooc_miss = select(local_ooc_miss, geom_idx,
+                                          local_ooc_miss == ooc_invalid_geometry);
+                };
+              };
+          const auto ignored =
+              scene->accel
+                  ->traverse(ray, {.visibility_mask = shadow_visibility})
+                  .on_surface_candidate(handle_global_ao_ooc_surface)
+                  .on_procedural_candidate(handle_global_ao_ooc)
+                  .trace();
+          static_cast<void>(ignored);
+          $if((!occluded) & (local_ooc_miss != ooc_invalid_geometry)) {
+            *ooc_miss_geometry = select(
+                *ooc_miss_geometry, local_ooc_miss,
+                *ooc_miss_geometry == ooc_invalid_geometry);
+          };
+        } else {
+          const auto any_hit =
+              scene->accel
+                  ->traverse_any(ray, {.visibility_mask = shadow_visibility})
+                  .on_surface_candidate(handle_global_ao)
+                  .trace();
+          occluded = !any_hit->miss();
+        }
       };
       return occluded;
     }
 
     Bool occluded = false;
+    std::optional<UInt> local_ooc_miss;
+    if (check_ooc_global_ao) {
+      local_ooc_miss.emplace(ooc_invalid_geometry);
+    }
     const bool fast_ao_surface_identity =
         _plan.primitives.triangles &&
         scene->traversal_object_instance_buffer.has_value();
@@ -1118,23 +1358,52 @@ private:
     const auto handle_procedural =
         [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
           const auto hit = candidate.hit();
-          const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
-          $if((!only_local) &
-              (curve.primitive.primitive_kind == geometry_kind_curve)) {
-            const auto object =
-                curve.primitive.instance.cycles_object_index;
-            const auto primitive = curve.segment.cycles_curve_index;
-            $if(!source.matches(object, primitive)) {
-              const auto exact = _ribbons->intersect(
-                  candidate.object_ray(),
-                  emit_curve_control_points(scene, curve),
-                  curve.primitive.curve_subdivision_level);
-              $if(exact.valid) {
-                occluded = true;
-                candidate.terminate();
+          if (_plan.primitives.curves) {
+            const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
+            $if((!only_local) &
+                (curve.primitive.primitive_kind == geometry_kind_curve)) {
+              const auto object =
+                  curve.primitive.instance.cycles_object_index;
+              const auto primitive = curve.segment.cycles_curve_index;
+              $if(!source.matches(object, primitive)) {
+                const auto exact = _ribbons->intersect(
+                    candidate.object_ray(),
+                    emit_curve_control_points(scene, curve),
+                    curve.primitive.curve_subdivision_level);
+                $if(exact.valid) {
+                  occluded = true;
+                  candidate.terminate();
+                };
+              };
+            }
+            $else {
+              if (check_ooc_global_ao) {
+                $if(!only_local) {
+                  const auto geom_idx =
+                      scene->instance_buffer->read(hit->inst).geometry_index;
+                  const auto slab = emit_ooc_proxy_aabb_test(
+                      scene, candidate.object_ray(), geom_idx);
+                  $if(slab.hit) {
+                    *local_ooc_miss = select(
+                        *local_ooc_miss, geom_idx,
+                        *local_ooc_miss == ooc_invalid_geometry);
+                  };
+                };
+              }
+            };
+          } else if (check_ooc_global_ao) {
+            $if(!only_local) {
+              const auto geom_idx =
+                  scene->instance_buffer->read(hit->inst).geometry_index;
+              const auto slab = emit_ooc_proxy_aabb_test(
+                  scene, candidate.object_ray(), geom_idx);
+              $if(slab.hit) {
+                *local_ooc_miss = select(
+                    *local_ooc_miss, geom_idx,
+                    *local_ooc_miss == ooc_invalid_geometry);
               };
             };
-          };
+          }
         };
 
     $if(only_local) {
@@ -1157,7 +1426,9 @@ private:
       }
     }
     $else {
-      if (_plan.primitives.mixed()) {
+      const bool has_procedural_global =
+          _plan.primitives.curves || check_ooc_global_ao;
+      if (_plan.primitives.triangles && has_procedural_global) {
         if (is_cpu_scene(scene)) {
           const auto ignored =
               scene->accel
@@ -1191,7 +1462,7 @@ private:
                   .trace();
           static_cast<void>(ignored);
         }
-      } else if (_plan.primitives.curves) {
+      } else if (has_procedural_global) {
         if (is_cpu_scene(scene)) {
           const auto ignored =
               scene->accel
@@ -1207,6 +1478,13 @@ private:
                   .trace();
           static_cast<void>(ignored);
         }
+      }
+      if (check_ooc_global_ao) {
+        $if((!occluded) & (*local_ooc_miss != ooc_invalid_geometry)) {
+          *ooc_miss_geometry = select(
+              *ooc_miss_geometry, *local_ooc_miss,
+              *ooc_miss_geometry == ooc_invalid_geometry);
+        };
       }
     };
     return occluded;
@@ -1333,8 +1611,10 @@ public:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       const ScenePrimitiveIdentity &source,
-      Expr<bool> only_local) const noexcept override {
-    return trace_ambient_occlusion(scene, ray, source, only_local);
+      Expr<bool> only_local,
+      UInt *ooc_miss_geometry = nullptr) const noexcept override {
+    return trace_ambient_occlusion(scene, ray, source, only_local,
+                                   ooc_miss_geometry);
   }
 
   cycles_svm::BevelLocalHitReservoir trace_bevel_local(
@@ -1352,8 +1632,15 @@ public:
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<std::uint32_t> transparent_maximum) const noexcept override {
     if (can_use_fast_shadow_collect(scene)) {
+      const bool has_ooc_proxies =
+          _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+      std::optional<UInt> ooc_miss;
+      if (has_ooc_proxies) {
+        ooc_miss.emplace(ooc_invalid_geometry);
+      }
       const auto state = reduce_triangle_shadow_fast(
-          scene, ray, visibility_mask, source, light, transparent_maximum);
+          scene, ray, visibility_mask, source, light, transparent_maximum,
+          ooc_miss ? &*ooc_miss : nullptr);
       const auto count = state->packed_state & 7u;
       const auto blocked = (state->packed_state >> 5u) & 1u;
       const auto total = (state->packed_state >> 6u) & 0x3fffffu;
@@ -1387,6 +1674,12 @@ public:
       batch->count = count;
       batch->total = total;
       batch->blocked = blocked;
+      if (ooc_miss) {
+        $if((blocked == 0u) & (*ooc_miss != ooc_invalid_geometry)) {
+          batch->blocked = shadow_result_ooc_miss;
+          batch->total = *ooc_miss;
+        };
+      }
       return batch;
     }
     LocalShadowHitStorage storage{ray->t_max()};
@@ -1411,15 +1704,55 @@ public:
       Expr<std::uint32_t> storage_capacity,
       std::uint32_t max_transparent_bounces = ~0u) const noexcept override {
     if (can_use_fast_triangle_shadow(scene)) {
+      const bool has_ooc_proxies =
+          _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+      std::optional<UInt> ooc_miss;
+      if (has_ooc_proxies) {
+        ooc_miss.emplace(ooc_invalid_geometry);
+      }
+      const auto apply_ooc_miss =
+          [&](Var<ShadowIntersectionSummaryCall> &result) noexcept {
+            if (ooc_miss) {
+              $if((result->blocked == 0u) &
+                  (*ooc_miss != ooc_invalid_geometry)) {
+                result->blocked = shadow_result_ooc_miss;
+                result->total = *ooc_miss;
+              };
+            }
+          };
       if (!scene->has_transparent_shadow_materials) {
         const auto state = reduce_triangle_shadow_fast(
-            scene, ray, visibility_mask, source, light, transparent_maximum);
+            scene, ray, visibility_mask, source, light, transparent_maximum,
+            ooc_miss ? &*ooc_miss : nullptr);
         Var<ShadowIntersectionSummaryCall> result;
         result->count = 0u;
         result->total = 0u;
         result->blocked = (state->packed_state >> 5u) & 1u;
+        apply_ooc_miss(result);
         return result;
       }
+      const auto record_resident_hit =
+          [&](Expr<std::uint32_t> inst_idx) noexcept {
+            if (has_ooc_proxies) {
+              scene->ooc_accel_cache->record_resident_hit(
+                  scene->instance_buffer->read(inst_idx).geometry_index);
+            }
+          };
+      const auto handle_ooc_proxy =
+          [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+            if (!has_ooc_proxies) {
+              return;
+            }
+            const auto hit = candidate.hit();
+            const auto geom_idx =
+                scene->instance_buffer->read(hit->inst).geometry_index;
+            const auto slab = emit_ooc_proxy_aabb_test(
+                scene, candidate.object_ray(), geom_idx);
+            $if(slab.hit) {
+              *ooc_miss = select(*ooc_miss, geom_idx,
+                                 *ooc_miss == ooc_invalid_geometry);
+            };
+          };
       constexpr auto capacity =
           static_cast<std::uint32_t>(shadow_intersection_batch_capacity);
       const bool bounded_by_capacity = max_transparent_bounces <= capacity;
@@ -1429,6 +1762,20 @@ public:
       const UInt inv = storage_invocation;
       const UInt cap = storage_capacity;
       UInt packed_state = 0u;
+      const bool cpu_occluded_shadow = is_cpu_scene(scene);
+      const auto commit_and_terminate_summary =
+          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+            if (has_ooc_proxies) {
+              packed_state |= (1u << 5u);
+              if (cpu_occluded_shadow) {
+                candidate.commit();
+              }
+              candidate.terminate();
+            } else {
+              candidate.commit();
+              candidate.terminate();
+            }
+          };
       const auto opacity_words =
           Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
       if (bounded_by_capacity) {
@@ -1439,9 +1786,9 @@ public:
                   ((hit->inst == src.inst) & (hit->prim == src.prim)) |
                   ((hit->inst == dst.inst) & (hit->prim == dst.prim));
               $if(!excluded) {
+                record_resident_hit(hit->inst);
                 $if(max_trans == 0u) {
-                  candidate.commit();
-                  candidate.terminate();
+                  commit_and_terminate_summary(candidate);
                 }
                 $else {
                   const auto code = opacity_words.read(hit->inst);
@@ -1456,8 +1803,7 @@ public:
                     };
                   }
                   $if(!has_transparent) {
-                    candidate.commit();
-                    candidate.terminate();
+                    commit_and_terminate_summary(candidate);
                   }
                   $else {
                     const auto cur_count = packed_state & 7u;
@@ -1485,8 +1831,7 @@ public:
                     $if(!duplicate) {
                       const auto next_total = (packed_state >> 6u) + 1u;
                       $if(next_total > max_trans) {
-                        candidate.commit();
-                        candidate.terminate();
+                        commit_and_terminate_summary(candidate);
                       }
                       $else {
                         Var<ShadowIntersectionCall> candidate_rec;
@@ -1497,21 +1842,39 @@ public:
                         candidate_rec->distance = hit->committed_ray_t;
                         candidate_rec->barycentric = hit->bary;
                         storage.write(inv, cur_count, candidate_rec, cap);
-                        packed_state = (cur_count + 1u) | (next_total << 6u);
+                        if (has_ooc_proxies) {
+                          packed_state = (packed_state & 0x38u) |
+                                         (cur_count + 1u) | (next_total << 6u);
+                        } else {
+                          packed_state = (cur_count + 1u) | (next_total << 6u);
+                        }
                       };
                     };
                   };
                 };
               };
             };
-        const auto blocker_hit =
-            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                .on_surface_candidate(handle_bounded_summary)
-                .trace();
         Var<ShadowIntersectionSummaryCall> result;
-        result->count = packed_state & 7u;
-        result->total = packed_state >> 6u;
-        result->blocked = select(0u, 1u, !blocker_hit->miss());
+        if (has_ooc_proxies) {
+          const auto ignored =
+              scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                  .on_surface_candidate(handle_bounded_summary)
+                  .on_procedural_candidate(handle_ooc_proxy)
+                  .trace();
+          static_cast<void>(ignored);
+          result->count = packed_state & 7u;
+          result->total = packed_state >> 6u;
+          result->blocked = (packed_state >> 5u) & 1u;
+        } else {
+          const auto blocker_hit =
+              scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                  .on_surface_candidate(handle_bounded_summary)
+                  .trace();
+          result->count = packed_state & 7u;
+          result->total = packed_state >> 6u;
+          result->blocked = select(0u, 1u, !blocker_hit->miss());
+        }
+        apply_ooc_miss(result);
         return result;
       }
 
@@ -1523,9 +1886,9 @@ public:
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
                 ((hit->inst == dst.inst) & (hit->prim == dst.prim));
             $if(!excluded) {
+              record_resident_hit(hit->inst);
               $if(max_trans == 0u) {
-                candidate.commit();
-                candidate.terminate();
+                commit_and_terminate_summary(candidate);
               }
               $else {
                 const auto code = opacity_words.read(hit->inst);
@@ -1540,8 +1903,7 @@ public:
                   };
                 }
                 $if(!has_transparent) {
-                  candidate.commit();
-                  candidate.terminate();
+                  commit_and_terminate_summary(candidate);
                 }
                 $else {
                   const auto cur_count = packed_state & 7u;
@@ -1567,8 +1929,7 @@ public:
                   $if(!duplicate) {
                     const auto next_total = (packed_state >> 6u) + 1u;
                     $if(next_total > max_trans) {
-                      candidate.commit();
-                      candidate.terminate();
+                      commit_and_terminate_summary(candidate);
                     }
                     $else {
                       packed_state =
@@ -1619,14 +1980,27 @@ public:
               };
             };
           };
-      const auto blocker_hit =
-          scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-              .on_surface_candidate(handle_transparent_summary)
-              .trace();
       Var<ShadowIntersectionSummaryCall> result;
-      result->count = packed_state & 7u;
-      result->total = packed_state >> 6u;
-      result->blocked = select(0u, 1u, !blocker_hit->miss());
+      if (has_ooc_proxies) {
+        const auto ignored =
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                  .on_surface_candidate(handle_transparent_summary)
+                  .on_procedural_candidate(handle_ooc_proxy)
+                  .trace();
+        static_cast<void>(ignored);
+        result->count = packed_state & 7u;
+        result->total = packed_state >> 6u;
+        result->blocked = (packed_state >> 5u) & 1u;
+      } else {
+        const auto blocker_hit =
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                  .on_surface_candidate(handle_transparent_summary)
+                  .trace();
+        result->count = packed_state & 7u;
+        result->total = packed_state >> 6u;
+        result->blocked = select(0u, 1u, !blocker_hit->miss());
+      }
+      apply_ooc_miss(result);
       return result;
     }
     SoAShadowHitStorage hits{&storage, storage_invocation, storage_capacity};

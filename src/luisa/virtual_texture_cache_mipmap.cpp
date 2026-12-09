@@ -401,6 +401,8 @@ std::string VirtualTextureCache::Impl::stats_json() const {
   const auto comp_str =
       luisa_virtual_texture_compression_mode_name(_stats.active_compression_mode);
   const auto mip_str = luisa_texture_mip_mode_name(_stats.active_mip_mode);
+  const auto ds_str =
+      luisa_virtual_texture_dstorage_mode_name(_stats.active_dstorage_mode);
   char buf[8192];
   const int written = std::snprintf(
       buf, sizeof(buf),
@@ -444,7 +446,11 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"bytes_loaded_total\":%llu,\"preflight_bytes_loaded\":%llu,"
       "\"fault_frames_total\":%llu,"
       "\"gpu_bc_backend\":\"%s\",\"gpu_bc_tiles_encoded\":%llu,"
-      "\"gpu_bc_ms\":%.3f",
+      "\"gpu_bc_ms\":%.3f,"
+      "\"dstorage_mode\":\"%.*s\",\"dstorage_hardware_direct_io\":%s,"
+      "\"dstorage_staging_reads\":%llu,\"dstorage_staging_bytes\":%llu,"
+      "\"dstorage_direct_reads\":%llu,\"dstorage_direct_bytes\":%llu,"
+      "\"dstorage_fallback_reads\":%llu,\"dstorage_submit_ms\":%.3f",
       _stats.total_images, _stats.virtual_images,
       static_cast<unsigned long long>(_stats.images_decoded),
       _stats.byte4_virtual_pages, _stats.byte4_cache_capacity,
@@ -508,7 +514,15 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       _gpu_bc ? _gpu_bc->backend_name() : _stats.gpu_bc_backend,
       static_cast<unsigned long long>(
           _gpu_bc ? _gpu_bc->tiles_encoded() : _stats.gpu_bc_tiles_encoded),
-      _gpu_bc ? _gpu_bc->encode_ms() : _stats.gpu_bc_ms);
+      _gpu_bc ? _gpu_bc->encode_ms() : _stats.gpu_bc_ms,
+      static_cast<int>(ds_str.size()), ds_str.data(),
+      _stats.dstorage_hardware_direct_io ? "true" : "false",
+      static_cast<unsigned long long>(_stats.dstorage_staging_reads),
+      static_cast<unsigned long long>(_stats.dstorage_staging_bytes),
+      static_cast<unsigned long long>(_stats.dstorage_direct_reads),
+      static_cast<unsigned long long>(_stats.dstorage_direct_bytes),
+      static_cast<unsigned long long>(_stats.dstorage_fallback_reads),
+      _stats.dstorage_submit_ms);
   std::string out;
   if (written > 0) {
     out.assign(buf, static_cast<std::size_t>(

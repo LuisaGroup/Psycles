@@ -23,6 +23,7 @@ struct ScenePrimitiveStagePlan {
 
 struct SceneTraversalStagePlan {
     ScenePrimitiveStagePlan primitives{};
+    bool ooc_accel_cache{false};
 };
 
 [[nodiscard]] constexpr ScenePrimitiveStagePlan
@@ -37,10 +38,12 @@ make_scene_primitive_stage_plan(
 [[nodiscard]] constexpr SceneTraversalStagePlan
 make_scene_traversal_stage_plan(
     std::size_t triangle_geometry_count,
-    std::size_t curve_geometry_count) noexcept {
+    std::size_t curve_geometry_count,
+    bool ooc_accel_cache = false) noexcept {
     return {.primitives = make_scene_primitive_stage_plan(
                 triangle_geometry_count,
-                curve_geometry_count)};
+                curve_geometry_count),
+            .ooc_accel_cache = ooc_accel_cache};
 }
 
 }// namespace psycles::luisa_backend::detail

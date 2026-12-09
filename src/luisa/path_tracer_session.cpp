@@ -1,6 +1,7 @@
 #include "path_tracer_internal.h"
 #include "scheduler_tiling.h"
 #include "virtual_texture_cache.h"
+#include "ooc_accel_cache.h"
 
 #include <luisa/core/logging.h>
 
@@ -664,6 +665,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       _scene && _scene->virtual_texture_cache) {
     LUISA_INFO("PSYCLES_VT_CACHE_STATS_JSON={}",
                _scene->virtual_texture_cache->stats_json());
+  }
+  if (_options.ooc_accel_cache.report_stats &&
+      _scene && _scene->ooc_accel_cache) {
+    LUISA_INFO("PSYCLES_OOC_ACCEL_STATS_JSON={}",
+               _scene->ooc_accel_cache->stats_json());
   }
   return true;
 }

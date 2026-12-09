@@ -2301,6 +2301,40 @@ if(PSYCLES_ENABLE_LUISA)
 
             include(cmake/PsyclesLuisaVtTests.cmake)
 
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_ooc_accel_cache_tests
+                SOURCE
+                    tests/test_luisa_ooc_accel_cache.cpp
+                TEST_STEM
+                    luisa_ooc_accel_cache
+                LIBRARIES Psycles::luisa_runtime)
+            target_include_directories(
+                psycles_luisa_ooc_accel_cache_tests
+                PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TEST psycles.luisa_ooc_accel_cache_${_backend})
+                    set_tests_properties(
+                        psycles.luisa_ooc_accel_cache_${_backend}
+                        PROPERTIES TIMEOUT 300)
+                endif()
+            endforeach()
+            foreach(_slow IN ITEMS dx simd)
+                if(TEST psycles.luisa_ooc_accel_cache_${_slow})
+                    set_tests_properties(
+                        psycles.luisa_ooc_accel_cache_${_slow}
+                        PROPERTIES TIMEOUT 900)
+                endif()
+            endforeach()
+            if(TEST psycles.luisa_ooc_accel_cache_vk)
+                set_tests_properties(
+                    psycles.luisa_ooc_accel_cache_vk
+                    PROPERTIES ENVIRONMENT
+                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+            endif()
+
             add_executable(
                 psycles_sample_dispatch_partition_tests
                 tests/test_sample_dispatch_partition.cpp)

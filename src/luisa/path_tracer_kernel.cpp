@@ -407,6 +407,7 @@ void LuisaRenderSession::initialize_executor(
         .trace_shadow = std::move(shadow_trace_callables.trace),
         .enable_virtual_texture_cache =
             _options.virtual_texture_cache.enabled,
+        .enable_ooc_accel_cache = _options.ooc_accel_cache.enabled,
         .spectrum = _spectrum,
         .integrator = _integrator,
         .xyz3_force_collapse = signature.xyz3_force_collapse,

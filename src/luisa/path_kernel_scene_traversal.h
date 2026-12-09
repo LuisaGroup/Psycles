@@ -58,7 +58,8 @@ public:
   ambient_occluded(const std::shared_ptr<LuisaSceneData> &scene,
                    const Var<luisa::compute::Ray> &ray,
                    const ScenePrimitiveIdentity &source,
-                   Expr<bool> only_local) const noexcept = 0;
+                   Expr<bool> only_local,
+                   UInt *ooc_miss_geometry = nullptr) const noexcept = 0;
 
   // Cycles' NODE_BEVEL samples up to LOCAL_MAX_HITS = 4 intersections on the
   // current object (including the originating triangle, ray.self = NONE) using

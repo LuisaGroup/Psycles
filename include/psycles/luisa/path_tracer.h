@@ -269,6 +269,29 @@ enum class LuisaTextureMipMode : std::uint8_t {
   isotropic = 1,
 };
 
+enum class LuisaVirtualTextureDStorageMode : std::uint8_t {
+  off = 0u,
+  staging = 1u,
+  direct_atlas = 2u,
+  auto_select = 3u,
+};
+
+[[nodiscard]] constexpr std::string_view
+luisa_virtual_texture_dstorage_mode_name(
+    LuisaVirtualTextureDStorageMode mode) noexcept {
+  switch (mode) {
+  case LuisaVirtualTextureDStorageMode::off:
+    return "off";
+  case LuisaVirtualTextureDStorageMode::staging:
+    return "staging";
+  case LuisaVirtualTextureDStorageMode::direct_atlas:
+    return "direct_atlas";
+  case LuisaVirtualTextureDStorageMode::auto_select:
+    return "auto";
+  }
+  return "off";
+}
+
 [[nodiscard]] constexpr std::string_view
 luisa_texture_mip_mode_name(LuisaTextureMipMode mode) noexcept {
   switch (mode) {
@@ -311,12 +334,57 @@ struct LuisaVirtualTextureCacheOptions {
   std::uint32_t preflight_bounces{1u};
   bool preflight_overlap_pso{true};
   LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+  LuisaVirtualTextureDStorageMode dstorage_mode{
+      LuisaVirtualTextureDStorageMode::off};
+  bool dstorage_bypass_os_cache{false};
 };
 
 [[nodiscard]] constexpr bool
 valid_luisa_virtual_texture_tile_size(std::uint32_t tile_size) noexcept {
   return tile_size == 64u || tile_size == 128u;
 }
+
+enum class LuisaOocAccelStorageMode : std::uint8_t {
+  auto_select = 0u,
+  disk,
+  memory,
+};
+
+[[nodiscard]] constexpr std::string_view
+luisa_ooc_accel_storage_mode_name(LuisaOocAccelStorageMode mode) noexcept {
+  switch (mode) {
+    case LuisaOocAccelStorageMode::auto_select:
+      return "auto";
+    case LuisaOocAccelStorageMode::disk:
+      return "disk";
+    case LuisaOocAccelStorageMode::memory:
+      return "memory";
+  }
+  return "auto";
+}
+
+// Out-of-core static triangle BLAS cache & streaming manager backed by
+// LuisaCompute's AccelArchiveExt API. Evicted meshes remain represented in TLAS
+// via single-AABB ProceduralPrimitive proxies; misses trigger demand loading on
+// host via the wavefront extension stage protocol, or eager archive loading on
+// non-wavefront schedulers.
+struct LuisaOocAccelCacheOptions {
+  bool enabled{false};
+  std::uint64_t gpu_budget_bytes{512ull * 1024ull * 1024ull};
+  LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::auto_select};
+  std::string disk_dir{};
+  std::uint64_t host_archive_budget_bytes{0ull};
+  std::uint32_t build_batch_size{8u};
+  std::uint32_t max_imports_per_step{64u};
+  std::uint32_t initial_resident_limit{0u};
+  std::uint32_t lru_pin_steps{4u};
+  bool prefer_direct_storage{true};
+  bool use_pinned_staging{true};
+  bool verify_checksum{false};
+  bool bypass_os_file_cache{false};
+  bool pin_auxiliary_geometries{true};
+  bool report_stats{false};
+};
 
 struct LuisaPathTracerOptions {
   bool next_event_estimation{true};
@@ -395,6 +463,7 @@ struct LuisaPathTracerOptions {
   std::optional<LuisaSurfaceClosureCountHistogramRequest>
       surface_closure_count_histogram;
   LuisaVirtualTextureCacheOptions virtual_texture_cache{};
+  LuisaOocAccelCacheOptions ooc_accel_cache{};
   LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};

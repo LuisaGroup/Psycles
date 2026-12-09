@@ -128,7 +128,26 @@ CompiledSceneDataResult compile_scene_data(
     }
     state.ambient_occlusion_scene.emplace(
         data->cycles_svm->compilation, ao_triangle_instance_count);
-    state.ambient_occlusion_scene->initialize(data);
+    state.ambient_occlusion_scene->initialize(
+        data, options.ooc_accel_cache.enabled);
+    if (options.ooc_accel_cache.enabled &&
+        state.ambient_occlusion_scene->local_enabled()) {
+        const auto local_raytrace_materials =
+            state.ambient_occlusion_scene->collect_local_raytrace_materials(
+                *data->cycles_svm, material_reachability.surface_materials);
+        if (!local_raytrace_materials.empty()) {
+            state.ao_local_pin_instance_mask.assign(
+                snapshot.instances.size(), 0u);
+            for (const auto primary_instance :
+                 collect_triangle_instances_with_surface_materials(
+                     snapshot, local_raytrace_materials)) {
+                if (primary_instance <
+                    state.ao_local_pin_instance_mask.size()) {
+                    state.ao_local_pin_instance_mask[primary_instance] = 1u;
+                }
+            }
+        }
+    }
 
     state.cycles_instance_intersection_plan =
         build_cycles_instance_intersection_plan(

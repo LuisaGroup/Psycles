@@ -26,8 +26,18 @@ public:
         const compiler::cycles_svm::CompiledShaderTable &compilation,
         std::uint32_t triangle_instance_count) noexcept;
 
+    [[nodiscard]] bool local_enabled() const noexcept {
+        return _plan.local_enabled();
+    }
+
+    [[nodiscard]] std::set<contract::MaterialId>
+    collect_local_raytrace_materials(
+        const CyclesSvmRuntime &svm,
+        const std::set<contract::MaterialId> &surface_materials) const;
+
     void initialize(
-        const std::shared_ptr<LuisaSceneData> &scene) const;
+        const std::shared_ptr<LuisaSceneData> &scene,
+        bool dynamic_tlas = false) const;
 
     void upload_distance(
         Stream &stream,

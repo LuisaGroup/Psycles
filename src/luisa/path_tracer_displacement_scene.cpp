@@ -5,6 +5,7 @@
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_cycles_svm_shader_data.h"
 #include "path_tracer_tangent_space.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/compiler/cycles_camera.h>
@@ -587,8 +588,10 @@ MeshDisplacementSceneComponent::build(
                 luisa::span{upload.positions});
         }
     }
-    for (auto &resource : scene->geometries) {
-        mesh_build_list << resource.mesh.build();
+    if (!scene->ooc_accel_cache || !scene->ooc_accel_cache->supported()) {
+        for (auto &resource : scene->geometries) {
+            mesh_build_list << resource.mesh.build();
+        }
     }
     if (!mesh_build_list.empty()) {
         stream << mesh_build_list.commit();

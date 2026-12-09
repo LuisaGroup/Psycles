@@ -18,6 +18,7 @@
 #include <unordered_map>
 
 #include <luisa/backends/ext/batch_copy_cmd.h>
+#include <luisa/backends/ext/dstorage_ext.hpp>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/bindless_array.h>
 #include <luisa/runtime/event.h>
@@ -75,6 +76,8 @@ struct VirtualTextureCache::Impl final {
     bool is_high_precision{false};
     bool eviction_possible{false};
     bool use_batch_copy_upload{false};
+    LuisaVirtualTextureDStorageMode dstorage_mode{
+        LuisaVirtualTextureDStorageMode::off};
     luisa::compute::PixelStorage atlas_storage{
         luisa::compute::PixelStorage::BYTE4};
     std::uint32_t tile_bytes{0u};
@@ -188,10 +191,37 @@ struct VirtualTextureCache::Impl final {
     luisa::uint4 *um_dst{nullptr};
   };
 
+  struct DStorageTileDesc {
+    const luisa::compute::DStorageFile *file{nullptr};
+    std::uint64_t offset_bytes{0ull};
+    std::uint32_t size_bytes{0u};
+  };
+
+  struct DStorageChunkRequest {
+    const luisa::compute::DStorageFile *file{nullptr};
+    std::uint64_t file_offset_bytes{0ull};
+    std::uint32_t size_bytes{0u};
+    std::uint32_t staging_idx{0u};
+    std::uint32_t atlas_idx{0u};
+    std::uint32_t dst_ox{0u};
+    std::uint32_t dst_oy{0u};
+  };
+
+  struct CpuStagingRange {
+    std::uint32_t begin_idx{0u};
+    std::uint32_t end_idx{0u};
+  };
+
   struct PackedChunkMeta {
     std::uint32_t pool_index{0u};
     std::size_t chunk_slot{0u};
     std::uint32_t chunk_count{0u};
+    bool used_device_staging{false};
+    bool dstorage_direct_atlas{false};
+    std::uint32_t cpu_upload_count{0u};
+    std::uint64_t dstorage_direct_bytes{0ull};
+    std::vector<DStorageChunkRequest> dstorage_reqs;
+    std::vector<CpuStagingRange> cpu_staging_ranges;
     std::vector<std::uint32_t> atlas_counts;
     std::vector<std::uint32_t> atlas_offsets;
     std::vector<luisa::compute::BufferToTextureCopyRegion> atlas_regions;
@@ -254,6 +284,8 @@ struct VirtualTextureCache::Impl final {
     std::vector<std::uint32_t> prepack_hit_indices;
     std::vector<std::uint8_t> slot_disk_ok;
     std::vector<std::size_t> disk_read_indices;
+    std::vector<std::uint8_t> slot_dstorage_ok;
+    std::vector<DStorageTileDesc> dstorage_slots;
     std::vector<std::uint32_t> atlas_write_cursor;
   };
 
@@ -317,6 +349,7 @@ struct VirtualTextureCache::Impl final {
     double worker_busy_ms{0.0};
     std::uint64_t h2d_fence{0ull};
     std::uint64_t h2d_bytes{0ull};
+    std::uint64_t dstorage_fence{0ull};
     std::vector<VtProfileWorkerEvent> worker_events;
   };
 
@@ -439,6 +472,15 @@ struct VirtualTextureCache::Impl final {
   luisa::compute::Event _copy_acquire_event;
   luisa::compute::Event _copy_done_event;
   mutable std::mutex _copy_stream_mtx;
+
+  luisa::compute::DStorageExt *_dstorage_ext{nullptr};
+  luisa::compute::DStorageCapabilities _dstorage_caps{};
+  LuisaVirtualTextureDStorageMode _dstorage_mode{
+      LuisaVirtualTextureDStorageMode::off};
+  luisa::compute::Stream _dstorage_stream;
+  luisa::compute::Event _dstorage_event;
+  mutable std::mutex _dstorage_mtx;
+  std::unordered_map<std::string, luisa::compute::DStorageFile> _dstorage_files;
 
   std::vector<luisa::compute::Buffer<luisa::uint2>> _page_table_updates;
   std::vector<luisa::compute::Buffer<luisa::uint2>> _slot_epoch_updates;
@@ -583,6 +625,14 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::Stream &stream,
       std::span<const PackedChunkMeta> chunks,
       std::uint64_t *atlas_bytes_out = nullptr) noexcept;
+  [[nodiscard]] const luisa::compute::DStorageFile *acquire_dstorage_file(
+      const std::filesystem::path &file_path) noexcept;
+  [[nodiscard]] std::uint64_t submit_dstorage_chunks(
+      std::span<const PackedChunkMeta> chunks) noexcept;
+  void emit_mixed_dstorage_cpu_staging_copy(
+      luisa::compute::CommandList &target_cmd,
+      const PackedChunkMeta &chunk,
+      const luisa::uint *opt_host_src = nullptr) noexcept;
 
   void scan_miss_candidates(
       MissSource source,

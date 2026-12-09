@@ -2,6 +2,7 @@
 
 #include "scene_caustics_upload.h"
 #include "../cycles_shader_identity.h"
+#include "../ooc_accel_cache.h"
 #include "../path_tracer_light_sampling_scene.h"
 #include "../path_tracer_scene_upload.h"
 
@@ -44,8 +45,35 @@ bool upload_scene_instances(SceneUploadBuildState &state,
 
     const auto material_may_emit = collect_emission_sampling_materials(*data);
 
-    data->accel = data->device.create_accel(dynamic_tlas_accel_option());
+    data->accel = data->device.create_accel(
+        data->ooc_accel_cache ? ooc_dynamic_tlas_accel_option()
+                              : dynamic_tlas_accel_option());
     state.subsurface_scene.initialize_accel(data, state.subsurface_scene_plan);
+    if (data->ooc_accel_cache) {
+        std::uint32_t pre_instance_index = 0u;
+        for (const auto &[inst_id, inst] : snapshot.instances) {
+            const auto geom_it = state.geometry_indices.find(inst.geometry);
+            if (geom_it == state.geometry_indices.end()) {
+                continue;
+            }
+            if (!state.curve_upload.resource_indices.contains(inst.geometry)) {
+                const bool is_sub =
+                    state.subsurface_scene_plan.contains(pre_instance_index);
+                const bool is_vol =
+                    state.volume_object_instances.contains(inst_id);
+                const bool is_ao_local =
+                    pre_instance_index <
+                        state.ao_local_pin_instance_mask.size() &&
+                    state.ao_local_pin_instance_mask[pre_instance_index] != 0u;
+                if (is_sub || is_vol || inst.is_caustics_caster ||
+                    is_ao_local) {
+                    data->ooc_accel_cache->pin_geometry(geom_it->second);
+                }
+            }
+            ++pre_instance_index;
+        }
+        data->ooc_accel_cache->prepare_initial_residency(*data, stream);
+    }
     std::size_t source_instance_index = 0u;
     for (const auto &[instance_id, instance] : snapshot.instances) {
         const auto &intersection_plan =
@@ -326,12 +354,32 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 : instance.transform;
         const auto accel_index = data->accel.size();
         data->instance_id_to_accel_index.emplace(instance_id.value, accel_index);
-        data->accel.emplace_back(
-            data->geometries[geometry_iter->second].mesh,
-            to_luisa(accel_transform),
-            visibility,
-            false,
-            instance_index);
+        if (data->ooc_accel_cache) {
+            const auto geom_idx = geometry_iter->second;
+            data->ooc_accel_cache->register_tlas_instance(
+                geom_idx, static_cast<std::uint32_t>(accel_index));
+            if (data->ooc_accel_cache->is_geometry_resident_host(geom_idx)) {
+                data->accel.emplace_back(
+                    data->geometries[geom_idx].mesh,
+                    to_luisa(accel_transform),
+                    visibility,
+                    false,
+                    instance_index);
+            } else {
+                data->accel.emplace_back(
+                    data->ooc_accel_cache->proxy_primitive(geom_idx),
+                    to_luisa(accel_transform),
+                    visibility,
+                    instance_index);
+            }
+        } else {
+            data->accel.emplace_back(
+                data->geometries[geometry_iter->second].mesh,
+                to_luisa(accel_transform),
+                visibility,
+                false,
+                instance_index);
+        }
 
         const std::size_t sub_before =
             data->subsurface_accel ? data->subsurface_accel->size() : 0u;
@@ -411,6 +459,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             : 0u;
 
     if (state.instances.empty()) {
+        data->ooc_accel_cache.reset();
         // Luisa requires at least one TLAS instance. Represent an empty
         // Cycles scene with a backend-only triangle whose visibility mask is
         // zero.
