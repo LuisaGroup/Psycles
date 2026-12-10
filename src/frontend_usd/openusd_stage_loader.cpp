@@ -1,0 +1,2489 @@
+#include <psycles/frontend_usd/usd_scene_loader.h>
+
+#include <psycles/compiler/direct_material_builder.h>
+#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/contract/shader_graph.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#ifdef PSYCLES_HAS_OPENUSD
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#pragma clang diagnostic ignored "-Wconversion"
+#pragma clang diagnostic ignored "-Wsign-conversion"
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+#pragma clang diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4100 4127 4244 4267 4305 4996)
+#endif
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <pxr/pxr.h>
+#include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/token.h>
+#include <pxr/base/vt/array.h>
+#include <pxr/base/vt/value.h>
+#include <pxr/usd/ar/resolver.h>
+#include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/path.h>
+#include <pxr/usd/usd/collectionAPI.h>
+#include <pxr/usd/usd/primRange.h>
+#include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/basisCurves.h>
+#include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/imageable.h>
+#include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/pointInstancer.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
+#include <pxr/usd/usdGeom/tokens.h>
+#include <pxr/usd/usdGeom/xformCache.h>
+#include <pxr/usd/usdLux/diskLight.h>
+#include <pxr/usd/usdLux/distantLight.h>
+#include <pxr/usd/usdLux/domeLight.h>
+#include <pxr/usd/usdLux/lightAPI.h>
+#include <pxr/usd/usdLux/rectLight.h>
+#include <pxr/usd/usdLux/sphereLight.h>
+#include <pxr/usd/usdShade/connectableAPI.h>
+#include <pxr/usd/usdShade/input.h>
+#include <pxr/usd/usdShade/material.h>
+#include <pxr/usd/usdShade/materialBindingAPI.h>
+#include <pxr/usd/usdShade/output.h>
+#include <pxr/usd/usdShade/shader.h>
+#include <pxr/usd/usdShade/tokens.h>
+#include <pxr/usd/usdVol/volume.h>
+
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+#ifdef PSYCLES_USD_HAS_OIIO
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wconversion"
+#pragma clang diagnostic ignored "-Wsign-conversion"
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#endif
+#include <OpenImageIO/filesystem.h>
+#include <OpenImageIO/imagebuf.h>
+#include <OpenImageIO/imagebufalgo.h>
+#include <OpenImageIO/imageio.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+#endif
+
+#endif// PSYCLES_HAS_OPENUSD
+
+namespace psycles::frontend_usd {
+
+#ifdef PSYCLES_HAS_OPENUSD
+namespace {
+
+using namespace psycles::contract;
+using namespace psycles::compiler;
+
+[[nodiscard]] bool is_apple_double(const std::filesystem::path &p) noexcept {
+    const auto fn = p.filename().string();
+    return fn.starts_with("._");
+}
+
+[[nodiscard]] std::string to_lower_ascii(std::string_view sv) {
+    std::string out{sv};
+    for (char &ch : out) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] Mat4f mat4d_to_core_mat4f(const pxr::GfMatrix4d &gf) noexcept {
+    // pxr::GfMatrix4d stores row-vector matrices (`v_row * M`), so row `c` of `gf`
+    // is column `c` of column-major `Mat4f`.
+    Mat4f m{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            m.elements[static_cast<std::size_t>(col * 4 + row)] =
+                static_cast<float>(gf[col][row]);
+        }
+    }
+    return m;
+}
+
+[[nodiscard]] Vec3f transform_point_mat4(
+    const Mat4f &m,
+    const Vec3f &p) noexcept {
+    return {
+        m.elements[0u] * p.x + m.elements[4u] * p.y + m.elements[8u] * p.z +
+            m.elements[12u],
+        m.elements[1u] * p.x + m.elements[5u] * p.y + m.elements[9u] * p.z +
+            m.elements[13u],
+        m.elements[2u] * p.x + m.elements[6u] * p.y + m.elements[10u] * p.z +
+            m.elements[14u]};
+}
+
+[[nodiscard]] float mat3_determinant_mat4(const Mat4f &m) noexcept {
+    const float a00 = m.elements[0u], a01 = m.elements[4u], a02 = m.elements[8u];
+    const float a10 = m.elements[1u], a11 = m.elements[5u], a12 = m.elements[9u];
+    const float a20 = m.elements[2u], a21 = m.elements[6u], a22 = m.elements[10u];
+    const float c00 = a11 * a22 - a12 * a21;
+    const float c01 = -(a10 * a22 - a12 * a20);
+    const float c02 = a10 * a21 - a11 * a20;
+    return a00 * c00 + a01 * c01 + a02 * c02;
+}
+
+[[nodiscard]] std::array<float, 9u> normal_matrix_3x3(const Mat4f &m) noexcept {
+    const float a00 = m.elements[0u], a01 = m.elements[4u], a02 = m.elements[8u];
+    const float a10 = m.elements[1u], a11 = m.elements[5u], a12 = m.elements[9u];
+    const float a20 = m.elements[2u], a21 = m.elements[6u], a22 = m.elements[10u];
+
+    const float c00 = a11 * a22 - a12 * a21;
+    const float c01 = -(a10 * a22 - a12 * a20);
+    const float c02 = a10 * a21 - a11 * a20;
+    const float c10 = -(a01 * a22 - a02 * a21);
+    const float c11 = a00 * a22 - a02 * a20;
+    const float c12 = -(a00 * a21 - a01 * a20);
+    const float c20 = a01 * a12 - a02 * a11;
+    const float c21 = -(a00 * a12 - a02 * a10);
+    const float c22 = a00 * a11 - a01 * a10;
+
+    const float det = a00 * c00 + a01 * c01 + a02 * c02;
+    if (std::abs(det) <= 1.0e-18f) {
+        return {1.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f,
+                0.0f, 0.0f, 1.0f};
+    }
+    const float inv_det = 1.0f / det;
+    // Transpose of cofactor matrix / det is (M^{-1})^T, stored column-major?
+    // Actually rows of cofactor/det = columns of M^{-T}, so multiply directly as:
+    return {
+        c00 * inv_det, c01 * inv_det, c02 * inv_det,
+        c10 * inv_det, c11 * inv_det, c12 * inv_det,
+        c20 * inv_det, c21 * inv_det, c22 * inv_det};
+}
+
+[[nodiscard]] Vec3f transform_normal_3x3(
+    const std::array<float, 9u> &nmat,
+    const Vec3f &n) noexcept {
+    const float x = nmat[0u] * n.x + nmat[1u] * n.y + nmat[2u] * n.z;
+    const float y = nmat[3u] * n.x + nmat[4u] * n.y + nmat[5u] * n.z;
+    const float z = nmat[6u] * n.x + nmat[7u] * n.y + nmat[8u] * n.z;
+    const float len2 = x * x + y * y + z * z;
+    if (len2 <= 1.0e-20f) {
+        return {0.0f, 0.0f, 1.0f};
+    }
+    const float inv = 1.0f / std::sqrt(len2);
+    return {x * inv, y * inv, z * inv};
+}
+
+[[nodiscard]] Vec3f extract_euler_xyz_from_mat4(const Mat4f &m) noexcept {
+    // Decompose column-major 3x3 R = Rz(z) * Ry(y) * Rx(x).
+    const float r00 = m.elements[0u];
+    const float r10 = m.elements[1u];
+    const float r20 = m.elements[2u];
+    const float r21 = m.elements[6u];
+    const float r22 = m.elements[10u];
+    const float r01 = m.elements[4u];
+    const float r11 = m.elements[5u];
+
+    const float sy = std::clamp(-r20, -1.0f, 1.0f);
+    const float ry = std::asin(sy);
+    if (std::abs(std::cos(ry)) > 1.0e-5f) {
+        const float rx = std::atan2(r21, r22);
+        const float rz = std::atan2(r10, r00);
+        return {rx, ry, rz};
+    }
+    const float rx = std::atan2(-r01, r11);
+    return {rx, ry, 0.0f};
+}
+
+[[nodiscard]] std::optional<int> read_camera_visibility_primvar(
+    const pxr::UsdPrim &prim) {
+    static const pxr::TfToken kTok("primvars:ri:attributes:visibility:camera");
+    if (const auto attr = prim.GetAttribute(kTok); attr && attr.HasAuthoredValue()) {
+        int val_int = 1;
+        if (attr.Get(&val_int)) {
+            return val_int;
+        }
+        bool val_bool = true;
+        if (attr.Get(&val_bool)) {
+            return val_bool ? 1 : 0;
+        }
+        float val_float = 1.0f;
+        if (attr.Get(&val_float)) {
+            return val_float != 0.0f ? 1 : 0;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::filesystem::path resolve_asset_disk_path(
+    const pxr::SdfAssetPath &asset,
+    const std::filesystem::path &stage_dir) {
+    if (!asset.GetResolvedPath().empty()) {
+        std::filesystem::path p{asset.GetResolvedPath()};
+        if (!is_apple_double(p)) {
+            return p.lexically_normal();
+        }
+    }
+    const auto &raw = asset.GetAssetPath();
+    if (!raw.empty()) {
+        std::filesystem::path p{raw};
+        if (p.is_relative()) {
+            p = stage_dir / p;
+        }
+        if (!is_apple_double(p)) {
+            return p.lexically_normal();
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] std::optional<UsdShaderValue> vt_to_usd_shader_value(
+    const pxr::VtValue &val,
+    const std::filesystem::path &stage_dir) {
+    if (val.IsEmpty()) {
+        return std::nullopt;
+    }
+    if (val.IsHolding<float>()) {
+        return val.UncheckedGet<float>();
+    }
+    if (val.IsHolding<double>()) {
+        return val.UncheckedGet<double>();
+    }
+    if (val.IsHolding<int>()) {
+        return static_cast<std::int64_t>(val.UncheckedGet<int>());
+    }
+    if (val.IsHolding<std::int64_t>()) {
+        return val.UncheckedGet<std::int64_t>();
+    }
+    if (val.IsHolding<bool>()) {
+        return val.UncheckedGet<bool>();
+    }
+    if (val.IsHolding<pxr::GfVec2f>()) {
+        const auto v = val.UncheckedGet<pxr::GfVec2f>();
+        return Vec2f{v[0], v[1]};
+    }
+    if (val.IsHolding<pxr::GfVec2d>()) {
+        const auto v = val.UncheckedGet<pxr::GfVec2d>();
+        return Vec2f{static_cast<float>(v[0]), static_cast<float>(v[1])};
+    }
+    if (val.IsHolding<pxr::GfVec3f>()) {
+        const auto v = val.UncheckedGet<pxr::GfVec3f>();
+        return Vec3f{v[0], v[1], v[2]};
+    }
+    if (val.IsHolding<pxr::GfVec3d>()) {
+        const auto v = val.UncheckedGet<pxr::GfVec3d>();
+        return Vec3f{static_cast<float>(v[0]),
+                     static_cast<float>(v[1]),
+                     static_cast<float>(v[2])};
+    }
+    if (val.IsHolding<pxr::TfToken>()) {
+        return val.UncheckedGet<pxr::TfToken>().GetString();
+    }
+    if (val.IsHolding<std::string>()) {
+        return val.UncheckedGet<std::string>();
+    }
+    if (val.IsHolding<pxr::SdfAssetPath>()) {
+        const auto p = resolve_asset_disk_path(
+            val.UncheckedGet<pxr::SdfAssetPath>(), stage_dir);
+        return UsdShaderAsset{.path = p.string()};
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::string signature_of_value(const UsdShaderValue &val) {
+    std::ostringstream os;
+    std::visit(
+        [&](const auto &v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, Vec2f>) {
+                os << "v2(" << v.x << ',' << v.y << ')';
+            } else if constexpr (std::is_same_v<T, Vec3f>) {
+                os << "v3(" << v.x << ',' << v.y << ',' << v.z << ')';
+            } else if constexpr (std::is_same_v<T, UsdShaderAsset>) {
+                os << "a(" << v.path << ')';
+            } else if constexpr (std::is_same_v<T, bool>) {
+                os << "b(" << (v ? 1 : 0) << ')';
+            } else {
+                os << v;
+            }
+        },
+        val);
+    return os.str();
+}
+
+[[nodiscard]] bool is_known_moana_primvar_override(std::string_view name) noexcept {
+    return name == "alpha" || name == "anisotropic" || name == "baseColor" ||
+           name == "clearcoat" || name == "clearcoatGloss" ||
+           name == "diffuseGain" || name == "diffuseTransmission" ||
+           name == "diffuseTransmitColor" || name == "diffuseTransmitGain" ||
+           name == "displacementMap" || name == "dispOffset" ||
+           name == "dispRemapMode" || name == "dispScale" ||
+           name == "glassRoughness" || name == "ior" || name == "metallic" ||
+           name == "reflectionGain" || name == "refractionGain" ||
+           name == "roughness" || name == "sheen" || name == "sheenTint" ||
+           name == "specularTint" || name == "specularTransmission" ||
+           name == "surfaceMap" || name == "thinSurface" ||
+           name == "transmittanceColor" || name == "transmittanceDistance";
+}
+
+struct LoadedEnvPreview {
+    std::uint32_t width{};
+    std::uint32_t height{};
+    std::vector<Vec3f> pixels;
+};
+
+[[nodiscard]] float srgb_to_linear_channel(float c) noexcept {
+    c = std::clamp(c, 0.0f, 1.0f);
+    if (c <= 0.04045f) {
+        return c / 12.92f;
+    }
+    return std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+[[nodiscard]] std::optional<ImageDesc> load_image_for_stage(
+    const std::filesystem::path &disk_path,
+    ImageColorSpace color_space,
+    std::uint32_t texture_limit,
+    std::vector<std::string> &diagnostics,
+    LoadedEnvPreview *env_preview_out = nullptr) {
+    if (disk_path.empty() || is_apple_double(disk_path)) {
+        return std::nullopt;
+    }
+    if (!std::filesystem::exists(disk_path)) {
+        diagnostics.push_back("Missing image file '" + disk_path.string() + "'");
+        return std::nullopt;
+    }
+
+    const auto ext = to_lower_ascii(disk_path.extension().string());
+    const bool is_hdr_ext = (ext == ".exr" || ext == ".hdr" || ext == ".tex" ||
+                             ext == ".tif" || ext == ".tiff" || ext == ".pfm");
+
+#ifdef PSYCLES_USD_HAS_OIIO
+    if (texture_limit > 0u || ext == ".tex" || ext == ".tif" || ext == ".tiff" ||
+        env_preview_out != nullptr) {
+        auto in = OIIO::ImageInput::open(disk_path.string());
+        if (in) {
+            int chosen_subimage = 0;
+            int chosen_miplevel = 0;
+            OIIO::ImageSpec chosen_spec = in->spec();
+            auto maybe_select = [&](int sub, int mip, const OIIO::ImageSpec &s) {
+                if (sub == 0 && mip == 0) {
+                    chosen_subimage = 0;
+                    chosen_miplevel = 0;
+                    chosen_spec = s;
+                    return;
+                }
+                if (texture_limit == 0u) {
+                    return;
+                }
+                const int cmax = std::max(chosen_spec.width, chosen_spec.height);
+                const int smax = std::max(s.width, s.height);
+                const int lim = static_cast<int>(texture_limit);
+                if ((cmax < lim && smax > cmax) ||
+                    (smax >= lim && smax < cmax)) {
+                    chosen_subimage = sub;
+                    chosen_miplevel = mip;
+                    chosen_spec = s;
+                }
+            };
+            int mip = 0;
+            while (in->seek_subimage(0, mip)) {
+                maybe_select(0, mip, in->spec());
+                ++mip;
+            }
+            if (mip <= 1) {
+                int sub = 1;
+                while (in->seek_subimage(sub, 0)) {
+                    maybe_select(sub, 0, in->spec());
+                    ++sub;
+                }
+            }
+
+            if (in->seek_subimage(chosen_subimage, chosen_miplevel)) {
+                const int w = std::max(chosen_spec.width, 1);
+                const int h = std::max(chosen_spec.height, 1);
+                const int nch = std::clamp(chosen_spec.nchannels, 1, 4);
+                std::vector<float> pixels(
+                    static_cast<std::size_t>(w) *
+                    static_cast<std::size_t>(h) *
+                    static_cast<std::size_t>(nch),
+                    0.0f);
+                const bool read_ok = in->read_image(
+                    chosen_subimage, chosen_miplevel, 0, nch,
+                    OIIO::TypeDesc::FLOAT, pixels.data());
+                in->close();
+                if (read_ok) {
+                    if (is_hdr_ext) {
+                        for (float &v : pixels) {
+                            v = std::isfinite(v) ? std::max(v, 0.0f) : 0.0f;
+                        }
+                    }
+                    int dst_w = w;
+                    int dst_h = h;
+                    OIIO::ImageBuf src_buf(
+                        OIIO::ImageSpec(w, h, nch, OIIO::TypeDesc::FLOAT),
+                        pixels.data());
+                    OIIO::ImageBuf out_buf;
+                    const bool need_resize =
+                        (texture_limit > 0u &&
+                         (w > static_cast<int>(texture_limit) ||
+                          h > static_cast<int>(texture_limit)));
+                    if (need_resize) {
+                        const double scale =
+                            static_cast<double>(texture_limit) /
+                            static_cast<double>(std::max(w, h));
+                        dst_w = std::max(1, static_cast<int>(std::lround(w * scale)));
+                        dst_h = std::max(1, static_cast<int>(std::lround(h * scale)));
+                        out_buf.reset(OIIO::ImageSpec(
+                            dst_w, dst_h, nch, OIIO::TypeDesc::FLOAT));
+                        OIIO::ImageBufAlgo::resize(
+                            out_buf, src_buf, "triangle", 0.0f,
+                            OIIO::ROI(0, dst_w, 0, dst_h, 0, 1, 0, nch));
+                    } else {
+                        out_buf = std::move(src_buf);
+                    }
+
+                    if (env_preview_out != nullptr) {
+                        int pw = dst_w;
+                        int ph = dst_h;
+                        if (pw > 512 || ph > 256) {
+                            const double ps = std::min(
+                                512.0 / static_cast<double>(dst_w),
+                                256.0 / static_cast<double>(dst_h));
+                            pw = std::max(1, static_cast<int>(std::lround(dst_w * ps)));
+                            ph = std::max(1, static_cast<int>(std::lround(dst_h * ps)));
+                        }
+                        OIIO::ImageBuf pv_buf;
+                        const OIIO::ImageBuf *src_pv = &out_buf;
+                        if (pw != dst_w || ph != dst_h) {
+                            pv_buf.reset(OIIO::ImageSpec(
+                                pw, ph, nch, OIIO::TypeDesc::FLOAT));
+                            OIIO::ImageBufAlgo::resize(
+                                pv_buf, out_buf, "triangle", 0.0f,
+                                OIIO::ROI(0, pw, 0, ph, 0, 1, 0, nch));
+                            src_pv = &pv_buf;
+                        }
+                        const auto *pptr =
+                            static_cast<const float *>(src_pv->localpixels());
+                        if (pptr != nullptr) {
+                            const std::size_t npx =
+                                static_cast<std::size_t>(pw) *
+                                static_cast<std::size_t>(ph);
+                            env_preview_out->width = static_cast<std::uint32_t>(pw);
+                            env_preview_out->height = static_cast<std::uint32_t>(ph);
+                            env_preview_out->pixels.resize(npx);
+                            const bool lin_from_srgb =
+                                (color_space == ImageColorSpace::srgb);
+                            for (std::size_t i = 0u; i < npx; ++i) {
+                                const float *px =
+                                    pptr + i * static_cast<std::size_t>(nch);
+                                float r = px[0];
+                                float g = (nch >= 2) ? px[1] : r;
+                                float b = (nch >= 3) ? px[2] : r;
+                                r = std::isfinite(r) ? std::max(r, 0.0f) : 0.0f;
+                                g = std::isfinite(g) ? std::max(g, 0.0f) : 0.0f;
+                                b = std::isfinite(b) ? std::max(b, 0.0f) : 0.0f;
+                                if (lin_from_srgb) {
+                                    r = srgb_to_linear_channel(r);
+                                    g = srgb_to_linear_channel(g);
+                                    b = srgb_to_linear_channel(b);
+                                }
+                                env_preview_out->pixels[i] = {r, g, b};
+                            }
+                        }
+                    }
+
+                    const std::string out_ext = is_hdr_ext ? "exr" : "png";
+                    const std::string hint =
+                        disk_path.stem().string() + "." + out_ext;
+                    OIIO::ImageSpec enc_spec(
+                        dst_w, dst_h, nch,
+                        is_hdr_ext ? OIIO::TypeDesc::HALF
+                                   : OIIO::TypeDesc::UINT8);
+                    if (is_hdr_ext) {
+                        enc_spec.attribute("compression", "zip");
+                    }
+                    std::vector<std::uint8_t> encoded;
+                    OIIO::Filesystem::IOVecOutput io_out(encoded);
+                    if (auto out = OIIO::ImageOutput::create(hint, &io_out);
+                        out && out->set_ioproxy(&io_out) &&
+                        out->open(hint, enc_spec) &&
+                        out->write_image(
+                            OIIO::TypeDesc::FLOAT,
+                            out_buf.localpixels())) {
+                        out->close();
+                        ImageDesc desc;
+                        desc.name = hint;
+                        desc.source_format = out_ext;
+                        desc.color_space = color_space;
+                        desc.width = static_cast<std::uint32_t>(dst_w);
+                        desc.height = static_cast<std::uint32_t>(dst_h);
+                        desc.source_path = disk_path.string();
+                        desc.encoded_data = std::move(encoded);
+                        return desc;
+                    }
+                }
+            } else {
+                in->close();
+            }
+        }
+    }
+#endif
+
+    // Raw file fallback when texture_limit doesn't require transcoding.
+    if (ext == ".tex" || ext == ".tif" || ext == ".tiff") {
+        diagnostics.push_back(
+            "Unable to decode .tex image '" + disk_path.string() + "'");
+        return std::nullopt;
+    }
+    std::ifstream ifs(disk_path, std::ios::binary | std::ios::ate);
+    if (!ifs) {
+        diagnostics.push_back(
+            "Unable to open image '" + disk_path.string() + "'");
+        return std::nullopt;
+    }
+    const auto sz = static_cast<std::size_t>(ifs.tellg());
+    ifs.seekg(0);
+    std::vector<std::uint8_t> raw(sz);
+    if (!ifs.read(reinterpret_cast<char *>(raw.data()),
+                  static_cast<std::streamsize>(sz))) {
+        return std::nullopt;
+    }
+    ImageDesc desc;
+    desc.name = disk_path.filename().string();
+    desc.source_format = ext.starts_with('.') ? ext.substr(1u) : ext;
+    desc.color_space = color_space;
+    desc.source_path = disk_path.string();
+    desc.encoded_data = std::move(raw);
+    return desc;
+}
+
+[[nodiscard]] std::vector<std::string> split_filter_tokens(
+    std::string_view spec) {
+    std::vector<std::string> tokens;
+    std::size_t pos = 0u;
+    while (pos < spec.size()) {
+        const std::size_t sep = spec.find_first_of(",; ", pos);
+        const std::string_view part =
+            (sep == std::string_view::npos) ? spec.substr(pos)
+                                            : spec.substr(pos, sep - pos);
+        if (!part.empty()) {
+            std::string normalized{part};
+            while (!normalized.empty() && normalized.front() == '/') {
+                normalized.erase(normalized.begin());
+            }
+            if (const auto slash = normalized.rfind('/');
+                slash != std::string::npos) {
+                normalized = normalized.substr(slash + 1u);
+            }
+            if (!normalized.empty()) {
+                tokens.push_back(std::move(normalized));
+            }
+        }
+        if (sep == std::string_view::npos) {
+            break;
+        }
+        pos = sep + 1u;
+    }
+    return tokens;
+}
+
+struct DomeLightRecord {
+    std::string name;
+    std::string prim_path;
+    Vec3f color{1.0f, 1.0f, 1.0f};
+    float strength{1.0f};
+    std::optional<ImageId> image;
+    bool is_srgb{false};
+    Vec3f rotation_rad{0.0f, 0.0f, 0.0f};
+    std::optional<int> cam_vis;
+    bool excludes_root{false};
+};
+
+struct MeshBucket {
+    std::string name;
+    std::string first_prim_path;
+    std::size_t prim_count{0u};
+    TriangleMeshDesc mesh;
+    std::map<MaterialId, std::uint32_t> slot_lookup;
+    bool has_normals{false};
+    bool has_uvs{false};
+};
+
+struct MergeBucketKey {
+    std::int32_t cx{};
+    std::int32_t cy{};
+    std::int32_t cz{};
+    bool has_normals{};
+    bool has_uvs{};
+
+    [[nodiscard]] auto operator<=>(const MergeBucketKey &) const = default;
+};
+
+struct ProtoBucket {
+    TriangleMeshDesc mesh;
+    std::vector<MaterialId> default_material_slots;
+    bool has_normals{false};
+    bool has_uvs{false};
+};
+
+struct ProtoSubSlot {
+    std::size_t bucket_idx{};
+    std::uint32_t slot_idx{};
+    std::uint64_t tri_count{};
+};
+
+struct ProtoInstanceRec {
+    std::string inst_root_path;
+    Mat4f world_core;
+    std::unordered_map<
+        std::size_t,
+        std::unordered_map<std::uint32_t, MaterialId>>
+        bucket_slot_overrides;
+};
+
+struct ProtoGroup {
+    std::string proto_key;
+    std::vector<ProtoBucket> buckets;
+    std::unordered_map<std::string, ProtoSubSlot> sub_mesh_slots;
+    std::vector<ProtoInstanceRec> instances;
+    std::unordered_map<std::string, std::size_t> instance_index_by_path;
+};
+
+inline void sig_append_u8(std::string &out, std::uint8_t v) {
+    out.push_back(static_cast<char>(v));
+}
+
+template <typename T>
+inline void sig_append_pod(std::string &out, const T &v) {
+    out.append(reinterpret_cast<const char *>(&v), sizeof(T));
+}
+
+inline void sig_append_f32(std::string &out, float f) {
+    if (f == 0.0f) {
+        f = 0.0f;
+    }
+    const auto bits = std::bit_cast<std::uint32_t>(f);
+    sig_append_pod(out, bits);
+}
+
+inline void sig_append_str(std::string &out, std::string_view sv) {
+    const auto n = static_cast<std::uint64_t>(sv.size());
+    sig_append_pod(out, n);
+    out.append(sv.data(), sv.size());
+}
+
+inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
+    sig_append_u8(out, static_cast<std::uint8_t>(sv.type));
+    sig_append_u8(out, static_cast<std::uint8_t>(sv.value.index()));
+    std::visit(
+        [&](const auto &v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, bool>) {
+                sig_append_u8(out, v ? 1u : 0u);
+            } else if constexpr (std::is_same_v<T, std::int64_t> ||
+                                 std::is_same_v<T, std::uint64_t>) {
+                sig_append_pod(out, v);
+            } else if constexpr (std::is_same_v<T, float>) {
+                sig_append_f32(out, v);
+            } else if constexpr (std::is_same_v<T, Vec2f>) {
+                sig_append_f32(out, v.x);
+                sig_append_f32(out, v.y);
+            } else if constexpr (std::is_same_v<T, Vec3f>) {
+                sig_append_f32(out, v.x);
+                sig_append_f32(out, v.y);
+                sig_append_f32(out, v.z);
+            } else if constexpr (std::is_same_v<T, Vec4f>) {
+                sig_append_f32(out, v.x);
+                sig_append_f32(out, v.y);
+                sig_append_f32(out, v.z);
+                sig_append_f32(out, v.w);
+            } else if constexpr (std::is_same_v<T, Mat4f>) {
+                for (float e : v.elements) {
+                    sig_append_f32(out, e);
+                }
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                sig_append_str(out, v);
+            }
+        },
+        sv.value);
+}
+
+[[nodiscard]] std::string canonical_material_signature(const MaterialDesc &mat) {
+    std::string sig;
+    sig.reserve(512u);
+
+    sig_append_u8(sig, mat.use_transparent_shadow ? 1u : 0u);
+    sig_append_u8(sig, mat.use_bump_map_correction ? 1u : 0u);
+    sig_append_u8(sig, static_cast<std::uint8_t>(mat.emission_sampling));
+    sig_append_u8(sig, static_cast<std::uint8_t>(mat.volume_sampling));
+    sig_append_u8(sig, static_cast<std::uint8_t>(mat.volume_interpolation));
+    sig_append_u8(sig, static_cast<std::uint8_t>(mat.displacement_method));
+    sig_append_f32(sig, mat.dispersion_abbe);
+    if (mat.cycles_compat) {
+        sig_append_u8(sig, 1u);
+        sig_append_u8(sig, mat.cycles_compat->shader_index ? 1u : 0u);
+        if (mat.cycles_compat->shader_index) {
+            sig_append_pod(sig, *mat.cycles_compat->shader_index);
+        }
+        sig_append_pod(sig, mat.cycles_compat->pass_id);
+    } else {
+        sig_append_u8(sig, 0u);
+    }
+
+    constexpr std::array<ShaderDomain, 4u> kDomains{
+        ShaderDomain::surface,
+        ShaderDomain::volume,
+        ShaderDomain::surface_normal,
+        ShaderDomain::displacement};
+    std::unordered_map<std::uint32_t, std::uint32_t> id_map;
+    std::vector<const ShaderNode *> order;
+
+    auto visit = [&](auto &self, NodeId nid) -> std::uint32_t {
+        if (const auto it = id_map.find(nid.value); it != id_map.end()) {
+            return it->second;
+        }
+        const auto dense = static_cast<std::uint32_t>(order.size());
+        id_map.emplace(nid.value, dense);
+        const ShaderNode *node = mat.shader.find(nid);
+        order.push_back(node);
+        if (node != nullptr) {
+            for (const auto &[in_name, binding] : node->inputs) {
+                static_cast<void>(in_name);
+                if (binding.source) {
+                    static_cast<void>(self(self, binding.source->node));
+                }
+            }
+        }
+        return dense;
+    };
+
+    for (const ShaderDomain dom : kDomains) {
+        if (const auto &root = mat.shader.root(dom)) {
+            sig_append_u8(sig, 1u);
+            const auto mapped = visit(visit, root->node);
+            sig_append_pod(sig, mapped);
+            sig_append_str(sig, root->socket);
+        } else {
+            sig_append_u8(sig, 0u);
+        }
+    }
+
+    const auto node_count = static_cast<std::uint32_t>(order.size());
+    sig_append_pod(sig, node_count);
+    for (const ShaderNode *node : order) {
+        if (node == nullptr) {
+            sig_append_u8(sig, 0u);
+            continue;
+        }
+        sig_append_u8(sig, 1u);
+        sig_append_str(sig, node->type);
+        if (node->blender_compat) {
+            sig_append_u8(sig, 1u);
+            sig_append_u8(sig, static_cast<std::uint8_t>(node->blender_compat->origin));
+        } else {
+            sig_append_u8(sig, 0u);
+        }
+
+        const auto prop_count = static_cast<std::uint32_t>(node->properties.size());
+        sig_append_pod(sig, prop_count);
+        for (const auto &[pname, pval] : node->properties) {
+            sig_append_str(sig, pname);
+            sig_append_socket_value(sig, pval);
+        }
+
+        const auto in_count = static_cast<std::uint32_t>(node->inputs.size());
+        sig_append_pod(sig, in_count);
+        for (const auto &[iname, binding] : node->inputs) {
+            sig_append_str(sig, iname);
+            if (binding.source) {
+                sig_append_u8(sig, 1u);
+                sig_append_pod(sig, id_map.at(binding.source->node.value));
+                sig_append_str(sig, binding.source->socket);
+            } else {
+                sig_append_u8(sig, 0u);
+            }
+            if (binding.value) {
+                sig_append_u8(sig, 1u);
+                sig_append_socket_value(sig, *binding.value);
+            } else {
+                sig_append_u8(sig, 0u);
+            }
+        }
+    }
+    return sig;
+}
+
+[[nodiscard]] bool extract_usd_shader_network(
+    const pxr::UsdShadeMaterial &mat,
+    const pxr::UsdPrim *mesh_prim,
+    const std::filesystem::path &stage_dir,
+    UsdShaderNetwork &net,
+    std::string &override_sig,
+    std::set<std::string> &unknown_shaders) {
+    net.material_name = mat.GetPrim().GetPath().GetString();
+
+    static const pxr::TfToken kRi("ri");
+    static const pxr::TfToken kGlslfx("glslfx");
+
+    auto get_surf = [&](const pxr::TfToken &ctx) {
+        return ctx.IsEmpty() ? mat.GetSurfaceOutput() : mat.GetSurfaceOutput(ctx);
+    };
+    auto get_vol = [&](const pxr::TfToken &ctx) {
+        return ctx.IsEmpty() ? mat.GetVolumeOutput() : mat.GetVolumeOutput(ctx);
+    };
+
+    pxr::UsdShadeOutput surf_out = get_surf(kRi);
+    if (!surf_out || !surf_out.HasConnectedSource()) {
+        surf_out = get_surf(pxr::TfToken{});
+    }
+    if (!surf_out || !surf_out.HasConnectedSource()) {
+        surf_out = get_surf(kGlslfx);
+    }
+
+    pxr::UsdShadeOutput vol_out = get_vol(kRi);
+    if (!vol_out || !vol_out.HasConnectedSource()) {
+        vol_out = get_vol(pxr::TfToken{});
+    }
+
+    if ((!surf_out || !surf_out.HasConnectedSource()) &&
+        (!vol_out || !vol_out.HasConnectedSource())) {
+        return false;
+    }
+
+    const pxr::SdfPath mat_path = mat.GetPrim().GetPath();
+
+    // Capture Material interface inputs.
+    for (const auto &in : mat.GetInputs()) {
+        UsdShaderInput uin;
+        pxr::UsdShadeConnectableAPI src;
+        pxr::TfToken src_name;
+        pxr::UsdShadeAttributeType src_type{};
+        if (in.GetConnectedSource(&src, &src_name, &src_type)) {
+            if (src.GetPrim().GetPath() == mat_path) {
+                uin.connection = UsdShaderConnection{
+                    .node = "__material__",
+                    .output = src_name.GetString()};
+            } else {
+                uin.connection = UsdShaderConnection{
+                    .node = src.GetPrim().GetPath().GetString(),
+                    .output = src_name.GetString()};
+            }
+        } else {
+            pxr::VtValue val;
+            if (in.Get(&val) && !val.IsEmpty()) {
+                uin.value = vt_to_usd_shader_value(val, stage_dir);
+            }
+        }
+        net.material_inputs.insert_or_assign(in.GetBaseName().GetString(),
+                                             std::move(uin));
+    }
+
+    // Apply mesh-level primvar overrides (Moana encodes per-mesh look overrides
+    // as `primvars:*` matching Material interface inputs).
+    if (mesh_prim != nullptr) {
+        pxr::UsdGeomPrimvarsAPI pv_api(*mesh_prim);
+        std::vector<std::pair<std::string, std::string>> sig_parts;
+        for (const auto &pv : pv_api.GetPrimvars()) {
+            if (!pv || !pv.HasAuthoredValue()) {
+                continue;
+            }
+            const std::string base = pv.GetPrimvarName().GetString();
+            if (!net.material_inputs.contains(base) &&
+                !is_known_moana_primvar_override(base)) {
+                continue;
+            }
+            pxr::VtValue val;
+            if (!pv.Get(&val) || val.IsEmpty()) {
+                continue;
+            }
+            if (auto sv = vt_to_usd_shader_value(val, stage_dir)) {
+                sig_parts.emplace_back(base, signature_of_value(*sv));
+                UsdShaderInput ov;
+                ov.value = std::move(sv);
+                net.material_inputs.insert_or_assign(base, std::move(ov));
+            }
+        }
+        std::sort(sig_parts.begin(), sig_parts.end());
+        for (const auto &[k, v] : sig_parts) {
+            override_sig.push_back('|');
+            override_sig.append(k);
+            override_sig.push_back('=');
+            override_sig.append(v);
+        }
+    }
+
+    std::vector<pxr::UsdPrim> worklist;
+    std::unordered_set<std::string> visited_paths;
+    auto enqueue_source = [&](const pxr::UsdShadeConnectableAPI &src,
+                              const pxr::TfToken &src_name) -> std::optional<UsdShaderConnection> {
+        const auto &src_prim = src.GetPrim();
+        if (!src_prim) {
+            return std::nullopt;
+        }
+        if (src_prim.GetPath() == mat_path) {
+            return UsdShaderConnection{
+                .node = "__material__",
+                .output = src_name.GetString()};
+        }
+        const std::string path_str = src_prim.GetPath().GetString();
+        if (visited_paths.insert(path_str).second) {
+            worklist.push_back(src_prim);
+        }
+        return UsdShaderConnection{
+            .node = path_str,
+            .output = src_name.GetString()};
+    };
+
+    if (surf_out && surf_out.HasConnectedSource()) {
+        pxr::UsdShadeConnectableAPI src;
+        pxr::TfToken src_name;
+        pxr::UsdShadeAttributeType src_type{};
+        if (surf_out.GetConnectedSource(&src, &src_name, &src_type)) {
+            net.surface_output = enqueue_source(src, src_name);
+        }
+    }
+    if (vol_out && vol_out.HasConnectedSource()) {
+        pxr::UsdShadeConnectableAPI src;
+        pxr::TfToken src_name;
+        pxr::UsdShadeAttributeType src_type{};
+        if (vol_out.GetConnectedSource(&src, &src_name, &src_type)) {
+            net.volume_output = enqueue_source(src, src_name);
+        }
+    }
+
+    for (std::size_t idx = 0u; idx < worklist.size(); ++idx) {
+        const pxr::UsdPrim &sprim = worklist[idx];
+        pxr::UsdShadeShader shader(sprim);
+        pxr::TfToken shader_id_tok;
+        if (!shader || !shader.GetShaderId(&shader_id_tok)) {
+            continue;
+        }
+        const std::string sid = shader_id_tok.GetString();
+        if (sid != "UsdPreviewSurface" && sid != "UsdUVTexture" &&
+            !sid.starts_with("UsdPrimvarReader_") &&
+            sid != "UsdTransform2d" &&
+            !sid.starts_with("ND_") &&
+            sid != "open_pbr_surface" && sid != "standard_surface" &&
+            sid != "osl_script" &&
+            sid != "PxrDisneyBsdf" && sid != "PxrSurface" &&
+            sid != "PxrVolume" && sid != "PxrColorCorrect" &&
+            sid != "PxrBlend" && sid != "PxrToFloat3" &&
+            sid != "PxrBump" && sid != "PxrPtexture" &&
+            sid != "HwPtexTexture_1") {
+            unknown_shaders.insert(sid);
+        }
+
+        UsdShaderNode &unode =
+            net.add_node(sprim.GetPath().GetString(), sid);
+        for (const auto &in : shader.GetInputs()) {
+            UsdShaderInput uin;
+            pxr::UsdShadeConnectableAPI src;
+            pxr::TfToken src_name;
+            pxr::UsdShadeAttributeType src_type{};
+            if (in.GetConnectedSource(&src, &src_name, &src_type)) {
+                uin.connection = enqueue_source(src, src_name);
+            }
+            pxr::VtValue val;
+            if (in.Get(&val) && !val.IsEmpty()) {
+                uin.value = vt_to_usd_shader_value(val, stage_dir);
+            }
+            unode.inputs.insert_or_assign(in.GetBaseName().GetString(),
+                                          std::move(uin));
+        }
+    }
+
+    return net.surface_output.has_value() || net.volume_output.has_value();
+}
+
+}// namespace
+#endif// PSYCLES_HAS_OPENUSD
+
+UsdLoadResult UsdSceneSession::load_usd_file(
+    const std::filesystem::path &usd_path,
+    const UsdLoadOptions &options) {
+    UsdLoadResult out;
+#ifndef PSYCLES_HAS_OPENUSD
+    (void)usd_path;
+    (void)options;
+    out.diagnostics.push_back(
+        "OpenUSD (pxr) support was not enabled at build time; cannot load '" +
+        usd_path.string() + "'");
+    return out;
+#else
+    const auto t_start = std::chrono::steady_clock::now();
+
+    if (is_apple_double(usd_path)) {
+        out.diagnostics.push_back(
+            "Refusing AppleDouble metadata file '" + usd_path.string() + "'");
+        return out;
+    }
+    if (!std::filesystem::exists(usd_path)) {
+        out.diagnostics.push_back(
+            "USD file does not exist: '" + usd_path.string() + "'");
+        return out;
+    }
+
+    const pxr::UsdStage::InitialLoadSet load_set =
+        options.load_payloads ? pxr::UsdStage::LoadAll
+                              : pxr::UsdStage::LoadNone;
+    const auto stage = pxr::UsdStage::Open(usd_path.string(), load_set);
+    if (!stage) {
+        out.diagnostics.push_back(
+            "OpenUSD failed to open stage '" + usd_path.string() + "'");
+        return out;
+    }
+
+    const std::filesystem::path stage_dir = usd_path.parent_path();
+
+    _database = contract::SceneDatabase{};
+    _material_ids.clear();
+    _image_ids.clear();
+    _geometry_ids.clear();
+    _instance_ids.clear();
+    _light_ids.clear();
+    _camera_ids.clear();
+    _next_id = 1u;
+
+    _space = {};
+    _space.up_axis =
+        (pxr::UsdGeomGetStageUpAxis(stage) == pxr::UsdGeomTokens->z)
+            ? UsdUpAxis::z
+            : UsdUpAxis::y;
+    const double mpu = pxr::UsdGeomGetStageMetersPerUnit(stage);
+    _space.meters_per_unit =
+        (mpu > 0.0) ? static_cast<float>(mpu) : 1.0f;
+    out.space = _space;
+
+    contract::SceneDelta delta;
+    delta.base_revision = _database.snapshot().revision;
+
+    const auto filter_tokens = split_filter_tokens(options.element_filter);
+    auto root_prim = stage->GetDefaultPrim();
+    if (!root_prim) {
+        for (const auto &child : stage->GetPseudoRoot().GetChildren()) {
+            root_prim = child;
+            break;
+        }
+    }
+    const std::string root_path_str =
+        root_prim ? root_prim.GetPath().GetString() : std::string{};
+    bool filter_matches_root = false;
+    if (!filter_tokens.empty() && !root_path_str.empty()) {
+        const std::string rname = root_prim.GetName().GetString();
+        for (const auto &tok : filter_tokens) {
+            if (tok == rname) {
+                filter_matches_root = true;
+                break;
+            }
+        }
+    }
+
+    auto element_allows_prim = [&](const pxr::UsdPrim &prim) -> bool {
+        if (filter_tokens.empty()) {
+            return true;
+        }
+        const auto &path = prim.GetPath();
+        const std::string pstr = path.GetString();
+        const std::string name = prim.GetName().GetString();
+        for (const auto &tok : filter_tokens) {
+            if (name == tok) {
+                return true;
+            }
+            if (pstr == "/" + tok ||
+                pstr.starts_with("/" + tok + "/") ||
+                pstr.find("/" + tok + "/") != std::string::npos ||
+                pstr.ends_with("/" + tok)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const DirectMaterialBuilder dmb;
+    const UsdMaterialFrontend usd_mat_fe;
+    const contract::MaterialId default_mat_id{_next_id++};
+    {
+        PbrMaterialParams default_pbr;
+        default_pbr.name = "UsdDefault";
+        default_pbr.base_color = {0.5f, 0.5f, 0.5f};
+        default_pbr.roughness = 0.5f;
+        delta.emplace<contract::UpsertMaterial>(
+            default_mat_id, dmb.build_pbr(default_pbr));
+    }
+
+    std::unordered_map<std::string, contract::ImageId> resolved_images;
+    std::unordered_map<std::uint64_t, LoadedEnvPreview> env_previews;
+    auto resolve_image_asset_impl =
+        [&](std::string_view asset_path,
+            contract::ImageColorSpace cs,
+            bool capture_env_preview) -> std::optional<contract::ImageId> {
+        if (asset_path.empty()) {
+            return std::nullopt;
+        }
+        std::filesystem::path p{asset_path};
+        if (p.is_relative()) {
+            p = stage_dir / p;
+        }
+        p = p.lexically_normal();
+        if (is_apple_double(p)) {
+            return std::nullopt;
+        }
+        const std::string key =
+            p.string() + "#" + std::to_string(static_cast<int>(cs));
+        if (const auto it = resolved_images.find(key);
+            it != resolved_images.end()) {
+            return it->second;
+        }
+        LoadedEnvPreview preview;
+        auto img = load_image_for_stage(
+            p, cs, options.texture_limit, out.diagnostics,
+            capture_env_preview ? &preview : nullptr);
+        if (!img) {
+            return std::nullopt;
+        }
+        const contract::ImageId iid{_next_id++};
+        if (capture_env_preview && !preview.pixels.empty()) {
+            env_previews.emplace(iid.value, std::move(preview));
+        }
+        delta.emplace<contract::UpsertImage>(iid, std::move(*img));
+        _image_ids.emplace(p.string(), iid);
+        resolved_images.emplace(key, iid);
+        ++out.stats.emitted_images;
+        return iid;
+    };
+    auto resolve_image_asset =
+        [&](std::string_view asset_path,
+            contract::ImageColorSpace cs) -> std::optional<contract::ImageId> {
+        return resolve_image_asset_impl(asset_path, cs, false);
+    };
+
+    std::unordered_map<std::string, contract::MaterialId> material_cache;
+    std::unordered_map<std::string, contract::MaterialId> lowered_material_cache;
+    std::set<std::string> unknown_shaders;
+
+    pxr::UsdShadeMaterialBindingAPI::BindingsCache mat_bindings_cache;
+    pxr::UsdShadeMaterialBindingAPI::CollectionQueryCache mat_col_cache;
+
+    auto resolve_bound_material = [&](const pxr::UsdPrim &prim) -> contract::MaterialId {
+        const pxr::UsdShadeMaterial bound =
+            pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
+                &mat_bindings_cache, &mat_col_cache);
+        if (!bound) {
+            return default_mat_id;
+        }
+        const std::string mat_path = bound.GetPrim().GetPath().GetString();
+        UsdShaderNetwork net;
+        std::string ov_sig;
+        if (!extract_usd_shader_network(
+                bound, &prim, stage_dir, net, ov_sig, unknown_shaders)) {
+            return default_mat_id;
+        }
+        const std::string cache_key = mat_path + ov_sig;
+        if (const auto it = material_cache.find(cache_key);
+            it != material_cache.end()) {
+            return it->second;
+        }
+        const UsdMaterialLowerOptions lower_opts{
+            .enable_ptex_textures = options.enable_ptex_textures,
+            .meters_per_unit = _space.meters_per_unit};
+        auto res = usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
+        if (!res.ok()) {
+            for (const auto &d : res.diagnostics) {
+                if (out.diagnostics.size() < 64u) {
+                    out.diagnostics.push_back(
+                        "Material '" + mat_path + "': " + d.message);
+                }
+            }
+            material_cache.emplace(cache_key, default_mat_id);
+            return default_mat_id;
+        }
+        const std::string mat_sig = canonical_material_signature(*res.material);
+        if (const auto lit = lowered_material_cache.find(mat_sig);
+            lit != lowered_material_cache.end()) {
+            const contract::MaterialId existing_mid = lit->second;
+            _material_ids.try_emplace(mat_path, existing_mid);
+            material_cache.emplace(cache_key, existing_mid);
+            return existing_mid;
+        }
+        const contract::MaterialId mid{_next_id++};
+        delta.emplace<contract::UpsertMaterial>(mid, std::move(*res.material));
+        lowered_material_cache.emplace(mat_sig, mid);
+        _material_ids.try_emplace(mat_path, mid);
+        material_cache.emplace(cache_key, mid);
+        ++out.stats.emitted_materials;
+        return mid;
+    };
+
+    std::unordered_map<std::string, contract::GeometryId> prototype_geometries;
+    std::unordered_map<std::string, ProtoGroup> proto_groups;
+    std::map<MergeBucketKey, std::vector<MeshBucket>> merge_buckets;
+
+    auto convert_mesh_data = [&](const pxr::UsdGeomMesh &mesh_prim,
+                                 const Mat4f *bake_transform,
+                                 contract::MaterialId mat_id,
+                                 contract::TriangleMeshDesc &dst_mesh) -> bool {
+        pxr::VtArray<pxr::GfVec3f> points;
+        if (!mesh_prim.GetPointsAttr().Get(&points) || points.empty()) {
+            return false;
+        }
+        pxr::VtArray<int> counts;
+        pxr::VtArray<int> indices;
+        if (!mesh_prim.GetFaceVertexCountsAttr().Get(&counts) ||
+            !mesh_prim.GetFaceVertexIndicesAttr().Get(&indices) ||
+            counts.empty() || indices.empty()) {
+            return false;
+        }
+
+        pxr::TfToken orient = pxr::UsdGeomTokens->rightHanded;
+        mesh_prim.GetOrientationAttr().Get(&orient);
+        const bool is_left_handed =
+            (orient == pxr::UsdGeomTokens->leftHanded);
+
+        // Read optional Ptex face offsets.
+        const pxr::UsdGeomPrimvarsAPI pv_api(mesh_prim);
+        pxr::VtArray<int> ptex_offsets;
+        int single_ptex_offset = 0;
+        bool has_ptex_offsets = false;
+        bool has_single_ptex_offset = false;
+        if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("ptexFaceOffset"));
+            pv && pv.HasValue()) {
+            if (pv.Get(&ptex_offsets) && !ptex_offsets.empty()) {
+                has_ptex_offsets = true;
+            } else if (pv.Get(&single_ptex_offset)) {
+                has_single_ptex_offset = true;
+            }
+        }
+        if (!has_ptex_offsets && !has_single_ptex_offset) {
+            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("ptexFaceIndex"));
+                pv && pv.HasValue()) {
+                if (pv.Get(&ptex_offsets) && !ptex_offsets.empty()) {
+                    has_ptex_offsets = true;
+                }
+            }
+        }
+
+        // Read optional normals.
+        pxr::VtArray<pxr::GfVec3f> src_normals;
+        pxr::TfToken normals_interp = pxr::UsdGeomTokens->faceVarying;
+        if (mesh_prim.GetNormalsAttr().HasAuthoredValue() &&
+            mesh_prim.GetNormalsAttr().Get(&src_normals) &&
+            !src_normals.empty()) {
+            normals_interp = mesh_prim.GetNormalsInterpolation();
+        } else {
+            src_normals.clear();
+        }
+        const bool normals_point =
+            !src_normals.empty() &&
+            src_normals.size() == points.size() &&
+            (normals_interp == pxr::UsdGeomTokens->vertex ||
+             normals_interp == pxr::UsdGeomTokens->varying);
+        const bool normals_corner =
+            !src_normals.empty() && !normals_point &&
+            src_normals.size() == indices.size();
+
+        // Read optional st UVs.
+        pxr::VtArray<pxr::GfVec2f> src_uvs;
+        pxr::VtArray<int> st_indices;
+        pxr::TfToken st_interp = pxr::UsdGeomTokens->faceVarying;
+        for (const char *uv_name : {"st", "uv", "UVMap"}) {
+            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken(uv_name));
+                pv && pv.HasValue() && pv.Get(&src_uvs) && !src_uvs.empty()) {
+                st_interp = pv.GetInterpolation();
+                pv.GetIndices(&st_indices);
+                break;
+            }
+        }
+        const bool uvs_point =
+            !src_uvs.empty() && src_uvs.size() == points.size() &&
+            st_indices.empty() &&
+            (st_interp == pxr::UsdGeomTokens->vertex ||
+             st_interp == pxr::UsdGeomTokens->varying);
+        const bool uvs_corner =
+            !src_uvs.empty() && !uvs_point &&
+            ((!st_indices.empty() && st_indices.size() == indices.size()) ||
+             src_uvs.size() == indices.size());
+
+        std::uint32_t mat_slot = 0u;
+        {
+            bool found = false;
+            for (std::uint32_t s = 0u; s < dst_mesh.material_slots.size(); ++s) {
+                if (dst_mesh.material_slots[s] == mat_id) {
+                    mat_slot = s;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                mat_slot = static_cast<std::uint32_t>(dst_mesh.material_slots.size());
+                dst_mesh.material_slots.push_back(mat_id);
+            }
+        }
+
+        const std::uint32_t base_vertex =
+            static_cast<std::uint32_t>(dst_mesh.positions.size());
+        dst_mesh.positions.reserve(base_vertex + points.size());
+        if (bake_transform != nullptr) {
+            for (const auto &pt : points) {
+                dst_mesh.positions.push_back(transform_point_mat4(
+                    *bake_transform, Vec3f{pt[0], pt[1], pt[2]}));
+            }
+        } else {
+            for (const auto &pt : points) {
+                dst_mesh.positions.push_back(Vec3f{pt[0], pt[1], pt[2]});
+            }
+        }
+
+        const std::optional<std::array<float, 9u>> nmat =
+            bake_transform ? std::optional<std::array<float, 9u>>(
+                                 normal_matrix_3x3(*bake_transform))
+                           : std::nullopt;
+        const bool flip_winding =
+            is_left_handed ^
+            (bake_transform != nullptr &&
+             mat3_determinant_mat4(*bake_transform) < 0.0f);
+
+        const bool want_corner_normals =
+            (normals_corner || (normals_point && bake_transform != nullptr)) &&
+            (base_vertex == 0u || dst_mesh.normals.domain == MeshAttributeDomain::corner);
+        if (normals_point && bake_transform == nullptr && base_vertex == 0u) {
+            dst_mesh.normals.domain = MeshAttributeDomain::point;
+            dst_mesh.normals.values.reserve(points.size());
+            for (const auto &n : src_normals) {
+                dst_mesh.normals.values.push_back(Vec3f{n[0], n[1], n[2]});
+            }
+        } else if (want_corner_normals || normals_corner ||
+                   (normals_point && !dst_mesh.normals.values.empty())) {
+            dst_mesh.normals.domain = MeshAttributeDomain::corner;
+        }
+
+        if (uvs_point && bake_transform == nullptr && base_vertex == 0u) {
+            dst_mesh.uv.domain = MeshAttributeDomain::point;
+            dst_mesh.uv.values.reserve(points.size());
+            for (const auto &uv : src_uvs) {
+                dst_mesh.uv.values.push_back(Vec2f{uv[0], uv[1]});
+            }
+            dst_mesh.default_uv_available = true;
+            dst_mesh.uv_layers["st"] = dst_mesh.uv;
+        } else if (uvs_corner || uvs_point) {
+            dst_mesh.uv.domain = MeshAttributeDomain::corner;
+            dst_mesh.default_uv_available = true;
+        }
+
+        const auto fetch_corner_normal = [&](std::size_t corner,
+                                             int vert_idx) -> Vec3f {
+            Vec3f n{0.0f, 0.0f, 1.0f};
+            if (normals_corner) {
+                const auto &sn = src_normals[corner];
+                n = {sn[0], sn[1], sn[2]};
+            } else if (normals_point) {
+                const auto &sn = src_normals[static_cast<std::size_t>(vert_idx)];
+                n = {sn[0], sn[1], sn[2]};
+            }
+            return nmat ? transform_normal_3x3(*nmat, n) : n;
+        };
+        const auto fetch_corner_uv = [&](std::size_t corner,
+                                         int vert_idx) -> Vec2f {
+            if (uvs_corner) {
+                const std::size_t uv_idx =
+                    !st_indices.empty()
+                        ? static_cast<std::size_t>(st_indices[corner])
+                        : corner;
+                if (uv_idx < src_uvs.size()) {
+                    return Vec2f{src_uvs[uv_idx][0], src_uvs[uv_idx][1]};
+                }
+            } else if (uvs_point) {
+                return Vec2f{src_uvs[static_cast<std::size_t>(vert_idx)][0],
+                             src_uvs[static_cast<std::size_t>(vert_idx)][1]};
+            }
+            return {};
+        };
+
+        std::size_t corner_cursor = 0u;
+        const std::size_t num_pts = points.size();
+        for (std::size_t f = 0u; f < counts.size(); ++f) {
+            const std::size_t vc = static_cast<std::size_t>(
+                std::max(counts[f], 0));
+            if (corner_cursor + vc > indices.size()) {
+                break;
+            }
+            if (vc >= 3u) {
+                std::uint32_t base_ptex_id = static_cast<std::uint32_t>(f);
+                if (has_ptex_offsets && f < ptex_offsets.size()) {
+                    base_ptex_id = static_cast<std::uint32_t>(
+                        std::max(ptex_offsets[f], 0));
+                } else if (has_single_ptex_offset) {
+                    base_ptex_id = static_cast<std::uint32_t>(
+                        std::max(single_ptex_offset, 0)) +
+                                   static_cast<std::uint32_t>(f);
+                }
+
+                const int i0 = indices[corner_cursor];
+                for (std::size_t k = 1u; k + 1u < vc; ++k) {
+                    const std::size_t c1 =
+                        corner_cursor + (flip_winding ? (k + 1u) : k);
+                    const std::size_t c2 =
+                        corner_cursor + (flip_winding ? k : (k + 1u));
+                    const int i1 = indices[c1];
+                    const int i2 = indices[c2];
+                    if (i0 < 0 || i1 < 0 || i2 < 0 ||
+                        static_cast<std::size_t>(i0) >= num_pts ||
+                        static_cast<std::size_t>(i1) >= num_pts ||
+                        static_cast<std::size_t>(i2) >= num_pts) {
+                        continue;
+                    }
+                    dst_mesh.triangles.push_back({
+                        base_vertex + static_cast<std::uint32_t>(i0),
+                        base_vertex + static_cast<std::uint32_t>(i1),
+                        base_vertex + static_cast<std::uint32_t>(i2)});
+                    dst_mesh.triangle_material_slots.push_back(mat_slot);
+                    dst_mesh.triangle_smooth.push_back(
+                        (!src_normals.empty() || normals_point) ? 1u : 0u);
+                    const std::uint32_t sub_tri =
+                        (vc == 4u && k == 2u) ? 1u : 0u;
+                    dst_mesh.triangle_ptex_face_data.push_back(
+                        (base_ptex_id << 1u) | sub_tri);
+
+                    if (dst_mesh.normals.domain == MeshAttributeDomain::corner &&
+                        !src_normals.empty()) {
+                        dst_mesh.normals.values.push_back(
+                            fetch_corner_normal(corner_cursor, i0));
+                        dst_mesh.normals.values.push_back(
+                            fetch_corner_normal(c1, i1));
+                        dst_mesh.normals.values.push_back(
+                            fetch_corner_normal(c2, i2));
+                    }
+                    if (dst_mesh.uv.domain == MeshAttributeDomain::corner &&
+                        !src_uvs.empty()) {
+                        dst_mesh.uv.values.push_back(
+                            fetch_corner_uv(corner_cursor, i0));
+                        dst_mesh.uv.values.push_back(
+                            fetch_corner_uv(c1, i1));
+                        dst_mesh.uv.values.push_back(
+                            fetch_corner_uv(c2, i2));
+                    }
+                }
+            }
+            corner_cursor += vc;
+        }
+        return !dst_mesh.triangles.empty();
+    };
+
+    auto append_to_merge_buckets = [&](contract::TriangleMeshDesc &&local_mesh,
+                                       contract::MaterialId fallback_mat,
+                                       const std::string &prim_path) {
+        const std::uint64_t ntris = local_mesh.triangles.size();
+        if (ntris == 0u) {
+            return;
+        }
+        Vec3f centroid{0.0f, 0.0f, 0.0f};
+        if (!local_mesh.positions.empty()) {
+            double sx = 0.0, sy = 0.0, sz = 0.0;
+            for (const auto &v : local_mesh.positions) {
+                sx += v.x;
+                sy += v.y;
+                sz += v.z;
+            }
+            const double inv_n =
+                1.0 / static_cast<double>(local_mesh.positions.size());
+            centroid = {static_cast<float>(sx * inv_n),
+                        static_cast<float>(sy * inv_n),
+                        static_cast<float>(sz * inv_n)};
+        }
+        constexpr float kCellMeters = 32.0f;
+        const MergeBucketKey key{
+            .cx = static_cast<std::int32_t>(std::floor(centroid.x / kCellMeters)),
+            .cy = static_cast<std::int32_t>(std::floor(centroid.y / kCellMeters)),
+            .cz = static_cast<std::int32_t>(std::floor(centroid.z / kCellMeters)),
+            .has_normals = !local_mesh.normals.values.empty(),
+            .has_uvs = !local_mesh.uv.values.empty()};
+
+        auto &vec = merge_buckets[key];
+        const std::size_t max_tris =
+            std::max<std::size_t>(options.static_merge_max_tris, 1u);
+        if (vec.empty() ||
+            (vec.back().mesh.triangles.size() + ntris > max_tris &&
+             vec.back().mesh.triangles.size() > 0u)) {
+            vec.emplace_back();
+            vec.back().name =
+                "StaticCell_" + std::to_string(key.cx) + "_" +
+                std::to_string(key.cy) + "_" + std::to_string(key.cz) +
+                "_" + std::to_string(vec.size() - 1u);
+            vec.back().first_prim_path = prim_path;
+            vec.back().mesh.name = vec.back().name;
+            vec.back().has_normals = key.has_normals;
+            vec.back().has_uvs = key.has_uvs;
+            if (key.has_normals) {
+                vec.back().mesh.normals.domain = MeshAttributeDomain::corner;
+            }
+            if (key.has_uvs) {
+                vec.back().mesh.uv.domain = MeshAttributeDomain::corner;
+                vec.back().mesh.default_uv_available = true;
+            }
+        }
+
+        auto &b = vec.back();
+        ++b.prim_count;
+        const std::uint32_t v_off =
+            static_cast<std::uint32_t>(b.mesh.positions.size());
+        b.mesh.positions.insert(
+            b.mesh.positions.end(),
+            local_mesh.positions.begin(),
+            local_mesh.positions.end());
+
+        std::vector<std::uint32_t> slot_remap;
+        if (local_mesh.material_slots.empty()) {
+            std::uint32_t mapped_slot = 0u;
+            if (const auto sit = b.slot_lookup.find(fallback_mat);
+                sit != b.slot_lookup.end()) {
+                mapped_slot = sit->second;
+            } else {
+                mapped_slot = static_cast<std::uint32_t>(b.mesh.material_slots.size());
+                b.mesh.material_slots.push_back(fallback_mat);
+                b.slot_lookup.emplace(fallback_mat, mapped_slot);
+            }
+            slot_remap.push_back(mapped_slot);
+        } else {
+            slot_remap.reserve(local_mesh.material_slots.size());
+            for (const contract::MaterialId src_mat : local_mesh.material_slots) {
+                std::uint32_t mapped_slot = 0u;
+                if (const auto sit = b.slot_lookup.find(src_mat);
+                    sit != b.slot_lookup.end()) {
+                    mapped_slot = sit->second;
+                } else {
+                    mapped_slot = static_cast<std::uint32_t>(b.mesh.material_slots.size());
+                    b.mesh.material_slots.push_back(src_mat);
+                    b.slot_lookup.emplace(src_mat, mapped_slot);
+                }
+                slot_remap.push_back(mapped_slot);
+            }
+        }
+
+        b.mesh.triangles.reserve(b.mesh.triangles.size() + ntris);
+        for (const auto &tri : local_mesh.triangles) {
+            b.mesh.triangles.push_back({v_off + tri[0], v_off + tri[1], v_off + tri[2]});
+        }
+        b.mesh.triangle_material_slots.reserve(
+            b.mesh.triangle_material_slots.size() + ntris);
+        for (std::uint64_t ti = 0u; ti < ntris; ++ti) {
+            const std::uint32_t src_slot =
+                ti < local_mesh.triangle_material_slots.size()
+                    ? local_mesh.triangle_material_slots[ti]
+                    : 0u;
+            const std::uint32_t dst_slot =
+                src_slot < slot_remap.size() ? slot_remap[src_slot] : slot_remap[0];
+            b.mesh.triangle_material_slots.push_back(dst_slot);
+        }
+        b.mesh.triangle_smooth.insert(
+            b.mesh.triangle_smooth.end(),
+            local_mesh.triangle_smooth.begin(),
+            local_mesh.triangle_smooth.end());
+        b.mesh.triangle_ptex_face_data.insert(
+            b.mesh.triangle_ptex_face_data.end(),
+            local_mesh.triangle_ptex_face_data.begin(),
+            local_mesh.triangle_ptex_face_data.end());
+        if (key.has_normals) {
+            b.mesh.normals.values.insert(
+                b.mesh.normals.values.end(),
+                local_mesh.normals.values.begin(),
+                local_mesh.normals.values.end());
+        }
+        if (key.has_uvs) {
+            b.mesh.uv.values.insert(
+                b.mesh.uv.values.end(),
+                local_mesh.uv.values.begin(),
+                local_mesh.uv.values.end());
+        }
+    };
+
+    pxr::UsdGeomXformCache xform_cache;
+    std::vector<DomeLightRecord> domes;
+    std::optional<contract::CameraId> first_camera;
+    std::optional<contract::CameraId> preferred_camera;
+
+    auto range = pxr::UsdPrimRange::Stage(
+        stage, pxr::UsdTraverseInstanceProxies());
+    for (auto it = range.begin(); it != range.end(); ++it) {
+        const pxr::UsdPrim prim = *it;
+        if (prim.IsPseudoRoot()) {
+            continue;
+        }
+        if (!prim.IsActive()) {
+            it.PruneChildren();
+            continue;
+        }
+        if (prim.IsA<pxr::UsdGeomImageable>()) {
+            const pxr::UsdGeomImageable img(prim);
+            pxr::TfToken vis_tok;
+            if (img.GetVisibilityAttr().Get(&vis_tok) &&
+                vis_tok == pxr::UsdGeomTokens->invisible) {
+                it.PruneChildren();
+                continue;
+            }
+            pxr::TfToken purp_tok;
+            if (img.GetPurposeAttr().Get(&purp_tok) &&
+                purp_tok == pxr::UsdGeomTokens->guide) {
+                it.PruneChildren();
+                continue;
+            }
+        }
+
+        // Apply --element filter to geometry branches (never prune cameras/lights/root).
+        if (!filter_tokens.empty()) {
+            const pxr::SdfPath path = prim.GetPath();
+            const std::string pstr = path.GetString();
+            const std::string name = prim.GetName().GetString();
+            const bool is_root =
+                (!filter_matches_root && !root_path_str.empty() && pstr == root_path_str);
+            const bool is_cam_or_light_branch =
+                (name == "cam" || name == "cameras" || name == "lights") ||
+                pstr.find("/cam/") != std::string::npos ||
+                pstr.find("/cameras/") != std::string::npos ||
+                pstr.find("/lights/") != std::string::npos ||
+                prim.IsA<pxr::UsdGeomCamera>() ||
+                prim.IsA<pxr::UsdLuxDomeLight>() ||
+                prim.IsA<pxr::UsdLuxRectLight>() ||
+                prim.IsA<pxr::UsdLuxDiskLight>() ||
+                prim.IsA<pxr::UsdLuxSphereLight>() ||
+                prim.IsA<pxr::UsdLuxDistantLight>();
+            if (!is_root && !is_cam_or_light_branch &&
+                !element_allows_prim(prim)) {
+                it.PruneChildren();
+                continue;
+            }
+        }
+
+        if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
+            const pxr::UsdGeomPointInstancer pi(prim);
+            pxr::VtArray<pxr::GfVec3f> positions;
+            pi.GetPositionsAttr().Get(&positions);
+            ++out.stats.logical_point_instancers;
+            out.stats.logical_point_instances += positions.size();
+            if (!options.include_point_instancers) {
+                ++out.stats.skipped_point_instancers;
+                it.PruneChildren();
+                continue;
+            }
+            // Stage 3 will expand PointInstancers; skip prototype children here too.
+            ++out.stats.skipped_point_instancers;
+            it.PruneChildren();
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdGeomBasisCurves>()) {
+            const pxr::UsdGeomBasisCurves curves(prim);
+            pxr::VtArray<int> vcounts;
+            curves.GetCurveVertexCountsAttr().Get(&vcounts);
+            out.stats.logical_curves += vcounts.size();
+            if (!options.include_curves) {
+                ++out.stats.skipped_curves;
+                continue;
+            }
+            ++out.stats.skipped_curves;
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdVolVolume>()) {
+            ++out.stats.logical_volumes;
+            if (!options.include_volumes) {
+                ++out.stats.skipped_volumes;
+                it.PruneChildren();
+                continue;
+            }
+            ++out.stats.skipped_volumes;
+            it.PruneChildren();
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdGeomCamera>()) {
+            const pxr::UsdGeomCamera usd_cam(prim);
+            const Mat4f world_usd = mat4d_to_core_mat4f(
+                xform_cache.GetLocalToWorldTransform(prim));
+
+            float focal_mm = 35.0f;
+            float haperture = 36.0f;
+            float vaperture = 20.25f;
+            usd_cam.GetFocalLengthAttr().Get(&focal_mm);
+            usd_cam.GetHorizontalApertureAttr().Get(&haperture);
+            usd_cam.GetVerticalApertureAttr().Get(&vaperture);
+            pxr::TfToken proj_tok = pxr::UsdGeomTokens->perspective;
+            usd_cam.GetProjectionAttr().Get(&proj_tok);
+            pxr::GfVec2f clip_range(0.1f, 100000.0f);
+            usd_cam.GetClippingRangeAttr().Get(&clip_range);
+
+            contract::CameraDesc cam;
+            cam.name = prim.GetName().GetString();
+            cam.transform = usd_camera_transform_to_core(_space, world_usd);
+            cam.projection = (proj_tok == pxr::UsdGeomTokens->orthographic)
+                                 ? contract::CameraProjection::orthographic
+                                 : contract::CameraProjection::perspective;
+            cam.sensor_fit = contract::CameraSensorFit::horizontal;
+            cam.sensor = contract::CameraSensor{
+                .lens_mm = focal_mm,
+                .width_mm = haperture,
+                .height_mm = vaperture};
+            cam.horizontal_field_of_view =
+                2.0f * std::atan(haperture / std::max(2.0f * focal_mm, 1.0e-5f));
+            cam.field_of_view =
+                2.0f * std::atan(vaperture / std::max(2.0f * focal_mm, 1.0e-5f));
+            cam.orthographic_scale = haperture * 0.1f;
+            cam.near_clip = std::max(
+                clip_range[0] * _space.meters_per_unit, 1.0e-4f);
+            cam.far_clip = std::max(
+                clip_range[1] * _space.meters_per_unit, cam.near_clip + 1.0f);
+
+            const contract::CameraId cid{_next_id++};
+            const std::string ppath = prim.GetPath().GetString();
+            delta.emplace<contract::UpsertCamera>(cid, std::move(cam));
+            _camera_ids.emplace(ppath, cid);
+            ++out.stats.emitted_cameras;
+            if (!first_camera) {
+                first_camera = cid;
+            }
+            if (!options.camera_name.empty() &&
+                (prim.GetName().GetString() == options.camera_name ||
+                 ppath == options.camera_name)) {
+                preferred_camera = cid;
+            }
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdLuxDomeLight>()) {
+            const pxr::UsdLuxDomeLight dome(prim);
+            pxr::GfVec3f col(1.0f, 1.0f, 1.0f);
+            float intensity = 1.0f;
+            float exposure = 0.0f;
+            dome.GetColorAttr().Get(&col);
+            dome.GetIntensityAttr().Get(&intensity);
+            dome.GetExposureAttr().Get(&exposure);
+            pxr::SdfAssetPath tex_asset;
+            std::optional<contract::ImageId> env_img;
+            bool is_srgb = false;
+            if (dome.GetTextureFileAttr().Get(&tex_asset)) {
+                const auto disk_p = resolve_asset_disk_path(tex_asset, stage_dir);
+                if (!disk_p.empty()) {
+                    const auto ext = to_lower_ascii(disk_p.extension().string());
+                    is_srgb = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
+                               ext == ".tga" || ext == ".bmp");
+                    env_img = resolve_image_asset_impl(
+                        disk_p.string(),
+                        is_srgb ? contract::ImageColorSpace::srgb
+                                : contract::ImageColorSpace::data,
+                        true);
+                }
+            }
+            const Mat4f world_usd = mat4d_to_core_mat4f(
+                xform_cache.GetLocalToWorldTransform(prim));
+            const auto lt = usd_light_transform_to_core(_space, world_usd);
+            // Invert dome linear rotation in stage-core frame: C_unit * (C_unit * R_usd)^T = C_unit * R_usd^T * C_unit^T.
+            Mat4f inv_rot{};
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    inv_rot.elements[static_cast<std::size_t>(c * 4 + r)] =
+                        lt.transform.elements[static_cast<std::size_t>(r * 4 + c)];
+                }
+            }
+            Mat4f c_unit{};
+            if (_space.up_axis == UsdUpAxis::y) {
+                c_unit.elements = {
+                    1.0f,  0.0f, 0.0f, 0.0f,
+                    0.0f,  0.0f, 1.0f, 0.0f,
+                    0.0f, -1.0f, 0.0f, 0.0f,
+                    0.0f,  0.0f, 0.0f, 1.0f};
+            }
+            const Mat4f r_inv_core = multiply_mat4(c_unit, inv_rot);
+            constexpr float kPi = 3.14159265358979323846f;
+            // Align Y-up USD DomeLight (+Z_local -> u=0.5, +X_local -> u=0.25) with
+            // Cycles Z-up equirectangular (+X -> u=0.5, +Y -> u=0.25) via Rz(+pi/2).
+            const Mat4f m_env =
+                (_space.up_axis == UsdUpAxis::y)
+                    ? multiply_mat4(make_rotation_z_mat4(0.5f * kPi), r_inv_core)
+                    : r_inv_core;
+            const Vec3f euler = extract_euler_xyz_from_mat4(m_env);
+
+            bool excludes_root = false;
+            if (!root_path_str.empty()) {
+                if (const auto col_api = pxr::UsdCollectionAPI::Get(
+                        prim, pxr::TfToken("lightLink"))) {
+                    pxr::SdfPathVector exc;
+                    col_api.GetExcludesRel().GetTargets(&exc);
+                    for (const auto &ep : exc) {
+                        if (ep.GetString() == root_path_str) {
+                            excludes_root = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            DomeLightRecord rec;
+            rec.name = prim.GetName().GetString();
+            rec.prim_path = prim.GetPath().GetString();
+            rec.color = {col[0], col[1], col[2]};
+            rec.strength = intensity * std::exp2(exposure);
+            rec.image = env_img;
+            rec.is_srgb = is_srgb;
+            rec.rotation_rad = euler;
+            rec.cam_vis = read_camera_visibility_primvar(prim);
+            rec.excludes_root = excludes_root;
+            domes.push_back(std::move(rec));
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdLuxRectLight>() ||
+            prim.IsA<pxr::UsdLuxDiskLight>() ||
+            prim.IsA<pxr::UsdLuxSphereLight>() ||
+            prim.IsA<pxr::UsdLuxDistantLight>()) {
+            const pxr::UsdLuxLightAPI lapi(prim);
+            pxr::GfVec3f col(1.0f, 1.0f, 1.0f);
+            float intensity = 1.0f;
+            float exposure = 0.0f;
+            bool normalize = false;
+            lapi.GetColorAttr().Get(&col);
+            lapi.GetIntensityAttr().Get(&intensity);
+            lapi.GetExposureAttr().Get(&exposure);
+            lapi.GetNormalizeAttr().Get(&normalize);
+
+            const Mat4f world_usd = mat4d_to_core_mat4f(
+                xform_cache.GetLocalToWorldTransform(prim));
+            const auto lt = usd_light_transform_to_core(_space, world_usd);
+
+            contract::LightDesc light;
+            light.name = prim.GetName().GetString();
+            light.transform = lt.transform;
+            light.color = {col[0], col[1], col[2]};
+            light.power = intensity * std::exp2(exposure);
+            light.normalize = normalize;
+            if (const auto cam_vis = read_camera_visibility_primvar(prim);
+                cam_vis && *cam_vis == 0) {
+                light.visibility_mask &=
+                    ~contract::visibility_bit(contract::RayVisibility::camera);
+            }
+
+            constexpr float kPi = 3.14159265358979323846f;
+            if (prim.IsA<pxr::UsdLuxRectLight>()) {
+                const pxr::UsdLuxRectLight rect(prim);
+                float w = 1.0f, h = 1.0f;
+                rect.GetWidthAttr().Get(&w);
+                rect.GetHeightAttr().Get(&h);
+                light.type = contract::LightType::area;
+                light.power *= kPi;
+                light.size = w * lt.scale.x;
+                light.size_y = h * lt.scale.y;
+            } else if (prim.IsA<pxr::UsdLuxDiskLight>()) {
+                const pxr::UsdLuxDiskLight disk(prim);
+                float r = 0.5f;
+                disk.GetRadiusAttr().Get(&r);
+                light.type = contract::LightType::area;
+                light.power *= kPi;
+                light.ellipse = true;
+                light.size = 2.0f * r * lt.scale.x;
+                light.size_y = 2.0f * r * lt.scale.y;
+            } else if (prim.IsA<pxr::UsdLuxSphereLight>()) {
+                const pxr::UsdLuxSphereLight sph(prim);
+                float r = 0.0f;
+                sph.GetRadiusAttr().Get(&r);
+                light.type = contract::LightType::point;
+                light.power *= kPi;
+                light.size = r * lt.scale.x;
+            } else {
+                const pxr::UsdLuxDistantLight dist(prim);
+                float angle_deg = 0.53f;
+                dist.GetAngleAttr().Get(&angle_deg);
+                constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+                light.type = contract::LightType::distant;
+                light.angle = angle_deg * kDegToRad;
+            }
+
+            const contract::LightId lid{_next_id++};
+            delta.emplace<contract::UpsertLight>(lid, std::move(light));
+            _light_ids.emplace(prim.GetPath().GetString(), lid);
+            ++out.stats.emitted_lights;
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdGeomMesh>()) {
+            const pxr::UsdGeomMesh mesh_schema(prim);
+            const contract::MaterialId mat_id = resolve_bound_material(prim);
+            const pxr::GfMatrix4d prim_world_gf =
+                xform_cache.GetLocalToWorldTransform(prim);
+            const Mat4f world_usd = mat4d_to_core_mat4f(prim_world_gf);
+            const Mat4f world_core = usd_transform_to_core(_space, world_usd);
+
+            if (!options.merge_static_meshes) {
+                std::string proto_key = prim.GetPath().GetString();
+                if (prim.IsInstanceProxy()) {
+                    if (const auto proto_prim = prim.GetPrimInPrototype();
+                        proto_prim) {
+                        proto_key = proto_prim.GetPath().GetString();
+                    }
+                }
+                contract::GeometryId gid{};
+                std::uint64_t mesh_tris = 0u;
+                if (const auto git = prototype_geometries.find(proto_key);
+                    git != prototype_geometries.end()) {
+                    gid = git->second;
+                } else {
+                    contract::TriangleMeshDesc mesh;
+                    mesh.name = prim.GetName().GetString();
+                    if (!convert_mesh_data(mesh_schema, nullptr, mat_id, mesh)) {
+                        continue;
+                    }
+                    mesh_tris = mesh.triangles.size();
+                    out.stats.logical_triangles += mesh_tris;
+                    out.stats.emitted_triangles += mesh_tris;
+                    gid = contract::GeometryId{_next_id++};
+                    delta.emplace<contract::UpsertGeometry>(gid, std::move(mesh));
+                    _geometry_ids.try_emplace(proto_key, gid);
+                    prototype_geometries.emplace(proto_key, gid);
+                    ++out.stats.emitted_geometries;
+                }
+                ++out.stats.logical_meshes;
+
+                contract::InstanceDesc inst;
+                inst.name = prim.GetName().GetString();
+                inst.geometry = gid;
+                inst.transform = world_core;
+                if (prim.IsInstanceProxy()) {
+                    inst.material_overrides = {mat_id};
+                }
+                const contract::InstanceId iid{_next_id++};
+                delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                _instance_ids.emplace(prim.GetPath().GetString(), iid);
+                ++out.stats.emitted_instances;
+            } else if (prim.IsInstanceProxy()) {
+                pxr::UsdPrim anc = prim.GetParent();
+                while (anc && !anc.IsInstance()) {
+                    anc = anc.GetParent();
+                }
+                pxr::UsdPrim proto = anc ? anc.GetPrototype() : pxr::UsdPrim();
+                double det = 0.0;
+                pxr::GfMatrix4d inst_inv(1.0);
+                pxr::GfMatrix4d inst_world_gf(1.0);
+                if (anc && proto) {
+                    inst_world_gf = xform_cache.GetLocalToWorldTransform(anc);
+                    inst_inv = inst_world_gf.GetInverse(&det);
+                }
+                if (!anc || !proto || std::abs(det) <= 1.0e-18) {
+                    contract::TriangleMeshDesc local_mesh;
+                    if (!convert_mesh_data(
+                            mesh_schema, &world_core, mat_id, local_mesh)) {
+                        continue;
+                    }
+                    ++out.stats.logical_meshes;
+                    out.stats.logical_triangles += local_mesh.triangles.size();
+                    append_to_merge_buckets(
+                        std::move(local_mesh), mat_id, prim.GetPath().GetString());
+                    continue;
+                }
+
+                const std::string proto_key = proto.GetPath().GetString();
+                const std::string inst_root_path = anc.GetPath().GetString();
+                const auto proto_prim = prim.GetPrimInPrototype();
+                const std::string sub_key =
+                    proto_prim ? proto_prim.GetPath().GetString()
+                               : prim.GetPath().GetString();
+
+                auto [pg_it, pg_inserted] =
+                    proto_groups.try_emplace(proto_key);
+                ProtoGroup &pg = pg_it->second;
+                if (pg_inserted) {
+                    pg.proto_key = proto_key;
+                }
+
+                std::size_t inst_idx = 0u;
+                if (const auto iit = pg.instance_index_by_path.find(inst_root_path);
+                    iit != pg.instance_index_by_path.end()) {
+                    inst_idx = iit->second;
+                } else {
+                    inst_idx = pg.instances.size();
+                    pg.instance_index_by_path.emplace(inst_root_path, inst_idx);
+                    pg.instances.push_back(ProtoInstanceRec{
+                        .inst_root_path = inst_root_path,
+                        .world_core = usd_transform_to_core(
+                            _space, mat4d_to_core_mat4f(inst_world_gf)),
+                        .bucket_slot_overrides = {}});
+                }
+
+                if (inst_idx == 0u) {
+                    const pxr::GfMatrix4d rel_gf = prim_world_gf * inst_inv;
+                    const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
+                    contract::TriangleMeshDesc local_mesh;
+                    if (!convert_mesh_data(
+                            mesh_schema, &rel_mat, mat_id, local_mesh)) {
+                        continue;
+                    }
+                    const std::uint64_t ntris = local_mesh.triangles.size();
+                    ++out.stats.logical_meshes;
+                    out.stats.logical_triangles += ntris;
+
+                    const bool has_normals = !local_mesh.normals.values.empty();
+                    const bool has_uvs = !local_mesh.uv.values.empty();
+                    const std::size_t max_tris = std::max<std::size_t>(
+                        options.static_merge_max_tris, 1u);
+
+                    std::size_t bucket_idx = pg.buckets.size();
+                    for (std::size_t bi = 0u; bi < pg.buckets.size(); ++bi) {
+                        const auto &cand = pg.buckets[bi];
+                        if (cand.has_normals == has_normals &&
+                            cand.has_uvs == has_uvs &&
+                            (cand.mesh.triangles.empty() ||
+                             cand.mesh.triangles.size() + ntris <= max_tris)) {
+                            bucket_idx = bi;
+                            break;
+                        }
+                    }
+                    if (bucket_idx == pg.buckets.size()) {
+                        pg.buckets.emplace_back();
+                        auto &nb = pg.buckets.back();
+                        nb.has_normals = has_normals;
+                        nb.has_uvs = has_uvs;
+                        nb.mesh.name = proto.GetName().GetString() +
+                                       "_b" + std::to_string(bucket_idx);
+                        if (has_normals) {
+                            nb.mesh.normals.domain = MeshAttributeDomain::corner;
+                        }
+                        if (has_uvs) {
+                            nb.mesh.uv.domain = MeshAttributeDomain::corner;
+                            nb.mesh.default_uv_available = true;
+                        }
+                    }
+
+                    auto &b = pg.buckets[bucket_idx];
+                    const std::uint32_t slot_idx =
+                        static_cast<std::uint32_t>(b.default_material_slots.size());
+                    b.default_material_slots.push_back(mat_id);
+
+                    const std::uint32_t v_off =
+                        static_cast<std::uint32_t>(b.mesh.positions.size());
+                    b.mesh.positions.insert(
+                        b.mesh.positions.end(),
+                        local_mesh.positions.begin(),
+                        local_mesh.positions.end());
+                    b.mesh.triangles.reserve(b.mesh.triangles.size() + ntris);
+                    for (const auto &tri : local_mesh.triangles) {
+                        b.mesh.triangles.push_back(
+                            {v_off + tri[0], v_off + tri[1], v_off + tri[2]});
+                    }
+                    b.mesh.triangle_material_slots.insert(
+                        b.mesh.triangle_material_slots.end(),
+                        ntris,
+                        slot_idx);
+                    b.mesh.triangle_smooth.insert(
+                        b.mesh.triangle_smooth.end(),
+                        local_mesh.triangle_smooth.begin(),
+                        local_mesh.triangle_smooth.end());
+                    b.mesh.triangle_ptex_face_data.insert(
+                        b.mesh.triangle_ptex_face_data.end(),
+                        local_mesh.triangle_ptex_face_data.begin(),
+                        local_mesh.triangle_ptex_face_data.end());
+                    if (has_normals) {
+                        b.mesh.normals.values.insert(
+                            b.mesh.normals.values.end(),
+                            local_mesh.normals.values.begin(),
+                            local_mesh.normals.values.end());
+                    }
+                    if (has_uvs) {
+                        b.mesh.uv.values.insert(
+                            b.mesh.uv.values.end(),
+                            local_mesh.uv.values.begin(),
+                            local_mesh.uv.values.end());
+                    }
+                    pg.sub_mesh_slots.emplace(
+                        sub_key,
+                        ProtoSubSlot{
+                            .bucket_idx = bucket_idx,
+                            .slot_idx = slot_idx,
+                            .tri_count = ntris});
+                } else {
+                    if (const auto sit = pg.sub_mesh_slots.find(sub_key);
+                        sit != pg.sub_mesh_slots.end()) {
+                        const ProtoSubSlot &ss = sit->second;
+                        ++out.stats.logical_meshes;
+                        out.stats.logical_triangles += ss.tri_count;
+                        const auto default_mat =
+                            pg.buckets[ss.bucket_idx].default_material_slots[ss.slot_idx];
+                        if (mat_id != default_mat) {
+                            pg.instances[inst_idx]
+                                .bucket_slot_overrides[ss.bucket_idx][ss.slot_idx] = mat_id;
+                        }
+                    } else {
+                        contract::TriangleMeshDesc local_mesh;
+                        if (!convert_mesh_data(
+                                mesh_schema, &world_core, mat_id, local_mesh)) {
+                            continue;
+                        }
+                        ++out.stats.logical_meshes;
+                        out.stats.logical_triangles += local_mesh.triangles.size();
+                        append_to_merge_buckets(
+                            std::move(local_mesh), mat_id, prim.GetPath().GetString());
+                    }
+                }
+            } else {
+                contract::TriangleMeshDesc local_mesh;
+                if (!convert_mesh_data(
+                        mesh_schema, &world_core, mat_id, local_mesh)) {
+                    continue;
+                }
+                ++out.stats.logical_meshes;
+                out.stats.logical_triangles += local_mesh.triangles.size();
+                append_to_merge_buckets(
+                    std::move(local_mesh), mat_id, prim.GetPath().GetString());
+            }
+        }
+    }
+
+    // Flush prototype-merged instance groups before world-space merge_buckets so
+    // small singleton instanceable prims can fold into spatial cell buckets.
+    auto compact_mesh_material_slots = [](TriangleMeshDesc &mesh,
+                                          const std::vector<MaterialId> &slots) {
+        mesh.material_slots.clear();
+        std::unordered_map<std::uint64_t, std::uint32_t> slot_map;
+        std::vector<std::uint32_t> remap(slots.size(), 0u);
+        for (std::size_t i = 0u; i < slots.size(); ++i) {
+            const MaterialId m = slots[i];
+            if (const auto it = slot_map.find(m.value); it != slot_map.end()) {
+                remap[i] = it->second;
+            } else {
+                const auto idx = static_cast<std::uint32_t>(mesh.material_slots.size());
+                mesh.material_slots.push_back(m);
+                slot_map.emplace(m.value, idx);
+                remap[i] = idx;
+            }
+        }
+        for (std::uint32_t &ts : mesh.triangle_material_slots) {
+            if (ts < remap.size()) {
+                ts = remap[ts];
+            } else if (!remap.empty()) {
+                ts = 0u;
+            }
+        }
+    };
+
+    for (auto &[proto_key, pg] : proto_groups) {
+        static_cast<void>(proto_key);
+        if (pg.instances.empty()) {
+            continue;
+        }
+        if (pg.instances.size() == 1u) {
+            const auto &inst_rec = pg.instances[0];
+            for (std::size_t b_idx = 0u; b_idx < pg.buckets.size(); ++b_idx) {
+                auto &b = pg.buckets[b_idx];
+                if (b.mesh.triangles.empty()) {
+                    continue;
+                }
+                std::vector<MaterialId> eff_slots = b.default_material_slots;
+                if (const auto ov_it = inst_rec.bucket_slot_overrides.find(b_idx);
+                    ov_it != inst_rec.bucket_slot_overrides.end()) {
+                    for (const auto &[s_idx, mid] : ov_it->second) {
+                        if (s_idx < eff_slots.size()) {
+                            eff_slots[s_idx] = mid;
+                        }
+                    }
+                }
+                compact_mesh_material_slots(b.mesh, eff_slots);
+                if (b.has_uvs && b.mesh.uv_layers.empty()) {
+                    b.mesh.uv_layers["st"] = b.mesh.uv;
+                }
+
+                if (b.mesh.triangles.size() < 65536u) {
+                    const Mat4f &xf = inst_rec.world_core;
+                    for (auto &p : b.mesh.positions) {
+                        p = transform_point_mat4(xf, p);
+                    }
+                    if (!b.mesh.normals.values.empty()) {
+                        const auto nmat = normal_matrix_3x3(xf);
+                        for (auto &n : b.mesh.normals.values) {
+                            n = transform_normal_3x3(nmat, n);
+                        }
+                    }
+                    if (mat3_determinant_mat4(xf) < 0.0f) {
+                        const std::size_t ntris = b.mesh.triangles.size();
+                        for (std::size_t ti = 0u; ti < ntris; ++ti) {
+                            auto &tri = b.mesh.triangles[ti];
+                            std::swap(tri[1], tri[2]);
+                            if (b.mesh.normals.domain == MeshAttributeDomain::corner &&
+                                ti * 3u + 2u < b.mesh.normals.values.size()) {
+                                std::swap(b.mesh.normals.values[ti * 3u + 1u],
+                                          b.mesh.normals.values[ti * 3u + 2u]);
+                            }
+                            if (b.mesh.uv.domain == MeshAttributeDomain::corner &&
+                                ti * 3u + 2u < b.mesh.uv.values.size()) {
+                                std::swap(b.mesh.uv.values[ti * 3u + 1u],
+                                          b.mesh.uv.values[ti * 3u + 2u]);
+                            }
+                        }
+                        if (b.has_uvs) {
+                            b.mesh.uv_layers["st"] = b.mesh.uv;
+                        }
+                    }
+                    const MaterialId fb_mat = b.mesh.material_slots.empty()
+                                                  ? default_mat_id
+                                                  : b.mesh.material_slots[0];
+                    append_to_merge_buckets(
+                        std::move(b.mesh), fb_mat, inst_rec.inst_root_path);
+                } else {
+                    const std::uint64_t ntris = b.mesh.triangles.size();
+                    out.stats.emitted_triangles += ntris;
+                    const contract::GeometryId gid{_next_id++};
+                    delta.emplace<contract::UpsertGeometry>(gid, std::move(b.mesh));
+                    _geometry_ids.try_emplace(pg.proto_key, gid);
+                    ++out.stats.emitted_geometries;
+
+                    contract::InstanceDesc inst;
+                    inst.name = inst_rec.inst_root_path;
+                    inst.geometry = gid;
+                    inst.transform = inst_rec.world_core;
+                    const contract::InstanceId iid{_next_id++};
+                    delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                    _instance_ids.try_emplace(inst_rec.inst_root_path, iid);
+                    ++out.stats.emitted_instances;
+                }
+            }
+            continue;
+        }
+
+        for (std::size_t b_idx = 0u; b_idx < pg.buckets.size(); ++b_idx) {
+            auto &b = pg.buckets[b_idx];
+            if (b.mesh.triangles.empty()) {
+                continue;
+            }
+            struct VariantGroup {
+                std::vector<MaterialId> eff_slots;
+                std::vector<std::size_t> inst_indices;
+            };
+            std::map<std::vector<std::uint64_t>, VariantGroup> variants;
+            for (std::size_t i_idx = 0u; i_idx < pg.instances.size(); ++i_idx) {
+                std::vector<MaterialId> eff = b.default_material_slots;
+                if (const auto ov_it = pg.instances[i_idx].bucket_slot_overrides.find(b_idx);
+                    ov_it != pg.instances[i_idx].bucket_slot_overrides.end()) {
+                    for (const auto &[s_idx, mid] : ov_it->second) {
+                        if (s_idx < eff.size()) {
+                            eff[s_idx] = mid;
+                        }
+                    }
+                }
+                std::vector<std::uint64_t> key;
+                key.reserve(eff.size());
+                for (const MaterialId m : eff) {
+                    key.push_back(m.value);
+                }
+                auto &vg = variants[key];
+                if (vg.eff_slots.empty()) {
+                    vg.eff_slots = std::move(eff);
+                }
+                vg.inst_indices.push_back(i_idx);
+            }
+
+            const std::size_t num_variants = variants.size();
+            std::size_t v_idx = 0u;
+            for (auto &[v_key, vg] : variants) {
+                static_cast<void>(v_key);
+                TriangleMeshDesc emitted =
+                    (v_idx + 1u == num_variants) ? std::move(b.mesh) : b.mesh;
+                compact_mesh_material_slots(emitted, vg.eff_slots);
+                if (b.has_uvs && emitted.uv_layers.empty()) {
+                    emitted.uv_layers["st"] = emitted.uv;
+                }
+                const std::uint64_t ntris = emitted.triangles.size();
+                out.stats.emitted_triangles += ntris;
+                const contract::GeometryId gid{_next_id++};
+                delta.emplace<contract::UpsertGeometry>(gid, std::move(emitted));
+                _geometry_ids.try_emplace(pg.proto_key, gid);
+                ++out.stats.emitted_geometries;
+
+                for (const std::size_t i_idx : vg.inst_indices) {
+                    const auto &inst_rec = pg.instances[i_idx];
+                    contract::InstanceDesc inst;
+                    inst.name = inst_rec.inst_root_path;
+                    inst.geometry = gid;
+                    inst.transform = inst_rec.world_core;
+                    const contract::InstanceId iid{_next_id++};
+                    delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                    _instance_ids.try_emplace(inst_rec.inst_root_path, iid);
+                    ++out.stats.emitted_instances;
+                }
+                ++v_idx;
+            }
+        }
+    }
+
+    // Flush merged static mesh buckets.
+    for (auto &[key, bucket_vec] : merge_buckets) {
+        (void)key;
+        for (auto &b : bucket_vec) {
+            if (b.mesh.triangles.empty()) {
+                continue;
+            }
+            if (b.has_uvs && b.mesh.uv_layers.empty()) {
+                b.mesh.uv_layers["st"] = b.mesh.uv;
+            }
+            out.stats.emitted_triangles += b.mesh.triangles.size();
+            const contract::GeometryId gid{_next_id++};
+            const contract::InstanceId iid{_next_id++};
+            const std::string reg_key =
+                (b.prim_count == 1u) ? b.first_prim_path : b.name;
+            delta.emplace<contract::UpsertGeometry>(gid, std::move(b.mesh));
+            _geometry_ids.emplace(reg_key, gid);
+            ++out.stats.emitted_geometries;
+
+            contract::InstanceDesc inst;
+            inst.name = reg_key;
+            inst.geometry = gid;
+            inst.transform = Mat4f{};
+            delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+            _instance_ids.try_emplace(reg_key, iid);
+            ++out.stats.emitted_instances;
+        }
+    }
+
+    // Emit dual or single DomeLight world shader.
+    if (!domes.empty()) {
+        const DomeLightRecord *env_dome = nullptr;
+        const DomeLightRecord *cam_dome = nullptr;
+        for (const auto &d : domes) {
+            const bool looks_cam =
+                (d.cam_vis && *d.cam_vis == 1) || d.excludes_root ||
+                to_lower_ascii(d.name).find("cam") != std::string::npos;
+            const bool looks_env =
+                (d.cam_vis && *d.cam_vis == 0) ||
+                to_lower_ascii(d.name).find("env") != std::string::npos;
+            if (looks_cam && !looks_env && cam_dome == nullptr) {
+                cam_dome = &d;
+            } else if (env_dome == nullptr) {
+                env_dome = &d;
+            } else if (cam_dome == nullptr) {
+                cam_dome = &d;
+            }
+        }
+        const contract::MaterialId wid{_next_id++};
+        if (env_dome != nullptr && cam_dome != nullptr) {
+            delta.emplace<contract::UpsertMaterial>(
+                wid,
+                dmb.build_dual_background(
+                    {.name = env_dome->name,
+                     .color = env_dome->color,
+                     .strength = env_dome->strength,
+                     .environment_image = env_dome->image,
+                     .environment_is_srgb = env_dome->is_srgb,
+                     .environment_rotation_rad = env_dome->rotation_rad},
+                    {.name = cam_dome->name,
+                     .color = cam_dome->color,
+                     .strength = cam_dome->strength,
+                     .environment_image = cam_dome->image,
+                     .environment_is_srgb = cam_dome->is_srgb,
+                     .environment_rotation_rad = cam_dome->rotation_rad}));
+        } else {
+            const DomeLightRecord &d =
+                (env_dome != nullptr) ? *env_dome : domes.front();
+            delta.emplace<contract::UpsertMaterial>(
+                wid,
+                dmb.build_background(
+                    {.name = d.name,
+                     .color = d.color,
+                     .strength = d.strength,
+                     .environment_image = d.image,
+                     .environment_is_srgb = d.is_srgb,
+                     .environment_rotation_rad = d.rotation_rad}));
+        }
+        delta.emplace<contract::SetWorldShader>(wid);
+        const DomeLightRecord *env_src =
+            (env_dome != nullptr) ? env_dome : &domes.front();
+        if (env_src->image) {
+            if (const auto pit = env_previews.find(env_src->image->value);
+                pit != env_previews.end() && !pit->second.pixels.empty()) {
+                contract::EnvironmentDesc ed;
+                ed.name = env_src->name;
+                ed.width = pit->second.width;
+                ed.height = pit->second.height;
+                ed.pixels = pit->second.pixels;
+                const Vec3f c = env_src->color;
+                if (c.x != 1.0f || c.y != 1.0f || c.z != 1.0f) {
+                    for (auto &px : ed.pixels) {
+                        px.x *= std::max(c.x, 0.0f);
+                        px.y *= std::max(c.y, 0.0f);
+                        px.z *= std::max(c.z, 0.0f);
+                    }
+                }
+                delta.emplace<contract::SetEnvironment>(std::move(ed));
+            }
+        }
+    } else {
+        const contract::MaterialId wid{_next_id++};
+        BackgroundMaterialParams default_bg;
+        default_bg.name = "UsdDefaultWorld";
+        default_bg.color = {0.03f, 0.03f, 0.03f};
+        default_bg.strength = 1.0f;
+        delta.emplace<contract::UpsertMaterial>(
+            wid, dmb.build_background(default_bg));
+        delta.emplace<contract::SetWorldShader>(wid);
+    }
+
+    if (preferred_camera) {
+        delta.emplace<contract::SetActiveCamera>(*preferred_camera);
+    } else if (!options.camera_name.empty()) {
+        out.diagnostics.push_back(
+            "Requested camera '" + options.camera_name +
+            "' not found; falling back to default camera");
+        if (first_camera) {
+            delta.emplace<contract::SetActiveCamera>(*first_camera);
+        }
+    } else if (first_camera) {
+        delta.emplace<contract::SetActiveCamera>(*first_camera);
+    }
+
+    out.stats.unknown_shader_ids.assign(
+        unknown_shaders.begin(), unknown_shaders.end());
+
+    const auto apply_res = _database.apply(delta);
+    const auto t_end = std::chrono::steady_clock::now();
+    out.stats.parse_ms =
+        std::chrono::duration<double, std::milli>(t_end - t_start).count();
+
+    if (!apply_res.committed) {
+        for (const auto &d : apply_res.diagnostics) {
+            out.diagnostics.push_back(d.message);
+        }
+        return out;
+    }
+
+    out.ok = true;
+    return out;
+#endif
+}
+
+}// namespace psycles::frontend_usd

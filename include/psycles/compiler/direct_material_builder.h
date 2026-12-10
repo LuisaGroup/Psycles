@@ -174,6 +174,10 @@ public:
 
     [[nodiscard]] contract::MaterialDesc build_background(
         const BackgroundMaterialParams &params) const;
+
+    [[nodiscard]] contract::MaterialDesc build_dual_background(
+        const BackgroundMaterialParams &env_params,
+        const BackgroundMaterialParams &cam_params) const;
 };
 
 }// namespace psycles::compiler

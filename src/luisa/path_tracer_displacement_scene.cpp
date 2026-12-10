@@ -588,13 +588,30 @@ MeshDisplacementSceneComponent::build(
                 luisa::span{upload.positions});
         }
     }
-    if (!scene->ooc_accel_cache || !scene->ooc_accel_cache->supported()) {
-        for (auto &resource : scene->geometries) {
-            mesh_build_list << resource.mesh.build();
-        }
-    }
     if (!mesh_build_list.empty()) {
-        stream << mesh_build_list.commit();
+        stream << mesh_build_list.commit() << synchronize();
+    }
+    if (!scene->ooc_accel_cache || !scene->ooc_accel_cache->supported()) {
+        constexpr std::uint64_t kMaxTrisPerBlasBatch = 4'000'000ull;
+        for (std::size_t start = 0u; start < scene->geometries.size();) {
+            luisa::compute::CommandList blas_batch;
+            std::uint64_t batch_tris = 0u;
+            std::size_t end = start;
+            while (end < scene->geometries.size()) {
+                const std::uint64_t geom_tris =
+                    end < uploads.size()
+                        ? static_cast<std::uint64_t>(uploads[end].triangles.size())
+                        : 0u;
+                if (end > start && batch_tris + geom_tris > kMaxTrisPerBlasBatch) {
+                    break;
+                }
+                blas_batch << scene->geometries[end].mesh.build();
+                batch_tris += geom_tris;
+                ++end;
+            }
+            stream << blas_batch.commit() << synchronize();
+            start = end;
+        }
     }
     return result;
 }

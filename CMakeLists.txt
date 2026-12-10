@@ -220,11 +220,29 @@ if(PSYCLES_ENABLE_USD)
             $<INSTALL_INTERFACE:include>)
     target_compile_features(psycles_frontend_usd PUBLIC cxx_std_20)
     target_link_libraries(psycles_frontend_usd PUBLIC Psycles::contract)
+    if(TARGET OpenImageIO::OpenImageIO)
+        target_compile_definitions(psycles_frontend_usd PRIVATE PSYCLES_USD_HAS_OIIO=1)
+        target_link_libraries(psycles_frontend_usd PRIVATE OpenImageIO::OpenImageIO)
+    endif()
     if(pxr_FOUND)
-        target_sources(psycles_frontend_usd PRIVATE
-            src/frontend_usd/hydra/hd_psycles_render_delegate.cpp)
+        if(TARGET hd)
+            target_sources(psycles_frontend_usd PRIVATE
+                src/frontend_usd/hydra/hd_psycles_render_delegate.cpp)
+            target_link_libraries(psycles_frontend_usd PRIVATE hd)
+        endif()
         target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)
-        target_link_libraries(psycles_frontend_usd PRIVATE hd tf gf sdf)
+        if(PXR_INCLUDE_DIRS)
+            target_include_directories(psycles_frontend_usd SYSTEM PRIVATE
+                ${PXR_INCLUDE_DIRS})
+        endif()
+        target_link_libraries(psycles_frontend_usd PRIVATE
+            usd usdGeom usdShade usdLux usdVol sdf gf tf vt ar plug work)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            set_source_files_properties(
+                src/frontend_usd/openusd_stage_loader.cpp
+                PROPERTIES COMPILE_OPTIONS
+                    "-Wno-deprecated-declarations;-Wno-unused-parameter;-Wno-conversion;-Wno-sign-conversion")
+        endif()
     endif()
     if(MSVC)
         target_compile_options(psycles_frontend_usd PRIVATE /W4 /permissive-)
@@ -2463,6 +2481,51 @@ if(PSYCLES_ENABLE_LUISA)
                         luisa-compute-backend-${_backend})
                 endif()
             endforeach()
+
+            if(TARGET Psycles::frontend_usd)
+                add_executable(
+                    psycles_render_usd_scene
+                    examples/render_usd_scene.cpp)
+                target_link_libraries(
+                    psycles_render_usd_scene
+                    PRIVATE
+                        Psycles::luisa_runtime
+                        Psycles::frontend_usd)
+                if(TARGET OpenImageIO::OpenImageIO)
+                    target_compile_definitions(
+                        psycles_render_usd_scene
+                        PRIVATE PSYCLES_USD_HAS_OIIO=1)
+                    target_link_libraries(
+                        psycles_render_usd_scene
+                        PRIVATE OpenImageIO::OpenImageIO)
+                endif()
+                if(WIN32)
+                    target_link_libraries(
+                        psycles_render_usd_scene
+                        PRIVATE dxgi psapi)
+                endif()
+                target_compile_features(
+                    psycles_render_usd_scene
+                    PRIVATE cxx_std_20)
+                set_target_properties(
+                    psycles_render_usd_scene
+                    PROPERTIES
+                        RUNTIME_OUTPUT_DIRECTORY
+                            "${CMAKE_BINARY_DIR}/bin")
+                if(MSVC)
+                    target_link_options(
+                        psycles_render_usd_scene
+                        PRIVATE
+                            /STACK:8388608)
+                endif()
+                foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                    if(TARGET luisa-compute-backend-${_backend})
+                        add_dependencies(
+                            psycles_render_usd_scene
+                            luisa-compute-backend-${_backend})
+                    endif()
+                endforeach()
+            endif()
 
             add_executable(
                 psycles_probe_nishita

@@ -893,10 +893,21 @@ struct OocAccelCache::Impl {
     }
     static constexpr std::byte kZeroPad[4096]{};
 
+    constexpr std::uint64_t kMaxTrisPerBuildBatch = 4'000'000ull;
     const std::size_t batch_size =
         std::max<std::size_t>(1u, options.build_batch_size);
-    for (std::size_t offset = 0u; offset < uncached.size(); offset += batch_size) {
-      const std::size_t end = std::min(uncached.size(), offset + batch_size);
+    for (std::size_t offset = 0u; offset < uncached.size();) {
+      std::size_t end = offset;
+      std::uint64_t batch_tris = 0u;
+      while (end < uncached.size() && (end - offset) < batch_size) {
+        const auto tris = static_cast<std::uint64_t>(
+            geometries[uncached[end]].triangle_count);
+        if (end > offset && batch_tris + tris > kMaxTrisPerBuildBatch) {
+          break;
+        }
+        batch_tris += tris;
+        ++end;
+      }
       const auto t_build0 = std::chrono::steady_clock::now();
       luisa::compute::CommandList build_cmds;
       for (std::size_t k = offset; k < end; ++k) {
@@ -1008,6 +1019,7 @@ struct OocAccelCache::Impl {
         res.mesh = luisa::compute::Mesh{};
       }
       stats.compile_export_ms += steady_ms_since(t_exp0);
+      offset = end;
     }
 
     if (pack_dirty && pack_ofs.is_open()) {

@@ -4,6 +4,8 @@
 #include <array>
 #include <limits>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace psycles::luisa_backend::detail {
 namespace {
@@ -153,6 +155,16 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     const compiler::cycles_svm::CompiledShaderTable &compilation,
     const std::map<contract::MaterialId, std::uint32_t> &material_shader_indices) {
     namespace abi = compiler::cycles_svm;
+    std::unordered_map<std::uint64_t, std::vector<contract::MaterialId>>
+        override_materials_by_geometry;
+    for (const auto &[instance_id, instance] : snapshot.instances) {
+        static_cast<void>(instance_id);
+        if (!instance.material_overrides.empty()) {
+            auto &dst = override_materials_by_geometry[instance.geometry.value];
+            dst.insert(dst.end(), instance.material_overrides.begin(),
+                       instance.material_overrides.end());
+        }
+    }
     const auto geometry_requests = [&](contract::GeometryId id, const auto &geometry) {
         std::set<std::uint64_t> requests;
         const auto append = [&](contract::MaterialId material) {
@@ -161,11 +173,9 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
             requests.insert(ids.begin(), ids.end());
         };
         for (const auto material : geometry.material_slots) { append(material); }
-        for (const auto &[instance_id, instance] : snapshot.instances) {
-            static_cast<void>(instance_id);
-            if (instance.geometry == id) {
-                for (const auto material : instance.material_overrides) { append(material); }
-            }
+        if (const auto iter = override_materials_by_geometry.find(id.value);
+            iter != override_materials_by_geometry.end()) {
+            for (const auto material : iter->second) { append(material); }
         }
         return requests;
     };

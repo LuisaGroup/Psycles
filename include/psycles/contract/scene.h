@@ -193,6 +193,7 @@ struct ImageDesc {
     ImageAlphaType alpha_type{ImageAlphaType::straight};
     std::uint32_t width{};
     std::uint32_t height{};
+    std::string source_path;
     std::vector<std::uint8_t> encoded_data;
     // An assigned image whose original loader could not obtain pixels.
     // Cycles keeps its ImageManager identity and sampler, but full-image
@@ -309,6 +310,9 @@ struct TriangleMeshDesc {
     // property. It gates shadow-terminator geometry offset and cannot be
     // reconstructed reliably from corner-normal values.
     std::vector<std::uint8_t> triangle_smooth;
+    // Optional per-triangle Ptex quad mapping: packed (ptex_face_id << 1) | tri_in_quad
+    // (0 for first triangle of a quad, 1 for second triangle of a split quad).
+    std::vector<std::uint32_t> triangle_ptex_face_data;
     // Face-domain ATTR_STD_RANDOM_PER_ISLAND values, already hashed with the
     // Cycles hash. This must not be interpolated across a triangle.
     std::vector<float> triangle_random_per_island;
@@ -333,6 +337,11 @@ enum class CurveShape : std::uint8_t {
     thick_linear
 };
 
+enum class CurveBasis : std::uint8_t {
+    catmull_rom,
+    bspline
+};
+
 struct CyclesCurveCompatMeta {
     // Curves and curve segments occupy independent Cycles primitive spaces;
     // neither offset may be reconstructed from triangle primitive offsets.
@@ -343,6 +352,7 @@ struct CyclesCurveCompatMeta {
 struct CurveGeometryDesc {
     std::string name;
     CurveShape shape{CurveShape::ribbon};
+    CurveBasis basis{CurveBasis::catmull_rom};
     // Cycles subdivides each Catmull-Rom key interval into 2^subdivisions
     // intersection intervals, clamped by its scene parameter range.
     std::uint32_t subdivisions{2u};

@@ -433,5 +433,90 @@ int main(int argc, char **argv) {
                   << backend << ")\n";
     }
 
+    // 4. Moana RenderMan Pxr* shader network lowering + render verification
+    {
+        UsdShaderNetwork net;
+        net.material_name = "MoanaPalmFrond";
+        net.material_inputs["baseColor"].value = Vec3f{0.28f, 0.52f, 0.16f};
+        net.material_inputs["roughness"].value = 0.4f;
+        net.material_inputs["specularTint"].value = 0.0f;
+        net.material_inputs["diffuseTransmission"].value = 0.3f;
+        net.material_inputs["surfaceMap"].value = UsdShaderAsset{"frond.ptx"};
+
+        auto &cc = net.add_node("CC", "PxrColorCorrect");
+        cc.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
+        cc.inputs["inputRGB"].connection = UsdShaderConnection{"__material__", "baseColor"};
+
+        auto &ptex = net.add_node("PtexTex", "PxrPtexture");
+        ptex.inputs["filename"].connection = UsdShaderConnection{"__material__", "surfaceMap"};
+
+        auto &blend = net.add_node("Blend", "PxrBlend");
+        blend.inputs["operation"].value = std::int64_t{19};
+        blend.inputs["bottomRGB"].connection = UsdShaderConnection{"CC", "resultRGB"};
+        blend.inputs["topRGB"].connection = UsdShaderConnection{"PtexTex", "resultRGB"};
+        blend.inputs["topA"].value = 0.2f;
+
+        auto &tf3 = net.add_node("TF3", "PxrToFloat3");
+        tf3.inputs["inputR"].connection = UsdShaderConnection{"Blend", "resultR"};
+        tf3.inputs["inputG"].connection = UsdShaderConnection{"Blend", "resultG"};
+        tf3.inputs["inputB"].connection = UsdShaderConnection{"Blend", "resultB"};
+
+        auto &bump = net.add_node("Bump", "PxrBump");
+        bump.inputs["inputBump"].connection = UsdShaderConnection{"PtexTex", "resultR"};
+        bump.inputs["scale"].value = 0.5f;
+
+        auto &bsdf = net.add_node("Bsdf", "PxrDisneyBsdf");
+        bsdf.inputs["baseColor"].connection = UsdShaderConnection{"TF3", "resultRGB"};
+        bsdf.inputs["roughness"].connection = UsdShaderConnection{"__material__", "roughness"};
+        bsdf.inputs["specularTint"].connection = UsdShaderConnection{"__material__", "specularTint"};
+        bsdf.inputs["anisotropic"].connection = UsdShaderConnection{"__material__", "unauthored"};
+        bsdf.inputs["diffTrans"].connection = UsdShaderConnection{"__material__", "diffuseTransmission"};
+        bsdf.inputs["bumpNormal"].connection = UsdShaderConnection{"Bump", "resultN"};
+        net.surface_output = UsdShaderConnection{"Bsdf", "bxdf_out"};
+
+        const auto lowered = usd_fe.lower(net);
+        expect(lowered.ok(), "Moana PxrDisneyBsdf + PxrColorCorrect + PxrBlend + PxrBump lowering failed");
+        const auto st_moana = render_single_object_scene(
+            renderer, *lowered.material, false, {0.1f, 0.1f, 0.1f}, true, SpectrumKind::srgb);
+        expect(st_moana.mean_g > st_moana.mean_b * 1.2 && st_moana.mean_g > 0.02,
+               "Moana frond PxrDisneyBsdf render should remain greenish and sunlit");
+        std::cout << "[PASS] Moana PxrDisneyBsdf network (" << backend << "): rgb=("
+                  << st_moana.mean_r << ", " << st_moana.mean_g << ", " << st_moana.mean_b << ")\n";
+    }
+
+    // 5. PxrSurface (osOcean water) & PxrVolume
+    {
+        UsdShaderNetwork water;
+        water.material_name = "OceanWater";
+        auto &cc_dt = water.add_node("CC_dt", "PxrColorCorrect");
+        cc_dt.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
+        cc_dt.inputs["inputRGB"].value = Vec3f{0.37f, 0.9f, 0.64f};
+        auto &surf = water.add_node("Water", "PxrSurface");
+        surf.inputs["diffuseGain"].value = 0.0f;
+        surf.inputs["diffuseTransmitColor"].connection = UsdShaderConnection{"CC_dt", "resultRGB"};
+        surf.inputs["diffuseTransmitGain"].value = 0.4f;
+        surf.inputs["glassIor"].value = 1.33f;
+        surf.inputs["glassRoughness"].value = 0.001f;
+        surf.inputs["reflectionGain"].value = 1.0f;
+        surf.inputs["refractionGain"].value = 1.0f;
+        water.surface_output = UsdShaderConnection{"Water", "bxdf_out"};
+        const auto w_res = usd_fe.lower(water);
+        expect(w_res.ok(), "PxrSurface water lowering failed");
+        const auto st_water = render_single_object_scene(
+            renderer, *w_res.material, true, {0.2f, 0.25f, 0.35f}, true, SpectrumKind::srgb);
+        expect(st_water.mean_lum() > 0.02, "PxrSurface water render failed");
+
+        UsdShaderNetwork vol;
+        vol.material_name = "DeepWaterVol";
+        auto &pv = vol.add_node("Vol", "PxrVolume");
+        pv.inputs["diffuseColor"].value = Vec3f{0.2f, 0.6f, 0.5f};
+        pv.inputs["densityFloatPrimVar"].value = std::string{"density"};
+        vol.surface_output = UsdShaderConnection{"Vol", "bxdf_out"};
+        const auto v_res = usd_fe.lower(vol);
+        expect(v_res.ok() && v_res.material->shader.root(ShaderDomain::volume).has_value(),
+               "PxrVolume lowering failed to produce volume root");
+        std::cout << "[PASS] Moana PxrSurface & PxrVolume (" << backend << ")\n";
+    }
+
     return 0;
 }

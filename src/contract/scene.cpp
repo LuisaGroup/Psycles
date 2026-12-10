@@ -59,8 +59,9 @@ template<typename Id>
                 }
             }
         } else {
-            if (!image.load_failed && (image.width == 0u || image.height == 0u ||
-                image.encoded_data.empty())) {
+            if (!image.load_failed &&
+                (image.width == 0u || image.height == 0u ||
+                 (image.encoded_data.empty() && image.source_path.empty()))) {
                 diagnose(
                     SceneDiagnosticCode::invalid_reference,
                     "image '" + image.name +

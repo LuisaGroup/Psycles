@@ -49,6 +49,7 @@ struct UsdShaderNetwork {
     std::optional<UsdShaderConnection> surface_output;
     std::optional<UsdShaderConnection> volume_output;
     std::optional<UsdShaderConnection> displacement_output;
+    std::map<std::string, UsdShaderInput, std::less<>> material_inputs;
     std::vector<UsdShaderNode> nodes;
 
     [[nodiscard]] UsdShaderNode *find_node(std::string_view node_name) noexcept;
@@ -61,6 +62,11 @@ using UsdImageResolver = std::function<std::optional<contract::ImageId>(
     std::string_view asset_path,
     contract::ImageColorSpace color_space)>;
 
+struct UsdMaterialLowerOptions {
+    bool enable_ptex_textures{false};
+    float meters_per_unit{1.0f};
+};
+
 class UsdMaterialFrontend final : public ShaderGraphFrontend {
 public:
     [[nodiscard]] std::string_view frontend_name() const noexcept override {
@@ -69,12 +75,17 @@ public:
 
     [[nodiscard]] std::string_view
     frontend_description() const noexcept override {
-        return "OpenUSD UsdPreviewSurface, MaterialX/OpenPBR, and OSL frontend";
+        return "OpenUSD UsdPreviewSurface, MaterialX/OpenPBR, RenderMan, and OSL frontend";
     }
 
     [[nodiscard]] ShaderFrontendResult lower(
         const UsdShaderNetwork &network,
         const UsdImageResolver &image_resolver = {}) const;
+
+    [[nodiscard]] ShaderFrontendResult lower(
+        const UsdShaderNetwork &network,
+        const UsdImageResolver &image_resolver,
+        const UsdMaterialLowerOptions &options) const;
 };
 
 }// namespace psycles::compiler

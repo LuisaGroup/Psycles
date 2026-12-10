@@ -456,4 +456,90 @@ contract::MaterialDesc DirectMaterialBuilder::build_background(
         .shader = std::move(graph)};
 }
 
+contract::MaterialDesc DirectMaterialBuilder::build_dual_background(
+    const BackgroundMaterialParams &env_params,
+    const BackgroundMaterialParams &cam_params) const {
+    ShaderGraph graph;
+    auto make_bg_closure = [&](const BackgroundMaterialParams &params,
+                               std::string_view prefix) -> OutputRef {
+        const auto pfx = std::string{prefix};
+        const auto bg = graph.add_node(node_type::background, pfx + "Background");
+        static_cast<void>(
+            graph.set_input(bg, "Color", SocketValue::color(params.color)));
+        static_cast<void>(
+            graph.set_input(bg, "Strength", SocketValue::floating(params.strength)));
+
+        if (params.environment_image) {
+            const auto tc =
+                graph.add_node(node_type::texture_coordinate, pfx + "EnvTexCoord");
+            const auto env =
+                graph.add_node(node_type::environment_texture, pfx + "EnvironmentTexture");
+            static_cast<void>(graph.set_property(
+                env, "Image",
+                SocketValue::unsigned_integer(params.environment_image->value)));
+            static_cast<void>(graph.set_property(
+                env, "Interpolation", SocketValue::string("Linear")));
+            static_cast<void>(graph.set_property(
+                env, "Projection", SocketValue::string("EQUIRECTANGULAR")));
+            static_cast<void>(graph.set_property(
+                env, "ColorSpace",
+                SocketValue::string(params.environment_is_srgb ? "sRGB" : "Linear")));
+
+            const auto p2v = graph.add_node(
+                node_type::point_to_vector, pfx + "EnvPointToVec");
+            static_cast<void>(graph.connect(
+                OutputRef{.node = tc, .socket = "Generated"}, p2v, "Point"));
+            OutputRef coord_out{.node = p2v, .socket = "Vector"};
+            if (params.environment_rotation_rad.x != 0.0f ||
+                params.environment_rotation_rad.y != 0.0f ||
+                params.environment_rotation_rad.z != 0.0f) {
+                const auto map = graph.add_node(node_type::mapping, pfx + "EnvMapping");
+                static_cast<void>(graph.set_property(
+                    map, "VectorType", SocketValue::string("VECTOR")));
+                static_cast<void>(graph.set_input(
+                    map, "Rotation",
+                    SocketValue::vector(params.environment_rotation_rad)));
+                static_cast<void>(graph.connect(coord_out, map, "Vector"));
+                coord_out = OutputRef{.node = map, .socket = "Vector"};
+            }
+            static_cast<void>(graph.connect(coord_out, env, "Vector"));
+
+            const bool has_tint = params.color.x != 1.0f ||
+                                  params.color.y != 1.0f ||
+                                  params.color.z != 1.0f;
+            if (has_tint) {
+                const auto mul =
+                    graph.add_node(node_type::multiply_color, pfx + "EnvTint");
+                static_cast<void>(graph.set_input(
+                    mul, "B", SocketValue::color(params.color)));
+                static_cast<void>(graph.set_input(
+                    mul, "Factor", SocketValue::floating(1.0f)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = env, .socket = "Color"}, mul, "A"));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mul, .socket = "Color"}, bg, "Color"));
+            } else {
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = env, .socket = "Color"}, bg, "Color"));
+            }
+        }
+        return OutputRef{.node = bg, .socket = "Closure"};
+    };
+
+    const OutputRef env_closure = make_bg_closure(env_params, "Env_");
+    const OutputRef cam_closure = make_bg_closure(cam_params, "Cam_");
+    const auto lp = graph.add_node(node_type::light_path, "DualWorldLightPath");
+    const auto mix = graph.add_node(node_type::mix_closure, "DualWorldMix");
+    static_cast<void>(graph.connect(
+        OutputRef{.node = lp, .socket = "IsCameraRay"}, mix, "Factor"));
+    static_cast<void>(graph.connect(env_closure, mix, "A"));
+    static_cast<void>(graph.connect(cam_closure, mix, "B"));
+
+    graph.set_root(ShaderDomain::surface,
+                   OutputRef{.node = mix, .socket = "Closure"});
+    return contract::MaterialDesc{
+        .name = env_params.name.empty() ? "DualWorld" : env_params.name,
+        .shader = std::move(graph)};
+}
+
 }// namespace psycles::compiler

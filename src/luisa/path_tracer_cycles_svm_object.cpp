@@ -9,8 +9,10 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -134,7 +136,8 @@ curve_bounds(const contract::CurveGeometryDesc &geometry,
 template <typename Geometry>
 [[nodiscard]] bool
 geometry_has_volume(const contract::SceneSnapshot &snapshot,
-                    contract::GeometryId geometry_id, const Geometry &geometry,
+                    const Geometry &geometry,
+                    std::span<const contract::MaterialId> override_materials,
                     bool &has_volume, std::string &diagnostic) {
   has_volume = false;
   for (const auto material : geometry.material_slots) {
@@ -145,15 +148,9 @@ geometry_has_volume(const contract::SceneSnapshot &snapshot,
   // Cycles Geometry::used_shaders is shared by every user. Instance overrides
   // therefore contribute to one geometry-level union, not an object-local
   // volume flag.
-  for (const auto &[instance_id, instance] : snapshot.instances) {
-    static_cast<void>(instance_id);
-    if (instance.geometry != geometry_id) {
-      continue;
-    }
-    for (const auto material : instance.material_overrides) {
-      if (!material_has_volume(snapshot, material, has_volume, diagnostic)) {
-        return false;
-      }
+  for (const auto material : override_materials) {
+    if (!material_has_volume(snapshot, material, has_volume, diagnostic)) {
+      return false;
     }
   }
   return true;
@@ -356,18 +353,39 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
                   "wrong instance extent");
   }
 
+  std::unordered_map<std::uint64_t, std::vector<contract::MaterialId>>
+      override_materials_by_geometry;
+  for (const auto &[instance_id, instance] : snapshot.instances) {
+    static_cast<void>(instance_id);
+    if (!instance.material_overrides.empty()) {
+      auto &dst = override_materials_by_geometry[instance.geometry.value];
+      dst.insert(dst.end(), instance.material_overrides.begin(),
+                 instance.material_overrides.end());
+    }
+  }
+  const auto lookup_override_materials = [&](contract::GeometryId id)
+      -> std::span<const contract::MaterialId> {
+    if (const auto iter = override_materials_by_geometry.find(id.value);
+        iter != override_materials_by_geometry.end()) {
+      return iter->second;
+    }
+    return {};
+  };
+
   std::map<contract::GeometryId, bool> geometry_volumes;
   std::string diagnostic;
   for (const auto &[id, geometry] : snapshot.geometries) {
     bool has_volume = false;
-    if (!geometry_has_volume(snapshot, id, geometry, has_volume, diagnostic)) {
+    if (!geometry_has_volume(snapshot, geometry, lookup_override_materials(id),
+                             has_volume, diagnostic)) {
       return reject(std::move(diagnostic));
     }
     geometry_volumes.emplace(id, has_volume);
   }
   for (const auto &[id, geometry] : snapshot.curve_geometries) {
     bool has_volume = false;
-    if (!geometry_has_volume(snapshot, id, geometry, has_volume, diagnostic)) {
+    if (!geometry_has_volume(snapshot, geometry, lookup_override_materials(id),
+                             has_volume, diagnostic)) {
       return reject(std::move(diagnostic));
     }
     geometry_volumes.emplace(id, has_volume);

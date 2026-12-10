@@ -3,6 +3,7 @@
 #include <psycles/compiler/core_nodes.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <map>
@@ -244,6 +245,7 @@ class UsdLoweringContext {
 public:
     const UsdShaderNetwork &network;
     const UsdImageResolver &image_resolver;
+    UsdMaterialLowerOptions options{};
     ShaderGraph graph;
     std::vector<ShaderFrontendDiagnostic> diagnostics;
     std::map<std::pair<std::string, std::string>, TypedOutput> value_cache;
@@ -251,10 +253,43 @@ public:
     std::map<std::string, NodeId, std::less<>> sep_nodes;
     std::set<std::string, std::less<>> active_stack;
     std::uint64_t synthetic_image_id{1000000u};
+    std::uint64_t helper_seq{0u};
     float dispersion_abbe{0.0f};
 
-    UsdLoweringContext(const UsdShaderNetwork &net, const UsdImageResolver &res)
-        : network{net}, image_resolver{res} {}
+    UsdLoweringContext(
+        const UsdShaderNetwork &net,
+        const UsdImageResolver &res,
+        const UsdMaterialLowerOptions &opts = {})
+        : network{net}, image_resolver{res}, options{opts} {}
+
+    [[nodiscard]] std::string unique_name(std::string_view base) {
+        return std::string{base} + "_" + std::to_string(helper_seq++);
+    }
+
+    [[nodiscard]] static std::string_view strip_inputs_prefix(
+        std::string_view name) noexcept {
+        constexpr std::string_view kPrefix = "inputs:";
+        if (name.starts_with(kPrefix)) {
+            return name.substr(kPrefix.size());
+        }
+        return name;
+    }
+
+    [[nodiscard]] const UsdShaderInput *find_material_input(
+        std::string_view raw_name) const noexcept {
+        if (const auto it = network.material_inputs.find(raw_name);
+            it != network.material_inputs.end()) {
+            return &it->second;
+        }
+        const auto stripped = strip_inputs_prefix(raw_name);
+        if (stripped != raw_name) {
+            if (const auto it = network.material_inputs.find(stripped);
+                it != network.material_inputs.end()) {
+                return &it->second;
+            }
+        }
+        return nullptr;
+    }
 
     void add_error(std::string msg, std::string node = {}, std::string input = {}) {
         diagnostics.push_back(ShaderFrontendDiagnostic{
@@ -263,9 +298,70 @@ public:
             .input_name = std::move(input)});
     }
 
+    [[nodiscard]] std::optional<TypedOutput> lower_material_input(
+        std::string_view raw_param,
+        ImageColorSpace suggested_colorspace) {
+        const auto param = strip_inputs_prefix(raw_param);
+        const auto cache_key =
+            std::make_pair(std::string{"__material__"}, std::string{param});
+        if (const auto it = value_cache.find(cache_key);
+            it != value_cache.end()) {
+            return it->second;
+        }
+        const auto *mat_in = find_material_input(param);
+        if (mat_in == nullptr || (!mat_in->connection && !mat_in->value)) {
+            // Unauthored material interface inputs fall back to shader defaults.
+            return std::nullopt;
+        }
+        const std::string stack_key = "__material__:" + std::string{param};
+        if (active_stack.contains(stack_key)) {
+            add_error("Cycle detected at USD material input '" +
+                          std::string{param} + "'",
+                      network.material_name,
+                      std::string{param});
+            return std::nullopt;
+        }
+        active_stack.insert(stack_key);
+        std::optional<TypedOutput> res;
+        if (mat_in->connection) {
+            res = lower_connection(*mat_in->connection, suggested_colorspace);
+        } else if (mat_in->value) {
+            if (const auto *v3 = std::get_if<Vec3f>(&*mat_in->value)) {
+                const auto cid = graph.add_node(
+                    node_type::constant_color,
+                    unique_name("mat_" + std::string{param}));
+                static_cast<void>(
+                    graph.set_input(cid, "Color", SocketValue::color(*v3)));
+                res = TypedOutput{
+                    OutputRef{.node = cid, .socket = "Color"},
+                    SocketType::color};
+            } else if (std::holds_alternative<UsdShaderAsset>(*mat_in->value) ||
+                       std::holds_alternative<std::string>(*mat_in->value)) {
+                res = std::nullopt;
+            } else if (const auto f = value_as_float(*mat_in->value)) {
+                const auto fid = graph.add_node(
+                    node_type::constant_float,
+                    unique_name("mat_" + std::string{param}));
+                static_cast<void>(
+                    graph.set_input(fid, "Value", SocketValue::floating(*f)));
+                res = TypedOutput{
+                    OutputRef{.node = fid, .socket = "Value"},
+                    SocketType::floating};
+            }
+        }
+        active_stack.erase(stack_key);
+        if (res) {
+            value_cache.emplace(cache_key, *res);
+        }
+        return res;
+    }
+
     [[nodiscard]] std::optional<TypedOutput> lower_connection(
         const UsdShaderConnection &conn,
         ImageColorSpace suggested_colorspace = ImageColorSpace::data) {
+        if (conn.node.empty() || conn.node == "__material__") {
+            return lower_material_input(conn.output, suggested_colorspace);
+        }
         const auto cache_key = std::make_pair(conn.node, conn.output);
         if (const auto it = value_cache.find(cache_key);
             it != value_cache.end()) {
@@ -624,6 +720,21 @@ public:
                 OutputRef{.node = f, .socket = "Value"},
                 SocketType::floating};
         }
+        if (sid == "PxrPtexture" || sid == "HwPtexTexture_1") {
+            return lower_pxr_ptexture(node, out_name, suggested_cs);
+        }
+        if (sid == "PxrColorCorrect") {
+            return lower_pxr_color_correct(node, out_name, suggested_cs);
+        }
+        if (sid == "PxrBlend") {
+            return lower_pxr_blend(node, out_name, suggested_cs);
+        }
+        if (sid == "PxrToFloat3") {
+            return lower_pxr_to_float3(node, out_name);
+        }
+        if (sid == "PxrBump") {
+            return lower_pxr_bump(node);
+        }
         if (sid == "ND_osl_script" || sid == "osl_script") {
             const auto osl = add_osl_script_node(node, false);
             if (!osl) return std::nullopt;
@@ -635,6 +746,386 @@ public:
         add_error("Unsupported USD/MaterialX value shaderId '" + sid + "'",
                   node.name);
         return std::nullopt;
+    }
+
+    [[nodiscard]] const UsdShaderInput *resolve_direct_material_input(
+        const UsdShaderInput *in) const noexcept {
+        int guard = 0;
+        const UsdShaderInput *cur = in;
+        while (cur != nullptr && cur->connection &&
+               (cur->connection->node.empty() ||
+                cur->connection->node == "__material__") &&
+               guard++ < 8) {
+            cur = find_material_input(cur->connection->output);
+        }
+        return cur;
+    }
+
+    [[nodiscard]] std::optional<float> resolved_constant_float(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> names) const noexcept {
+        const auto *in = find_any_input(node, names);
+        const auto *resolved = resolve_direct_material_input(in);
+        if (resolved == nullptr) return std::nullopt;
+        if (resolved->connection) return std::nullopt;
+        if (resolved->value) return value_as_float(*resolved->value);
+        return std::nullopt;
+    }
+
+    [[nodiscard]] std::optional<Vec3f> resolved_constant_vec3(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> names) const noexcept {
+        const auto *in = find_any_input(node, names);
+        const auto *resolved = resolve_direct_material_input(in);
+        if (resolved == nullptr) return std::nullopt;
+        if (resolved->connection) return std::nullopt;
+        if (resolved->value) return value_as_vec3(*resolved->value);
+        return std::nullopt;
+    }
+
+    [[nodiscard]] std::optional<std::int64_t> resolved_constant_int(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> names) const noexcept {
+        const auto *in = find_any_input(node, names);
+        const auto *resolved = resolve_direct_material_input(in);
+        if (resolved == nullptr) return std::nullopt;
+        if (resolved->connection) return std::nullopt;
+        if (resolved->value) return value_as_int(*resolved->value);
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool has_resolvable_connection(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> names) const noexcept {
+        const auto *in = find_any_input(node, names);
+        if (in == nullptr || !in->connection) return false;
+        if (in->connection->node.empty() ||
+            in->connection->node == "__material__") {
+            const auto *resolved = resolve_direct_material_input(in);
+            return resolved != nullptr &&
+                   (resolved->connection || resolved->value);
+        }
+        return true;
+    }
+
+    [[nodiscard]] std::optional<std::string> resolved_asset_path(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> names) const {
+        const auto *in = find_any_input(node, names);
+        const auto *resolved = resolve_direct_material_input(in);
+        if (resolved != nullptr && resolved->value) {
+            return value_as_string(*resolved->value);
+        }
+        if (in != nullptr && in->value) {
+            return value_as_string(*in->value);
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] TypedOutput extract_channel_output(
+        NodeId src_node,
+        std::string_view src_socket,
+        std::string_view cache_key,
+        std::string_view out_name) {
+        const auto lo = to_lower(out_name);
+        std::string comp;
+        if (lo == "resultr" || lo == "r") comp = "R";
+        else if (lo == "resultg" || lo == "g") comp = "G";
+        else if (lo == "resultb" || lo == "b") comp = "B";
+        if (!comp.empty()) {
+            const std::string sep_key = std::string{cache_key} + "_chan";
+            NodeId sep{};
+            if (const auto sit = sep_nodes.find(sep_key);
+                sit != sep_nodes.end()) {
+                sep = sit->second;
+            } else {
+                sep = graph.add_node(
+                    node_type::separate_color, unique_name("sep_" + sep_key));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = src_node, .socket = std::string{src_socket}},
+                    sep, "Color"));
+                sep_nodes.emplace(sep_key, sep);
+            }
+            return TypedOutput{
+                OutputRef{.node = sep, .socket = comp},
+                SocketType::floating};
+        }
+        return TypedOutput{
+            OutputRef{.node = src_node, .socket = std::string{src_socket}},
+            SocketType::color};
+    }
+
+    [[nodiscard]] std::optional<TypedOutput> lower_pxr_ptexture(
+        const UsdShaderNode &node,
+        std::string_view out_name,
+        ImageColorSpace suggested_cs) {
+        const Vec3f missing =
+            resolved_constant_vec3(node, {"missingColor"})
+                .value_or(Vec3f{0.5f, 0.5f, 0.5f});
+
+        if (!options.enable_ptex_textures) {
+            Vec3f fallback_col = missing;
+            if (!resolved_constant_vec3(node, {"missingColor"})) {
+                const auto lo_name = to_lower(node.name);
+                const auto lo_out = to_lower(out_name);
+                const bool is_utility =
+                    lo_out == "resultr" || lo_out == "r" ||
+                    lo_name.find("disp") != std::string::npos ||
+                    lo_name.find("bump") != std::string::npos ||
+                    lo_name.find("normal") != std::string::npos ||
+                    lo_name.find("mask") != std::string::npos ||
+                    lo_name.find("mulch") != std::string::npos;
+                if (!is_utility) {
+                    if (const auto *bc_in = find_material_input("baseColor");
+                        bc_in != nullptr && bc_in->value) {
+                        if (const auto bc = value_as_vec3(*bc_in->value)) {
+                            const bool is_disney_sentinel =
+                                bc->x > 0.99f && bc->y < 0.01f &&
+                                (bc->z < 0.01f || bc->z > 0.99f);
+                            if (!is_disney_sentinel) {
+                                fallback_col = *bc;
+                            }
+                        }
+                    }
+                }
+            }
+            const auto cid = graph.add_node(
+                node_type::constant_color, unique_name(node.name + "_ptex_fb"));
+            static_cast<void>(
+                graph.set_input(cid, "Color", SocketValue::color(fallback_col)));
+            return extract_channel_output(
+                cid, "Color", node.name + "_ptex_fb", out_name);
+        }
+
+        const auto asset_path = resolved_asset_path(node, {"filename", "file"});
+        if (!asset_path || asset_path->empty()) {
+            const auto cid = graph.add_node(
+                node_type::constant_color, unique_name(node.name + "_ptex_empty"));
+            static_cast<void>(
+                graph.set_input(cid, "Color", SocketValue::color(missing)));
+            return extract_channel_output(
+                cid, "Color", node.name + "_ptex_empty", out_name);
+        }
+
+        const std::int64_t linearize =
+            resolved_constant_int(node, {"linearize"}).value_or(0);
+        const ImageColorSpace cs = (linearize != 0)
+                                       ? ImageColorSpace::srgb
+                                       : (node.shader_id == "HwPtexTexture_1"
+                                              ? ImageColorSpace::srgb
+                                              : suggested_cs);
+        const auto image_id = resolve_image(*asset_path, cs, node.name);
+        if (!image_id) {
+            return std::nullopt;
+        }
+        NodeId tex_id{};
+        if (const auto it = tex_nodes.find(node.name); it != tex_nodes.end()) {
+            tex_id = it->second;
+        } else {
+            tex_id = graph.add_node(node_type::image_texture, node.name);
+            static_cast<void>(graph.set_property(
+                tex_id, "Image", SocketValue::unsigned_integer(image_id->value)));
+            static_cast<void>(graph.set_property(
+                tex_id, "ColorSpace",
+                SocketValue::string(cs == ImageColorSpace::srgb ? "sRGB" : "Non-Color")));
+            static_cast<void>(graph.set_property(
+                tex_id, "Extension", SocketValue::string("EXTEND")));
+            static_cast<void>(graph.set_property(
+                tex_id, "Interpolation", SocketValue::string("Linear")));
+            static_cast<void>(graph.set_property(
+                tex_id, "Projection", SocketValue::string("FLAT")));
+            static_cast<void>(graph.set_property(
+                tex_id, "ProjectionBlend", SocketValue::floating(0.0f)));
+            static_cast<void>(graph.set_property(
+                tex_id, "UnassociateAlpha", SocketValue::boolean(false)));
+            const auto uv = graph.add_node(
+                node_type::uv_map, unique_name(node.name + "_uv"));
+            const auto p2v = graph.add_node(
+                node_type::point_to_vector, unique_name(node.name + "_p2v"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = uv, .socket = "UV"}, p2v, "Point"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = p2v, .socket = "Vector"}, tex_id, "Vector"));
+            tex_nodes.emplace(node.name, tex_id);
+        }
+        return extract_channel_output(tex_id, "Color", node.name, out_name);
+    }
+
+    [[nodiscard]] std::optional<TypedOutput> lower_pxr_color_correct(
+        const UsdShaderNode &node,
+        std::string_view out_name,
+        ImageColorSpace suggested_cs) {
+        const Vec3f gamma_vec =
+            resolved_constant_vec3(node, {"gamma"})
+                .value_or(Vec3f{1.0f, 1.0f, 1.0f});
+        const bool uniform =
+            std::abs(gamma_vec.x - gamma_vec.y) <= 1.0e-5f &&
+            std::abs(gamma_vec.y - gamma_vec.z) <= 1.0e-5f;
+        const bool is_identity =
+            uniform && std::abs(gamma_vec.x - 1.0f) <= 1.0e-5f;
+
+        if (is_identity) {
+            const auto *in = find_any_input(node, {"inputRGB", "input"});
+            if (in != nullptr && in->connection) {
+                if (const auto out =
+                        lower_connection(*in->connection, suggested_cs)) {
+                    const auto col = convert_output(
+                        graph, *out, SocketType::color, node.name);
+                    return extract_channel_output(
+                        col.ref.node, col.ref.socket, node.name, out_name);
+                }
+            }
+            const auto cid = graph.add_node(
+                node_type::constant_color, unique_name(node.name + "_pass"));
+            bind_color_input(node, {"inputRGB", "input"}, cid, "Color",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            return extract_channel_output(cid, "Color", node.name, out_name);
+        }
+
+        if (uniform) {
+            const float inv_gamma = 1.0f / std::max(gamma_vec.x, 1.0e-5f);
+            const auto gnode = graph.add_node(
+                node_type::gamma_color, unique_name(node.name));
+            bind_color_input(node, {"inputRGB", "input"}, gnode, "Color",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            static_cast<void>(graph.set_input(
+                gnode, "Gamma", SocketValue::floating(inv_gamma)));
+            return extract_channel_output(gnode, "Color", node.name, out_name);
+        }
+
+        const auto sep = graph.add_node(
+            node_type::separate_color, unique_name(node.name + "_sep"));
+        bind_color_input(node, {"inputRGB", "input"}, sep, "Color",
+                         {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+        const auto comb = graph.add_node(
+            node_type::combine_color, unique_name(node.name + "_comb"));
+        const std::array<std::pair<std::string_view, float>, 3u> chans{{
+            {"R", gamma_vec.x},
+            {"G", gamma_vec.y},
+            {"B", gamma_vec.z},
+        }};
+        for (const auto &[cname, g] : chans) {
+            const auto pw = graph.add_node(
+                node_type::math, unique_name(node.name + "_pw"));
+            static_cast<void>(
+                graph.set_property(pw, "Operation", SocketValue::string("POWER")));
+            static_cast<void>(
+                graph.set_property(pw, "Clamp", SocketValue::boolean(false)));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = sep, .socket = std::string{cname}}, pw, "A"));
+            static_cast<void>(graph.set_input(
+                pw, "B", SocketValue::floating(1.0f / std::max(g, 1.0e-5f))));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = pw, .socket = "Value"}, comb, std::string{cname}));
+        }
+        return extract_channel_output(comb, "Color", node.name, out_name);
+    }
+
+    [[nodiscard]] std::optional<TypedOutput> lower_pxr_blend(
+        const UsdShaderNode &node,
+        std::string_view out_name,
+        ImageColorSpace suggested_cs) {
+        const std::int64_t op =
+            resolved_constant_int(node, {"operation"}).value_or(19);
+        std::string blend_mode = "MIX";
+        switch (op) {
+            case 0:
+                blend_mode = "ADD";
+                break;
+            case 18:
+                blend_mode = "MULTIPLY";
+                break;
+            case 19:
+            default:
+                blend_mode = "MIX";
+                break;
+        }
+        const auto mix = graph.add_node(
+            node_type::mix_color, unique_name(node.name));
+        static_cast<void>(graph.set_property(
+            mix, "BlendMode", SocketValue::string(blend_mode)));
+        static_cast<void>(
+            graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
+        static_cast<void>(
+            graph.set_property(mix, "ClampResult", SocketValue::boolean(false)));
+        bind_float_input(node, {"topA"}, mix, "Factor", 1.0f);
+        bind_color_input(node, {"bottomRGB"}, mix, "A",
+                         {0.0f, 0.0f, 0.0f}, suggested_cs);
+        bind_color_input(node, {"topRGB"}, mix, "B",
+                         {0.0f, 0.0f, 0.0f}, suggested_cs);
+        return extract_channel_output(mix, "Color", node.name, out_name);
+    }
+
+    [[nodiscard]] std::optional<TypedOutput> lower_pxr_to_float3(
+        const UsdShaderNode &node,
+        std::string_view out_name) {
+        const auto comb = graph.add_node(
+            node_type::combine_color, unique_name(node.name));
+        bind_float_input(node, {"inputR", "input"}, comb, "R", 0.0f);
+        bind_float_input(node, {"inputG", "input"}, comb, "G", 0.0f);
+        bind_float_input(node, {"inputB", "input"}, comb, "B", 0.0f);
+        return extract_channel_output(comb, "Color", node.name, out_name);
+    }
+
+    [[nodiscard]] std::optional<TypedOutput> lower_pxr_bump(
+        const UsdShaderNode &node) {
+        const auto bump = graph.add_node(
+            node_type::bump, unique_name(node.name));
+        static_cast<void>(
+            graph.set_property(bump, "Invert", SocketValue::boolean(false)));
+        static_cast<void>(
+            graph.set_property(bump, "UseObjectSpace", SocketValue::boolean(false)));
+        static_cast<void>(
+            graph.set_input(bump, "Strength", SocketValue::floating(1.0f)));
+        bind_float_input(node, {"inputBump"}, bump, "Height", 0.0f);
+        const float mpu =
+            options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;
+        if (std::abs(mpu - 1.0f) <= 1.0e-5f) {
+            bind_float_input(node, {"scale"}, bump, "Distance", 1.0f);
+        } else if (const auto sc = resolved_constant_float(node, {"scale"})) {
+            static_cast<void>(graph.set_input(
+                bump, "Distance", SocketValue::floating(*sc * mpu)));
+        } else if (has_resolvable_connection(node, {"scale"})) {
+            const auto *sc_in = find_any_input(node, {"scale"});
+            if (const auto out =
+                    lower_connection(*sc_in->connection, ImageColorSpace::data)) {
+                const auto flt = convert_output(
+                    graph, *out, SocketType::floating, node.name + "_sc");
+                const auto mul = graph.add_node(
+                    node_type::math, unique_name(node.name + "_mpu"));
+                static_cast<void>(graph.set_property(
+                    mul, "Operation", SocketValue::string("MULTIPLY")));
+                static_cast<void>(graph.set_property(
+                    mul, "Clamp", SocketValue::boolean(false)));
+                static_cast<void>(graph.connect(flt.ref, mul, "A"));
+                static_cast<void>(
+                    graph.set_input(mul, "B", SocketValue::floating(mpu)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mul, .socket = "Value"}, bump, "Distance"));
+            } else {
+                static_cast<void>(graph.set_input(
+                    bump, "Distance", SocketValue::floating(mpu)));
+            }
+        } else {
+            static_cast<void>(graph.set_input(
+                bump, "Distance", SocketValue::floating(mpu)));
+        }
+        bool normal_linked = false;
+        if (has_resolvable_connection(node, {"inputN"})) {
+            const auto *nin = find_any_input(node, {"inputN"});
+            if (const auto out =
+                    lower_connection(*nin->connection, ImageColorSpace::data)) {
+                const auto nrm = convert_output(
+                    graph, *out, SocketType::normal, node.name + "_nrm");
+                static_cast<void>(graph.connect(nrm.ref, bump, "Normal"));
+                normal_linked = true;
+            }
+        }
+        static_cast<void>(graph.set_property(
+            bump, "NormalLinked", SocketValue::boolean(normal_linked)));
+        return TypedOutput{
+            OutputRef{.node = bump, .socket = "Normal"},
+            SocketType::normal};
     }
 
     [[nodiscard]] SocketType osl_output_type(
@@ -1045,6 +1536,318 @@ public:
 
         return OutputRef{.node = pbr, .socket = "Closure"};
     }
+
+    void bind_scalar_tinted_color(
+        const UsdShaderNode &node,
+        std::initializer_list<std::string_view> tint_names,
+        std::initializer_list<std::string_view> base_names,
+        NodeId target_node,
+        std::string_view target_socket) {
+        const auto *t_in = find_any_input(node, tint_names);
+        if (t_in == nullptr) {
+            static_cast<void>(graph.set_input(
+                target_node, std::string{target_socket},
+                SocketValue::color({1.0f, 1.0f, 1.0f})));
+            return;
+        }
+        if (const auto t_const = resolved_constant_float(node, tint_names)) {
+            if (*t_const <= 1.0e-5f) {
+                static_cast<void>(graph.set_input(
+                    target_node, std::string{target_socket},
+                    SocketValue::color({1.0f, 1.0f, 1.0f})));
+                return;
+            }
+            const auto mix = graph.add_node(
+                node_type::mix_color,
+                unique_name(node.name + "_" + std::string{target_socket}));
+            static_cast<void>(
+                graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
+            static_cast<void>(
+                graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
+            static_cast<void>(
+                graph.set_input(mix, "Factor",
+                                SocketValue::floating(std::clamp(*t_const, 0.0f, 1.0f))));
+            static_cast<void>(
+                graph.set_input(mix, "A", SocketValue::color({1.0f, 1.0f, 1.0f})));
+            bind_color_input(node, base_names, mix, "B",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            static_cast<void>(graph.connect(
+                OutputRef{.node = mix, .socket = "Color"},
+                target_node, std::string{target_socket}));
+            return;
+        }
+        if (t_in->connection && has_resolvable_connection(node, tint_names)) {
+            if (const auto out =
+                    lower_connection(*t_in->connection, ImageColorSpace::data)) {
+                if (out->type == SocketType::color) {
+                    static_cast<void>(graph.connect(
+                        out->ref, target_node, std::string{target_socket}));
+                    return;
+                }
+                const auto f_out = convert_output(
+                    graph, *out, SocketType::floating, node.name + "_tint");
+                const auto mix = graph.add_node(
+                    node_type::mix_color,
+                    unique_name(node.name + "_" + std::string{target_socket}));
+                static_cast<void>(
+                    graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
+                static_cast<void>(
+                    graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
+                static_cast<void>(graph.connect(f_out.ref, mix, "Factor"));
+                static_cast<void>(
+                    graph.set_input(mix, "A", SocketValue::color({1.0f, 1.0f, 1.0f})));
+                bind_color_input(node, base_names, mix, "B",
+                                 {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mix, .socket = "Color"},
+                    target_node, std::string{target_socket}));
+                return;
+            }
+        }
+        static_cast<void>(graph.set_input(
+            target_node, std::string{target_socket},
+            SocketValue::color({1.0f, 1.0f, 1.0f})));
+    }
+
+    [[nodiscard]] std::optional<OutputRef> lower_pxr_disney_bsdf(
+        const UsdShaderNode &node) {
+        const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
+
+        bind_color_input(node, {"baseColor"}, pbr, "BaseColor",
+                         {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+        bind_float_input(node, {"metallic"}, pbr, "Metallic", 0.0f);
+        bind_float_input(node, {"roughness"}, pbr, "Roughness", 0.5f);
+        bind_float_input(node, {"ior"}, pbr, "IOR", 1.5f);
+        bind_float_input(node, {"anisotropic"}, pbr, "Anisotropic", 0.0f);
+        bind_scalar_tinted_color(
+            node, {"specularTint"}, {"baseColor"}, pbr, "SpecularTint");
+        bind_float_input(node, {"sheen"}, pbr, "SheenWeight", 0.0f);
+        bind_scalar_tinted_color(
+            node, {"sheenTint"}, {"baseColor"}, pbr, "SheenTint");
+        bind_float_input(node, {"clearcoat"}, pbr, "CoatWeight", 0.0f);
+
+        if (const auto ccg = resolved_constant_float(node, {"clearcoatGloss"})) {
+            static_cast<void>(graph.set_input(
+                pbr, "CoatRoughness",
+                SocketValue::floating(std::clamp(1.0f - *ccg, 0.0f, 1.0f))));
+        } else if (has_resolvable_connection(node, {"clearcoatGloss"})) {
+            const auto *cc_in = find_any_input(node, {"clearcoatGloss"});
+            if (const auto out =
+                    lower_connection(*cc_in->connection, ImageColorSpace::data)) {
+                const auto flt = convert_output(
+                    graph, *out, SocketType::floating, node.name + "_ccg");
+                const auto sub = graph.add_node(
+                    node_type::math, unique_name(node.name + "_ccr"));
+                static_cast<void>(
+                    graph.set_property(sub, "Operation", SocketValue::string("SUBTRACT")));
+                static_cast<void>(
+                    graph.set_property(sub, "Clamp", SocketValue::boolean(true)));
+                static_cast<void>(
+                    graph.set_input(sub, "A", SocketValue::floating(1.0f)));
+                static_cast<void>(graph.connect(flt.ref, sub, "B"));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = sub, .socket = "Value"}, pbr, "CoatRoughness"));
+            }
+        } else {
+            static_cast<void>(graph.set_input(
+                pbr, "CoatRoughness", SocketValue::floating(0.0f)));
+        }
+
+        bind_float_input(node, {"specTrans"}, pbr, "TransmissionWeight", 0.0f);
+        bind_float_input(node, {"opacity"}, pbr, "Alpha", 1.0f);
+
+        bool is_thin = false;
+        if (const auto *thin_in = resolve_direct_material_input(
+                find_any_input(node, {"isThin"}));
+            thin_in != nullptr && thin_in->value) {
+            is_thin = value_as_bool(*thin_in->value).value_or(false);
+        }
+        static_cast<void>(graph.set_input(
+            pbr, "ThinWall", SocketValue::boolean(is_thin)));
+
+        std::optional<OutputRef> normal_ref;
+        if (has_resolvable_connection(node, {"bumpNormal", "normal"})) {
+            const auto *n_in = find_any_input(node, {"bumpNormal", "normal"});
+            if (const auto out =
+                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
+                const auto nrm = convert_output(
+                    graph, *out, SocketType::normal, node.name + "_nrm");
+                normal_ref = nrm.ref;
+                static_cast<void>(graph.connect(nrm.ref, pbr, "Normal"));
+            }
+        }
+
+        // Diffuse transmission -> blend Principled BSDF with Translucent BSDF
+        const auto dt_const = resolved_constant_float(node, {"diffTrans"});
+        const bool dt_dynamic =
+            !dt_const.has_value() && has_resolvable_connection(node, {"diffTrans"});
+        if ((dt_const && *dt_const > 1.0e-5f) || dt_dynamic) {
+            const auto trans = graph.add_node(
+                node_type::translucent_bsdf, unique_name(node.name + "_trans"));
+            const bool has_tc =
+                has_resolvable_connection(node, {"transColor"}) ||
+                resolved_constant_vec3(node, {"transColor"}).has_value();
+            if (has_tc) {
+                bind_color_input(node, {"transColor"}, trans, "Color",
+                                 {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            } else {
+                bind_color_input(node, {"baseColor"}, trans, "Color",
+                                 {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            }
+            if (normal_ref) {
+                static_cast<void>(
+                    graph.connect(*normal_ref, trans, "Normal"));
+            }
+            const auto mix = graph.add_node(
+                node_type::mix_closure, unique_name(node.name + "_dtmix"));
+            if (dt_const) {
+                static_cast<void>(graph.set_input(
+                    mix, "Factor",
+                    SocketValue::floating(std::clamp(*dt_const * 0.5f, 0.0f, 1.0f))));
+            } else {
+                const auto *dt_in = find_any_input(node, {"diffTrans"});
+                if (const auto out =
+                        lower_connection(*dt_in->connection, ImageColorSpace::data)) {
+                    const auto flt = convert_output(
+                        graph, *out, SocketType::floating, node.name + "_dt");
+                    const auto mul = graph.add_node(
+                        node_type::math, unique_name(node.name + "_dthalf"));
+                    static_cast<void>(graph.set_property(
+                        mul, "Operation", SocketValue::string("MULTIPLY")));
+                    static_cast<void>(
+                        graph.set_property(mul, "Clamp", SocketValue::boolean(true)));
+                    static_cast<void>(graph.connect(flt.ref, mul, "A"));
+                    static_cast<void>(
+                        graph.set_input(mul, "B", SocketValue::floating(0.5f)));
+                    static_cast<void>(graph.connect(
+                        OutputRef{.node = mul, .socket = "Value"}, mix, "Factor"));
+                } else {
+                    static_cast<void>(graph.set_input(
+                        mix, "Factor", SocketValue::floating(0.0f)));
+                }
+            }
+            static_cast<void>(graph.connect(
+                OutputRef{.node = pbr, .socket = "Closure"}, mix, "A"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = trans, .socket = "Closure"}, mix, "B"));
+            return OutputRef{.node = mix, .socket = "Closure"};
+        }
+
+        return OutputRef{.node = pbr, .socket = "Closure"};
+    }
+
+    [[nodiscard]] std::optional<OutputRef> lower_pxr_surface(
+        const UsdShaderNode &node) {
+        const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
+
+        const float diff_gain =
+            resolved_constant_float(node, {"diffuseGain"}).value_or(1.0f);
+        const float refr_gain =
+            resolved_constant_float(node, {"refractionGain"}).value_or(0.0f);
+        const float refl_gain =
+            resolved_constant_float(node, {"reflectionGain"}).value_or(1.0f);
+        const float diff_trans_gain =
+            resolved_constant_float(node, {"diffuseTransmitGain"}).value_or(0.0f);
+
+        if (diff_gain <= 1.0e-5f && refr_gain > 0.0f) {
+            // Transmissive water/glass: use diffuseTransmitColor gently if present, else white
+            if (has_resolvable_connection(node, {"diffuseTransmitColor"}) ||
+                resolved_constant_vec3(node, {"diffuseTransmitColor"}).has_value()) {
+                bind_color_input(node, {"diffuseTransmitColor"}, pbr, "BaseColor",
+                                 {0.8f, 0.95f, 0.9f}, ImageColorSpace::data);
+            } else {
+                static_cast<void>(graph.set_input(
+                    pbr, "BaseColor", SocketValue::color({1.0f, 1.0f, 1.0f})));
+            }
+        } else if (diff_gain < 0.9999f) {
+            const auto mul = graph.add_node(
+                node_type::multiply_color, unique_name(node.name + "_dg"));
+            static_cast<void>(
+                graph.set_input(mul, "Factor", SocketValue::floating(1.0f)));
+            bind_color_input(node, {"diffuseColor"}, mul, "A",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            static_cast<void>(graph.set_input(
+                mul, "B", SocketValue::color({diff_gain, diff_gain, diff_gain})));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = mul, .socket = "Color"}, pbr, "BaseColor"));
+        } else {
+            bind_color_input(node, {"diffuseColor"}, pbr, "BaseColor",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+        }
+
+        static_cast<void>(graph.set_input(
+            pbr, "Metallic", SocketValue::floating(0.0f)));
+        bind_float_input(node, {"glassRoughness", "roughness"},
+                         pbr, "Roughness", 0.5f);
+        bind_float_input(node, {"glassIor", "ior"}, pbr, "IOR", 1.5f);
+        bind_float_input(node, {"refractionGain"},
+                         pbr, "TransmissionWeight", 0.0f);
+        static_cast<void>(graph.set_input(
+            pbr, "SpecularIORLevel",
+            SocketValue::floating(std::clamp(0.5f * refl_gain, 0.0f, 1.0f))));
+        bind_float_input(node, {"anisotropic"}, pbr, "Anisotropic", 0.0f);
+        bind_float_input(node, {"clearcoat"}, pbr, "CoatWeight", 0.0f);
+        if (const auto ccg = resolved_constant_float(node, {"clearcoatGloss"})) {
+            static_cast<void>(graph.set_input(
+                pbr, "CoatRoughness",
+                SocketValue::floating(std::clamp(1.0f - *ccg, 0.0f, 1.0f))));
+        }
+
+        if (has_resolvable_connection(node, {"bumpNormal", "normal"})) {
+            const auto *n_in = find_any_input(node, {"bumpNormal", "normal"});
+            if (const auto out =
+                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
+                const auto nrm = convert_output(
+                    graph, *out, SocketType::normal, node.name + "_nrm");
+                static_cast<void>(graph.connect(nrm.ref, pbr, "Normal"));
+            }
+        }
+
+        if (diff_trans_gain > 1.0e-5f) {
+            const auto trans = graph.add_node(
+                node_type::translucent_bsdf, unique_name(node.name + "_dtrans"));
+            bind_color_input(node, {"diffuseTransmitColor"}, trans, "Color",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            const auto mix = graph.add_node(
+                node_type::mix_closure, unique_name(node.name + "_mix"));
+            // Keep refractive Fresnel reflections intact when refractionGain == 1.
+            const float factor = (refr_gain > 0.5f)
+                                     ? std::clamp(diff_trans_gain * 0.25f, 0.0f, 0.35f)
+                                     : std::clamp(diff_trans_gain * 0.5f, 0.0f, 1.0f);
+            static_cast<void>(
+                graph.set_input(mix, "Factor", SocketValue::floating(factor)));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = pbr, .socket = "Closure"}, mix, "A"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = trans, .socket = "Closure"}, mix, "B"));
+            return OutputRef{.node = mix, .socket = "Closure"};
+        }
+        return OutputRef{.node = pbr, .socket = "Closure"};
+    }
+
+    [[nodiscard]] std::optional<OutputRef> lower_pxr_volume(
+        const UsdShaderNode &node) {
+        const auto vol = graph.add_node(node_type::principled_volume, node.name);
+        bind_color_input(node, {"diffuseColor"}, vol, "Color",
+                         {0.8f, 0.8f, 0.8f}, ImageColorSpace::data);
+        bind_float_input(node, {"densityFloat"}, vol, "Density", 1.0f);
+        bind_float_input(node, {"anisotropy"}, vol, "Anisotropy", 0.0f);
+        static_cast<void>(graph.set_input(
+            vol, "AbsorptionColor", SocketValue::color({0.0f, 0.0f, 0.0f})));
+        static_cast<void>(graph.set_input(
+            vol, "EmissionStrength", SocketValue::floating(0.0f)));
+        std::string density_attr = "density";
+        if (const auto *da_in = find_any_input(node, {"densityFloatPrimVar"});
+            da_in != nullptr && da_in->value) {
+            if (const auto s = value_as_string(*da_in->value);
+                s && !s->empty()) {
+                density_attr = *s;
+            }
+        }
+        static_cast<void>(graph.set_property(
+            vol, "DensityAttribute", SocketValue::string(density_attr)));
+        return OutputRef{.node = vol, .socket = "Volume"};
+    }
 };
 
 }// namespace
@@ -1052,57 +1855,103 @@ public:
 ShaderFrontendResult UsdMaterialFrontend::lower(
     const UsdShaderNetwork &network,
     const UsdImageResolver &image_resolver) const {
+    return lower(network, image_resolver, UsdMaterialLowerOptions{});
+}
+
+ShaderFrontendResult UsdMaterialFrontend::lower(
+    const UsdShaderNetwork &network,
+    const UsdImageResolver &image_resolver,
+    const UsdMaterialLowerOptions &options) const {
     ShaderFrontendResult out;
-    if (!network.surface_output) {
+    if (!network.surface_output && !network.volume_output) {
         out.diagnostics.push_back(ShaderFrontendDiagnostic{
-            .message = "USD shader network has no surface_output",
+            .message = "USD shader network has no surface_output or volume_output",
             .node_name = network.material_name,
             .input_name = "outputs:surface"});
         return out;
     }
 
-    const auto *surf_node = network.find_node(network.surface_output->node);
-    if (surf_node == nullptr) {
-        out.diagnostics.push_back(ShaderFrontendDiagnostic{
-            .message = "USD surface_output references missing node '" +
-                       network.surface_output->node + "'",
-            .node_name = network.surface_output->node,
-            .input_name = "outputs:surface"});
-        return out;
-    }
+    UsdLoweringContext ctx{network, image_resolver, options};
+    bool has_surface = false;
+    bool has_volume = false;
 
-    UsdLoweringContext ctx{network, image_resolver};
-    std::optional<OutputRef> root_ref;
-    const auto &sid = surf_node->shader_id;
-    if (sid == "UsdPreviewSurface") {
-        root_ref = ctx.lower_preview_surface(*surf_node);
-    } else if (sid == "ND_open_pbr_surface_surfaceshader" ||
-               sid == "open_pbr_surface") {
-        root_ref = ctx.lower_materialx_surface(*surf_node, true);
-    } else if (sid == "ND_standard_surface_surfaceshader" ||
-               sid == "standard_surface") {
-        root_ref = ctx.lower_materialx_surface(*surf_node, false);
-    } else if (sid == "ND_osl_script" || sid == "osl_script") {
-        if (const auto osl_id = ctx.add_osl_script_node(*surf_node, true)) {
-            const std::string out_sock =
-                network.surface_output->output.empty()
-                    ? std::string{"BSDF"}
-                    : network.surface_output->output;
-            root_ref = OutputRef{.node = *osl_id, .socket = out_sock};
+    if (network.surface_output) {
+        const auto *surf_node = network.find_node(network.surface_output->node);
+        if (surf_node == nullptr) {
+            out.diagnostics.push_back(ShaderFrontendDiagnostic{
+                .message = "USD surface_output references missing node '" +
+                           network.surface_output->node + "'",
+                .node_name = network.surface_output->node,
+                .input_name = "outputs:surface"});
+            return out;
         }
-    } else {
-        ctx.add_error(
-            "Unsupported USD surface shaderId '" + sid + "'",
-            surf_node->name,
-            "info:id");
+        const auto &sid = surf_node->shader_id;
+        if (sid == "PxrVolume") {
+            if (const auto vol_ref = ctx.lower_pxr_volume(*surf_node)) {
+                ctx.graph.set_root(ShaderDomain::volume, *vol_ref);
+                has_volume = true;
+            }
+        } else {
+            std::optional<OutputRef> root_ref;
+            if (sid == "UsdPreviewSurface") {
+                root_ref = ctx.lower_preview_surface(*surf_node);
+            } else if (sid == "PxrDisneyBsdf") {
+                root_ref = ctx.lower_pxr_disney_bsdf(*surf_node);
+            } else if (sid == "PxrSurface") {
+                root_ref = ctx.lower_pxr_surface(*surf_node);
+            } else if (sid == "ND_open_pbr_surface_surfaceshader" ||
+                       sid == "open_pbr_surface") {
+                root_ref = ctx.lower_materialx_surface(*surf_node, true);
+            } else if (sid == "ND_standard_surface_surfaceshader" ||
+                       sid == "standard_surface") {
+                root_ref = ctx.lower_materialx_surface(*surf_node, false);
+            } else if (sid == "ND_osl_script" || sid == "osl_script") {
+                if (const auto osl_id = ctx.add_osl_script_node(*surf_node, true)) {
+                    const std::string out_sock =
+                        network.surface_output->output.empty()
+                            ? std::string{"BSDF"}
+                            : network.surface_output->output;
+                    root_ref = OutputRef{.node = *osl_id, .socket = out_sock};
+                }
+            } else {
+                ctx.add_error(
+                    "Unsupported USD surface shaderId '" + sid + "'",
+                    surf_node->name,
+                    "info:id");
+            }
+            if (root_ref) {
+                ctx.graph.set_root(ShaderDomain::surface, *root_ref);
+                has_surface = true;
+            }
+        }
     }
 
-    if (!ctx.diagnostics.empty() || !root_ref) {
+    if (network.volume_output && !has_volume) {
+        const auto *vol_node = network.find_node(network.volume_output->node);
+        if (vol_node == nullptr) {
+            ctx.add_error(
+                "USD volume_output references missing node '" +
+                    network.volume_output->node + "'",
+                network.volume_output->node,
+                "outputs:volume");
+        } else if (vol_node->shader_id == "PxrVolume") {
+            if (const auto vol_ref = ctx.lower_pxr_volume(*vol_node)) {
+                ctx.graph.set_root(ShaderDomain::volume, *vol_ref);
+                has_volume = true;
+            }
+        } else {
+            ctx.add_error(
+                "Unsupported USD volume shaderId '" + vol_node->shader_id + "'",
+                vol_node->name,
+                "info:id");
+        }
+    }
+
+    if (!ctx.diagnostics.empty() || (!has_surface && !has_volume)) {
         out.diagnostics = std::move(ctx.diagnostics);
         return out;
     }
 
-    ctx.graph.set_root(ShaderDomain::surface, *root_ref);
     contract::MaterialDesc material;
     material.name = network.material_name;
     material.shader = std::move(ctx.graph);

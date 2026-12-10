@@ -12,9 +12,12 @@
 #include <cstdint>
 #include <limits>
 #include <set>
+#include <span>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace psycles::luisa_backend::detail {
 namespace {
@@ -37,6 +40,11 @@ struct OrderedGeometry {
 struct StaticMeshTransform {
   const contract::InstanceDesc *instance{};
   const CyclesInstanceIntersectionPlan *plan{};
+};
+
+struct GeometryInstanceUser {
+  std::uint32_t object_index{};
+  const contract::InstanceDesc *instance{nullptr};
 };
 
 [[nodiscard]] CyclesSvmGeometrySceneImage reject(std::string diagnostic) {
@@ -193,8 +201,7 @@ void append_tangent_sources(GeometryAttributeInput &input,
 
 template <typename Geometry>
 [[nodiscard]] bool resolve_geometry_shader_slots(
-    const contract::SceneSnapshot &snapshot,
-    contract::GeometryId geometry_id, const Geometry &geometry,
+    std::span<const GeometryInstanceUser> users, const Geometry &geometry,
     std::vector<contract::MaterialId> &resolved,
     std::string &diagnostic) {
   const auto effective_slots = [&](const contract::InstanceDesc &instance) {
@@ -209,12 +216,8 @@ template <typename Geometry>
   };
 
   bool has_user = false;
-  for (const auto &[instance_id, instance] : snapshot.instances) {
-    static_cast<void>(instance_id);
-    if (instance.geometry != geometry_id) {
-      continue;
-    }
-    auto slots = effective_slots(instance);
+  for (const auto &user : users) {
+    auto slots = effective_slots(*user.instance);
     if (!has_user) {
       resolved = std::move(slots);
       has_user = true;
@@ -263,12 +266,10 @@ template <typename Geometry>
 
 template <typename Geometry>
 [[nodiscard]] bool collect_geometry_requests(
-    const contract::SceneSnapshot &snapshot, contract::GeometryId geometry_id,
-    const Geometry &geometry,
+    std::span<const GeometryInstanceUser> users, const Geometry &geometry,
     const std::map<contract::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation,
-    const ObjectIdentityPlan &object_identities,
     std::vector<std::uint64_t> &requests, std::string &diagnostic) {
   std::set<std::uint64_t> seen;
   for (const auto material : geometry.material_slots) {
@@ -278,23 +279,8 @@ template <typename Geometry>
       return false;
     }
   }
-  std::vector<std::pair<std::uint32_t, const contract::InstanceDesc *>> users;
-  for (const auto &[instance_id, instance] : snapshot.instances) {
-    if (instance.geometry == geometry_id) {
-      const auto object = object_identities.instance_indices.find(instance_id);
-      if (object == object_identities.instance_indices.end()) {
-        diagnostic = "Cycles geometry cannot resolve one of its object users";
-        return false;
-      }
-      users.emplace_back(object->second, &instance);
-    }
-  }
-  std::ranges::sort(users, [](const auto &lhs, const auto &rhs) {
-    return lhs.first < rhs.first;
-  });
-  for (const auto &[object_index, instance] : users) {
-    static_cast<void>(object_index);
-    for (const auto material : instance->material_overrides) {
+  for (const auto &user : users) {
+    for (const auto material : user.instance->material_overrides) {
       if (!append_shader_requests(requests, seen, material,
                                   material_shader_indices, compilation,
                                   diagnostic)) {
@@ -438,14 +424,13 @@ template <typename Geometry>
 }
 
 [[nodiscard]] GeometryAttributeInput make_mesh_input(
-    const contract::SceneSnapshot &snapshot, contract::GeometryId geometry_id,
+    std::span<const GeometryInstanceUser> users,
     const contract::TriangleMeshDesc &geometry, const GeometryUpload &upload,
     std::uint32_t primitive_offset,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
     const std::map<contract::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation,
-    const ObjectIdentityPlan &object_identities,
     const StaticMeshTransform *static_transform, std::string &diagnostic) {
   GeometryAttributeInput input;
   input.name = geometry.name;
@@ -454,9 +439,9 @@ template <typename Geometry>
   input.vertex_count = upload.positions.size();
   input.primitive_count = upload.triangles.size();
   input.corner_count = upload.triangles.size() * 3u;
-  if (!collect_geometry_requests(
-          snapshot, geometry_id, geometry, material_shader_indices, compilation,
-          object_identities, input.requested_attributes, diagnostic)) {
+  if (!collect_geometry_requests(users, geometry, material_shader_indices,
+                                 compilation, input.requested_attributes,
+                                 diagnostic)) {
     return {};
   }
 
@@ -656,22 +641,21 @@ template <typename Geometry>
 }
 
 [[nodiscard]] GeometryAttributeInput make_curve_input(
-    const contract::SceneSnapshot &snapshot, contract::GeometryId geometry_id,
+    std::span<const GeometryInstanceUser> users,
     const contract::CurveGeometryDesc &geometry, std::uint32_t curve_offset,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
     const std::map<contract::MaterialId, std::uint32_t>
         &material_shader_indices,
-    const CompiledShaderTable &compilation,
-    const ObjectIdentityPlan &object_identities, std::string &diagnostic) {
+    const CompiledShaderTable &compilation, std::string &diagnostic) {
   GeometryAttributeInput input;
   input.name = geometry.name;
   input.kind = GeometryAttributeKind::hair;
   input.primitive_offset = curve_offset;
   input.curve_count = geometry.curve_first_key.size();
   input.key_count = geometry.keys.size();
-  if (!collect_geometry_requests(
-          snapshot, geometry_id, geometry, material_shader_indices, compilation,
-          object_identities, input.requested_attributes, diagnostic)) {
+  if (!collect_geometry_requests(users, geometry, material_shader_indices,
+                                 compilation, input.requested_attributes,
+                                 diagnostic)) {
     return {};
   }
   input.attributes.emplace_back(GeometryAttributeSource{
@@ -796,6 +780,8 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   std::map<contract::GeometryId, std::uint32_t> first_object;
   std::map<contract::GeometryId, std::size_t> geometry_users;
   std::map<contract::GeometryId, StaticMeshTransform> static_mesh_transforms;
+  std::unordered_map<std::uint64_t, std::vector<GeometryInstanceUser>>
+      instances_by_geometry;
   auto plan_index = std::size_t{};
   for (const auto &[instance_id, instance] : snapshot.instances) {
     const auto &intersection_plan = intersection_plans[plan_index++];
@@ -836,12 +822,30 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     if (object == object_identities.instance_indices.end()) {
       return reject("Cycles geometry image cannot resolve an instance object");
     }
+    instances_by_geometry[instance.geometry.value].emplace_back(
+        GeometryInstanceUser{.object_index = object->second,
+                             .instance = &instance});
     auto [iter, inserted] =
         first_object.emplace(instance.geometry, object->second);
     if (!inserted) {
       iter->second = std::min(iter->second, object->second);
     }
   }
+  for (auto &[geom_id, users] : instances_by_geometry) {
+    static_cast<void>(geom_id);
+    std::ranges::sort(users, [](const GeometryInstanceUser &lhs,
+                                const GeometryInstanceUser &rhs) {
+      return lhs.object_index < rhs.object_index;
+    });
+  }
+  const auto lookup_users = [&](contract::GeometryId id)
+      -> std::span<const GeometryInstanceUser> {
+    if (const auto iter = instances_by_geometry.find(id.value);
+        iter != instances_by_geometry.end()) {
+      return iter->second;
+    }
+    return {};
+  };
   for (const auto &[geometry, transform] : static_mesh_transforms) {
     static_cast<void>(transform);
     if (geometry_users.at(geometry) != 1u) {
@@ -921,9 +925,9 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
               ? nullptr
               : &static_transform_iter->second;
       auto input = make_mesh_input(
-          snapshot, id, snapshot.geometries.at(id),
+          lookup_users(id), snapshot.geometries.at(id),
           mesh_uploads[resource->second], primitive->second, named_ids,
-          material_shader_indices, compilation, object_identities,
+          material_shader_indices, compilation,
           static_transform, diagnostic);
       if (!diagnostic.empty()) {
         return reject(std::move(diagnostic));
@@ -940,8 +944,8 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
                       " has no finalized primitive offset");
       }
       auto input = make_curve_input(
-          snapshot, id, snapshot.curve_geometries.at(id), primitive->second,
-          named_ids, material_shader_indices, compilation, object_identities,
+          lookup_users(id), snapshot.curve_geometries.at(id), primitive->second,
+          named_ids, material_shader_indices, compilation,
           diagnostic);
       if (!diagnostic.empty()) {
         return reject(std::move(diagnostic));
@@ -1023,7 +1027,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     }
     std::vector<contract::MaterialId> shader_slots;
     std::string diagnostic;
-    if (!resolve_geometry_shader_slots(snapshot, id, geometry, shader_slots,
+    if (!resolve_geometry_shader_slots(lookup_users(id), geometry, shader_slots,
                                        diagnostic)) {
       return reject(std::move(diagnostic));
     }
@@ -1118,7 +1122,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     }
     std::vector<contract::MaterialId> shader_slots;
     std::string diagnostic;
-    if (!resolve_geometry_shader_slots(snapshot, id, geometry, shader_slots,
+    if (!resolve_geometry_shader_slots(lookup_users(id), geometry, shader_slots,
                                        diagnostic)) {
       return reject(std::move(diagnostic));
     }

@@ -15,10 +15,45 @@
 
 namespace psycles::frontend_usd {
 
+struct UsdLoadOptions {
+    bool include_point_instancers{false};
+    bool include_curves{false};
+    bool include_volumes{false};
+    bool enable_ptex_textures{false};
+    bool load_payloads{true};
+    bool merge_static_meshes{true};
+    std::uint32_t static_merge_max_tris{500000u};
+    std::uint32_t texture_limit{2048u};
+    std::string camera_name;
+    std::string element_filter;
+};
+
+struct UsdLoadStats {
+    double parse_ms{};
+    std::uint64_t logical_meshes{};
+    std::uint64_t logical_triangles{};
+    std::uint64_t logical_curves{};
+    std::uint64_t logical_volumes{};
+    std::uint64_t logical_point_instancers{};
+    std::uint64_t logical_point_instances{};
+    std::uint64_t emitted_geometries{};
+    std::uint64_t emitted_instances{};
+    std::uint64_t emitted_triangles{};
+    std::uint64_t emitted_materials{};
+    std::uint64_t emitted_images{};
+    std::uint64_t emitted_lights{};
+    std::uint64_t emitted_cameras{};
+    std::uint64_t skipped_point_instancers{};
+    std::uint64_t skipped_curves{};
+    std::uint64_t skipped_volumes{};
+    std::vector<std::string> unknown_shader_ids;
+};
+
 struct UsdLoadResult {
     bool ok{false};
     UsdStageSpace space{};
     std::vector<std::string> diagnostics;
+    UsdLoadStats stats{};
 };
 
 struct UsdDeltaUpdate {
@@ -76,6 +111,10 @@ public:
 
     [[nodiscard]] UsdLoadResult load_usda_file(
         const std::filesystem::path &usda_path);
+
+    [[nodiscard]] UsdLoadResult load_usd_file(
+        const std::filesystem::path &usd_path,
+        const UsdLoadOptions &options = {});
 
     [[nodiscard]] UsdDeltaUpdate update_prim_transform(
         std::string_view prim_path,

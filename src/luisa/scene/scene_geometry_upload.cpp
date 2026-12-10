@@ -344,6 +344,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
     }
 
+    std::uint64_t queued_copy_bytes = 0u;
+    constexpr std::uint64_t kMaxQueuedCopyBytes = 256ull * 1024ull * 1024ull;
+
     for (std::size_t i = 0u; i < mesh_entries.size(); ++i) {
         const auto &entry = mesh_entries[i];
         const auto geometry_id = entry.id;
@@ -411,6 +414,17 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             stream << resource.cycles_intersection_positions->copy_from(
                 luisa::span{upload.cycles_intersection_positions});
         }
+        queued_copy_bytes +=
+            static_cast<std::uint64_t>(upload.positions.size()) * sizeof(luisa::float3) +
+            static_cast<std::uint64_t>(upload.triangles.size()) * sizeof(Triangle) +
+            static_cast<std::uint64_t>(upload.triangle_material_slots.size()) * sizeof(luisa::uint) +
+            static_cast<std::uint64_t>(upload.triangle_smooth.size()) * sizeof(luisa::uint) +
+            static_cast<std::uint64_t>(upload.cycles_intersection_positions.size()) *
+                sizeof(luisa::float3);
+        if (queued_copy_bytes >= kMaxQueuedCopyBytes) {
+            stream << synchronize();
+            queued_copy_bytes = 0u;
+        }
         state.geometry_indices.emplace(geometry_id, index);
         state.geometry_gpu.emplace_back(GeometryGpu{
             .bindless_base = bindless_base,
@@ -421,6 +435,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             .cycles_primitive_offset =
                 state.cycles_primitive_offsets.at(geometry_id),
             .generated_transform = upload.generated_transform});
+    }
+    if (queued_copy_bytes > 0u) {
+        stream << synchronize();
     }
     if (!state.diagnostics.empty()) {
         return false;
@@ -516,6 +533,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         return false;
     }
     upload_cycles_svm_scene_runtime(stream, *data->cycles_svm);
+    stream << synchronize();
     data->has_dispersive_materials =
         data->cycles_svm && data->cycles_svm->has_dispersive_materials;
     initialize_caustics_shader_masks(*data);
