@@ -637,6 +637,7 @@ using FilmPassResolveShader = luisa::compute::Shader1D<
     luisa::compute::Buffer<luisa::float4>,
     luisa::compute::Buffer<luisa::float4>,
     luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
     luisa::compute::Buffer<luisa::uint>,
     luisa::compute::Buffer<float>,
     std::uint32_t,
@@ -655,6 +656,8 @@ using FilmClearShader = luisa::compute::Shader1D<
     luisa::compute::Buffer<luisa::uint>,
     luisa::compute::Buffer<luisa::uint>,
     luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
+    std::uint32_t,
     std::uint32_t,
     std::uint32_t>;
 
@@ -700,6 +703,7 @@ struct SessionKernelSignature {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    bool diagnostic_aovs_enabled{false};
     bool valid{false};
 
     [[nodiscard]] bool operator==(
@@ -724,6 +728,7 @@ private:
     Buffer<luisa::uint> _volume_guiding_denoised;
     Buffer<luisa::uint> _volume_guiding_intermediate;
     Buffer<luisa::float4> _path_trace;
+    Buffer<luisa::float4> _diagnostic_aovs;
     std::shared_ptr<const SpectrumInstance> _spectrum;
     std::shared_ptr<SamplerInstance> _sampler;
     std::shared_ptr<IntegratorInstance> _integrator;
@@ -733,6 +738,7 @@ private:
     std::vector<float> _resolved_pass_host;
     std::size_t _allocated_pixel_count{};
     std::size_t _allocated_path_trace_slots{};
+    std::size_t _allocated_diagnostic_aov_slots{};
     contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;

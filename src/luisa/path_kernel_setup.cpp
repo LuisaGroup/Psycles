@@ -21,6 +21,7 @@ begin_path_kernel(const PathKernelConfig &config,
                   const BufferFloat4 &volume_guiding_raw,
                   const BufferUInt &volume_guiding_denoised,
                   const BufferFloat4 &path_trace,
+                  const BufferFloat4 &diagnostic_aovs,
                   const UInt &sample_first,
                   const BufferFloat &filter_table,
                   const Var<RenderKernelParameters> &parameters) noexcept {
@@ -41,6 +42,14 @@ begin_path_kernel(const PathKernelConfig &config,
     Float4 combined_sum = film_value(combined, pixel);
     Float4 normal_sum = film_value(normal, pixel);
     Float4 albedo_sum = film_value(albedo, pixel);
+    Float4 diagnostic_geom_normal_sum =
+        config.diagnostic_aovs_enabled
+            ? film_value(diagnostic_aovs, pixel * 2u + 0u)
+            : make_float4(0.0f);
+    Float4 diagnostic_object_id_sum =
+        config.diagnostic_aovs_enabled
+            ? film_value(diagnostic_aovs, pixel * 2u + 1u)
+            : make_float4(0.0f);
     UInt light_pass_base = pixel * light_pass_buffer_count;
     Float4 diffuse_direct_sum = film_value(light_passes,
         light_pass_base + light_pass_index(LightPassBuffer::diffuse_direct));
@@ -143,6 +152,7 @@ begin_path_kernel(const PathKernelConfig &config,
             volume_guiding_raw,
             volume_guiding_denoised,
             path_trace,
+            diagnostic_aovs,
             sample_first,
             filter_table,
             parameters,
@@ -154,6 +164,8 @@ begin_path_kernel(const PathKernelConfig &config,
             std::move(combined_sum),
             std::move(normal_sum),
             std::move(albedo_sum),
+            std::move(diagnostic_geom_normal_sum),
+            std::move(diagnostic_object_id_sum),
             std::move(light_pass_base),
             std::move(diffuse_direct_sum),
             std::move(diffuse_indirect_sum),
@@ -525,6 +537,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     WavefrontSpectrumState spectrum_state{};
     Float3 sample_normal = make_float3(0.0f);
     Float3 sample_albedo = make_float3(0.0f);
+    Float3 sample_geometric_normal = make_float3(0.0f);
+    Float4 sample_object_id = make_float4(0.0f);
     Float3 sample_glossy_color = make_float3(0.0f);
     Float3 sample_transmission_color = make_float3(0.0f);
     Float3 sample_diffuse_direct = make_float3(0.0f);
@@ -614,6 +628,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(spectrum_state),
             std::move(sample_normal),
             std::move(sample_albedo),
+            std::move(sample_geometric_normal),
+            std::move(sample_object_id),
             std::move(sample_glossy_color),
             std::move(sample_transmission_color),
             std::move(sample_diffuse_direct),
@@ -736,6 +752,8 @@ void reset_path_sample(PathSampleContext &sample,
     sample.radiance = make_float3(0.0f);
     sample.sample_normal = make_float3(0.0f);
     sample.sample_albedo = make_float3(0.0f);
+    sample.sample_geometric_normal = make_float3(0.0f);
+    sample.sample_object_id = make_float4(0.0f);
     sample.sample_glossy_color = make_float3(0.0f);
     sample.sample_transmission_color = make_float3(0.0f);
     sample.sample_diffuse_direct = make_float3(0.0f);

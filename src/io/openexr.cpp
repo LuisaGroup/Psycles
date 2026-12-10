@@ -35,7 +35,8 @@ namespace {
     std::uint32_t component) {
     constexpr std::array rgba{"R", "G", "B", "A"};
     constexpr std::array xyz{"X", "Y", "Z"};
-    if (image.pass.kind == contract::PassKind::normal &&
+    if ((image.pass.kind == contract::PassKind::normal ||
+         image.pass.kind == contract::PassKind::geometric_normal) &&
         component < xyz.size()) {
         return xyz[component];
     }

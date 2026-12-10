@@ -82,6 +82,13 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
          make_float4(sample.sample_normal, 1.0f));
   emit(invocation.albedo_sum, invocation.albedo, invocation.pixel,
          make_float4(sample.sample_albedo, 1.0f));
+  if (invocation.config.diagnostic_aovs_enabled) {
+    emit(invocation.diagnostic_geom_normal_sum, invocation.diagnostic_aovs,
+         invocation.pixel * 2u + 0u,
+         make_float4(sample.sample_geometric_normal, 1.0f));
+    emit(invocation.diagnostic_object_id_sum, invocation.diagnostic_aovs,
+         invocation.pixel * 2u + 1u, sample.sample_object_id);
+  }
 
   const auto emit_light_pass = [&](auto &sum, LightPassBuffer pass,
             const Float3 &value) noexcept {
@@ -214,6 +221,23 @@ void PathSampleContext::accumulate_albedo_pass(Float3 contribution) noexcept {
     sample_albedo += contribution;
 }
 
+void PathSampleContext::accumulate_diagnostic_aovs(
+    Float3 geom_normal, Float4 object_id) noexcept {
+    auto &invocation = this->invocation;
+    if (!invocation.config.diagnostic_aovs_enabled) {
+        return;
+    }
+    if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
+        atomic_accumulate_float3(
+            invocation.diagnostic_aovs, invocation.pixel * 2u + 0u, geom_normal);
+        atomic_accumulate_float4(
+            invocation.diagnostic_aovs, invocation.pixel * 2u + 1u, object_id);
+        return;
+    }
+    sample_geometric_normal += geom_normal;
+    sample_object_id += object_id;
+}
+
 void PathSampleContext::accumulate_radiance(
     Float3 contribution, Bool primary_volume_scatter_override) noexcept {
     accumulate_radiance_at_state(std::move(contribution), path_flags,
@@ -340,6 +364,12 @@ void PathKernelInvocation::write_film() noexcept {
         const auto r_combined = reduce_f4(combined_sum);
         const auto r_normal = reduce_f4(normal_sum);
         const auto r_albedo = reduce_f4(albedo_sum);
+        Float4 r_diag_gn = make_float4(0.0f);
+        Float4 r_diag_oid = make_float4(0.0f);
+        if (config.diagnostic_aovs_enabled) {
+            r_diag_gn = reduce_f4(diagnostic_geom_normal_sum);
+            r_diag_oid = reduce_f4(diagnostic_object_id_sum);
+        }
         const auto r_diffuse_direct = reduce_f4(diffuse_direct_sum);
         const auto r_diffuse_indirect = reduce_f4(diffuse_indirect_sum);
         const auto r_glossy_direct = reduce_f4(glossy_direct_sum);
@@ -370,6 +400,10 @@ void PathKernelInvocation::write_film() noexcept {
             add_float4(combined, pixel, r_combined);
             add_float4(normal, pixel, r_normal);
             add_float4(albedo, pixel, r_albedo);
+            if (config.diagnostic_aovs_enabled) {
+                add_float4(diagnostic_aovs, pixel * 2u + 0u, r_diag_gn);
+                add_float4(diagnostic_aovs, pixel * 2u + 1u, r_diag_oid);
+            }
             add_float4(light_passes,
                        light_pass_base +
                            light_pass_index(LightPassBuffer::diffuse_direct),
@@ -443,6 +477,12 @@ void PathKernelInvocation::write_film() noexcept {
     write_float4(combined, pixel, combined_sum);
     write_float4(normal, pixel, normal_sum);
     write_float4(albedo, pixel, albedo_sum);
+    if (config.diagnostic_aovs_enabled) {
+        write_float4(diagnostic_aovs, pixel * 2u + 0u,
+                     diagnostic_geom_normal_sum);
+        write_float4(diagnostic_aovs, pixel * 2u + 1u,
+                     diagnostic_object_id_sum);
+    }
   write_float4(light_passes,
         light_pass_base +
             light_pass_index(LightPassBuffer::diffuse_direct),

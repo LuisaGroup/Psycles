@@ -14,6 +14,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <ostream>
 #include <set>
 #include <sstream>
 #include <string>
@@ -622,6 +623,45 @@ struct LoadedEnvPreview {
     return tokens;
 }
 
+[[nodiscard]] bool element_tokens_allow_prim(
+    const std::vector<std::string> &filter_tokens,
+    const pxr::UsdPrim &prim) {
+    if (filter_tokens.empty()) {
+        return true;
+    }
+    const std::string pstr = prim.GetPath().GetString();
+    const std::string name = prim.GetName().GetString();
+    for (const auto &tok : filter_tokens) {
+        if (name == tok) {
+            return true;
+        }
+        if (pstr == "/" + tok ||
+            pstr.starts_with("/" + tok + "/") ||
+            pstr.find("/" + tok + "/") != std::string::npos ||
+            pstr.ends_with("/" + tok)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool is_foliage_debug_match(std::string_view text) noexcept {
+    if (text.empty()) {
+        return false;
+    }
+    const std::string lo = to_lower_ascii(text);
+    constexpr std::array<std::string_view, 13u> kKeywords{{
+        "foliage", "leaf", "leaves", "frond", "needle", "grass",
+        "fern", "pine", "bonsai_leaf", "shrub", "branch_leaf",
+        "xgbonsai", "xgfrond"}};
+    for (const auto kw : kKeywords) {
+        if (lo.find(kw) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 struct DomeLightRecord {
     std::string name;
     std::string prim_path;
@@ -1114,24 +1154,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     }
 
     auto element_allows_prim = [&](const pxr::UsdPrim &prim) -> bool {
-        if (filter_tokens.empty()) {
-            return true;
-        }
-        const auto &path = prim.GetPath();
-        const std::string pstr = path.GetString();
-        const std::string name = prim.GetName().GetString();
-        for (const auto &tok : filter_tokens) {
-            if (name == tok) {
-                return true;
-            }
-            if (pstr == "/" + tok ||
-                pstr.starts_with("/" + tok + "/") ||
-                pstr.find("/" + tok + "/") != std::string::npos ||
-                pstr.ends_with("/" + tok)) {
-                return true;
-            }
-        }
-        return false;
+        return element_tokens_allow_prim(filter_tokens, prim);
     };
 
     const DirectMaterialBuilder dmb;
@@ -1144,6 +1167,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         default_pbr.roughness = 0.5f;
         delta.emplace<contract::UpsertMaterial>(
             default_mat_id, dmb.build_pbr(default_pbr));
+    }
+    std::optional<contract::MaterialId> foliage_debug_mat_id;
+    if (options.debug_foliage_color) {
+        const contract::MaterialId dmid{_next_id++};
+        PbrMaterialParams dbg_pbr;
+        dbg_pbr.name = "UsdDebugFoliage";
+        dbg_pbr.base_color = *options.debug_foliage_color;
+        dbg_pbr.roughness = 0.8f;
+        delta.emplace<contract::UpsertMaterial>(dmid, dmb.build_pbr(dbg_pbr));
+        foliage_debug_mat_id = dmid;
     }
 
     std::unordered_map<std::string, contract::ImageId> resolved_images;
@@ -1203,6 +1236,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         const pxr::UsdShadeMaterial bound =
             pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
                 &mat_bindings_cache, &mat_col_cache);
+        if (foliage_debug_mat_id) {
+            const std::string ppath = prim.GetPath().GetString();
+            const std::string mpath =
+                bound ? bound.GetPrim().GetPath().GetString() : std::string{};
+            if (is_foliage_debug_match(ppath) || is_foliage_debug_match(mpath)) {
+                return *foliage_debug_mat_id;
+            }
+        }
         if (!bound) {
             return default_mat_id;
         }
@@ -2483,6 +2524,413 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
     out.ok = true;
     return out;
+#endif
+}
+
+bool inspect_usd_prims(
+    const std::filesystem::path &usd_path,
+    std::string_view element_filter,
+    std::ostream &out,
+    std::string *error) {
+#ifndef PSYCLES_HAS_OPENUSD
+    (void)usd_path;
+    (void)element_filter;
+    (void)out;
+    if (error != nullptr) {
+        *error = "OpenUSD (pxr) support was not enabled at build time";
+    }
+    return false;
+#else
+    if (is_apple_double(usd_path)) {
+        if (error != nullptr) {
+            *error = "Refusing AppleDouble metadata file '" + usd_path.string() + "'";
+        }
+        return false;
+    }
+    if (!std::filesystem::exists(usd_path)) {
+        if (error != nullptr) {
+            *error = "USD file does not exist: '" + usd_path.string() + "'";
+        }
+        return false;
+    }
+    const auto stage = pxr::UsdStage::Open(
+        usd_path.string(), pxr::UsdStage::LoadAll);
+    if (!stage) {
+        if (error != nullptr) {
+            *error = "OpenUSD failed to open stage '" + usd_path.string() + "'";
+        }
+        return false;
+    }
+
+    const pxr::TfToken up_axis = pxr::UsdGeomGetStageUpAxis(stage);
+    const double mpu = pxr::UsdGeomGetStageMetersPerUnit(stage);
+    auto root_prim = stage->GetDefaultPrim();
+    if (!root_prim) {
+        for (const auto &child : stage->GetPseudoRoot().GetChildren()) {
+            root_prim = child;
+            break;
+        }
+    }
+    const std::string root_path_str =
+        root_prim ? root_prim.GetPath().GetString() : std::string{};
+    const auto filter_tokens = split_filter_tokens(element_filter);
+    bool filter_matches_root = false;
+    if (!filter_tokens.empty() && root_prim) {
+        const std::string rname = root_prim.GetName().GetString();
+        for (const auto &tok : filter_tokens) {
+            if (tok == rname) {
+                filter_matches_root = true;
+                break;
+            }
+        }
+    }
+
+    out << "USD Stage Inspect: " << usd_path.string()
+        << " upAxis=" << up_axis.GetString()
+        << " metersPerUnit=" << mpu
+        << " defaultPrim=" << (root_prim ? root_path_str : "<none>") << '\n';
+
+    struct ElemMeshSummary {
+        std::uint64_t meshes{};
+        std::uint64_t total_faces{};
+        std::map<std::string, std::uint64_t> schemes;
+        std::uint64_t with_creases{};
+        std::uint64_t with_corners{};
+        std::map<std::string, std::uint64_t> normal_sources;
+        std::uint64_t with_disp_map{};
+        std::set<std::string> disp_examples;
+        std::set<std::string> alphas_lt1;
+    };
+    std::map<std::string, ElemMeshSummary> elem_meshes;
+    std::uint64_t total_meshes = 0u;
+    std::uint64_t total_curves_prims = 0u;
+    std::uint64_t total_curve_strands = 0u;
+    std::uint64_t total_pi = 0u;
+    std::uint64_t total_pi_instances = 0u;
+
+    auto element_bucket_for_path = [&](const std::string &pstr) -> std::string {
+        if (!root_path_str.empty() && pstr.starts_with(root_path_str + "/")) {
+            const std::size_t start = root_path_str.size() + 1u;
+            const std::size_t slash = pstr.find('/', start);
+            return (slash == std::string::npos)
+                       ? pstr.substr(start)
+                       : pstr.substr(start, slash - start);
+        }
+        const std::size_t start = pstr.starts_with('/') ? 1u : 0u;
+        const std::size_t slash = pstr.find('/', start);
+        return (slash == std::string::npos)
+                   ? pstr.substr(start)
+                   : pstr.substr(start, slash - start);
+    };
+
+    auto mat_summary = [&](const pxr::UsdPrim &prim,
+                           std::string &out_mat_path,
+                           std::optional<float> &out_alpha,
+                           std::string &out_disp_map,
+                           std::optional<float> &out_disp_scale) {
+        const pxr::UsdShadeMaterial mat =
+            pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial();
+        if (!mat) {
+            out_mat_path = "<unbound>";
+            return;
+        }
+        out_mat_path = mat.GetPrim().GetPath().GetString();
+        auto read_alpha = [&](const pxr::UsdShadeInput &in) {
+            if (!in) return;
+            pxr::VtValue v;
+            if (in.Get(&v) && !v.IsEmpty()) {
+                if (v.IsHolding<float>()) out_alpha = v.UncheckedGet<float>();
+                else if (v.IsHolding<double>()) {
+                    out_alpha = static_cast<float>(v.UncheckedGet<double>());
+                }
+            }
+        };
+        if (const auto in = mat.GetInput(pxr::TfToken("alpha"))) read_alpha(in);
+        if (const auto in = mat.GetInput(pxr::TfToken("opacity"))) read_alpha(in);
+        if (const auto in = mat.GetInput(pxr::TfToken("displacementMap"))) {
+            pxr::VtValue v;
+            if (in.Get(&v) && v.IsHolding<pxr::SdfAssetPath>()) {
+                out_disp_map = v.UncheckedGet<pxr::SdfAssetPath>().GetAssetPath();
+            }
+        }
+        if (const auto in = mat.GetInput(pxr::TfToken("dispScale"))) {
+            pxr::VtValue v;
+            if (in.Get(&v) && !v.IsEmpty()) {
+                if (v.IsHolding<float>()) out_disp_scale = v.UncheckedGet<float>();
+                else if (v.IsHolding<double>()) {
+                    out_disp_scale = static_cast<float>(v.UncheckedGet<double>());
+                }
+            }
+        }
+        const pxr::UsdGeomPrimvarsAPI pv_api(prim);
+        if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("displacementMap"));
+            pv && pv.HasAuthoredValue()) {
+            pxr::VtValue v;
+            if (pv.Get(&v) && v.IsHolding<pxr::SdfAssetPath>()) {
+                out_disp_map = v.UncheckedGet<pxr::SdfAssetPath>().GetAssetPath();
+            }
+        }
+        if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("dispScale"));
+            pv && pv.HasAuthoredValue()) {
+            pxr::VtValue v;
+            if (pv.Get(&v) && !v.IsEmpty()) {
+                if (v.IsHolding<float>()) out_disp_scale = v.UncheckedGet<float>();
+                else if (v.IsHolding<double>()) {
+                    out_disp_scale = static_cast<float>(v.UncheckedGet<double>());
+                }
+            }
+        }
+        // Also inspect displacement output connected shader if disp_scale / disp_map missing.
+        static const pxr::TfToken kRi("ri");
+        pxr::UsdShadeOutput d_out = mat.GetDisplacementOutput(kRi);
+        if (!d_out || !d_out.HasConnectedSource()) {
+            d_out = mat.GetDisplacementOutput();
+        }
+        if (d_out && d_out.HasConnectedSource()) {
+            pxr::UsdShadeConnectableAPI src;
+            pxr::TfToken src_name;
+            pxr::UsdShadeAttributeType src_type{};
+            if (d_out.GetConnectedSource(&src, &src_name, &src_type) && src.GetPrim()) {
+                pxr::UsdShadeShader ds(src.GetPrim());
+                if (ds) {
+                    for (const auto &din : ds.GetInputs()) {
+                        const std::string b = din.GetBaseName().GetString();
+                        if ((b == "dispAmount" || b == "scale" || b == "dispScale") && !out_disp_scale) {
+                            pxr::VtValue v;
+                            if (din.Get(&v) && v.IsHolding<float>()) {
+                                out_disp_scale = v.UncheckedGet<float>();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    auto range = pxr::UsdPrimRange::Stage(
+        stage, pxr::UsdTraverseInstanceProxies());
+    for (auto it = range.begin(); it != range.end(); ++it) {
+        const pxr::UsdPrim prim = *it;
+        if (prim.IsPseudoRoot()) continue;
+        if (!prim.IsActive()) {
+            it.PruneChildren();
+            continue;
+        }
+        if (prim.IsA<pxr::UsdGeomImageable>()) {
+            const pxr::UsdGeomImageable img(prim);
+            pxr::TfToken tok;
+            if (img.GetVisibilityAttr().Get(&tok) && tok == pxr::UsdGeomTokens->invisible) {
+                it.PruneChildren();
+                continue;
+            }
+            if (img.GetPurposeAttr().Get(&tok) && tok == pxr::UsdGeomTokens->guide) {
+                it.PruneChildren();
+                continue;
+            }
+        }
+        if (!filter_tokens.empty()) {
+            const std::string pstr = prim.GetPath().GetString();
+            const bool is_root =
+                (!filter_matches_root && !root_path_str.empty() && pstr == root_path_str);
+            if (!is_root && !element_tokens_allow_prim(filter_tokens, prim)) {
+                it.PruneChildren();
+                continue;
+            }
+        }
+
+        const std::string elem = element_bucket_for_path(prim.GetPath().GetString());
+        if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
+            const pxr::UsdGeomPointInstancer pi(prim);
+            pxr::VtArray<pxr::GfVec3f> pos;
+            pi.GetPositionsAttr().Get(&pos);
+            pxr::VtArray<std::int64_t> inv;
+            pi.GetInvisibleIdsAttr().Get(&inv);
+            pxr::SdfPathVector protos;
+            pi.GetPrototypesRel().GetTargets(&protos);
+            pxr::VtArray<pxr::GfQuath> qh;
+            pxr::VtArray<pxr::GfQuatf> qf;
+            const bool has_qh = pi.GetOrientationsAttr().Get(&qh) && !qh.empty();
+            const bool has_qf = !has_qh && pi.GetOrientationsAttr().Get(&qf) && !qf.empty();
+            ++total_pi;
+            total_pi_instances += pos.size();
+            out << "[PointInstancer] " << prim.GetPath().GetString()
+                << " count=" << pos.size()
+                << " invisible=" << inv.size()
+                << " protos=" << protos.size()
+                << " orient=" << (has_qh ? "quath" : (has_qf ? "quatf" : "none"))
+                << '\n';
+            for (std::size_t pi_i = 0u; pi_i < protos.size(); ++pi_i) {
+                const auto pprim = stage->GetPrimAtPath(protos[pi_i]);
+                std::uint64_t p_meshes = 0u, p_curves = 0u, p_nested_pi = 0u;
+                std::string p_mat;
+                std::optional<float> p_alpha;
+                std::string p_dm;
+                std::optional<float> p_ds;
+                if (pprim) {
+                    for (const auto &sub : pxr::UsdPrimRange(pprim, pxr::UsdTraverseInstanceProxies())) {
+                        if (sub.IsA<pxr::UsdGeomMesh>()) {
+                            ++p_meshes;
+                            if (p_mat.empty()) mat_summary(sub, p_mat, p_alpha, p_dm, p_ds);
+                        } else if (sub.IsA<pxr::UsdGeomBasisCurves>()) {
+                            ++p_curves;
+                            if (p_mat.empty()) mat_summary(sub, p_mat, p_alpha, p_dm, p_ds);
+                        } else if (sub.IsA<pxr::UsdGeomPointInstancer>()) {
+                            ++p_nested_pi;
+                        }
+                    }
+                }
+                out << "  proto[" << pi_i << "]: " << protos[pi_i].GetString()
+                    << " meshes=" << p_meshes << " curves=" << p_curves
+                    << " nested_pi=" << p_nested_pi
+                    << " mat=" << (p_mat.empty() ? "<none>" : p_mat);
+                if (p_alpha) out << " alpha=" << *p_alpha;
+                out << '\n';
+            }
+            it.PruneChildren();
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdGeomBasisCurves>()) {
+            const pxr::UsdGeomBasisCurves curves(prim);
+            pxr::VtArray<int> counts;
+            curves.GetCurveVertexCountsAttr().Get(&counts);
+            pxr::VtArray<float> widths;
+            curves.GetWidthsAttr().Get(&widths);
+            pxr::TfToken ctype, basis, wrap;
+            curves.GetTypeAttr().Get(&ctype);
+            curves.GetBasisAttr().Get(&basis);
+            curves.GetWrapAttr().Get(&wrap);
+            int min_cv = counts.empty() ? 0 : counts[0], max_cv = min_cv;
+            for (int c : counts) {
+                min_cv = std::min(min_cv, c);
+                max_cv = std::max(max_cv, c);
+            }
+            float min_w = widths.empty() ? 0.0f : widths[0], max_w = min_w;
+            for (float w : widths) {
+                min_w = std::min(min_w, w);
+                max_w = std::max(max_w, w);
+            }
+            std::string mat_path, dm;
+            std::optional<float> alpha, ds;
+            mat_summary(prim, mat_path, alpha, dm, ds);
+            ++total_curves_prims;
+            total_curve_strands += counts.size();
+            out << "[BasisCurves] " << prim.GetPath().GetString()
+                << " curves=" << counts.size()
+                << " cv=[" << min_cv << "," << max_cv << "]"
+                << " type=" << ctype.GetString()
+                << " basis=" << basis.GetString()
+                << " wrap=" << wrap.GetString()
+                << " widths=(" << curves.GetWidthsInterpolation().GetString()
+                << ", n=" << widths.size() << ", [" << min_w << "," << max_w << "])"
+                << " mat=" << mat_path;
+            if (alpha) out << " alpha=" << *alpha;
+            out << '\n';
+            continue;
+        }
+
+        if (prim.IsA<pxr::UsdGeomMesh>()) {
+            const pxr::UsdGeomMesh mesh(prim);
+            pxr::VtArray<int> fvc;
+            mesh.GetFaceVertexCountsAttr().Get(&fvc);
+            pxr::TfToken scheme, interp_boundary;
+            mesh.GetSubdivisionSchemeAttr().Get(&scheme);
+            mesh.GetInterpolateBoundaryAttr().Get(&interp_boundary);
+            pxr::VtArray<float> crease_s, corner_s;
+            mesh.GetCreaseSharpnessesAttr().Get(&crease_s);
+            mesh.GetCornerSharpnessesAttr().Get(&corner_s);
+
+            std::string nsrc = "none";
+            const pxr::UsdGeomPrimvarsAPI pv_api(prim);
+            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("normals"));
+                pv && pv.HasAuthoredValue()) {
+                nsrc = "primvar:" + pv.GetInterpolation().GetString() +
+                       (pv.IsIndexed() ? "(indexed)" : "");
+            } else {
+                pxr::VtArray<pxr::GfVec3f> nrm;
+                if (mesh.GetNormalsAttr().HasAuthoredValue() &&
+                    mesh.GetNormalsAttr().Get(&nrm) && !nrm.empty()) {
+                    nsrc = "attr:" + mesh.GetNormalsInterpolation().GetString();
+                }
+            }
+
+            std::string mat_path, dm;
+            std::optional<float> alpha, ds;
+            mat_summary(prim, mat_path, alpha, dm, ds);
+            auto &es = elem_meshes[elem];
+            ++es.meshes;
+            ++total_meshes;
+            es.total_faces += fvc.size();
+            ++es.schemes[scheme.IsEmpty() ? "default" : scheme.GetString()];
+            if (!crease_s.empty()) ++es.with_creases;
+            if (!corner_s.empty()) ++es.with_corners;
+            ++es.normal_sources[nsrc];
+            if (!dm.empty() || (ds && std::abs(*ds) > 0.0f)) {
+                ++es.with_disp_map;
+                if (es.disp_examples.size() < 4u) {
+                    std::ostringstream oss;
+                    oss << prim.GetName().GetString()
+                        << "(scale=" << (ds ? *ds : 0.0f)
+                        << ",map=" << (dm.empty() ? "<none>" : dm) << ")";
+                    es.disp_examples.insert(oss.str());
+                }
+            }
+            if (alpha && *alpha < 0.999f) {
+                es.alphas_lt1.insert(mat_path + "=" + std::to_string(*alpha));
+            }
+        }
+    }
+
+    for (const auto &[elem, es] : elem_meshes) {
+        out << "[ElementMeshes] " << elem
+            << " meshes=" << es.meshes
+            << " faces=" << es.total_faces
+            << " creases=" << es.with_creases
+            << " corners=" << es.with_corners
+            << " disp=" << es.with_disp_map
+            << " schemes={";
+        bool first = true;
+        for (const auto &[k, v] : es.schemes) {
+            if (!first) out << ",";
+            out << k << ":" << v;
+            first = false;
+        }
+        out << "} normals={";
+        first = true;
+        for (const auto &[k, v] : es.normal_sources) {
+            if (!first) out << ",";
+            out << k << ":" << v;
+            first = false;
+        }
+        out << "}";
+        if (!es.disp_examples.empty()) {
+            out << " disp_samples=[";
+            first = true;
+            for (const auto &s : es.disp_examples) {
+                if (!first) out << "; ";
+                out << s;
+                first = false;
+            }
+            out << "]";
+        }
+        if (!es.alphas_lt1.empty()) {
+            out << " alpha_lt1=[";
+            first = true;
+            for (const auto &s : es.alphas_lt1) {
+                if (!first) out << "; ";
+                out << s;
+                first = false;
+            }
+            out << "]";
+        }
+        out << '\n';
+    }
+    out << "Inspect Summary: total_meshes=" << total_meshes
+        << " total_basis_curves_prims=" << total_curves_prims
+        << " total_curve_strands=" << total_curve_strands
+        << " total_point_instancers=" << total_pi
+        << " total_pi_instances=" << total_pi_instances << '\n';
+    return true;
 #endif
 }
 

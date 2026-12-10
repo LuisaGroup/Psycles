@@ -83,12 +83,13 @@ void emit_with_vt_retry(PathSampleContext &sample, SuspendFn &&emit_suspend,
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
+    const BufferFloat4 &diagnostic_aovs,
     const UInt &sample_first, const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
   return begin_path_kernel(
       config, film_accumulation, std::move(pixel), combined, normal, albedo,
       light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, sample_first, filter_table, parameters);
+      path_trace, diagnostic_aovs, sample_first, filter_table, parameters);
 }
 
 void emit_path_sample(const PathKernelConfig &config,
@@ -115,6 +116,7 @@ void emit_serial_path_program(
     const BufferFloat4 &light_passes, const BufferUInt &sample_count,
     const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
+    const BufferFloat4 &diagnostic_aovs,
     const UInt &sample_first, const UInt &samples,
     const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
@@ -134,8 +136,8 @@ void emit_serial_path_program(
       sample_parallel ? PathFilmAccumulation::warp_reduce
                       : PathFilmAccumulation::serial,
       pixel, combined, normal, albedo, light_passes, sample_count,
-      volume_guiding_raw, volume_guiding_denoised, path_trace, sample_first,
-      filter_table, parameters);
+      volume_guiding_raw, volume_guiding_denoised, path_trace, diagnostic_aovs,
+      sample_first, filter_table, parameters);
   if (config.megakernel_stage_profile_buffer != nullptr) {
     auto state = std::make_shared<MegakernelStageProfileState>();
     for (std::uint32_t i = 0u; i < MegakernelStageProfileState::stage_count;
@@ -228,6 +230,7 @@ void emit_per_sample_path_program(
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
+    const BufferFloat4 &diagnostic_aovs,
     const UInt &sample_first, const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
   UInt pixel;
@@ -274,7 +277,7 @@ void emit_per_sample_path_program(
   auto invocation = make_path_invocation(
       config, PathFilmAccumulation::atomic, pixel, combined, normal, albedo,
       light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, sample_first, filter_table, parameters);
+      path_trace, diagnostic_aovs, sample_first, filter_table, parameters);
   emit_path_sample(config, invocation, sub_spp_index, cut_policy);
   invocation.write_film();
 }
@@ -1510,15 +1513,16 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept {
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
-          BufferFloat4 path_trace, UInt sample_first, UInt samples,
+          BufferFloat4 path_trace, BufferFloat4 diagnostic_aovs,
+          UInt sample_first, UInt samples,
           BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         set_block_size(block_size.x, block_size.y, block_size.z);
         emit_serial_path_program(config, combined, normal, albedo, light_passes,
                                  sample_count, volume_guiding_raw,
                                  volume_guiding_denoised, path_trace,
-                                 sample_first, samples, filter_table,
-                                 parameters);
+                                 diagnostic_aovs, sample_first, samples,
+                                 filter_table, parameters);
       };
   return kernel;
 }
@@ -1531,15 +1535,16 @@ build_path_sample_kernel(const PathKernelConfig &config) noexcept {
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
-          BufferFloat4 path_trace, UInt sample_first, UInt,
+          BufferFloat4 path_trace, BufferFloat4 diagnostic_aovs,
+          UInt sample_first, UInt,
           BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         set_block_size(block_size.x, block_size.y, block_size.z);
         emit_per_sample_path_program(
             config, PathCoroutineCutPolicy::none, combined, normal, albedo,
             light_passes, sample_count, volume_guiding_raw,
-            volume_guiding_denoised, path_trace, sample_first, filter_table,
-            parameters);
+            volume_guiding_denoised, path_trace, diagnostic_aovs,
+            sample_first, filter_table, parameters);
       };
   return kernel;
 }
@@ -1553,14 +1558,16 @@ RenderCoroutine build_path_coroutine(const PathKernelConfig &config,
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
-          BufferFloat4 path_trace, UInt sample_first, UInt samples,
+          BufferFloat4 path_trace, BufferFloat4 diagnostic_aovs,
+          UInt sample_first, UInt samples,
           BufferFloat filter_table,
           Var<RenderKernelParameters> parameters) noexcept {
         static_cast<void>(samples);
         emit_per_sample_path_program(
             config, cut_policy, combined, normal, albedo, light_passes,
             sample_count, volume_guiding_raw, volume_guiding_denoised,
-            path_trace, sample_first, filter_table, parameters);
+            path_trace, diagnostic_aovs, sample_first, filter_table,
+            parameters);
       }};
 }
 

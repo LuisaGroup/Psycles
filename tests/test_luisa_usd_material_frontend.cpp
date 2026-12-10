@@ -1,3 +1,4 @@
+#include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/compiler/usd_material_frontend.h>
 #include <psycles/contract/render.h>
@@ -502,9 +503,104 @@ int main(int argc, char **argv) {
         water.surface_output = UsdShaderConnection{"Water", "bxdf_out"};
         const auto w_res = usd_fe.lower(water);
         expect(w_res.ok(), "PxrSurface water lowering failed");
+        bool checked_water_base_color = false;
+        for (const auto &n : w_res.material->shader.nodes()) {
+            if (n.type == node_type::principled_bsdf) {
+                const auto it = n.inputs.find("BaseColor");
+                expect(it != n.inputs.end() && !it->second.source.has_value() &&
+                           it->second.value.has_value(),
+                       "PxrSurface pure refractive water must bind constant BaseColor rather than diffuseTransmitColor");
+                const auto *c = std::get_if<Vec3f>(&it->second.value->value);
+                expect(c != nullptr &&
+                           std::abs(c->x - 1.0f) < 1.0e-5f &&
+                           std::abs(c->y - 1.0f) < 1.0e-5f &&
+                           std::abs(c->z - 1.0f) < 1.0e-5f,
+                       "PxrSurface pure refractive water BaseColor must default to white (1,1,1)");
+                checked_water_base_color = true;
+            }
+        }
+        expect(checked_water_base_color, "Missing principled_bsdf node in lowered PxrSurface water");
         const auto st_water = render_single_object_scene(
-            renderer, *w_res.material, true, {0.2f, 0.25f, 0.35f}, true, SpectrumKind::srgb);
+            renderer, *w_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
         expect(st_water.mean_lum() > 0.02, "PxrSurface water render failed");
+
+        UsdShaderNetwork water_pure = water;
+        water_pure.find_node("Water")->inputs["diffuseTransmitGain"].value = 0.0f;
+        const auto w_pure_res = usd_fe.lower(water_pure);
+        expect(w_pure_res.ok(), "PxrSurface pure refractive water lowering failed");
+        const auto st_water_pure = render_single_object_scene(
+            renderer, *w_pure_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
+        expect(std::abs(st_water_pure.mean_g - st_water_pure.mean_r) < 0.02 * std::max(st_water_pure.mean_g, 1e-4),
+               "PxrSurface pure refractive water under neutral sky must not tint green");
+
+        // Verify PxrPtexture(linearize=0) resolves as Non-Color (no double gamma when paired with PxrColorCorrect),
+        // while HwPtexTexture_1 honors sRGB default and sourceColorSpace=raw override.
+        {
+            UsdShaderNetwork ptex_net;
+            ptex_net.material_name = "PtexColorSpaceCheck";
+            auto &ptx = ptex_net.add_node("Ptx", "PxrPtexture");
+            ptx.inputs["filename"].value = UsdShaderAsset{"surface.ptx"};
+            ptx.inputs["linearize"].value = std::int64_t{0};
+            auto &cc = ptex_net.add_node("CC", "PxrColorCorrect");
+            cc.inputs["gamma"].value = Vec3f{0.45454547f, 0.45454547f, 0.45454547f};
+            cc.inputs["inputRGB"].connection = UsdShaderConnection{"Ptx", "resultRGB"};
+            auto &bsdf = ptex_net.add_node("Bsdf", "PxrDisneyBsdf");
+            bsdf.inputs["baseColor"].connection = UsdShaderConnection{"CC", "resultRGB"};
+            ptex_net.surface_output = UsdShaderConnection{"Bsdf", "bxdf_out"};
+
+            ImageColorSpace got_pxr_cs = ImageColorSpace::srgb;
+            const auto res_pxr = usd_fe.lower(
+                ptex_net,
+                [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
+                    got_pxr_cs = cs;
+                    return ImageId{1u};
+                },
+                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+            expect(res_pxr.ok(), "PxrPtexture enabled lowering failed");
+            expect(got_pxr_cs == ImageColorSpace::data,
+                   "PxrPtexture(linearize=0) must resolve ImageColorSpace::data (Non-Color)");
+            bool checked_tex_cs = false;
+            for (const auto &n : res_pxr.material->shader.nodes()) {
+                if (n.type == node_type::image_texture) {
+                    const auto pit = n.properties.find("ColorSpace");
+                    const auto *s = (pit != n.properties.end()) ? std::get_if<std::string>(&pit->second.value) : nullptr;
+                    expect(s != nullptr && *s == "Non-Color",
+                           "PxrPtexture(linearize=0) image_texture node must use Non-Color");
+                    checked_tex_cs = true;
+                }
+            }
+            expect(checked_tex_cs, "Missing image_texture node for PxrPtexture");
+
+            UsdShaderNetwork hw_net;
+            hw_net.material_name = "HwPtexColorSpaceCheck";
+            auto &hw = hw_net.add_node("HwPtx", "HwPtexTexture_1");
+            hw.inputs["filename"].value = UsdShaderAsset{"surface.ptx"};
+            auto &ps = hw_net.add_node("Prev", "UsdPreviewSurface");
+            ps.inputs["diffuseColor"].connection = UsdShaderConnection{"HwPtx", "rgb"};
+            hw_net.surface_output = UsdShaderConnection{"Prev", "surface"};
+            ImageColorSpace got_hw_cs = ImageColorSpace::data;
+            const auto res_hw = usd_fe.lower(
+                hw_net,
+                [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
+                    got_hw_cs = cs;
+                    return ImageId{2u};
+                },
+                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+            expect(res_hw.ok() && got_hw_cs == ImageColorSpace::srgb,
+                   "HwPtexTexture_1 default must resolve ImageColorSpace::srgb");
+
+            hw_net.find_node("HwPtx")->inputs["sourceColorSpace"].value = std::string{"raw"};
+            ImageColorSpace got_hw_raw_cs = ImageColorSpace::srgb;
+            const auto res_hw_raw = usd_fe.lower(
+                hw_net,
+                [&](std::string_view, ImageColorSpace cs) -> std::optional<ImageId> {
+                    got_hw_raw_cs = cs;
+                    return ImageId{3u};
+                },
+                UsdMaterialLowerOptions{.enable_ptex_textures = true});
+            expect(res_hw_raw.ok() && got_hw_raw_cs == ImageColorSpace::data,
+                   "HwPtexTexture_1 with sourceColorSpace=raw must resolve ImageColorSpace::data");
+        }
 
         UsdShaderNetwork vol;
         vol.material_name = "DeepWaterVol";
@@ -515,7 +611,7 @@ int main(int argc, char **argv) {
         const auto v_res = usd_fe.lower(vol);
         expect(v_res.ok() && v_res.material->shader.root(ShaderDomain::volume).has_value(),
                "PxrVolume lowering failed to produce volume root");
-        std::cout << "[PASS] Moana PxrSurface & PxrVolume (" << backend << ")\n";
+        std::cout << "[PASS] Moana PxrSurface, PxrPtexture ColorSpace & PxrVolume (" << backend << ")\n";
     }
 
     return 0;

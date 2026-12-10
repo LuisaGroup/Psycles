@@ -51,8 +51,10 @@ namespace {
 
 void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
-    const auto clear_count = std::max<std::size_t>(
-        count, diagnostic_layout.allocation_slot_count);
+    const auto diag_aov_slots =
+        _allocated_diagnostic_aov_slots > 1u ? _allocated_diagnostic_aov_slots : 0u;
+    const auto clear_count = std::max(
+        {count, diagnostic_layout.allocation_slot_count, diag_aov_slots});
     _stream << _scene->film_pass_accessor
                    ->clear_film(
                        _combined,
@@ -64,9 +66,11 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
                        _volume_guiding_denoised,
                        _volume_guiding_intermediate,
                        _path_trace,
+                       _diagnostic_aovs,
                        static_cast<std::uint32_t>(count),
                        static_cast<std::uint32_t>(
-                           diagnostic_layout.allocation_slot_count))
+                           diagnostic_layout.allocation_slot_count),
+                       static_cast<std::uint32_t>(diag_aov_slots))
                    .dispatch(clear_count)
             << synchronize();
 }
@@ -99,6 +103,20 @@ void LuisaRenderSession::prepare_film_buffers(
         _path_trace = _scene->device.create_buffer<luisa::float4>(
             diagnostic_layout.allocation_slot_count);
         _allocated_path_trace_slots = diagnostic_layout.allocation_slot_count;
+    }
+    const bool need_diag_aovs = std::any_of(
+        settings.passes.begin(), settings.passes.end(),
+        [](const PassRequest &p) noexcept {
+            return p.kind == PassKind::geometric_normal ||
+                   p.kind == PassKind::object_id;
+        });
+    const std::size_t target_diag_aov_slots =
+        need_diag_aovs ? std::max<std::size_t>(count, 1u) * 2u : 1u;
+    if (target_diag_aov_slots != _allocated_diagnostic_aov_slots ||
+        !_diagnostic_aovs) {
+        _diagnostic_aovs = _scene->device.create_buffer<luisa::float4>(
+            target_diag_aov_slots);
+        _allocated_diagnostic_aov_slots = target_diag_aov_slots;
     }
 
     const bool rebuild_filter =
@@ -334,6 +352,12 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .caustics_method = integrator.caustics_method,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
+        .diagnostic_aovs_enabled = std::any_of(
+            settings.passes.begin(), settings.passes.end(),
+            [](const PassRequest &p) noexcept {
+                return p.kind == PassKind::geometric_normal ||
+                       p.kind == PassKind::object_id;
+            }),
         .valid = true};
 }
 
@@ -384,6 +408,7 @@ void LuisaRenderSession::initialize_executor(
         .ambient_occlusion_bounce_approximation =
             signature.ambient_occlusion_bounce_approximation,
         .path_trace_enabled = _options.path_trace.has_value(),
+        .diagnostic_aovs_enabled = signature.diagnostic_aovs_enabled,
         .surface_closure_count_histogram_enabled =
             static_cast<bool>(_options.surface_closure_count_histogram),
         .surface_closure_count_histogram_base = static_cast<std::uint32_t>(

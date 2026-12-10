@@ -46,6 +46,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -260,6 +261,173 @@ struct TelemetryMem {
 #endif
 }
 
+struct CropRect {
+    std::uint32_t x{};
+    std::uint32_t y{};
+    std::uint32_t w{};
+    std::uint32_t h{};
+};
+
+[[nodiscard]] bool write_rgb8_png(
+    std::uint32_t w,
+    std::uint32_t h,
+    const std::vector<std::uint8_t> &rgb8,
+    const std::filesystem::path &out_png,
+    std::string *error) {
+#ifdef PSYCLES_USD_HAS_OIIO
+    if (!out_png.parent_path().empty()) {
+        std::filesystem::create_directories(out_png.parent_path());
+    }
+    auto out = OIIO::ImageOutput::create(out_png.string());
+    if (!out) {
+        if (error != nullptr) *error = "OIIO::ImageOutput::create failed";
+        return false;
+    }
+    OIIO::ImageSpec spec(
+        static_cast<int>(w), static_cast<int>(h), 3, OIIO::TypeDesc::UINT8);
+    if (!out->open(out_png.string(), spec)) {
+        if (error != nullptr) *error = out->geterror();
+        return false;
+    }
+    const bool ok = out->write_image(OIIO::TypeDesc::UINT8, rgb8.data());
+    if (!ok && error != nullptr) {
+        *error = out->geterror();
+    }
+    out->close();
+    return ok;
+#else
+    (void)w;
+    (void)h;
+    (void)rgb8;
+    (void)out_png;
+    if (error != nullptr) *error = "OpenImageIO not enabled for PNG output";
+    return false;
+#endif
+}
+
+[[nodiscard]] PassImage extract_cropped_pass(
+    const PassImage &src,
+    const CropRect &crop) {
+    PassImage dst;
+    dst.pass = src.pass;
+    dst.extent = {.width = crop.w, .height = crop.h};
+    dst.channels = src.channels;
+    dst.pixels.resize(
+        static_cast<std::size_t>(crop.w) * crop.h * src.channels, 0.0f);
+    for (std::uint32_t y = 0u; y < crop.h; ++y) {
+        const auto sy = crop.y + y;
+        if (sy >= src.extent.height) break;
+        const std::size_t src_off =
+            (static_cast<std::size_t>(sy) * src.extent.width + crop.x) *
+            src.channels;
+        const std::size_t dst_off =
+            static_cast<std::size_t>(y) * crop.w * src.channels;
+        const std::size_t row_floats =
+            static_cast<std::size_t>(
+                std::min(crop.w, src.extent.width > crop.x
+                                     ? src.extent.width - crop.x
+                                     : 0u)) *
+            src.channels;
+        std::copy_n(src.pixels.data() + src_off, row_floats, dst.pixels.data() + dst_off);
+    }
+    return dst;
+}
+
+[[nodiscard]] std::uint8_t to_unorm8_clamped(float v) noexcept {
+    const float c = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+    return static_cast<std::uint8_t>(std::clamp(std::lround(c * 255.0f), 0l, 255l));
+}
+
+[[nodiscard]] bool save_diagnostic_aovs(
+    const std::vector<PassImage> &passes,
+    const std::filesystem::path &dir,
+    float exposure_stops,
+    std::string *error) {
+    auto find_pass = [&](PassKind kind) -> const PassImage * {
+        for (const auto &p : passes) {
+            if (p.pass.kind == kind) return &p;
+        }
+        return nullptr;
+    };
+    const auto write_normal_vis = [&](const PassImage &img, const char *fname) {
+        const std::uint32_t w = img.extent.width;
+        const std::uint32_t h = img.extent.height;
+        std::vector<std::uint8_t> rgb8(static_cast<std::size_t>(w) * h * 3u);
+        for (std::size_t i = 0u; i < static_cast<std::size_t>(w) * h; ++i) {
+            const float *p = &img.pixels[i * img.channels];
+            rgb8[i * 3u + 0u] = to_unorm8_clamped(0.5f * p[0] + 0.5f);
+            rgb8[i * 3u + 1u] = to_unorm8_clamped(0.5f * p[1] + 0.5f);
+            rgb8[i * 3u + 2u] = to_unorm8_clamped(0.5f * p[2] + 0.5f);
+        }
+        return write_rgb8_png(w, h, rgb8, dir / fname, error);
+    };
+    const auto *nrm = find_pass(PassKind::normal);
+    const auto *gnrm = find_pass(PassKind::geometric_normal);
+    if (nrm != nullptr && !write_normal_vis(*nrm, "normal.png")) return false;
+    if (gnrm != nullptr && !write_normal_vis(*gnrm, "geom_normal.png")) return false;
+    if (nrm != nullptr && gnrm != nullptr &&
+        nrm->extent.width == gnrm->extent.width &&
+        nrm->extent.height == gnrm->extent.height) {
+        const std::uint32_t w = nrm->extent.width;
+        const std::uint32_t h = nrm->extent.height;
+        std::vector<std::uint8_t> rgb8(static_cast<std::size_t>(w) * h * 3u);
+        for (std::size_t i = 0u; i < static_cast<std::size_t>(w) * h; ++i) {
+            const float *a = &nrm->pixels[i * nrm->channels];
+            const float *b = &gnrm->pixels[i * gnrm->channels];
+            const float dx = std::abs(a[0] - b[0]) * 2.0f;
+            const float dy = std::abs(a[1] - b[1]) * 2.0f;
+            const float dz = std::abs(a[2] - b[2]) * 2.0f;
+            rgb8[i * 3u + 0u] = to_unorm8_clamped(dx);
+            rgb8[i * 3u + 1u] = to_unorm8_clamped(dy);
+            rgb8[i * 3u + 2u] = to_unorm8_clamped(dz);
+        }
+        if (!write_rgb8_png(w, h, rgb8, dir / "normal_diff.png", error)) return false;
+    }
+    if (const auto *oid = find_pass(PassKind::object_id)) {
+        const std::uint32_t w = oid->extent.width;
+        const std::uint32_t h = oid->extent.height;
+        std::vector<std::uint8_t> id_rgb(static_cast<std::size_t>(w) * h * 3u, 0u);
+        std::vector<std::uint8_t> mask_rgb(static_cast<std::size_t>(w) * h * 3u, 0u);
+        for (std::size_t i = 0u; i < static_cast<std::size_t>(w) * h; ++i) {
+            const float *p = &oid->pixels[i * oid->channels];
+            const float hit = (oid->channels >= 4u) ? p[3] : 1.0f;
+            if (hit > 0.01f) {
+                const std::uint8_t m = to_unorm8_clamped(hit);
+                mask_rgb[i * 3u + 0u] = m;
+                mask_rgb[i * 3u + 1u] = m;
+                mask_rgb[i * 3u + 2u] = m;
+                const std::uint32_t id_inst = static_cast<std::uint32_t>(
+                    std::max(0L, std::lround(std::isfinite(p[0]) ? p[0] : 0.0f)));
+                const std::uint32_t id_geom = static_cast<std::uint32_t>(
+                    std::max(0L, std::lround(std::isfinite(p[1]) ? p[1] : 0.0f)));
+                std::uint32_t hval = id_inst * 0x9e3779b1u ^ (id_geom * 0x85ebca77u);
+                hval ^= hval >> 16u;
+                hval *= 0x7feb352du;
+                hval ^= hval >> 15u;
+                hval *= 0x846ca68bu;
+                hval ^= hval >> 16u;
+                id_rgb[i * 3u + 0u] = static_cast<std::uint8_t>(64u + (hval & 0xbfu));
+                id_rgb[i * 3u + 1u] = static_cast<std::uint8_t>(64u + ((hval >> 8u) & 0xbfu));
+                id_rgb[i * 3u + 2u] = static_cast<std::uint8_t>(64u + ((hval >> 16u) & 0xbfu));
+            }
+        }
+        if (!write_rgb8_png(w, h, id_rgb, dir / "object_id.png", error)) return false;
+        if (!write_rgb8_png(w, h, mask_rgb, dir / "hit_mask.png", error)) return false;
+    }
+    if (const auto *alb = find_pass(PassKind::albedo)) {
+        if (!write_tonemapped_png(*alb, dir / "albedo.png",
+                                  DisplayTransformOptions{
+                                      .exposure_stops = 0.0f,
+                                      .apply_aces_tonemap = false,
+                                      .apply_srgb_transfer = true},
+                                  error)) {
+            return false;
+        }
+    }
+    (void)exposure_stops;
+    return true;
+}
+
 struct CliArgs {
     std::filesystem::path usd_path;
     std::string backend{"vk"};
@@ -282,14 +450,24 @@ struct CliArgs {
     bool include_curves{false};
     bool include_volumes{false};
     bool enable_ptex{false};
+    bool enable_displacement{false};
+    int subdiv_level{-1};
+    bool flat_cage{false};
     bool merge_static_meshes{true};
     bool load_payloads{true};
     bool use_light_tree{true};
+    bool inspect_prims{false};
+    std::string curves_elements;
+    std::string instancers_elements;
+    std::optional<Vec3f> debug_foliage_color;
+    std::optional<CropRect> crop;
     float exposure_stops{0.0f};
-    bool apply_tonemap{true};
+    bool apply_tonemap{false};
     std::filesystem::path out_exr;
     std::filesystem::path out_png;
+    std::filesystem::path out_aces_png;
     std::filesystem::path out_ppm;
+    std::filesystem::path save_aovs_dir;
 };
 
 void print_usage(const char *argv0) {
@@ -300,13 +478,18 @@ void print_usage(const char *argv0) {
         << "  --camera <name_or_path>\n"
         << "  --element <name[,name...]>\n"
         << "  --width <px> --height <px>            (default: 1024x429)\n"
+        << "  --crop <x,y,w,h>\n"
         << "  --spp <n> --seed <n> --max-bounces <n>\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
         << "  --vt-budget-mb <n> --ooc-budget-mb <n>\n"
         << "  --include-pi --include-curves --include-volumes --enable-ptex\n"
+        << "  --curves-elements <csv> --instancers-elements <csv>\n"
+        << "  --subdiv-level <auto|0|1|2|3> --flat-cage --enable-displacement\n"
+        << "  --debug-foliage-color <r,g,b> --inspect-prims\n"
         << "  --no-merge --no-payloads --no-light-tree\n"
-        << "  --exposure <stops> --no-tonemap\n"
-        << "  --out-exr <path> --out-png <path> --out-ppm <path>\n";
+        << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
+        << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
+        << "  --save-aovs-dir <dir>\n";
 }
 
 [[nodiscard]] bool parse_cli(int argc, char **argv, CliArgs &args) {
@@ -399,6 +582,60 @@ void print_usage(const char *argv0) {
             args.include_volumes = true;
         } else if (a == "--enable-ptex") {
             args.enable_ptex = true;
+        } else if (a == "--enable-displacement") {
+            args.enable_displacement = true;
+        } else if (a == "--subdiv-level") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.subdiv_level = (*v == "auto") ? -1 : std::stoi(*v);
+        } else if (a == "--flat-cage") {
+            args.flat_cage = true;
+        } else if (a == "--curves-elements") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.curves_elements.empty()) args.curves_elements.push_back(',');
+            args.curves_elements.append(*v);
+        } else if (a == "--instancers-elements") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.instancers_elements.empty()) args.instancers_elements.push_back(',');
+            args.instancers_elements.append(*v);
+        } else if (a == "--inspect-prims") {
+            args.inspect_prims = true;
+        } else if (a == "--debug-foliage-color") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            std::array<float, 3u> rgb{};
+            std::istringstream iss{*v};
+            std::string tok;
+            std::size_t idx = 0u;
+            while (std::getline(iss, tok, ',') && idx < 3u) {
+                rgb[idx++] = std::stof(tok);
+            }
+            if (idx != 3u) {
+                std::cerr << "Invalid --debug-foliage-color (expected r,g,b): " << *v << '\n';
+                return false;
+            }
+            args.debug_foliage_color = Vec3f{rgb[0], rgb[1], rgb[2]};
+        } else if (a == "--crop") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            std::array<std::uint32_t, 4u> rect{};
+            std::istringstream iss{*v};
+            std::string tok;
+            std::size_t idx = 0u;
+            while (std::getline(iss, tok, ',') && idx < 4u) {
+                rect[idx++] = static_cast<std::uint32_t>(std::stoul(tok));
+            }
+            if (idx != 4u || rect[2] == 0u || rect[3] == 0u) {
+                std::cerr << "Invalid --crop (expected x,y,w,h with w,h>0): " << *v << '\n';
+                return false;
+            }
+            args.crop = CropRect{.x = rect[0], .y = rect[1], .w = rect[2], .h = rect[3]};
+        } else if (a == "--save-aovs-dir") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.save_aovs_dir = *v;
         } else if (a == "--no-merge") {
             args.merge_static_meshes = false;
         } else if (a == "--no-payloads") {
@@ -409,6 +646,8 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.exposure_stops = std::stof(*v);
+        } else if (a == "--tonemap") {
+            args.apply_tonemap = true;
         } else if (a == "--no-tonemap") {
             args.apply_tonemap = false;
         } else if (a == "--out-exr") {
@@ -419,6 +658,10 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.out_png = *v;
+        } else if (a == "--out-aces-png") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.out_aces_png = *v;
         } else if (a == "--out-ppm") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -448,16 +691,39 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    if (args.inspect_prims) {
+        std::string err;
+        if (!inspect_usd_prims(args.usd_path, args.element, std::cout, &err)) {
+            std::cerr << "ERROR inspecting USD: " << err << '\n';
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
+
+    if (args.crop) {
+        if (args.crop->x + args.crop->w > args.width ||
+            args.crop->y + args.crop->h > args.height) {
+            std::cerr << "ERROR: --crop exceeds --width/--height bounds\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     UsdLoadOptions load_opts{};
     load_opts.include_point_instancers = args.include_pi;
     load_opts.include_curves = args.include_curves;
     load_opts.include_volumes = args.include_volumes;
     load_opts.enable_ptex_textures = args.enable_ptex;
+    load_opts.enable_displacement = args.enable_displacement;
+    load_opts.subdiv_level = args.subdiv_level;
+    load_opts.flat_cage = args.flat_cage;
     load_opts.load_payloads = args.load_payloads;
     load_opts.merge_static_meshes = args.merge_static_meshes;
     load_opts.texture_limit = args.texture_limit;
     load_opts.camera_name = args.camera;
     load_opts.element_filter = args.element;
+    load_opts.curves_elements = args.curves_elements;
+    load_opts.instancers_elements = args.instancers_elements;
+    load_opts.debug_foliage_color = args.debug_foliage_color;
 
     UsdSceneSession usd_session;
     const auto loaded = usd_session.load_usd_file(args.usd_path, load_opts);
@@ -543,7 +809,17 @@ int main(int argc, char **argv) {
 
     RenderSettings rset{};
     rset.full_extent = {.width = args.width, .height = args.height};
-    rset.window = {.x = 0u, .y = 0u, .width = args.width, .height = args.height};
+    rset.window = args.crop
+                      ? decltype(rset.window){
+                            .x = args.crop->x,
+                            .y = args.crop->y,
+                            .width = args.crop->w,
+                            .height = args.crop->h}
+                      : decltype(rset.window){
+                            .x = 0u,
+                            .y = 0u,
+                            .width = args.width,
+                            .height = args.height};
     rset.seed = args.seed;
     rset.pixel_filter = PixelFilter::blackman_harris;
     rset.filter_width = 1.5f;
@@ -557,6 +833,20 @@ int main(int argc, char **argv) {
         .kind = PassKind::combined,
         .name = "Combined",
         .channels = 4u}};
+    if (!args.save_aovs_dir.empty()) {
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::normal, .name = "Normal", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::geometric_normal,
+            .name = "GeometricNormal",
+            .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::object_id,
+            .name = "ObjectID",
+            .channels = 4u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::albedo, .name = "Albedo", .channels = 4u});
+    }
 
     auto session = backend.create_session(*compilation.scene, rset);
     if (!session) {
@@ -580,7 +870,23 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    const auto *combined = sink.find(PassKind::combined);
+    std::vector<PassImage> output_images;
+    output_images.reserve(sink.images().size());
+    for (const auto &img : sink.images()) {
+        if (args.crop) {
+            output_images.push_back(extract_cropped_pass(img, *args.crop));
+        } else {
+            output_images.push_back(img);
+        }
+    }
+
+    const PassImage *combined = nullptr;
+    for (const auto &img : output_images) {
+        if (img.pass.kind == PassKind::combined) {
+            combined = &img;
+            break;
+        }
+    }
     if (combined == nullptr) {
         std::cerr << "ERROR: Missing Combined pass\n";
         return EXIT_FAILURE;
@@ -615,7 +921,8 @@ int main(int argc, char **argv) {
 
     std::cout << "Render Complete: backend=" << args.backend
               << " scheduler=" << args.scheduler
-              << " extent=" << args.width << "x" << args.height
+              << " extent=" << combined->extent.width << "x" << combined->extent.height
+              << " full_extent=" << args.width << "x" << args.height
               << " spp=" << args.spp
               << " compile_ms=" << compile_ms
               << " render_ms=" << render_ms
@@ -634,7 +941,7 @@ int main(int argc, char **argv) {
             std::filesystem::create_directories(args.out_exr.parent_path());
         }
         if (!write_multilayer_exr(
-                sink.images(), args.out_exr, "ViewLayer", &io_err)) {
+                output_images, args.out_exr, "ViewLayer", &io_err)) {
             std::cerr << "ERROR writing EXR '" << args.out_exr.string()
                       << "': " << io_err << '\n';
             return EXIT_FAILURE;
@@ -662,6 +969,24 @@ int main(int argc, char **argv) {
     if (!args.out_png.empty()) {
         if (!write_tonemapped_png(*combined, args.out_png, d_opts, &io_err)) {
             std::cerr << "ERROR writing PNG '" << args.out_png.string()
+                      << "': " << io_err << '\n';
+            return EXIT_FAILURE;
+        }
+    }
+    if (!args.out_aces_png.empty()) {
+        const DisplayTransformOptions aces_opts{
+            .exposure_stops = args.exposure_stops,
+            .apply_aces_tonemap = true,
+            .apply_srgb_transfer = true};
+        if (!write_tonemapped_png(*combined, args.out_aces_png, aces_opts, &io_err)) {
+            std::cerr << "ERROR writing ACES PNG '" << args.out_aces_png.string()
+                      << "': " << io_err << '\n';
+            return EXIT_FAILURE;
+        }
+    }
+    if (!args.save_aovs_dir.empty()) {
+        if (!save_diagnostic_aovs(output_images, args.save_aovs_dir, args.exposure_stops, &io_err)) {
+            std::cerr << "ERROR saving diagnostic AOVs in '" << args.save_aovs_dir.string()
                       << "': " << io_err << '\n';
             return EXIT_FAILURE;
         }

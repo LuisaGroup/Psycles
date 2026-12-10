@@ -859,6 +859,7 @@ public:
         const UsdShaderNode &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs) {
+        (void)suggested_cs;
         const Vec3f missing =
             resolved_constant_vec3(node, {"missingColor"})
                 .value_or(Vec3f{0.5f, 0.5f, 0.5f});
@@ -909,11 +910,22 @@ public:
 
         const std::int64_t linearize =
             resolved_constant_int(node, {"linearize"}).value_or(0);
-        const ImageColorSpace cs = (linearize != 0)
-                                       ? ImageColorSpace::srgb
-                                       : (node.shader_id == "HwPtexTexture_1"
-                                              ? ImageColorSpace::srgb
-                                              : suggested_cs);
+        ImageColorSpace cs = ImageColorSpace::data;
+        if (node.shader_id == "HwPtexTexture_1") {
+            cs = ImageColorSpace::srgb;
+            if (const auto *cs_in =
+                    find_any_input(node, {"sourceColorSpace", "colorspace"});
+                cs_in != nullptr && cs_in->value) {
+                const auto v = to_lower(value_as_string(*cs_in->value).value_or(""));
+                if (v == "raw" || v == "non-color" || v == "lin_rec709") {
+                    cs = ImageColorSpace::data;
+                } else if (v == "srgb") {
+                    cs = ImageColorSpace::srgb;
+                }
+            }
+        } else {
+            cs = (linearize != 0) ? ImageColorSpace::srgb : ImageColorSpace::data;
+        }
         const auto image_id = resolve_image(*asset_path, cs, node.name);
         if (!image_id) {
             return std::nullopt;
@@ -1750,11 +1762,12 @@ public:
             resolved_constant_float(node, {"diffuseTransmitGain"}).value_or(0.0f);
 
         if (diff_gain <= 1.0e-5f && refr_gain > 0.0f) {
-            // Transmissive water/glass: use diffuseTransmitColor gently if present, else white
-            if (has_resolvable_connection(node, {"diffuseTransmitColor"}) ||
-                resolved_constant_vec3(node, {"diffuseTransmitColor"}).has_value()) {
-                bind_color_input(node, {"diffuseTransmitColor"}, pbr, "BaseColor",
-                                 {0.8f, 0.95f, 0.9f}, ImageColorSpace::data);
+            // Purely refractive water/glass: keep dielectric transmission white (or authored refractionColor)
+            // rather than dyeing refraction with diffuseTransmitColor.
+            if (has_resolvable_connection(node, {"refractionColor"}) ||
+                resolved_constant_vec3(node, {"refractionColor"}).has_value()) {
+                bind_color_input(node, {"refractionColor"}, pbr, "BaseColor",
+                                 {1.0f, 1.0f, 1.0f}, ImageColorSpace::data);
             } else {
                 static_cast<void>(graph.set_input(
                     pbr, "BaseColor", SocketValue::color({1.0f, 1.0f, 1.0f})));

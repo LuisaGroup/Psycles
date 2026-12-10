@@ -1381,6 +1381,7 @@ public:
                              luisa::compute::BufferView<luisa::float4> volume_guiding_raw,
                              luisa::compute::BufferView<luisa::uint>,
                              luisa::compute::BufferView<luisa::float4>,
+                             luisa::compute::BufferView<luisa::float4>,
                              const std::uint32_t &, const std::uint32_t &,
                              luisa::compute::BufferView<float>,
                              const RenderKernelParameters &parameters) noexcept override {
@@ -1566,6 +1567,7 @@ public:
                       luisa::compute::BufferView<luisa::float4> volume_guiding_raw,
                       luisa::compute::BufferView<luisa::uint> volume_guiding_count,
                       luisa::compute::BufferView<luisa::float4> path_trace,
+                      luisa::compute::BufferView<luisa::float4> diagnostic_aovs,
                       const std::uint32_t &sample_first,
                       const std::uint32_t &samples,
                       luisa::compute::BufferView<float> filter_table,
@@ -1573,8 +1575,8 @@ public:
     auto commands = luisa::compute::CommandList::create(3u);
     encode_dispatch_stage(stage, stream, commands, combined, normal, albedo,
                           light_passes, sample_count, volume_guiding_raw,
-                          volume_guiding_count, path_trace, sample_first,
-                          samples, filter_table, parameters);
+                          volume_guiding_count, path_trace, diagnostic_aovs,
+                          sample_first, samples, filter_table, parameters);
     stream << commands.commit();
   }
 
@@ -1585,6 +1587,7 @@ public:
                 luisa::compute::BufferView<luisa::uint>,
                 luisa::compute::BufferView<luisa::float4>,
                 luisa::compute::BufferView<luisa::uint>,
+                luisa::compute::BufferView<luisa::float4>,
                 luisa::compute::BufferView<luisa::float4>, const std::uint32_t &,
                 const std::uint32_t &,
                 luisa::compute::BufferView<float>,

@@ -201,6 +201,8 @@ pack_shader_evaluation_state(
         case PassKind::denoising_normal:
         case PassKind::denoising_albedo:
         case PassKind::sample_count:
+        case PassKind::geometric_normal:
+        case PassKind::object_id:
             return true;
         default:
             return false;

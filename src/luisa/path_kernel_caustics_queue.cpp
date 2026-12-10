@@ -220,6 +220,7 @@ public:
       BufferView<luisa::float4> volume_guiding_raw,
       BufferView<luisa::uint> volume_guiding_count,
       BufferView<luisa::float4> path_trace,
+      BufferView<luisa::float4> diagnostic_aovs,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
       BufferView<float> filter_table,
@@ -229,6 +230,7 @@ public:
     static_cast<void>(sample_count);
     static_cast<void>(volume_guiding_count);
     static_cast<void>(path_trace);
+    static_cast<void>(diagnostic_aovs);
     static_cast<void>(sample_first);
     static_cast<void>(samples);
     static_cast<void>(filter_table);
@@ -252,6 +254,7 @@ public:
       BufferView<luisa::float4> volume_guiding_raw,
       BufferView<luisa::uint> volume_guiding_count,
       BufferView<luisa::float4> path_trace,
+      BufferView<luisa::float4> diagnostic_aovs,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
       BufferView<float> filter_table,
@@ -259,8 +262,8 @@ public:
     auto commands = CommandList::create(2u);
     encode_dispatch_stage(stage, stream, commands, combined, normal, albedo,
                           light_passes, sample_count, volume_guiding_raw,
-                          volume_guiding_count, path_trace, sample_first,
-                          samples, filter_table, parameters);
+                          volume_guiding_count, path_trace, diagnostic_aovs,
+                          sample_first, samples, filter_table, parameters);
     stream << commands.commit();
   }
 
@@ -274,13 +277,14 @@ public:
       BufferView<luisa::float4> volume_guiding_raw,
       BufferView<luisa::uint> volume_guiding_count,
       BufferView<luisa::float4> path_trace,
+      BufferView<luisa::float4> diagnostic_aovs,
       const std::uint32_t &sample_first,
       const std::uint32_t &samples,
       BufferView<float> filter_table,
       const RenderKernelParameters &parameters) noexcept override {
     dispatch_stage(0u, stream, combined, normal, albedo, light_passes,
                    sample_count, volume_guiding_raw, volume_guiding_count,
-                   path_trace, sample_first, samples,
+                   path_trace, diagnostic_aovs, sample_first, samples,
                    filter_table, parameters);
   }
 };

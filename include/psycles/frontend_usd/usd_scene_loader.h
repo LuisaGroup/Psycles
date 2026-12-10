@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <map>
 #include <optional>
 #include <string>
@@ -20,12 +21,18 @@ struct UsdLoadOptions {
     bool include_curves{false};
     bool include_volumes{false};
     bool enable_ptex_textures{false};
+    bool enable_displacement{false};
+    int subdiv_level{-1};
+    bool flat_cage{false};
     bool load_payloads{true};
     bool merge_static_meshes{true};
     std::uint32_t static_merge_max_tris{500000u};
     std::uint32_t texture_limit{2048u};
     std::string camera_name;
     std::string element_filter;
+    std::string curves_elements;
+    std::string instancers_elements;
+    std::optional<Vec3f> debug_foliage_color;
 };
 
 struct UsdLoadStats {
@@ -134,5 +141,11 @@ public:
         std::optional<float> focal_length_mm = std::nullopt,
         contract::CompiledScene *compiled = nullptr);
 };
+
+[[nodiscard]] bool inspect_usd_prims(
+    const std::filesystem::path &usd_path,
+    std::string_view element_filter,
+    std::ostream &out,
+    std::string *error = nullptr);
 
 }// namespace psycles::frontend_usd

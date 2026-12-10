@@ -55,6 +55,7 @@ struct PathKernelDispatch {
     luisa::compute::BufferView<luisa::float4> volume_guiding_raw;
     luisa::compute::BufferView<luisa::uint> volume_guiding_denoised;
     luisa::compute::BufferView<luisa::float4> path_trace;
+    luisa::compute::BufferView<luisa::float4> diagnostic_aovs;
     std::uint32_t sample_first{};
     std::uint32_t samples{};
     luisa::compute::BufferView<float> filter_table;

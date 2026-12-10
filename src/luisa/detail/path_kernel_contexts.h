@@ -15,6 +15,7 @@ struct PathKernelInvocation {
     const BufferFloat4 &volume_guiding_raw;
     const BufferUInt &volume_guiding_denoised;
     const BufferFloat4 &path_trace;
+    const BufferFloat4 &diagnostic_aovs;
     const UInt &sample_first;
     const BufferFloat &filter_table;
     const Var<RenderKernelParameters> &parameters;
@@ -27,6 +28,8 @@ struct PathKernelInvocation {
     Float4 combined_sum;
     Float4 normal_sum;
     Float4 albedo_sum;
+    Float4 diagnostic_geom_normal_sum;
+    Float4 diagnostic_object_id_sum;
     UInt light_pass_base;
     Float4 diffuse_direct_sum;
     Float4 diffuse_indirect_sum;
@@ -71,6 +74,7 @@ struct PathKernelInvocation {
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
+    const BufferFloat4 &diagnostic_aovs,
     const UInt &sample_first,
                   const BufferFloat &filter_table,
                   const Var<RenderKernelParameters> &parameters) noexcept;
@@ -110,6 +114,8 @@ struct PathSampleContext {
     WavefrontSpectrumState spectrum_state{};
     Float3 sample_normal;
     Float3 sample_albedo;
+    Float3 sample_geometric_normal;
+    Float4 sample_object_id;
     Float3 sample_glossy_color;
     Float3 sample_transmission_color;
     Float3 sample_diffuse_direct;
@@ -207,6 +213,8 @@ struct PathSampleContext {
   void accumulate_light_pass(UInt pass, Float3 contribution) noexcept;
     void accumulate_normal_pass(Float3 contribution) noexcept;
     void accumulate_albedo_pass(Float3 contribution) noexcept;
+    void accumulate_diagnostic_aovs(Float3 geom_normal,
+                                    Float4 object_id) noexcept;
   void accumulate_scattered_light_at_state(Float3 contribution, UInt flags,
                                             Float3 diffuse, Float3 glossy,
                                             Bool direct) noexcept;

@@ -278,6 +278,15 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 // film mode for rejected alpha/single-pass lanes.
                 $if(writes_normal) {
                     sample.accumulate_normal_pass(aov.normal);
+                    if (config.diagnostic_aovs_enabled) {
+                        sample.accumulate_diagnostic_aovs(
+                            point.geometric_normal,
+                            make_float4(
+                                cast<float>(point.instance_id + 1u),
+                                cast<float>(point.geometry_index + 1u),
+                                1.0f,
+                                1.0f));
+                    }
                     path_flags |=
                         cycles_path_state::flag_single_pass_done;
                 };

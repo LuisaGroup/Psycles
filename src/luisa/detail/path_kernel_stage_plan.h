@@ -45,6 +45,7 @@ using RenderKernelSignature = void(Buffer<luisa::float4>, Buffer<luisa::float4>,
                                    Buffer<luisa::float4>, Buffer<luisa::float4>,
                                    Buffer<luisa::uint>, Buffer<luisa::float4>,
                                    Buffer<luisa::uint>, Buffer<luisa::float4>,
+                                   Buffer<luisa::float4>,
                                    std::uint32_t, std::uint32_t,
                                    Buffer<float>,
     RenderKernelParameters);
@@ -89,6 +90,7 @@ struct PathKernelConfig {
     // AO-bounce predicate, object-distance load, or endpoint transfer at all.
     bool ambient_occlusion_bounce_approximation{};
     bool path_trace_enabled{};
+    bool diagnostic_aovs_enabled{};
     // Host/JIT diagnostic policy. When false, no histogram operation or
     // device-side enable predicate is recorded. The base addresses a private
     // suffix of the existing diagnostic buffer and is independent of image

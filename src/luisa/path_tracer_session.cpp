@@ -82,6 +82,7 @@ compile_film_pass_accessor(luisa::compute::Device &device,
          BufferFloat4 normal,
          BufferFloat4 albedo,
          BufferFloat4 light_passes,
+         BufferFloat4 diagnostic_aovs,
          BufferUInt sample_count,
          BufferFloat resolved_out,
          UInt out_offset,
@@ -185,6 +186,12 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           $case (static_cast<std::uint32_t>(PassKind::sample_count)) {
             value = make_float4(cast<float>(samples));
           };
+          $case (static_cast<std::uint32_t>(PassKind::geometric_normal)) {
+            value = diagnostic_aovs.read(i * 2u + 0u) * inv_denominator;
+          };
+          $case (static_cast<std::uint32_t>(PassKind::object_id)) {
+            value = diagnostic_aovs.read(i * 2u + 1u) * inv_denominator;
+          };
           $default {};
         };
 
@@ -223,8 +230,10 @@ compile_film_pass_accessor(luisa::compute::Device &device,
          BufferUInt volume_guiding_denoised,
          BufferUInt volume_guiding_intermediate,
          BufferFloat4 path_trace,
+         BufferFloat4 diagnostic_aovs,
          UInt pixel_count,
-         UInt path_trace_count) noexcept {
+         UInt path_trace_count,
+         UInt diagnostic_aov_slots) noexcept {
         set_block_size(256u);
         const auto i = dispatch_x();
         const auto zero4 = make_float4(0.0f);
@@ -252,6 +261,9 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         };
         $if (i < path_trace_count) {
           path_trace.write(i, zero4);
+        };
+        $if (i < diagnostic_aov_slots) {
+          diagnostic_aovs.write(i, zero4);
         };
       };
 
@@ -456,6 +468,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                      _normal,
                      _albedo,
                      _light_passes,
+                     _diagnostic_aovs,
                      _sample_count,
                      _resolved_pass_staging,
                      0u,
@@ -581,6 +594,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
             .volume_guiding_denoised =
                 _volume_guiding_denoised.view(0u, volume_denoised_count),
             .path_trace = _path_trace.view(),
+            .diagnostic_aovs = _diagnostic_aovs.view(
+                0u, _allocated_diagnostic_aov_slots),
             .sample_first = batch.first,
             .samples = batch.count,
             .filter_table = _pixel_filter_table.view(),

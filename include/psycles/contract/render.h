@@ -38,7 +38,9 @@ enum class PassKind : std::uint16_t {
     aov_value,
     glossy_color,
     transmission_color,
-    environment
+    environment,
+    geometric_normal,
+    object_id
 };
 
 struct PassRequest {

@@ -161,8 +161,9 @@ bind_path_program(Program &program,
   return program(dispatch.combined, dispatch.normal, dispatch.albedo,
                  dispatch.light_passes, dispatch.sample_count,
                  dispatch.volume_guiding_raw, dispatch.volume_guiding_denoised,
-                 dispatch.path_trace, dispatch.sample_first, dispatch.samples,
-                 dispatch.filter_table, dispatch.parameters);
+                 dispatch.path_trace, dispatch.diagnostic_aovs,
+                 dispatch.sample_first, dispatch.samples, dispatch.filter_table,
+                 dispatch.parameters);
 }
 
 [[nodiscard]] PathKernelDispatch slice_dispatch_for_tile(
@@ -191,6 +192,10 @@ bind_path_program(Program &program,
   if (base.volume_guiding_denoised.size() >= vg_den_off + vg_den_cnt) {
     tiled.volume_guiding_denoised =
         base.volume_guiding_denoised.subview(vg_den_off, vg_den_cnt);
+  }
+  if (base.diagnostic_aovs.size() >= (px_off + px_cnt) * 2u) {
+    tiled.diagnostic_aovs =
+        base.diagnostic_aovs.subview(px_off * 2u, px_cnt * 2u);
   }
   tiled.sample_first = tile.sample_first;
   tiled.samples = tile.sample_count;
