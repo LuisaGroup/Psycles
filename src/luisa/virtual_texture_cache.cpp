@@ -27,6 +27,12 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
+#ifdef PSYCLES_HAS_PTEX
+#include <Ptexture.h>
+#include <PtexHalf.h>
+#include <PtexUtils.h>
+#endif
+
 namespace psycles::luisa_backend::detail {
 namespace {
 
@@ -165,6 +171,910 @@ void init_pool_geometry(
       .last_inv_h = pool.last_inv_h,
       .pad1 = 0u};
 }
+
+struct PtexLayoutBuildResult {
+  std::uint32_t face_offset{};
+  std::uint32_t face_count{};
+  std::uint32_t mip_offset{};
+  std::uint32_t mip_count{};
+  std::uint32_t page_begin{};
+  std::uint32_t page_count{};
+};
+
+void vt_build_ptex_source_layout(
+    PtexHostContext &ptex_ctx,
+    std::uint32_t source_index,
+    std::uint32_t ptex_source_index,
+    std::string_view source_path,
+    LuisaTextureMipMode mip_mode,
+    std::uint32_t physical_tile_size,
+    std::uint32_t logical_tile_size,
+    std::vector<VtPtexFaceGpu> &ptex_faces,
+    std::vector<VtPtexMipGpu> &ptex_mips,
+    std::vector<luisa::float4> &ptex_const_faces,
+    std::vector<PtexPageDesc> &ptex_pages,
+    std::vector<PtexShelfSlot> &ptex_shelf_slots,
+    PtexLayoutBuildResult &out_layout,
+    std::vector<std::string> &diagnostics) {
+#ifndef PSYCLES_HAS_PTEX
+  static_cast<void>(ptex_ctx);
+  static_cast<void>(source_index);
+  static_cast<void>(ptex_source_index);
+  static_cast<void>(mip_mode);
+  static_cast<void>(physical_tile_size);
+  static_cast<void>(logical_tile_size);
+  static_cast<void>(ptex_faces);
+  static_cast<void>(ptex_mips);
+  static_cast<void>(ptex_const_faces);
+  static_cast<void>(ptex_pages);
+  static_cast<void>(ptex_shelf_slots);
+  static_cast<void>(out_layout);
+  diagnostics.push_back(
+      "Ptex support is disabled at compile time for '" + std::string(source_path) + "'.");
+#else
+  const std::string path_str{source_path};
+  Ptex::PtexTexture *tx = nullptr;
+  Ptex::String err;
+  {
+    std::lock_guard lock(ptex_ctx.io_mtx);
+    if (ptex_ctx.cache == nullptr) {
+      ptex_ctx.cache = Ptex::PtexCache::create(64, 2048ull << 20, false);
+    }
+  }
+  tx = ptex_ctx.cache != nullptr ? ptex_ctx.cache->get(path_str.c_str(), err)
+                                 : Ptex::PtexTexture::open(path_str.c_str(), err, false);
+  if (tx == nullptr) {
+    diagnostics.push_back(
+        "Failed to open Ptex '" + path_str + "': " + err.c_str());
+    return;
+  }
+  struct TxGuard {
+    Ptex::PtexTexture *p{nullptr};
+    ~TxGuard() {
+      if (p != nullptr) {
+        p->release();
+      }
+    }
+  } tx_guard{tx};
+
+  if (tx->meshType() != Ptex::mt_quad) {
+    diagnostics.push_back(
+        "Only quad Ptex meshes are supported for '" + path_str + "'.");
+    return;
+  }
+
+  const int nfaces_i = tx->numFaces();
+  const std::uint32_t nfaces = nfaces_i > 0 ? static_cast<std::uint32_t>(nfaces_i) : 0u;
+  const int nch = std::max(tx->numChannels(), 1);
+  const int alpha_ch = tx->alphaChannel();
+  const bool iso_mips = (mip_mode == LuisaTextureMipMode::isotropic);
+
+  out_layout.face_offset = static_cast<std::uint32_t>(ptex_faces.size());
+  out_layout.face_count = nfaces;
+  out_layout.mip_offset = static_cast<std::uint32_t>(ptex_mips.size());
+  out_layout.page_begin = static_cast<std::uint32_t>(ptex_pages.size());
+
+  ptex_faces.resize(out_layout.face_offset + nfaces);
+  std::uint32_t max_mip_levels = 1u;
+  std::uint32_t total_new_mips = 0u;
+  std::vector<std::uint8_t> face_is_const(nfaces, 0u);
+  std::vector<std::uint8_t> face_u_log2(nfaces, 0u);
+  std::vector<std::uint8_t> face_v_log2(nfaces, 0u);
+  std::vector<std::uint32_t> face_mip_start(nfaces, 0u);
+  std::vector<std::uint32_t> face_mip_count(nfaces, 0u);
+  std::vector<float> tmp_pixel(static_cast<std::size_t>(nch), 0.0f);
+
+  {
+    for (std::uint32_t f = 0u; f < nfaces; ++f) {
+      const auto &fi = tx->getFaceInfo(static_cast<int>(f));
+      const auto u0 = static_cast<std::uint8_t>(std::clamp<int>(fi.res.ulog2, 0, 16));
+      const auto v0 = static_cast<std::uint8_t>(std::clamp<int>(fi.res.vlog2, 0, 16));
+      face_u_log2[f] = u0;
+      face_v_log2[f] = v0;
+      if (fi.isConstant()) {
+        face_is_const[f] = 1u;
+        std::fill(tmp_pixel.begin(), tmp_pixel.end(), 0.0f);
+        tx->getPixel(static_cast<int>(f), 0, 0, tmp_pixel.data(), 0, nch);
+        float r = 0.0f, g = 0.0f, b = 0.0f, a = 1.0f;
+        if (nch == 1) {
+          r = g = b = tmp_pixel[0];
+        } else if (nch == 2) {
+          r = tmp_pixel[0];
+          if (alpha_ch == 1) {
+            g = b = r;
+            a = tmp_pixel[1];
+          } else {
+            g = tmp_pixel[1];
+          }
+        } else {
+          r = tmp_pixel[0];
+          g = tmp_pixel[1];
+          b = tmp_pixel[2];
+          if (nch >= 4) {
+            a = (alpha_ch >= 0 && alpha_ch < nch) ? tmp_pixel[alpha_ch] : tmp_pixel[3];
+          }
+        }
+        const std::uint32_t c_idx =
+            static_cast<std::uint32_t>(ptex_const_faces.size());
+        ptex_const_faces.push_back(luisa::make_float4(r, g, b, a));
+        ptex_faces[out_layout.face_offset + f] = VtPtexFaceGpu{
+            .packed_res = static_cast<luisa::uint>(u0) |
+                          (static_cast<luisa::uint>(v0) << 8u) | (1u << 16u),
+            .mip_or_const_offset = c_idx,
+            .mip_count = 0u,
+            .pad0 = 0u};
+      } else {
+        const std::uint32_t mc =
+            iso_mips ? (static_cast<std::uint32_t>(std::max(u0, v0)) + 1u) : 1u;
+        max_mip_levels = std::max(max_mip_levels, mc);
+        const std::uint32_t rel_off = total_new_mips;
+        face_mip_start[f] = out_layout.mip_offset + rel_off;
+        face_mip_count[f] = mc;
+        total_new_mips += mc;
+        ptex_faces[out_layout.face_offset + f] = VtPtexFaceGpu{
+            .packed_res = static_cast<luisa::uint>(u0) |
+                          (static_cast<luisa::uint>(v0) << 8u),
+            .mip_or_const_offset = face_mip_start[f],
+            .mip_count = mc,
+            .pad0 = 0u};
+      }
+    }
+  }
+
+  out_layout.mip_count = total_new_mips;
+  ptex_mips.resize(out_layout.mip_offset + total_new_mips);
+
+  struct ShelfRow {
+    std::uint16_t y{};
+    std::uint16_t h{};
+    std::uint16_t next_x{};
+  };
+  struct OpenShelfPage {
+    std::uint32_t page_index{};
+    std::uint16_t next_y{};
+    std::uint32_t slot_begin{};
+    std::vector<ShelfRow> rows;
+    std::vector<PtexShelfSlot> slots;
+  };
+  const std::uint32_t P = physical_tile_size;
+  const std::uint32_t L = logical_tile_size;
+
+  std::vector<OpenShelfPage> open_pages;
+  auto flush_oldest_open_page = [&]() {
+    if (open_pages.empty()) {
+      return;
+    }
+    auto &op = open_pages.front();
+    const std::uint32_t s_begin =
+        static_cast<std::uint32_t>(ptex_shelf_slots.size());
+    ptex_shelf_slots.insert(ptex_shelf_slots.end(), op.slots.begin(), op.slots.end());
+    ptex_pages[op.page_index].shelf_begin = s_begin;
+    ptex_pages[op.page_index].shelf_count =
+        static_cast<std::uint32_t>(op.slots.size());
+    open_pages.erase(open_pages.begin());
+  };
+
+  for (std::uint32_t m = 0u; m < max_mip_levels; ++m) {
+    // Keep shelf bins cohesive per mip level so one physical page holds
+    // spatially neighboring faces at the matching mip level.
+    while (!open_pages.empty()) {
+      flush_oldest_open_page();
+    }
+    for (std::uint32_t f = 0u; f < nfaces; ++f) {
+      if (face_is_const[f] != 0u || m >= face_mip_count[f]) {
+        continue;
+      }
+      const std::uint8_t ul2 =
+          (face_u_log2[f] > m) ? static_cast<std::uint8_t>(face_u_log2[f] - m) : 0u;
+      const std::uint8_t vl2 =
+          (face_v_log2[f] > m) ? static_cast<std::uint8_t>(face_v_log2[f] - m) : 0u;
+      const std::uint32_t w = 1u << ul2;
+      const std::uint32_t h = 1u << vl2;
+      auto &mip_rec = ptex_mips[face_mip_start[f] + m];
+
+      if (w <= L && h <= L) {
+        const std::uint16_t rw = static_cast<std::uint16_t>(w + 2u);
+        const std::uint16_t rh = static_cast<std::uint16_t>(h + 2u);
+        std::uint32_t target_page = std::numeric_limits<std::uint32_t>::max();
+        std::uint16_t slot_x = 0u;
+        std::uint16_t slot_y = 0u;
+
+        // Search backwards (most recent pages first) for spatial locality.
+        for (auto it = open_pages.rbegin(); it != open_pages.rend(); ++it) {
+          for (auto &row : it->rows) {
+            if (rh <= row.h && static_cast<std::uint32_t>(row.next_x) + rw <= P) {
+              slot_x = row.next_x;
+              slot_y = row.y;
+              row.next_x = static_cast<std::uint16_t>(row.next_x + rw);
+              target_page = it->page_index;
+              it->slots.push_back(PtexShelfSlot{
+                  .face_id = f,
+                  .mip_level = m,
+                  .ulog2 = ul2,
+                  .vlog2 = vl2,
+                  .inner_x = static_cast<std::uint16_t>(slot_x + 1u),
+                  .inner_y = static_cast<std::uint16_t>(slot_y + 1u)});
+              break;
+            }
+          }
+          if (target_page != std::numeric_limits<std::uint32_t>::max()) {
+            break;
+          }
+          if (static_cast<std::uint32_t>(it->next_y) + rh <= P && rw <= P) {
+            slot_x = 0u;
+            slot_y = it->next_y;
+            it->rows.push_back(ShelfRow{
+                .y = slot_y, .h = rh, .next_x = rw});
+            it->next_y = static_cast<std::uint16_t>(it->next_y + rh);
+            target_page = it->page_index;
+            it->slots.push_back(PtexShelfSlot{
+                .face_id = f,
+                .mip_level = m,
+                .ulog2 = ul2,
+                .vlog2 = vl2,
+                .inner_x = static_cast<std::uint16_t>(slot_x + 1u),
+                .inner_y = static_cast<std::uint16_t>(slot_y + 1u)});
+            break;
+          }
+        }
+        if (target_page == std::numeric_limits<std::uint32_t>::max()) {
+          if (open_pages.size() >= 8u) {
+            flush_oldest_open_page();
+          }
+          target_page = static_cast<std::uint32_t>(ptex_pages.size());
+          ptex_pages.push_back(PtexPageDesc{
+              .source_index = ptex_source_index,
+              .is_shelf = true,
+              .face_id = f,
+              .mip_level = m,
+              .ulog2 = ul2,
+              .vlog2 = vl2});
+          OpenShelfPage op;
+          op.page_index = target_page;
+          op.next_y = rh;
+          op.rows.push_back(ShelfRow{.y = 0u, .h = rh, .next_x = rw});
+          op.slots.push_back(PtexShelfSlot{
+              .face_id = f,
+              .mip_level = m,
+              .ulog2 = ul2,
+              .vlog2 = vl2,
+              .inner_x = 1u,
+              .inner_y = 1u});
+          open_pages.push_back(std::move(op));
+          slot_x = 0u;
+          slot_y = 0u;
+        }
+        mip_rec = VtPtexMipGpu{
+            .packed_info = static_cast<luisa::uint>(ul2) |
+                           (static_cast<luisa::uint>(vl2) << 8u) |
+                           (1u << 16u),
+            .tiles_x = static_cast<luisa::uint>(slot_x + 1u),
+            .tiles_y = static_cast<luisa::uint>(slot_y + 1u),
+            .page_offset = target_page};
+      } else {
+        const std::uint32_t tx_cnt = (w + L - 1u) / L;
+        const std::uint32_t ty_cnt = (h + L - 1u) / L;
+        const std::uint32_t first_p = static_cast<std::uint32_t>(ptex_pages.size());
+        mip_rec = VtPtexMipGpu{
+            .packed_info = static_cast<luisa::uint>(ul2) |
+                           (static_cast<luisa::uint>(vl2) << 8u),
+            .tiles_x = tx_cnt,
+            .tiles_y = ty_cnt,
+            .page_offset = first_p};
+        for (std::uint32_t ty = 0u; ty < ty_cnt; ++ty) {
+          for (std::uint32_t tx_i = 0u; tx_i < tx_cnt; ++tx_i) {
+            ptex_pages.push_back(PtexPageDesc{
+                .source_index = ptex_source_index,
+                .is_shelf = false,
+                .face_id = f,
+                .mip_level = m,
+                .ulog2 = ul2,
+                .vlog2 = vl2,
+                .tile_x = tx_i,
+                .tile_y = ty});
+          }
+        }
+      }
+    }
+  }
+  while (!open_pages.empty()) {
+    flush_oldest_open_page();
+  }
+  out_layout.page_count =
+      static_cast<std::uint32_t>(ptex_pages.size()) - out_layout.page_begin;
+  static_cast<void>(source_index);
+#endif
+}
+
+} // namespace
+
+PtexHostContext::~PtexHostContext() noexcept {
+#ifdef PSYCLES_HAS_PTEX
+  if (cache != nullptr) {
+    cache->release();
+    cache = nullptr;
+  }
+#endif
+}
+
+bool vt_probe_ptex_metadata(
+    std::string_view source_path,
+    PtexProbedMetadata &out,
+    std::string *error_out) noexcept {
+#ifndef PSYCLES_HAS_PTEX
+  if (error_out != nullptr) {
+    *error_out = "OpenPtex support is not compiled in for '" +
+                 std::string(source_path) + "'.";
+  }
+  return false;
+#else
+  if (source_path.empty()) {
+    if (error_out != nullptr) {
+      *error_out = "Empty Ptex source path.";
+    }
+    return false;
+  }
+  Ptex::String err;
+  Ptex::PtexTexture *tx =
+      Ptex::PtexTexture::open(std::string(source_path).c_str(), err, false);
+  if (tx == nullptr) {
+    if (error_out != nullptr) {
+      *error_out = std::string(err.c_str());
+    }
+    return false;
+  }
+  struct Guard {
+    Ptex::PtexTexture *p{nullptr};
+    ~Guard() {
+      if (p != nullptr) {
+        p->release();
+      }
+    }
+  } guard{tx};
+  if (tx->meshType() != Ptex::mt_quad) {
+    if (error_out != nullptr) {
+      *error_out = "Ptex meshType is not quad.";
+    }
+    return false;
+  }
+  out.face_count =
+      tx->numFaces() > 0 ? static_cast<std::uint32_t>(tx->numFaces()) : 0u;
+  out.u_border_mode = static_cast<std::uint8_t>(tx->uBorderMode());
+  out.v_border_mode = static_cast<std::uint8_t>(tx->vBorderMode());
+  const int nch = std::max(tx->numChannels(), 1);
+  out.channels = static_cast<std::uint8_t>(std::min(nch, 4));
+  out.has_alpha = (tx->alphaChannel() >= 0) || (nch == 4);
+  const auto dt = tx->dataType();
+  if (dt == Ptex::dt_uint8) {
+    out.format = VtTileFormat::rgba8;
+    out.storage = io::DecodedImageStorage::unorm8;
+    out.bit_depth = 8u;
+    out.is_floating_point = false;
+  } else {
+    out.format = VtTileFormat::float4;
+    out.storage = io::DecodedImageStorage::float32;
+    out.bit_depth = (dt == Ptex::dt_float) ? 32u : 16u;
+    out.is_floating_point = (dt == Ptex::dt_half || dt == Ptex::dt_float);
+  }
+  return true;
+#endif
+}
+
+void vt_pack_ptex_page(
+    PtexHostContext &ptex_ctx,
+    std::span<const std::string> source_paths,
+    const PtexPageDesc &page_desc,
+    std::span<const PtexShelfSlot> shelf_slots,
+    std::uint32_t physical_tile_size,
+    std::uint32_t logical_tile_size,
+    std::uint32_t border,
+    VtTileFormat fmt,
+    std::span<std::uint8_t> dst_bytes,
+    Ptex::PtexTexture *preopened_tx) noexcept {
+  vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
+#ifndef PSYCLES_HAS_PTEX
+  static_cast<void>(ptex_ctx);
+  static_cast<void>(source_paths);
+  static_cast<void>(page_desc);
+  static_cast<void>(shelf_slots);
+  static_cast<void>(logical_tile_size);
+  static_cast<void>(border);
+  static_cast<void>(preopened_tx);
+#else
+  if (page_desc.source_index >= source_paths.size()) {
+    return;
+  }
+  Ptex::PtexTexture *tx = preopened_tx;
+  bool owns_tx = false;
+  if (tx == nullptr) {
+    const std::string &path_str = source_paths[page_desc.source_index];
+    Ptex::String err;
+    Ptex::PtexCache *cache = nullptr;
+    {
+      std::lock_guard lock(ptex_ctx.io_mtx);
+      if (ptex_ctx.cache == nullptr) {
+        ptex_ctx.cache = Ptex::PtexCache::create(64, 2048ull << 20, false);
+      }
+      cache = ptex_ctx.cache;
+    }
+    tx = cache != nullptr ? cache->get(path_str.c_str(), err)
+                          : Ptex::PtexTexture::open(path_str.c_str(), err, false);
+    if (tx == nullptr) {
+      return;
+    }
+    owns_tx = true;
+  }
+  struct TxGuard {
+    Ptex::PtexTexture *p{nullptr};
+    bool owns{false};
+    ~TxGuard() {
+      if (owns && p != nullptr) {
+        p->release();
+      }
+    }
+  } tx_guard{tx, owns_tx};
+
+  const int nfaces = tx->numFaces();
+  const int nch = std::max(tx->numChannels(), 1);
+  const int alpha_ch = tx->alphaChannel();
+  const auto dt = tx->dataType();
+  const auto u_bm = tx->uBorderMode();
+  const auto v_bm = tx->vBorderMode();
+  const std::size_t bytes_per_chan =
+      (dt == Ptex::dt_uint8) ? 1u
+      : (dt == Ptex::dt_float ? 4u : 2u);
+  const std::size_t texel_bytes = static_cast<std::size_t>(nch) * bytes_per_chan;
+
+  struct FaceTileEntry {
+    Ptex::PtexFaceData *fd{nullptr};
+    FaceTileEntry() = default;
+    ~FaceTileEntry() {
+      if (fd != nullptr) {
+        fd->release();
+      }
+    }
+    FaceTileEntry(const FaceTileEntry &) = delete;
+    FaceTileEntry &operator=(const FaceTileEntry &) = delete;
+    FaceTileEntry(FaceTileEntry &&o) noexcept : fd{o.fd} { o.fd = nullptr; }
+    FaceTileEntry &operator=(FaceTileEntry &&o) noexcept {
+      if (this != &o) {
+        if (fd != nullptr) {
+          fd->release();
+        }
+        fd = o.fd;
+        o.fd = nullptr;
+      }
+      return *this;
+    }
+  };
+
+  struct CachedFaceData {
+    Ptex::FaceInfo info;
+    std::uint8_t ulog2{};
+    std::uint8_t vlog2{};
+    Ptex::PtexFaceData *fd{nullptr};
+    bool is_const{false};
+    bool is_tiled{false};
+    int tile_ulog2{0};
+    int tile_vlog2{0};
+    int ntiles_u{1};
+    const std::uint8_t *flat_ptr{nullptr};
+    std::unordered_map<int, FaceTileEntry> tiles;
+    CachedFaceData() = default;
+    ~CachedFaceData() {
+      tiles.clear();
+      if (fd != nullptr) {
+        fd->release();
+        fd = nullptr;
+      }
+    }
+    CachedFaceData(const CachedFaceData &) = delete;
+    CachedFaceData &operator=(const CachedFaceData &) = delete;
+    CachedFaceData(CachedFaceData &&o) noexcept
+        : info{o.info},
+          ulog2{o.ulog2},
+          vlog2{o.vlog2},
+          fd{o.fd},
+          is_const{o.is_const},
+          is_tiled{o.is_tiled},
+          tile_ulog2{o.tile_ulog2},
+          tile_vlog2{o.tile_vlog2},
+          ntiles_u{o.ntiles_u},
+          flat_ptr{o.flat_ptr},
+          tiles{std::move(o.tiles)} {
+      o.fd = nullptr;
+    }
+    CachedFaceData &operator=(CachedFaceData &&) = delete;
+  };
+  std::unordered_map<std::uint64_t, CachedFaceData> local_faces;
+
+  auto get_face = [&](int f, std::uint8_t ul2, std::uint8_t vl2) -> CachedFaceData * {
+    if (f < 0 || f >= nfaces) {
+      return nullptr;
+    }
+    const std::uint64_t key = (static_cast<std::uint64_t>(f) << 16u) |
+                              (static_cast<std::uint64_t>(ul2) << 8u) |
+                              static_cast<std::uint64_t>(vl2);
+    if (const auto it = local_faces.find(key); it != local_faces.end()) {
+      return &it->second;
+    }
+    CachedFaceData entry;
+    entry.ulog2 = ul2;
+    entry.vlog2 = vl2;
+    entry.info = tx->getFaceInfo(f);
+    entry.fd = tx->getData(
+        f, Ptex::Res(static_cast<int8_t>(ul2), static_cast<int8_t>(vl2)));
+    if (entry.fd != nullptr) {
+      entry.is_const = entry.fd->isConstant();
+      entry.is_tiled = entry.fd->isTiled();
+      if (entry.is_tiled) {
+        const auto tres = entry.fd->tileRes();
+        entry.tile_ulog2 = static_cast<int>(tres.ulog2);
+        entry.tile_vlog2 = static_cast<int>(tres.vlog2);
+        const int shift_u = static_cast<int>(ul2) - entry.tile_ulog2;
+        entry.ntiles_u = (shift_u > 0) ? (1 << shift_u) : 1;
+      } else {
+        entry.flat_ptr =
+            reinterpret_cast<const std::uint8_t *>(entry.fd->getData());
+      }
+    }
+    auto [ins_it, ok] = local_faces.emplace(key, std::move(entry));
+    return &ins_it->second;
+  };
+
+  auto get_face_info_only = [&](int f) -> Ptex::FaceInfo {
+    if (f < 0 || f >= nfaces) {
+      return Ptex::FaceInfo{};
+    }
+    return tx->getFaceInfo(f);
+  };
+
+  struct RgbaVal {
+    float c[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    std::uint8_t u8[4]{0u, 0u, 0u, 255u};
+  };
+
+  auto read_texel_from_buf = [&](CachedFaceData &fd, int x, int y) noexcept -> RgbaVal {
+    if (fd.fd == nullptr) {
+      return RgbaVal{};
+    }
+    const int w = 1 << fd.ulog2;
+    const int h = 1 << fd.vlog2;
+    const int cx = std::clamp(x, 0, w - 1);
+    const int cy = std::clamp(y, 0, h - 1);
+    const std::uint8_t *p = nullptr;
+    if (fd.is_const) {
+      p = fd.flat_ptr;
+    } else if (!fd.is_tiled) {
+      p = fd.flat_ptr != nullptr
+              ? (fd.flat_ptr +
+                 (static_cast<std::size_t>(cy) * w + cx) * texel_bytes)
+              : nullptr;
+    } else {
+      const int tw = 1 << fd.tile_ulog2;
+      const int th = 1 << fd.tile_vlog2;
+      const int tx_idx = cx >> fd.tile_ulog2;
+      const int ty_idx = cy >> fd.tile_vlog2;
+      const int tile_idx = ty_idx * fd.ntiles_u + tx_idx;
+      auto it_tile = fd.tiles.find(tile_idx);
+      if (it_tile == fd.tiles.end()) {
+        FaceTileEntry te;
+        te.fd = fd.fd->getTile(tile_idx);
+        it_tile = fd.tiles.emplace(tile_idx, std::move(te)).first;
+      }
+      Ptex::PtexFaceData *tfd = it_tile->second.fd;
+      if (tfd != nullptr) {
+        const auto *tp = reinterpret_cast<const std::uint8_t *>(tfd->getData());
+        if (tp != nullptr) {
+          if (tfd->isConstant()) {
+            p = tp;
+          } else {
+            const int lx = cx & (tw - 1);
+            const int ly = cy & (th - 1);
+            p = tp + (static_cast<std::size_t>(ly) * tw + lx) * texel_bytes;
+          }
+        }
+      }
+    }
+    if (p == nullptr) {
+      return RgbaVal{};
+    }
+    RgbaVal out;
+    if (dt == Ptex::dt_uint8) {
+      if (nch == 1) {
+        out.u8[0] = out.u8[1] = out.u8[2] = p[0];
+        out.u8[3] = 255u;
+      } else if (nch == 2) {
+        out.u8[0] = p[0];
+        if (alpha_ch == 1) {
+          out.u8[1] = out.u8[2] = p[0];
+          out.u8[3] = p[1];
+        } else {
+          out.u8[1] = p[1];
+          out.u8[2] = 0u;
+          out.u8[3] = 255u;
+        }
+      } else {
+        out.u8[0] = p[0];
+        out.u8[1] = p[1];
+        out.u8[2] = p[2];
+        out.u8[3] = (nch >= 4) ? ((alpha_ch >= 0 && alpha_ch < nch) ? p[alpha_ch] : p[3]) : 255u;
+      }
+      constexpr float inv255 = 1.0f / 255.0f;
+      for (int i = 0; i < 4; ++i) {
+        out.c[i] = static_cast<float>(out.u8[i]) * inv255;
+      }
+      return out;
+    }
+    auto read_ch_f = [&](int ch) noexcept -> float {
+      if (dt == Ptex::dt_uint16) {
+        std::uint16_t v{};
+        std::memcpy(&v, p + static_cast<std::size_t>(ch) * 2u, 2u);
+        return static_cast<float>(v) * (1.0f / 65535.0f);
+      } else if (dt == Ptex::dt_half) {
+        Ptex::PtexHalf hv{};
+        std::memcpy(&hv.bits, p + static_cast<std::size_t>(ch) * 2u, 2u);
+        return static_cast<float>(hv);
+      } else {
+        float v{};
+        std::memcpy(&v, p + static_cast<std::size_t>(ch) * 4u, 4u);
+        return v;
+      }
+    };
+    if (nch == 1) {
+      out.c[0] = out.c[1] = out.c[2] = read_ch_f(0);
+      out.c[3] = 1.0f;
+    } else if (nch == 2) {
+      out.c[0] = read_ch_f(0);
+      if (alpha_ch == 1) {
+        out.c[1] = out.c[2] = out.c[0];
+        out.c[3] = read_ch_f(1);
+      } else {
+        out.c[1] = read_ch_f(1);
+        out.c[2] = 0.0f;
+        out.c[3] = 1.0f;
+      }
+    } else {
+      out.c[0] = read_ch_f(0);
+      out.c[1] = read_ch_f(1);
+      out.c[2] = read_ch_f(2);
+      if (nch >= 4) {
+        out.c[3] = read_ch_f((alpha_ch >= 0 && alpha_ch < nch) ? alpha_ch : 3);
+      } else {
+        out.c[3] = 1.0f;
+      }
+    }
+    for (int i = 0; i < 4; ++i) {
+      out.u8[i] = static_cast<std::uint8_t>(
+          std::clamp(std::lround(std::clamp(out.c[i], 0.0f, 1.0f) * 255.0f),
+                     0l, 255l));
+    }
+    return out;
+  };
+
+  auto resolve_texel = [&](auto &self, int f, std::uint8_t ul2, std::uint8_t vl2,
+                           int gx, int gy, int hop) -> RgbaVal {
+    const int w = 1 << ul2;
+    const int h = 1 << vl2;
+    if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
+      auto *fd = get_face(f, ul2, vl2);
+      return fd != nullptr ? read_texel_from_buf(*fd, gx, gy) : RgbaVal{};
+    }
+    if (hop >= 2) {
+      auto *fd = get_face(f, ul2, vl2);
+      return fd != nullptr ? read_texel_from_buf(*fd, std::clamp(gx, 0, w - 1),
+                                                 std::clamp(gy, 0, h - 1))
+                           : RgbaVal{};
+    }
+    const Ptex::FaceInfo fi = get_face_info_only(f);
+    const bool x_oob = (gx < 0 || gx >= w);
+    const bool y_oob = (gy < 0 || gy >= h);
+    const bool both_oob = x_oob && y_oob;
+
+    auto step_edge = [&](bool cross_x) -> RgbaVal {
+      Ptex::EdgeId eid = Ptex::e_bottom;
+      int depth = 0;
+      float s = 0.0f;
+      int self_edge_l2 = 0;
+      if (cross_x) {
+        self_edge_l2 = static_cast<int>(vl2);
+        if (gx < 0) {
+          eid = Ptex::e_left;
+          depth = -1 - gx;
+          s = 1.0f - (static_cast<float>(gy) + 0.5f) / static_cast<float>(h);
+        } else {
+          eid = Ptex::e_right;
+          depth = gx - w;
+          s = (static_cast<float>(gy) + 0.5f) / static_cast<float>(h);
+        }
+      } else {
+        self_edge_l2 = static_cast<int>(ul2);
+        if (gy < 0) {
+          eid = Ptex::e_bottom;
+          depth = -1 - gy;
+          s = (static_cast<float>(gx) + 0.5f) / static_cast<float>(w);
+        } else {
+          eid = Ptex::e_top;
+          depth = gy - h;
+          s = 1.0f - (static_cast<float>(gx) + 0.5f) / static_cast<float>(w);
+        }
+      }
+
+      int nf = fi.adjface(eid);
+      if (nf < 0 || nf >= nfaces) {
+        const auto bm =
+            (eid == Ptex::e_left || eid == Ptex::e_right) ? u_bm : v_bm;
+        if (bm == Ptex::m_black) {
+          return RgbaVal{{0.0f, 0.0f, 0.0f, 0.0f}, {0u, 0u, 0u, 0u}};
+        }
+        int cx = gx;
+        int cy = gy;
+        if (bm == Ptex::m_periodic) {
+          cx = ((cx % w) + w) % w;
+          cy = ((cy % h) + h) % h;
+        } else {
+          cx = std::clamp(cx, 0, w - 1);
+          cy = std::clamp(cy, 0, h - 1);
+        }
+        return self(self, f, ul2, vl2, cx, cy, hop + 1);
+      }
+
+      Ptex::EdgeId ae = fi.adjedge(eid);
+      Ptex::FaceInfo nfi = get_face_info_only(nf);
+      float s_adj = 1.0f - s;
+      if (!fi.isSubface() && nfi.isSubface()) {
+        if (s < 0.5f) {
+          s_adj = 1.0f - s * 2.0f;
+        } else {
+          const int nf2 = nfi.adjface((static_cast<int>(ae) + 3) & 3);
+          if (nf2 >= 0 && nf2 < nfaces) {
+            nf = nf2;
+            nfi = get_face_info_only(nf);
+          }
+          s_adj = 1.0f - (s - 0.5f) * 2.0f;
+        }
+        self_edge_l2 = std::max(0, self_edge_l2 - 1);
+      }
+
+      const int nf_edge_l2 =
+          (ae == Ptex::e_bottom || ae == Ptex::e_top)
+              ? static_cast<int>(nfi.res.ulog2)
+              : static_cast<int>(nfi.res.vlog2);
+      const int shift = std::max(0, nf_edge_l2 - self_edge_l2);
+      const auto nu_l2 = static_cast<std::uint8_t>(
+          std::clamp(static_cast<int>(nfi.res.ulog2) - shift, 0, 16));
+      const auto nv_l2 = static_cast<std::uint8_t>(
+          std::clamp(static_cast<int>(nfi.res.vlog2) - shift, 0, 16));
+      const int wn = 1 << nu_l2;
+      const int hn = 1 << nv_l2;
+      const int d_x = std::clamp(depth, 0, wn - 1);
+      const int d_y = std::clamp(depth, 0, hn - 1);
+      int nx = 0;
+      int ny = 0;
+      switch (ae) {
+        case Ptex::e_bottom:
+          nx = static_cast<int>(std::floor(s_adj * static_cast<float>(wn)));
+          ny = d_y;
+          if (!both_oob) {
+            nx = std::clamp(nx, 0, wn - 1);
+          }
+          break;
+        case Ptex::e_right:
+          nx = wn - 1 - d_x;
+          ny = static_cast<int>(std::floor(s_adj * static_cast<float>(hn)));
+          if (!both_oob) {
+            ny = std::clamp(ny, 0, hn - 1);
+          }
+          break;
+        case Ptex::e_top:
+          nx = static_cast<int>(
+              std::floor((1.0f - s_adj) * static_cast<float>(wn)));
+          ny = hn - 1 - d_y;
+          if (!both_oob) {
+            nx = std::clamp(nx, 0, wn - 1);
+          }
+          break;
+        case Ptex::e_left:
+          nx = d_x;
+          ny = static_cast<int>(
+              std::floor((1.0f - s_adj) * static_cast<float>(hn)));
+          if (!both_oob) {
+            ny = std::clamp(ny, 0, hn - 1);
+          }
+          break;
+      }
+      return self(self, nf, nu_l2, nv_l2, nx, ny, hop + 1);
+    };
+
+    if (both_oob) {
+      const RgbaVal vx = step_edge(true);
+      const RgbaVal vy = step_edge(false);
+      RgbaVal avg;
+      for (int i = 0; i < 4; ++i) {
+        avg.c[i] = 0.5f * (vx.c[i] + vy.c[i]);
+        avg.u8[i] = static_cast<std::uint8_t>((int(vx.u8[i]) + int(vy.u8[i]) + 1) >> 1);
+      }
+      return avg;
+    }
+    return step_edge(x_oob);
+  };
+
+  auto write_pixel = [&](std::uint32_t px, std::uint32_t py, const RgbaVal &v) noexcept {
+    if (px >= physical_tile_size || py >= physical_tile_size) {
+      return;
+    }
+    const std::size_t idx =
+        static_cast<std::size_t>(py) * physical_tile_size + px;
+    if (fmt == VtTileFormat::float4) {
+      if ((idx + 1u) * 16u <= dst_bytes.size()) {
+        std::memcpy(dst_bytes.data() + idx * 16u, v.c, 16u);
+      }
+    } else {
+      if ((idx + 1u) * 4u <= dst_bytes.size()) {
+        std::memcpy(dst_bytes.data() + idx * 4u, v.u8, 4u);
+      }
+    }
+  };
+
+  if (page_desc.is_shelf) {
+    const std::size_t end_s = std::min<std::size_t>(
+        static_cast<std::size_t>(page_desc.shelf_begin) + page_desc.shelf_count,
+        shelf_slots.size());
+    for (std::size_t si = page_desc.shelf_begin; si < end_s; ++si) {
+      const auto &slot = shelf_slots[si];
+      const int w = 1 << slot.ulog2;
+      const int h = 1 << slot.vlog2;
+      static_cast<void>(get_face(static_cast<int>(slot.face_id), slot.ulog2, slot.vlog2));
+      for (int ly = -1; ly <= h; ++ly) {
+        const std::uint32_t py = static_cast<std::uint32_t>(
+            static_cast<int>(slot.inner_y) + ly);
+        for (int lx = -1; lx <= w; ++lx) {
+          const std::uint32_t px = static_cast<std::uint32_t>(
+              static_cast<int>(slot.inner_x) + lx);
+          write_pixel(px, py,
+                      resolve_texel(resolve_texel,
+                                    static_cast<int>(slot.face_id),
+                                    slot.ulog2, slot.vlog2, lx, ly, 0));
+        }
+      }
+    }
+  } else {
+    static_cast<void>(get_face(
+        static_cast<int>(page_desc.face_id), page_desc.ulog2, page_desc.vlog2));
+    const int base_x = static_cast<int>(page_desc.tile_x * logical_tile_size) -
+                       static_cast<int>(border);
+    const int base_y = static_cast<int>(page_desc.tile_y * logical_tile_size) -
+                       static_cast<int>(border);
+    for (std::uint32_t py = 0u; py < physical_tile_size; ++py) {
+      const int gy = base_y + static_cast<int>(py);
+      for (std::uint32_t px = 0u; px < physical_tile_size; ++px) {
+        const int gx = base_x + static_cast<int>(px);
+        write_pixel(px, py,
+                    resolve_texel(resolve_texel,
+                                  static_cast<int>(page_desc.face_id),
+                                  page_desc.ulog2, page_desc.vlog2, gx, gy, 0));
+      }
+    }
+  }
+#endif
+}
+
+void vt_init_pool_geometry(
+    luisa::compute::Device &device,
+    VirtualTextureCache::Impl::PoolConfig &pool,
+    std::uint32_t tile_size,
+    std::uint32_t capacity,
+    std::uint32_t total_pages,
+    std::uint32_t &next_bindless_slot) {
+  init_pool_geometry(device, pool, tile_size, capacity, total_pages, next_bindless_slot);
+}
+
+VtPoolConfigGpu vt_make_pool_config_gpu(
+    const VirtualTextureCache::Impl::PoolConfig &pool) noexcept {
+  return make_pool_config_gpu(pool);
+}
+
+namespace {
 
 class VtWavefrontExtensionHandler final
     : public luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler {
@@ -477,9 +1387,32 @@ VirtualTextureCache::Impl::Impl(
     }
     entry.load_failed = src.load_failed;
     entry.force_direct = src.force_direct;
+    entry.source_path = src.source_path;
+    entry.is_ptex = src.is_ptex;
+    if (entry.is_ptex) {
+      entry.decoded = true;
+      PtexProbedMetadata pm{};
+      std::string ptex_err;
+      if (!vt_probe_ptex_metadata(entry.source_path, pm, &ptex_err)) {
+        entry.load_failed = true;
+        LUISA_WARNING("VirtualTextureCache: Ptex probe failed for '{}': {}",
+                      entry.source_path, ptex_err);
+      } else {
+        entry.ptex_face_count = pm.face_count;
+        entry.ptex_u_border_mode = pm.u_border_mode;
+        entry.ptex_v_border_mode = pm.v_border_mode;
+        entry.ptex_format = pm.format;
+        entry.storage = pm.storage;
+        entry.probed_info.storage = pm.storage;
+        entry.probed_info.channels = pm.channels;
+        entry.probed_info.bit_depth = pm.bit_depth;
+        entry.probed_info.is_floating_point = pm.is_floating_point;
+        entry.probed_info.has_alpha = pm.has_alpha;
+      }
+    }
     entry.identity_key = vt_make_source_identity_key(
         entry.encoded_data, entry.width, entry.height, entry.storage,
-        entry.alpha_type, entry.color_space);
+        entry.alpha_type, entry.color_space, entry.source_path);
     _sources.push_back(std::move(entry));
   }
   _bg_source_queued.assign(_sources.size(), 0u);
@@ -546,6 +1479,7 @@ VirtualTextureCache::Impl::Impl(
     std::uint32_t tiles_y{};
     VtTileFormat format{VtTileFormat::rgba8};
     bool is_high_precision{false};
+    bool is_ptex{false};
   };
   // Deduplicate virtual page ranges by (image_id, extension).
   std::unordered_map<std::uint64_t, std::pair<VtTileFormat, std::size_t>>
@@ -566,12 +1500,14 @@ VirtualTextureCache::Impl::Impl(
     const auto ext =
         (b.sampler & cycles_svm_image_extension_mask) >>
         cycles_svm_image_extension_shift;
+    const bool is_ptex_binding = (b.sampler & cycles_svm_image_ptex_flag) != 0u;
     const bool load_failed =
         h.nishita.has_value()
             ? false
             : ((b.sampler & cycles_svm_image_load_failed_flag) != 0u);
     desc.flags = (interp & 0x3u) | ((ext & 0x3u) << vt_desc_ext_shift) |
-                 (load_failed ? vt_desc_flag_load_failed : 0u);
+                 (load_failed ? vt_desc_flag_load_failed : 0u) |
+                 (is_ptex_binding ? vt_desc_flag_ptex : 0u);
     if (h.nishita || load_failed) {
       continue;
     }
@@ -581,8 +1517,40 @@ VirtualTextureCache::Impl::Impl(
       continue;
     }
     const auto &src = _sources[src_it->second];
-    if (src.load_failed || src.width == 0u || src.height == 0u) {
+    if (src.load_failed || (!src.is_ptex && (src.width == 0u || src.height == 0u))) {
       desc.flags |= vt_desc_flag_load_failed;
+      continue;
+    }
+    if (src.is_ptex) {
+      _has_ptex_images = true;
+      desc.width = src.ptex_face_count;
+      desc.height = 1u;
+      desc.flags |= vt_desc_flag_ptex | vt_desc_flag_virtual;
+      if (src.storage == io::DecodedImageStorage::float32) {
+        desc.flags |= vt_desc_flag_float4;
+      }
+      desc.pad0 = static_cast<luisa::uint>(src.ptex_u_border_mode) |
+                  (static_cast<luisa::uint>(src.ptex_v_border_mode) << 2u);
+      const std::uint64_t dedup_key =
+          (static_cast<std::uint64_t>(src_it->second) << 2u) | 3ull;
+      if (const auto it = range_lookup.find(dedup_key); it != range_lookup.end()) {
+        handle_range_ref[i] = it->second;
+      } else {
+        const VtTileFormat fmt = src.ptex_format;
+        auto &vec = ranges_by_format[static_cast<std::size_t>(fmt)];
+        const std::size_t idx = vec.size();
+        vec.push_back(PendingVirtualRange{
+            .source_index = src_it->second,
+            .extension = 2u,
+            .tiles_x = std::max(src.ptex_face_count, 1u),
+            .tiles_y = 1u,
+            .format = fmt,
+            .is_high_precision = vt_tile_format_is_high_precision(fmt),
+            .is_ptex = true});
+        const std::pair<VtTileFormat, std::size_t> ref{fmt, idx};
+        range_lookup.emplace(dedup_key, ref);
+        handle_range_ref[i] = ref;
+      }
       continue;
     }
     desc.width = src.width;
@@ -684,7 +1652,68 @@ VirtualTextureCache::Impl::Impl(
     const std::uint8_t disk_comp = vt_disk_compression_tag(fmt);
     for (std::size_t r = 0u; r < ranges.size(); ++r) {
       const auto &pr = ranges[r];
-      const auto &src = _sources[pr.source_index];
+      auto &src = _sources[pr.source_index];
+      if (pr.is_ptex) {
+        const std::uint32_t ptex_src_idx =
+            static_cast<std::uint32_t>(_ptex_source_paths.size());
+        _ptex_source_paths.push_back(src.source_path);
+        PtexLayoutBuildResult layout{};
+        std::vector<std::string> ptex_diags;
+        vt_build_ptex_source_layout(
+            _ptex_ctx, pr.source_index, ptex_src_idx, src.source_path,
+            _options.mip_mode, _physical_tile_size, _logical_tile_size,
+            _ptex_faces, _ptex_mips, _ptex_const_faces, _ptex_pages,
+            _ptex_shelf_slots, layout, ptex_diags);
+        for (const auto &d : ptex_diags) {
+          LUISA_WARNING("VirtualTextureCache Ptex layout: {}", d);
+        }
+        src.ptex_face_offset = layout.face_offset;
+        src.ptex_face_count = layout.face_count;
+        const std::int64_t page_shift =
+            static_cast<std::int64_t>(page_cursor) -
+            static_cast<std::int64_t>(layout.page_begin);
+        for (std::uint32_t mi = 0u; mi < layout.mip_count; ++mi) {
+          auto &mr = _ptex_mips[layout.mip_offset + mi];
+          mr.page_offset = static_cast<luisa::uint>(
+              static_cast<std::int64_t>(mr.page_offset) + page_shift);
+        }
+        allocs[r] = PendingRangeAlloc{
+            .mip_table_offset = layout.face_offset,
+            .mip_count = 1u,
+            .base_page_offset = page_cursor};
+        const VtPrepackedImageKey img_key{
+            .source = src.identity_key,
+            .extension = 2u,
+            .physical_tile_size = _physical_tile_size,
+            .tile_border = _tile_border,
+            .compression = disk_comp,
+            .mip_level = 0u};
+        const std::uint32_t ptex_block_base = _total_tile_blocks;
+        _total_tile_blocks += std::max(1u, (layout.page_count + 63u) >> 6u);
+        for (std::uint32_t pi = 0u; pi < layout.page_count; ++pi) {
+          const std::uint32_t ptex_pidx = layout.page_begin + pi;
+          const auto &pd = _ptex_pages[ptex_pidx];
+          max_mip_count = std::max(max_mip_count, pd.mip_level + 1u);
+          _pages.push_back(VirtualPageMeta{
+              .source_index = pr.source_index,
+              .tile_x = pi,
+              .tile_y = 0u,
+              .tiles_x = std::max(layout.page_count, 1u),
+              .tiles_y = 1u,
+              .extension = 2u,
+              .mip_level = pd.mip_level,
+              .block_id = ptex_block_base + (pi >> 6u),
+              .format = fmt,
+              .pool_index = pool_idx,
+              .is_high_precision = pool.is_high_precision,
+              .is_ptex = true,
+              .ptex_page_index = ptex_pidx});
+          _page_prepack_keys.push_back(VtPrepackedPageKey{
+              .image = img_key, .tile_x = pi, .tile_y = 0u});
+          ++page_cursor;
+        }
+        continue;
+      }
       const std::uint32_t mip_count =
           use_mips ? vt_compute_mip_count(src.width, src.height) : 1u;
       max_mip_count = std::max(max_mip_count, mip_count);
@@ -748,10 +1777,15 @@ VirtualTextureCache::Impl::Impl(
     const auto [fmt, idx] = handle_range_ref[i];
     const auto fi = static_cast<std::size_t>(fmt);
     const auto &alloc = allocs_by_format[fi][idx];
-    _descs[i].page_table_offset = alloc.base_page_offset;
-    _descs[i].mip_table_offset = alloc.mip_table_offset;
-    _descs[i].mip_count = alloc.mip_count;
-    _descs[i].pool_index = pool_index_by_format[fi];
+    if ((_descs[i].flags & vt_desc_flag_ptex) != 0u) {
+      _descs[i].page_table_offset = alloc.mip_table_offset;
+      _descs[i].pool_index = pool_index_by_format[fi];
+    } else {
+      _descs[i].page_table_offset = alloc.base_page_offset;
+      _descs[i].mip_table_offset = alloc.mip_table_offset;
+      _descs[i].mip_count = alloc.mip_count;
+      _descs[i].pool_index = pool_index_by_format[fi];
+    }
   }
   _page_ever_loaded.assign(_pages.size(), 0u);
   _stats.active_mip_mode = _options.mip_mode;
@@ -930,6 +1964,22 @@ VirtualTextureCache::Impl::Impl(
   }
   const std::size_t mip_level_count = _mip_levels.size();
   _mip_levels_buffer = _device.create_buffer<VtMipLevelGpu>(mip_level_count);
+
+  if (_ptex_faces.empty()) {
+    _ptex_faces.push_back(VtPtexFaceGpu{});
+  }
+  if (_ptex_mips.empty()) {
+    _ptex_mips.push_back(VtPtexMipGpu{});
+  }
+  if (_ptex_const_faces.empty()) {
+    _ptex_const_faces.push_back(luisa::make_float4(0.0f));
+  }
+  _ptex_faces_buffer =
+      _device.create_buffer<VtPtexFaceGpu>(_ptex_faces.size());
+  _ptex_mips_buffer =
+      _device.create_buffer<VtPtexMipGpu>(_ptex_mips.size());
+  _ptex_const_faces_buffer =
+      _device.create_buffer<luisa::float4>(_ptex_const_faces.size());
 
   const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
   const auto bitset_words = (total_pages + 31u) / 32u;
@@ -1320,6 +2370,9 @@ VirtualTextureCache::Impl::Impl(
       cfg_count * sizeof(VtPoolConfigGpu) +
       desc_count * sizeof(VtImageDescGpu) +
       mip_level_count * sizeof(VtMipLevelGpu) +
+      _ptex_faces.size() * sizeof(VtPtexFaceGpu) +
+      _ptex_mips.size() * sizeof(VtPtexMipGpu) +
+      _ptex_const_faces.size() * sizeof(luisa::float4) +
       (total_pages * 3u + bitset_words + total_slots + cfg_count) *
           sizeof(luisa::uint);
   const std::uint64_t sync_rb_bytes =
@@ -1368,6 +2421,9 @@ VirtualTextureCache::Impl::Impl(
          << _pool_configs.copy_from(luisa::span{pool_cfg_upload})
          << _image_descs_buffer.copy_from(luisa::span{desc_upload})
          << _mip_levels_buffer.copy_from(luisa::span{_mip_levels})
+         << _ptex_faces_buffer.copy_from(luisa::span{_ptex_faces})
+         << _ptex_mips_buffer.copy_from(luisa::span{_ptex_mips})
+         << _ptex_const_faces_buffer.copy_from(luisa::span{_ptex_const_faces})
          << _page_table.copy_from(luisa::span{_host_page_table})
          << _miss_bitset.copy_from(luisa::span{_host_miss_bitset})
          << _slot_epoch.copy_from(luisa::span{_host_slot_epoch})
@@ -1466,6 +2522,21 @@ VirtualTextureCache::Impl::Impl(
               _logical_tile_size, "vt_preflight_mip_demand"));
     }
   }
+  if (_has_ptex_images) {
+    if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
+      _sample_ptex_iso.emplace(record_ptex_sampler(
+          _physical_tile_size, _tile_border, _logical_tile_size, true, true,
+          "vt_sample_ptex_iso"));
+      _preflight_ptex_iso.emplace(record_preflight_ptex_demand_callable(
+          _logical_tile_size, true, "vt_preflight_ptex_iso"));
+    } else {
+      _sample_ptex_mip0.emplace(record_ptex_sampler(
+          _physical_tile_size, _tile_border, _logical_tile_size, false, true,
+          "vt_sample_ptex_mip0"));
+      _preflight_ptex_mip0.emplace(record_preflight_ptex_demand_callable(
+          _logical_tile_size, false, "vt_preflight_ptex_mip0"));
+    }
+  }
 
   if (!_pages.empty()) {
     const auto gpu_bc_quality = [&]() noexcept -> VtGpuBcQuality {
@@ -1558,6 +2629,9 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
       prev_img = img_key;
       img_first_pages.push_back(pid);
       const auto &pm = _pages[pid];
+      if (pm.is_ptex) {
+        continue;
+      }
       if (!_prepack_disk->has_valid_file(img_key, pm.tiles_x, pm.tiles_y)) {
         const auto &src = _sources[pm.source_index];
         if (!src.decoded && !src.load_failed &&
@@ -1572,6 +2646,9 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
     }
     for (const auto pid : img_first_pages) {
       const auto &pm = _pages[pid];
+      if (pm.is_ptex) {
+        continue;
+      }
       const auto &img_key = _page_prepack_keys[pid].image;
       if (!_prepack_disk->has_valid_file(img_key, pm.tiles_x, pm.tiles_y)) {
         const auto &src = _sources[pm.source_index];
@@ -1618,7 +2695,8 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
         const auto &src = _sources[pm.source_index];
         std::uint8_t *dst = scratch.data() + off * max_tb;
         const std::size_t tb = _pools[pm.pool_index].config.tile_bytes;
-        if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
+        if (!pm.is_ptex &&
+            _options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
             _prepack_disk &&
             _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
                                           pm.tiles_x, pm.tiles_y)) {
@@ -1628,11 +2706,18 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
             return;
           }
         }
-        const auto mv = source_mip_view(src, pm.mip_level);
-        vt_pack_tile_formatted(
-            mv.unorm8_pixels, mv.float_pixels, mv.width, mv.height,
-            pm.tile_x, pm.tile_y, pm.extension, P, _logical_tile_size,
-            _tile_border, pm.format, std::span<std::uint8_t>{dst, tb});
+        if (pm.is_ptex && pm.ptex_page_index < _ptex_pages.size()) {
+          vt_pack_ptex_page(
+              _ptex_ctx, _ptex_source_paths, _ptex_pages[pm.ptex_page_index],
+              _ptex_shelf_slots, P, _logical_tile_size, _tile_border,
+              pm.format, std::span<std::uint8_t>{dst, tb});
+        } else {
+          const auto mv = source_mip_view(src, pm.mip_level);
+          vt_pack_tile_formatted(
+              mv.unorm8_pixels, mv.float_pixels, mv.width, mv.height,
+              pm.tile_x, pm.tile_y, pm.extension, P, _logical_tile_size,
+              _tile_border, pm.format, std::span<std::uint8_t>{dst, tb});
+        }
       });
       for (std::size_t off = 0u; off < count; ++off) {
         const std::size_t pid = base + off;
@@ -2049,6 +3134,9 @@ VirtualTextureCache::~VirtualTextureCache() noexcept = default;
 bool VirtualTextureCache::has_virtual_images() const noexcept {
   return _impl->has_virtual_images();
 }
+bool VirtualTextureCache::has_ptex_images() const noexcept {
+  return _impl->has_ptex_images();
+}
 LuisaTextureMipMode VirtualTextureCache::mip_mode() const noexcept {
   return _impl->mip_mode();
 }
@@ -2109,6 +3197,473 @@ void VirtualTextureCache::dispatch_wavefront_collect(
     const coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) noexcept {
   _impl->dispatch_wavefront_collect(ctx, collect_shader);
+}
+
+DirectPtexStore::Impl::Impl(
+    Device device,
+    Stream &stream,
+    std::span<const VtProbedSceneImage> probed_images,
+    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    LuisaTextureMipMode mip_mode,
+    std::uint32_t physical_tile_size,
+    std::vector<std::string> &diagnostics)
+    : _device{std::move(device)},
+      _mip_mode{mip_mode},
+      _physical_tile_size{std::clamp(
+          std::bit_ceil(std::clamp(physical_tile_size, 32u, 256u)),
+          32u, 256u)},
+      _tile_border{vt_border_size},
+      _logical_tile_size{_physical_tile_size - 2u * _tile_border} {
+  std::unordered_map<std::uint64_t, std::uint32_t> id_to_ptex;
+  struct DirectPtexSource {
+    contract::ImageId id{};
+    std::string source_path;
+    VtTileFormat format{VtTileFormat::rgba8};
+    std::uint32_t face_count{};
+    std::uint8_t u_bm{};
+    std::uint8_t v_bm{};
+    std::uint32_t face_offset{};
+    std::uint32_t mip_offset{};
+    std::uint32_t mip_count{};
+    std::uint32_t page_begin{};
+    std::uint32_t page_count{};
+    bool load_failed{false};
+  };
+  std::vector<DirectPtexSource> sources;
+  for (const auto &img : probed_images) {
+    if (!img.is_ptex) {
+      continue;
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(sources.size());
+    id_to_ptex.emplace(img.id.value, idx);
+    DirectPtexSource s;
+    s.id = img.id;
+    s.source_path = img.source_path;
+    s.load_failed = img.load_failed;
+    if (!s.load_failed) {
+      PtexProbedMetadata pm{};
+      std::string err;
+      if (!vt_probe_ptex_metadata(s.source_path, pm, &err)) {
+        s.load_failed = true;
+        diagnostics.push_back(
+            "DirectPtexStore failed to probe '" + s.source_path + "': " + err);
+      } else {
+        s.format = pm.format;
+        s.face_count = pm.face_count;
+        s.u_bm = pm.u_border_mode;
+        s.v_bm = pm.v_border_mode;
+      }
+    }
+    sources.push_back(std::move(s));
+  }
+  if (sources.empty()) {
+    return;
+  }
+
+  _descs.resize(svm_image_handles.size());
+  std::vector<std::uint32_t> binding_source_idx(
+      svm_image_handles.size(), std::numeric_limits<std::uint32_t>::max());
+  std::array<std::vector<std::uint32_t>, kVtTileFormatCount> sources_by_fmt;
+  std::vector<std::uint8_t> source_queued(sources.size(), 0u);
+  for (std::size_t i = 0u; i < svm_image_handles.size(); ++i) {
+    const auto &h = svm_image_handles[i];
+    const auto &b = svm_image_bindings[i];
+    auto &desc = _descs[i];
+    desc.direct_texture_slot = b.texture_slot;
+    const auto interp = b.sampler & cycles_svm_image_interpolation_mask;
+    const bool is_ptex = (b.sampler & cycles_svm_image_ptex_flag) != 0u;
+    if (h.nishita || !is_ptex) {
+      continue;
+    }
+    const auto it = id_to_ptex.find(h.resource_id);
+    if (it == id_to_ptex.end() || sources[it->second].load_failed) {
+      desc.flags = (interp & 0x3u) | vt_desc_flag_ptex | vt_desc_flag_load_failed;
+      continue;
+    }
+    const std::uint32_t sidx = it->second;
+    const auto &s = sources[sidx];
+    _has_ptex_images = true;
+    desc.width = s.face_count;
+    desc.height = 1u;
+    desc.flags = (interp & 0x3u) | vt_desc_flag_ptex |
+                 (s.format == VtTileFormat::float4 ? vt_desc_flag_float4 : 0u);
+    desc.pad0 = static_cast<luisa::uint>(s.u_bm) |
+                (static_cast<luisa::uint>(s.v_bm) << 2u);
+    binding_source_idx[i] = sidx;
+    if (source_queued[sidx] == 0u) {
+      source_queued[sidx] = 1u;
+      sources_by_fmt[static_cast<std::size_t>(s.format)].push_back(sidx);
+    }
+  }
+  if (!_has_ptex_images) {
+    return;
+  }
+
+  std::vector<PtexPageDesc> ptex_pages;
+  std::vector<PtexShelfSlot> ptex_shelf_slots;
+  std::vector<std::uint32_t> source_pool_idx(sources.size(), 0u);
+  std::uint32_t page_cursor = 0u;
+  for (std::size_t fi = 0u; fi < kVtTileFormatCount; ++fi) {
+    const auto &fmt_sources = sources_by_fmt[fi];
+    if (fmt_sources.empty()) {
+      continue;
+    }
+    const auto fmt = static_cast<VtTileFormat>(fi);
+    const std::uint32_t pool_idx = static_cast<std::uint32_t>(_pools.size());
+    _pools.emplace_back();
+    auto &pc = _pools.back();
+    pc.format = fmt;
+    pc.swizzle = vt_tile_format_swizzle(fmt);
+    pc.is_high_precision = vt_tile_format_is_high_precision(fmt);
+    pc.atlas_storage = vt_tile_format_storage(fmt);
+    pc.tile_bytes = vt_tile_format_bytes(_physical_tile_size, fmt);
+    pc.tile_staging_u32s =
+        (pc.tile_bytes + static_cast<std::uint32_t>(sizeof(luisa::uint)) - 1u) /
+        static_cast<std::uint32_t>(sizeof(luisa::uint));
+    pc.page_begin = page_cursor;
+
+    for (const std::uint32_t sidx : fmt_sources) {
+      source_pool_idx[sidx] = pool_idx;
+      const std::uint32_t psrc_idx =
+          static_cast<std::uint32_t>(_ptex_source_paths.size());
+      _ptex_source_paths.push_back(sources[sidx].source_path);
+      PtexLayoutBuildResult layout{};
+      vt_build_ptex_source_layout(
+          _ptex_ctx, sidx, psrc_idx, sources[sidx].source_path, _mip_mode,
+          _physical_tile_size, _logical_tile_size, _ptex_faces, _ptex_mips,
+          _ptex_const_faces, ptex_pages, ptex_shelf_slots, layout, diagnostics);
+      sources[sidx].face_offset = layout.face_offset;
+      sources[sidx].face_count = layout.face_count;
+      sources[sidx].mip_offset = layout.mip_offset;
+      sources[sidx].mip_count = layout.mip_count;
+      sources[sidx].page_begin = layout.page_begin;
+      sources[sidx].page_count = layout.page_count;
+      const std::int64_t shift = static_cast<std::int64_t>(page_cursor) -
+                                 static_cast<std::int64_t>(layout.page_begin);
+      for (std::uint32_t mi = 0u; mi < layout.mip_count; ++mi) {
+        auto &mr = _ptex_mips[layout.mip_offset + mi];
+        mr.page_offset = static_cast<luisa::uint>(
+            static_cast<std::int64_t>(mr.page_offset) + shift);
+      }
+      page_cursor += layout.page_count;
+    }
+    pc.page_end = page_cursor;
+    pc.virtual_pages = pc.page_end - pc.page_begin;
+  }
+
+  for (std::size_t i = 0u; i < svm_image_handles.size(); ++i) {
+    const auto sidx = binding_source_idx[i];
+    if (sidx != std::numeric_limits<std::uint32_t>::max()) {
+      _descs[i].page_table_offset = sources[sidx].face_offset;
+      _descs[i].width = sources[sidx].face_count;
+      _descs[i].pool_index = source_pool_idx[sidx];
+    }
+  }
+
+  _total_pages = ptex_pages.size();
+  _total_const_faces = _ptex_const_faces.size();
+
+  std::uint32_t next_bindless_slot = 0u;
+  std::vector<luisa::uint> page_table_host(
+      std::max<std::size_t>(page_cursor, 1u), 0u);
+  for (std::size_t p = 0u; p < _pools.size(); ++p) {
+    auto &pc = _pools[p];
+    vt_init_pool_geometry(_device, pc, _physical_tile_size, pc.virtual_pages,
+                          pc.virtual_pages, next_bindless_slot);
+    for (std::uint32_t pid = pc.page_begin; pid < pc.page_end; ++pid) {
+      const std::uint32_t slot = pid - pc.page_begin;
+      page_table_host[pid] = vt_page_resident_bit | slot;
+    }
+  }
+
+  const auto heap_slots = std::max<std::uint32_t>(next_bindless_slot, 1u);
+  _atlas_heap = _device.create_bindless_array(heap_slots);
+  for (const auto &pc : _pools) {
+    for (std::size_t a = 0u; a < pc.atlases.size(); ++a) {
+      const auto slot_base =
+          pc.bindless_base + static_cast<std::uint32_t>(a) * 2u;
+      _atlas_heap.emplace_on_update(slot_base, pc.atlases[a],
+                                    Sampler::linear_point_edge());
+      _atlas_heap.emplace_on_update(slot_base + 1u, pc.atlases[a],
+                                    Sampler::point_edge());
+      _allocated_vram_bytes += luisa::compute::pixel_storage_size(
+          pc.atlas_storage,
+          luisa::make_uint3(pc.atlas_widths[a], pc.atlas_heights[a], 1u));
+    }
+  }
+
+  const auto cfg_count = std::max<std::size_t>(_pools.size(), 1u);
+  const auto desc_count = std::max<std::size_t>(_descs.size(), 1u);
+  if (_ptex_faces.empty()) {
+    _ptex_faces.push_back(VtPtexFaceGpu{});
+  }
+  if (_ptex_mips.empty()) {
+    _ptex_mips.push_back(VtPtexMipGpu{});
+  }
+  if (_ptex_const_faces.empty()) {
+    _ptex_const_faces.push_back(luisa::make_float4(0.0f));
+  }
+  std::vector<VtPoolConfigGpu> cfg_upload(cfg_count);
+  for (std::size_t p = 0u; p < _pools.size(); ++p) {
+    cfg_upload[p] = vt_make_pool_config_gpu(_pools[p]);
+  }
+  std::vector<VtImageDescGpu> desc_upload(desc_count);
+  if (!_descs.empty()) {
+    std::copy(_descs.begin(), _descs.end(), desc_upload.begin());
+  }
+  _pool_configs = _device.create_buffer<VtPoolConfigGpu>(cfg_count);
+  _image_descs_buffer = _device.create_buffer<VtImageDescGpu>(desc_count);
+  _ptex_faces_buffer =
+      _device.create_buffer<VtPtexFaceGpu>(_ptex_faces.size());
+  _ptex_mips_buffer = _device.create_buffer<VtPtexMipGpu>(_ptex_mips.size());
+  _ptex_const_faces_buffer =
+      _device.create_buffer<luisa::float4>(_ptex_const_faces.size());
+  _page_table = _device.create_buffer<luisa::uint>(page_table_host.size());
+  _dummy_u32 = _device.create_buffer<luisa::uint>(1u);
+  const luisa::uint zero_u32 = 0u;
+
+  stream << _atlas_heap.update()
+         << _pool_configs.copy_from(luisa::span{cfg_upload})
+         << _image_descs_buffer.copy_from(luisa::span{desc_upload})
+         << _ptex_faces_buffer.copy_from(luisa::span{_ptex_faces})
+         << _ptex_mips_buffer.copy_from(luisa::span{_ptex_mips})
+         << _ptex_const_faces_buffer.copy_from(luisa::span{_ptex_const_faces})
+         << _page_table.copy_from(luisa::span{page_table_host})
+         << _dummy_u32.copy_from(&zero_u32)
+         << synchronize();
+
+  if (!ptex_pages.empty()) {
+    auto upload_byte4 = _device.compile<3>(
+        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
+           BufferVar<luisa::uint4> meta, UInt meta_offset,
+           UInt tile_size) noexcept {
+          const auto coord = dispatch_id();
+          const auto m = meta.read(meta_offset + coord.z);
+          const auto texel_idx =
+              (m.x * tile_size + coord.y) * tile_size + coord.x;
+          const auto packed = staging.read(texel_idx);
+          constexpr float inv255 = 1.0f / 255.0f;
+          const auto rgba = make_float4(
+              cast<float>(packed & 0xffu) * inv255,
+              cast<float>((packed >> 8u) & 0xffu) * inv255,
+              cast<float>((packed >> 16u) & 0xffu) * inv255,
+              cast<float>((packed >> 24u) & 0xffu) * inv255);
+          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
+        });
+    auto upload_float4 = _device.compile<3>(
+        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
+           BufferVar<luisa::uint4> meta, UInt meta_offset,
+           UInt tile_size) noexcept {
+          const auto coord = dispatch_id();
+          const auto m = meta.read(meta_offset + coord.z);
+          const auto texel_idx =
+              (m.x * tile_size + coord.y) * tile_size + coord.x;
+          const auto word_base = texel_idx * 4u;
+          const auto rgba = make_float4(
+              staging.read(word_base + 0u).as<float>(),
+              staging.read(word_base + 1u).as<float>(),
+              staging.read(word_base + 2u).as<float>(),
+              staging.read(word_base + 3u).as<float>());
+          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
+        });
+
+    constexpr std::uint32_t kSlabPages = 512u;
+    std::uint32_t max_tile_u32s = 1u;
+    for (const auto &pc : _pools) {
+      max_tile_u32s = std::max(max_tile_u32s, pc.tile_staging_u32s);
+    }
+    auto staging_buf = _device.create_buffer<luisa::uint>(
+        static_cast<std::size_t>(kSlabPages) * max_tile_u32s);
+    auto meta_buf = _device.create_buffer<luisa::uint4>(kSlabPages);
+    luisa::vector<luisa::uint> host_staging;
+    luisa::vector<luisa::uint4> host_meta;
+
+    std::vector<Ptex::PtexTexture *> preopened_txs(_ptex_source_paths.size(), nullptr);
+    {
+      std::lock_guard lock(_ptex_ctx.io_mtx);
+      if (_ptex_ctx.cache == nullptr) {
+        _ptex_ctx.cache = Ptex::PtexCache::create(64, 2048ull << 20, false);
+      }
+    }
+    for (std::size_t si = 0u; si < _ptex_source_paths.size(); ++si) {
+      Ptex::String perr;
+      preopened_txs[si] =
+          _ptex_ctx.cache != nullptr
+              ? _ptex_ctx.cache->get(_ptex_source_paths[si].c_str(), perr)
+              : Ptex::PtexTexture::open(_ptex_source_paths[si].c_str(), perr, false);
+    }
+    struct PreopenedTxCleanup {
+      std::vector<Ptex::PtexTexture *> *vec;
+      ~PreopenedTxCleanup() {
+        for (auto *t : *vec) {
+          if (t != nullptr) {
+            t->release();
+          }
+        }
+      }
+    } preopened_cleanup{&preopened_txs};
+
+    for (std::size_t p = 0u; p < _pools.size(); ++p) {
+      const auto &pc = _pools[p];
+      if (pc.virtual_pages == 0u || pc.atlases.empty()) {
+        continue;
+      }
+      const std::uint32_t tile_bytes = pc.tile_bytes;
+      const std::uint32_t tile_u32s = pc.tile_staging_u32s;
+      const std::size_t num_atlases = pc.atlases.size();
+      host_staging.resize(static_cast<std::size_t>(kSlabPages) * tile_u32s);
+
+      for (std::uint32_t offset = 0u; offset < pc.virtual_pages;
+           offset += kSlabPages) {
+        const std::uint32_t count =
+            std::min(kSlabPages, pc.virtual_pages - offset);
+        const auto pack_t0 = std::chrono::steady_clock::now();
+        psycles::parallel_for(count, [&](std::size_t k) {
+          const std::uint32_t slot = offset + static_cast<std::uint32_t>(k);
+          const std::uint32_t pid = pc.page_begin + slot;
+          std::uint8_t *dst =
+              reinterpret_cast<std::uint8_t *>(host_staging.data()) +
+              k * tile_bytes;
+          const auto &pd = ptex_pages[pid];
+          Ptex::PtexTexture *ptx =
+              (pd.source_index < preopened_txs.size())
+                  ? preopened_txs[pd.source_index]
+                  : nullptr;
+          vt_pack_ptex_page(
+              _ptex_ctx, _ptex_source_paths, pd, ptex_shelf_slots,
+              _physical_tile_size, _logical_tile_size, _tile_border, pc.format,
+              std::span<std::uint8_t>{dst, tile_bytes}, ptx);
+        });
+        const auto pack_t1 = std::chrono::steady_clock::now();
+        _pack_ms +=
+            std::chrono::duration<double, std::milli>(pack_t1 - pack_t0).count();
+
+        struct AtlasItem {
+          std::uint32_t atlas_idx{};
+          luisa::uint4 meta{};
+        };
+        std::vector<std::vector<luisa::uint4>> per_atlas_meta(num_atlases);
+        for (std::uint32_t k = 0u; k < count; ++k) {
+          const std::uint32_t slot = offset + k;
+          const std::uint32_t atlas_idx =
+              (num_atlases > 1u) ? (slot >> pc.slots_per_atlas_log2) : 0u;
+          const std::uint32_t in_atlas =
+              (num_atlases > 1u) ? (slot & pc.slots_per_atlas_mask) : slot;
+          const std::uint32_t stx = in_atlas & pc.atlas_tiles_x_mask;
+          const std::uint32_t sty = in_atlas >> pc.atlas_tiles_x_log2;
+          per_atlas_meta[atlas_idx].push_back(luisa::make_uint4(
+              k, stx * _physical_tile_size, sty * _physical_tile_size, 0u));
+        }
+        host_meta.clear();
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges(
+            num_atlases, {0u, 0u});
+        for (std::size_t a = 0u; a < num_atlases; ++a) {
+          ranges[a].first = static_cast<std::uint32_t>(host_meta.size());
+          ranges[a].second =
+              static_cast<std::uint32_t>(per_atlas_meta[a].size());
+          host_meta.insert(host_meta.end(), per_atlas_meta[a].begin(),
+                           per_atlas_meta[a].end());
+        }
+
+        const auto up_t0 = std::chrono::steady_clock::now();
+        stream << staging_buf.view(0u, static_cast<std::size_t>(count) * tile_u32s)
+                      .copy_from(host_staging.data())
+               << meta_buf.view(0u, host_meta.size())
+                      .copy_from(host_meta.data());
+        for (std::size_t a = 0u; a < num_atlases; ++a) {
+          if (ranges[a].second == 0u) {
+            continue;
+          }
+          if (pc.format == VtTileFormat::float4) {
+            stream << upload_float4(pc.atlases[a], staging_buf, meta_buf,
+                                    ranges[a].first, _physical_tile_size)
+                          .dispatch(_physical_tile_size, _physical_tile_size,
+                                    ranges[a].second);
+          } else {
+            stream << upload_byte4(pc.atlases[a], staging_buf, meta_buf,
+                                   ranges[a].first, _physical_tile_size)
+                          .dispatch(_physical_tile_size, _physical_tile_size,
+                                    ranges[a].second);
+          }
+        }
+        stream << synchronize();
+        const auto up_t1 = std::chrono::steady_clock::now();
+        _upload_ms +=
+            std::chrono::duration<double, std::milli>(up_t1 - up_t0).count();
+      }
+    }
+  }
+
+  if (_mip_mode == LuisaTextureMipMode::isotropic) {
+    _sample_ptex_iso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
+        _physical_tile_size, _tile_border, _logical_tile_size, true, false,
+        "direct_ptex_sample_iso"));
+  } else {
+    _sample_ptex_mip0.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
+        _physical_tile_size, _tile_border, _logical_tile_size, false, false,
+        "direct_ptex_sample_mip0"));
+  }
+  LUISA_INFO(
+      "DirectPtexStore: pages={} const_faces={} vram_mib={:.2f} pack_ms={:.2f} upload_ms={:.2f}",
+      _total_pages, _total_const_faces,
+      static_cast<double>(_allocated_vram_bytes) / (1024.0 * 1024.0),
+      _pack_ms, _upload_ms);
+}
+
+DirectPtexStore::DirectPtexStore(
+    Device device,
+    Stream &stream,
+    std::span<const VtProbedSceneImage> probed_images,
+    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    LuisaTextureMipMode mip_mode,
+    std::uint32_t physical_tile_size,
+    std::vector<std::string> &diagnostics)
+    : _impl{std::make_unique<Impl>(
+          std::move(device), stream, probed_images, svm_image_handles,
+          svm_image_bindings, mip_mode, physical_tile_size, diagnostics)} {}
+
+DirectPtexStore::~DirectPtexStore() noexcept = default;
+
+std::shared_ptr<DirectPtexStore> DirectPtexStore::create(
+    Device &device,
+    Stream &stream,
+    std::span<const VtProbedSceneImage> probed_images,
+    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    LuisaTextureMipMode mip_mode,
+    std::uint32_t physical_tile_size,
+    std::vector<std::string> &diagnostics) {
+  auto store = std::make_shared<DirectPtexStore>(
+      device, stream, probed_images, svm_image_handles, svm_image_bindings,
+      mip_mode, physical_tile_size, diagnostics);
+  if (!store->has_ptex_images()) {
+    return nullptr;
+  }
+  return store;
+}
+
+bool DirectPtexStore::has_ptex_images() const noexcept {
+  return _impl && _impl->_has_ptex_images;
+}
+LuisaTextureMipMode DirectPtexStore::mip_mode() const noexcept {
+  return _impl ? _impl->_mip_mode : LuisaTextureMipMode::mip0;
+}
+std::uint64_t DirectPtexStore::allocated_vram_bytes() const noexcept {
+  return _impl ? _impl->_allocated_vram_bytes : 0ull;
+}
+std::uint64_t DirectPtexStore::total_pages() const noexcept {
+  return _impl ? _impl->_total_pages : 0ull;
+}
+std::uint64_t DirectPtexStore::total_const_faces() const noexcept {
+  return _impl ? _impl->_total_const_faces : 0ull;
+}
+double DirectPtexStore::pack_ms() const noexcept {
+  return _impl ? _impl->_pack_ms : 0.0;
+}
+double DirectPtexStore::upload_ms() const noexcept {
+  return _impl ? _impl->_upload_ms : 0.0;
 }
 
 } // namespace psycles::luisa_backend::detail

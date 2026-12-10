@@ -9,13 +9,30 @@
 #include <psycles/luisa/cycles_nishita.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <set>
 #include <unordered_map>
 
 namespace psycles::luisa_backend::detail {
+
+namespace {
+
+[[nodiscard]] bool has_ptx_extension(std::string_view path) noexcept {
+    if (path.empty()) {
+        return false;
+    }
+    std::string ext = std::filesystem::path{path}.extension().string();
+    for (char &ch : ext) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return ext == ".ptx";
+}
+
+} // namespace
 
 bool upload_scene_images(SceneUploadBuildState &state,
                          const contract::SceneSnapshot &snapshot) {
@@ -169,6 +186,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         std::vector<VtUnorm8MipLevel> unorm8_mips;
         std::vector<VtFloat4MipLevel> float_mips;
         bool is_virtual{false};
+        bool is_ptex{false};
         VtProbedSceneImage vt_probed{};
     };
     std::set<contract::ImageId> clip_extension_image_ids;
@@ -200,6 +218,22 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 slot.skip = true;
                 return;
             }
+            const bool is_ptex =
+                (image.source_format == "ptex") ||
+                has_ptx_extension(image.source_path);
+            if (is_ptex) {
+                slot.is_ptex = true;
+                return;
+            }
+            if (image.encoded_data.empty() && !image.source_path.empty()) {
+                std::uint64_t h = 14695981039346656037ull;
+                for (const char ch : image.source_path) {
+                    h ^= static_cast<std::uint64_t>(static_cast<std::uint8_t>(ch));
+                    h *= 1099511628211ull;
+                }
+                slot.encoded_hash = h;
+                return;
+            }
             if (image.encoded_data.empty() ||
                 image.encoded_data.size() >
                     static_cast<std::size_t>(std::numeric_limits<int>::max())) {
@@ -218,20 +252,25 @@ bool upload_scene_images(SceneUploadBuildState &state,
         hash_buckets.reserve(image_entries.size());
         for (std::size_t i = 0u; i < image_entries.size(); ++i) {
             auto &slot = decoded_images[i];
-            if (slot.skip || !slot.diagnostic.empty()) {
+            if (slot.skip || slot.is_ptex || !slot.diagnostic.empty()) {
                 continue;
             }
             const auto &img = *image_entries[i].second;
             auto &bucket = hash_buckets[slot.encoded_hash];
             for (const std::size_t canonical : bucket) {
                 const auto &c_img = *image_entries[canonical].second;
+                const bool payload_match =
+                    (!c_img.encoded_data.empty() && !img.encoded_data.empty())
+                        ? (c_img.encoded_data.size() == img.encoded_data.size() &&
+                           std::memcmp(c_img.encoded_data.data(),
+                                       img.encoded_data.data(),
+                                       img.encoded_data.size()) == 0)
+                        : (c_img.encoded_data.empty() && img.encoded_data.empty() &&
+                           c_img.source_path == img.source_path);
                 if (decoded_images[canonical].has_clip == slot.has_clip &&
                     c_img.alpha_type == img.alpha_type &&
                     c_img.color_space == img.color_space &&
-                    c_img.encoded_data.size() == img.encoded_data.size() &&
-                    std::memcmp(c_img.encoded_data.data(),
-                                img.encoded_data.data(),
-                                img.encoded_data.size()) == 0) {
+                    payload_match) {
                     slot.duplicate_of = canonical;
                     break;
                 }
@@ -249,17 +288,53 @@ bool upload_scene_images(SceneUploadBuildState &state,
         if (slot.skip || !slot.diagnostic.empty() || slot.duplicate_of) {
             return;
         }
+        const bool is_ptex =
+            (image.source_format == "ptex") ||
+            has_ptx_extension(image.source_path);
         if (image.load_failed) {
             slot.skip = true;
-            if (use_vt) {
+            if (use_vt || is_ptex) {
                 slot.vt_probed.id = image_id;
                 slot.vt_probed.name = image.name;
                 slot.vt_probed.load_failed = true;
+                slot.vt_probed.is_ptex = is_ptex;
+                slot.vt_probed.source_path = image.source_path;
             }
             return;
         }
-        if (image.encoded_data.empty() ||
-            image.encoded_data.size() >
+        if (is_ptex) {
+            slot.is_ptex = true;
+            if (image.source_path.empty() ||
+                !std::filesystem::exists(std::filesystem::path{image.source_path})) {
+                slot.diagnostic =
+                    "Ptex image '" + image.name + "' has no valid file path ('" +
+                    image.source_path + "').";
+                return;
+            }
+            slot.is_virtual = use_vt;
+            slot.vt_probed = VtProbedSceneImage{
+                .id = image_id,
+                .name = image.name,
+                .alpha_type = image.alpha_type,
+                .color_space = image.color_space,
+                .load_failed = false,
+                .force_direct = false,
+                .texture_limit = snapshot.texture_limit,
+                .source_path = image.source_path,
+                .is_ptex = true};
+            return;
+        }
+        std::optional<std::vector<std::uint8_t>> transient_bytes;
+        std::span<const std::uint8_t> encoded_span = image.encoded_data;
+        const bool is_path_only =
+            encoded_span.empty() && !image.source_path.empty();
+        if (encoded_span.empty() && !is_path_only) {
+            slot.diagnostic =
+                "Image '" + image.name + "' has no decodable payload.";
+            return;
+        }
+        if (!encoded_span.empty() &&
+            encoded_span.size() >
                 static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             slot.diagnostic =
                 "Image '" + image.name + "' has no decodable payload.";
@@ -268,7 +343,10 @@ bool upload_scene_images(SceneUploadBuildState &state,
         const bool force_direct =
             !use_vt || vt_force_direct_ids.contains(image_id);
         if (use_vt) {
-            auto probed = probe_scene_image_info(image.encoded_data, image.name);
+            auto probed = is_path_only
+                              ? probe_scene_image_info_from_file(
+                                    image.source_path, image.name)
+                              : probe_scene_image_info(encoded_span, image.name);
             if (!probed) {
                 slot.diagnostic =
                     "Failed to probe image '" + image.name + "'.";
@@ -287,31 +365,42 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 .load_failed = false,
                 .force_direct = force_direct,
                 .texture_limit = snapshot.texture_limit,
-                .probed = *probed};
+                .probed = *probed,
+                .source_path = image.source_path,
+                .is_ptex = false};
             if (!force_direct) {
                 slot.is_virtual = true;
                 return;
             }
+        }
+        if (is_path_only) {
+            transient_bytes = read_scene_image_file_bytes(image.source_path);
+            if (!transient_bytes) {
+                slot.diagnostic =
+                    "Failed to read image file '" + image.source_path + "'.";
+                return;
+            }
+            encoded_span = *transient_bytes;
         }
         CompactDecodedImage compacted;
         bool decoded_ok = false;
         const bool allow_opaque_gray = !use_vt && !slot.has_clip;
         if (!use_vt && !slot.has_clip) {
             if (const auto probed =
-                    probe_scene_image_info(image.encoded_data, image.name);
+                    probe_scene_image_info(encoded_span, image.name);
                 probed && probed->storage == io::DecodedImageStorage::unorm8 &&
                 probed->channels == 1u && !probed->has_alpha &&
                 compute_texture_limit_shift(
                     probed->width, probed->height, snapshot.texture_limit) == 0u) {
                 if (auto gray = decode_scene_image_gray8(
-                        image.encoded_data, image.name)) {
+                        encoded_span, image.name)) {
                     compacted = std::move(*gray);
                     decoded_ok = true;
                 }
             }
         }
         if (!decoded_ok) {
-            auto decoded = decode_scene_image(image.encoded_data, image.name);
+            auto decoded = decode_scene_image(encoded_span, image.name);
             if (!decoded) {
                 slot.diagnostic =
                     "Failed to decode image '" + image.name + "'.";
@@ -366,6 +455,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         }
     });
     std::vector<VtProbedSceneImage> vt_entries;
+    std::vector<VtProbedSceneImage> ptex_direct_entries;
     if (use_vt) {
         vt_entries.reserve(decoded_images.size());
     }
@@ -387,6 +477,17 @@ bool upload_scene_images(SceneUploadBuildState &state,
         if (slot.skip) {
             if (use_vt) {
                 vt_entries.push_back(std::move(slot.vt_probed));
+            } else if (slot.vt_probed.is_ptex) {
+                ptex_direct_entries.push_back(std::move(slot.vt_probed));
+            }
+            continue;
+        }
+        if (slot.is_ptex) {
+            bind_scene_image(slot.id, dummy_image);
+            if (use_vt) {
+                vt_entries.push_back(std::move(slot.vt_probed));
+            } else {
+                ptex_direct_entries.push_back(std::move(slot.vt_probed));
             }
             continue;
         }
@@ -537,6 +638,10 @@ bool upload_scene_images(SceneUploadBuildState &state,
                     });
                 if (it != id_to_slot.end() && it->first == h.resource_id) {
                     const auto &s = decoded_images[it->second];
+                    if (i < bindings.size() && s.is_ptex) {
+                        bindings[i].sampler |= cycles_svm_image_ptex_flag;
+                        updated_bindings = true;
+                    }
                     if (i < bindings.size() &&
                         s.channel_mode != DecodedImageChannelMode::rgba) {
                         const auto mode_bits =
@@ -577,6 +682,20 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->cycles_svm->image_bindings,
             &data->cycles_svm->compilation,
             data->tuning);
+    } else if (!use_vt && !ptex_direct_entries.empty() && state.diagnostics.empty()) {
+        std::vector<std::string> ptex_diagnostics;
+        data->direct_ptex_store = DirectPtexStore::create(
+            data->device,
+            stream,
+            ptex_direct_entries,
+            data->cycles_svm->compilation.images,
+            data->cycles_svm->image_bindings,
+            options.direct_texture_mip_mode,
+            options.virtual_texture_cache.physical_tile_size,
+            ptex_diagnostics);
+        for (auto &msg : ptex_diagnostics) {
+            diagnose(state.diagnostics, std::move(msg));
+        }
     }
 
     const auto &nishita_bindings = data->cycles_svm->nishita_images;

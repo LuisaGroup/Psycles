@@ -572,6 +572,29 @@ template <typename Geometry>
             std::vector<float>{upload.triangle_random_per_island.begin(),
                                upload.triangle_random_per_island.end()}});
   }
+  if (!upload.triangle_ptex_face_id.empty()) {
+    input.attributes.emplace_back(GeometryAttributeSource{
+        .standard = ATTR_STD_PTEX_FACE_ID,
+        .named_id = std::nullopt,
+        .element = ATTR_ELEMENT_FACE,
+        .type = NODE_ATTR_FLOAT,
+        .payload =
+            std::vector<float>{upload.triangle_ptex_face_id.begin(),
+                               upload.triangle_ptex_face_id.end()}});
+  }
+  if (!upload.ptex_uv_corner.empty()) {
+    std::vector<packed_float2> packed;
+    packed.reserve(upload.ptex_uv_corner.size());
+    for (const auto &v : upload.ptex_uv_corner) {
+      packed.emplace_back(packed_float2{v.x, v.y});
+    }
+    input.attributes.emplace_back(GeometryAttributeSource{
+        .standard = ATTR_STD_PTEX_UV,
+        .named_id = std::nullopt,
+        .element = ATTR_ELEMENT_CORNER,
+        .type = NODE_ATTR_FLOAT2,
+        .payload = std::move(packed)});
+  }
 
   if (!upload.undisplaced_positions.empty()) {
     input.attributes.emplace_back(GeometryAttributeSource{

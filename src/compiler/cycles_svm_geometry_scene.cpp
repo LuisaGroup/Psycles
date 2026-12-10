@@ -457,6 +457,8 @@ collect_requests(const GeometryAttributeInput &geometry,
     case ATTR_STD_VERTEX_NORMAL:
     case ATTR_STD_CORNER_NORMAL:
     case ATTR_STD_SHADOW_TRANSPARENCY:
+    case ATTR_STD_PTEX_FACE_ID:
+    case ATTR_STD_PTEX_UV:
       append_unique_request(result, seen,
                             static_cast<std::uint64_t>(source.standard));
       break;

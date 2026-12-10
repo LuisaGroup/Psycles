@@ -396,6 +396,17 @@ struct LoadedEnvPreview {
     }
 
     const auto ext = to_lower_ascii(disk_path.extension().string());
+    if (ext == ".ptx") {
+        ImageDesc image;
+        image.name = disk_path.filename().string();
+        image.source_format = "ptex";
+        image.color_space = color_space;
+        image.alpha_type = ImageAlphaType::straight;
+        image.width = 0u;
+        image.height = 0u;
+        image.source_path = disk_path.string();
+        return image;
+    }
     const bool is_hdr_ext = (ext == ".exr" || ext == ".hdr" || ext == ".tex" ||
                              ext == ".tif" || ext == ".tiff" || ext == ".pfm");
 
@@ -1421,7 +1432,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         material_disp_cache.emplace(cache_key, disp_spec);
         const UsdMaterialLowerOptions lower_opts{
             .enable_ptex_textures = options.enable_ptex_textures,
-            .meters_per_unit = _space.meters_per_unit};
+            .meters_per_unit = _space.meters_per_unit,
+            .albedo_only_override = options.albedo_only_override,
+            .raw_ptex_only_override = options.raw_ptex_only_override};
         auto res = usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
         if (!res.ok()) {
             for (const auto &d : res.diagnostics) {

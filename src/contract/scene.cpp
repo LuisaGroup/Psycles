@@ -59,9 +59,15 @@ template<typename Id>
                 }
             }
         } else {
+            const bool has_source =
+                !image.encoded_data.empty() || !image.source_path.empty();
+            const bool lazy_disk_or_ptex =
+                !image.source_path.empty() &&
+                (image.source_format == "ptex" || image.encoded_data.empty());
             if (!image.load_failed &&
-                (image.width == 0u || image.height == 0u ||
-                 (image.encoded_data.empty() && image.source_path.empty()))) {
+                (!has_source ||
+                 (!lazy_disk_or_ptex &&
+                  (image.width == 0u || image.height == 0u)))) {
                 diagnose(
                     SceneDiagnosticCode::invalid_reference,
                     "image '" + image.name +

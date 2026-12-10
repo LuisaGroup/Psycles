@@ -1113,7 +1113,8 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
   }
   const auto &b = _scene->cycles_svm->image_bindings[static_cast<std::size_t>(
       image_texture_id)];
-  if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u ||
+  if ((b.sampler & (cycles_svm_image_load_failed_flag |
+                    cycles_svm_image_ptex_flag)) != 0u ||
       (b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
     return std::nullopt;
   }
@@ -1140,29 +1141,125 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
-    svm::ShaderData &, Expr<std::int32_t> image_texture_id,
+    svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const svm::Dual2 &uv) const noexcept {
   const auto &vt = _scene->virtual_texture_cache;
+  const auto &direct_ptex = _scene->direct_ptex_store;
+  const bool use_vt =
+      vt && !_force_direct_textures && _vt_miss_page != nullptr &&
+      !vt->eager_fallback_active();
+  struct PtexCoordSample {
+    Bool valid;
+    UInt face_id;
+    svm::Dual2 uv;
+  };
+  const auto read_ptex_coords = [&]() noexcept -> PtexCoordSample {
+    const auto face_desc = svm::find_attribute(
+        *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_FACE_ID));
+    const auto uv_desc = svm::find_attribute(
+        *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_UV));
+    const UInt face_id = cast<luisa::uint>(max(
+        svm::primitive_surface_attribute_float(*this, sd, face_desc) + 0.5f,
+        0.0f));
+    const svm::Dual2 ptex_uv =
+        svm::primitive_surface_attribute_float2_derivative(*this, sd, uv_desc);
+    const Bool valid =
+        attribute_found(face_desc) & attribute_found(uv_desc);
+    return PtexCoordSample{
+        .valid = valid, .face_id = face_id, .uv = ptex_uv};
+  };
+
+  if (const auto cid = svm_detail::try_const_int(image_texture_id)) {
+    constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+    if (*cid < 0 ||
+        static_cast<std::size_t>(*cid) >=
+            _scene->cycles_svm->image_bindings.size()) {
+      return make_float4(magenta);
+    }
+    const auto &b =
+        _scene->cycles_svm->image_bindings[static_cast<std::size_t>(*cid)];
+    if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
+      return make_float4(magenta);
+    }
+    if ((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+      if (_vt_preflight_weight != nullptr) {
+        if (vt && !_force_direct_textures && !vt->eager_fallback_active() &&
+            vt->has_ptex_images()) {
+          const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
+          $if(valid_ptex) {
+            vt->record_preflight_demand_ptex(
+                image_texture_id, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy,
+                *_vt_preflight_weight);
+          };
+        }
+        return make_float4(0.5f, 0.5f, 0.5f, 0.5f);
+      }
+      if (use_vt && vt->has_ptex_images()) {
+        const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
+        return ite(valid_ptex,
+                   vt->sample_ptex_const(
+                       *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy,
+                       _vt_miss_page, false),
+                   make_float4(magenta));
+      }
+      if (direct_ptex && direct_ptex->has_ptex_images()) {
+        const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
+        return ite(valid_ptex,
+                   direct_ptex->sample_ptex_const(
+                       *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy),
+                   make_float4(magenta));
+      }
+      return make_float4(magenta);
+    }
+  }
+
   auto sample_uv = uv.val;
   sample_uv.y = 1.0f - sample_uv.y;
   const auto duv_dx = make_float2(uv.dx.x, -uv.dx.y);
   const auto duv_dy = make_float2(uv.dy.x, -uv.dy.y);
   if (_vt_preflight_weight != nullptr) {
     if (vt && !_force_direct_textures && !vt->eager_fallback_active()) {
-      if (vt->mip_mode() == LuisaTextureMipMode::isotropic) {
-        vt->record_preflight_demand_2d(
-            image_texture_id, sample_uv, duv_dx, duv_dy,
-            *_vt_preflight_weight);
+      const bool has_dyn_ptex =
+          vt->has_ptex_images() && _scene->cycles_svm->image_binding_buffer.has_value();
+      if (has_dyn_ptex) {
+        const auto count_u =
+            static_cast<luisa::uint>(_scene->cycles_svm->image_bindings.size());
+        const auto valid_id =
+            (image_texture_id >= 0) & (cast<luisa::uint>(image_texture_id) < count_u);
+        $if(valid_id) {
+          const auto b = (*_scene->cycles_svm->image_binding_buffer)->read(
+              cast<luisa::uint>(image_texture_id));
+          $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+            const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
+            $if(valid_ptex) {
+              vt->record_preflight_demand_ptex(
+                  image_texture_id, face_id, ptex_uv.val, ptex_uv.dx,
+                  ptex_uv.dy, *_vt_preflight_weight);
+            };
+          } $else {
+            if (vt->mip_mode() == LuisaTextureMipMode::isotropic) {
+              vt->record_preflight_demand_2d(
+                  image_texture_id, sample_uv, duv_dx, duv_dy,
+                  *_vt_preflight_weight);
+            } else {
+              vt->record_preflight_demand_2d(
+                  image_texture_id, sample_uv, *_vt_preflight_weight);
+            }
+          };
+        };
       } else {
-        vt->record_preflight_demand_2d(
-            image_texture_id, sample_uv, *_vt_preflight_weight);
+        if (vt->mip_mode() == LuisaTextureMipMode::isotropic) {
+          vt->record_preflight_demand_2d(
+              image_texture_id, sample_uv, duv_dx, duv_dy,
+              *_vt_preflight_weight);
+        } else {
+          vt->record_preflight_demand_2d(
+              image_texture_id, sample_uv, *_vt_preflight_weight);
+        }
       }
     }
     return make_float4(0.5f, 0.5f, 0.5f, 0.5f);
   }
-  const bool use_vt =
-      vt && !_force_direct_textures && _vt_miss_page != nullptr &&
-      !vt->eager_fallback_active();
   const bool vt_isotropic =
       use_vt && (vt->mip_mode() == LuisaTextureMipMode::isotropic);
   const bool direct_isotropic =
@@ -1213,6 +1310,59 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
           }));
     }
     return expand_channels(texture.sample(sample_uv));
+  }
+  const bool has_any_ptex =
+      ((use_vt && vt->has_ptex_images()) ||
+       (direct_ptex && direct_ptex->has_ptex_images())) &&
+      _scene->cycles_svm->image_binding_buffer.has_value();
+  if (has_any_ptex) {
+    Float4 out_col = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+    const auto count_u =
+        static_cast<luisa::uint>(_scene->cycles_svm->image_bindings.size());
+    $if((image_texture_id >= 0) & (cast<luisa::uint>(image_texture_id) < count_u)) {
+      const auto b = (*_scene->cycles_svm->image_binding_buffer)->read(
+          cast<luisa::uint>(image_texture_id));
+      $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+        const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
+        $if(valid_ptex) {
+          if (use_vt && vt->has_ptex_images()) {
+            out_col = vt->sample_ptex_dynamic(
+                image_texture_id, face_id, ptex_uv.val, ptex_uv.dx,
+                ptex_uv.dy, _vt_miss_page, false);
+          } else if (direct_ptex && direct_ptex->has_ptex_images()) {
+            out_col = direct_ptex->sample_ptex_dynamic(
+                image_texture_id, face_id, ptex_uv.val, ptex_uv.dx,
+                ptex_uv.dy);
+          }
+        };
+      } $else {
+        if (use_vt && vt->has_virtual_images()) {
+          out_col = vt_isotropic
+                        ? vt->sample_2d_dynamic_mip(
+                              image_texture_id, sample_uv, duv_dx, duv_dy,
+                              _scene->texture_heap, _vt_miss_page, false)
+                        : vt->sample_2d_dynamic(
+                              image_texture_id, sample_uv, _scene->texture_heap,
+                              _vt_miss_page, false);
+        } else if (direct_isotropic && _scene->direct_image_mip_descs) {
+          out_col = svm_detail::sample_scene_image_2d_isotropic(
+              _scene->texture_heap,
+              *_scene->cycles_svm->image_binding_buffer,
+              _scene->direct_image_mip_descs,
+              image_texture_id, uv,
+              _has_failed_images, _has_compact_channel_images);
+        } else {
+          out_col = svm_detail::sample_scene_image_2d(
+              _scene->texture_heap,
+              *_scene->cycles_svm->image_binding_buffer,
+              image_texture_id, uv,
+              _has_bicubic_images, _has_failed_images,
+              _contiguous_texture_slots, _base_texture_slot,
+              _image_binding_count, _has_compact_channel_images);
+        }
+      };
+    };
+    return out_col;
   }
   if (use_vt && vt->has_virtual_images()) {
     return vt_isotropic

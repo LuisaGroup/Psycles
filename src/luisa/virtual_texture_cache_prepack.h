@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -65,7 +66,8 @@ struct VtPrepackedPageKeyHash {
     std::uint32_t height,
     io::DecodedImageStorage storage,
     contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space) noexcept;
+    contract::ImageColorSpace color_space,
+    std::string_view source_path = {}) noexcept;
 
 [[nodiscard]] std::int32_t vt_wrap_index(
     std::int32_t coord,

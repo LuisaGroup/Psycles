@@ -42,9 +42,12 @@ void emit_vt_pool_hit_coords(
     Float &oy_f,
     UInt &bindless_base,
     Float &inv_w,
-    Float &inv_h) noexcept {
+    Float &inv_h,
+    bool stamp_epoch = true) noexcept {
   const auto slot = entry & vt_page_slot_mask;
-  emit_vt_stamp_slot_epoch(cfg, slot_epoch, current_epoch, pool_idx, entry);
+  if (stamp_epoch) {
+    emit_vt_stamp_slot_epoch(cfg, slot_epoch, current_epoch, pool_idx, entry);
+  }
   const auto atlas_idx = slot >> cfg.slots_per_atlas_log2;
   const auto slot_in_atlas = slot & cfg.slots_per_atlas_mask;
   inv_w = cfg.full_inv_w;
@@ -1042,6 +1045,484 @@ void VirtualTextureCache::record_preflight_demand_2d(
     Expr<luisa::float2> duv_dy,
     Expr<luisa::uint> weight) const noexcept {
   _impl->record_preflight_demand_2d(image_texture_id, uv, duv_dx, duv_dy, weight);
+}
+
+VirtualTextureCache::Impl::SamplePtexCallable
+VirtualTextureCache::Impl::record_ptex_sampler(
+    std::uint32_t physical_tile_size,
+    std::uint32_t tile_border,
+    std::uint32_t logical_tile_size,
+    bool isotropic_mips,
+    bool virtual_mode,
+    luisa::string_view name) noexcept {
+  VirtualTextureCache::Impl::SamplePtexCallable fn{
+      [physical_tile_size, tile_border, logical_tile_size, isotropic_mips,
+       virtual_mode](
+          BufferVar<VtPoolConfigGpu> pool_cfgs,
+          BufferVar<VtImageDescGpu> descs,
+          BufferVar<VtPtexFaceGpu> ptex_faces,
+          BufferVar<VtPtexMipGpu> ptex_mips,
+          BufferVar<luisa::float4> ptex_const_faces,
+          BufferUInt page_table,
+          BufferUInt slot_epoch,
+          BufferUInt current_epoch,
+          BufferUInt miss_bitset,
+          BindlessVar atlas_heap,
+          UInt pool_idx,
+          UInt binding_id,
+          UInt face_id,
+          Float2 uv,
+          Float2 duv_dx,
+          Float2 duv_dy) noexcept {
+        Var<VtSampleResult> out;
+        out.color = make_float4(0.0f);
+        out.miss_page = vt_invalid_page;
+        const auto cfg = pool_cfgs.read(pool_idx);
+        const auto desc = descs.read(binding_id);
+        $if((cfg.num_atlases == 0u) |
+            ((desc.flags & vt_desc_flag_ptex) == 0u) |
+            ((desc.flags & vt_desc_flag_load_failed) != 0u) |
+            (face_id >= desc.width)) {
+          out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+        } $else {
+          const auto face = ptex_faces.read(desc.page_table_offset + face_id);
+          $if(face.mip_count == 0u) {
+            out.color = ptex_const_faces.read(face.mip_or_const_offset);
+          } $else {
+            const auto u = clamp(uv.x, 0.0f, 1.0f);
+            const auto v = clamp(uv.y, 0.0f, 1.0f);
+            const auto interp = desc.flags & vt_desc_interp_mask;
+            const auto is_closest = (interp == 0u);
+
+            struct PtexMipCoords {
+              UInt page_id;
+              Float lx;
+              Float ly;
+            };
+            auto resolve_ptex_mip = [&](const UInt &mip_idx) noexcept {
+              const auto mip = ptex_mips.read(face.mip_or_const_offset + mip_idx);
+              const auto ulog2 = mip.packed_info & 0xffu;
+              const auto vlog2 = (mip.packed_info >> 8u) & 0xffu;
+              const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
+              const auto mw_u = 1u << ulog2;
+              const auto mh_u = 1u << vlog2;
+              const auto mw_f = cast<float>(mw_u);
+              const auto mh_f = cast<float>(mh_u);
+              const auto px = u * mw_f;
+              const auto py = v * mh_f;
+              UInt pid = 0u;
+              Float lx = 0.0f;
+              Float ly = 0.0f;
+              $if(is_shelf) {
+                pid = mip.page_offset;
+                $if(is_closest) {
+                  const auto ix = min(cast<uint>(floor(px)), mw_u - 1u);
+                  const auto iy = min(cast<uint>(floor(py)), mh_u - 1u);
+                  lx = cast<float>(mip.tiles_x + ix) + 0.5f;
+                  ly = cast<float>(mip.tiles_y + iy) + 0.5f;
+                } $else {
+                  lx = cast<float>(mip.tiles_x) + px;
+                  ly = cast<float>(mip.tiles_y) + py;
+                };
+              } $else {
+                const auto L = UInt(logical_tile_size);
+                const auto L_f = static_cast<float>(logical_tile_size);
+                const auto B_f = static_cast<float>(tile_border);
+                $if(is_closest) {
+                  const auto ix = min(cast<uint>(floor(px)), mw_u - 1u);
+                  const auto iy = min(cast<uint>(floor(py)), mh_u - 1u);
+                  const auto tx = min(ix / L, mip.tiles_x - 1u);
+                  const auto ty = min(iy / L, mip.tiles_y - 1u);
+                  pid = mip.page_offset + ty * mip.tiles_x + tx;
+                  lx = B_f + cast<float>(ix - tx * L) + 0.5f;
+                  ly = B_f + cast<float>(iy - ty * L) + 0.5f;
+                } $else {
+                  const auto tx = min(cast<uint>(floor(px / L_f)), mip.tiles_x - 1u);
+                  const auto ty = min(cast<uint>(floor(py / L_f)), mip.tiles_y - 1u);
+                  pid = mip.page_offset + ty * mip.tiles_x + tx;
+                  lx = B_f + (px - cast<float>(tx * L));
+                  ly = B_f + (py - cast<float>(ty * L));
+                };
+              };
+              return PtexMipCoords{std::move(pid), std::move(lx), std::move(ly)};
+            };
+
+            auto sample_resident_ptex = [&](const UInt &entry,
+                                            const PtexMipCoords &c) noexcept {
+              Float ox_f;
+              Float oy_f;
+              UInt bindless_base;
+              Float inv_w;
+              Float inv_h;
+              emit_vt_pool_hit_coords(
+                  cfg, slot_epoch, current_epoch, pool_idx, entry,
+                  physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h,
+                  virtual_mode);
+              const auto coord =
+                  make_float2((ox_f + c.lx) * inv_w, (oy_f + c.ly) * inv_h);
+              Float4 raw = def(make_float4(0.0f));
+              $if(is_closest) {
+                raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
+              } $else {
+                raw = atlas_heap.tex2d(bindless_base).sample(coord);
+              };
+              return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+            };
+
+            if (!isotropic_mips) {
+              const auto c0 = resolve_ptex_mip(UInt(0u));
+              const auto entry0 = page_table.read(c0.page_id);
+              $if((entry0 & vt_page_resident_bit) != 0u) {
+                out.color = sample_resident_ptex(entry0, c0);
+              } $else {
+                if (virtual_mode) {
+                  out.miss_page = c0.page_id;
+                  emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                }
+              };
+            } else {
+              const auto base_w = 1u << (face.packed_res & 0xffu);
+              const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
+              const auto mip_count = max(face.mip_count, 1u);
+              const auto lod = vt_compute_isotropic_lod(
+                  duv_dx, duv_dy, base_w, base_h, mip_count);
+              const auto sel =
+                  vt_select_mip_levels(lod, mip_count, is_closest);
+              const auto c0 = resolve_ptex_mip(sel.mip0);
+              const auto entry0 = page_table.read(c0.page_id);
+              const Bool res0 = (entry0 & vt_page_resident_bit) != 0u;
+              $if((sel.frac <= 0.0f) | (sel.mip1 == sel.mip0)) {
+                $if(res0) {
+                  out.color = sample_resident_ptex(entry0, c0);
+                } $else {
+                  if (virtual_mode) {
+                    out.miss_page = c0.page_id;
+                    emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                  }
+                };
+              } $else {
+                const auto c1 = resolve_ptex_mip(sel.mip1);
+                const auto entry1 = page_table.read(c1.page_id);
+                const Bool res1 = (entry1 & vt_page_resident_bit) != 0u;
+                $if(res0 & res1) {
+                  const auto col0 = sample_resident_ptex(entry0, c0);
+                  const auto col1 = sample_resident_ptex(entry1, c1);
+                  out.color = lerp(col0, col1, sel.frac);
+                } $else {
+                  if (virtual_mode) {
+                    $if(res0) {
+                      emit_vt_stamp_slot_epoch(
+                          cfg, slot_epoch, current_epoch, pool_idx, entry0);
+                    } $else {
+                      out.miss_page = c0.page_id;
+                      emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                    };
+                    $if(res1) {
+                      emit_vt_stamp_slot_epoch(
+                          cfg, slot_epoch, current_epoch, pool_idx, entry1);
+                    } $else {
+                      $if(out.miss_page == vt_invalid_page) {
+                        out.miss_page = c1.page_id;
+                      };
+                      emit_vt_record_miss_bitset(miss_bitset, c1.page_id);
+                    };
+                  }
+                };
+              };
+            }
+          };
+        };
+        return out;
+      }};
+  fn.set_name(name);
+  return fn;
+}
+
+VirtualTextureCache::Impl::PreflightPtexDemandCallable
+VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
+    std::uint32_t logical_tile_size,
+    bool isotropic_mips,
+    luisa::string_view name) noexcept {
+  VirtualTextureCache::Impl::PreflightPtexDemandCallable fn{
+      [logical_tile_size, isotropic_mips](
+          BufferVar<VtImageDescGpu> descs,
+          BufferVar<VtPtexFaceGpu> ptex_faces,
+          BufferVar<VtPtexMipGpu> ptex_mips,
+          BufferUInt aux_demand_hist,
+          UInt binding_id,
+          UInt face_id,
+          Float2 uv,
+          Float2 duv_dx,
+          Float2 duv_dy,
+          UInt weight) noexcept {
+        const auto desc = descs.read(binding_id);
+        $if(((desc.flags & vt_desc_flag_ptex) != 0u) &
+            ((desc.flags & vt_desc_flag_load_failed) == 0u) &
+            (face_id < desc.width)) {
+          const auto face = ptex_faces.read(desc.page_table_offset + face_id);
+          $if(face.mip_count > 0u) {
+            const auto u = clamp(uv.x, 0.0f, 1.0f);
+            const auto v = clamp(uv.y, 0.0f, 1.0f);
+            auto resolve_page_id = [&](const UInt &mip_idx) noexcept {
+              const auto mip = ptex_mips.read(face.mip_or_const_offset + mip_idx);
+              const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
+              UInt pid = 0u;
+              $if(is_shelf) {
+                pid = mip.page_offset;
+              } $else {
+                const auto mw_f = cast<float>(1u << (mip.packed_info & 0xffu));
+                const auto mh_f =
+                    cast<float>(1u << ((mip.packed_info >> 8u) & 0xffu));
+                const auto L_f = static_cast<float>(logical_tile_size);
+                const auto tx =
+                    min(cast<uint>(floor((u * mw_f) / L_f)), mip.tiles_x - 1u);
+                const auto ty =
+                    min(cast<uint>(floor((v * mh_f) / L_f)), mip.tiles_y - 1u);
+                pid = mip.page_offset + ty * mip.tiles_x + tx;
+              };
+              return pid;
+            };
+            if (!isotropic_mips) {
+              const auto p0 = resolve_page_id(UInt(0u));
+              aux_demand_hist.atomic(p0).fetch_add(weight);
+            } else {
+              const auto is_closest = (desc.flags & vt_desc_interp_mask) == 0u;
+              const auto base_w = 1u << (face.packed_res & 0xffu);
+              const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
+              const auto mip_count = max(face.mip_count, 1u);
+              const auto lod = vt_compute_isotropic_lod(
+                  duv_dx, duv_dy, base_w, base_h, mip_count);
+              const auto sel =
+                  vt_select_mip_levels(lod, mip_count, is_closest);
+              const auto p0 = resolve_page_id(sel.mip0);
+              aux_demand_hist.atomic(p0).fetch_add(weight);
+              $if(sel.mip1 != sel.mip0) {
+                const auto p1 = resolve_page_id(sel.mip1);
+                $if(p1 != p0) {
+                  aux_demand_hist.atomic(p1).fetch_add(weight);
+                };
+              };
+            }
+          };
+        };
+      }};
+  fn.set_name(name);
+  return fn;
+}
+
+Float4 VirtualTextureCache::Impl::sample_ptex_const(
+    std::int32_t binding_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  static_cast<void>(record_bitset);
+  if (binding_id < 0 ||
+      static_cast<std::size_t>(binding_id) >= _descs.size() ||
+      !_has_ptex_images) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const auto &desc = _descs[static_cast<std::size_t>(binding_id)];
+  if ((desc.flags & vt_desc_flag_ptex) == 0u ||
+      (desc.flags & vt_desc_flag_load_failed) != 0u ||
+      (desc.flags & vt_desc_flag_virtual) == 0u) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
+  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  if (!fn) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const auto res = (*fn)(
+      _pool_configs, _image_descs_buffer, _ptex_faces_buffer, _ptex_mips_buffer,
+      _ptex_const_faces_buffer, _page_table, _slot_epoch, _current_epoch,
+      _miss_bitset, _atlas_heap, UInt(desc.pool_index),
+      UInt(static_cast<std::uint32_t>(binding_id)), face_id, uv, duv_dx,
+      duv_dy);
+  if (miss_page_out != nullptr) {
+    *miss_page_out =
+        ite(*miss_page_out == vt_invalid_page, res.miss_page, *miss_page_out);
+  }
+  return res.color;
+}
+
+Float4 VirtualTextureCache::Impl::sample_ptex_dynamic(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  static_cast<void>(record_bitset);
+  Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
+  if (_descs.empty() || !_has_ptex_images) {
+    return result;
+  }
+  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
+  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  if (!fn) {
+    return result;
+  }
+  const auto count = static_cast<std::int32_t>(_descs.size());
+  $if((image_texture_id >= 0) & (image_texture_id < count)) {
+    const auto desc_idx = cast<luisa::uint>(image_texture_id);
+    const auto desc = _image_descs_buffer->read(desc_idx);
+    $if(((desc.flags & vt_desc_flag_ptex) != 0u) &
+        ((desc.flags & vt_desc_flag_load_failed) == 0u) &
+        ((desc.flags & vt_desc_flag_virtual) != 0u)) {
+      const auto res = (*fn)(
+          _pool_configs, _image_descs_buffer, _ptex_faces_buffer,
+          _ptex_mips_buffer, _ptex_const_faces_buffer, _page_table, _slot_epoch,
+          _current_epoch, _miss_bitset, _atlas_heap, desc.pool_index, desc_idx,
+          face_id, uv, duv_dx, duv_dy);
+      if (miss_page_out != nullptr) {
+        *miss_page_out = ite(*miss_page_out == vt_invalid_page,
+                             res.miss_page, *miss_page_out);
+      }
+      result = res.color;
+    };
+  };
+  return result;
+}
+
+void VirtualTextureCache::Impl::record_preflight_demand_ptex(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    Expr<luisa::uint> weight) const noexcept {
+  if (_descs.empty() || _pages.empty() || !_has_ptex_images) {
+    return;
+  }
+  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
+  const auto &fn = iso ? _preflight_ptex_iso : _preflight_ptex_mip0;
+  if (!fn) {
+    return;
+  }
+  const auto count = static_cast<std::int32_t>(_descs.size());
+  $if((image_texture_id >= 0) & (image_texture_id < count)) {
+    (*fn)(_image_descs_buffer, _ptex_faces_buffer, _ptex_mips_buffer,
+          _aux_demand_hist, cast<luisa::uint>(image_texture_id), face_id, uv,
+          duv_dx, duv_dy, weight);
+  };
+}
+
+Float4 VirtualTextureCache::sample_ptex_const(
+    std::int32_t binding_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_ptex_const(
+      binding_id, face_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+}
+
+Float4 VirtualTextureCache::sample_ptex_dynamic(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    UInt *miss_page_out,
+    bool record_bitset) const noexcept {
+  return _impl->sample_ptex_dynamic(
+      image_texture_id, face_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+}
+
+void VirtualTextureCache::record_preflight_demand_ptex(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy,
+    Expr<luisa::uint> weight) const noexcept {
+  _impl->record_preflight_demand_ptex(
+      image_texture_id, face_id, uv, duv_dx, duv_dy, weight);
+}
+
+Float4 DirectPtexStore::Impl::sample_ptex_const(
+    std::int32_t binding_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy) const noexcept {
+  if (!_has_ptex_images || binding_id < 0 ||
+      static_cast<std::size_t>(binding_id) >= _descs.size()) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const auto &desc = _descs[static_cast<std::size_t>(binding_id)];
+  if ((desc.flags & vt_desc_flag_ptex) == 0u ||
+      (desc.flags & vt_desc_flag_load_failed) != 0u) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const bool iso = (_mip_mode == LuisaTextureMipMode::isotropic);
+  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  if (!fn) {
+    return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  }
+  const auto res = (*fn)(
+      _pool_configs, _image_descs_buffer, _ptex_faces_buffer, _ptex_mips_buffer,
+      _ptex_const_faces_buffer, _page_table, _dummy_u32, _dummy_u32,
+      _dummy_u32, _atlas_heap, UInt(desc.pool_index),
+      UInt(static_cast<std::uint32_t>(binding_id)), face_id, uv, duv_dx,
+      duv_dy);
+  return res.color;
+}
+
+Float4 DirectPtexStore::Impl::sample_ptex_dynamic(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy) const noexcept {
+  Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
+  if (!_has_ptex_images || _descs.empty()) {
+    return result;
+  }
+  const bool iso = (_mip_mode == LuisaTextureMipMode::isotropic);
+  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  if (!fn) {
+    return result;
+  }
+  const auto count = static_cast<std::int32_t>(_descs.size());
+  $if((image_texture_id >= 0) & (image_texture_id < count)) {
+    const auto desc_idx = cast<luisa::uint>(image_texture_id);
+    const auto desc = _image_descs_buffer->read(desc_idx);
+    $if(((desc.flags & vt_desc_flag_ptex) != 0u) &
+        ((desc.flags & vt_desc_flag_load_failed) == 0u)) {
+      const auto res = (*fn)(
+          _pool_configs, _image_descs_buffer, _ptex_faces_buffer,
+          _ptex_mips_buffer, _ptex_const_faces_buffer, _page_table, _dummy_u32,
+          _dummy_u32, _dummy_u32, _atlas_heap, desc.pool_index, desc_idx, face_id,
+          uv, duv_dx, duv_dy);
+      result = res.color;
+    };
+  };
+  return result;
+}
+
+Float4 DirectPtexStore::sample_ptex_const(
+    std::int32_t binding_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy) const noexcept {
+  return _impl->sample_ptex_const(binding_id, face_id, uv, duv_dx, duv_dy);
+}
+
+Float4 DirectPtexStore::sample_ptex_dynamic(
+    Expr<std::int32_t> image_texture_id,
+    Expr<luisa::uint> face_id,
+    Expr<luisa::float2> uv,
+    Expr<luisa::float2> duv_dx,
+    Expr<luisa::float2> duv_dy) const noexcept {
+  return _impl->sample_ptex_dynamic(image_texture_id, face_id, uv, duv_dx, duv_dy);
 }
 
 } // namespace psycles::luisa_backend::detail

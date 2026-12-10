@@ -926,6 +926,9 @@ public:
         } else {
             cs = (linearize != 0) ? ImageColorSpace::srgb : ImageColorSpace::data;
         }
+        if (options.raw_ptex_only_override) {
+            cs = ImageColorSpace::data;
+        }
         const auto image_id = resolve_image(*asset_path, cs, node.name);
         if (!image_id) {
             return std::nullopt;
@@ -976,7 +979,7 @@ public:
         const bool is_identity =
             uniform && std::abs(gamma_vec.x - 1.0f) <= 1.0e-5f;
 
-        if (is_identity) {
+        if (is_identity || options.raw_ptex_only_override) {
             const auto *in = find_any_input(node, {"inputRGB", "input"});
             if (in != nullptr && in->connection) {
                 if (const auto out =
@@ -1260,6 +1263,19 @@ public:
 
     [[nodiscard]] std::optional<OutputRef> lower_preview_surface(
         const UsdShaderNode &node) {
+        if (options.albedo_only_override || options.raw_ptex_only_override) {
+            const auto em =
+                graph.add_node(node_type::emission,
+                               unique_name(node.name + "_albedo_only"));
+            bind_color_input(
+                node, {"diffuseColor"}, em, "Color",
+                {0.5f, 0.5f, 0.5f},
+                options.raw_ptex_only_override ? ImageColorSpace::data
+                                               : ImageColorSpace::srgb);
+            static_cast<void>(
+                graph.set_input(em, "Strength", SocketValue::floating(1.0f)));
+            return OutputRef{em, "Closure"};
+        }
         const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
 
         // diffuseColor * occlusion
@@ -1623,6 +1639,16 @@ public:
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_disney_bsdf(
         const UsdShaderNode &node) {
+        if (options.albedo_only_override || options.raw_ptex_only_override) {
+            const auto em =
+                graph.add_node(node_type::emission,
+                               unique_name(node.name + "_albedo_only"));
+            bind_color_input(node, {"baseColor"}, em, "Color",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            static_cast<void>(
+                graph.set_input(em, "Strength", SocketValue::floating(1.0f)));
+            return OutputRef{em, "Closure"};
+        }
         const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
 
         bind_color_input(node, {"baseColor"}, pbr, "BaseColor",
@@ -1750,6 +1776,16 @@ public:
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_surface(
         const UsdShaderNode &node) {
+        if (options.albedo_only_override || options.raw_ptex_only_override) {
+            const auto em =
+                graph.add_node(node_type::emission,
+                               unique_name(node.name + "_albedo_only"));
+            bind_color_input(node, {"diffuseColor"}, em, "Color",
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+            static_cast<void>(
+                graph.set_input(em, "Strength", SocketValue::floating(1.0f)));
+            return OutputRef{em, "Closure"};
+        }
         const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
 
         const float diff_gain =

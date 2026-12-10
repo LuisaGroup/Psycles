@@ -33,6 +33,14 @@ probe_scene_image_info(
     std::span<const std::uint8_t> encoded,
     std::string_view filename_hint);
 
+[[nodiscard]] std::optional<std::vector<std::uint8_t>>
+read_scene_image_file_bytes(std::string_view source_path);
+
+[[nodiscard]] std::optional<io::ProbedImageInfo>
+probe_scene_image_info_from_file(
+    std::string_view source_path,
+    std::string_view filename_hint);
+
 [[nodiscard]] std::optional<CompactDecodedImage>
 decode_scene_image_gray8(
     std::span<const std::uint8_t> encoded,

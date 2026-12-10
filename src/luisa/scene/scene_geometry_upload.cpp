@@ -291,6 +291,16 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         upload.triangle_material_slots.reserve(geometry.triangles.size());
         upload.triangle_random_per_island.reserve(geometry.triangles.size());
         upload.triangle_smooth.reserve(geometry.triangles.size());
+        const bool has_ptex_face_id =
+            geometry.triangle_ptex_face_id.size() == geometry.triangles.size() &&
+            !geometry.triangles.empty();
+        const bool has_ptex_face_data =
+            !has_ptex_face_id &&
+            geometry.triangle_ptex_face_data.size() == geometry.triangles.size() &&
+            !geometry.triangles.empty();
+        if (has_ptex_face_id || has_ptex_face_data) {
+            upload.triangle_ptex_face_id.reserve(geometry.triangles.size());
+        }
         for (std::size_t tri_idx = 0u;
              tri_idx < geometry.triangles.size();
              ++tri_idx) {
@@ -318,6 +328,23 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                         geometry.triangle_smooth[tri_idx] != 0u
                     ? 1u
                     : 0u);
+            if (has_ptex_face_id) {
+                upload.triangle_ptex_face_id.emplace_back(
+                    static_cast<float>(geometry.triangle_ptex_face_id[tri_idx]));
+            } else if (has_ptex_face_data) {
+                upload.triangle_ptex_face_id.emplace_back(static_cast<float>(
+                    geometry.triangle_ptex_face_data[tri_idx] >> 1u));
+            }
+        }
+        if (diags.empty() &&
+            !geometry.triangles.empty() &&
+            geometry.ptex_uv.domain == contract::MeshAttributeDomain::corner &&
+            geometry.ptex_uv.values.size() == geometry.triangles.size() * 3u) {
+            upload.ptex_uv_corner.reserve(geometry.ptex_uv.values.size());
+            for (const auto &v : geometry.ptex_uv.values) {
+                upload.ptex_uv_corner.emplace_back(
+                    luisa::make_float2(v.x, v.y));
+            }
         }
         if (!diags.empty()) {
             return;
@@ -550,6 +577,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         release(upload.generated);
         release(upload.triangle_random_per_island);
         release(upload.triangle_smooth);
+        release(upload.triangle_ptex_face_id);
+        release(upload.ptex_uv_corner);
         release(upload.attributes);
         release(upload.uv_tangent_layers);
     }

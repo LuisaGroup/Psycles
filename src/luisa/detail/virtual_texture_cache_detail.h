@@ -23,7 +23,71 @@
 #include <luisa/runtime/bindless_array.h>
 #include <luisa/runtime/event.h>
 
+#ifdef PSYCLES_HAS_PTEX
+#include <Ptexture.h>
+#include <PtexHalf.h>
+#endif
+
 namespace psycles::luisa_backend::detail {
+
+struct PtexHostContext {
+#ifdef PSYCLES_HAS_PTEX
+  Ptex::PtexCache *cache{nullptr};
+  std::mutex io_mtx;
+#endif
+  ~PtexHostContext() noexcept;
+};
+
+struct PtexShelfSlot {
+  std::uint32_t face_id{};
+  std::uint32_t mip_level{};
+  std::uint8_t ulog2{};
+  std::uint8_t vlog2{};
+  std::uint16_t inner_x{};
+  std::uint16_t inner_y{};
+};
+
+struct PtexPageDesc {
+  std::uint32_t source_index{};
+  bool is_shelf{false};
+  std::uint32_t face_id{};
+  std::uint32_t mip_level{};
+  std::uint8_t ulog2{};
+  std::uint8_t vlog2{};
+  std::uint32_t tile_x{};
+  std::uint32_t tile_y{};
+  std::uint32_t shelf_begin{};
+  std::uint32_t shelf_count{};
+};
+
+struct PtexProbedMetadata {
+  std::uint32_t face_count{};
+  std::uint8_t u_border_mode{};
+  std::uint8_t v_border_mode{};
+  VtTileFormat format{VtTileFormat::rgba8};
+  io::DecodedImageStorage storage{io::DecodedImageStorage::unorm8};
+  std::uint8_t channels{4u};
+  std::uint8_t bit_depth{8u};
+  bool is_floating_point{false};
+  bool has_alpha{false};
+};
+
+[[nodiscard]] bool vt_probe_ptex_metadata(
+    std::string_view source_path,
+    PtexProbedMetadata &out,
+    std::string *error_out = nullptr) noexcept;
+
+void vt_pack_ptex_page(
+    PtexHostContext &ptex_ctx,
+    std::span<const std::string> source_paths,
+    const PtexPageDesc &page_desc,
+    std::span<const PtexShelfSlot> shelf_slots,
+    std::uint32_t physical_tile_size,
+    std::uint32_t logical_tile_size,
+    std::uint32_t border,
+    VtTileFormat fmt,
+    std::span<std::uint8_t> dst_bytes,
+    Ptex::PtexTexture *preopened_tx = nullptr) noexcept;
 
 struct VirtualTextureCache::Impl final {
   using CollectShader = VirtualTextureCache::CollectShader;
@@ -32,6 +96,8 @@ struct VirtualTextureCache::Impl final {
   using PreflightDemandCallable = VirtualTextureCache::PreflightDemandCallable;
   using SampleMipCallable = VirtualTextureCache::SampleMipCallable;
   using PreflightMipDemandCallable = VirtualTextureCache::PreflightMipDemandCallable;
+  using SamplePtexCallable = VirtualTextureCache::SamplePtexCallable;
+  using PreflightPtexDemandCallable = VirtualTextureCache::PreflightPtexDemandCallable;
 
   struct SourceImageEntry {
     contract::ImageId id{};
@@ -54,6 +120,13 @@ struct VirtualTextureCache::Impl final {
     std::vector<VtUnorm8MipLevel> unorm8_mips;
     std::vector<VtFloat4MipLevel> float4_mips;
     VtSourceIdentityKey identity_key{};
+    std::string source_path;
+    bool is_ptex{false};
+    std::uint32_t ptex_face_offset{};
+    std::uint32_t ptex_face_count{};
+    std::uint8_t ptex_u_border_mode{};
+    std::uint8_t ptex_v_border_mode{};
+    VtTileFormat ptex_format{VtTileFormat::rgba8};
   };
 
   struct VirtualPageMeta {
@@ -68,6 +141,8 @@ struct VirtualTextureCache::Impl final {
     VtTileFormat format{VtTileFormat::rgba8};
     std::uint32_t pool_index{};
     bool is_high_precision{false};
+    bool is_ptex{false};
+    std::uint32_t ptex_page_index{};
   };
 
   struct PoolConfig {
@@ -530,6 +605,22 @@ struct VirtualTextureCache::Impl final {
   std::optional<SampleMipCallable> _sample_mip_general;
   std::optional<PreflightMipDemandCallable> _preflight_mip_demand_callable;
 
+  PtexHostContext _ptex_ctx;
+  std::vector<std::string> _ptex_source_paths;
+  std::vector<VtPtexFaceGpu> _ptex_faces;
+  std::vector<VtPtexMipGpu> _ptex_mips;
+  std::vector<luisa::float4> _ptex_const_faces;
+  std::vector<PtexPageDesc> _ptex_pages;
+  std::vector<PtexShelfSlot> _ptex_shelf_slots;
+  luisa::compute::Buffer<VtPtexFaceGpu> _ptex_faces_buffer;
+  luisa::compute::Buffer<VtPtexMipGpu> _ptex_mips_buffer;
+  luisa::compute::Buffer<luisa::float4> _ptex_const_faces_buffer;
+  std::optional<SamplePtexCallable> _sample_ptex_mip0;
+  std::optional<SamplePtexCallable> _sample_ptex_iso;
+  std::optional<PreflightPtexDemandCallable> _preflight_ptex_mip0;
+  std::optional<PreflightPtexDemandCallable> _preflight_ptex_iso;
+  bool _has_ptex_images{false};
+
   std::deque<CollectShaderEntry> _collect_shader_cache;
 
   // Persistent host state shared across all fault handlers and aux servicing.
@@ -814,6 +905,18 @@ struct VirtualTextureCache::Impl final {
   record_preflight_mip_demand_callable(
       std::uint32_t logical_tile_size,
       luisa::string_view name) noexcept;
+  [[nodiscard]] static SamplePtexCallable record_ptex_sampler(
+      std::uint32_t physical_tile_size,
+      std::uint32_t tile_border,
+      std::uint32_t logical_tile_size,
+      bool isotropic_mips,
+      bool virtual_mode,
+      luisa::string_view name) noexcept;
+  [[nodiscard]] static PreflightPtexDemandCallable
+  record_preflight_ptex_demand_callable(
+      std::uint32_t logical_tile_size,
+      bool isotropic_mips,
+      luisa::string_view name) noexcept;
 
 
   Impl(
@@ -828,7 +931,10 @@ struct VirtualTextureCache::Impl final {
   ~Impl() noexcept;
 
   [[nodiscard]] bool has_virtual_images() const noexcept {
-    return !_pages.empty();
+    return !_pages.empty() || _has_ptex_images;
+  }
+  [[nodiscard]] bool has_ptex_images() const noexcept {
+    return _has_ptex_images;
   }
   [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept {
     return _options.mip_mode;
@@ -916,6 +1022,29 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::Expr<luisa::float2> duv_dx,
       luisa::compute::Expr<luisa::float2> duv_dy,
       luisa::compute::Expr<luisa::uint> weight) const noexcept;
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_const(
+      std::int32_t binding_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::UInt *miss_page_out,
+      bool record_bitset = true) const noexcept;
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_dynamic(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::UInt *miss_page_out,
+      bool record_bitset = true) const noexcept;
+  void record_preflight_demand_ptex(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::Expr<luisa::uint> weight) const noexcept;
   void clear_preflight_demand_buffers(
       luisa::compute::CommandList &cmd) noexcept;
   void enqueue_preflight_demand_readback(
@@ -976,6 +1105,76 @@ struct VirtualTextureCache::Impl final {
       const std::set<contract::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
       std::vector<std::uint32_t> &rebound_slots);
+};
+
+void vt_init_pool_geometry(
+    luisa::compute::Device &device,
+    VirtualTextureCache::Impl::PoolConfig &pool,
+    std::uint32_t tile_size,
+    std::uint32_t capacity,
+    std::uint32_t total_pages,
+    std::uint32_t &next_bindless_slot);
+
+[[nodiscard]] VtPoolConfigGpu vt_make_pool_config_gpu(
+    const VirtualTextureCache::Impl::PoolConfig &pool) noexcept;
+
+struct DirectPtexStore::Impl final {
+  luisa::compute::Device _device;
+  LuisaTextureMipMode _mip_mode{LuisaTextureMipMode::mip0};
+  std::uint32_t _physical_tile_size{64u};
+  std::uint32_t _tile_border{vt_border_size};
+  std::uint32_t _logical_tile_size{60u};
+  bool _has_ptex_images{false};
+  std::uint64_t _allocated_vram_bytes{0ull};
+  std::uint64_t _total_pages{0ull};
+  std::uint64_t _total_const_faces{0ull};
+  double _pack_ms{0.0};
+  double _upload_ms{0.0};
+
+  PtexHostContext _ptex_ctx;
+  std::vector<std::string> _ptex_source_paths;
+  std::vector<VtImageDescGpu> _descs;
+  std::vector<VtPtexFaceGpu> _ptex_faces;
+  std::vector<VtPtexMipGpu> _ptex_mips;
+  std::vector<luisa::float4> _ptex_const_faces;
+  std::vector<VirtualTextureCache::Impl::PoolConfig> _pools;
+
+  luisa::compute::BindlessArray _atlas_heap;
+  luisa::compute::Buffer<VtPoolConfigGpu> _pool_configs;
+  luisa::compute::Buffer<VtImageDescGpu> _image_descs_buffer;
+  luisa::compute::Buffer<VtPtexFaceGpu> _ptex_faces_buffer;
+  luisa::compute::Buffer<VtPtexMipGpu> _ptex_mips_buffer;
+  luisa::compute::Buffer<luisa::float4> _ptex_const_faces_buffer;
+  luisa::compute::Buffer<luisa::uint> _page_table;
+  luisa::compute::Buffer<luisa::uint> _dummy_u32;
+
+  std::optional<VirtualTextureCache::SamplePtexCallable> _sample_ptex_mip0;
+  std::optional<VirtualTextureCache::SamplePtexCallable> _sample_ptex_iso;
+
+  Impl(
+      luisa::compute::Device device,
+      luisa::compute::Stream &stream,
+      std::span<const VtProbedSceneImage> probed_images,
+      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+      LuisaTextureMipMode mip_mode,
+      std::uint32_t physical_tile_size,
+      std::vector<std::string> &diagnostics);
+  ~Impl() noexcept = default;
+
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_const(
+      std::int32_t binding_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy) const noexcept;
+
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_dynamic(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy) const noexcept;
 };
 
 } // namespace psycles::luisa_backend::detail

@@ -141,7 +141,8 @@ VtSourceIdentityKey vt_make_source_identity_key(
     std::uint32_t height,
     io::DecodedImageStorage storage,
     contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space) noexcept {
+    contract::ImageColorSpace color_space,
+    std::string_view source_path) noexcept {
   VtSourceIdentityKey key{};
   key.encoded_byte_size = static_cast<std::uint64_t>(encoded_data.size());
   key.width = width;
@@ -154,6 +155,30 @@ VtSourceIdentityKey vt_make_source_identity_key(
         encoded_data.data(), encoded_data.size(), 0x243f6a8885a308d3ull);
     key.content_hash_hi = luisa::hash64(
         encoded_data.data(), encoded_data.size(), 0x13198a2e03707344ull);
+  } else if (!source_path.empty()) {
+    const std::filesystem::path p{source_path};
+    std::error_code ec;
+    const auto fsize = std::filesystem::file_size(p, ec);
+    const std::uint64_t file_bytes = ec ? 0ull : static_cast<std::uint64_t>(fsize);
+    const auto mtime = std::filesystem::last_write_time(p, ec);
+    const std::uint64_t mtime_ns =
+        ec ? 0ull
+           : static_cast<std::uint64_t>(mtime.time_since_epoch().count());
+    key.encoded_byte_size = file_bytes;
+    const std::array<std::uint64_t, 4u> meta{
+        file_bytes,
+        mtime_ns,
+        (static_cast<std::uint64_t>(width) << 32u) | height,
+        static_cast<std::uint64_t>(key.storage) |
+            (static_cast<std::uint64_t>(key.alpha_type) << 8u) |
+            (static_cast<std::uint64_t>(key.color_space) << 16u),
+    };
+    const std::uint64_t h_path_lo = luisa::hash64(
+        source_path.data(), source_path.size(), 0x243f6a8885a308d3ull);
+    const std::uint64_t h_path_hi = luisa::hash64(
+        source_path.data(), source_path.size(), 0x13198a2e03707344ull);
+    key.content_hash_lo = luisa::hash64(meta.data(), sizeof(meta), h_path_lo);
+    key.content_hash_hi = luisa::hash64(meta.data(), sizeof(meta), h_path_hi);
   } else {
     const std::array<std::uint64_t, 2u> fallback{
         (static_cast<std::uint64_t>(width) << 32u) | height,

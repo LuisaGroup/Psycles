@@ -126,6 +126,7 @@ inline constexpr std::uint32_t cycles_svm_image_channel_mode_mask =
 inline constexpr std::uint32_t cycles_svm_image_channel_mode_rgba = 0u;
 inline constexpr std::uint32_t cycles_svm_image_channel_mode_gray_opaque = 1u;
 inline constexpr std::uint32_t cycles_svm_image_channel_mode_gray_alpha = 2u;
+inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 
 [[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampling_family(
     compiler::cycles_svm::ImageInterpolation interpolation) noexcept {

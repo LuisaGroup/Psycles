@@ -156,7 +156,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         }
         const auto &pm = _pages[chunk_page_ids[k]];
         const auto &src = _sources[pm.source_index];
-        if (src.decoded || src.load_failed) {
+        if (pm.is_ptex || src.decoded || src.load_failed) {
           continue;
         }
         const auto &img_key = _page_prepack_keys[chunk_page_ids[k]].image;
@@ -355,7 +355,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       const auto pid = chunk_page_ids[k];
       const auto &pm = _pages[pid];
       const auto &src = _sources[pm.source_index];
-      if (!src.decoded || src.load_failed) {
+      if (pm.is_ptex || src.is_ptex || !src.decoded || src.load_failed) {
         continue;
       }
       const auto &img_key = _page_prepack_keys[pid].image;
@@ -385,6 +385,9 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       }
       const auto pid = chunk_page_ids[k];
       const auto &pm = _pages[pid];
+      if (pm.is_ptex) {
+        continue;
+      }
       std::uint8_t *staging_dst = pack_base_u8 + k * tile_bytes;
       const bool has_fill =
           use_prepack && (prepack_slots[k].fill_ptr != nullptr);
@@ -451,7 +454,15 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
 
   auto pack_range = [&](std::size_t begin_k, std::size_t end_k) {
     const auto pack_t0 = std::chrono::steady_clock::now();
+    bool batch_has_ptex = false;
+    for (std::size_t k = begin_k; k < end_k; ++k) {
+      if (_pages[plan.misses[chunk_begin + k].page].is_ptex) {
+        batch_has_ptex = true;
+        break;
+      }
+    }
     const bool try_gpu_bc =
+        !batch_has_ptex &&
         _gpu_bc && _gpu_bc->available() &&
         VtGpuBcCompressor::supports_format(pool.format);
     bool packed_by_gpu = false;
@@ -520,8 +531,6 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           }
         }
         const auto &pm = _pages[plan.misses[chunk_begin + k].page];
-        const auto &src = _sources[pm.source_index];
-        const auto mip_view = source_mip_view(src, pm.mip_level);
         std::uint8_t *staging_dst = pack_base_u8 + k * tile_bytes;
         const bool has_fill =
             use_prepack && (prepack_slots[k].fill_ptr != nullptr);
@@ -529,11 +538,20 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             has_fill ? std::span<std::uint8_t>{prepack_slots[k].fill_ptr,
                                                tile_bytes}
                      : std::span<std::uint8_t>{staging_dst, tile_bytes};
-        vt_pack_tile_formatted(
-            mip_view.unorm8_pixels, mip_view.float_pixels,
-            mip_view.width, mip_view.height, pm.tile_x, pm.tile_y, pm.extension,
-            _physical_tile_size, _logical_tile_size, _tile_border, pool.format,
-            pack_dst);
+        if (pm.is_ptex && pm.ptex_page_index < _ptex_pages.size()) {
+          vt_pack_ptex_page(
+              _ptex_ctx, _ptex_source_paths, _ptex_pages[pm.ptex_page_index],
+              _ptex_shelf_slots, _physical_tile_size, _logical_tile_size,
+              _tile_border, pool.format, pack_dst);
+        } else {
+          const auto &src = _sources[pm.source_index];
+          const auto mip_view = source_mip_view(src, pm.mip_level);
+          vt_pack_tile_formatted(
+              mip_view.unorm8_pixels, mip_view.float_pixels,
+              mip_view.width, mip_view.height, pm.tile_x, pm.tile_y, pm.extension,
+              _physical_tile_size, _logical_tile_size, _tile_border, pool.format,
+              pack_dst);
+        }
         if (has_fill) {
           std::memcpy(staging_dst, pack_dst.data(), tile_bytes);
         }
@@ -641,7 +659,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           next_prev_src = src_idx;
           const auto &src = _sources[src_idx];
           const bool disk_ok =
-              use_disk_prepack &&
+              use_disk_prepack && !pm.is_ptex &&
               _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
                                             pm.tiles_x, pm.tiles_y);
           if (!src.decoded && !src.load_failed && !disk_ok) {
@@ -776,7 +794,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             next_prev_src = src_idx;
             const auto &s = _sources[src_idx];
             const bool disk_ok =
-                use_disk_prepack &&
+                use_disk_prepack && !pm.is_ptex &&
                 _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
                                               pm.tiles_x, pm.tiles_y);
             if (!s.decoded && !s.load_failed && !disk_ok) {

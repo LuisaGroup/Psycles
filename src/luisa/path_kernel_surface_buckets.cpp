@@ -347,7 +347,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       return std::nullopt;
     }
     const auto &b = img_bindings[static_cast<std::size_t>(image_id)];
-    if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u ||
+    if ((b.sampler & (cycles_svm_image_load_failed_flag |
+                      cycles_svm_image_ptex_flag)) != 0u ||
         (b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
       return std::nullopt;
     }

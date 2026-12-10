@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <string>
 #include <utility>
 
 #include <stb/stb_image.h>
@@ -165,6 +168,91 @@ probe_scene_image_info(
     static_cast<void>(filename_hint);
 #endif
     return std::nullopt;
+}
+
+std::optional<std::vector<std::uint8_t>>
+read_scene_image_file_bytes(std::string_view source_path) {
+    if (source_path.empty()) {
+        return std::nullopt;
+    }
+    const std::filesystem::path disk_path{source_path};
+    std::error_code ec;
+    const auto fsize = std::filesystem::file_size(disk_path, ec);
+    if (ec || fsize == 0ull ||
+        fsize > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+        return std::nullopt;
+    }
+    std::ifstream ifs(disk_path, std::ios::binary);
+    if (!ifs) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(fsize));
+    if (!ifs.read(reinterpret_cast<char *>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()))) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+std::optional<io::ProbedImageInfo>
+probe_scene_image_info_from_file(
+    std::string_view source_path,
+    std::string_view filename_hint) {
+    if (source_path.empty()) {
+        return std::nullopt;
+    }
+    const std::string path_str{source_path};
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    if (stbi_info(path_str.c_str(), &width, &height, &channels) != 0 &&
+        width > 0 && height > 0) {
+        const auto w = static_cast<std::size_t>(width);
+        const auto h = static_cast<std::size_t>(height);
+        if (w <= std::numeric_limits<std::size_t>::max() / h &&
+            w * h <= std::numeric_limits<std::size_t>::max() / 4u) {
+            const bool is_hdr = stbi_is_hdr(path_str.c_str()) != 0;
+            const bool is_16 = stbi_is_16_bit(path_str.c_str()) != 0;
+            auto ch = static_cast<std::uint8_t>(std::clamp(channels, 1, 4));
+            bool has_alpha = (ch == 2u || ch == 4u);
+            std::uint8_t png_ct = 0u;
+            std::ifstream png_ifs(std::filesystem::path{source_path}, std::ios::binary);
+            if (png_ifs) {
+                std::vector<std::uint8_t> hdr_buf(65536u);
+                png_ifs.read(reinterpret_cast<char *>(hdr_buf.data()),
+                             static_cast<std::streamsize>(hdr_buf.size()));
+                hdr_buf.resize(static_cast<std::size_t>(png_ifs.gcount()));
+                if (png_has_trns_chunk(hdr_buf, png_ct)) {
+                    if (png_ct == 0u) {
+                        ch = 2u;
+                        has_alpha = true;
+                    } else if (png_ct == 2u || png_ct == 3u) {
+                        ch = 4u;
+                        has_alpha = true;
+                    }
+                }
+            }
+            return io::ProbedImageInfo{
+                .width = static_cast<std::uint32_t>(width),
+                .height = static_cast<std::uint32_t>(height),
+                .storage = (is_hdr || is_16)
+                               ? io::DecodedImageStorage::float32
+                               : io::DecodedImageStorage::unorm8,
+                .channels = ch,
+                .bit_depth = is_hdr ? static_cast<std::uint8_t>(32u)
+                                    : (is_16
+                                           ? static_cast<std::uint8_t>(16u)
+                                           : static_cast<std::uint8_t>(8u)),
+                .is_floating_point = is_hdr,
+                .has_alpha = has_alpha};
+        }
+    }
+    auto transient = read_scene_image_file_bytes(source_path);
+    if (!transient) {
+        return std::nullopt;
+    }
+    return probe_scene_image_info(
+        *transient, filename_hint.empty() ? source_path : filename_hint);
 }
 
 std::optional<CompactDecodedImage>

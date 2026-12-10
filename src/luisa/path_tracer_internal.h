@@ -296,6 +296,8 @@ struct GeometryUpload {
     luisa::vector<luisa::uint> triangle_material_slots;
     luisa::vector<float> triangle_random_per_island;
     luisa::vector<luisa::uint> triangle_smooth;
+    luisa::vector<float> triangle_ptex_face_id;
+    luisa::vector<luisa::float2> ptex_uv_corner;
     std::vector<AttributeUpload> attributes;
     std::vector<UvTangentLayerUpload> uv_tangent_layers;
 };
@@ -376,6 +378,7 @@ struct CyclesSvmRuntime {
 
 struct VolumeMajorantScenePlan;
 class VirtualTextureCache;
+class DirectPtexStore;
 struct VolumeMajorantRuntime {
     Buffer<VolumeMajorantNodeGpu> node_buffer;
     Buffer<VolumeMajorantRootGpu> root_buffer;
@@ -440,6 +443,7 @@ struct LuisaSceneData {
     LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
     Buffer<luisa::uint4> direct_image_mip_descs;
     std::shared_ptr<VirtualTextureCache> virtual_texture_cache;
+    std::shared_ptr<DirectPtexStore> direct_ptex_store;
     std::shared_ptr<class OocAccelCache> ooc_accel_cache;
     std::shared_ptr<struct VtPreflightShaderCache> vt_preflight_cache;
     // The scene image upload below has one closed set of storage choices:

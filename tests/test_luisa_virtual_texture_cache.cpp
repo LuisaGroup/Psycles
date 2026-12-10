@@ -44,6 +44,10 @@
 #include <luisa/runtime/image.h>
 #include <luisa/runtime/stream.h>
 
+#ifdef PSYCLES_HAS_PTEX
+#include <Ptexture.h>
+#endif
+
 namespace {
 
 using namespace psycles;
@@ -2220,6 +2224,487 @@ void test_dstorage_integration(Device &device) {
   }
 }
 
+void test_path_only_2d_disk_streaming(Device &device) {
+  std::cout << "[VT Test 7] Path-only 2D image disk streaming (empty encoded_data)...\n";
+  const TempDirGuard tmp{
+      std::filesystem::temp_directory_path() / "psycles_vt_path_only_test"};
+  std::filesystem::create_directories(tmp.dir);
+  constexpr std::uint32_t s = 128u;
+  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(s) * s * 4u);
+  for (std::uint32_t y = 0u; y < s; ++y) {
+    for (std::uint32_t x = 0u; x < s; ++x) {
+      const std::size_t idx = (static_cast<std::size_t>(y) * s + x) * 4u;
+      rgba[idx + 0u] = static_cast<std::uint8_t>((x * 2u) & 0xffu);
+      rgba[idx + 1u] = static_cast<std::uint8_t>((y * 2u) & 0xffu);
+      rgba[idx + 2u] = static_cast<std::uint8_t>(((x + y) / 2u) & 0xffu);
+      rgba[idx + 3u] = 255u;
+    }
+  }
+  const auto encoded = encode_png_rgba8(s, s, rgba);
+  const auto png_path = tmp.dir / "path_only.png";
+  {
+    std::ofstream ofs(png_path, std::ios::binary);
+    ofs.write(reinterpret_cast<const char *>(encoded.data()),
+              static_cast<std::streamsize>(encoded.size()));
+    require(bool(ofs), "failed writing path_only.png");
+  }
+
+  SceneSnapshot scene;
+  scene.images.emplace(ImageId{1u}, ImageDesc{.name = "path_only.png",
+                                              .source_format = "png",
+                                              .color_space = ImageColorSpace::data,
+                                              .alpha_type = ImageAlphaType::straight,
+                                              .width = 0u,
+                                              .height = 0u,
+                                              .source_path = png_path.string(),
+                                              .encoded_data = {}});
+  scene.materials.emplace(
+      MaterialId{1u},
+      MaterialDesc{.name = "DiskOnlyMat",
+                   .shader = make_textured_emission_shader(ImageId{1u})});
+  scene.geometries.emplace(
+      GeometryId{1u},
+      make_quad_mesh(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, MaterialId{1u}));
+  scene.instances.emplace(
+      InstanceId{1u}, InstanceDesc{.name = "Quad", .geometry = GeometryId{1u}});
+  scene.cameras.emplace(
+      CameraId{1u},
+      CameraDesc{.name = "Cam",
+                 .projection = CameraProjection::orthographic,
+                 .transform = translated(0.0f, 0.0f, 3.0f),
+                 .orthographic_scale = 2.0f});
+  scene.active_camera = CameraId{1u};
+  scene.world_sampling = WorldSampling::none;
+
+  const auto baseline = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+      32u, 32u, 1u);
+
+  for (const auto budget_b : {64ull * 1024ull * 1024ull, 128ull * 1024ull}) {
+    VirtualTextureCacheStats stats{};
+    LuisaVirtualTextureCacheOptions opts{
+        .enabled = true,
+        .gpu_cache_budget_bytes = budget_b};
+    const auto vt_sink = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        32u, 32u, 1u, &stats);
+    const auto diff = compare_combined_pass(vt_sink, baseline);
+    std::cout << "  path_only budget=" << budget_b
+              << " decoded=" << stats.images_decoded
+              << " loaded=" << stats.tiles_loaded
+              << " evicted=" << stats.tiles_evicted
+              << " rmse=" << diff.rmse << " max_abs=" << diff.max_abs << '\n';
+    require(stats.virtual_images == 1u && stats.images_decoded == 1u,
+            "Test 7 path-only expected 1 virtual image & 1 decode");
+    require(diff.invalid_pixels == 0u && diff.rmse <= 1.0e-5 && diff.max_abs <= 1.0e-4,
+            "Test 7 path-only VT parity failed");
+  }
+}
+
+#ifdef PSYCLES_HAS_PTEX
+void test_ptex_native_parity_and_eviction(Device &device) {
+  std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
+  const TempDirGuard tmp{
+      std::filesystem::temp_directory_path() / "psycles_vt_ptex_test"};
+  std::filesystem::create_directories(tmp.dir);
+  const auto ptx_path = tmp.dir / "synthetic_multi.ptx";
+
+  // 6 quad faces:
+  //   0: 16x16 (right edge meets face 1 left edge; top edge meets face 2 right edge rotated 90 deg)
+  //   1: 16x16 (left edge meets face 0 right edge)
+  //   2: 16x16 (right edge meets face 0 top edge rotated 90 deg)
+  //   3: Constant face [204, 128, 51]
+  //   4: 128x64 large face (spans 3x2 logical tiles of 60x60)
+  //   5: 16x16 quad with flipped winding in mesh
+  {
+    Ptex::String err;
+    Ptex::PtexWriter *w = Ptex::PtexWriter::open(
+        ptx_path.string().c_str(), Ptex::mt_quad, Ptex::dt_uint8, 3, -1, 6, err,
+        true);
+    require(w != nullptr,
+            std::string{"PtexWriter::open failed: "} + err.c_str());
+    w->setBorderModes(Ptex::m_clamp, Ptex::m_clamp);
+
+    // Face 0: bright blue on right side so seam with yellow Face 1 requires cross-face adjacency.
+    {
+      int adjfaces[4]{-1, 1, 2, -1};
+      int adjedges[4]{0, Ptex::e_left, Ptex::e_right, 0};
+      Ptex::FaceInfo fi(Ptex::Res(4, 4), adjfaces, adjedges);
+      std::vector<std::uint8_t> data(16u * 16u * 3u);
+      for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * 16u + x) * 3u;
+          data[idx + 0u] = static_cast<std::uint8_t>(20 + y * 4);
+          data[idx + 1u] = static_cast<std::uint8_t>(40 + x * 4);
+          data[idx + 2u] = 230u;
+        }
+      }
+      require(w->writeFace(0, fi, data.data()), "writeFace 0 failed");
+    }
+    // Face 1: bright yellow on left side meeting Face 0's e_right along e_left.
+    {
+      int adjfaces[4]{-1, -1, -1, 0};
+      int adjedges[4]{0, 0, 0, Ptex::e_right};
+      Ptex::FaceInfo fi(Ptex::Res(4, 4), adjfaces, adjedges);
+      std::vector<std::uint8_t> data(16u * 16u * 3u);
+      for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * 16u + x) * 3u;
+          data[idx + 0u] = 240u;
+          data[idx + 1u] = static_cast<std::uint8_t>(200 + y * 2);
+          data[idx + 2u] = 20u;
+        }
+      }
+      require(w->writeFace(1, fi, data.data()), "writeFace 1 failed");
+    }
+    // Face 2: sharp red/green gradient meeting Face 0's e_top along e_right (rotated 90 deg).
+    {
+      int adjfaces[4]{-1, 0, -1, -1};
+      int adjedges[4]{0, Ptex::e_top, 0, 0};
+      Ptex::FaceInfo fi(Ptex::Res(4, 4), adjfaces, adjedges);
+      std::vector<std::uint8_t> data(16u * 16u * 3u);
+      for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * 16u + x) * 3u;
+          data[idx + 0u] = 230u;
+          data[idx + 1u] = static_cast<std::uint8_t>(20 + y * 13);
+          data[idx + 2u] = static_cast<std::uint8_t>(20 + (15 - x) * 10);
+        }
+      }
+      require(w->writeFace(2, fi, data.data()), "writeFace 2 failed");
+    }
+    // Face 3: Constant face.
+    {
+      Ptex::FaceInfo fi(Ptex::Res(4, 4));
+      const std::uint8_t rgb[3]{204u, 128u, 51u};
+      require(w->writeConstantFace(3, fi, rgb), "writeConstantFace 3 failed");
+    }
+    // Face 4: 128x64 tiled face (covers multiple 64x64 VT tiles).
+    {
+      Ptex::FaceInfo fi(Ptex::Res(7, 6));
+      std::vector<std::uint8_t> data(128u * 64u * 3u);
+      for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 128; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * 128u + x) * 3u;
+          data[idx + 0u] = static_cast<std::uint8_t>((x * 2) & 0xff);
+          data[idx + 1u] = static_cast<std::uint8_t>((y * 4) & 0xff);
+          data[idx + 2u] = static_cast<std::uint8_t>(64 + ((x + y) & 0x7f));
+        }
+      }
+      require(w->writeFace(4, fi, data.data()), "writeFace 4 failed");
+    }
+    // Face 5: 16x16 face for flipped winding test.
+    {
+      Ptex::FaceInfo fi(Ptex::Res(4, 4));
+      std::vector<std::uint8_t> data(16u * 16u * 3u);
+      for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * 16u + x) * 3u;
+          data[idx + 0u] = static_cast<std::uint8_t>(30 + x * 14);
+          data[idx + 1u] = static_cast<std::uint8_t>(30 + y * 14);
+          data[idx + 2u] = 180u;
+        }
+      }
+      require(w->writeFace(5, fi, data.data()), "writeFace 5 failed");
+    }
+    require(w->close(err), std::string{"PtexWriter::close failed: "} + err.c_str());
+    w->release();
+  }
+
+  auto make_ptex_shader = [&](ImageId iid, bool use_srgb, float gamma_val) {
+    ShaderGraph graph;
+    const auto uv = graph.add_node(node_type::uv_map, "UVMap");
+    const auto p2v = graph.add_node(node_type::point_to_vector, "P2V");
+    const auto tex = graph.add_node(node_type::image_texture, "PtexImg");
+    require(graph.set_property(tex, "Image", SocketValue::unsigned_integer(iid.value)) &&
+                graph.set_property(tex, "Interpolation", SocketValue::string("Linear")) &&
+                graph.set_property(tex, "Extension", SocketValue::string("EXTEND")) &&
+                graph.set_property(tex, "Projection", SocketValue::string("FLAT")) &&
+                graph.set_property(tex, "ProjectionBlend", SocketValue::floating(0.0f)) &&
+                graph.set_property(tex, "ColorSpace",
+                                   SocketValue::string(use_srgb ? "sRGB" : "Non-Color")) &&
+                graph.set_property(tex, "UnassociateAlpha", SocketValue::boolean(false)) &&
+                graph.connect({uv, "UV"}, p2v, "Point") &&
+                graph.connect({p2v, "Vector"}, tex, "Vector"),
+            "failed configuring Ptex image node");
+    const auto em = graph.add_node(node_type::emission, "Emission");
+    require(graph.set_input(em, "Strength", SocketValue::floating(1.0f)), "em strength");
+    if (gamma_val != 1.0f) {
+      const auto gn = graph.add_node(node_type::gamma_color, "Gamma");
+      require(graph.connect({tex, "Color"}, gn, "Color") &&
+                  graph.set_input(gn, "Gamma", SocketValue::floating(gamma_val)) &&
+                  graph.connect({gn, "Color"}, em, "Color"),
+              "failed connecting gamma shader");
+    } else {
+      require(graph.connect({tex, "Color"}, em, "Color"), "failed connecting em");
+    }
+    graph.set_root(ShaderDomain::surface, OutputRef{em, "Closure"});
+    return graph;
+  };
+
+  auto build_multi_quad_ptex_mesh = [&](bool apply_gamma_and_srgb) {
+    TriangleMeshDesc mesh;
+    mesh.material_slots = apply_gamma_and_srgb
+                              ? std::vector<MaterialId>{MaterialId{1u}, MaterialId{2u}}
+                              : std::vector<MaterialId>{MaterialId{1u}, MaterialId{1u}};
+    mesh.normals.domain = MeshAttributeDomain::corner;
+    mesh.ptex_uv.domain = MeshAttributeDomain::corner;
+
+    struct QuadSpec {
+      float x0, y0, x1, y1;
+      std::uint32_t face_id;
+      std::uint32_t mat_slot;
+      bool flip;
+    };
+    const std::array<QuadSpec, 6u> quads{{
+        {-1.0f, -1.0f, 0.0f, 0.0f, 0u, 0u, false},   // Face 0 (bottom-left)
+        {0.0f, -1.0f, 1.0f, 0.0f, 1u, 0u, false},    // Face 1 (bottom-right, meets Face 0)
+        {-1.0f, 0.0f, 0.0f, 1.0f, 2u, 0u, false},    // Face 2 (top-left, meets Face 0 rotated)
+        {0.0f, 0.0f, 0.5f, 0.5f, 3u, 0u, false},     // Face 3 (constant)
+        {0.5f, 0.0f, 1.0f, 1.0f, 4u, 0u, false},     // Face 4 (128x64 tiled)
+        {0.0f, 0.5f, 0.5f, 1.0f, 5u, 1u, true},      // Face 5 (flipped + mat slot 1)
+    }};
+    const std::array<Vec2f, 4u> kPtexUvs{{{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}};
+    for (const auto &q : quads) {
+      const std::uint32_t bv = static_cast<std::uint32_t>(mesh.positions.size());
+      mesh.positions.push_back({q.x0, q.y0, 0.0f});
+      mesh.positions.push_back({q.x1, q.y0, 0.0f});
+      mesh.positions.push_back({q.x1, q.y1, 0.0f});
+      mesh.positions.push_back({q.x0, q.y1, 0.0f});
+      const Vec3f n{0.0f, 0.0f, q.flip ? -1.0f : 1.0f};
+      const std::array<std::array<std::uint32_t, 3u>, 2u> tris =
+          q.flip ? std::array<std::array<std::uint32_t, 3u>, 2u>{{{0u, 2u, 1u}, {0u, 3u, 2u}}}
+                 : std::array<std::array<std::uint32_t, 3u>, 2u>{{{0u, 1u, 2u}, {0u, 2u, 3u}}};
+      for (std::uint32_t st = 0u; st < 2u; ++st) {
+        const auto &t = tris[st];
+        mesh.triangles.push_back({bv + t[0], bv + t[1], bv + t[2]});
+        mesh.triangle_material_slots.push_back(q.mat_slot);
+        mesh.triangle_smooth.push_back(0u);
+        mesh.triangle_ptex_face_id.push_back(q.face_id);
+        mesh.triangle_ptex_face_data.push_back((q.face_id << 1u) | st);
+        for (int c = 0; c < 3; ++c) {
+          mesh.normals.values.push_back(n);
+          mesh.ptex_uv.values.push_back(kPtexUvs[t[c]]);
+        }
+      }
+    }
+    return mesh;
+  };
+
+  auto render_ptex_case = [&](const SceneSnapshot &sc,
+                              LuisaTextureMipMode mip_mode,
+                              bool use_vt,
+                              std::uint64_t vt_budget_b,
+                              VirtualTextureCacheStats *out_stats,
+                              std::uint32_t res_w = 64u,
+                              std::uint32_t res_h = 64u) {
+    LuisaPathTracerOptions opts{
+        .next_event_estimation = true,
+        .enable_fast_math = true,
+        .scheduler = LuisaPathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 4096u,
+        .virtual_texture_cache =
+            {.enabled = use_vt,
+             .gpu_cache_budget_bytes = vt_budget_b,
+             .physical_tile_size = 64u,
+             .mip_mode = mip_mode},
+        .direct_texture_mip_mode = mip_mode};
+    LuisaPathTracerBackend renderer{Device{device.impl_shared()}, opts};
+    const auto comp = renderer.compile_scene(sc);
+    for (const auto &d : comp.diagnostics) {
+      std::cerr << "ptex compile diag: " << d.message << '\n';
+    }
+    require(comp.ok(), "Test 8 compile failed");
+    RenderSettings settings;
+    settings.full_extent = {res_w, res_h};
+    settings.window = {.x = 0u, .y = 0u, .width = res_w, .height = res_h};
+    settings.seed = 777u;
+    settings.pixel_filter = PixelFilter::box;
+    settings.filter_width = 1.0e-5f;
+    settings.integrator.max_bounces = 1u;
+    settings.passes = {{.kind = PassKind::combined, .name = "Combined", .channels = 4u}};
+    auto session = renderer.create_session(*comp.scene, settings);
+    require(bool(session), "Test 8 create_session failed");
+    io::MemoryOutputSink sink;
+    require(session->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, sink),
+            "Test 8 render failed");
+    if (out_stats != nullptr) {
+      const auto *native = dynamic_cast<const LuisaCompiledScene *>(comp.scene.get());
+      require(native != nullptr && native->data()->virtual_texture_cache, "missing VT");
+      *out_stats = native->data()->virtual_texture_cache->stats();
+    }
+    return sink;
+  };
+
+  // (a) Raw OpenPtex parity (Gamma=1.0, Non-Color) + rotated/straight seams + constant + tiled.
+  {
+    SceneSnapshot raw_scene;
+    raw_scene.images.emplace(
+        ImageId{1u}, ImageDesc{.name = "synthetic_multi.ptx",
+                               .source_format = "ptex",
+                               .color_space = ImageColorSpace::data,
+                               .source_path = ptx_path.string()});
+    raw_scene.materials.emplace(
+        MaterialId{1u},
+        MaterialDesc{.name = "RawPtexMat",
+                     .shader = make_ptex_shader(ImageId{1u}, false, 1.0f)});
+    raw_scene.geometries.emplace(
+        GeometryId{1u}, build_multi_quad_ptex_mesh(false));
+    raw_scene.instances.emplace(
+        InstanceId{1u}, InstanceDesc{.name = "Grid", .geometry = GeometryId{1u}});
+    raw_scene.cameras.emplace(
+        CameraId{1u},
+        CameraDesc{.name = "Cam",
+                   .projection = CameraProjection::orthographic,
+                   .transform = translated(0.0f, 0.0f, 3.0f),
+                   .orthographic_scale = 2.0f});
+    raw_scene.active_camera = CameraId{1u};
+    raw_scene.world_sampling = WorldSampling::none;
+
+    Ptex::String err;
+    Ptex::PtexTexture *tx = Ptex::PtexTexture::open(ptx_path.string().c_str(), err, false);
+    require(tx != nullptr, "Failed to reopen synthetic_multi.ptx");
+    struct CloseTx {
+      Ptex::PtexTexture *p;
+      ~CloseTx() { if (p) p->release(); }
+    } close_tx{tx};
+
+    for (const auto mode : {LuisaTextureMipMode::mip0, LuisaTextureMipMode::isotropic}) {
+      const auto direct_sink = render_ptex_case(raw_scene, mode, false, 0ull, nullptr);
+      const auto *comb = direct_sink.find(PassKind::combined);
+      require(comb != nullptr && comb->pixels.size() == 64u * 64u * 4u, "missing output");
+
+      // Check Constant Face 3 at center of [0..0.5] x [0..0.5] -> pixel (x=40, y=24) in top-down coords:
+      // Ortho [-1, 1] x [-1, 1], width=height=64 -> world x=(px+0.5)/32 - 1, world y=1 - (py+0.5)/32.
+      auto check_px = [&](std::uint32_t px, std::uint32_t py, int expected_fid,
+                          float fu, float fv, float tol) {
+        const std::size_t off = (static_cast<std::size_t>(py) * 64u + px) * 4u;
+        std::array<float, 3> ref{};
+        const Ptex::PtexFilter::Options fopts(
+            Ptex::PtexFilter::f_bilinear, mode == LuisaTextureMipMode::isotropic, 0.0f, false);
+        const float fw = (mode == LuisaTextureMipMode::isotropic) ? (1.0f / 32.0f) : 0.0f;
+        Ptex::PtexFilter::eval(tx, fopts, ref.data(), 0, 3, expected_fid, fu, fv,
+                               fw, 0.0f, 0.0f, fw);
+        for (int c = 0; c < 3; ++c) {
+          const float got = comb->pixels[off + c];
+          require(std::isfinite(got), "non-finite pixel in Ptex render");
+          const float d = std::abs(got - ref[c]);
+          require(d <= tol,
+                  "Test 8 OpenPtex mismatch at px(" + std::to_string(px) + "," +
+                      std::to_string(py) + ") face=" + std::to_string(expected_fid) +
+                      " got=" + std::to_string(got) + " ref=" + std::to_string(ref[c]));
+        }
+      };
+      // Interior Face 0 (x in [-1,0], y in [-1,0] => py in [32,63], px in [0,31]).
+      check_px(16u, 48u, 0, (16.5f) / 32.0f, (15.5f) / 32.0f, 2.0e-3f);
+      // Constant Face 3 (x in [0,0.5], y in [0,0.5] => px in [32,47], py in [16,31]).
+      check_px(40u, 24u, 3, 0.5f, 0.5f, 1.0e-3f);
+      // Cross-face straight seam Face 0 <-> Face 1 at px=31..32, py=48: u_face0 ~ 1.0.
+      check_px(31u, 48u, 0, 31.5f / 32.0f, 15.5f / 32.0f, 5.0e-3f);
+      // Cross-face rotated seam Face 0 <-> Face 2 at py=32 (y=0), px=16: v_face0 ~ 1.0.
+      check_px(16u, 32u, 0, 16.5f / 32.0f, 31.5f / 32.0f, 5.0e-3f);
+
+      // VT Off vs VT On Generous vs VT On Tiny Evicting (64 KiB = 4 slots -> must evict).
+      VirtualTextureCacheStats gen_stats{};
+      const auto vt_gen =
+          render_ptex_case(raw_scene, mode, true, 16ull * 1024ull * 1024ull, &gen_stats);
+      const auto diff_gen = compare_combined_pass(vt_gen, direct_sink);
+
+      VirtualTextureCacheStats evict_stats{};
+      const auto vt_evict =
+          render_ptex_case(raw_scene, mode, true, 64ull * 1024ull, &evict_stats);
+      const auto diff_evict = compare_combined_pass(vt_evict, direct_sink);
+
+      std::cout << "  raw mode=" << (mode == LuisaTextureMipMode::isotropic ? "iso" : "mip0")
+                << " gen_loaded=" << gen_stats.tiles_loaded
+                << " gen_rmse=" << diff_gen.rmse
+                << " tiny_loaded=" << evict_stats.tiles_loaded
+                << " tiny_evicted=" << evict_stats.tiles_evicted
+                << " tiny_rmse=" << diff_evict.rmse << '\n';
+      require(gen_stats.tiles_loaded > 0u && diff_gen.invalid_pixels == 0u &&
+                  diff_gen.rmse <= 1.0e-5,
+              "Test 8 generous VT parity failed");
+      if (mode == LuisaTextureMipMode::mip0) {
+        require(evict_stats.tiles_evicted > 0u,
+                "Test 8 mip0 expected eviction at 64 KiB");
+      }
+      require(diff_evict.invalid_pixels == 0u && diff_evict.rmse <= 1.0e-5,
+              "Test 8 tiny eviction VT parity failed");
+      if (mode == LuisaTextureMipMode::isotropic) {
+        VirtualTextureCacheStats evict_hi_stats{};
+        const auto direct_hi =
+            render_ptex_case(raw_scene, mode, false, 0ull, nullptr, 320u, 320u);
+        const auto vt_evict_hi =
+            render_ptex_case(raw_scene, mode, true, 64ull * 1024ull, &evict_hi_stats, 320u, 320u);
+        const auto diff_hi = compare_combined_pass(vt_evict_hi, direct_hi);
+        std::cout << "  raw mode=iso_320x320 tiny_loaded=" << evict_hi_stats.tiles_loaded
+                  << " tiny_evicted=" << evict_hi_stats.tiles_evicted
+                  << " tiny_rmse=" << diff_hi.rmse << '\n';
+        require(evict_hi_stats.tiles_evicted > 0u && diff_hi.invalid_pixels == 0u &&
+                    diff_hi.rmse <= 1.0e-5,
+                "Test 8 iso 320x320 eviction VT parity failed");
+      }
+    }
+  }
+
+  // (b) Composed Gamma(2.2) + sRGB material test + flipped winding quad.
+  {
+    SceneSnapshot col_scene;
+    col_scene.images.emplace(
+        ImageId{1u}, ImageDesc{.name = "synthetic_data.ptx",
+                               .source_format = "ptex",
+                               .color_space = ImageColorSpace::data,
+                               .source_path = ptx_path.string()});
+    col_scene.images.emplace(
+        ImageId{2u}, ImageDesc{.name = "synthetic_srgb.ptx",
+                               .source_format = "ptex",
+                               .color_space = ImageColorSpace::srgb,
+                               .source_path = ptx_path.string()});
+    col_scene.materials.emplace(
+        MaterialId{1u},
+        MaterialDesc{.name = "Gamma22Mat",
+                     .shader = make_ptex_shader(ImageId{1u}, false, 2.2f)});
+    col_scene.materials.emplace(
+        MaterialId{2u},
+        MaterialDesc{.name = "SrgbMat",
+                     .shader = make_ptex_shader(ImageId{2u}, true, 1.0f)});
+    col_scene.geometries.emplace(
+        GeometryId{1u}, build_multi_quad_ptex_mesh(true));
+    col_scene.instances.emplace(
+        InstanceId{1u}, InstanceDesc{.name = "Grid", .geometry = GeometryId{1u}});
+    col_scene.cameras.emplace(
+        CameraId{1u},
+        CameraDesc{.name = "Cam",
+                   .projection = CameraProjection::orthographic,
+                   .transform = translated(0.0f, 0.0f, 3.0f),
+                   .orthographic_scale = 2.0f});
+    col_scene.active_camera = CameraId{1u};
+    col_scene.world_sampling = WorldSampling::none;
+
+    const auto direct_sink =
+        render_ptex_case(col_scene, LuisaTextureMipMode::mip0, false, 0ull, nullptr);
+    VirtualTextureCacheStats vt_stats{};
+    const auto vt_sink =
+        render_ptex_case(col_scene, LuisaTextureMipMode::mip0, true, 64ull * 1024ull, &vt_stats);
+    const auto diff = compare_combined_pass(vt_sink, direct_sink);
+    const auto *comb = direct_sink.find(PassKind::combined);
+    require(comb != nullptr, "missing col_scene output");
+    // Constant Face 3 = (204/255, 128/255, 51/255) ^ 2.2
+    const std::size_t off_c = (24u * 64u + 40u) * 4u;
+    for (int c = 0; c < 3; ++c) {
+      const float base = (c == 0) ? (204.0f / 255.0f) : ((c == 1) ? (128.0f / 255.0f) : (51.0f / 255.0f));
+      const float expected = std::pow(base, 2.2f);
+      require(std::abs(comb->pixels[off_c + c] - expected) <= 1.0e-3f,
+              "Test 8 Gamma(2.2) check failed");
+    }
+    std::cout << "  gamma22+srgb+flipped vt_evicted=" << vt_stats.tiles_evicted
+              << " vt_vs_direct_rmse=" << diff.rmse << '\n';
+    require(diff.invalid_pixels == 0u && diff.rmse <= 1.0e-5,
+            "Test 8 gamma+srgb VT parity failed");
+  }
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -2246,6 +2731,10 @@ int main(int argc, char **argv) {
     test_multistage_parity(device);
     if (!test5_only) {
       test_dstorage_integration(device);
+      test_path_only_2d_disk_streaming(device);
+#ifdef PSYCLES_HAS_PTEX
+      test_ptex_native_parity_and_eviction(device);
+#endif
     }
 
     std::cout << (test5_only ? "VT TEST 5 PASSED on " : "ALL 6 VT TESTS PASSED on ")

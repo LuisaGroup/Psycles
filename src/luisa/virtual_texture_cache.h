@@ -48,6 +48,7 @@ inline constexpr std::uint32_t vt_desc_ext_mask = 0x3u << vt_desc_ext_shift;
 inline constexpr std::uint32_t vt_desc_flag_float4 = 1u << 4u;
 inline constexpr std::uint32_t vt_desc_flag_virtual = 1u << 5u;
 inline constexpr std::uint32_t vt_desc_flag_load_failed = 1u << 6u;
+inline constexpr std::uint32_t vt_desc_flag_ptex = 1u << 7u;
 
 struct VtMipLevelGpu {
   luisa::uint width{};
@@ -103,6 +104,26 @@ struct VtPoolConfigGpu {
 static_assert(sizeof(VtPoolConfigGpu) == 48u);
 static_assert(alignof(VtPoolConfigGpu) == alignof(luisa::uint));
 
+struct VtPtexFaceGpu {
+  luisa::uint packed_res{};
+  luisa::uint mip_or_const_offset{};
+  luisa::uint mip_count{};
+  luisa::uint pad0{};
+};
+
+static_assert(sizeof(VtPtexFaceGpu) == 16u);
+static_assert(alignof(VtPtexFaceGpu) == alignof(luisa::uint));
+
+struct VtPtexMipGpu {
+  luisa::uint packed_info{};
+  luisa::uint tiles_x{};
+  luisa::uint tiles_y{};
+  luisa::uint page_offset{};
+};
+
+static_assert(sizeof(VtPtexMipGpu) == 16u);
+static_assert(alignof(VtPtexMipGpu) == alignof(luisa::uint));
+
 } // namespace psycles::luisa_backend::detail
 
 LUISA_STRUCT(psycles::luisa_backend::detail::VtMipLevelGpu,
@@ -119,6 +140,10 @@ LUISA_STRUCT(psycles::luisa_backend::detail::VtPoolConfigGpu,
              slots_per_atlas_log2, slots_per_atlas_mask, bindless_base,
              epoch_offset, channel_swizzle, full_inv_w, full_inv_h, last_inv_h,
              pad1){};
+LUISA_STRUCT(psycles::luisa_backend::detail::VtPtexFaceGpu,
+             packed_res, mip_or_const_offset, mip_count, pad0){};
+LUISA_STRUCT(psycles::luisa_backend::detail::VtPtexMipGpu,
+             packed_info, tiles_x, tiles_y, page_offset){};
 
 namespace psycles::luisa_backend::detail {
 
@@ -132,6 +157,8 @@ struct VtProbedSceneImage {
   bool force_direct{false};
   std::uint32_t texture_limit{0u};
   io::ProbedImageInfo probed{};
+  std::string source_path;
+  bool is_ptex{false};
 };
 
 struct VirtualTextureCacheStats {
@@ -320,6 +347,36 @@ public:
       luisa::float2,
       luisa::uint)>;
 
+  using SamplePtexCallable = luisa::compute::Callable<VtSampleResult(
+      luisa::compute::Buffer<VtPoolConfigGpu>,
+      luisa::compute::Buffer<VtImageDescGpu>,
+      luisa::compute::Buffer<VtPtexFaceGpu>,
+      luisa::compute::Buffer<VtPtexMipGpu>,
+      luisa::compute::Buffer<luisa::float4>,
+      luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::Buffer<luisa::uint>,
+      luisa::compute::BindlessArray,
+      luisa::uint,
+      luisa::uint,
+      luisa::uint,
+      luisa::float2,
+      luisa::float2,
+      luisa::float2)>;
+
+  using PreflightPtexDemandCallable = luisa::compute::Callable<void(
+      luisa::compute::Buffer<VtImageDescGpu>,
+      luisa::compute::Buffer<VtPtexFaceGpu>,
+      luisa::compute::Buffer<VtPtexMipGpu>,
+      luisa::compute::Buffer<luisa::uint>,
+      luisa::uint,
+      luisa::uint,
+      luisa::float2,
+      luisa::float2,
+      luisa::float2,
+      luisa::uint)>;
+
 
 private:
   std::unique_ptr<Impl> _impl;
@@ -346,6 +403,7 @@ public:
       const RenderTuningConfig &tuning = {});
 
   [[nodiscard]] bool has_virtual_images() const noexcept;
+  [[nodiscard]] bool has_ptex_images() const noexcept;
   [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept;
   [[nodiscard]] bool async_worker_enabled() const noexcept;
   [[nodiscard]] std::uint32_t async_batch_slots() const noexcept;
@@ -399,6 +457,24 @@ public:
       luisa::compute::UInt *miss_page_out,
       bool record_bitset = true) const noexcept;
 
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_const(
+      std::int32_t binding_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::UInt *miss_page_out,
+      bool record_bitset = true) const noexcept;
+
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_dynamic(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::UInt *miss_page_out,
+      bool record_bitset = true) const noexcept;
+
   void record_aux_miss(luisa::compute::Expr<luisa::uint> page_id) const noexcept;
   void record_preflight_demand_2d(
       luisa::compute::Expr<std::int32_t> image_texture_id,
@@ -406,6 +482,13 @@ public:
       luisa::compute::Expr<luisa::uint> weight) const noexcept;
   void record_preflight_demand_2d(
       luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy,
+      luisa::compute::Expr<luisa::uint> weight) const noexcept;
+  void record_preflight_demand_ptex(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
       luisa::compute::Expr<luisa::float2> uv,
       luisa::compute::Expr<luisa::float2> duv_dx,
       luisa::compute::Expr<luisa::float2> duv_dy,
@@ -478,6 +561,56 @@ public:
       const std::set<contract::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
       std::vector<std::uint32_t> &rebound_slots);
+};
+
+class DirectPtexStore final {
+public:
+  struct Impl;
+private:
+  std::unique_ptr<Impl> _impl;
+public:
+  DirectPtexStore(
+      luisa::compute::Device device,
+      luisa::compute::Stream &stream,
+      std::span<const VtProbedSceneImage> probed_images,
+      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+      LuisaTextureMipMode mip_mode,
+      std::uint32_t physical_tile_size,
+      std::vector<std::string> &diagnostics);
+  ~DirectPtexStore() noexcept;
+
+  [[nodiscard]] static std::shared_ptr<DirectPtexStore> create(
+      luisa::compute::Device &device,
+      luisa::compute::Stream &stream,
+      std::span<const VtProbedSceneImage> probed_images,
+      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+      LuisaTextureMipMode mip_mode,
+      std::uint32_t physical_tile_size,
+      std::vector<std::string> &diagnostics);
+
+  [[nodiscard]] bool has_ptex_images() const noexcept;
+  [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept;
+  [[nodiscard]] std::uint64_t allocated_vram_bytes() const noexcept;
+  [[nodiscard]] std::uint64_t total_pages() const noexcept;
+  [[nodiscard]] std::uint64_t total_const_faces() const noexcept;
+  [[nodiscard]] double pack_ms() const noexcept;
+  [[nodiscard]] double upload_ms() const noexcept;
+
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_const(
+      std::int32_t binding_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy) const noexcept;
+
+  [[nodiscard]] luisa::compute::Float4 sample_ptex_dynamic(
+      luisa::compute::Expr<std::int32_t> image_texture_id,
+      luisa::compute::Expr<luisa::uint> face_id,
+      luisa::compute::Expr<luisa::float2> uv,
+      luisa::compute::Expr<luisa::float2> duv_dx,
+      luisa::compute::Expr<luisa::float2> duv_dy) const noexcept;
 };
 
 } // namespace psycles::luisa_backend::detail

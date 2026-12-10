@@ -65,6 +65,8 @@ using UsdImageResolver = std::function<std::optional<contract::ImageId>(
 struct UsdMaterialLowerOptions {
     bool enable_ptex_textures{false};
     float meters_per_unit{1.0f};
+    bool albedo_only_override{false};
+    bool raw_ptex_only_override{false};
 };
 
 class UsdMaterialFrontend final : public ShaderGraphFrontend {

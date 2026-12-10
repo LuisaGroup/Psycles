@@ -36,10 +36,24 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
     const VirtualTextureCache::Impl::SourceImageEntry &src,
     bool build_mips) noexcept {
   DecodedSourcePayload out;
-  auto decoded = decode_scene_image(src.encoded_data, src.name);
+  if (src.is_ptex) {
+    out.ok = true;
+    return out;
+  }
+  std::optional<std::vector<std::uint8_t>> disk_bytes;
+  std::span<const std::uint8_t> encoded_span = src.encoded_data;
+  if (encoded_span.empty() && !src.source_path.empty()) {
+    disk_bytes = read_scene_image_file_bytes(src.source_path);
+    if (!disk_bytes) {
+      return out;
+    }
+    encoded_span = *disk_bytes;
+  }
+  auto decoded = decode_scene_image(encoded_span, src.name);
   if (!decoded) {
     return out;
   }
+  disk_bytes.reset();
   apply_scene_image_alpha(*decoded, src.alpha_type, src.color_space);
   downscale_scene_image_to_limit(*decoded, src.texture_limit);
   out.ok = true;
@@ -206,7 +220,8 @@ void VirtualTextureCache::Impl::enqueue_bg_decode(std::uint32_t source_index) no
     return;
   }
   const auto &src = _sources[source_index];
-  if (src.decoded || src.load_failed || src.encoded_data.empty()) {
+  if (src.decoded || src.load_failed || src.is_ptex ||
+      (src.encoded_data.empty() && src.source_path.empty())) {
     return;
   }
   ensure_bg_decode_workers_started();
@@ -306,7 +321,8 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
         continue;
       }
       const auto &s = _sources[i];
-      if (!s.decoded || s.decoded_bytes == 0ull || s.encoded_data.empty()) {
+      if (!s.decoded || s.decoded_bytes == 0ull || s.is_ptex ||
+          (s.encoded_data.empty() && s.source_path.empty())) {
         continue;
       }
       if (s.last_use_seq < best_seq) {
@@ -356,11 +372,41 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
   const auto &handles = scene.cycles_svm->compilation.images;
   const auto &bindings = scene.cycles_svm->image_bindings;
 
+  if (_has_ptex_images && !scene.direct_ptex_store && scene.cycles_svm) {
+    std::vector<VtProbedSceneImage> ptex_probed;
+    ptex_probed.reserve(_sources.size());
+    for (const auto &s : _sources) {
+      if (!s.is_ptex) {
+        continue;
+      }
+      ptex_probed.push_back(VtProbedSceneImage{
+          .id = s.id,
+          .name = s.name,
+          .alpha_type = s.alpha_type,
+          .color_space = s.color_space,
+          .load_failed = s.load_failed,
+          .force_direct = s.force_direct,
+          .texture_limit = s.texture_limit,
+          .probed = s.probed_info,
+          .source_path = s.source_path,
+          .is_ptex = true});
+    }
+    std::vector<std::string> ptex_diags;
+    scene.direct_ptex_store = DirectPtexStore::create(
+        scene.device, stream, ptex_probed,
+        scene.cycles_svm->compilation.images,
+        scene.cycles_svm->image_bindings,
+        _options.mip_mode, _physical_tile_size, ptex_diags);
+    for (const auto &msg : ptex_diags) {
+      LUISA_WARNING("{}", msg);
+    }
+  }
+
   if (_options.host_decoded_cache_budget_bytes == 0ull) {
     std::vector<std::uint32_t> pending_sources;
     for (std::uint32_t idx = 0u; idx < _sources.size(); ++idx) {
       const auto &src = _sources[idx];
-      if (!src.load_failed && !src.force_direct && !src.decoded) {
+      if (!src.load_failed && !src.force_direct && !src.decoded && !src.is_ptex) {
         pending_sources.push_back(idx);
       }
     }
@@ -369,7 +415,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
 
   for (std::uint32_t idx = 0u; idx < _sources.size(); ++idx) {
     auto &src = _sources[idx];
-    if (src.load_failed || src.force_direct) {
+    if (src.load_failed || src.force_direct || src.is_ptex) {
       continue;
     }
     decode_source_on_demand(idx);
@@ -440,7 +486,7 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     }
     const auto src_idx = it->second;
     auto &src = _sources[src_idx];
-    if (src.load_failed || src.force_direct) {
+    if (src.load_failed || src.force_direct || src.is_ptex) {
       continue;
     }
     decode_source_on_demand(src_idx);

@@ -33,6 +33,8 @@ struct UsdLoadOptions {
     std::string curves_elements;
     std::string instancers_elements;
     std::optional<Vec3f> debug_foliage_color;
+    bool albedo_only_override{false};
+    bool raw_ptex_only_override{false};
 };
 
 struct UsdLoadStats {
