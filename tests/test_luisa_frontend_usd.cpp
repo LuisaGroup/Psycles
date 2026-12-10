@@ -616,6 +616,385 @@ def Xform "World"
             expect(mean_lum(merged_frame) > 0.01, "merged OpenUSD rendered black");
         }
 
+        // Test A: Shading normals (indexed faceVarying primvars:normals) + hard cube edges under
+        // non-uniform mirror transform scale = (-2, 1, 0.5) (det < 0), both merged and unmerged.
+        {
+            const fs::path norm_usda = tmp_dir / "normals_mirror_test.usda";
+            {
+                std::ofstream nf(norm_usda);
+                nf << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.5, 0.5, 0.5)
+        float inputs:intensity = 1.0
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 35.0
+        float horizontalAperture = 36.0
+        float verticalAperture = 36.0
+        float2 clippingRange = (0.1, 100.0)
+        double3 xformOp:translate = (0, 0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "SmoothIndexedGrid"
+    {
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-1.0, 0, 0)
+        float3 xformOp:scale = (-2.0, 1.0, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [
+            (-0.35, -0.35, 0.0), (0.35, -0.35, 0.0), (0.35, 0.35, 0.0), (-0.35, 0.35, 0.0)
+        ]
+        normal3f[] primvars:normals = [
+            (0.4, 0.4, 1.0), (-0.4, -0.4, 1.0), (-0.4, 0.4, 1.0), (0.4, -0.4, 1.0)
+        ] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:normals:indices = [1, 3, 0, 2]
+    }
+
+    def Mesh "HardMirroredCube"
+    {
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (1.0, 0, 0)
+        float3 xformOp:scale = (-2.0, 1.0, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [
+            0, 3, 2, 1,
+            4, 5, 6, 7,
+            0, 1, 5, 4,
+            1, 2, 6, 5,
+            2, 3, 7, 6,
+            3, 0, 4, 7
+        ]
+        point3f[] points = [
+            (-0.35, -0.35, -0.35), (0.35, -0.35, -0.35), (0.35, 0.35, -0.35), (-0.35, 0.35, -0.35),
+            (-0.35, -0.35,  0.35), (0.35, -0.35,  0.35), (0.35, 0.35,  0.35), (-0.35, 0.35,  0.35)
+        ]
+        normal3f[] primvars:normals = [
+            (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1),
+            (0, 0,  1), (0, 0,  1), (0, 0,  1), (0, 0,  1),
+            (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0),
+            (1,  0, 0), (1,  0, 0), (1,  0, 0), (1,  0, 0),
+            (0,  1, 0), (0,  1, 0), (0,  1, 0), (0,  1, 0),
+            (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)
+        ] (
+            interpolation = "faceVarying"
+        )
+    }
+}
+)usda";
+            }
+
+            for (const bool merge_flag : {false, true}) {
+                UsdSceneSession nusd;
+                UsdLoadOptions nopts;
+                nopts.merge_static_meshes = merge_flag;
+                nopts.camera_name = "MainCam";
+                nopts.subdiv_level = 0;
+                const auto nres = nusd.load_usd_file(norm_usda, nopts);
+                expect(nres.ok, "normals_mirror_test load failed");
+                auto ncompiled = renderer.compile_scene(nusd.snapshot());
+                expect(ncompiled.ok() && ncompiled.scene != nullptr,
+                       "normals_mirror_test compile failed");
+                RenderSettings nset{
+                    .full_extent = {.width = 64u, .height = 64u},
+                    .seed = 11u,
+                    .pixel_filter = PixelFilter::box,
+                    .filter_width = 1.0f,
+                    .passes = {
+                        PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u},
+                        PassRequest{.kind = PassKind::normal, .name = "Normal", .channels = 3u},
+                        PassRequest{.kind = PassKind::geometric_normal, .name = "GeometricNormal", .channels = 3u}}};
+                auto nsess = renderer.create_session(*ncompiled.scene, nset);
+                expect(nsess != nullptr, "normals_mirror_test session failed");
+                psycles::io::MemoryOutputSink nsink;
+                expect(nsess->render_samples(
+                           SampleRange{.first = 0u, .count = 16u, .offset = 0u, .total = 16u},
+                           nsink),
+                       "normals_mirror_test render failed");
+                const auto *nrm_p = nsink.find(PassKind::normal);
+                const auto *gnrm_p = nsink.find(PassKind::geometric_normal);
+                expect(nrm_p != nullptr && gnrm_p != nullptr,
+                       "normals_mirror_test missing Normal/GeometricNormal passes");
+                double smooth_diff_sum = 0.0;
+                std::size_t smooth_hits = 0u;
+                double left_nx_sum = 0.0, right_nx_sum = 0.0;
+                std::size_t left_hits = 0u, right_hits = 0u;
+                double cube_diff_max = 0.0;
+                std::size_t cube_hits = 0u;
+                for (std::uint32_t y = 29u; y <= 34u; ++y) {
+                    for (std::uint32_t x = 13u; x <= 26u; ++x) {
+                        const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 3u;
+                        const float gx = gnrm_p->pixels[idx + 0u];
+                        const float gy = gnrm_p->pixels[idx + 1u];
+                        const float gz = gnrm_p->pixels[idx + 2u];
+                        const float nx = nrm_p->pixels[idx + 0u];
+                        const float ny = nrm_p->pixels[idx + 1u];
+                        const float nz = nrm_p->pixels[idx + 2u];
+                        expect(std::isfinite(gx) && std::isfinite(nx), "nonfinite normal pixel");
+                        const float g2 = gx * gx + gy * gy + gz * gz;
+                        const float n2 = nx * nx + ny * ny + nz * nz;
+                        expect(g2 > 0.9f && n2 > 0.9f, "smooth grid interior missed geometry");
+                        expect(gy < -0.95f && (nx * gx + ny * gy + nz * gz) > 0.5f,
+                               "smooth grid outward/winding normal inconsistent with camera");
+                        const double dn = std::sqrt(
+                            (nx - gx) * (nx - gx) + (ny - gy) * (ny - gy) + (nz - gz) * (nz - gz));
+                        smooth_diff_sum += dn;
+                        ++smooth_hits;
+                        if (x <= 18u) { left_nx_sum += nx; ++left_hits; }
+                        if (x >= 21u) { right_nx_sum += nx; ++right_hits; }
+                    }
+                    for (std::uint32_t x = 38u; x <= 49u; ++x) {
+                        const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 3u;
+                        const float gx = gnrm_p->pixels[idx + 0u];
+                        const float gy = gnrm_p->pixels[idx + 1u];
+                        const float gz = gnrm_p->pixels[idx + 2u];
+                        const float nx = nrm_p->pixels[idx + 0u];
+                        const float ny = nrm_p->pixels[idx + 1u];
+                        const float nz = nrm_p->pixels[idx + 2u];
+                        const float g2 = gx * gx + gy * gy + gz * gz;
+                        const float n2 = nx * nx + ny * ny + nz * nz;
+                        expect(g2 > 0.9f && n2 > 0.9f, "hard cube interior missed geometry");
+                        expect(gy < -0.95f && ny < -0.95f,
+                               "hard cube outward normal flipped under negative scale");
+                        const double dn = std::sqrt(
+                            (nx - gx) * (nx - gx) + (ny - gy) * (ny - gy) + (nz - gz) * (nz - gz));
+                        cube_diff_max = std::max(cube_diff_max, dn);
+                        ++cube_hits;
+                    }
+                }
+                expect(smooth_hits >= 40u && cube_hits >= 40u, "insufficient interior test hits");
+                expect(smooth_diff_sum / static_cast<double>(smooth_hits) > 0.05,
+                       "indexed smooth shading normals did not diverge from Ng");
+                // Under scale.x = -2, left side has x_local > 0 -> M^{-T} gives negative Nx; right side positive Nx.
+                expect(left_hits > 0u && right_hits > 0u &&
+                           (left_nx_sum / static_cast<double>(left_hits)) < -0.04 &&
+                           (right_nx_sum / static_cast<double>(right_hits)) > 0.04,
+                       "smooth shading normals failed (M^-1)^T inverse-transpose mirror check");
+                expect(cube_diff_max < 1.0e-3,
+                       "hard-edged cube did not preserve flat N == Ng");
+            }
+        }
+
+        // Test B: Catmull-Clark subdiv level=2 with creases + Ptex face/UV + scheme=none isolation.
+        {
+            const fs::path cc_usda = tmp_dir / "catmull_clark_test.usda";
+            {
+                std::ofstream cf(cc_usda);
+                cf << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.5, 0.5, 0.5)
+        float inputs:intensity = 1.0
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 35.0
+        float horizontalAperture = 36.0
+        float verticalAperture = 36.0
+        float2 clippingRange = (0.1, 100.0)
+        double3 xformOp:translate = (0, 0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "SmoothCreasedCube"
+    {
+        uniform token subdivisionScheme = "catmullClark"
+        uniform token interpolateBoundary = "edgeAndCorner"
+        double3 xformOp:translate = (-0.9, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [
+            0, 3, 2, 1,
+            4, 5, 6, 7,
+            0, 1, 5, 4,
+            1, 2, 6, 5,
+            2, 3, 7, 6,
+            3, 0, 4, 7
+        ]
+        int[] creaseIndices = [0, 3, 2, 1, 0]
+        int[] creaseLengths = [5]
+        float[] creaseSharpnesses = [10.0]
+        point3f[] points = [
+            (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5),
+            (-0.5, -0.5,  0.5), (0.5, -0.5,  0.5), (0.5, 0.5,  0.5), (-0.5, 0.5,  0.5)
+        ]
+    }
+
+    def Mesh "NoneCube"
+    {
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (0.9, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [
+            0, 3, 2, 1,
+            4, 5, 6, 7,
+            0, 1, 5, 4,
+            1, 2, 6, 5,
+            2, 3, 7, 6,
+            3, 0, 4, 7
+        ]
+        point3f[] points = [
+            (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5),
+            (-0.5, -0.5,  0.5), (0.5, -0.5,  0.5), (0.5, 0.5,  0.5), (-0.5, 0.5,  0.5)
+        ]
+    }
+}
+)usda";
+            }
+            UsdSceneSession cc_usd;
+            UsdLoadOptions cc_opts;
+            cc_opts.merge_static_meshes = false;
+            cc_opts.camera_name = "MainCam";
+            cc_opts.subdiv_level = 2;
+            const auto cc_res = cc_usd.load_usd_file(cc_usda, cc_opts);
+            expect(cc_res.ok, "catmull_clark_test load failed");
+            const auto &cc_snap = cc_usd.snapshot();
+
+            const auto none_iid = cc_usd.find_instance("/World/NoneCube");
+            const auto cc_iid = cc_usd.find_instance("/World/SmoothCreasedCube");
+            expect(none_iid.has_value() && cc_iid.has_value(), "missing Test B instances");
+            const auto &none_mesh = cc_snap.geometries.at(cc_snap.instances.at(*none_iid).geometry);
+            const auto &cc_mesh = cc_snap.geometries.at(cc_snap.instances.at(*cc_iid).geometry);
+
+            expect(none_mesh.triangles.size() == 12u, "NoneCube must remain 12 tris");
+            expect(cc_mesh.triangles.size() == 192u, "SmoothCreasedCube level=2 expected 192 tris");
+            expect(cc_mesh.normals.values.size() == 192u * 3u, "SmoothCreasedCube missing corner normals");
+            expect(cc_mesh.triangle_ptex_face_id.size() == 192u, "missing triangle_ptex_face_id");
+            expect(cc_mesh.ptex_uv.values.size() == 192u * 3u, "missing ptex_uv corners");
+
+            std::array<std::uint32_t, 6u> per_face_tris{};
+            std::array<psycles::Vec2f, 6u> min_uv{
+                psycles::Vec2f{2.f, 2.f}, psycles::Vec2f{2.f, 2.f}, psycles::Vec2f{2.f, 2.f},
+                psycles::Vec2f{2.f, 2.f}, psycles::Vec2f{2.f, 2.f}, psycles::Vec2f{2.f, 2.f}};
+            std::array<psycles::Vec2f, 6u> max_uv{
+                psycles::Vec2f{-1.f, -1.f}, psycles::Vec2f{-1.f, -1.f}, psycles::Vec2f{-1.f, -1.f},
+                psycles::Vec2f{-1.f, -1.f}, psycles::Vec2f{-1.f, -1.f}, psycles::Vec2f{-1.f, -1.f}};
+            std::size_t creased_back_flat = 0u;
+            std::size_t uncreased_front_smooth = 0u;
+            for (std::size_t ti = 0u; ti < 192u; ++ti) {
+                const std::uint32_t pid = cc_mesh.triangle_ptex_face_id[ti];
+                expect(pid < 6u, "unexpected ptex face id >= 6");
+                ++per_face_tris[pid];
+                for (std::size_t k = 0u; k < 3u; ++k) {
+                    const psycles::Vec2f uv = cc_mesh.ptex_uv.values[ti * 3u + k];
+                    expect(uv.x >= -1e-5f && uv.x <= 1.0f + 1e-5f &&
+                               uv.y >= -1e-5f && uv.y <= 1.0f + 1e-5f,
+                           "ptex_uv out of [0,1]^2");
+                    min_uv[pid].x = std::min(min_uv[pid].x, uv.x);
+                    min_uv[pid].y = std::min(min_uv[pid].y, uv.y);
+                    max_uv[pid].x = std::max(max_uv[pid].x, uv.x);
+                    max_uv[pid].y = std::max(max_uv[pid].y, uv.y);
+                }
+                if (pid == 0u) {
+                    expect(cc_mesh.triangle_smooth[ti] == 0u,
+                           "creased back face (pid=0) should preserve flat normals across crease");
+                    ++creased_back_flat;
+                } else if (pid == 1u) {
+                    if (cc_mesh.triangle_smooth[ti] == 1u) {
+                        ++uncreased_front_smooth;
+                    }
+                }
+            }
+            for (std::size_t f = 0u; f < 6u; ++f) {
+                expect(per_face_tris[f] == 32u, "expected 32 tris per subdivided quad face");
+                expect(std::abs(min_uv[f].x) < 1e-5f && std::abs(min_uv[f].y) < 1e-5f &&
+                           std::abs(max_uv[f].x - 1.0f) < 1e-5f && std::abs(max_uv[f].y - 1.0f) < 1e-5f,
+                       "subdivided Ptex UV bounds did not cover [0,1]^2");
+            }
+            expect(creased_back_flat == 32u && uncreased_front_smooth == 32u,
+                   "creased face flatness vs uncreased face smoothness mismatch");
+
+            auto cc_compiled = renderer.compile_scene(cc_snap);
+            expect(cc_compiled.ok() && cc_compiled.scene != nullptr,
+                   "catmull_clark_test compile failed");
+            RenderSettings cc_rset{
+                .full_extent = {.width = 64u, .height = 64u},
+                .seed = 17u,
+                .pixel_filter = PixelFilter::box,
+                .filter_width = 1.0f,
+                .passes = {
+                    PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u},
+                    PassRequest{.kind = PassKind::normal, .name = "Normal", .channels = 3u},
+                    PassRequest{.kind = PassKind::geometric_normal, .name = "GeometricNormal", .channels = 3u}}};
+            auto cc_sess = renderer.create_session(*cc_compiled.scene, cc_rset);
+            expect(cc_sess != nullptr, "catmull_clark_test session failed");
+            psycles::io::MemoryOutputSink cc_sink;
+            expect(cc_sess->render_samples(
+                       SampleRange{.first = 0u, .count = 16u, .offset = 0u, .total = 16u},
+                       cc_sink),
+                   "catmull_clark_test render failed");
+            const auto *cc_n = cc_sink.find(PassKind::normal);
+            const auto *cc_g = cc_sink.find(PassKind::geometric_normal);
+            expect(cc_n != nullptr && cc_g != nullptr,
+                   "catmull_clark_test missing normal passes");
+            double cc_diff_sum = 0.0;
+            std::size_t cc_hits = 0u;
+            double none_diff_max = 0.0;
+            std::size_t none_hits = 0u;
+            for (std::uint32_t y = 26u; y <= 38u; ++y) {
+                for (std::uint32_t x = 16u; x <= 26u; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 3u;
+                    const float gx = cc_g->pixels[idx + 0u];
+                    const float gy = cc_g->pixels[idx + 1u];
+                    const float gz = cc_g->pixels[idx + 2u];
+                    if (gx * gx + gy * gy + gz * gz > 0.5f) {
+                        const float nx = cc_n->pixels[idx + 0u];
+                        const float ny = cc_n->pixels[idx + 1u];
+                        const float nz = cc_n->pixels[idx + 2u];
+                        cc_diff_sum += std::sqrt(
+                            (nx - gx) * (nx - gx) + (ny - gy) * (ny - gy) + (nz - gz) * (nz - gz));
+                        ++cc_hits;
+                    }
+                }
+                for (std::uint32_t x = 38u; x <= 48u; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 3u;
+                    const float gx = cc_g->pixels[idx + 0u];
+                    const float gy = cc_g->pixels[idx + 1u];
+                    const float gz = cc_g->pixels[idx + 2u];
+                    if (gx * gx + gy * gy + gz * gz > 0.5f) {
+                        const float nx = cc_n->pixels[idx + 0u];
+                        const float ny = cc_n->pixels[idx + 1u];
+                        const float nz = cc_n->pixels[idx + 2u];
+                        none_diff_max = std::max(
+                            none_diff_max,
+                            std::sqrt(static_cast<double>(
+                                (nx - gx) * (nx - gx) + (ny - gy) * (ny - gy) + (nz - gz) * (nz - gz))));
+                        ++none_hits;
+                    }
+                }
+            }
+            expect(cc_hits >= 40u && none_hits >= 40u, "insufficient Test B cube hits");
+            expect(cc_diff_sum / static_cast<double>(cc_hits) > 0.05,
+                   "Catmull-Clark SmoothCreasedCube front face did not produce smooth limit normals");
+            expect(none_diff_max < 1.0e-3, "NoneCube unexpectedly smoothed normals");
+        }
+
         std::error_code ec;
         fs::remove_all(tmp_dir, ec);
         std::cout << "[PASS] openusd_stage_loader (" << backend

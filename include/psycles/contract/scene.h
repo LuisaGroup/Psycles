@@ -313,6 +313,10 @@ struct TriangleMeshDesc {
     // Optional per-triangle Ptex quad mapping: packed (ptex_face_id << 1) | tri_in_quad
     // (0 for first triangle of a quad, 1 for second triangle of a split quad).
     std::vector<std::uint32_t> triangle_ptex_face_data;
+    // Explicit per-triangle Ptex base face ID and corner Ptex (u, v) coordinates
+    // (preserved across triangulation, winding flips, Catmull-Clark subdiv, and merging).
+    std::vector<std::uint32_t> triangle_ptex_face_id;
+    MeshAttribute<Vec2f> ptex_uv;
     // Face-domain ATTR_STD_RANDOM_PER_ISLAND values, already hashed with the
     // Cycles hash. This must not be interpolated across a triangle.
     std::vector<float> triangle_random_per_island;

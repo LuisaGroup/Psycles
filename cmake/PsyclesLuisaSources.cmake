@@ -14,6 +14,7 @@ set(PSYCLES_FRONTEND_BLENDER_SOURCES
     src/adapter/blender_scene_json.cpp)
 
 set(PSYCLES_FRONTEND_USD_SOURCES
+    src/frontend_usd/catmull_clark_subdiv.cpp
     src/frontend_usd/openusd_stage_loader.cpp
     src/frontend_usd/usd_scene_loader.cpp
     src/frontend_usd/usd_space.cpp

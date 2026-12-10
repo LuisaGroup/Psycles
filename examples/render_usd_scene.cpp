@@ -457,6 +457,7 @@ struct CliArgs {
     bool load_payloads{true};
     bool use_light_tree{true};
     bool inspect_prims{false};
+    std::filesystem::path inspect_ptex_path;
     std::string curves_elements;
     std::string instancers_elements;
     std::optional<Vec3f> debug_foliage_color;
@@ -602,6 +603,10 @@ void print_usage(const char *argv0) {
             args.instancers_elements.append(*v);
         } else if (a == "--inspect-prims") {
             args.inspect_prims = true;
+        } else if (a == "--inspect-ptex") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.inspect_ptex_path = *v;
         } else if (a == "--debug-foliage-color") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -673,7 +678,7 @@ void print_usage(const char *argv0) {
             return false;
         }
     }
-    if (args.usd_path.empty()) {
+    if (args.usd_path.empty() && args.inspect_ptex_path.empty()) {
         print_usage(argv[0]);
         return false;
     }
@@ -689,6 +694,15 @@ int main(int argc, char **argv) {
     CliArgs args;
     if (!parse_cli(argc, argv, args)) {
         return EXIT_FAILURE;
+    }
+
+    if (!args.inspect_ptex_path.empty()) {
+        std::string err;
+        if (!inspect_ptex_file(args.inspect_ptex_path, std::cout, &err)) {
+            std::cerr << "ERROR inspecting Ptex: " << err << '\n';
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
     }
 
     if (args.inspect_prims) {

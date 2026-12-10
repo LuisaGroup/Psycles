@@ -22,7 +22,7 @@ struct UsdLoadOptions {
     bool include_volumes{false};
     bool enable_ptex_textures{false};
     bool enable_displacement{false};
-    int subdiv_level{-1};
+    int subdiv_level{0};
     bool flat_cage{false};
     bool load_payloads{true};
     bool merge_static_meshes{true};
@@ -145,6 +145,11 @@ public:
 [[nodiscard]] bool inspect_usd_prims(
     const std::filesystem::path &usd_path,
     std::string_view element_filter,
+    std::ostream &out,
+    std::string *error = nullptr);
+
+[[nodiscard]] bool inspect_ptex_file(
+    const std::filesystem::path &ptex_path,
     std::ostream &out,
     std::string *error = nullptr);
 

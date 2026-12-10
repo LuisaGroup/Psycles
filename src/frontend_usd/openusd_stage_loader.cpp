@@ -1,3 +1,5 @@
+#include "catmull_clark_subdiv.h"
+
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
 #include <psycles/compiler/direct_material_builder.h>
@@ -106,6 +108,10 @@
 #endif
 
 #endif// PSYCLES_HAS_OPENUSD
+
+#ifdef PSYCLES_HAS_PTEX
+#include <Ptexture.h>
+#endif
 
 namespace psycles::frontend_usd {
 
@@ -682,6 +688,8 @@ struct MeshBucket {
     std::map<MaterialId, std::uint32_t> slot_lookup;
     bool has_normals{false};
     bool has_uvs{false};
+    bool has_ptex_face_id{false};
+    bool has_ptex_uv{false};
 };
 
 struct MergeBucketKey {
@@ -690,6 +698,8 @@ struct MergeBucketKey {
     std::int32_t cz{};
     bool has_normals{};
     bool has_uvs{};
+    bool has_ptex_face_id{};
+    bool has_ptex_uv{};
 
     [[nodiscard]] auto operator<=>(const MergeBucketKey &) const = default;
 };
@@ -699,6 +709,8 @@ struct ProtoBucket {
     std::vector<MaterialId> default_material_slots;
     bool has_normals{false};
     bool has_uvs{false};
+    bool has_ptex_face_id{false};
+    bool has_ptex_uv{false};
 };
 
 struct ProtoSubSlot {
@@ -920,6 +932,15 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
         vol_out = get_vol(pxr::TfToken{});
     }
 
+    auto get_disp = [&](const pxr::TfToken &ctx) {
+        return ctx.IsEmpty() ? mat.GetDisplacementOutput()
+                             : mat.GetDisplacementOutput(ctx);
+    };
+    pxr::UsdShadeOutput disp_out = get_disp(kRi);
+    if (!disp_out || !disp_out.HasConnectedSource()) {
+        disp_out = get_disp(pxr::TfToken{});
+    }
+
     if ((!surf_out || !surf_out.HasConnectedSource()) &&
         (!vol_out || !vol_out.HasConnectedSource())) {
         return false;
@@ -1025,6 +1046,14 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
             net.volume_output = enqueue_source(src, src_name);
         }
     }
+    if (disp_out && disp_out.HasConnectedSource()) {
+        pxr::UsdShadeConnectableAPI src;
+        pxr::TfToken src_name;
+        pxr::UsdShadeAttributeType src_type{};
+        if (disp_out.GetConnectedSource(&src, &src_name, &src_type)) {
+            net.displacement_output = enqueue_source(src, src_name);
+        }
+    }
 
     for (std::size_t idx = 0u; idx < worklist.size(); ++idx) {
         const pxr::UsdPrim &sprim = worklist[idx];
@@ -1044,7 +1073,8 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
             sid != "PxrVolume" && sid != "PxrColorCorrect" &&
             sid != "PxrBlend" && sid != "PxrToFloat3" &&
             sid != "PxrBump" && sid != "PxrPtexture" &&
-            sid != "HwPtexTexture_1") {
+            sid != "HwPtexTexture_1" &&
+            sid != "PxrDisplace" && sid != "PxrDispTransform") {
             unknown_shaders.insert(sid);
         }
 
@@ -1068,6 +1098,126 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
     }
 
     return net.surface_output.has_value() || net.volume_output.has_value();
+}
+
+[[nodiscard]] PtexDisplacementSpec extract_displacement_spec_from_network(
+    const UsdShaderNetwork &net,
+    const std::filesystem::path &stage_dir) {
+    PtexDisplacementSpec spec;
+    auto resolve_input = [&](const UsdShaderInput *in) -> const UsdShaderInput * {
+        const UsdShaderInput *cur = in;
+        int guard = 0;
+        while (cur != nullptr && cur->connection &&
+               (cur->connection->node.empty() || cur->connection->node == "__material__") &&
+               guard++ < 8) {
+            const auto it = net.material_inputs.find(cur->connection->output);
+            cur = (it != net.material_inputs.end()) ? &it->second : nullptr;
+        }
+        return cur;
+    };
+    auto find_in = [&](const UsdShaderNode &n, std::initializer_list<std::string_view> names)
+        -> const UsdShaderInput * {
+        for (const auto nm : names) {
+            if (const auto it = n.inputs.find(nm); it != n.inputs.end()) {
+                return &it->second;
+            }
+        }
+        return nullptr;
+    };
+    auto read_float = [&](const UsdShaderInput *in) -> std::optional<float> {
+        const auto *r = resolve_input(in);
+        if (r == nullptr || !r->value) return std::nullopt;
+        if (const auto *f = std::get_if<float>(&*r->value)) return *f;
+        if (const auto *d = std::get_if<double>(&*r->value)) return static_cast<float>(*d);
+        if (const auto *i = std::get_if<std::int64_t>(&*r->value)) return static_cast<float>(*i);
+        return std::nullopt;
+    };
+    auto read_int = [&](const UsdShaderInput *in) -> std::optional<int> {
+        const auto *r = resolve_input(in);
+        if (r == nullptr || !r->value) return std::nullopt;
+        if (const auto *i = std::get_if<std::int64_t>(&*r->value)) return static_cast<int>(*i);
+        if (const auto *f = std::get_if<float>(&*r->value)) return static_cast<int>(*f);
+        return std::nullopt;
+    };
+    auto read_path = [&](const UsdShaderInput *in) -> std::filesystem::path {
+        const auto *r = resolve_input(in);
+        if (r == nullptr || !r->value) return {};
+        std::string raw;
+        if (const auto *a = std::get_if<UsdShaderAsset>(&*r->value)) raw = a->path;
+        else if (const auto *s = std::get_if<std::string>(&*r->value)) raw = *s;
+        if (raw.empty()) return {};
+        std::filesystem::path p{raw};
+        if (p.is_relative() && !stage_dir.empty()) p = stage_dir / p;
+        p = p.lexically_normal();
+        return is_apple_double(p) ? std::filesystem::path{} : p;
+    };
+
+    auto collect_disp_terms = [&](auto &self, const UsdShaderConnection &conn, int depth) -> void {
+        if (depth > 8 || conn.node.empty() || conn.node == "__material__") return;
+        const auto *node = net.find_node(conn.node);
+        if (node == nullptr) return;
+        if (node->shader_id == "PxrPtexture" || node->shader_id == "HwPtexTexture_1") {
+            const auto p = read_path(find_in(*node, {"filename", "file"}));
+            if (!p.empty()) {
+                spec.multiply_terms.push_back(PtexDisplacementTerm{.ptex_path = p});
+            }
+        } else if (node->shader_id == "PxrBlend") {
+            const auto *top_in = resolve_input(find_in(*node, {"topRGB", "top"}));
+            const auto *bot_in = resolve_input(find_in(*node, {"bottomRGB", "bottom"}));
+            if (top_in != nullptr && top_in->connection) {
+                self(self, *top_in->connection, depth + 1);
+            }
+            if (bot_in != nullptr && bot_in->connection) {
+                self(self, *bot_in->connection, depth + 1);
+            }
+        } else if (node->shader_id == "PxrDispTransform") {
+            if (const auto rm = read_int(find_in(*node, {"dispRemapMode"}))) spec.remap_mode = *rm;
+            if (const auto dc = read_float(find_in(*node, {"dispCenter", "dispOffset"}))) spec.center = *dc;
+            if (const auto dh = read_float(find_in(*node, {"dispHeight"}))) spec.height = *dh;
+            if (const auto dd = read_float(find_in(*node, {"dispDepth"}))) spec.depth = *dd;
+            const auto *sc_in = resolve_input(find_in(*node, {"dispScalar", "dispVector"}));
+            if (sc_in != nullptr && sc_in->connection) {
+                self(self, *sc_in->connection, depth + 1);
+            }
+        }
+    };
+
+    if (net.displacement_output) {
+        if (const auto *disp_node = net.find_node(net.displacement_output->node);
+            disp_node != nullptr && disp_node->shader_id == "PxrDisplace") {
+            if (const auto amt = read_float(find_in(*disp_node, {"dispAmount", "dispScale"}))) {
+                spec.amount = *amt;
+            }
+            if (const auto *sc_in = resolve_input(find_in(*disp_node, {"dispScalar"}));
+                sc_in != nullptr && sc_in->connection) {
+                collect_disp_terms(collect_disp_terms, *sc_in->connection, 0);
+            }
+        } else {
+            collect_disp_terms(collect_disp_terms, *net.displacement_output, 0);
+        }
+    }
+
+    if (std::abs(spec.amount) <= 1.0e-7f) {
+        if (const auto it = net.material_inputs.find("dispScale"); it != net.material_inputs.end()) {
+            if (const auto amt = read_float(&it->second)) spec.amount = *amt;
+        }
+    }
+    if (const auto it = net.material_inputs.find("dispOffset"); it != net.material_inputs.end()) {
+        if (const auto dc = read_float(&it->second)) spec.center = *dc;
+    }
+    if (const auto it = net.material_inputs.find("dispRemapMode"); it != net.material_inputs.end()) {
+        if (const auto rm = read_int(&it->second)) spec.remap_mode = *rm;
+    }
+    if (spec.multiply_terms.empty()) {
+        if (const auto it = net.material_inputs.find("displacementMap"); it != net.material_inputs.end()) {
+            const auto p = read_path(&it->second);
+            if (!p.empty()) {
+                spec.multiply_terms.push_back(PtexDisplacementTerm{.ptex_path = p});
+            }
+        }
+    }
+    spec.enabled = (std::abs(spec.amount) > 1.0e-7f && !spec.multiply_terms.empty());
+    return spec;
 }
 
 }// namespace
@@ -1226,13 +1376,18 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     };
 
     std::unordered_map<std::string, contract::MaterialId> material_cache;
+    std::unordered_map<std::string, PtexDisplacementSpec> material_disp_cache;
     std::unordered_map<std::string, contract::MaterialId> lowered_material_cache;
     std::set<std::string> unknown_shaders;
 
     pxr::UsdShadeMaterialBindingAPI::BindingsCache mat_bindings_cache;
     pxr::UsdShadeMaterialBindingAPI::CollectionQueryCache mat_col_cache;
 
-    auto resolve_bound_material = [&](const pxr::UsdPrim &prim) -> contract::MaterialId {
+    struct ResolvedBoundMaterial {
+        contract::MaterialId id{};
+        PtexDisplacementSpec disp{};
+    };
+    auto resolve_bound_material = [&](const pxr::UsdPrim &prim) -> ResolvedBoundMaterial {
         const pxr::UsdShadeMaterial bound =
             pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
                 &mat_bindings_cache, &mat_col_cache);
@@ -1241,24 +1396,29 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             const std::string mpath =
                 bound ? bound.GetPrim().GetPath().GetString() : std::string{};
             if (is_foliage_debug_match(ppath) || is_foliage_debug_match(mpath)) {
-                return *foliage_debug_mat_id;
+                return {*foliage_debug_mat_id, {}};
             }
         }
         if (!bound) {
-            return default_mat_id;
+            return {default_mat_id, {}};
         }
         const std::string mat_path = bound.GetPrim().GetPath().GetString();
         UsdShaderNetwork net;
         std::string ov_sig;
         if (!extract_usd_shader_network(
                 bound, &prim, stage_dir, net, ov_sig, unknown_shaders)) {
-            return default_mat_id;
+            return {default_mat_id, {}};
         }
         const std::string cache_key = mat_path + ov_sig;
         if (const auto it = material_cache.find(cache_key);
             it != material_cache.end()) {
-            return it->second;
+            const auto dit = material_disp_cache.find(cache_key);
+            return {it->second,
+                    dit != material_disp_cache.end() ? dit->second : PtexDisplacementSpec{}};
         }
+        const PtexDisplacementSpec disp_spec =
+            extract_displacement_spec_from_network(net, stage_dir);
+        material_disp_cache.emplace(cache_key, disp_spec);
         const UsdMaterialLowerOptions lower_opts{
             .enable_ptex_textures = options.enable_ptex_textures,
             .meters_per_unit = _space.meters_per_unit};
@@ -1271,7 +1431,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 }
             }
             material_cache.emplace(cache_key, default_mat_id);
-            return default_mat_id;
+            return {default_mat_id, disp_spec};
         }
         const std::string mat_sig = canonical_material_signature(*res.material);
         if (const auto lit = lowered_material_cache.find(mat_sig);
@@ -1279,7 +1439,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             const contract::MaterialId existing_mid = lit->second;
             _material_ids.try_emplace(mat_path, existing_mid);
             material_cache.emplace(cache_key, existing_mid);
-            return existing_mid;
+            return {existing_mid, disp_spec};
         }
         const contract::MaterialId mid{_next_id++};
         delta.emplace<contract::UpsertMaterial>(mid, std::move(*res.material));
@@ -1287,16 +1447,37 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         _material_ids.try_emplace(mat_path, mid);
         material_cache.emplace(cache_key, mid);
         ++out.stats.emitted_materials;
-        return mid;
+        return {mid, disp_spec};
     };
+
+    struct PtexCacheGuard {
+        void *ptr{nullptr};
+        ~PtexCacheGuard() {
+#ifdef PSYCLES_HAS_PTEX
+            if (ptr != nullptr) {
+                static_cast<Ptex::PtexCache *>(ptr)->release();
+                ptr = nullptr;
+            }
+#endif
+        }
+    } disp_ptex_cache_guard;
+#ifdef PSYCLES_HAS_PTEX
+    if (options.enable_displacement) {
+        disp_ptex_cache_guard.ptr =
+            Ptex::PtexCache::create(32, 128ull * 1024ull * 1024ull, false);
+    }
+#endif
 
     std::unordered_map<std::string, contract::GeometryId> prototype_geometries;
     std::unordered_map<std::string, ProtoGroup> proto_groups;
     std::map<MergeBucketKey, std::vector<MeshBucket>> merge_buckets;
+    std::uint64_t subdiv_added_tris = 0u;
 
     auto convert_mesh_data = [&](const pxr::UsdGeomMesh &mesh_prim,
                                  const Mat4f *bake_transform,
+                                 const Mat4f &world_for_size,
                                  contract::MaterialId mat_id,
+                                 const PtexDisplacementSpec &disp_spec,
                                  contract::TriangleMeshDesc &dst_mesh) -> bool {
         pxr::VtArray<pxr::GfVec3f> points;
         if (!mesh_prim.GetPointsAttr().Get(&points) || points.empty()) {
@@ -1314,6 +1495,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         mesh_prim.GetOrientationAttr().Get(&orient);
         const bool is_left_handed =
             (orient == pxr::UsdGeomTokens->leftHanded);
+
+        pxr::TfToken subdiv_scheme = pxr::UsdGeomTokens->catmullClark;
+        mesh_prim.GetSubdivisionSchemeAttr().Get(&subdiv_scheme);
+        const bool is_catmull_clark =
+            (subdiv_scheme == pxr::UsdGeomTokens->catmullClark);
 
         // Read optional Ptex face offsets.
         const pxr::UsdGeomPrimvarsAPI pv_api(mesh_prim);
@@ -1337,25 +1523,55 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 }
             }
         }
+        std::vector<std::uint32_t> face_ptex_ids(counts.size());
+        for (std::size_t f = 0u; f < counts.size(); ++f) {
+            if (has_ptex_offsets && f < ptex_offsets.size()) {
+                face_ptex_ids[f] =
+                    static_cast<std::uint32_t>(std::max(ptex_offsets[f], 0));
+            } else if (has_single_ptex_offset) {
+                face_ptex_ids[f] =
+                    static_cast<std::uint32_t>(std::max(single_ptex_offset, 0)) +
+                    static_cast<std::uint32_t>(f);
+            } else {
+                face_ptex_ids[f] = static_cast<std::uint32_t>(f);
+            }
+        }
 
-        // Read optional normals.
+        // Read optional normals: prefer `primvars:normals` (with ComputeFlattened
+        // for indexed faceVarying/vertex primvars), then fallback to `normals` attr.
         pxr::VtArray<pxr::GfVec3f> src_normals;
         pxr::TfToken normals_interp = pxr::UsdGeomTokens->faceVarying;
-        if (mesh_prim.GetNormalsAttr().HasAuthoredValue() &&
+        if (const auto pv_n = pv_api.GetPrimvar(pxr::TfToken("normals"));
+            pv_n && pv_n.HasAuthoredValue()) {
+            if (pv_n.ComputeFlattened(&src_normals) && !src_normals.empty()) {
+                normals_interp = pv_n.GetInterpolation();
+            } else {
+                src_normals.clear();
+            }
+        }
+        if (src_normals.empty() &&
+            mesh_prim.GetNormalsAttr().HasAuthoredValue() &&
             mesh_prim.GetNormalsAttr().Get(&src_normals) &&
             !src_normals.empty()) {
             normals_interp = mesh_prim.GetNormalsInterpolation();
-        } else {
-            src_normals.clear();
         }
+        const bool normals_constant =
+            !src_normals.empty() && normals_interp == pxr::UsdGeomTokens->constant;
+        const bool normals_uniform =
+            !src_normals.empty() &&
+            normals_interp == pxr::UsdGeomTokens->uniform &&
+            src_normals.size() >= counts.size();
         const bool normals_point =
             !src_normals.empty() &&
             src_normals.size() == points.size() &&
             (normals_interp == pxr::UsdGeomTokens->vertex ||
              normals_interp == pxr::UsdGeomTokens->varying);
         const bool normals_corner =
-            !src_normals.empty() && !normals_point &&
+            !src_normals.empty() &&
+            normals_interp == pxr::UsdGeomTokens->faceVarying &&
             src_normals.size() == indices.size();
+        const bool has_authored_normals =
+            normals_constant || normals_uniform || normals_point || normals_corner;
 
         // Read optional st UVs.
         pxr::VtArray<pxr::GfVec2f> src_uvs;
@@ -1363,10 +1579,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::TfToken st_interp = pxr::UsdGeomTokens->faceVarying;
         for (const char *uv_name : {"st", "uv", "UVMap"}) {
             if (const auto pv = pv_api.GetPrimvar(pxr::TfToken(uv_name));
-                pv && pv.HasValue() && pv.Get(&src_uvs) && !src_uvs.empty()) {
-                st_interp = pv.GetInterpolation();
-                pv.GetIndices(&st_indices);
-                break;
+                pv && pv.HasValue()) {
+                if (pv.ComputeFlattened(&src_uvs) && !src_uvs.empty()) {
+                    st_interp = pv.GetInterpolation();
+                    st_indices.clear();
+                    break;
+                } else if (pv.Get(&src_uvs) && !src_uvs.empty()) {
+                    st_interp = pv.GetInterpolation();
+                    pv.GetIndices(&st_indices);
+                    break;
+                }
             }
         }
         const bool uvs_point =
@@ -1378,6 +1600,87 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             !src_uvs.empty() && !uvs_point &&
             ((!st_indices.empty() && st_indices.size() == indices.size()) ||
              src_uvs.size() == indices.size());
+
+        constexpr std::size_t kMaxSubdivCageFaces = 100000u;
+        constexpr std::uint64_t kAutoSubdivMacroBudgetTris = 12000000ull;
+        constexpr std::uint64_t kAutoSubdivMaxAddedTris = 20000000ull;
+        const std::size_t n_faces = counts.size();
+        const bool mesh_has_disp =
+            options.enable_displacement && disp_spec.enabled &&
+            (n_faces <= kMaxSubdivCageFaces);
+        auto compute_world_bbox_diag = [&]() -> float {
+            Vec3f bmin{points[0][0], points[0][1], points[0][2]};
+            Vec3f bmax = bmin;
+            for (std::size_t i = 1u; i < points.size(); ++i) {
+                bmin.x = std::min(bmin.x, points[i][0]);
+                bmin.y = std::min(bmin.y, points[i][1]);
+                bmin.z = std::min(bmin.z, points[i][2]);
+                bmax.x = std::max(bmax.x, points[i][0]);
+                bmax.y = std::max(bmax.y, points[i][1]);
+                bmax.z = std::max(bmax.z, points[i][2]);
+            }
+            const float dx = bmax.x - bmin.x;
+            const float dy = bmax.y - bmin.y;
+            const float dz = bmax.z - bmin.z;
+            auto col_len = [&](std::size_t c) noexcept {
+                const float x = world_for_size.elements[c * 4u + 0u];
+                const float y = world_for_size.elements[c * 4u + 1u];
+                const float z = world_for_size.elements[c * 4u + 2u];
+                return std::sqrt(x * x + y * y + z * z);
+            };
+            const float sx = dx * col_len(0u);
+            const float sy = dy * col_len(1u);
+            const float sz = dz * col_len(2u);
+            return std::sqrt(sx * sx + sy * sy + sz * sz);
+        };
+
+        int eff_subdiv_level = 0;
+        if (is_catmull_clark && n_faces <= kMaxSubdivCageFaces) {
+            if (options.subdiv_level >= 0) {
+                eff_subdiv_level = std::clamp(options.subdiv_level, 0, 3);
+            } else {
+                const float world_diag_m = compute_world_bbox_diag();
+                const float approx_face_m =
+                    world_diag_m /
+                    std::sqrt(std::max(static_cast<float>(n_faces), 1.0f));
+                const bool is_macro_coarse = (approx_face_m >= 0.40f);
+                if (is_macro_coarse) {
+                    if (mesh_has_disp) {
+                        eff_subdiv_level = (n_faces <= 35000u) ? 2 : 1;
+                    } else {
+                        eff_subdiv_level = (n_faces <= 16000u) ? 2 : (n_faces <= 60000u ? 1 : 0);
+                    }
+                } else if ((mesh_has_disp || approx_face_m >= 0.12f) &&
+                           world_diag_m >= 0.5f && n_faces <= 12000u) {
+                    eff_subdiv_level = 1;
+                }
+                if (eff_subdiv_level > 0) {
+                    auto est_added_tris = [&](int lv) noexcept -> std::uint64_t {
+                        if (lv <= 0) return 0ull;
+                        return (static_cast<std::uint64_t>(n_faces) * 2ull) *
+                               ((1ull << (2u * static_cast<unsigned>(lv))) - 1ull);
+                    };
+                    const std::uint64_t cap = is_macro_coarse
+                                                  ? kAutoSubdivMaxAddedTris
+                                                  : (kAutoSubdivMaxAddedTris -
+                                                     std::min(kAutoSubdivMacroBudgetTris,
+                                                              kAutoSubdivMaxAddedTris));
+                    while (eff_subdiv_level > 0 &&
+                           subdiv_added_tris + est_added_tris(eff_subdiv_level) > cap) {
+                        --eff_subdiv_level;
+                    }
+                    subdiv_added_tris += est_added_tris(eff_subdiv_level);
+                }
+            }
+        }
+        const bool has_authored_creases_or_corners =
+            (n_faces <= kMaxSubdivCageFaces) &&
+            (mesh_prim.GetCreaseIndicesAttr().HasAuthoredValue() ||
+             mesh_prim.GetCornerIndicesAttr().HasAuthoredValue());
+        const bool use_catmull_clark =
+            is_catmull_clark &&
+            (eff_subdiv_level > 0 || mesh_has_disp ||
+             (!options.flat_cage && !has_authored_normals && has_authored_creases_or_corners));
 
         std::uint32_t mat_slot = 0u;
         {
@@ -1395,6 +1698,255 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
 
+        const std::optional<std::array<float, 9u>> nmat =
+            bake_transform ? std::optional<std::array<float, 9u>>(
+                                 normal_matrix_3x3(*bake_transform))
+                           : std::nullopt;
+        const bool flip_winding =
+            is_left_handed ^
+            (bake_transform != nullptr &&
+             mat3_determinant_mat4(*bake_transform) < 0.0f);
+
+        auto push_ptex_tri_data = [&](std::uint32_t base_ptex_id,
+                                      std::uint32_t tri_in_quad,
+                                      Vec2f uv0, Vec2f uv1, Vec2f uv2) {
+            dst_mesh.triangle_ptex_face_data.push_back(
+                (base_ptex_id << 1u) | tri_in_quad);
+            dst_mesh.triangle_ptex_face_id.push_back(base_ptex_id);
+            dst_mesh.ptex_uv.domain = MeshAttributeDomain::corner;
+            dst_mesh.ptex_uv.values.push_back(uv0);
+            dst_mesh.ptex_uv.values.push_back(uv1);
+            dst_mesh.ptex_uv.values.push_back(uv2);
+        };
+
+        auto norm3 = [](Vec3f v) noexcept -> Vec3f {
+            const float l2 = v.x * v.x + v.y * v.y + v.z * v.z;
+            if (l2 <= 1.0e-20f || !std::isfinite(l2)) return {0.0f, 0.0f, 1.0f};
+            const float inv = 1.0f / std::sqrt(l2);
+            return {v.x * inv, v.y * inv, v.z * inv};
+        };
+
+        if (use_catmull_clark) {
+            std::vector<Vec3f> raw_pts(points.size());
+            for (std::size_t i = 0u; i < points.size(); ++i) {
+                raw_pts[i] = {points[i][0], points[i][1], points[i][2]};
+            }
+            pxr::VtArray<int> crease_indices, crease_lengths, corner_indices;
+            pxr::VtArray<float> crease_sharpnesses, corner_sharpnesses;
+            pxr::TfToken interp_boundary = pxr::UsdGeomTokens->edgeAndCorner;
+            mesh_prim.GetCreaseIndicesAttr().Get(&crease_indices);
+            mesh_prim.GetCreaseLengthsAttr().Get(&crease_lengths);
+            mesh_prim.GetCreaseSharpnessesAttr().Get(&crease_sharpnesses);
+            mesh_prim.GetCornerIndicesAttr().Get(&corner_indices);
+            mesh_prim.GetCornerSharpnessesAttr().Get(&corner_sharpnesses);
+            mesh_prim.GetInterpolateBoundaryAttr().Get(&interp_boundary);
+
+            std::vector<Vec2f> cage_corner_uvs;
+            if (uvs_point || uvs_corner) {
+                cage_corner_uvs.resize(indices.size(), Vec2f{});
+                for (std::size_t ci = 0u; ci < indices.size(); ++ci) {
+                    if (uvs_corner) {
+                        const std::size_t uv_idx =
+                            !st_indices.empty()
+                                ? static_cast<std::size_t>(st_indices[ci])
+                                : ci;
+                        if (uv_idx < src_uvs.size()) {
+                            cage_corner_uvs[ci] = {src_uvs[uv_idx][0], src_uvs[uv_idx][1]};
+                        }
+                    } else if (uvs_point) {
+                        const int vi = indices[ci];
+                        if (vi >= 0 && static_cast<std::size_t>(vi) < src_uvs.size()) {
+                            const auto &uv = src_uvs[static_cast<std::size_t>(vi)];
+                            cage_corner_uvs[ci] = {uv[0], uv[1]};
+                        }
+                    }
+                }
+            }
+
+            CatmullClarkInput cc_in;
+            cc_in.positions = raw_pts;
+            cc_in.face_vertex_counts = counts;
+            cc_in.face_vertex_indices = indices;
+            cc_in.crease_indices = crease_indices;
+            cc_in.crease_lengths = crease_lengths;
+            cc_in.crease_sharpnesses = crease_sharpnesses;
+            cc_in.corner_indices = corner_indices;
+            cc_in.corner_sharpnesses = corner_sharpnesses;
+            cc_in.face_ptex_ids = face_ptex_ids;
+            cc_in.corner_uvs = cage_corner_uvs;
+            cc_in.interpolate_boundary = interp_boundary.GetString();
+            cc_in.is_left_handed = is_left_handed;
+            cc_in.subdiv_level = eff_subdiv_level;
+            cc_in.compute_limit_normals = !options.flat_cage;
+            cc_in.flat_cage = options.flat_cage;
+            if (mesh_has_disp) {
+                cc_in.displacement = disp_spec;
+            }
+            cc_in.ptex_cache = disp_ptex_cache_guard.ptr;
+
+            CatmullClarkOutput cc_out;
+            if (subdivide_catmull_clark(cc_in, cc_out)) {
+                const std::uint32_t base_vertex =
+                    static_cast<std::uint32_t>(dst_mesh.positions.size());
+                dst_mesh.positions.reserve(base_vertex + cc_out.positions.size());
+                if (bake_transform != nullptr) {
+                    for (const auto &pt : cc_out.positions) {
+                        dst_mesh.positions.push_back(
+                            transform_point_mat4(*bake_transform, pt));
+                    }
+                } else {
+                    dst_mesh.positions.insert(
+                        dst_mesh.positions.end(),
+                        cc_out.positions.begin(),
+                        cc_out.positions.end());
+                }
+
+                // If authored normals exist and subdivision didn't alter topology
+                // (eff_subdiv_level == 0 && !mesh_has_disp), honor authored normals?
+                // Wait: here use_catmull_clark at level 0 only runs when
+                // !has_authored_normals OR mesh_has_disp.
+                const bool use_cc_normals = !cc_out.corner_normals.empty();
+                if (use_cc_normals) {
+                    dst_mesh.normals.domain = MeshAttributeDomain::corner;
+                }
+                const bool has_out_uvs = !cc_out.corner_uvs.empty();
+                if (has_out_uvs) {
+                    dst_mesh.uv.domain = MeshAttributeDomain::corner;
+                    dst_mesh.default_uv_available = true;
+                }
+
+                std::size_t corner_cursor = 0u;
+                const std::size_t out_npts = cc_out.positions.size();
+                for (std::size_t f = 0u; f < cc_out.face_vertex_counts.size(); ++f) {
+                    const std::size_t vc = cc_out.face_vertex_counts[f];
+                    if (vc < 3u || corner_cursor + vc > cc_out.face_vertex_indices.size()) {
+                        corner_cursor += vc;
+                        continue;
+                    }
+                    const std::uint32_t base_ptex_id = cc_out.face_ptex_ids[f];
+                    const auto [u0, v0_uv, u1, v1_uv] = cc_out.face_ptex_uv_bounds[f];
+                    const std::array<Vec2f, 4u> quad_ptex_uvs{{
+                        {u0, v0_uv}, {u1, v0_uv}, {u1, v1_uv}, {u0, v1_uv}}};
+                    const std::uint8_t is_smooth =
+                        (f < cc_out.face_smooth.size()) ? cc_out.face_smooth[f] : 0u;
+                    const std::uint32_t i0 = cc_out.face_vertex_indices[corner_cursor];
+                    for (std::size_t k = 1u; k + 1u < vc; ++k) {
+                        const std::size_t c1 =
+                            corner_cursor + (flip_winding ? (k + 1u) : k);
+                        const std::size_t c2 =
+                            corner_cursor + (flip_winding ? k : (k + 1u));
+                        const std::uint32_t i1 = cc_out.face_vertex_indices[c1];
+                        const std::uint32_t i2 = cc_out.face_vertex_indices[c2];
+                        if (i0 >= out_npts || i1 >= out_npts || i2 >= out_npts) {
+                            continue;
+                        }
+                        dst_mesh.triangles.push_back({
+                            base_vertex + i0, base_vertex + i1, base_vertex + i2});
+                        dst_mesh.triangle_material_slots.push_back(mat_slot);
+                        dst_mesh.triangle_smooth.push_back(
+                            use_cc_normals ? is_smooth : 0u);
+                        const std::uint32_t sub_tri =
+                            (vc == 4u && k == 2u) ? 1u : 0u;
+                        if (vc == 4u) {
+                            const std::size_t q1 = flip_winding ? (k + 1u) : k;
+                            const std::size_t q2 = flip_winding ? k : (k + 1u);
+                            push_ptex_tri_data(
+                                base_ptex_id, sub_tri,
+                                quad_ptex_uvs[0u], quad_ptex_uvs[q1], quad_ptex_uvs[q2]);
+                        } else {
+                            push_ptex_tri_data(
+                                base_ptex_id, sub_tri,
+                                {0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f});
+                        }
+                        if (use_cc_normals) {
+                            Vec3f n0 = cc_out.corner_normals[corner_cursor];
+                            Vec3f n1 = cc_out.corner_normals[c1];
+                            Vec3f n2 = cc_out.corner_normals[c2];
+                            if (nmat) {
+                                n0 = transform_normal_3x3(*nmat, n0);
+                                n1 = transform_normal_3x3(*nmat, n1);
+                                n2 = transform_normal_3x3(*nmat, n2);
+                            }
+                            dst_mesh.normals.values.push_back(n0);
+                            dst_mesh.normals.values.push_back(n1);
+                            dst_mesh.normals.values.push_back(n2);
+                        }
+                        if (has_out_uvs) {
+                            dst_mesh.uv.values.push_back(cc_out.corner_uvs[corner_cursor]);
+                            dst_mesh.uv.values.push_back(cc_out.corner_uvs[c1]);
+                            dst_mesh.uv.values.push_back(cc_out.corner_uvs[c2]);
+                        }
+                    }
+                    corner_cursor += vc;
+                }
+                if (has_out_uvs && bake_transform == nullptr && base_vertex == 0u) {
+                    dst_mesh.uv_layers["st"] = dst_mesh.uv;
+                }
+                return !dst_mesh.triangles.empty();
+            }
+        }
+
+        // Direct cage path (`subdivisionScheme == "none"`, authored normals at level 0,
+        // `flat_cage`, or O(F) fast smooth vertex normals for large/uncreased level-0 Catmull-Clark).
+        std::vector<Vec3f> fast_smooth_normals;
+        const bool use_fast_smooth_normals =
+            is_catmull_clark && !options.flat_cage && !has_authored_normals;
+        if (use_fast_smooth_normals) {
+            fast_smooth_normals.assign(points.size(), Vec3f{0.0f, 0.0f, 0.0f});
+            std::size_t f_cursor = 0u;
+            const std::size_t n_pts = points.size();
+            for (std::size_t f = 0u; f < counts.size(); ++f) {
+                const std::size_t vc = static_cast<std::size_t>(std::max(counts[f], 0));
+                if (f_cursor + vc > indices.size()) break;
+                if (vc >= 3u) {
+                    bool valid_poly = true;
+                    Vec3f fn{0.0f, 0.0f, 0.0f};
+                    for (std::size_t k = 0u; k < vc; ++k) {
+                        const int i0 = indices[f_cursor + k];
+                        const int i1 = indices[f_cursor + ((k + 1u) % vc)];
+                        if (i0 < 0 || i1 < 0 ||
+                            static_cast<std::size_t>(i0) >= n_pts ||
+                            static_cast<std::size_t>(i1) >= n_pts) {
+                            valid_poly = false;
+                            break;
+                        }
+                        const auto &p0 = points[static_cast<std::size_t>(i0)];
+                        const auto &p1 = points[static_cast<std::size_t>(i1)];
+                        fn.x += (p0[1] - p1[1]) * (p0[2] + p1[2]);
+                        fn.y += (p0[2] - p1[2]) * (p0[0] + p1[0]);
+                        fn.z += (p0[0] - p1[0]) * (p0[1] + p1[1]);
+                    }
+                    if (valid_poly) {
+                        if (is_left_handed) {
+                            fn = {-fn.x, -fn.y, -fn.z};
+                        }
+                        fn = norm3(fn);
+                        for (std::size_t k = 0u; k < vc; ++k) {
+                            const int iv = indices[f_cursor + k];
+                            const int in_v = indices[f_cursor + ((k + 1u) % vc)];
+                            const int ip_v = indices[f_cursor + ((k + vc - 1u) % vc)];
+                            const auto &pv = points[static_cast<std::size_t>(iv)];
+                            const auto &pn = points[static_cast<std::size_t>(in_v)];
+                            const auto &pp = points[static_cast<std::size_t>(ip_v)];
+                            const Vec3f d1 = norm3({pn[0] - pv[0], pn[1] - pv[1], pn[2] - pv[2]});
+                            const Vec3f d2 = norm3({pp[0] - pv[0], pp[1] - pv[1], pp[2] - pv[2]});
+                            const float dotv = std::clamp(
+                                d1.x * d2.x + d1.y * d2.y + d1.z * d2.z, -1.0f, 1.0f);
+                            const float w = std::max(std::acos(dotv), 1.0e-4f);
+                            auto &acc = fast_smooth_normals[static_cast<std::size_t>(iv)];
+                            acc.x += fn.x * w;
+                            acc.y += fn.y * w;
+                            acc.z += fn.z * w;
+                        }
+                    }
+                }
+                f_cursor += vc;
+            }
+            for (auto &n : fast_smooth_normals) {
+                n = norm3(n);
+            }
+        }
+
         const std::uint32_t base_vertex =
             static_cast<std::uint32_t>(dst_mesh.positions.size());
         dst_mesh.positions.reserve(base_vertex + points.size());
@@ -1409,29 +1961,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
 
-        const std::optional<std::array<float, 9u>> nmat =
-            bake_transform ? std::optional<std::array<float, 9u>>(
-                                 normal_matrix_3x3(*bake_transform))
-                           : std::nullopt;
-        const bool flip_winding =
-            is_left_handed ^
-            (bake_transform != nullptr &&
-             mat3_determinant_mat4(*bake_transform) < 0.0f);
-
-        const bool want_corner_normals =
-            (normals_corner || (normals_point && bake_transform != nullptr)) &&
-            (base_vertex == 0u || dst_mesh.normals.domain == MeshAttributeDomain::corner);
-        if (normals_point && bake_transform == nullptr && base_vertex == 0u) {
-            dst_mesh.normals.domain = MeshAttributeDomain::point;
-            dst_mesh.normals.values.reserve(points.size());
-            for (const auto &n : src_normals) {
-                dst_mesh.normals.values.push_back(Vec3f{n[0], n[1], n[2]});
-            }
-        } else if (want_corner_normals || normals_corner ||
-                   (normals_point && !dst_mesh.normals.values.empty())) {
+        if (has_authored_normals || use_fast_smooth_normals) {
             dst_mesh.normals.domain = MeshAttributeDomain::corner;
         }
-
         if (uvs_point && bake_transform == nullptr && base_vertex == 0u) {
             dst_mesh.uv.domain = MeshAttributeDomain::point;
             dst_mesh.uv.values.reserve(points.size());
@@ -1445,17 +1977,26 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             dst_mesh.default_uv_available = true;
         }
 
-        const auto fetch_corner_normal = [&](std::size_t corner,
+        const auto fetch_corner_normal = [&](std::size_t face_idx,
+                                             std::size_t corner,
                                              int vert_idx) -> Vec3f {
             Vec3f n{0.0f, 0.0f, 1.0f};
-            if (normals_corner) {
+            if (use_fast_smooth_normals) {
+                n = fast_smooth_normals[static_cast<std::size_t>(vert_idx)];
+            } else if (normals_corner) {
                 const auto &sn = src_normals[corner];
                 n = {sn[0], sn[1], sn[2]};
             } else if (normals_point) {
                 const auto &sn = src_normals[static_cast<std::size_t>(vert_idx)];
                 n = {sn[0], sn[1], sn[2]};
+            } else if (normals_uniform) {
+                const auto &sn = src_normals[face_idx];
+                n = {sn[0], sn[1], sn[2]};
+            } else if (normals_constant) {
+                const auto &sn = src_normals[0u];
+                n = {sn[0], sn[1], sn[2]};
             }
-            return nmat ? transform_normal_3x3(*nmat, n) : n;
+            return nmat ? transform_normal_3x3(*nmat, n) : norm3(n);
         };
         const auto fetch_corner_uv = [&](std::size_t corner,
                                          int vert_idx) -> Vec2f {
@@ -1474,6 +2015,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             return {};
         };
 
+        constexpr std::array<Vec2f, 4u> kUnitQuadPtexUVs{{
+            {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}};
+
         std::size_t corner_cursor = 0u;
         const std::size_t num_pts = points.size();
         for (std::size_t f = 0u; f < counts.size(); ++f) {
@@ -1483,16 +2027,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 break;
             }
             if (vc >= 3u) {
-                std::uint32_t base_ptex_id = static_cast<std::uint32_t>(f);
-                if (has_ptex_offsets && f < ptex_offsets.size()) {
-                    base_ptex_id = static_cast<std::uint32_t>(
-                        std::max(ptex_offsets[f], 0));
-                } else if (has_single_ptex_offset) {
-                    base_ptex_id = static_cast<std::uint32_t>(
-                        std::max(single_ptex_offset, 0)) +
-                                   static_cast<std::uint32_t>(f);
-                }
-
+                const std::uint32_t base_ptex_id = face_ptex_ids[f];
                 const int i0 = indices[corner_cursor];
                 for (std::size_t k = 1u; k + 1u < vc; ++k) {
                     const std::size_t c1 =
@@ -1507,27 +2042,60 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         static_cast<std::size_t>(i2) >= num_pts) {
                         continue;
                     }
-                    dst_mesh.triangles.push_back({
-                        base_vertex + static_cast<std::uint32_t>(i0),
-                        base_vertex + static_cast<std::uint32_t>(i1),
-                        base_vertex + static_cast<std::uint32_t>(i2)});
+                    const std::uint32_t vi0 = base_vertex + static_cast<std::uint32_t>(i0);
+                    const std::uint32_t vi1 = base_vertex + static_cast<std::uint32_t>(i1);
+                    const std::uint32_t vi2 = base_vertex + static_cast<std::uint32_t>(i2);
+                    dst_mesh.triangles.push_back({vi0, vi1, vi2});
                     dst_mesh.triangle_material_slots.push_back(mat_slot);
-                    dst_mesh.triangle_smooth.push_back(
-                        (!src_normals.empty() || normals_point) ? 1u : 0u);
+
                     const std::uint32_t sub_tri =
                         (vc == 4u && k == 2u) ? 1u : 0u;
-                    dst_mesh.triangle_ptex_face_data.push_back(
-                        (base_ptex_id << 1u) | sub_tri);
-
-                    if (dst_mesh.normals.domain == MeshAttributeDomain::corner &&
-                        !src_normals.empty()) {
-                        dst_mesh.normals.values.push_back(
-                            fetch_corner_normal(corner_cursor, i0));
-                        dst_mesh.normals.values.push_back(
-                            fetch_corner_normal(c1, i1));
-                        dst_mesh.normals.values.push_back(
-                            fetch_corner_normal(c2, i2));
+                    if (vc == 4u) {
+                        const std::size_t q1 = flip_winding ? (k + 1u) : k;
+                        const std::size_t q2 = flip_winding ? k : (k + 1u);
+                        push_ptex_tri_data(
+                            base_ptex_id, sub_tri,
+                            kUnitQuadPtexUVs[0u], kUnitQuadPtexUVs[q1], kUnitQuadPtexUVs[q2]);
+                    } else {
+                        push_ptex_tri_data(
+                            base_ptex_id, sub_tri,
+                            {0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f});
                     }
+
+                    std::uint8_t is_smooth = 0u;
+                    if (has_authored_normals || use_fast_smooth_normals) {
+                        const Vec3f n0 = fetch_corner_normal(f, corner_cursor, i0);
+                        const Vec3f n1 = fetch_corner_normal(f, c1, i1);
+                        const Vec3f n2 = fetch_corner_normal(f, c2, i2);
+                        dst_mesh.normals.values.push_back(n0);
+                        dst_mesh.normals.values.push_back(n1);
+                        dst_mesh.normals.values.push_back(n2);
+                        if (normals_point || use_fast_smooth_normals) {
+                            is_smooth = 1u;
+                        } else {
+                            const Vec3f p0 = dst_mesh.positions[vi0];
+                            const Vec3f p1 = dst_mesh.positions[vi1];
+                            const Vec3f p2 = dst_mesh.positions[vi2];
+                            const Vec3f e1{p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
+                            const Vec3f e2{p2.x - p0.x, p2.y - p0.y, p2.z - p0.z};
+                            const Vec3f ng = norm3({
+                                e1.y * e2.z - e1.z * e2.y,
+                                e1.z * e2.x - e1.x * e2.z,
+                                e1.x * e2.y - e1.y * e2.x});
+                            auto dot_n = [](Vec3f a, Vec3f b) noexcept {
+                                return a.x * b.x + a.y * b.y + a.z * b.z;
+                            };
+                            const bool flat_face =
+                                dot_n(n0, ng) >= 0.9999f &&
+                                dot_n(n1, ng) >= 0.9999f &&
+                                dot_n(n2, ng) >= 0.9999f &&
+                                dot_n(n0, n1) >= 0.9999f &&
+                                dot_n(n0, n2) >= 0.9999f;
+                            is_smooth = flat_face ? 0u : 1u;
+                        }
+                    }
+                    dst_mesh.triangle_smooth.push_back(is_smooth);
+
                     if (dst_mesh.uv.domain == MeshAttributeDomain::corner &&
                         !src_uvs.empty()) {
                         dst_mesh.uv.values.push_back(
@@ -1571,7 +2139,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             .cy = static_cast<std::int32_t>(std::floor(centroid.y / kCellMeters)),
             .cz = static_cast<std::int32_t>(std::floor(centroid.z / kCellMeters)),
             .has_normals = !local_mesh.normals.values.empty(),
-            .has_uvs = !local_mesh.uv.values.empty()};
+            .has_uvs = !local_mesh.uv.values.empty(),
+            .has_ptex_face_id = !local_mesh.triangle_ptex_face_id.empty(),
+            .has_ptex_uv = !local_mesh.ptex_uv.values.empty()};
 
         auto &vec = merge_buckets[key];
         const std::size_t max_tris =
@@ -1588,12 +2158,17 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             vec.back().mesh.name = vec.back().name;
             vec.back().has_normals = key.has_normals;
             vec.back().has_uvs = key.has_uvs;
+            vec.back().has_ptex_face_id = key.has_ptex_face_id;
+            vec.back().has_ptex_uv = key.has_ptex_uv;
             if (key.has_normals) {
                 vec.back().mesh.normals.domain = MeshAttributeDomain::corner;
             }
             if (key.has_uvs) {
                 vec.back().mesh.uv.domain = MeshAttributeDomain::corner;
                 vec.back().mesh.default_uv_available = true;
+            }
+            if (key.has_ptex_uv) {
+                vec.back().mesh.ptex_uv.domain = MeshAttributeDomain::corner;
             }
         }
 
@@ -1657,6 +2232,18 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             b.mesh.triangle_ptex_face_data.end(),
             local_mesh.triangle_ptex_face_data.begin(),
             local_mesh.triangle_ptex_face_data.end());
+        if (key.has_ptex_face_id) {
+            b.mesh.triangle_ptex_face_id.insert(
+                b.mesh.triangle_ptex_face_id.end(),
+                local_mesh.triangle_ptex_face_id.begin(),
+                local_mesh.triangle_ptex_face_id.end());
+        }
+        if (key.has_ptex_uv) {
+            b.mesh.ptex_uv.values.insert(
+                b.mesh.ptex_uv.values.end(),
+                local_mesh.ptex_uv.values.begin(),
+                local_mesh.ptex_uv.values.end());
+        }
         if (key.has_normals) {
             b.mesh.normals.values.insert(
                 b.mesh.normals.values.end(),
@@ -1979,7 +2566,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
         if (prim.IsA<pxr::UsdGeomMesh>()) {
             const pxr::UsdGeomMesh mesh_schema(prim);
-            const contract::MaterialId mat_id = resolve_bound_material(prim);
+            const auto resolved_mat = resolve_bound_material(prim);
+            const contract::MaterialId mat_id = resolved_mat.id;
             const pxr::GfMatrix4d prim_world_gf =
                 xform_cache.GetLocalToWorldTransform(prim);
             const Mat4f world_usd = mat4d_to_core_mat4f(prim_world_gf);
@@ -2001,7 +2589,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 } else {
                     contract::TriangleMeshDesc mesh;
                     mesh.name = prim.GetName().GetString();
-                    if (!convert_mesh_data(mesh_schema, nullptr, mat_id, mesh)) {
+                    if (!convert_mesh_data(
+                            mesh_schema, nullptr, world_core, mat_id, resolved_mat.disp, mesh)) {
                         continue;
                     }
                     mesh_tris = mesh.triangles.size();
@@ -2042,7 +2631,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 if (!anc || !proto || std::abs(det) <= 1.0e-18) {
                     contract::TriangleMeshDesc local_mesh;
                     if (!convert_mesh_data(
-                            mesh_schema, &world_core, mat_id, local_mesh)) {
+                            mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
                         continue;
                     }
                     ++out.stats.logical_meshes;
@@ -2085,7 +2674,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
                     contract::TriangleMeshDesc local_mesh;
                     if (!convert_mesh_data(
-                            mesh_schema, &rel_mat, mat_id, local_mesh)) {
+                            mesh_schema, &rel_mat, world_core, mat_id, resolved_mat.disp, local_mesh)) {
                         continue;
                     }
                     const std::uint64_t ntris = local_mesh.triangles.size();
@@ -2094,6 +2683,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
                     const bool has_normals = !local_mesh.normals.values.empty();
                     const bool has_uvs = !local_mesh.uv.values.empty();
+                    const bool has_ptex_face_id = !local_mesh.triangle_ptex_face_id.empty();
+                    const bool has_ptex_uv = !local_mesh.ptex_uv.values.empty();
                     const std::size_t max_tris = std::max<std::size_t>(
                         options.static_merge_max_tris, 1u);
 
@@ -2102,6 +2693,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         const auto &cand = pg.buckets[bi];
                         if (cand.has_normals == has_normals &&
                             cand.has_uvs == has_uvs &&
+                            cand.has_ptex_face_id == has_ptex_face_id &&
+                            cand.has_ptex_uv == has_ptex_uv &&
                             (cand.mesh.triangles.empty() ||
                              cand.mesh.triangles.size() + ntris <= max_tris)) {
                             bucket_idx = bi;
@@ -2113,6 +2706,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         auto &nb = pg.buckets.back();
                         nb.has_normals = has_normals;
                         nb.has_uvs = has_uvs;
+                        nb.has_ptex_face_id = has_ptex_face_id;
+                        nb.has_ptex_uv = has_ptex_uv;
                         nb.mesh.name = proto.GetName().GetString() +
                                        "_b" + std::to_string(bucket_idx);
                         if (has_normals) {
@@ -2121,6 +2716,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         if (has_uvs) {
                             nb.mesh.uv.domain = MeshAttributeDomain::corner;
                             nb.mesh.default_uv_available = true;
+                        }
+                        if (has_ptex_uv) {
+                            nb.mesh.ptex_uv.domain = MeshAttributeDomain::corner;
                         }
                     }
 
@@ -2152,6 +2750,18 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         b.mesh.triangle_ptex_face_data.end(),
                         local_mesh.triangle_ptex_face_data.begin(),
                         local_mesh.triangle_ptex_face_data.end());
+                    if (has_ptex_face_id) {
+                        b.mesh.triangle_ptex_face_id.insert(
+                            b.mesh.triangle_ptex_face_id.end(),
+                            local_mesh.triangle_ptex_face_id.begin(),
+                            local_mesh.triangle_ptex_face_id.end());
+                    }
+                    if (has_ptex_uv) {
+                        b.mesh.ptex_uv.values.insert(
+                            b.mesh.ptex_uv.values.end(),
+                            local_mesh.ptex_uv.values.begin(),
+                            local_mesh.ptex_uv.values.end());
+                    }
                     if (has_normals) {
                         b.mesh.normals.values.insert(
                             b.mesh.normals.values.end(),
@@ -2185,7 +2795,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     } else {
                         contract::TriangleMeshDesc local_mesh;
                         if (!convert_mesh_data(
-                                mesh_schema, &world_core, mat_id, local_mesh)) {
+                                mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
                             continue;
                         }
                         ++out.stats.logical_meshes;
@@ -2197,7 +2807,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             } else {
                 contract::TriangleMeshDesc local_mesh;
                 if (!convert_mesh_data(
-                        mesh_schema, &world_core, mat_id, local_mesh)) {
+                        mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
                     continue;
                 }
                 ++out.stats.logical_meshes;
@@ -2286,6 +2896,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                 ti * 3u + 2u < b.mesh.uv.values.size()) {
                                 std::swap(b.mesh.uv.values[ti * 3u + 1u],
                                           b.mesh.uv.values[ti * 3u + 2u]);
+                            }
+                            if (b.mesh.ptex_uv.domain == MeshAttributeDomain::corner &&
+                                ti * 3u + 2u < b.mesh.ptex_uv.values.size()) {
+                                std::swap(b.mesh.ptex_uv.values[ti * 3u + 1u],
+                                          b.mesh.ptex_uv.values[ti * 3u + 2u]);
                             }
                         }
                         if (b.has_uvs) {
@@ -2930,6 +3545,96 @@ bool inspect_usd_prims(
         << " total_curve_strands=" << total_curve_strands
         << " total_point_instancers=" << total_pi
         << " total_pi_instances=" << total_pi_instances << '\n';
+    return true;
+#endif
+}
+
+bool inspect_ptex_file(
+    const std::filesystem::path &ptex_path,
+    std::ostream &out,
+    std::string *error) {
+#ifndef PSYCLES_HAS_PTEX
+    (void)ptex_path;
+    (void)out;
+    if (error != nullptr) {
+        *error = "Ptex support was not enabled at build time";
+    }
+    return false;
+#else
+    if (is_apple_double(ptex_path)) {
+        if (error != nullptr) {
+            *error = "Refusing AppleDouble metadata file '" + ptex_path.string() + "'";
+        }
+        return false;
+    }
+    if (!std::filesystem::exists(ptex_path)) {
+        if (error != nullptr) {
+            *error = "Ptex file does not exist: '" + ptex_path.string() + "'";
+        }
+        return false;
+    }
+    Ptex::String ptex_err;
+    Ptex::PtexPtr<Ptex::PtexTexture> tex(
+        Ptex::PtexTexture::open(ptex_path.string().c_str(), ptex_err, false));
+    if (!tex) {
+        if (error != nullptr) {
+            *error = ptex_err.c_str();
+        }
+        return false;
+    }
+    const auto info = tex->getInfo();
+    int max_u = 0, max_v = 0;
+    int const_faces = 0;
+    std::vector<float> pix_buf(static_cast<std::size_t>(std::max(info.numChannels, 1)), 0.0f);
+    double c0_sum = 0.0;
+    float c0_min = std::numeric_limits<float>::infinity();
+    float c0_max = -std::numeric_limits<float>::infinity();
+    std::uint64_t sample_count = 0u;
+    std::uint64_t total_texels = 0u;
+    for (int f = 0; f < info.numFaces; ++f) {
+        const auto &fi = tex->getFaceInfo(f);
+        const int ures = fi.res.u();
+        const int vres = fi.res.v();
+        max_u = std::max(max_u, ures);
+        max_v = std::max(max_v, vres);
+        if (fi.isConstant()) {
+            ++const_faces;
+            ++total_texels;
+        } else {
+            total_texels += static_cast<std::uint64_t>(ures) * static_cast<std::uint64_t>(vres);
+        }
+        if (f < 256 && info.numChannels > 0) {
+            const int su = fi.isConstant() ? 1 : std::min(ures, 4);
+            const int sv = fi.isConstant() ? 1 : std::min(vres, 4);
+            for (int y = 0; y < sv; ++y) {
+                for (int x = 0; x < su; ++x) {
+                    const int px = fi.isConstant() ? 0 : (x * ures) / su;
+                    const int py = fi.isConstant() ? 0 : (y * vres) / sv;
+                    tex->getPixel(f, px, py, pix_buf.data(), 0, std::min(info.numChannels, 1));
+                    const float val = pix_buf[0];
+                    if (std::isfinite(val)) {
+                        c0_sum += val;
+                        c0_min = std::min(c0_min, val);
+                        c0_max = std::max(c0_max, val);
+                        ++sample_count;
+                    }
+                }
+            }
+        }
+    }
+    const double c0_mean = sample_count > 0 ? (c0_sum / static_cast<double>(sample_count)) : 0.0;
+    out << "Ptex Inspect: " << ptex_path.string()
+        << " meshType=" << Ptex::MeshTypeName(info.meshType)
+        << " dataType=" << Ptex::DataTypeName(info.dataType)
+        << " channels=" << info.numChannels
+        << " alpha=" << info.alphaChannel
+        << " faces=" << info.numFaces
+        << " constFaces=" << const_faces
+        << " maxRes=" << max_u << "x" << max_v
+        << " totalTexels=" << total_texels
+        << " mipmaps=" << (tex->hasMipMaps() ? "yes" : "no")
+        << " ch0Range=[" << c0_min << ", " << c0_max << "]"
+        << " ch0Mean=" << c0_mean << '\n';
     return true;
 #endif
 }
