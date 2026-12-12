@@ -2277,9 +2277,6 @@ void test_path_only_2d_disk_streaming(Device &device) {
       MaterialId{1u},
       MaterialDesc{.name = "DiskOnlyMat",
                    .shader = make_textured_emission_shader(ImageId{1u})});
-  scene.geometries.emplace(
-      GeometryId{1u},
-      make_quad_mesh(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, MaterialId{1u}));
   scene.instances.emplace(
       InstanceId{1u}, InstanceDesc{.name = "Quad", .geometry = GeometryId{1u}});
   scene.cameras.emplace(
@@ -2291,28 +2288,58 @@ void test_path_only_2d_disk_streaming(Device &device) {
   scene.active_camera = CameraId{1u};
   scene.world_sampling = WorldSampling::none;
 
-  const auto baseline = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
-      32u, 32u, 1u);
+  // Sample zero uses the center of the pixel filter table. With this 4:1
+  // mapping nearly every sample lies on a half-step of an 8-bit bilinear
+  // weight. Translating UVs into an atlas can round either way. Test that
+  // boundary as well as a phase away from it, on the same nine pages.
+  for (const auto phase : {0.0f, 1.0f / 3.0f}) {
+    auto quad = make_quad_mesh(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, MaterialId{1u});
+    for (auto &uv : quad.uv.values) {
+      uv.x += phase / s;
+      uv.y += phase / s;
+    }
+    scene.geometries.insert_or_assign(GeometryId{1u}, std::move(quad));
+    const auto baseline = render_test_scene(
+        device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+        32u, 32u, 1u);
 
-  for (const auto budget_b : {64ull * 1024ull * 1024ull, 128ull * 1024ull}) {
-    VirtualTextureCacheStats stats{};
-    LuisaVirtualTextureCacheOptions opts{
-        .enabled = true,
-        .gpu_cache_budget_bytes = budget_b};
-    const auto vt_sink = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, opts,
-        32u, 32u, 1u, &stats);
-    const auto diff = compare_combined_pass(vt_sink, baseline);
-    std::cout << "  path_only budget=" << budget_b
-              << " decoded=" << stats.images_decoded
-              << " loaded=" << stats.tiles_loaded
-              << " evicted=" << stats.tiles_evicted
-              << " rmse=" << diff.rmse << " max_abs=" << diff.max_abs << '\n';
-    require(stats.virtual_images == 1u && stats.images_decoded == 1u,
-            "Test 7 path-only expected 1 virtual image & 1 decode");
-    require(diff.invalid_pixels == 0u && diff.rmse <= 1.0e-5 && diff.max_abs <= 1.0e-4,
-            "Test 7 path-only VT parity failed");
+    auto embedded = scene;
+    auto &image = embedded.images.at(ImageId{1u});
+    image.source_path.clear();
+    image.encoded_data = encoded;
+
+    for (const auto budget_b : {64ull * 1024ull * 1024ull, 128ull * 1024ull}) {
+      VirtualTextureCacheStats stats{};
+      LuisaVirtualTextureCacheOptions opts{
+          .enabled = true,
+          .gpu_cache_budget_bytes = budget_b};
+      const auto vt_sink = render_test_scene(
+          device, scene, LuisaPathScheduler::wavefront_staged, opts,
+          32u, 32u, 1u, &stats);
+      const auto from_memory = render_test_scene(
+          device, embedded, LuisaPathScheduler::wavefront_staged, opts,
+          32u, 32u, 1u);
+      const auto source_diff = compare_combined_pass(vt_sink, from_memory);
+      const auto diff = compare_combined_pass(vt_sink, baseline);
+      std::cout << "  path_only budget=" << budget_b << " phase=" << phase
+                << " decoded=" << stats.images_decoded
+                << " loaded=" << stats.tiles_loaded
+                << " evicted=" << stats.tiles_evicted
+                << " rmse=" << diff.rmse << " max_abs=" << diff.max_abs
+                << " embedded_max_abs=" << source_diff.max_abs << '\n';
+      require(stats.virtual_images == 1u && stats.images_decoded == 1u,
+              "Test 7 path-only expected 1 virtual image & 1 decode");
+      require(source_diff.invalid_pixels == 0u && source_diff.max_abs == 0.0,
+              "Test 7 disk and embedded PNG disagree under the same sampler");
+      // At the tie, check each channel against a single filter weight step.
+      // R and G change by 2/255 along one axis, B by at most 1/255 per axis.
+      constexpr double step = 2.0 / (255.0 * 256.0);
+      require(diff.invalid_pixels == 0u && diff.max_abs <= step + 1.0e-6,
+              "Test 7 path-only difference exceeds one bilinear weight step");
+      if (phase != 0.0f) {
+        require(diff.rmse <= 1.0e-5, "Test 7 path-only VT parity failed");
+      }
+    }
   }
 }
 
