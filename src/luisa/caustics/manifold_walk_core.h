@@ -28,6 +28,8 @@ inline constexpr std::uint32_t kSmsMaxNewtonIters = 24u;
 inline constexpr float kSmsConvTol = 2.0e-5f;
 inline constexpr float kMinStepBeta = 1.0e-3f;
 inline constexpr float kRayEps = 1.0e-4f;
+inline constexpr std::uint32_t kTargetAnyCausticsCaster =
+    surface_ray::invalid_primitive - 1u;
 
 // Compact geometric state for a smooth specular caster vertex during manifold
 // seed discovery and Newton iteration. Keeping closure payload out of this
@@ -149,7 +151,8 @@ struct CausticsSpectralContext {
       const luisa::compute::Var<RenderKernelParameters> &parameters,
       bool need_weights_in,
       const SampledSpectrum *ext_path_throughput,
-      const SampledSpectrum *ext_light_shader) noexcept;
+      const SampledSpectrum *ext_light_shader,
+      luisa::compute::UInt *vt_miss_page_in = nullptr) noexcept;
 
   CausticsSpectralContext(const CausticsSpectralContext &) = delete;
   CausticsSpectralContext &operator=(const CausticsSpectralContext &) = delete;
@@ -163,6 +166,7 @@ struct CausticsSpectralContext {
   SampledSpectrum light_sh_canon;
   luisa::compute::Float hero_cf{1.0f};
   std::optional<SampledWavelengths> swl;
+  luisa::compute::UInt *vt_miss_page{nullptr};
   PathCyclesSvmKernelGlobals kg_caster;
   cycles_svm::detail::ClosureTypeMask caster_closure_types{};
   cycles_svm::ClosurePool::Options caster_pool_opts{};
@@ -192,6 +196,7 @@ struct NewtonWalkConfig {
   float conv_tol{kConvTol};
   float step_converged_err_tol{5.0e-4f};
   bool use_adaptive_step_cap{false};
+  bool allow_any_caster_projection{false};
 };
 
 // SSA mux load/store helpers (zero GPU Local<T> allocation).
@@ -313,7 +318,8 @@ void build_caster_geometry_frame(
     luisa::compute::Expr<std::uint32_t> skip_inst1,
     luisa::compute::Expr<std::uint32_t> skip_prim1,
     luisa::compute::Expr<std::uint32_t> target_cycles_object,
-    luisa::compute::Expr<std::uint32_t> ignore_light_cycles_object) noexcept;
+    luisa::compute::Expr<std::uint32_t> ignore_light_cycles_object,
+    luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] SampledSpectrum eval_caster_transmission(
     const PathCyclesSvmKernelGlobals &kg,
@@ -413,7 +419,8 @@ using ProjectCasterVertexFn = std::function<luisa::compute::Bool(
     luisa::compute::Expr<std::uint32_t> chain_len,
     const NewtonWalkConfig &walk_config,
     const EvalConstraintVertexFn &eval_vertex_constraint,
-    const ProjectCasterVertexFn &project_vertex) noexcept;
+    const ProjectCasterVertexFn &project_vertex,
+    luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] luisa::compute::Bool check_chain_visibility(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -421,7 +428,8 @@ using ProjectCasterVertexFn = std::function<luisa::compute::Bool(
     const std::array<CasterVertexVar, kMaxChainLen> &v,
     luisa::compute::Expr<std::uint32_t> chain_len,
     const CasterVertexVar &last_v,
-    luisa::compute::Expr<bool> is_distant) noexcept;
+    luisa::compute::Expr<bool> is_distant,
+    luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] LightTangentBasis compute_light_tangent_basis(
     const luisa::compute::Var<CausticTaskCall> &task,

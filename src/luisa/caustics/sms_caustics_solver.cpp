@@ -1,5 +1,7 @@
 #include "manifold_walk_core.h"
 
+#include "../ooc_accel_cache.h"
+
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_svm.h>
 
@@ -26,7 +28,9 @@ public:
       Float3 *out_diffuse_weight,
       Float3 *out_glossy_weight,
       const SampledSpectrum *ext_path_throughput,
-      const SampledSpectrum *ext_light_shader) const noexcept override {
+      const SampledSpectrum *ext_light_shader,
+      UInt *vt_miss_page,
+      UInt *ooc_miss_geom) const noexcept override {
     const auto &scene = eval.scene;
     const bool need_weights =
         out_diffuse_weight != nullptr && out_glossy_weight != nullptr;
@@ -36,6 +40,9 @@ public:
     Bool eval_valid = false;
     Float3 eval_diff_w = make_float3(0.0f);
     Float3 eval_gloss_w = make_float3(0.0f);
+    UInt local_ooc_miss = ooc_invalid_geometry;
+    UInt *const local_ooc_ptr =
+        ooc_miss_geom != nullptr ? &local_ooc_miss : nullptr;
 
     $outline_with_name(outline_name) {
       // Per-task 32-bit PCG PRNG.
@@ -65,7 +72,7 @@ public:
 
       const CausticsSpectralContext ctx{
           eval, task, parameters, need_weights,
-          ext_path_throughput, ext_light_shader};
+          ext_path_throughput, ext_light_shader, vt_miss_page};
 
       const auto eval_sms_caster =
           [&](const MnTraceHit &hit, const Var<luisa::compute::Ray> &ray,
@@ -425,8 +432,14 @@ public:
                   scene, seed_ray, skip_inst, skip_prim,
                   surface_ray::invalid_primitive,
                   surface_ray::invalid_primitive, cur_target_cobj,
-                  task.light_cycles_object);
+                  task.light_cycles_object, local_ooc_ptr);
               cur_target_cobj = surface_ray::invalid_primitive;
+              if (local_ooc_ptr != nullptr) {
+                $if(local_ooc_miss != ooc_invalid_geometry) {
+                  chain_ok = false;
+                  done_seed = true;
+                };
+              }
 
               $if(!h.hit) {
                 $if(seed_i == 0u) { chain_ok = false; };
@@ -587,7 +600,11 @@ public:
                     proj_v.seed_is_beckmann = prev_v.seed_is_beckmann;
                   };
                   return ok;
-                });
+                },
+                local_ooc_ptr);
+            if (local_ooc_ptr != nullptr) {
+              $if(local_ooc_miss != ooc_invalid_geometry) { converged = false; };
+            }
           };
 
           const auto conv_last_v =
@@ -639,8 +656,9 @@ public:
             // Step C & Step D.
             $if(should_eval_cd) {
               const Bool vis_ok = check_chain_visibility(
-                  scene, task, v, chain_len, conv_last_v, is_distant);
-              $if(vis_ok) {
+                  scene, task, v, chain_len, conv_last_v, is_distant,
+                  local_ooc_ptr);
+              $if(vis_ok & (local_ooc_miss == ooc_invalid_geometry)) {
                 const auto light_basis = compute_light_tangent_basis(
                     task, light, conv_plast, is_area, is_distant);
 
@@ -800,6 +818,10 @@ public:
       };
     };
 
+    if (ooc_miss_geom != nullptr) {
+      *ooc_miss_geom = select(*ooc_miss_geom, local_ooc_miss,
+                              *ooc_miss_geom == ooc_invalid_geometry);
+    }
     valid = eval_valid;
     if (need_weights) {
       *out_diffuse_weight = eval_diff_w;

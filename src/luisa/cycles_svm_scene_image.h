@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <luisa/core/basic_types.h>
@@ -17,6 +18,15 @@
 #include <luisa/runtime/rhi/sampler.h>
 
 namespace psycles::luisa_backend::detail {
+
+struct alignas(16) CyclesSvmVolumeGridGpu {
+  luisa::float4 bounds_min_pad{};
+  luisa::float4 bounds_inv_extent_pad{};
+  luisa::uint data_offset{};
+  luisa::uint dim_x{};
+  luisa::uint dim_y{};
+  luisa::uint dim_z{};
+};
 
 // One transactional host image of the Cycles geometry-owned DeviceScene
 // tables. `attribute_geometry_indices` is the proof-carrying correspondence
@@ -37,6 +47,9 @@ struct CyclesSvmGeometrySceneImage {
   // Scene::shaders index plus SHADER_CAST_SHADOW/SMOOTH_NORMAL decoration.
   std::vector<std::uint32_t> triangle_shaders;
   std::vector<compiler::cycles_svm::KernelCurve> curves;
+  std::vector<CyclesSvmVolumeGridGpu> volume_grids;
+  std::vector<float> volume_voxel_data;
+  std::unordered_set<std::uint64_t> volume_attribute_geometries;
 };
 
 // Dense, hole-preserving projection of Cycles' scene->objects and
@@ -223,6 +236,8 @@ static_assert(offsetof(CyclesSvmParticleGpu, rotation) == 16u);
 static_assert(offsetof(CyclesSvmParticleGpu, location) == 32u);
 static_assert(offsetof(CyclesSvmParticleGpu, velocity) == 48u);
 static_assert(offsetof(CyclesSvmParticleGpu, angular_velocity) == 64u);
+static_assert(alignof(CyclesSvmVolumeGridGpu) == 16u);
+static_assert(sizeof(CyclesSvmVolumeGridGpu) == 48u);
 
 } // namespace psycles::luisa_backend::detail
 
@@ -231,3 +246,6 @@ LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmImageBindingGpu,
 LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmParticleGpu,
              index, age, lifetime, size, rotation, location, velocity,
              angular_velocity){};
+LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmVolumeGridGpu,
+             bounds_min_pad, bounds_inv_extent_pad, data_offset,
+             dim_x, dim_y, dim_z){};

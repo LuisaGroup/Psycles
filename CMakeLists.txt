@@ -452,6 +452,16 @@ if(PSYCLES_ENABLE_LUISA)
             psycles_luisa
             PROPERTIES POSITION_INDEPENDENT_CODE ON)
         add_library(Psycles::luisa ALIAS psycles_luisa)
+        if(TARGET luisa-compute-backend-vk)
+            # Keep native AS footprint queries in the partition cache TU.
+            get_target_property(_psycles_vk_backend_dir luisa-compute-backend-vk SOURCE_DIR)
+            set_property(SOURCE src/luisa/ooc_instance_partition_cache.cpp APPEND
+                PROPERTY INCLUDE_DIRECTORIES
+                "${_psycles_vk_backend_dir}/.."
+                "${_psycles_vk_backend_dir}/../../ext/volk/include")
+            set_property(SOURCE src/luisa/ooc_instance_partition_cache.cpp APPEND
+                PROPERTY COMPILE_DEFINITIONS PSYCLES_PARTITION_VK_SIZES=1)
+        endif()
         target_include_directories(psycles_luisa PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<INSTALL_INTERFACE:include>)

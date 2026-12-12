@@ -6,16 +6,28 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <luisa/runtime/context.h>
+
+#if defined(PSYCLES_HAS_PTEX)
+#include <Ptexture.h>
+#endif
 
 namespace {
 
@@ -72,6 +84,54 @@ void expect(bool condition, const std::string &message) {
                std::abs(a[i * 4u + 2u] - b[i * 4u + 2u]);
     }
     return sum / static_cast<double>(n * 3u);
+}
+
+[[nodiscard]] double rgb_rmse(const std::vector<float> &a,
+                              const std::vector<float> &b) {
+    expect(a.size() == b.size(), "rgb_rmse buffer size mismatch");
+    const std::size_t n = a.size() / 4u;
+    double sq_sum = 0.0;
+    for (std::size_t i = 0u; i < n; ++i) {
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const double d = static_cast<double>(a[i * 4u + c]) -
+                             static_cast<double>(b[i * 4u + c]);
+            sq_sum += d * d;
+        }
+    }
+    return std::sqrt(sq_sum / static_cast<double>(n * 3u));
+}
+
+[[nodiscard]] double rgb_max_abs_diff(const std::vector<float> &a,
+                                      const std::vector<float> &b) {
+    expect(a.size() == b.size(), "rgb_max_abs_diff buffer size mismatch");
+    const std::size_t n = a.size() / 4u;
+    double m = 0.0;
+    for (std::size_t i = 0u; i < n; ++i) {
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            m = std::max(m, std::abs(static_cast<double>(a[i * 4u + c]) -
+                                     static_cast<double>(b[i * 4u + c])));
+        }
+    }
+    return m;
+}
+
+[[nodiscard]] std::uint64_t parse_json_u64_field(
+    const std::string &json, std::string_view key) {
+    const std::string pat = "\"" + std::string{key} + "\":";
+    const std::size_t pos = json.find(pat);
+    expect(pos != std::string::npos,
+           "missing JSON key '" + std::string{key} + "' in: " + json);
+    std::size_t cur = pos + pat.size();
+    while (cur < json.size() &&
+           (json[cur] == ' ' || json[cur] == '\t')) {
+        ++cur;
+    }
+    std::uint64_t val = 0ull;
+    const auto [ptr, ec] = std::from_chars(
+        json.data() + cur, json.data() + json.size(), val);
+    expect(ec == std::errc{},
+           "failed to parse u64 for JSON key '" + std::string{key} + "'");
+    return val;
 }
 
 constexpr const char *kTestUsdaScene = R"usda(#usda 1.0
@@ -199,6 +259,228 @@ def Xform "World"
 }
 )usda";
 
+#if defined(PSYCLES_HAS_PTEX)
+void test_partitioned_ptex_face_offsets(const std::filesystem::path &dir,
+                                        luisa::compute::Device &device) {
+    // The local file has exactly the two coarse faces of one prototype.
+    // The shared atlas contains another prototype's two faces before these.
+    const std::array<std::array<std::uint8_t, 3u>, 4u> colors{{
+        {255u, 0u, 0u}, {0u, 255u, 0u}, {0u, 0u, 255u}, {255u, 255u, 0u}}};
+    const auto write_texture = [&](const char *name, int faces) {
+        Ptex::String error;
+        auto *writer = Ptex::PtexWriter::open((dir / name).string().c_str(),
+            Ptex::mt_quad, Ptex::dt_uint8, 3, -1, faces, error, true);
+        expect(writer != nullptr, "Ptex face regression writer failed");
+        for (int i = 0; i < faces; ++i) {
+            expect(writer->writeConstantFace(i, Ptex::FaceInfo{Ptex::Res{2, 2}}, colors[i].data()),
+                   "Ptex face regression write failed");
+        }
+        if (faces == 2) {
+            const std::int32_t physical_corners[]{0, 1, 4, 3, 1, 2, 5, 4};
+            writer->writeMeta("PtexFaceVertIndices", physical_corners, 8);
+        }
+        const bool closed = writer->close(error);
+        writer->release();
+        expect(closed, "Ptex face regression close failed");
+    };
+    write_texture("local.ptx", 2);
+    write_texture("shared.ptx", 4);
+    const auto layer = dir / "prototype_ptex_offsets.usda";
+    {
+        std::ofstream out(layer);
+        out << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+def Xform "World" {
+    def Camera "Cam" {
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 12
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+)usda";
+        for (const std::string name : {"local", "shared"}) {
+            out << "    def Material \"" << name << "\" {\n"
+                << "        token outputs:ri:surface.connect = </World/" << name << "/PBR.outputs:bxdf_out>\n"
+                << "        def Shader \"PBR\" {\n"
+                << "            uniform token info:id = \"PxrDisneyBsdf\"\n"
+                << "            color3f inputs:baseColor.connect = </World/" << name << "/Tex.outputs:resultRGB>\n"
+                << "            float inputs:roughness = 1\n            token outputs:bxdf_out\n        }\n"
+                << "        def Shader \"Tex\" {\n            uniform token info:id = \"PxrPtexture\"\n"
+                << "            asset inputs:filename = @" << name << ".ptx@\n"
+                << "            int inputs:linearize = 0\n            color3f outputs:resultRGB\n        }\n    }\n";
+        }
+        out << R"usda(    def PointInstancer "PI" {
+        rel prototypes = [</World/PI/Local>, </World/PI/Shared>, </World/PI/Zero>, </World/PI/Explicit>, </World/PI/SmallOffset>]
+        int[] protoIndices = [0, 1, 2, 3, 4, 1, 2, 3]
+        point3f[] positions = [(-2.25,-0.65,0), (-0.75,-0.65,0), (0.75,-0.65,0), (2.25,-0.65,0),
+                               (-2.25, 0.65,0), (-0.75, 0.65,0), (0.75, 0.65,0), (2.25, 0.65,0)]
+)usda";
+        const std::array<const char *, 5u> names{"Local", "Shared", "Zero", "Explicit", "SmallOffset"};
+        const std::array<const char *, 5u> face_ids{
+            "int primvars:ptexFaceOffset = 37", "int primvars:ptexFaceOffset = 2",
+            "int primvars:ptexFaceOffset = 0", "int[] primvars:ptexFaceIndex = [1,0]",
+            R"usd(int[] primvars:ptexFaceOffset = [1] (interpolation = "constant"))usd"};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            out << "        def Mesh \"" << names[i] << "\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {\n"
+                << "            rel material:binding = </World/" << (i == 1u ? "shared" : "local") << ">\n"
+                << "            " << face_ids[i] << '\n'
+                << R"usda(            uniform token subdivisionScheme = "none"
+            point3f[] points = [(-0.7,-0.45,0), (0,-0.45,0), (0.7,-0.45,0),
+                                (-0.7,0.45,0), (0,0.45,0), (0.7,0.45,0)]
+            int[] faceVertexCounts = [4, 4]
+)usda";
+            if (i == 4u) {
+                out << "            uniform token orientation = \"leftHanded\"\n"
+                    << "            int[] faceVertexIndices = [0,3,4,1, 1,4,5,2]\n";
+            } else {
+                out << "            int[] faceVertexIndices = [0,1,4,3, 1,2,5,4]\n";
+            }
+            out << "        }\n";
+        }
+        out << "    }\n}\n";
+        expect(out.good(), "Ptex face regression USD write failed");
+    }
+    const auto evaluate = [&](bool partitioned) {
+        UsdLoadOptions opts;
+        opts.camera_name = "Cam";
+        opts.include_point_instancers = true;
+        opts.merge_static_meshes = false;
+        opts.enable_ptex_textures = true;
+        opts.pi_spatial_batch = false;
+        opts.lossless_pi_partition = partitioned;
+        opts.pi_partition_threshold = 1u;
+        opts.pi_partition_max_cells = 8u;
+        opts.pi_partition_max_insts_per_cell = 2u;
+        UsdSceneSession usd;
+        const auto loaded = usd.load_usd_file(layer, opts);
+        expect(loaded.ok && (partitioned ? loaded.stats.partitioned_pi_instances : loaded.stats.emitted_pi_instances) == 8u,
+               "Ptex face regression lost prototype instances");
+        // Both cards have the same physical Ptex corner order. SmallOffset
+        // authors reversed quad loops and leftHanded orientation. Check the
+        // physical UV of each generated triangle corner by source point ID.
+        unsigned orientation_cases = 0;
+        for (const auto &[gid, mesh] : usd.snapshot().geometries) {
+            if (!mesh.name.ends_with("/SmallOffset") && !mesh.name.ends_with("/Local")) continue;
+            ++orientation_cases;
+            expect(mesh.triangles.size() == 4u && mesh.ptex_uv.values.size() == 12u,
+                   "Ptex UV regression lost quad corners");
+            for (std::size_t t = 0; t < mesh.triangles.size(); ++t) {
+                const auto face = static_cast<unsigned>(t / 2u);
+                for (unsigned k = 0; k < 3u; ++k) {
+                    const auto point = mesh.triangles[t][k];
+                    const auto uv = mesh.ptex_uv.values[t * 3u + k];
+                    expect(point < 6u && uv.x == static_cast<float>(point % 3u - face) &&
+                               uv.y == static_cast<float>(point / 3u),
+                           "Ptex physical corner UV differs on " + mesh.name);
+                }
+            }
+        }
+        expect(orientation_cases == 2u, "Ptex UV regression lost local prototype meshes");
+        LuisaPathTracerOptions options;
+        options.scheduler = LuisaPathScheduler::wavefront_staged;
+        options.virtual_texture_cache.enabled = true;
+        options.virtual_texture_cache.gpu_cache_budget_bytes = 4ull * 1024ull * 1024ull;
+        options.ooc_instance_partition.enabled = partitioned;
+        options.ooc_instance_partition.max_resident_slots = 1u;
+        options.ooc_instance_partition.report_stats = true;
+        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}, options};
+        auto compiled = renderer.compile_scene(usd.snapshot());
+        expect(compiled.ok() && compiled.scene, "Ptex face regression compile failed");
+        RenderSettings settings{
+            .full_extent = {.width = 72u, .height = 36u},
+            .seed = 31u, .pixel_filter = PixelFilter::box, .filter_width = 1.0f,
+            .passes = {{.kind = PassKind::albedo, .name = "Albedo", .channels = 4u}}};
+        auto session = renderer.create_session(*compiled.scene, settings);
+        psycles::io::MemoryOutputSink sink;
+        expect(session && session->render_samples({.count = 1u, .total = 1u}, sink),
+               "Ptex face regression render failed");
+        const auto *pass = sink.find(PassKind::albedo);
+        expect(pass && pass->channels == 4u && pass->pixels.size() == 72u * 36u * 4u,
+               "Ptex face regression albedo missing");
+        if (partitioned) {
+            const auto stats = luisa_compiled_scene_ooc_partition_stats_json(*compiled.scene);
+            expect(stats && parse_json_u64_field(*stats, "evictions") > 0u, "Ptex face regression did not evict");
+        }
+        // Each card spans the two halves of its screen band. Explicit face
+        // IDs deliberately swap the local colors. A shared atlas starts at 2.
+        const std::array<std::array<unsigned, 2u>, 4u> face_colors{{
+            {0u, 1u}, {2u, 3u}, {0u, 1u}, {1u, 0u}}};
+        std::array<std::array<std::array<unsigned, 2u>, 4u>, 2u> counts{};
+        for (unsigned y = 0; y < 36u; ++y) {
+            for (unsigned x = 0; x < 72u; ++x) {
+                const float *rgb = &pass->pixels[(y * 72u + x) * 4u];
+                const unsigned band = x / 18u;
+                const unsigned face = (x % 18u) / 9u;
+                const auto &target = colors[face_colors[band][face]];
+                bool matches = true;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    expect(std::isfinite(rgb[c]), "nonfinite Ptex face albedo");
+                    matches &= target[c] ? rgb[c] > 0.75f : rgb[c] < 0.1f;
+                }
+                counts[y / 18u][band][face] += matches;
+            }
+        }
+        // Each row has its own oracle. The two local cards in band zero
+        // exercise scalar 37 and a constant singleton array [1] independently.
+        bool valid = true;
+        for (const auto &row : counts) {
+            for (const auto &pair : row) valid &= pair[0] >= 12u && pair[1] >= 12u;
+        }
+        if (!valid) {
+            const auto image_path = dir / (partitioned ? "ptex_offsets_cold.pfm" : "ptex_offsets_eager.pfm");
+            std::ofstream image(image_path, std::ios::binary);
+            image << "PF\n72 36\n-1.0\n";
+            for (int y = 35; y >= 0; --y) for (unsigned x = 0; x < 72u; ++x) {
+                const auto offset = (static_cast<unsigned>(y) * 72u + x) * 4u;
+                image.write(reinterpret_cast<const char *>(&pass->pixels[offset]), 3 * sizeof(float));
+            }
+            image.close();
+            std::cerr << "Ptex albedo failure image " << image_path << '\n';
+            for (unsigned row = 0; row < 2u; ++row) for (unsigned band = 0; band < 4u; ++band) {
+                std::array<float, 3u> lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
+                std::map<std::array<unsigned, 3u>, unsigned> histogram;
+                for (unsigned y = row * 18u; y < (row + 1u) * 18u; ++y) {
+                    for (unsigned x = band * 18u; x < (band + 1u) * 18u; ++x) {
+                        std::array<unsigned, 3u> color{};
+                        for (unsigned c = 0; c < 3u; ++c) {
+                            const float v = pass->pixels[(y * 72u + x) * 4u + c];
+                            lo[c] = std::min(lo[c], v);
+                            hi[c] = std::max(hi[c], v);
+                            color[c] = static_cast<unsigned>(std::lround(std::clamp(v,0.f,1.f)*255.f));
+                        }
+                        ++histogram[color];
+                    }
+                }
+                std::cerr << "Ptex row " << row << " band " << band << " counts " << counts[row][band][0]
+                          << "," << counts[row][band][1] << " range (" << lo[0] << "," << lo[1] << "," << lo[2]
+                          << ")..(" << hi[0] << "," << hi[1] << "," << hi[2] << ") dominant";
+                for (unsigned i = 0; i < 4u && !histogram.empty(); ++i) {
+                    const auto it = std::max_element(histogram.begin(), histogram.end(),
+                        [](const auto &a, const auto &b) { return a.second < b.second; });
+                    std::cerr << " (" << it->first[0] << "," << it->first[1] << "," << it->first[2]
+                              << ")x" << it->second;
+                    histogram.erase(it);
+                }
+                std::cerr << '\n';
+            }
+        }
+        expect(valid, "Ptex face colors disagree");
+        return pass->pixels;
+    };
+    const auto eager = evaluate(false);
+    const auto paged = evaluate(true);
+    const auto difference = rgb_max_abs_diff(eager, paged);
+    expect(difference < 1.0e-6, "Ptex face offset eviction parity failed");
+    std::cout << "[PASS] Ptex scalar and singleton local offsets, shared, zero-offset and explicit face colors, 2592 pixel pairs, max="
+              << difference << '\n';
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -221,7 +503,8 @@ int main(int argc, char **argv) {
                             ? LuisaPathScheduler::megakernel
                             : LuisaPathScheduler::wavefront_staged;
     options.wavefront_frame_capacity = 4096u;
-    LuisaPathTracerBackend renderer{std::move(device), options};
+    LuisaPathTracerBackend renderer{
+        luisa::compute::Device{device.impl_shared()}, options};
 
     auto compiled = renderer.compile_scene(usd.snapshot());
     if (!compiled.ok() || compiled.scene == nullptr) {
@@ -994,6 +1277,2008 @@ def Xform "World"
                    "Catmull-Clark SmoothCreasedCube front face did not produce smooth limit normals");
             expect(none_diff_max < 1.0e-3, "NoneCube unexpectedly smoothed normals");
         }
+
+        // F4 Test C: OpenUSD PointInstancer (quath, invisibleIds, 2-mesh Xform prototype,
+        // nested PI) + cubic bspline nonperiodic BasisCurves + TLAS limit enforcement.
+        {
+            const fs::path pi_usda = tmp_dir / "pi_curves_foliage_test.usda";
+            {
+                std::ofstream pf(pi_usda);
+                pf << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "MatRed"
+        {
+            token outputs:surface.connect = </World/Looks/MatRed/Surf.outputs:surface>
+            def Shader "Surf"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.85, 0.15, 0.1)
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+        def Material "MatBlue"
+        {
+            token outputs:surface.connect = </World/Looks/MatBlue/Surf.outputs:surface>
+            def Shader "Surf"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.1, 0.25, 0.9)
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+        def Material "MatGreen"
+        {
+            token outputs:surface.connect = </World/Looks/MatGreen/Surf.outputs:surface>
+            def Shader "Surf"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.15, 0.75, 0.2)
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 35.0
+        float horizontalAperture = 36.0
+        float verticalAperture = 36.0
+        float2 clippingRange = (0.1, 200.0)
+        double3 xformOp:translate = (0, 0, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.45, 0.5, 0.55)
+        float inputs:intensity = 1.0
+    }
+
+    def PointInstancer "MainPI"
+    {
+        rel prototypes = [
+            </World/MainPI/Prototypes/TwoMeshProto>,
+            </World/MainPI/Prototypes/NestedParentProto>
+        ]
+        int[] protoIndices = [0, 1, 0, 0]
+        int64[] invisibleIds = [2]
+        point3f[] positions = [
+            (1.0, 2.0, 3.0),
+            (-2.0, 0.0, 1.0),
+            (99.0, 99.0, 99.0),
+            (0.0, 0.5, -1.0)
+        ]
+        # index 0: +90 deg around +Y (w=0.7071, x=0, y=0.7071, z=0) -> +X maps to (0,0,-1) USD = (0,+1,0) core
+        quath[] orientations = [
+            (0.70710678, 0, 0.70710678, 0),
+            (1, 0, 0, 0),
+            (1, 0, 0, 0),
+            (1, 0, 0, 0)
+        ]
+
+        def Scope "Prototypes"
+        {
+            def Xform "TwoMeshProto"
+            {
+                def Mesh "PartA" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding = </World/Looks/MatRed>
+                    point3f[] points = [(0, 0, 0), (0.6, 0, 0), (0, 0.6, 0)]
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                }
+                def Mesh "PartB" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding = </World/Looks/MatBlue>
+                    double3 xformOp:translate = (0.7, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                    point3f[] points = [(0, 0, 0), (0.6, 0, 0), (0, 0.6, 0)]
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                }
+            }
+
+            def Xform "NestedParentProto"
+            {
+                def Mesh "Trunk" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding = </World/Looks/MatRed>
+                    point3f[] points = [(-0.2, 0, 0), (0.2, 0, 0), (0, 1.2, 0)]
+                    int[] faceVertexCounts = [3]
+                    int[] faceVertexIndices = [0, 1, 2]
+                }
+                def PointInstancer "LeafPI"
+                {
+                    rel prototypes = [</World/MainPI/Prototypes/NestedParentProto/LeafPI/Protos/Leaf>]
+                    int[] protoIndices = [0, 0]
+                    point3f[] positions = [(-0.3, 1.0, 0.0), (0.3, 1.0, 0.0)]
+                    def Scope "Protos"
+                    {
+                        def Mesh "Leaf" (
+                            prepend apiSchemas = ["MaterialBindingAPI"]
+                        )
+                        {
+                            rel material:binding = </World/Looks/MatGreen>
+                            point3f[] points = [(0, 0, 0), (0.3, 0, 0), (0, 0.3, 0)]
+                            int[] faceVertexCounts = [3]
+                            int[] faceVertexIndices = [0, 1, 2]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    def BasisCurves "TestStrand" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/MatGreen>
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [6]
+        point3f[] points = [
+            (-1.5, -1.0, 0.0), (-0.9, -0.5, 0.0), (-0.3, 0.2, 0.0),
+            (0.3, 0.2, 0.0), (0.9, -0.5, 0.0), (1.5, -1.0, 0.0)
+        ]
+        float[] widths = [0.2, 0.3, 0.4, 0.4, 0.3, 0.2] (
+            interpolation = "vertex"
+        )
+    }
+}
+)usda";
+            }
+
+            // 1. Default flags (PI and curves off): 0 curves, 0 PI instances, existing counts skipped.
+            {
+                UsdSceneSession off_usd;
+                const UsdLoadOptions opts_off{.merge_static_meshes = false, .camera_name = "MainCam"};
+                const auto res_off = off_usd.load_usd_file(pi_usda, opts_off);
+                expect(res_off.ok, "Test C flags-off load failed");
+                const auto &soff = off_usd.snapshot();
+                expect(soff.curve_geometries.empty() && soff.geometries.empty() && soff.instances.empty(),
+                       "Test C flags-off must not emit PI or BasisCurves");
+                expect(res_off.stats.skipped_point_instancers == 1u &&
+                           res_off.stats.skipped_curves == 1u &&
+                           res_off.stats.emitted_pi_instances == 0u &&
+                           res_off.stats.emitted_curves == 0u,
+                       "Test C flags-off stats mismatch");
+            }
+
+            // 2. Include PointInstancers and BasisCurves:
+            // Arithmetic:
+            // - BasisCurves "TestStrand": 1 curve geometry, 1 instance.
+            // - MainPI has 4 raw indices [0, 1, 0, 0] and invisibleIds=[2] -> 3 unmasked outer instances:
+            //   - index 0 -> TwoMeshProto (2 child meshes merged into 1 2-slot geometry) -> 1 instance
+            //   - index 1 -> NestedParentProto (1 Trunk mesh + LeafPI with 2 Leaf instances) -> 1 + 2 = 3 instances
+            //   - index 3 -> TwoMeshProto -> 1 instance
+            // - Total PI instances = 1 + 3 + 1 = 5; total instances = 1 + 5 = 6.
+            // - Unique geometries = TestStrand(1) + TwoMeshProto(1) + Trunk(1) + Leaf(1) = 4.
+            {
+                UsdSceneSession on_usd;
+                const UsdLoadOptions opts_on{
+                    .include_point_instancers = true,
+                    .include_curves = true,
+                    .merge_static_meshes = false,
+                    .camera_name = "MainCam",
+                    .pi_spatial_batch = false};
+                const auto res_on = on_usd.load_usd_file(pi_usda, opts_on);
+                expect(res_on.ok, "Test C flags-on load failed");
+                const auto &son = on_usd.snapshot();
+
+                expect(res_on.stats.emitted_pi_instances == 5u &&
+                           res_on.stats.emitted_curves == 1u &&
+                           res_on.stats.emitted_curve_geometries == 1u &&
+                           res_on.stats.emitted_geometries == 4u &&
+                           son.curve_geometries.size() == 1u &&
+                           son.geometries.size() == 3u &&
+                           son.instances.size() == 6u,
+                       "Test C counts mismatch: got instances=" + std::to_string(son.instances.size()) +
+                           " pi=" + std::to_string(res_on.stats.emitted_pi_instances) +
+                           " geoms=" + std::to_string(son.geometries.size()));
+
+                const auto &cgeom = son.curve_geometries.begin()->second;
+                expect(cgeom.basis == CurveBasis::bspline && cgeom.keys.size() == 6u,
+                       "Test C BasisCurves basis/key count mismatch");
+                expect(std::abs(cgeom.keys[0].w - 0.1f) < 1.0e-4f &&
+                           std::abs(cgeom.keys[2].w - 0.2f) < 1.0e-4f,
+                       "Test C BasisCurves width/2 radius mismatch");
+
+                bool found_two_slot_merged = false;
+                GeometryId two_mesh_gid{};
+                std::string diag_msg;
+                for (const auto &[gid, mg] : son.geometries) {
+                    diag_msg += " [gid=" + std::to_string(gid.value) +
+                                " slots=" + std::to_string(mg.material_slots.size()) +
+                                " tris=" + std::to_string(mg.triangles.size()) + "]";
+                    if (mg.material_slots.size() == 2u && mg.triangles.size() == 2u) {
+                        found_two_slot_merged = true;
+                        two_mesh_gid = gid;
+                    }
+                }
+                for (const auto &d : res_on.diagnostics) {
+                    diag_msg += " | diag: " + d;
+                }
+                expect(found_two_slot_merged,
+                       "Test C 2-mesh Xform prototype did not merge into 1 2-slot geometry:" +
+                           diag_msg);
+
+                bool found_masked_99 = false;
+                bool found_rot_inst0 = false;
+                for (const auto &[iid, inst] : son.instances) {
+                    static_cast<void>(iid);
+                    const float tx = inst.transform.elements[12u];
+                    const float ty = inst.transform.elements[13u];
+                    const float tz = inst.transform.elements[14u];
+                    if (std::abs(tx - 99.0f) < 0.5f &&
+                        std::abs(ty + 99.0f) < 0.5f &&
+                        std::abs(tz - 99.0f) < 0.5f) {
+                        found_masked_99 = true;
+                    }
+                    // Core Y-up->Z-up of (1, 2, 3) is (x, -z, y) = (1, -3, 2), and +Y 90deg sends +X to (0, 1, 0) in core.
+                    if (inst.geometry == two_mesh_gid &&
+                        std::abs(tx - 1.0f) < 5.0e-3f &&
+                        std::abs(ty + 3.0f) < 5.0e-3f &&
+                        std::abs(tz - 2.0f) < 5.0e-3f) {
+                        const float ax = inst.transform.elements[0u];
+                        const float ay = inst.transform.elements[1u];
+                        const float az = inst.transform.elements[2u];
+                        expect(std::abs(ax) < 5.0e-3f &&
+                                   std::abs(ay - 1.0f) < 5.0e-3f &&
+                                   std::abs(az) < 5.0e-3f,
+                               "Test C quath rotation axis mismatch: got=(" +
+                                   std::to_string(ax) + "," + std::to_string(ay) + "," +
+                                   std::to_string(az) + ")");
+                        found_rot_inst0 = true;
+                    }
+                }
+                expect(!found_masked_99, "Test C invisibleIds=[2] was not masked");
+                expect(found_rot_inst0, "Test C translated/rotated instance 0 missing");
+
+                auto ccomp = renderer.compile_scene(son);
+                expect(ccomp.ok() && ccomp.scene != nullptr, "Test C compile failed");
+                RenderSettings crset{
+                    .full_extent = {.width = 32u, .height = 32u},
+                    .seed = 42u,
+                    .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+                auto csess = renderer.create_session(*ccomp.scene, crset);
+                expect(csess != nullptr, "Test C create_session failed");
+                const auto cframe = render_frame(*csess, crset, 4u);
+                expect(mean_lum(cframe) > 1.0e-4, "Test C render output unexpectedly black");
+            }
+
+            // 3. Hard TLAS limit enforcement:
+            {
+                UsdSceneSession lim_usd;
+                const UsdLoadOptions opts_lim{
+                    .include_point_instancers = true,
+                    .include_curves = true,
+                    .camera_name = "MainCam",
+                    .pi_spatial_batch = false,
+                    .tlas_instance_limit = 3u};
+                const auto res_lim = lim_usd.load_usd_file(pi_usda, opts_lim);
+                expect(!res_lim.ok && !res_lim.diagnostics.empty(),
+                       "Test C tlas_instance_limit=3 should fail");
+                bool has_lim_msg = false;
+                for (const auto &d : res_lim.diagnostics) {
+                    if (d.find("TLAS instance limit exceeded: 6 > 3") != std::string::npos) {
+                        has_lim_msg = true;
+                    }
+                }
+                expect(has_lim_msg, "Test C missing expected TLAS limit diagnostic");
+            }
+        }
+
+        // Test D: Nested PointInstancer prototype baking (68 instances -> 4 instances + render parity).
+        {
+            const fs::path nested_usda = tmp_dir / "test_pi_nested_bake.usda";
+            {
+                std::ofstream out(nested_usda);
+                out << "#usda 1.0\n"
+                       "(\n"
+                       "    defaultPrim = \"World\"\n"
+                       "    metersPerUnit = 1.0\n"
+                       "    upAxis = \"Y\"\n"
+                       ")\n"
+                       "def Xform \"World\"\n"
+                       "{\n"
+                       "    def Scope \"Looks\"\n"
+                       "    {\n"
+                       "        def Material \"MatWood\"\n"
+                       "        {\n"
+                       "            token outputs:surface.connect = </World/Looks/MatWood/PBR.outputs:surface>\n"
+                       "            def Shader \"PBR\"\n"
+                       "            {\n"
+                       "                uniform token info:id = \"UsdPreviewSurface\"\n"
+                       "                color3f inputs:diffuseColor = (0.45, 0.22, 0.10)\n"
+                       "                float inputs:roughness = 0.7\n"
+                       "                token outputs:surface\n"
+                       "            }\n"
+                       "        }\n"
+                       "        def Material \"MatLeaf\"\n"
+                       "        {\n"
+                       "            token outputs:surface.connect = </World/Looks/MatLeaf/PBR.outputs:surface>\n"
+                       "            def Shader \"PBR\"\n"
+                       "            {\n"
+                       "                uniform token info:id = \"UsdPreviewSurface\"\n"
+                       "                color3f inputs:diffuseColor = (0.12, 0.72, 0.20)\n"
+                       "                float inputs:roughness = 0.5\n"
+                       "                token outputs:surface\n"
+                       "            }\n"
+                       "        }\n"
+                       "    }\n"
+                       "    def Camera \"MainCam\"\n"
+                       "    {\n"
+                       "        float focalLength = 24.0\n"
+                       "        float horizontalAperture = 24.0\n"
+                       "        float2 clippingRange = (0.1, 100.0)\n"
+                       "        double3 xformOp:translate = (0, 0, 10.0)\n"
+                       "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
+                       "    }\n"
+                       "    def DomeLight \"Env\"\n"
+                       "    {\n"
+                       "        color3f inputs:color = (0.6, 0.65, 0.7)\n"
+                       "        float inputs:intensity = 1.0\n"
+                       "    }\n"
+                       "    def PointInstancer \"OuterTrees\"\n"
+                       "    {\n"
+                       "        rel prototypes = [</World/OuterTrees/Protos/TreeProto>]\n"
+                       "        int[] protoIndices = [0, 0, 0, 0]\n"
+                       "        point3f[] positions = [(-2.0, -1.2, 0.0), (2.0, -1.2, 0.0), (-2.0, 1.2, 0.0), (2.0, 1.2, 0.0)]\n"
+                       "        def Scope \"Protos\"\n"
+                       "        {\n"
+                       "            def Xform \"TreeProto\"\n"
+                       "            {\n"
+                       "                def Mesh \"Trunk\" (prepend apiSchemas = [\"MaterialBindingAPI\"])\n"
+                       "                {\n"
+                       "                    rel material:binding = </World/Looks/MatWood>\n"
+                       "                    point3f[] points = [(-0.2, -0.6, 0), (0.2, -0.6, 0), (0.2, 0.6, 0), (-0.2, 0.6, 0)]\n"
+                       "                    int[] faceVertexCounts = [4]\n"
+                       "                    int[] faceVertexIndices = [0, 1, 2, 3]\n"
+                       "                }\n"
+                       "                def PointInstancer \"BranchLeaves\"\n"
+                       "                {\n"
+                       "                    rel prototypes = [</World/OuterTrees/Protos/TreeProto/BranchLeaves/LeafProtos/Leaf>]\n"
+                       "                    int[] protoIndices = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n"
+                       "                    int64[] invisibleIds = [16]\n"
+                       "                    point3f[] positions = [\n"
+                       "                        (-0.8, 0.5, 0.0), (-0.4, 0.5, 0.1), (0.0, 0.5, -0.1), (0.4, 0.5, 0.0),\n"
+                       "                        (-0.8, 0.8, 0.1), (-0.4, 0.8, 0.0), (0.0, 0.8, 0.1), (0.4, 0.8, -0.1),\n"
+                       "                        (-0.6, 1.1, -0.1), (-0.2, 1.1, 0.1), (0.2, 1.1, 0.0), (0.6, 1.1, 0.1),\n"
+                       "                        (-0.5, 1.3, 0.0), (-0.1, 1.3, 0.1), (0.3, 1.3, -0.1), (0.7, 1.3, 0.0),\n"
+                       "                        (50.0, 50.0, 0.0)\n"
+                       "                    ]\n"
+                       "                    def Scope \"LeafProtos\"\n"
+                       "                    {\n"
+                       "                        def Mesh \"Leaf\" (prepend apiSchemas = [\"MaterialBindingAPI\"])\n"
+                       "                        {\n"
+                       "                            rel material:binding = </World/Looks/MatLeaf>\n"
+                       "                            point3f[] points = [(0, 0, 0), (0.35, 0, 0), (0.35, 0.35, 0), (0, 0.35, 0)]\n"
+                       "                            int[] faceVertexCounts = [4]\n"
+                       "                            int[] faceVertexIndices = [0, 1, 2, 3]\n"
+                       "                        }\n"
+                       "                    }\n"
+                       "                }\n"
+                       "            }\n"
+                       "        }\n"
+                       "    }\n"
+                       "}\n";
+            }
+
+            auto eval_nested = [&](bool bake_enabled, std::uint64_t expected_instances) -> double {
+                UsdSceneSession usd;
+                const UsdLoadOptions lopts{
+                    .include_point_instancers = true,
+                    .camera_name = "MainCam",
+                    .pi_spatial_batch = bake_enabled};
+                const auto lres = usd.load_usd_file(nested_usda, lopts);
+                expect(lres.ok,
+                       "Test D load failed (" + std::string(bake_enabled ? "baked" : "unbaked") + ")");
+                expect(lres.stats.emitted_instances == expected_instances,
+                       "Test D emitted_instances mismatch: expected=" +
+                           std::to_string(expected_instances) + " got=" +
+                           std::to_string(lres.stats.emitted_instances));
+                const auto &scn = usd.snapshot();
+                expect(scn.instances.size() == expected_instances,
+                       "Test D snapshot instance count mismatch");
+                auto comp = renderer.compile_scene(scn);
+                expect(comp.ok() && comp.scene != nullptr, "Test D compile failed");
+                RenderSettings rset{
+                    .full_extent = {.width = 64u, .height = 64u},
+                    .seed = 42u,
+                    .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+                auto sess = renderer.create_session(*comp.scene, rset);
+                expect(sess != nullptr, "Test D create_session failed");
+                const auto fr = render_frame(*sess, rset, 8u);
+                return mean_lum(fr);
+            };
+            const double lum_unbaked = eval_nested(false, 68ull);
+            const double lum_baked = eval_nested(true, 4ull);
+            expect(lum_unbaked > 0.05 && std::abs(lum_baked - lum_unbaked) < 1.0e-4,
+                   "Test D baked vs unbaked lum mismatch: unbaked=" +
+                       std::to_string(lum_unbaked) + " baked=" + std::to_string(lum_baked));
+        }
+
+        // Test E: Spatial patch batching + negative-scale mirrored winding parity (300 instances -> <=4 patches).
+        {
+            const fs::path batch_usda = tmp_dir / "test_pi_spatial_batch.usda";
+            {
+                std::ofstream out(batch_usda);
+                out << "#usda 1.0\n"
+                       "(\n"
+                       "    defaultPrim = \"World\"\n"
+                       "    metersPerUnit = 1.0\n"
+                       "    upAxis = \"Y\"\n"
+                       ")\n"
+                       "def Xform \"World\"\n"
+                       "{\n"
+                       "    def Scope \"Looks\"\n"
+                       "    {\n"
+                       "        def Material \"MatBlade\"\n"
+                       "        {\n"
+                       "            token outputs:surface.connect = </World/Looks/MatBlade/PBR.outputs:surface>\n"
+                       "            def Shader \"PBR\"\n"
+                       "            {\n"
+                       "                uniform token info:id = \"UsdPreviewSurface\"\n"
+                       "                color3f inputs:diffuseColor = (0.20, 0.72, 0.28)\n"
+                       "                float inputs:roughness = 0.55\n"
+                       "                token outputs:surface\n"
+                       "            }\n"
+                       "        }\n"
+                       "    }\n"
+                       "    def Camera \"MainCam\"\n"
+                       "    {\n"
+                       "        float focalLength = 24.0\n"
+                       "        float horizontalAperture = 24.0\n"
+                       "        float2 clippingRange = (0.1, 100.0)\n"
+                       "        double3 xformOp:translate = (0, 0, 12.0)\n"
+                       "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
+                       "    }\n"
+                       "    def DomeLight \"Env\"\n"
+                       "    {\n"
+                       "        color3f inputs:color = (0.55, 0.60, 0.65)\n"
+                       "        float inputs:intensity = 1.0\n"
+                       "    }\n"
+                       "    def PointInstancer \"GrassPI\"\n"
+                       "    {\n"
+                       "        rel prototypes = [</World/GrassPI/Protos/Blade>]\n";
+                out << "        int[] protoIndices = [";
+                for (int k = 0; k < 300; ++k) {
+                    out << (k > 0 ? ", " : "") << "0";
+                }
+                out << "]\n        point3f[] positions = [";
+                for (int r = 0; r < 15; ++r) {
+                    for (int c = 0; c < 20; ++c) {
+                        const int k = r * 20 + c;
+                        const double px = -4.2 + 0.44 * static_cast<double>(c);
+                        const double py = -3.0 + 0.42 * static_cast<double>(r);
+                        out << (k > 0 ? ", " : "") << "(" << px << ", " << py << ", 0.0)";
+                    }
+                }
+                out << "]\n        float3[] scales = [";
+                for (int k = 0; k < 300; ++k) {
+                    const double sx = (k % 2 == 0) ? -1.0 : 1.0;
+                    out << (k > 0 ? ", " : "") << "(" << sx << ", 1.0, 1.0)";
+                }
+                out << "]\n"
+                       "        def Scope \"Protos\"\n"
+                       "        {\n"
+                       "            def Mesh \"Blade\" (prepend apiSchemas = [\"MaterialBindingAPI\"])\n"
+                       "            {\n"
+                       "                rel material:binding = </World/Looks/MatBlade>\n"
+                       "                point3f[] points = [(-0.15, -0.15, 0), (0.15, -0.15, 0), (0.15, 0.15, 0), (-0.15, 0.15, 0)]\n"
+                       "                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (interpolation = \"vertex\")\n"
+                       "                int[] faceVertexCounts = [4]\n"
+                       "                int[] faceVertexIndices = [0, 1, 2, 3]\n"
+                       "            }\n"
+                       "        }\n"
+                       "    }\n"
+                       "}\n";
+            }
+
+            auto eval_batch = [&](bool batch_enabled) -> std::pair<std::uint64_t, double> {
+                UsdSceneSession usd;
+                const UsdLoadOptions lopts{
+                    .include_point_instancers = true,
+                    .camera_name = "MainCam",
+                    .pi_spatial_batch = batch_enabled,
+                    .pi_patch_target_tris = 180u};
+                const auto lres = usd.load_usd_file(batch_usda, lopts);
+                expect(lres.ok,
+                       "Test E load failed (" + std::string(batch_enabled ? "batched" : "unbatched") + ")");
+                const auto &scn = usd.snapshot();
+                auto comp = renderer.compile_scene(scn);
+                expect(comp.ok() && comp.scene != nullptr, "Test E compile failed");
+                RenderSettings rset{
+                    .full_extent = {.width = 64u, .height = 64u},
+                    .seed = 17u,
+                    .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+                auto sess = renderer.create_session(*comp.scene, rset);
+                expect(sess != nullptr, "Test E create_session failed");
+                const auto fr = render_frame(*sess, rset, 8u);
+                return {lres.stats.emitted_instances, mean_lum(fr)};
+            };
+            const auto [inst_unbatched, lum_unbatched] = eval_batch(false);
+            const auto [inst_batched, lum_batched] = eval_batch(true);
+            expect(inst_unbatched == 300ull,
+                   "Test E expected 300 unbatched instances, got=" + std::to_string(inst_unbatched));
+            expect(inst_batched >= 1ull && inst_batched <= 4ull,
+                   "Test E expected <=4 spatial patches, got=" + std::to_string(inst_batched));
+            expect(lum_unbatched > 0.05 && std::abs(lum_batched - lum_unbatched) < 1.0e-4,
+                   "Test E batched vs unbatched lum mismatch: unbatched=" +
+                       std::to_string(lum_unbatched) + " batched=" + std::to_string(lum_batched));
+        }
+
+        // Test F: Heterogeneous 3D dense_float32 voxel volume (`ATTR_ELEMENT_VOXEL` +
+        // `PrincipledVolume`) renders spatially varying turquoise scatter vs empty half,
+        // and OpenVDB `deepWaterVolume.vdb` loads when present.
+        {
+            const fs::path vol_usda = tmp_dir / "test_dense_volume.usda";
+            {
+                std::ofstream out(vol_usda);
+                out << "#usda 1.0\n"
+                       "(\n"
+                       "    defaultPrim = \"World\"\n"
+                       "    metersPerUnit = 1.0\n"
+                       "    upAxis = \"Y\"\n"
+                       ")\n"
+                       "def Xform \"World\"\n"
+                       "{\n"
+                       "    def DomeLight \"Env\"\n"
+                       "    {\n"
+                       "        color3f inputs:color = (1.0, 1.0, 1.0)\n"
+                       "        float inputs:intensity = 1.2\n"
+                       "    }\n"
+                       "    def Camera \"MainCam\"\n"
+                       "    {\n"
+                       "        float focalLength = 35.0\n"
+                       "        float horizontalAperture = 24.0\n"
+                       "        float2 clippingRange = (0.1, 100.0)\n"
+                       "        double3 xformOp:translate = (0, 0, 5.0)\n"
+                       "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
+                       "    }\n"
+                       "    def Material \"WaterVolMat\"\n"
+                       "    {\n"
+                       "        token outputs:ri:surface.connect = </World/WaterVolMat/PxrVol.outputs:bxdf_out>\n"
+                       "        def Shader \"PxrVol\"\n"
+                       "        {\n"
+                       "            uniform token info:id = \"PxrVolume\"\n"
+                       "            string inputs:densityFloatPrimVar = \"density\"\n"
+                       "            color3f inputs:diffuseColor = (0.15, 0.90, 0.85)\n"
+                       "            token outputs:bxdf_out\n"
+                       "        }\n"
+                       "    }\n"
+                       "    def Mesh \"Backdrop\"\n"
+                       "    {\n"
+                       "        point3f[] points = [(-5, -5, -2), (5, -5, -2), (5, 5, -2), (-5, 5, -2)]\n"
+                       "        int[] faceVertexCounts = [4]\n"
+                       "        int[] faceVertexIndices = [0, 1, 2, 3]\n"
+                       "    }\n"
+                       "    def Mesh \"MatKeeper\" (prepend apiSchemas = [\"MaterialBindingAPI\"])\n"
+                       "    {\n"
+                       "        rel material:binding = </World/WaterVolMat>\n"
+                       "        point3f[] points = [(100, 100, 100), (100.01, 100, 100), (100, 100.01, 100)]\n"
+                       "        int[] faceVertexCounts = [3]\n"
+                       "        int[] faceVertexIndices = [0, 1, 2]\n"
+                       "    }\n"
+                       "}\n";
+            }
+
+            UsdSceneSession vusd;
+            const auto vres = vusd.load_usd_file(
+                vol_usda, UsdLoadOptions{.camera_name = "MainCam"});
+            expect(vres.ok, "Test F base scene load failed");
+            const auto vol_mat = vusd.find_material("/World/WaterVolMat");
+            expect(vol_mat.has_value(), "Test F missing WaterVolMat");
+
+            SceneDatabase vdb = vusd.database();
+            SceneDelta vdelta;
+            vdelta.base_revision = vdb.snapshot().revision;
+            TriangleMeshDesc vbox;
+            vbox.name = "DenseVoxelCube";
+            vbox.positions = {
+                {-1.5f, -1.0f, -1.0f}, {1.5f, -1.0f, -1.0f}, {1.5f, 1.0f, -1.0f}, {-1.5f, 1.0f, -1.0f},
+                {-1.5f, -1.0f,  1.0f}, {1.5f, -1.0f,  1.0f}, {1.5f, 1.0f,  1.0f}, {-1.5f, 1.0f,  1.0f}};
+            vbox.triangles = {
+                {0u, 3u, 2u}, {0u, 2u, 1u},
+                {4u, 5u, 6u}, {4u, 6u, 7u},
+                {0u, 1u, 5u}, {0u, 5u, 4u},
+                {1u, 2u, 6u}, {1u, 6u, 5u},
+                {2u, 3u, 7u}, {2u, 7u, 6u},
+                {3u, 0u, 4u}, {3u, 4u, 7u}};
+            vbox.material_slots = {*vol_mat};
+            vbox.triangle_material_slots.assign(12u, 0u);
+            vbox.triangle_smooth.assign(12u, 0u);
+
+            VolumeGridDesc vgrid;
+            vgrid.name = "density";
+            vgrid.format = VolumeGridFormat::dense_float32;
+            vgrid.channels = 1u;
+            vgrid.bounds_min = {-1.5f, -1.0f, -1.0f};
+            vgrid.bounds_max = {1.5f, 1.0f, 1.0f};
+            const std::uint32_t dx = 8u, dy = 8u, dz = 8u;
+            vgrid.payload.resize(16u + static_cast<std::size_t>(dx) * dy * dz * sizeof(float));
+            const std::uint32_t hdr[4] = {dx, dy, dz, 0u};
+            std::memcpy(vgrid.payload.data(), hdr, 16u);
+            std::vector<float> vals(static_cast<std::size_t>(dx) * dy * dz, 0.0f);
+            for (std::uint32_t z = 0u; z < dz; ++z) {
+                for (std::uint32_t y = 0u; y < dy; ++y) {
+                    for (std::uint32_t x = 0u; x < dx; ++x) {
+                        vals[(z * dy + y) * dx + x] = (x >= 5u) ? 4.0f : 0.0f;
+                    }
+                }
+            }
+            std::memcpy(vgrid.payload.data() + 16u, vals.data(), vals.size() * sizeof(float));
+            vbox.volume_grids.push_back(std::move(vgrid));
+
+            const GeometryId vgid{900001u};
+            const InstanceId viid{900002u};
+            vdelta.emplace<UpsertGeometry>(vgid, std::move(vbox));
+            vdelta.emplace<UpsertInstance>(viid, InstanceDesc{.name = "DenseVolInst", .geometry = vgid});
+            expect(vdb.apply(vdelta).committed, "Test F failed applying volume grid delta");
+
+            auto vcomp = renderer.compile_scene(vdb.snapshot());
+            expect(vcomp.ok() && vcomp.scene != nullptr, "Test F volume compile failed");
+            RenderSettings vrset{
+                .full_extent = {.width = 64u, .height = 64u},
+                .seed = 23u,
+                .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+            auto vsess = renderer.create_session(*vcomp.scene, vrset);
+            expect(vsess != nullptr, "Test F create_session failed");
+            const auto vfr = render_frame(*vsess, vrset, 16u);
+
+            double left_r = 0.0, left_g = 0.0, left_b = 0.0;
+            double right_r = 0.0, right_g = 0.0, right_b = 0.0;
+            std::size_t left_n = 0u, right_n = 0u;
+            for (std::uint32_t y = 24u; y < 40u; ++y) {
+                for (std::uint32_t x = 20u; x < 28u; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+                    left_r += vfr[idx + 0u];
+                    left_g += vfr[idx + 1u];
+                    left_b += vfr[idx + 2u];
+                    ++left_n;
+                }
+                for (std::uint32_t x = 40u; x < 48u; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+                    right_r += vfr[idx + 0u];
+                    right_g += vfr[idx + 1u];
+                    right_b += vfr[idx + 2u];
+                    ++right_n;
+                }
+            }
+            left_r /= left_n; left_g /= left_n; left_b /= left_n;
+            right_r /= right_n; right_g /= right_n; right_b /= right_n;
+            expect(left_r > right_r + 0.05 && right_g > right_r * 1.4 && right_b > right_r * 1.3,
+                   "Test F expected empty left half and turquoise right volume half; got left=(" +
+                       std::to_string(left_r) + "," + std::to_string(left_g) + "," + std::to_string(left_b) +
+                       ") right=(" + std::to_string(right_r) + "," + std::to_string(right_g) + "," +
+                       std::to_string(right_b) + ")");
+
+            const auto *vdb_path = std::getenv("PSYCLES_TEST_MOANA_VDB");
+            if (backend == "fallback" && vdb_path && *vdb_path) {
+                const auto moana_vdb_file = fs::absolute(vdb_path);
+                expect(fs::is_regular_file(moana_vdb_file), "Invalid PSYCLES_TEST_MOANA_VDB path");
+                const fs::path ovdb_usda = tmp_dir / "test_moana_vdb_wrap.usda";
+                {
+                    std::ofstream out(ovdb_usda);
+                    out << "#usda 1.0\n"
+                           "(\n"
+                           "    defaultPrim = \"World\"\n"
+                           "    metersPerUnit = 0.0254\n"
+                           "    upAxis = \"Y\"\n"
+                           ")\n"
+                           "def Xform \"World\" {\n"
+                           "    def Camera \"MainCam\" {\n"
+                           "        float focalLength = 35\n"
+                           "        double3 xformOp:translate = (0, 500, 1000)\n"
+                           "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
+                           "    }\n"
+                           "    def Material \"DeepMat\" {\n"
+                           "        token outputs:ri:surface.connect = </World/DeepMat/PxrVol.outputs:bxdf_out>\n"
+                           "        def Shader \"PxrVol\" {\n"
+                           "            uniform token info:id = \"PxrVolume\"\n"
+                           "            string inputs:densityFloatPrimVar = \"density\"\n"
+                           "            color3f inputs:diffuseColor = (0.62222, 1.0, 0.91056)\n"
+                           "            token outputs:bxdf_out\n"
+                           "        }\n"
+                           "    }\n"
+                           "    def Volume \"deepWaterVolume\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {\n"
+                           "        rel material:binding = </World/DeepMat>\n"
+                           "        custom rel field:density = </World/deepWaterVolume/density>\n"
+                           "        def OpenVDBAsset \"density\" {\n"
+                           "            token fieldDataType = \"float\"\n"
+                           "            token fieldName = \"density\"\n"
+                           "            asset filePath = @" << moana_vdb_file.generic_string() << "@\n"
+                           "        }\n"
+                           "    }\n"
+                           "}\n";
+                }
+                UsdSceneSession mvdb;
+                const auto mvres = mvdb.load_usd_file(
+                    ovdb_usda,
+                    UsdLoadOptions{.include_volumes = true, .camera_name = "MainCam"});
+                expect(mvres.ok, "Test F Moana deepWaterVolume wrap load failed");
+                expect(mvres.stats.logical_volumes == 1u && mvres.stats.skipped_volumes == 0u,
+                       "Test F expected 1 loaded volume with 0 skipped");
+                bool found_dense_grid = false;
+                for (const auto &[gid, gm] : mvdb.snapshot().geometries) {
+                    static_cast<void>(gid);
+                    if (!gm.volume_grids.empty()) {
+                        const auto &g = gm.volume_grids[0];
+                        expect(g.format == VolumeGridFormat::dense_float32 &&
+                               g.payload.size() > 16u &&
+                               g.bounds_min.z < -5.0f && g.bounds_max.z < 0.0f,
+                               "Test F unexpected deepWaterVolume dense grid bounds/format");
+                        std::uint32_t ghdr[4]{};
+                        std::memcpy(ghdr, g.payload.data(), 16u);
+                        expect(ghdr[0] == 512u && ghdr[1] >= 118u && ghdr[1] <= 122u && ghdr[2] == 41u,
+                               "Test F unexpected deepWaterVolume dims=(" + std::to_string(ghdr[0]) +
+                                   "," + std::to_string(ghdr[1]) + "," + std::to_string(ghdr[2]) + ")");
+                        found_dense_grid = true;
+                    }
+                }
+                expect(found_dense_grid, "Test F missing dense VolumeGridDesc on deepWaterVolume");
+            }
+        }
+
+        // Test G: timeSamples-only PointInstancer + prototype mesh points recovery & reconciliation.
+        {
+            const fs::path ts_usda = tmp_dir / "test_timesamples_only_pi.usda";
+            const fs::path ts_json = tmp_dir / "test_g_reconcile.json";
+            {
+                std::ofstream out(ts_usda);
+                out << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "MatTS"
+        {
+            token outputs:surface.connect = </World/Looks/MatTS/PBR.outputs:surface>
+            def Shader "PBR"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.85, 0.35, 0.12)
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 24.0
+        float horizontalAperture = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100.0)
+        double3 xformOp:translate = (0, 0, 8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.7, 0.72, 0.75)
+        float inputs:intensity = 1.0
+    }
+
+    def PointInstancer "TimePI"
+    {
+        rel prototypes = [</World/TimePI/Protos/Quad>]
+        int[] protoIndices.timeSamples = {
+            1: [0, 0, 0, 0],
+        }
+        point3f[] positions.timeSamples = {
+            1: [(-1.5, -0.6, 0.0), (-0.5, 0.6, 0.0), (0.5, -0.6, 0.0), (1.5, 0.6, 0.0)],
+        }
+        quath[] orientations.timeSamples = {
+            1: [(1, 0, 0, 0), (0.9659258, 0, 0.258819, 0), (0.9659258, 0, -0.258819, 0), (1, 0, 0, 0)],
+        }
+        float3[] scales.timeSamples = {
+            1: [(1, 1, 1), (1.1, 1.1, 1.1), (-1, 1, 1), (0.95, 1.15, 1)],
+        }
+
+        def Scope "Protos"
+        {
+            def Mesh "Quad" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/Looks/MatTS>
+                point3f[] points.timeSamples = {
+                    1: [(-0.45, -0.45, 0), (0.45, -0.45, 0), (0.45, 0.45, 0), (-0.45, 0.45, 0)],
+                }
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+            }
+        }
+    }
+}
+)usda";
+            }
+
+            UsdSceneSession ts_usd;
+            const UsdLoadOptions ts_opts{
+                .include_point_instancers = true,
+                .merge_static_meshes = false,
+                .camera_name = "MainCam",
+                .pi_spatial_batch = false,
+                .reconcile_json_path = ts_json.string()};
+            const auto ts_res = ts_usd.load_usd_file(ts_usda, ts_opts);
+            expect(ts_res.ok, "Test G timeSamples-only load failed");
+            expect(ts_res.stats.emitted_pi_instances == 4ull &&
+                       ts_res.stats.skipped_empty_proto_instances == 0ull &&
+                       ts_res.stats.skipped_invalid_proto_index_instances == 0ull,
+                   "Test G instance recovery mismatch: emitted=" +
+                       std::to_string(ts_res.stats.emitted_pi_instances));
+
+            auto ts_comp = renderer.compile_scene(ts_usd.snapshot());
+            expect(ts_comp.ok() && ts_comp.scene != nullptr, "Test G compile failed");
+            RenderSettings ts_rset{
+                .full_extent = {.width = 32u, .height = 32u},
+                .seed = 9u,
+                .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+            auto ts_sess = renderer.create_session(*ts_comp.scene, ts_rset);
+            expect(ts_sess != nullptr, "Test G create_session failed");
+            const auto ts_frame = render_frame(*ts_sess, ts_rset, 8u);
+            expect(mean_lum(ts_frame) > 0.05, "Test G rendered unexpectedly dark");
+
+            std::string ts_diag;
+            expect(verify_usd_reconciliation(ts_usda, ts_json, ts_opts, &ts_diag),
+                   "Test G verify_usd_reconciliation failed: " + ts_diag);
+        }
+
+        // Test H: Nested PI + invisibleIds reconciliation positive & negative checks.
+        {
+            const fs::path h_usda = tmp_dir / "test_reconcile_nested.usda";
+            const fs::path h_json = tmp_dir / "test_h_reconcile.json";
+            {
+                std::ofstream out(h_usda);
+                out << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "MatLeaf"
+        {
+            token outputs:surface.connect = </World/Looks/MatLeaf/PBR.outputs:surface>
+            def Shader "PBR"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.72, 0.25)
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 24.0
+        float horizontalAperture = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100.0)
+        double3 xformOp:translate = (0, 0, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.5, 0.55, 0.6)
+        float inputs:intensity = 1.0
+    }
+
+    def Xform "CurveCopyA" (
+        instanceable = true
+        prepend references = </CurveAsset>
+    ) {}
+
+    def Xform "CurveCopyB" (
+        instanceable = true
+        prepend references = </CurveAsset>
+    ) {}
+
+    def PointInstancer "OuterTrees"
+    {
+        rel prototypes = [</World/OuterTrees/Protos/TreeProto>]
+        int[] protoIndices = [0, 0, 0, 0, 0]
+        int64[] invisibleIds = [1]
+        point3f[] positions = [(-3.0, 0, 0), (99.0, 99.0, 0), (-1.0, 0, 0), (1.0, 0, 0), (3.0, 0, 0)]
+
+        def Scope "Protos"
+        {
+            def Xform "TreeProto"
+            {
+                def Mesh "Trunk" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding = </World/Looks/MatLeaf>
+                    point3f[] points = [(-0.15, -0.5, 0), (0.15, -0.5, 0), (0.15, 0.5, 0), (-0.15, 0.5, 0)]
+                    int[] faceVertexCounts = [4]
+                    int[] faceVertexIndices = [0, 1, 2, 3]
+                }
+
+                def PointInstancer "LeafPI"
+                {
+                    rel prototypes = [</World/OuterTrees/Protos/TreeProto/LeafPI/LeafProtos/Leaf>]
+                    int[] protoIndices = [0, 0, 0, 0]
+                    int64[] invisibleIds = [2]
+                    point3f[] positions = [(-0.4, 0.6, 0), (0.0, 0.8, 0), (50.0, 50.0, 0), (0.4, 0.6, 0)]
+
+                    def Scope "LeafProtos"
+                    {
+                        def Mesh "Leaf" (
+                            prepend apiSchemas = ["MaterialBindingAPI"]
+                        )
+                        {
+                            rel material:binding = </World/Looks/MatLeaf>
+                            point3f[] points = [(0, 0, 0), (0.3, 0, 0), (0.3, 0.3, 0), (0, 0.3, 0)]
+                            int[] faceVertexCounts = [4]
+                            int[] faceVertexIndices = [0, 1, 2, 3]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+)usda";
+            }
+
+            // Both native instances attach the same two stored strands.
+            {
+                std::ofstream out(h_usda, std::ios::app);
+                out << R"usda(
+class Xform "CurveAsset"
+{
+    def BasisCurves "Strands"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [4, 4]
+        point3f[] points = [(0,0,0), (0,1,0), (0,2,0), (0,3,0),
+                            (1,0,0), (1,1,0), (1,2,0), (1,3,0)]
+    }
+}
+)usda";
+            }
+            UsdSceneSession h_usd;
+            const UsdLoadOptions h_opts{
+                .include_point_instancers = true,
+                .include_curves = true,
+                .merge_static_meshes = false,
+                .camera_name = "MainCam",
+                .pi_spatial_batch = false,
+                .reconcile_json_path = h_json.string(),
+                .lossless_pi_partition = true,
+                .pi_partition_threshold = 1ull,
+                .pi_partition_max_cells = 8u,
+                .pi_partition_max_insts_per_cell = 4u};
+            const auto h_res = h_usd.load_usd_file(h_usda, h_opts);
+            expect(h_res.ok, "Test H load failed");
+            expect(h_res.stats.logical_curves == 4ull && h_res.stats.emitted_curves == 2ull &&
+                       h_usd.snapshot().curve_geometries.size() == 1u,
+                   "Test H expected four curve strand placements sharing two stored strands");
+            expect(h_res.stats.partitioned_pi_instances == 16ull &&
+                       h_res.stats.renderer_culled_pi_instances == 0ull &&
+                       h_res.stats.renderer_capped_pi_instances == 0ull &&
+                       h_res.stats.geometry_substitutions == 0ull,
+                   "Test H unexpected partitioned/loss counts: part=" +
+                       std::to_string(h_res.stats.partitioned_pi_instances));
+
+            std::string h_diag;
+            expect(verify_usd_reconciliation(h_usda, h_json, h_opts, &h_diag),
+                   "Test H positive verify_usd_reconciliation failed: " + h_diag);
+
+            std::string raw_json;
+            {
+                std::ifstream ifs(h_json, std::ios::binary);
+                expect(static_cast<bool>(ifs), "Test H failed opening reconcile JSON");
+                raw_json.assign(std::istreambuf_iterator<char>(ifs),
+                                std::istreambuf_iterator<char>());
+            }
+
+            {
+                std::string legacy = raw_json;
+                const auto schema = legacy.find("psycles.usd_reconcile.v2");
+                const auto chunks = legacy.find("\"curve_chunks_by_prim\"");
+                const auto next = legacy.find("\"point_instancers\"", chunks);
+                expect(schema != std::string::npos && chunks != std::string::npos && next != std::string::npos,
+                       "Test H missing v2 curve fields");
+                legacy.replace(schema, std::string{"psycles.usd_reconcile.v2"}.size(), "psycles.usd_reconcile.v1");
+                legacy.erase(chunks, next - chunks);
+                const fs::path legacy_path = tmp_dir / "test_h_legacy_curves.json";
+                { std::ofstream ofs(legacy_path); ofs << legacy; }
+                std::string diag;
+                expect(verify_usd_reconciliation(h_usda, legacy_path, h_opts, &diag) &&
+                           diag.find("Per-attachment strand counts are unavailable") != std::string::npos,
+                       "Test H failed legacy shared-curve verification");
+                const std::string stored = "\"emitted_curves\": 2";
+                const auto field = legacy.find(stored);
+                expect(field != std::string::npos, "Test H expected two stored strands");
+                legacy[field + stored.size() - 1] = '1';
+                { std::ofstream ofs(legacy_path); ofs << legacy; }
+                expect(!verify_usd_reconciliation(h_usda, legacy_path, h_opts, &diag),
+                       "Test H legacy manifest accepted fewer strands than the unique source has");
+            }
+            {
+                std::string missing_strands = raw_json;
+                const std::string attachment = "\"/World/CurveCopyB/Strands\": {";
+                const auto start = missing_strands.find(attachment);
+                expect(start != std::string::npos, "Test H missing native curve attachment");
+                const auto data = start + attachment.size();
+                missing_strands.erase(data, missing_strands.find('}', data) - data);
+                const fs::path missing_path = tmp_dir / "test_h_missing_curve_attachment.json";
+                { std::ofstream ofs(missing_path); ofs << missing_strands; }
+                std::string diag;
+                expect(!verify_usd_reconciliation(h_usda, missing_path, h_opts, &diag) &&
+                           diag.find("Curve strand mismatch at /World/CurveCopyB/Strands") != std::string::npos,
+                       "Test H expected rejection of a missing native curve attachment");
+            }
+
+            {
+                std::string bad_count = raw_json;
+                const std::string needle = "\"nested_pi_active\": 12";
+                const std::size_t p = bad_count.find(needle);
+                expect(p != std::string::npos, "Test H missing expected nested_pi_active field");
+                bad_count.replace(p, needle.size(), "\"nested_pi_active\": 11");
+                const fs::path bad_count_path = tmp_dir / "test_h_bad_count.json";
+                {
+                    std::ofstream ofs(bad_count_path, std::ios::binary);
+                    ofs << bad_count;
+                }
+                std::string neg_diag;
+                expect(!verify_usd_reconciliation(h_usda, bad_count_path, h_opts, &neg_diag),
+                       "Test H tampered count unexpectedly passed reconciliation");
+            }
+
+            {
+                std::string bad_hex = raw_json;
+                const std::string needle = "\"nested_pi_sum128\": \"";
+                const std::size_t p = bad_hex.find(needle);
+                expect(p != std::string::npos, "Test H missing expected nested_pi_sum128 field");
+                const std::size_t hex_pos = p + needle.size();
+                expect(hex_pos < bad_hex.size(), "Test H truncated nested_pi_sum128");
+                bad_hex[hex_pos] = (bad_hex[hex_pos] == '0') ? '1' : '0';
+                const fs::path bad_hex_path = tmp_dir / "test_h_bad_hex.json";
+                {
+                    std::ofstream ofs(bad_hex_path, std::ios::binary);
+                    ofs << bad_hex;
+                }
+                std::string neg_diag;
+                expect(!verify_usd_reconciliation(h_usda, bad_hex_path, h_opts, &neg_diag),
+                       "Test H tampered 128-bit checksum unexpectedly passed reconciliation");
+            }
+        }
+
+        // Test I: Forced-eviction max_resident_slots=1 wavefront-staged parity test
+        // covering primary/multi-bounce self-exclusion, negative scale, glass refraction,
+        // DirectLightTaskQueue off-frustum shadow, VolumeDirectLight off-frustum shadow,
+        // Texture Coordinate (Object), Object Info (Location & Random).
+        const auto *portable = std::getenv("PSYCLES_TEST_PORTABLE_PARTITIONS");
+        const bool test_partitions = backend == "vk" ||
+            ((backend == "hip" || backend == "dx") && portable && std::string_view{portable} == "1");
+        if (test_partitions) {
+            const fs::path part_usda = tmp_dir / "test_ooc_partition_parity.usda";
+            {
+                std::ofstream out(part_usda);
+                out << R"usda(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "MatBackdrop"
+        {
+            token outputs:surface.connect = </World/Looks/MatBackdrop/PBR.outputs:surface>
+            def Shader "PBR"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.72, 0.72, 0.72)
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }
+        }
+
+        def Material "MatGlass"
+        {
+            token outputs:surface.connect = </World/Looks/MatGlass/OpenPBR.outputs:out>
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:transmission_weight = 1.0
+                color3f inputs:transmission_color = (0.98, 0.99, 1.0)
+                float inputs:specular_ior = 1.45
+                float inputs:specular_roughness = 0.0
+            }
+        }
+
+        def Material "MatProto"
+        {
+            float inputs:alpha = 1
+            float inputs:specularTransmission = 0
+            token outputs:ri:surface.connect = </World/Looks/MatProto/PBR.outputs:bxdf_out>
+            def Shader "PBR"
+            {
+                uniform token info:id = "PxrDisneyBsdf"
+                color3f inputs:baseColor = (0.8, 0.4, 0.2)
+                float inputs:opacity.connect = </World/Looks/MatProto.inputs:alpha>
+                float inputs:specTrans.connect = </World/Looks/MatProto.inputs:specularTransmission>
+                float inputs:roughness = 0.35
+                token outputs:bxdf_out
+            }
+        }
+    }
+
+    def Camera "MainCam"
+    {
+        float focalLength = 24.0
+        float horizontalAperture = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 200.0)
+        double3 xformOp:translate = (0, 0, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Env"
+    {
+        color3f inputs:color = (0.35, 0.40, 0.45)
+        float inputs:intensity = 0.08
+    }
+
+    def SphereLight "OffFrustumBulb"
+    {
+        color3f inputs:color = (1.0, 0.96, 0.88)
+        float inputs:intensity = 520.0
+        float inputs:radius = 0.8
+        double3 xformOp:translate = (14.0, 0.5, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Backdrop" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/MatBackdrop>
+        point3f[] points = [(-5.5, -4.5, -2.0), (5.5, -4.5, -2.0), (5.5, 4.5, -2.0), (-5.5, 4.5, -2.0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+    }
+
+    def Mesh "GlassPane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/MatGlass>
+        point3f[] points = [(1.4, -3.4, 2.2), (4.2, -3.4, 2.2), (4.2, -0.6, 2.2), (1.4, -0.6, 2.2)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+    }
+
+    def PointInstancer "CardsPI"
+    {
+        rel prototypes = [</World/CardsPI/Protos/Card>]
+        int[] protoIndices = [
+            0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0
+        ]
+        point3f[] positions = [
+            # Cluster A (visible left, pairs & negative scale)
+            (-3.6, -1.8, 0.4), (-3.5, -1.7, 0.8), (-2.5, -1.8, 0.4),
+            (-3.6,  1.2, 0.4), (-2.5,  1.2, 0.4), (-2.6,  1.3, 0.9),
+            # Cluster B (visible right-bottom, refracted through GlassPane)
+            (1.9, -2.6, 0.2), (2.8, -2.6, 0.3), (3.6, -2.6, 0.2),
+            (1.9, -1.4, 0.3), (2.8, -1.4, 0.2), (3.6, -1.4, 0.3),
+            # Cluster C (visible right-top)
+            (1.9,  1.4, 0.3), (2.8,  1.4, 0.4), (3.6,  1.4, 0.3),
+            (1.9,  2.6, 0.4), (2.8,  2.6, 0.3), (3.6,  2.6, 0.4),
+            # Cluster D (off-frustum x=7.5 shadow blocker for y_usd > 0)
+            (7.5,  1.1, 0.2), (7.5,  1.1, 1.2), (7.5,  1.1, 2.2),
+            (7.5,  2.2, 0.2), (7.5,  2.2, 1.2), (7.5,  2.2, 2.2)
+        ]
+        quath[] orientations = [
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0),
+            (0.70710678, 0, 0.70710678, 0), (0.70710678, 0, 0.70710678, 0), (0.70710678, 0, 0.70710678, 0),
+            (0.70710678, 0, 0.70710678, 0), (0.70710678, 0, 0.70710678, 0), (0.70710678, 0, 0.70710678, 0)
+        ]
+        float3[] scales = [
+            (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0),
+            (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0),
+            (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0),
+            (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0),
+            (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0),
+            (-1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0),
+            (1.8, 1.8, 1.8), (1.8, 1.8, 1.8), (1.8, 1.8, 1.8),
+            (1.8, 1.8, 1.8), (1.8, 1.8, 1.8), (1.8, 1.8, 1.8)
+        ]
+
+        def Scope "Protos"
+        {
+            def Mesh "Card" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/Looks/MatProto>
+                point3f[] points = [(-0.42, -0.42, 0.0), (0.42, -0.42, 0.0), (0.42, 0.42, 0.0), (-0.42, 0.42, 0.0)]
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+            }
+        }
+    }
+}
+)usda";
+            }
+
+            UsdSceneSession unpart_usd;
+            UsdSceneSession part_usd;
+            const UsdLoadOptions base_part_opts{
+                .include_point_instancers = true,
+                .merge_static_meshes = false,
+                .camera_name = "MainCam",
+                .pi_spatial_batch = false,
+                .lossless_pi_partition = false};
+            UsdLoadOptions part_opts = base_part_opts;
+            part_opts.lossless_pi_partition = true;
+            part_opts.pi_partition_threshold = 4ull;
+            part_opts.pi_partition_max_cells = 16u;
+            part_opts.pi_partition_max_insts_per_cell = 4u;
+
+            const auto unp_res = unpart_usd.load_usd_file(part_usda, base_part_opts);
+            // On backends without the Vulkan subpage fixture, reconcile the
+            // authored placements against the same coarse scene we render.
+            const auto coarse_manifest = tmp_dir / "coarse_reconcile.json";
+            if (backend != "vk") part_opts.reconcile_json_path = coarse_manifest.string();
+            const auto prt_res = part_usd.load_usd_file(part_usda, part_opts);
+            expect(unp_res.ok && prt_res.ok, "Test I load failed");
+            expect(unp_res.stats.emitted_pi_instances == 24ull &&
+                       prt_res.stats.partitioned_pi_instances == 24ull &&
+                       prt_res.stats.partitioned_cells >= 4ull,
+                   "Test I partition setup mismatch: cells=" +
+                       std::to_string(prt_res.stats.partitioned_cells));
+
+            if (backend != "vk") {
+                std::string diagnostic;
+                const bool reconciled = verify_usd_reconciliation(part_usda, coarse_manifest, part_opts, &diagnostic);
+                expect(reconciled, "Coarse occurrence reconciliation failed: " + diagnostic);
+                part_opts.reconcile_json_path.clear();
+                std::cout << "[PASS] coarse placement reconciliation (" << backend
+                          << "): records=" << prt_res.stats.partitioned_pi_instances << '\n';
+            }
+
+            // GroundCover connects a unit material-interface alpha to PxrDisneyBsdf.
+            // The two controls must stay on the primary TLAS for transparent shadows.
+            auto check_unpartitioned_alpha = [&](const char *name, const char *material_override) {
+                const auto layer = tmp_dir / name;
+                {
+                    std::ofstream out(layer);
+                    out << "#usda 1.0\n( subLayers = [@test_ooc_partition_parity.usda@] )\n"
+                           "over \"World\" {\n over \"Looks\" {\n  over \"MatProto\" {\n"
+                        << material_override << "\n  }\n }\n}\n";
+                }
+                UsdSceneSession alpha_usd;
+                const auto result = alpha_usd.load_usd_file(layer, part_opts);
+                expect(result.ok && result.stats.partitioned_pi_instances == 0ull &&
+                           result.stats.emitted_pi_instances == 24ull,
+                       std::string{"Test I transparent-shadow control failed for "} + name);
+            };
+            check_unpartitioned_alpha("fractional_alpha.usda", "float inputs:alpha = 0.5");
+            check_unpartitioned_alpha("textured_alpha.usda", R"usda(
+                over "PBR" {
+                    float inputs:opacity.connect = </World/Looks/MatProto/Tex.outputs:r>
+                }
+                def Shader "Tex" {
+                    uniform token info:id = "UsdUVTexture"
+                    asset inputs:file = @./sky_env.ppm@
+                    float outputs:r
+                })usda");
+            std::cout << "[PASS] partition_material_eligibility: opaque_interface=24 "
+                         "fractional_primary=24 textured_primary=24\n";
+
+            // A single unsplit cell retains USD traversal order. Splitting it must
+            // preserve the placement identified by each ID used for shading.
+            {
+                UsdLoadOptions single_cell_opts = part_opts;
+                single_cell_opts.pi_partition_max_cells = 1u;
+                single_cell_opts.pi_partition_max_insts_per_cell = 24u;
+                UsdSceneSession single_cell_usd;
+                const auto single_res = single_cell_usd.load_usd_file(part_usda, single_cell_opts);
+                expect(single_res.ok && single_res.stats.partitioned_cells == 1ull,
+                       "Test I failed to load the single-cell reference");
+                const auto single = single_cell_usd.database().snapshot().partitioned_instances;
+                const auto split = part_usd.database().snapshot().partitioned_instances;
+                expect(single && split && single->records.size() == 24u &&
+                           single->records.size() == split->records.size(),
+                       "Test I repartition changed the number of placements");
+                std::set<std::uint32_t> seen_ids;
+                for (const auto &rec : split->records) {
+                    expect(rec.global_id < single->records.size() &&
+                               seen_ids.insert(rec.global_id).second,
+                           "Test I invalid or duplicated placement ID");
+                    const auto &ref = single->records[rec.global_id];
+                    expect(ref.global_id == rec.global_id && ref.template_index == rec.template_index &&
+                               ref.transform_3x4 == rec.transform_3x4,
+                           "Test I repartition changed placement for ID " + std::to_string(rec.global_id));
+                }
+            }
+
+            // Exercise multiple worker blocks, signed authored IDs, masking
+            // across block boundaries, tied coarse splits and small subpages.
+            // Geometry stays on the CPU. The render fixture below is unchanged.
+            {
+                const auto layer = tmp_dir / "partition_worker_blocks.usda";
+                constexpr std::uint32_t active = 32768u;
+                {
+                    std::ofstream out(layer);
+                    out << "#usda 1.0\n(\n metersPerUnit = 1.0\n upAxis = \"Y\"\n"
+                           " subLayers = [@test_ooc_partition_parity.usda@]\n)\n"
+                           "over \"World\" {\n over \"CardsPI\" {\n"
+                           " quath[] orientations = []\n float3[] scales = []\n"
+                           " int64[] invisibleIds = [-1, -4098]\n int[] protoIndices = [";
+                    for (auto i = 0u; i < active + 2u; ++i) out << (i ? ",0" : "0");
+                    out << "]\n int64[] ids = [";
+                    for (auto i = 0u; i < active + 2u; ++i) out << (i ? ",-" : "-") << (i + 1u);
+                    out << "]\n point3f[] positions = [";
+                    for (auto i = 0u; i < active + 2u; ++i)
+                        out << (i ? ",(" : "(") << i << ",0,0)";
+                    out << "]\n }\n}\n";
+                }
+                auto opts = part_opts;
+                opts.pi_partition_max_insts_per_cell = 4096u;
+                opts.pi_partition_page_records = 512u;
+                UsdSceneSession many;
+                const auto loaded = many.load_usd_file(layer, opts);
+                expect(loaded.ok && loaded.stats.authored_masked_pi_instances == 2u &&
+                           loaded.stats.partitioned_pi_instances == active &&
+                           loaded.stats.partitioned_cells >= active / opts.pi_partition_page_records,
+                       "Test I parallel placement setup changed counts");
+                const auto pages = many.database().snapshot().partitioned_instances;
+                expect(pages && pages->records.size() == active, "Test I parallel missing records");
+                std::vector<bool> seen(active);
+                for (const auto &rec : pages->records) {
+                    const auto gid = rec.global_id;
+                    expect(gid < active && !seen[gid], "Test I parallel duplicated placement");
+                    seen[gid] = true;
+                    const auto index = gid + (gid < 4096u ? 1u : 2u);
+                    expect(rec.transform_3x4[3] == static_cast<float>(index),
+                           "Test I masked transform changed across worker blocks");
+                }
+                const auto masked = tmp_dir / "partition_all_masked.usda";
+                {
+                    std::ofstream out(masked);
+                    out << "#usda 1.0\n( subLayers = [@test_ooc_partition_parity.usda@] )\n"
+                           "over \"World\" {\n over \"CardsPI\" {\n int64[] invisibleIds = [";
+                    for (auto i = 0u; i < 24u; ++i) out << (i ? "," : "") << i;
+                    out << "]\n }\n}\n";
+                }
+                UsdSceneSession empty;
+                const auto zero = empty.load_usd_file(masked, opts);
+                expect(zero.ok && zero.stats.authored_masked_pi_instances == 24u &&
+                           zero.stats.partitioned_pi_instances == 0u && zero.stats.emitted_pi_instances == 0u,
+                       "Test I fully masked instancer lost mask accounting");
+                std::cout << "[PASS] partition_worker_blocks active=" << active << " masked=2 all_masked=24\n";
+            }
+            const auto proto_mat_id = unpart_usd.find_material("/World/Looks/MatProto");
+            const auto part_mat_id = part_usd.find_material("/World/Looks/MatProto");
+            expect(proto_mat_id.has_value() && part_mat_id.has_value() &&
+                       *proto_mat_id == *part_mat_id,
+                   "Test I MatProto lookup failed");
+
+            auto apply_parity_a_delta = [&](SceneDatabase &db) {
+                ShaderGraph mg;
+                const auto tc = mg.add_node(psycles::compiler::node_type::texture_coordinate, "tc");
+                const auto p2v = mg.add_node(psycles::compiler::node_type::point_to_vector, "p2v");
+                const auto oi = mg.add_node(psycles::compiler::node_type::object_info, "oi");
+                const auto vm_s = mg.add_node(psycles::compiler::node_type::vector_math, "scale_loc");
+                const auto vm_b = mg.add_node(psycles::compiler::node_type::vector_math, "bias");
+                const auto vm_a = mg.add_node(psycles::compiler::node_type::vector_math, "add");
+                const auto v2c = mg.add_node(psycles::compiler::node_type::vector_to_color, "v2c");
+                const auto bsdf = mg.add_node(psycles::compiler::node_type::principled_bsdf, "bsdf");
+                expect(mg.set_property(vm_s, "Operation", SocketValue::string("SCALE")) &&
+                           mg.set_input(vm_s, "Scale", SocketValue::floating(0.08f)) &&
+                           mg.set_property(vm_b, "Operation", SocketValue::string("ADD")) &&
+                           mg.set_input(vm_b, "B", SocketValue::vector({0.55f, 0.55f, 0.55f})) &&
+                           mg.set_property(vm_a, "Operation", SocketValue::string("ADD")) &&
+                           mg.set_input(bsdf, "Roughness", SocketValue::floating(0.35f)),
+                       "Test I Parity A graph setup failed");
+                expect(mg.connect({tc, "Object"}, p2v, "Point") &&
+                           mg.connect({oi, "Location"}, vm_s, "A") &&
+                           mg.connect({vm_s, "Vector"}, vm_b, "A") &&
+                           mg.connect({p2v, "Vector"}, vm_a, "A") &&
+                           mg.connect({vm_b, "Vector"}, vm_a, "B") &&
+                           mg.connect({vm_a, "Vector"}, v2c, "Vector") &&
+                           mg.connect({v2c, "Color"}, bsdf, "BaseColor"),
+                       "Test I Parity A graph wiring failed");
+                mg.set_root(ShaderDomain::surface, OutputRef{bsdf, "Closure"});
+
+                ShaderGraph vg;
+                const auto vs = vg.add_node(psycles::compiler::node_type::volume_scatter, "scatter");
+                expect(vg.set_input(vs, "Color", SocketValue::color({0.25f, 0.90f, 0.85f})) &&
+                           vg.set_input(vs, "Density", SocketValue::floating(0.60f)),
+                       "Test I volume_scatter setup failed");
+                vg.set_root(ShaderDomain::volume, OutputRef{vs, "Volume"});
+
+                TriangleMeshDesc vbox;
+                vbox.name = "HomogeneousScatterBox";
+                // Core coordinates: x=[-0.8, 1.2], y=[-2.5, -0.5] (z_usd=[0.5, 2.5]), z=[-1.5, 2.5] (y_usd=[-1.5, 2.5])
+                vbox.positions = {
+                    {-0.8f, -2.5f, -1.5f}, {1.2f, -2.5f, -1.5f}, {1.2f, -0.5f, -1.5f}, {-0.8f, -0.5f, -1.5f},
+                    {-0.8f, -2.5f,  2.5f}, {1.2f, -2.5f,  2.5f}, {1.2f, -0.5f,  2.5f}, {-0.8f, -0.5f,  2.5f}};
+                vbox.triangles = {
+                    {0u, 3u, 2u}, {0u, 2u, 1u},
+                    {4u, 5u, 6u}, {4u, 6u, 7u},
+                    {0u, 1u, 5u}, {0u, 5u, 4u},
+                    {1u, 2u, 6u}, {1u, 6u, 5u},
+                    {2u, 3u, 7u}, {2u, 7u, 6u},
+                    {3u, 0u, 4u}, {3u, 4u, 7u}};
+                const MaterialId vmat_id{950001u};
+                const GeometryId vgeom_id{950002u};
+                const InstanceId vinst_id{950003u};
+                vbox.material_slots = {vmat_id};
+                vbox.triangle_material_slots.assign(12u, 0u);
+                vbox.triangle_smooth.assign(12u, 0u);
+
+                SceneDelta d;
+                d.base_revision = db.snapshot().revision;
+                d.emplace<UpsertMaterial>(*proto_mat_id, MaterialDesc{.name = "MatProto_Obj", .shader = std::move(mg)});
+                d.emplace<UpsertMaterial>(vmat_id, MaterialDesc{.name = "MatVolScatter", .shader = std::move(vg)});
+                d.emplace<UpsertGeometry>(vgeom_id, std::move(vbox));
+                d.emplace<UpsertInstance>(vinst_id, InstanceDesc{.name = "VolScatterBoxInst", .geometry = vgeom_id});
+                expect(db.apply(d).committed, "Test I Parity A delta apply failed");
+            };
+
+            SceneDatabase db_unpart_a = unpart_usd.database();
+            SceneDatabase db_part_a = part_usd.database();
+            apply_parity_a_delta(db_unpart_a);
+            apply_parity_a_delta(db_part_a);
+
+            LuisaPathTracerOptions opts_unpart = options;
+            opts_unpart.scheduler = LuisaPathScheduler::wavefront_staged;
+            opts_unpart.ooc_instance_partition.enabled = true;
+            opts_unpart.ooc_instance_partition.max_resident_slots = 8u;
+            opts_unpart.ooc_instance_partition.report_stats = true;
+
+            LuisaPathTracerOptions opts_part_s1 = opts_unpart;
+            opts_part_s1.ooc_instance_partition.max_resident_slots = 1u;
+
+            LuisaPathTracerBackend backend_unpart{
+                luisa::compute::Device{device.impl_shared()}, opts_unpart};
+            LuisaPathTracerBackend backend_part_s1{
+                luisa::compute::Device{device.impl_shared()}, opts_part_s1};
+
+            auto comp_unpart_a = backend_unpart.compile_scene(db_unpart_a.snapshot());
+            auto comp_part_a = backend_part_s1.compile_scene(db_part_a.snapshot());
+            expect(comp_unpart_a.ok() && comp_unpart_a.scene != nullptr &&
+                       comp_part_a.ok() && comp_part_a.scene != nullptr,
+                   "Test I Parity A compile failed");
+
+            RenderSettings rset_a{
+                .full_extent = {.width = 64u, .height = 64u},
+                .seed = 31u,
+                .pixel_filter = PixelFilter::box,
+                .filter_width = 1.0f,
+                .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+
+            auto sess_unpart_a = backend_unpart.create_session(*comp_unpart_a.scene, rset_a);
+            auto sess_part_a = backend_part_s1.create_session(*comp_part_a.scene, rset_a);
+            expect(sess_unpart_a != nullptr && sess_part_a != nullptr,
+                   "Test I Parity A create_session failed");
+
+            const auto img_unpart_a = render_frame(*sess_unpart_a, rset_a, 16u);
+            const auto img_part_a = render_frame(*sess_part_a, rset_a, 16u);
+
+            if (const char *dump_dir_env = std::getenv("PSYCLES_TEST_I_DUMP_DIR");
+                dump_dir_env != nullptr && dump_dir_env[0] != '\0') {
+                const fs::path dump_dir{dump_dir_env};
+                std::error_code dump_ec;
+                fs::create_directories(dump_dir, dump_ec);
+                const psycles::io::PassImage unpart_img{
+                    .pass = rset_a.passes[0],
+                    .extent = rset_a.full_extent,
+                    .channels = 4u,
+                    .pixels = img_unpart_a};
+                const psycles::io::PassImage part_img{
+                    .pass = rset_a.passes[0],
+                    .extent = rset_a.full_extent,
+                    .channels = 4u,
+                    .pixels = img_part_a};
+                const psycles::io::PpmWriteOptions ppm_opts{
+                    .exposure_stops = 0.0f,
+                    .apply_aces_tonemap = true,
+                    .apply_srgb_transfer = true};
+                expect(psycles::io::write_pfm(
+                           unpart_img, dump_dir / "parity_a_unpartitioned_post_self_excl_fix.pfm") &&
+                           psycles::io::write_ppm(
+                               unpart_img, dump_dir / "parity_a_unpartitioned_post_self_excl_fix.ppm", ppm_opts) &&
+                           psycles::io::write_pfm(
+                               part_img, dump_dir / "parity_a_partitioned_slots1_post_self_excl_fix.pfm") &&
+                           psycles::io::write_ppm(
+                               part_img, dump_dir / "parity_a_partitioned_slots1_post_self_excl_fix.ppm", ppm_opts),
+                       "Test I Parity A failed writing pre-assertion dumps to " + dump_dir.string());
+                const double pre_rmse = rgb_rmse(img_unpart_a, img_part_a);
+                const double pre_mad = mean_abs_diff(img_unpart_a, img_part_a);
+                const double pre_max = rgb_max_abs_diff(img_unpart_a, img_part_a);
+                std::cout << "[Test I Parity A Dump][post_self_excl_fix_20261211] dir=" << dump_dir.string()
+                          << " rmse=" << pre_rmse << " mad=" << pre_mad << " max=" << pre_max << std::endl;
+            }
+
+            const auto s1_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_part_a.scene);
+            expect(s1_stats.has_value(), "Test I missing OocInstancePartition stats JSON");
+            const auto stats_cells = parse_json_u64_field(*s1_stats, "cells");
+            const auto stats_loads = parse_json_u64_field(*s1_stats, "loads");
+            const auto stats_evictions = parse_json_u64_field(*s1_stats, "evictions");
+            expect(stats_cells >= 4ull && stats_loads >= 4ull && stats_evictions > 0ull,
+                   "Test I forced eviction failed: stats=" + *s1_stats);
+
+            // Verify measurable volume scatter + off-frustum blocker shadow contrast across top vs bottom halves of VolBox.
+            double vol_bot_g = 0.0, vol_top_g = 0.0;
+            std::size_t vol_bot_n = 0u, vol_top_n = 0u;
+            for (std::uint32_t x = 30u; x <= 34u; ++x) {
+                for (std::uint32_t y = 20u; y <= 25u; ++y) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+                    vol_top_g += img_part_a[idx + 1u];
+                    ++vol_top_n;
+                }
+                for (std::uint32_t y = 38u; y <= 43u; ++y) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+                    vol_bot_g += img_part_a[idx + 1u];
+                    ++vol_bot_n;
+                }
+            }
+            vol_top_g /= static_cast<double>(vol_top_n);
+            vol_bot_g /= static_cast<double>(vol_bot_n);
+            expect(std::abs(vol_bot_g - vol_top_g) > 0.02,
+                   "Test I expected measurable off-frustum blocker shadow contrast on volume/backdrop; top=" +
+                       std::to_string(vol_top_g) + " bot=" + std::to_string(vol_bot_g));
+
+            const double parity_a_rmse = rgb_rmse(img_unpart_a, img_part_a);
+            const double parity_a_mad = mean_abs_diff(img_unpart_a, img_part_a);
+            const double parity_a_max = rgb_max_abs_diff(img_unpart_a, img_part_a);
+            if (parity_a_rmse >= 1.0e-3) {
+                struct PixDiff {
+                    double err;
+                    std::uint32_t x;
+                    std::uint32_t y;
+                };
+                std::vector<PixDiff> diffs;
+                diffs.reserve(64u * 64u);
+                for (std::uint32_t py = 0u; py < 64u; ++py) {
+                    for (std::uint32_t px = 0u; px < 64u; ++px) {
+                        const std::size_t idx = (static_cast<std::size_t>(py) * 64u + px) * 4u;
+                        const double e =
+                            std::abs(static_cast<double>(img_unpart_a[idx + 0u]) - img_part_a[idx + 0u]) +
+                            std::abs(static_cast<double>(img_unpart_a[idx + 1u]) - img_part_a[idx + 1u]) +
+                            std::abs(static_cast<double>(img_unpart_a[idx + 2u]) - img_part_a[idx + 2u]);
+                        diffs.push_back({e, px, py});
+                    }
+                }
+                std::partial_sort(diffs.begin(), diffs.begin() + 5, diffs.end(),
+                                  [](const PixDiff &a, const PixDiff &b) { return a.err > b.err; });
+                for (int k = 0; k < 5; ++k) {
+                    const std::size_t idx = (static_cast<std::size_t>(diffs[k].y) * 64u + diffs[k].x) * 4u;
+                    std::cerr << "  worst[" << k << "] (" << diffs[k].x << "," << diffs[k].y
+                              << ") unpart=(" << img_unpart_a[idx] << "," << img_unpart_a[idx + 1] << "," << img_unpart_a[idx + 2]
+                              << ") part=(" << img_part_a[idx] << "," << img_part_a[idx + 1] << "," << img_part_a[idx + 2] << ")\n";
+                }
+            }
+            {
+                // With MainCam at z=12 and aperture/focalLength=1, the right
+                // edge at these cards is x<6.3. Change only their shadow bit,
+                // keeping placement IDs, cell bounds, camera and samples fixed.
+                auto control = db_part_a.snapshot();
+                auto partitions = std::make_shared<InstancedPartitionSet>(*control.partitioned_instances);
+                expect(partitions->templates.size() == 1u, "Test I expected a single card prototype");
+                auto no_shadow = partitions->templates.front();
+                expect((no_shadow.ray_visibility & visibility_bit(RayVisibility::shadow)) != 0u,
+                       "Test I card prototype must cast shadows");
+                no_shadow.ray_visibility &= ~visibility_bit(RayVisibility::shadow);
+                partitions->templates.push_back(no_shadow);
+                std::size_t off_camera_cards = 0u;
+                for (auto &card : partitions->records) {
+                    if (card.transform_3x4[3] > 7.0f) {
+                        card.template_index = 1u;
+                        ++off_camera_cards;
+                    }
+                }
+                expect(off_camera_cards == 6u, "Test I expected all six off-camera shadow blockers");
+                control.partitioned_instances = std::move(partitions);
+                auto compiled = backend_part_s1.compile_scene(control);
+                expect(compiled.ok() && compiled.scene != nullptr, "Test I off-camera control compile failed");
+                auto session = backend_part_s1.create_session(*compiled.scene, rset_a);
+                expect(session != nullptr, "Test I off-camera control session failed");
+                const auto unshadowed = render_frame(*session, rset_a, 16u);
+                std::size_t brightened_pixels = 0u;
+                double max_green_gain = 0.0;
+                for (std::size_t i = 1u; i < unshadowed.size(); i += 4u) {
+                    const double gain = static_cast<double>(unshadowed[i]) - img_part_a[i];
+                    max_green_gain = std::max(max_green_gain, gain);
+                    if (gain > 0.01) {
+                        ++brightened_pixels;
+                    }
+                }
+                expect(brightened_pixels >= 4u,
+                       "Test I off-camera shadow control failed: brightened_pixels=" +
+                           std::to_string(brightened_pixels) + " max_green_gain=" + std::to_string(max_green_gain));
+                std::cout << "[PASS] off_camera_partition_shadows (" << backend << "): blockers=" << off_camera_cards
+                          << " brightened_pixels=" << brightened_pixels << " max_green_gain=" << max_green_gain
+                          << '\n';
+            }
+
+            // Parity B: Object Info -> Random, partitioned slots=1 vs slots=16 (all 16 cells eager).
+            SceneDatabase db_part_b = part_usd.database();
+            const auto apply_random_material = [&](SceneDatabase &db) {
+                ShaderGraph rg;
+                const auto oi = rg.add_node(psycles::compiler::node_type::object_info, "oi");
+                const auto s2c = rg.add_node(psycles::compiler::node_type::scalar_to_color, "s2c");
+                const auto em = rg.add_node(psycles::compiler::node_type::emission, "em");
+                expect(rg.set_input(em, "Strength", SocketValue::floating(1.0f)) &&
+                           rg.connect({oi, "Random"}, s2c, "Value") &&
+                           rg.connect({s2c, "Color"}, em, "Color"),
+                       "Test I Parity B graph setup failed");
+                rg.set_root(ShaderDomain::surface, OutputRef{em, "Closure"});
+
+                SceneDelta d;
+                d.base_revision = db.snapshot().revision;
+                d.emplace<UpsertMaterial>(*part_mat_id, MaterialDesc{.name = "MatProto_Rand", .shader = std::move(rg)});
+                expect(db.apply(d).committed, "Test I Parity B delta apply failed");
+            };
+            apply_random_material(db_part_b);
+
+            LuisaPathTracerOptions opts_part_s16 = opts_unpart;
+            opts_part_s16.ooc_instance_partition.max_resident_slots = 16u;
+            LuisaPathTracerBackend backend_part_s16{
+                luisa::compute::Device{device.impl_shared()}, opts_part_s16};
+            auto comp_b_s1 = backend_part_s1.compile_scene(db_part_b.snapshot());
+            auto comp_b_s16 = backend_part_s16.compile_scene(db_part_b.snapshot());
+            expect(comp_b_s1.ok() && comp_b_s1.scene != nullptr &&
+                       comp_b_s16.ok() && comp_b_s16.scene != nullptr,
+                   "Test I Parity B compile failed");
+            RenderSettings rset_b{
+                .full_extent = {.width = 64u, .height = 64u},
+                .seed = 31u,
+                .pixel_filter = PixelFilter::box,
+                .filter_width = 1.0f,
+                .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+            auto sess_b_s1 = backend_part_s1.create_session(*comp_b_s1.scene, rset_b);
+            auto sess_b_s16 = backend_part_s16.create_session(*comp_b_s16.scene, rset_b);
+            expect(sess_b_s1 != nullptr && sess_b_s16 != nullptr,
+                   "Test I Parity B create_session failed");
+
+            const auto img_b_s1 = render_frame(*sess_b_s1, rset_b, 8u);
+            const auto img_b_s16 = render_frame(*sess_b_s16, rset_b, 8u);
+            if (const char *directory = std::getenv("PSYCLES_TEST_I_DUMP_DIR"); directory && directory[0]) {
+                const auto write_random = [&](const auto &pixels, const char *name) {
+                    const psycles::io::PassImage image{.pass = rset_b.passes[0], .extent = rset_b.full_extent,
+                                                       .channels = 4u, .pixels = pixels};
+                    return psycles::io::write_pfm(image, fs::path{directory} / name);
+                };
+                expect(write_random(img_b_s1, "parity_b_slots1.pfm") &&
+                           write_random(img_b_s16, "parity_b_slots16.pfm"), "Test I Parity B image export failed");
+            }
+            const auto b_s1_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_b_s1.scene);
+            const auto b_s16_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_b_s16.scene);
+            expect(b_s1_stats.has_value() && b_s16_stats.has_value(),
+                   "Test I Parity B missing stats JSON");
+            expect(parse_json_u64_field(*b_s1_stats, "cells") == 16ull &&
+                       parse_json_u64_field(*b_s1_stats, "active_slots") == 1ull &&
+                       parse_json_u64_field(*b_s1_stats, "evictions") > 0ull &&
+                       parse_json_u64_field(*b_s16_stats, "cells") == 16ull &&
+                       parse_json_u64_field(*b_s16_stats, "active_slots") == 16ull &&
+                       parse_json_u64_field(*b_s16_stats, "loads") == 16ull &&
+                       parse_json_u64_field(*b_s16_stats, "evictions") == 0ull,
+                   "Test I Parity B unexpected eviction behavior: s1=" + *b_s1_stats +
+                       " s16=" + *b_s16_stats);
+
+            const double parity_b_max = rgb_max_abs_diff(img_b_s1, img_b_s16);
+            expect(parity_b_max < 1.0e-5,
+                   "Test I Parity B slots=1 vs slots=16 max_abs_diff=" +
+                       std::to_string(parity_b_max));
+
+            std::set<int> distinct_r;
+            for (std::uint32_t y = 10u; y < 54u; ++y) {
+                for (std::uint32_t x = 6u; x < 58u; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * 64u + x) * 4u;
+                    const float r = img_b_s16[idx + 0u];
+                    const float g = img_b_s16[idx + 1u];
+                    const float b = img_b_s16[idx + 2u];
+                    if (r > 0.05f && std::abs(r - g) < 1e-3f && std::abs(r - b) < 1e-3f) {
+                        distinct_r.insert(static_cast<int>(std::lround(r * 200.0f)));
+                    }
+                }
+            }
+            expect(distinct_r.size() >= 4u,
+                   "Test I Parity B expected >=4 distinct ObjectInfo.Random levels across instances, got " +
+                       std::to_string(distinct_r.size()));
+
+            // The subpage planner queries native Vulkan TLAS sizes.
+            if (backend == "vk") {
+                // Place the coarse split between the visible left and right clusters.
+                // Page identifiers can be permuted independently of record ranges.
+                const auto expanded_path = tmp_dir / "test_partition_subpages.usda";
+                {
+                    std::ofstream out(expanded_path);
+                    out << "#usda 1.0\n( subLayers = [@test_ooc_partition_parity.usda@] )\n"
+                        << "over \"World\" {\n def PointInstancer \"ZZFar\" {\n"
+                        << " rel prototypes = [</World/CardsPI/Protos/Card>]\n int[] protoIndices = [";
+                    for (unsigned i = 0; i < 33256; ++i) out << (i ? ",0" : "0");
+                    out << "]\n point3f[] positions = [";
+                    for (unsigned i = 0; i < 33256; ++i) {
+                        const auto x = (i < 16634u ? -100000 : 100000) + static_cast<int>(i);
+                        out << (i ? ",(" : "(") << x << ",0,0)";
+                    }
+                    out << "]\n }\n}\n";
+                }
+                auto subpage_options = part_opts;
+                subpage_options.pi_partition_max_cells = 2u;
+                subpage_options.pi_partition_max_insts_per_cell = 20000u;
+                subpage_options.pi_partition_page_records = 128u;
+                const auto manifest = tmp_dir / "subpages_reconcile.json";
+                subpage_options.reconcile_json_path = manifest.string();
+                UsdSceneSession paged_source, eager_source;
+                const auto paged_result = paged_source.load_usd_file(expanded_path, subpage_options);
+                if (!paged_result.ok) {
+                    for (const auto &message : paged_result.diagnostics) { std::cerr << message << '\n'; }
+                }
+                expect(paged_result.ok, "Subpage USD import failed");
+                const auto eager_result = eager_source.load_usd_file(expanded_path, base_part_opts);
+                if (!eager_result.ok) {
+                    for (const auto &message : eager_result.diagnostics) { std::cerr << message << '\n'; }
+                }
+                expect(eager_result.ok, "Subpage eager control import failed");
+                std::string diagnostic;
+                expect(verify_usd_reconciliation(expanded_path, manifest, subpage_options, &diagnostic),
+                       "Subpage occurrence reconciliation failed: " + diagnostic);
+                auto spatial = std::make_shared<InstancedPartitionSet>(*paged_source.snapshot().partitioned_instances);
+                expect(spatial->cells.size() >= 260u && spatial->records.size() == 33280u &&
+                           spatial->coarse_max_records == 16640u &&
+                           std::all_of(spatial->cells.begin(), spatial->cells.end(), [](const auto &cell) {
+                               return cell.record_count > 0u && cell.record_count <= 128u;
+                           }), "Subpage fixture did not split as requested");
+                for (auto target : {255u, 256u}) {
+                    const auto match = std::find_if(spatial->cells.begin(), spatial->cells.end(), [&](const auto &page) {
+                        const auto first = spatial->records.begin() + page.first_record;
+                        return std::any_of(first, first + page.record_count, [&](const auto &record) {
+                            const auto x = record.transform_3x4[3];
+                            return target == 255u ? x > -5.0f && x < 0.0f : x > 0.0f && x < 5.0f;
+                        });
+                    });
+                    expect(match != spatial->cells.end() &&
+                               (target == 255u || match != spatial->cells.begin() + 255u),
+                           "Subpage fixture needs a different page for each visible cluster");
+                    std::iter_swap(spatial->cells.begin() + target, match);
+                }
+                auto expanded_eager = eager_source.database();
+                auto expanded_paged = paged_source.database();
+                apply_parity_a_delta(expanded_eager);
+                apply_parity_a_delta(expanded_paged);
+                const auto *host_mode = std::getenv("PSYCLES_OOC_PART_HOST_AS");
+                const auto *host_limit = std::getenv("PSYCLES_OOC_PART_HOST_LIMIT_MIB");
+                const bool force_fallback = host_limit && std::string_view{host_limit} == "0";
+                const bool mapped_as = host_mode && std::string_view{host_mode} == "1" && !force_fallback;
+                auto run_subpages = [&](LuisaPathTracerBackend &rt, const SceneSnapshot &snapshot,
+                                        std::uint32_t expected_banks = 1u) {
+                    auto compiled = rt.compile_scene(snapshot);
+                    expect(compiled.ok() && compiled.scene, "Subpage scene compilation failed");
+                    auto session = rt.create_session(*compiled.scene, rset_a);
+                    expect(session != nullptr, "Subpage session creation failed");
+                    auto pixels = render_frame(*session, rset_a, 16u);
+                    if (snapshot.partitioned_instances) {
+                        const auto stats = luisa_compiled_scene_ooc_partition_stats_json(*compiled.scene);
+                        expect(stats && parse_json_u64_field(*stats, "cells") == spatial->cells.size(),
+                               "Subpage fixture lost pages");
+                        if (mapped_as) {
+                            expect(parse_json_u64_field(*stats, "host_as_bytes") > 0u &&
+                                   parse_json_u64_field(*stats, "host_hit_record_bytes") == spatial->records.size() * 64ull &&
+                                   parse_json_u64_field(*stats, "loads") == spatial->cells.size() &&
+                                   parse_json_u64_field(*stats, "instances_uploaded") == spatial->records.size() &&
+                                   parse_json_u64_field(*stats, "evictions") == 0u,
+                                   "Mapped TLAS failed full placement residency");
+                        } else {
+                            expect(parse_json_u64_field(*stats, "host_as_bytes") == 0u &&
+                                   parse_json_u64_field(*stats, "host_hit_record_bytes") == 0u &&
+                                   parse_json_u64_field(*stats, "active_slots") < spatial->cells.size() &&
+                                   parse_json_u64_field(*stats, "evictions") > 0u,
+                                   "Subpage fixture did not use dynamic paging with forced evictions");
+                        }
+                        const auto reserved = parse_json_u64_field(*stats, "reserved_bytes");
+                        expect(parse_json_u64_field(*stats, "physical_banks") == expected_banks && reserved > 0u &&
+                                   reserved <= parse_json_u64_field(*stats, "coarse_budget_bytes"),
+                               "Subpage fixture exceeded its original bank budget");
+                    }
+                    return pixels;
+                };
+                const auto expanded_reference = run_subpages(backend_unpart, expanded_eager.snapshot());
+                auto expanded_snapshot = expanded_paged.snapshot();
+                expanded_snapshot.partitioned_instances = spatial;
+                const auto expanded_pixels = run_subpages(backend_part_s1, expanded_snapshot);
+                if (mapped_as) {
+                    const auto two_banks = run_subpages(backend_part_s16, expanded_snapshot, 2u);
+                    expect(two_banks.size() == expanded_reference.size() &&
+                           std::all_of(two_banks.begin(), two_banks.end(), [](float f) { return std::isfinite(f); }) &&
+                           rgb_rmse(expanded_reference, two_banks) < 1.0e-3 &&
+                           rgb_max_abs_diff(expanded_reference, two_banks) < 0.04,
+                           "Two mapped TLAS banks changed subpage visibility");
+                    std::cout << "[PASS] mapped subpages: two banks, 4096 finite pairs, RMSE="
+                              << rgb_rmse(expanded_reference, two_banks) << '\n';
+                }
+                if (const char *directory = std::getenv("PSYCLES_TEST_I_DUMP_DIR"); directory && directory[0]) {
+                    const auto save_expanded = [&](const auto &pixels, const char *name) {
+                        const psycles::io::PassImage image{.pass = rset_a.passes[0], .extent = rset_a.full_extent,
+                                                           .channels = 4u, .pixels = pixels};
+                        return psycles::io::write_pfm(image, fs::path{directory} / name);
+                    };
+                    expect(save_expanded(expanded_reference, "subpages_eager.pfm") &&
+                           save_expanded(expanded_pixels, "subpages_partitioned.pfm"), "Subpage image export failed");
+                }
+                const auto expanded_error = rgb_rmse(expanded_reference, expanded_pixels);
+                const auto expanded_max = rgb_max_abs_diff(expanded_reference, expanded_pixels);
+                const auto finite = [](float f) { return std::isfinite(f); };
+                expect(expanded_pixels.size() == 4096u * 4u &&
+                           std::all_of(expanded_pixels.begin(), expanded_pixels.end(), finite) &&
+                           std::all_of(expanded_reference.begin(), expanded_reference.end(), finite) &&
+                           expanded_error < 1.0e-3 && expanded_max < 0.04,
+                       "Subpage closest/shadow/volume parity failed: RMSE=" + std::to_string(expanded_error) +
+                           " max=" + std::to_string(expanded_max));
+                std::cout << "[PASS] spatial subpages: " << spatial->cells.size()
+                          << " pages, boundary 255/256, 4096 finite pairs, "
+                          << (mapped_as ? "host TLAS RMSE=" : "forced eviction RMSE=")
+                          << expanded_error << " max=" << expanded_max << '\n';
+
+                auto coarse_options = subpage_options;
+                coarse_options.pi_partition_page_records = 0u;
+                coarse_options.reconcile_json_path.clear();
+                UsdSceneSession coarse_source;
+                expect(coarse_source.load_usd_file(expanded_path, coarse_options).ok &&
+                           coarse_source.snapshot().partitioned_instances->cells.size() == 2u,
+                       "Coarse identity control import failed");
+                const auto coarse_set = coarse_source.snapshot().partitioned_instances;
+                std::vector<const PartitionedInstanceRecord *> by_gid(coarse_set->records.size(), nullptr);
+                for (const auto &record : coarse_set->records) {
+                    expect(record.global_id < by_gid.size() && !by_gid[record.global_id], "Duplicate coarse ID");
+                    by_gid[record.global_id] = &record;
+                }
+                for (const auto &record : spatial->records) {
+                    const auto *other = by_gid.at(record.global_id);
+                    expect(other && other->template_index == record.template_index &&
+                               other->transform_3x4 == record.transform_3x4, "Subpage changed authored GID/transform");
+                    by_gid[record.global_id] = nullptr;
+                }
+                enum class IdentityProbe { full, first_surface, separate_off_camera };
+                auto identity_pixels = [&](LuisaPathTracerBackend &rt, SceneDatabase db, bool use_boundary_pages,
+                                           IdentityProbe probe = IdentityProbe::full) {
+                    apply_random_material(db);
+                    auto snapshot = db.snapshot();
+                    if (use_boundary_pages) { snapshot.partitioned_instances = spatial; }
+                    if (probe == IdentityProbe::first_surface) {
+                        // Make every surface terminate at its first emission. A zero bounce
+                        // limit alone still lets the glass/receiver issue secondary rays.
+                        for (auto &[id, material] : snapshot.materials) {
+                            if (id == *part_mat_id || snapshot.world_shader == id) { continue; }
+                            ShaderGraph graph;
+                            const auto emission = graph.add_node(psycles::compiler::node_type::emission, "first_surface");
+                            expect(graph.set_input(emission, "Strength", SocketValue::floating(0.0f)),
+                                   "First-surface probe emission setup failed");
+                            graph.set_root(ShaderDomain::surface, OutputRef{emission, "Closure"});
+                            material.shader = std::move(graph);
+                        }
+                    }
+                    if (probe == IdentityProbe::separate_off_camera) {
+                        // Attribution control for the six partially overlapping, coplanar
+                        // off-camera emitters in this synthetic scene.
+                        auto control = std::make_shared<InstancedPartitionSet>(*snapshot.partitioned_instances);
+                        unsigned moved = 0;
+                        const float unit = paged_source.stage_space().meters_per_unit;
+                        for (auto &page : control->cells) {
+                            float max_shift = 0.0f;
+                            for (unsigned i = 0; i != page.record_count; ++i) {
+                                auto &record = control->records[page.first_record + i];
+                                if (record.global_id >= 18u && record.global_id <= 23u) {
+                                    expect(std::abs(record.transform_3x4[3] - 7.5f * unit) < 1.e-4f * unit,
+                                           "Coplanar diagnostic selected the wrong emitter");
+                                    const float shift = unit * 0.02f * (1u + record.global_id - 18u);
+                                    record.transform_3x4[3] += shift;
+                                    max_shift = std::max(max_shift, shift);
+                                    ++moved;
+                                }
+                            }
+                            page.bounds_max.x += max_shift;
+                        }
+                        expect(moved == 6u, "Coplanar diagnostic requires six emitters");
+                        snapshot.partitioned_instances = std::move(control);
+                    }
+                    auto compiled = rt.compile_scene(snapshot);
+                    expect(compiled.ok() && compiled.scene, "Subpage identity control compile failed");
+                    auto session = rt.create_session(*compiled.scene, rset_b);
+                    expect(session != nullptr, "Subpage identity control session failed");
+                    return render_frame(*session, rset_b, 8u);
+                };
+                const auto coarse_ids = identity_pixels(backend_part_s16, coarse_source.database(), false);
+                const auto paged_ids = identity_pixels(backend_part_s1, paged_source.database(), true);
+                const auto id_error = rgb_max_abs_diff(coarse_ids, paged_ids);
+                if (id_error >= 1.0e-5) {
+                    unsigned different = 0u;
+                    for (unsigned i = 0; i < 4096u; ++i) {
+                        if (std::abs(coarse_ids[i*4u] - paged_ids[i*4u]) > 1.0e-5f && ++different <= 12u) {
+                            std::cerr << "Subpage random (" << i%64u << ',' << i/64u << ") red "
+                                      << coarse_ids[i*4u] << " vs " << paged_ids[i*4u] << '\n';
+                        }
+                    }
+                    const auto coarse_camera = identity_pixels(backend_part_s16, coarse_source.database(), false, IdentityProbe::first_surface);
+                    const auto paged_camera = identity_pixels(backend_part_s1, paged_source.database(), true, IdentityProbe::first_surface);
+                    std::cerr << "Subpage random RGB max first surface " << rgb_max_abs_diff(coarse_camera, paged_camera)
+                              << ", full-transport changed red pixels " << different << '\n';
+                    const auto coarse_split = identity_pixels(backend_part_s16, coarse_source.database(), false, IdentityProbe::separate_off_camera);
+                    const auto paged_split = identity_pixels(backend_part_s1, paged_source.database(), true, IdentityProbe::separate_off_camera);
+                    std::cerr << "Subpage random RGB max with separated off-camera emitters "
+                              << rgb_max_abs_diff(coarse_split, paged_split) << '\n';
+                }
+                expect(std::all_of(coarse_ids.begin(), coarse_ids.end(), finite) &&
+                           std::all_of(paged_ids.begin(), paged_ids.end(), finite) && id_error < 1.0e-5,
+                       "Object Info Random changed across the subpage boundary: " + std::to_string(id_error));
+                std::cout << "[PASS] subpage placement identity: coarse vs streamed RGB max=" << id_error << '\n';
+            }
+
+            std::cout << "[Test I Parity B] slots1=" << *b_s1_stats << " slots16=" << *b_s16_stats
+                      << " finite_pixel_pairs=" << img_b_s1.size() / 4u
+                      << " rgb_max_abs_diff=" << parity_b_max << " distinct_rand=" << distinct_r.size() << '\n';
+            expect(parity_a_rmse < 1.0e-3,
+                   "Test I Parity A (Unpartitioned vs slots=1) RMSE exceeded threshold: rmse=" +
+                       std::to_string(parity_a_rmse) + " mad=" + std::to_string(parity_a_mad) +
+                       " max=" + std::to_string(parity_a_max));
+            std::cout << "[PASS] ooc_instance_partition_parity (" << backend << "): cells=" << stats_cells
+                      << " loads=" << stats_loads << " evictions=" << stats_evictions
+                      << " parityA_rmse=" << parity_a_rmse
+                      << " parityA_max=" << parity_a_max
+                      << " parityB_max=" << parity_b_max
+                      << " distinct_rand=" << distinct_r.size() << "\n";
+        }
+
+#if defined(PSYCLES_HAS_PTEX)
+        if (test_partitions) test_partitioned_ptex_face_offsets(tmp_dir, device);
+#endif
 
         std::error_code ec;
         fs::remove_all(tmp_dir, ec);

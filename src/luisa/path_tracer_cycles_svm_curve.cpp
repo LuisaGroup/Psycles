@@ -20,7 +20,7 @@ void cycles_svm_curve_shader_setup(
   const auto geometry = scene->geometry_buffer->read(instance.geometry_index);
   const auto segment = scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                            .read(segment_id);
-  sd.prim = segment.cycles_curve_index;
+  sd.prim = geometry.cycles_primitive_offset + curve_segment_curve_index(segment);
   const auto curve = kg.curve(sd.prim);
   const auto segment_index = segment.key_begin - curve.first_key.cast<unsigned>();
   sd.type = curve.type.cast<unsigned>() | (segment_index << svm::primitive_num_bits);
@@ -60,11 +60,16 @@ void cycles_svm_curve_shader_setup(
     D = select(D, D / t, t != 0.0f);
   };
   P += D * t;
-  sd.dPdu = ribbon->derivative(keys, sd.u).xyz();
-  const auto tangent = normalize(sd.dPdu);
-  const auto bitangent = normalize(cross(tangent, -D));
+  const auto is_bspline =
+      (geometry.curve_subdivision_level & curve_basis_bspline_flag) != 0u;
+  sd.dPdu = ribbon->derivative(keys, sd.u, is_bspline).xyz();
+  const auto tangent = svm::detail::safe_normalize_cycles(sd.dPdu);
+  const auto bitangent = svm::detail::safe_normalize_cycles(cross(tangent, -D));
   const auto cosine = sqrt(max(1.0f - sd.v * sd.v, 0.0f));
-  sd.N = normalize(sd.v * bitangent - cosine * normalize(cross(tangent, bitangent)));
+  const auto rib_n = svm::detail::safe_normalize_cycles(cross(tangent, bitangent));
+  const auto raw_n = svm::detail::safe_normalize_cycles(sd.v * bitangent - cosine * rib_n);
+  const auto fallback_n = svm::detail::safe_normalize_cycles(-D);
+  sd.N = select(raw_n, fallback_n, all(raw_n == 0.0f));
   $if(!applied) {
     P = cycles_transform::point(transforms.fetch_object_to_world(), P);
     svm::detail::object_normal_transform(sd.N, transforms, sd, false);

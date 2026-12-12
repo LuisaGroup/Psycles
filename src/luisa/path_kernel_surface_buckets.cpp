@@ -329,9 +329,9 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto &img_bindings = scene.cycles_svm->image_bindings;
   const auto &vt = scene.virtual_texture_cache;
   const bool direct_isotropic =
-      (scene.direct_texture_mip_mode == LuisaTextureMipMode::isotropic) ||
+      luisa_texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode) ||
       (vt && !vt->eager_fallback_active() &&
-       vt->mip_mode() == LuisaTextureMipMode::isotropic);
+       luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode()));
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
       -> std::optional<svm::DirectImageSlotInfo> {

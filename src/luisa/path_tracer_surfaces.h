@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_internal.h"
+#include "ooc_instance_partition_cache.h"
 #include "path_kernel_scene_traversal.h"
 #include "cycles_svm_bsdf.h"
 
@@ -47,6 +48,7 @@ struct SurfacePopulationContext {
     UInt *vt_miss_page{nullptr};
     const SpectrumInstance *spectrum{nullptr};
     std::optional<SampledWavelengths> wavelengths{};
+    const PartitionHitPayload *partition_hit{nullptr};
 };
 
 // Host/JIT object whose device-local storage is populated exactly once for a

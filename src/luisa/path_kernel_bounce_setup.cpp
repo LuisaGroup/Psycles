@@ -72,7 +72,7 @@ class PathBounceSetupStageImpl final
                     hit = _traversal->closest(
                         scene, trace_ray, ray_visibility,
                         {.object = ray_source_object,
-                         .primitive = ray_source_primitive});
+                         .primitive = ray_source_primitive}, static_cast<bool>(sample.ooc_wait_resident));
                 };
             } else {
                 // Match Cycles' RaySelfPrimitives contract: the previous
@@ -82,9 +82,13 @@ class PathBounceSetupStageImpl final
                 hit = _traversal->closest(
                     scene, trace_ray, ray_visibility,
                     {.object = ray_source_object,
-                     .primitive = ray_source_primitive});
+                     .primitive = ray_source_primitive}, static_cast<bool>(sample.ooc_wait_resident));
             }
         };
+        std::optional<Float> effective_tmax;
+        if (scene && scene->ooc_instance_partition_cache) {
+            effective_tmax = Float{ray->t_max()};
+        }
         if (_ambient_occlusion_bounce_approximation) {
             const auto &parameters = invocation.parameters;
             const auto ambient_occlusion_bounce =
@@ -114,6 +118,9 @@ class PathBounceSetupStageImpl final
                 ray->origin(), ray->direction(), ray->t_min(), ray->t_max());
             $if(ambient_occlusion_bounce) {
                 traversal_ray->set_t_max(ambient_occlusion_distance);
+                if (effective_tmax.has_value()) {
+                    *effective_tmax = ambient_occlusion_distance;
+                }
             };
             trace(traversal_ray);
         } else {
@@ -125,7 +132,8 @@ class PathBounceSetupStageImpl final
             .path_step = path_step,
             .random_state = nullptr,
             .hit = std::move(hit),
-            .subsurface_exit = std::move(subsurface_exit)};
+            .subsurface_exit = std::move(subsurface_exit),
+            .effective_tmax = std::move(effective_tmax)};
     }
 };
 

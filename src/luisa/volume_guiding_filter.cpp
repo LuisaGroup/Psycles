@@ -3,8 +3,16 @@
 #include <psycles/luisa/volume_guiding.h>
 
 #include <array>
+#include <cstdlib>
+#include <string_view>
 
 namespace psycles::luisa_backend::detail {
+
+bool use_epoch_optical_depth_diagnostic() noexcept {
+    const auto *mode = std::getenv("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH");
+    return mode && std::string_view{mode} == "1";
+}
+
 namespace {
 
 using namespace luisa::compute;
@@ -35,8 +43,9 @@ using FilterYKernel =
              std::uint32_t>;
 
 [[nodiscard]] FilterXKernel make_filter_x() {
+    const bool snapshot_optical_depth = use_epoch_optical_depth_diagnostic();
     FilterXKernel kernel =
-        [](BufferFloat4 raw,
+        [snapshot_optical_depth](BufferFloat4 raw,
            BufferUInt sample_count,
            BufferUInt intermediate,
            UInt width) noexcept {
@@ -44,6 +53,13 @@ using FilterYKernel =
         const auto coordinate = dispatch_id().xy();
         const auto pixel =
             coordinate.y * width + coordinate.x;
+        if (snapshot_optical_depth) {
+            const auto slot = pixel * guiding::raw_pixel_stride + guiding::optical_depth_slot;
+            const auto depth = raw.read(slot);
+            // Only x,y accumulate terminal optical depth and count. The full
+            // image is drained here and the Gaussian taps read only RGB slots.
+            raw.write(slot, make_float4(depth.x, depth.y, depth.x, depth.y));
+        }
         Float3 scatter = make_float3(0.0f);
         Float3 transmit = make_float3(0.0f);
         for (auto tap = 0u;

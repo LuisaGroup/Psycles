@@ -46,6 +46,7 @@ inline constexpr char shade_shadow[] = "shade_shadow";
 inline constexpr char intersect_subsurface[] = "intersect_subsurface";
 inline constexpr char texture_cache[] = "texture_cache";
 inline constexpr char accel_cache[] = "accel_cache";
+inline constexpr char accel_part_cache[] = "accel_part_cache";
 
 // Scheduler-only frame ABI. The value exported under this name is not an
 // integrator input: it only orders frames already queued at shade_surface.

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,12 +41,27 @@ struct OocAccelGeometryInit {
   luisa::float3 bounds_max{};
   luisa::Hash128 geometry_content_hash{};
   bool use_cycles_intersection_positions{false};
+  const luisa::float3 *host_positions{nullptr};
+  const luisa::compute::Triangle *host_triangles{nullptr};
 };
+
+// Only auxiliary TLASes with registered proxy/rebind slots can release a pin.
+enum class OocGeometryPin : std::uint8_t { none, auxiliary, required };
+
+struct OocImportCapacity {
+  std::optional<std::uint64_t> os_hard_cap;
+  std::uint64_t step_import_cap;
+};
+
+[[nodiscard]] OocImportCapacity ooc_import_capacity(
+    std::uint64_t peak_budget, std::uint64_t current_budget,
+    std::uint64_t current_usage, std::uint64_t cache_budget) noexcept;
 
 struct OocAccelCacheStats {
   std::uint64_t total_geometries{0ull};
   std::uint64_t ooc_eligible_geometries{0ull};
   std::uint64_t pinned_geometries{0ull};
+  std::uint64_t required_resident_geometries{0ull};
   std::uint64_t initial_resident_geometries{0ull};
   std::uint64_t archive_cache_hits{0ull};
   std::uint64_t archive_cache_builds{0ull};
@@ -79,9 +95,18 @@ struct OocAccelCacheStats {
   bool backend_supports_pinned_staging{false};
   bool backend_requires_geometry_rebind{false};
   LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::memory};
+  bool host_geometry_full_residency{false};
 
   [[nodiscard]] std::string stats_json() const;
 };
+
+void query_os_local_vram(std::uint64_t &out_usage_bytes,
+                         std::uint64_t &out_budget_bytes) noexcept;
+[[nodiscard]] bool query_vulkan_render_budget(luisa::compute::Device &device,
+                                              std::uint64_t &local_available,
+                                              std::uint64_t &nonlocal_available);
+void trace_vram(std::string_view phase,
+                luisa::compute::Stream *stream = nullptr);
 
 class OocAccelCache final : public std::enable_shared_from_this<OocAccelCache> {
 
@@ -99,6 +124,8 @@ public:
   ~OocAccelCache() noexcept;
 
   [[nodiscard]] bool supported() const noexcept;
+  // Whether regular mesh traversal can encounter a paging proxy. Eligibility
+  // and pin statistics stay independent of the host-geometry residency plan.
   [[nodiscard]] bool has_ooc_geometries() const noexcept;
   [[nodiscard]] const LuisaOocAccelCacheOptions &options() const noexcept;
 
@@ -108,12 +135,12 @@ public:
       LuisaSceneData &scene, luisa::compute::Stream &stream,
       std::span<const OocAccelGeometryInit> inits);
 
-  // Marks a geometry index as permanently pinned (SSS / volume / caustics /
-  // bevel / AO-local consumers) so it is loaded initially and never evicted.
-  void pin_geometry(std::uint32_t geometry_index) noexcept;
+  // Required consumers retain raw BLAS handles and cannot be rebound to proxies.
+  void pin_geometry(std::uint32_t geometry_index, OocGeometryPin pin) noexcept;
+  [[nodiscard]] bool has_archive(std::uint32_t geometry_index) const noexcept;
 
-  // Loads pinned geometries and up to `initial_resident_limit` OOC-eligible
-  // geometries within `gpu_budget_bytes` before TLAS instance emplacement.
+  // Loads pins and warms up to initial_resident_limit meshes before TLAS
+  // emplacement. Opt-in host geometry can instead fund the complete BLAS set.
   void prepare_initial_residency(LuisaSceneData &scene,
                                  luisa::compute::Stream &stream);
 

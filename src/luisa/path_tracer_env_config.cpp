@@ -216,6 +216,8 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
       } else if (v == "isotropic" || v == "trilinear" || v == "mip" ||
                  v == "1") {
         dst = LuisaTextureMipMode::isotropic;
+      } else if (v == "anisotropic" || v == "aniso" || v == "2") {
+        dst = LuisaTextureMipMode::anisotropic;
       }
     }
   };
@@ -551,6 +553,16 @@ void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
   }
   if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_STATS")) {
     ooc.report_stats = *v;
+  }
+  auto &part = config.ooc_instance_partition;
+  if (const auto slots =
+          parse_env_uint<std::uint32_t>("PSYCLES_OOC_PART_SLOTS")) {
+    if (*slots > 0u) {
+      part.max_resident_slots = std::clamp<std::uint32_t>(*slots, 1u, 16u);
+    }
+  }
+  if (const auto v = parse_env_bool("PSYCLES_OOC_PART_STATS")) {
+    part.report_stats = *v;
   }
 }
 

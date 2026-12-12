@@ -1,9 +1,13 @@
 #include "cycles_filter_glossy.h"
+#include "curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
 #include "path_kernel_builder.h"
+#include "ooc_instance_partition_cache.h"
 #include "path_kernel_executor.h"
 #include "scheduler_tiling.h"
 #include "path_tracer_internal.h"
+#include "detail/optional_light_passes.h"
+#include "detail/vt_clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_preflight.h"
@@ -15,6 +19,8 @@
 #include <psycles/sampling/light_distribution.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <string_view>
@@ -51,6 +57,10 @@ namespace {
 
 void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
+    if (_off_camera_partition_witness) {
+        static constexpr luisa::uint zero = 0u;
+        _stream << _off_camera_partition_witness.view(0u, 1u).copy_from(&zero);
+    }
     const auto diag_aov_slots =
         _allocated_diagnostic_aov_slots > 1u ? _allocated_diagnostic_aov_slots : 0u;
     const auto clear_count = std::max(
@@ -68,11 +78,26 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
                        _path_trace,
                        _diagnostic_aovs,
                        static_cast<std::uint32_t>(count),
-                       static_cast<std::uint32_t>(
-                           diagnostic_layout.allocation_slot_count),
-                       static_cast<std::uint32_t>(diag_aov_slots))
-                   .dispatch(clear_count)
-            << synchronize();
+                        static_cast<std::uint32_t>(
+                            diagnostic_layout.allocation_slot_count),
+                        static_cast<std::uint32_t>(diag_aov_slots))
+                   .dispatch(clear_count);
+    if (_options.texture_lod_telemetry.has_value() && _lod_telemetry_pixels &&
+        _lod_telemetry_stats) {
+        if (!_clear_lod_pixels_shader) {
+            _clear_lod_pixels_shader.emplace(vt_clear::compile<luisa::float4>(_scene->device));
+        }
+        if (!_clear_lod_stats_shader) {
+            _clear_lod_stats_shader.emplace(vt_clear::compile(_scene->device));
+        }
+        const auto px_slots = static_cast<std::uint32_t>(
+            std::max<std::size_t>(_lod_telemetry_pixels.size(), 1u));
+        const auto st_slots = static_cast<std::uint32_t>(
+            std::max<std::size_t>(_lod_telemetry_stats.size(), 1u));
+        _stream << vt_clear::dispatch(*_clear_lod_pixels_shader, _lod_telemetry_pixels, px_slots)
+                << vt_clear::dispatch(*_clear_lod_stats_shader, _lod_telemetry_stats, st_slots);
+    }
+    _stream << synchronize();
 }
 
 void LuisaRenderSession::prepare_film_buffers(
@@ -80,15 +105,27 @@ void LuisaRenderSession::prepare_film_buffers(
     const RenderSettings &settings,
     bool clear_now) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
+    const bool omit_light = optional_light_passes() &&
+        _options.scheduler == LuisaPathScheduler::wavefront_staged &&
+        _scene->device.backend_name() == "vk" && !settings.passes.empty() &&
+        std::all_of(settings.passes.begin(), settings.passes.end(), [](const PassRequest &p) {
+            return p.kind == PassKind::combined || p.kind == PassKind::normal ||
+                   p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
+                   p.kind == PassKind::object_id;
+        });
+    const auto light_slots = omit_light ? 1u : count * light_pass_buffer_count;
     if (count != _allocated_pixel_count ||
-        !_combined || !_normal || !_albedo || !_light_passes ||
+        !_combined || !_normal || !_albedo || !_light_passes || _light_passes.size() != light_slots ||
         !_sample_count || !_volume_guiding_raw ||
         !_volume_guiding_denoised || !_volume_guiding_intermediate) {
         _combined = _scene->device.create_buffer<luisa::float4>(count);
         _normal = _scene->device.create_buffer<luisa::float4>(count);
         _albedo = _scene->device.create_buffer<luisa::float4>(count);
-        _light_passes = _scene->device.create_buffer<luisa::float4>(
-            count * light_pass_buffer_count);
+        _light_passes = _scene->device.create_buffer<luisa::float4>(light_slots);
+        if (omit_light) {
+            LUISA_INFO("Omitting unrequested light pass storage: pixels={} saved_bytes={}",
+                       count, (count * light_pass_buffer_count - 1u) * sizeof(luisa::float4));
+        }
         _sample_count = _scene->device.create_buffer<luisa::uint>(count);
         _volume_guiding_raw = _scene->device.create_buffer<luisa::float4>(
             count * volume_guiding::raw_pixel_stride);
@@ -117,6 +154,23 @@ void LuisaRenderSession::prepare_film_buffers(
         _diagnostic_aovs = _scene->device.create_buffer<luisa::float4>(
             target_diag_aov_slots);
         _allocated_diagnostic_aov_slots = target_diag_aov_slots;
+    }
+    const bool need_lod_telemetry = _options.texture_lod_telemetry.has_value();
+    const std::size_t full_pixels =
+        static_cast<std::size_t>(std::max(settings.full_extent.width, 1u)) *
+        static_cast<std::size_t>(std::max(settings.full_extent.height, 1u));
+    const std::size_t target_lod_pixel_slots =
+        need_lod_telemetry ? full_pixels * 4u : 1u;
+    if (target_lod_pixel_slots != _allocated_lod_pixel_slots ||
+        !_lod_telemetry_pixels) {
+        _lod_telemetry_pixels = _scene->device.create_buffer<luisa::float4>(
+            target_lod_pixel_slots);
+        _allocated_lod_pixel_slots = target_lod_pixel_slots;
+    }
+    if (!_lod_telemetry_stats ||
+        (need_lod_telemetry && _lod_telemetry_stats.size() != 64u * 66u)) {
+        _lod_telemetry_stats = _scene->device.create_buffer<luisa::uint>(
+            need_lod_telemetry ? (64u * 66u) : 1u);
     }
 
     const bool rebuild_filter =
@@ -358,6 +412,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
                 return p.kind == PassKind::geometric_normal ||
                        p.kind == PassKind::object_id;
             }),
+        .texture_lod_telemetry_enabled =
+            _options.texture_lod_telemetry.has_value(),
         .valid = true};
 }
 
@@ -365,6 +421,34 @@ void LuisaRenderSession::initialize_executor(
     const SessionKernelSignature &signature,
     std::size_t count,
     bool clear_film_on_build) {
+    if (const char *enabled = std::getenv("PSYCLES_CURVE_PROFILE");
+        enabled && std::string_view{enabled} == "1" && _scene &&
+        !_scene->curve_geometries.empty() && !_scene->curve_profile) {
+        if (const char *value = std::getenv("PSYCLES_CURVE_PROFILE_LOG2")) {
+            const auto end = value + std::string_view{value}.size();
+            std::uint32_t shift{};
+            const auto result = std::from_chars(value, end, shift);
+            if (result.ec == std::errc{} && result.ptr == end && shift <= 16u) {
+                _scene->curve_profile_log2 = shift;
+            }
+        }
+        using C = CurveRibbonProbe;
+        if (const auto *audit = std::getenv("PSYCLES_CURVE_AUDIT");
+            audit && (std::string_view{audit} == "1" || std::string_view{audit} == "guard")) {
+            if (const auto *mode = std::getenv("PSYCLES_CURVE_BOUNDS");
+                mode && (std::string_view{mode} == "bezier" || std::string_view{mode} == "guarded")) {
+                LUISA_WARNING("PSYCLES_CURVE_AUDIT_JSON={{\"complete\":false,"
+                              "\"passed\":false,\"reason\":\"requires_control_bounds\"}}");
+            } else {
+                _scene->curve_audit.emplace(_scene->device.create_buffer<luisa::uint4>(
+                    static_cast<std::size_t>(C::audit_capacity) * C::audit_vectors));
+            }
+        }
+        _scene->curve_profile.emplace(_scene->device.create_buffer<luisa::uint>(
+            _scene->curve_audit ? C::audit_word_count : C::word_count));
+        static constexpr std::array<luisa::uint, C::audit_word_count> zero{};
+        _stream << _scene->curve_profile->copy_from(zero.data()) << synchronize();
+    }
     const bool tl_active =
         _scene && _scene->device &&
         _scene->device.backend_name() == "vk" &&
@@ -393,6 +477,16 @@ void LuisaRenderSession::initialize_executor(
         volume_state = make_path_volume_state_component();
     }
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
+    if (_scene->ooc_instance_partition_cache && !_off_camera_partition_witness &&
+        signature.camera_projection == CameraProjection::perspective) {
+        const char *setting = std::getenv("PSYCLES_OOC_PART_OFFCAMERA_WITNESS");
+        if (setting && std::string_view{setting} == "1") {
+            _off_camera_partition_witness = _scene->device.create_buffer<luisa::uint>(
+                OffCameraPartitionWitness::word_count);
+            static constexpr luisa::uint zero = 0u;
+            _stream << _off_camera_partition_witness.view(0u, 1u).copy_from(&zero);
+        }
+    }
     PathKernelConfig kernel_config{
         .scene = _scene,
         .camera_projection = signature.camera_projection,
@@ -430,9 +524,21 @@ void LuisaRenderSession::initialize_executor(
         .shade_shadow_surface =
             std::move(shadow_trace_callables.shade_surface),
         .trace_shadow = std::move(shadow_trace_callables.trace),
+        .texture_lod_pixel_buffer =
+            signature.texture_lod_telemetry_enabled ? &_lod_telemetry_pixels
+                                                    : nullptr,
+        .texture_lod_stat_buffer =
+            signature.texture_lod_telemetry_enabled ? &_lod_telemetry_stats
+                                                    : nullptr,
         .enable_virtual_texture_cache =
             _options.virtual_texture_cache.enabled,
         .enable_ooc_accel_cache = _options.ooc_accel_cache.enabled,
+        .enable_ooc_instance_partition =
+            _options.ooc_instance_partition.enabled && _scene &&
+            _scene->ooc_instance_partition_cache != nullptr,
+        .off_camera_partition_witness =
+            _off_camera_partition_witness && signature.camera_projection == CameraProjection::perspective
+                ? &_off_camera_partition_witness : nullptr,
         .spectrum = _spectrum,
         .integrator = _integrator,
         .xyz3_force_collapse = signature.xyz3_force_collapse,
@@ -517,6 +623,14 @@ void LuisaRenderSession::initialize_executor(
     ++_executor_build_count;
     _built_structural_generation =
         _scene ? _scene->structural_generation : 0u;
+    _built_lod_pixel_buffer_handle =
+        signature.texture_lod_telemetry_enabled
+            ? _lod_telemetry_pixels.handle()
+            : luisa::compute::invalid_resource_handle;
+    _built_lod_stat_buffer_handle =
+        signature.texture_lod_telemetry_enabled
+            ? _lod_telemetry_stats.handle()
+            : luisa::compute::invalid_resource_handle;
     const auto pso_t1 = std::chrono::steady_clock::now();
     preflight_handle.join();
     if (clear_film_on_build && !film_cleared) {
@@ -547,7 +661,8 @@ void LuisaRenderSession::refresh_environment_and_volume_runtime() {
     }
 }
 
-void LuisaRenderSession::initialize(const RenderSettings &settings) {
+void LuisaRenderSession::initialize(const RenderSettings &settings,
+                                    const CameraDesc *camera_override) {
     const bool tl_active =
         _scene && _scene->device &&
         _scene->device.backend_name() == "vk" &&
@@ -557,7 +672,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
             _scene->device.impl()->query("vk_timeline_mark:session_init_begin"));
     }
     if (_scene) {
-        _camera = _scene->camera;
+        _camera = camera_override ? *camera_override : _scene->camera;
         _synced_scene_revision = _scene->revision;
     }
     _settings = settings;
@@ -587,11 +702,16 @@ void LuisaRenderSession::initialize(const RenderSettings &settings) {
 
     const auto target_generation =
         _scene ? _scene->structural_generation : 0u;
+    const bool lod_handles_changed =
+        signature.texture_lod_telemetry_enabled &&
+        (_built_lod_pixel_buffer_handle != _lod_telemetry_pixels.handle() ||
+         _built_lod_stat_buffer_handle != _lod_telemetry_stats.handle());
     const bool needs_executor_rebuild =
         (_executor_build_count == 0u) ||
         !_kernel_signature.valid ||
         !(signature == _kernel_signature) ||
-        (_built_structural_generation != target_generation);
+        (_built_structural_generation != target_generation) ||
+        lod_handles_changed;
     if (needs_executor_rebuild) {
         initialize_executor(signature, count, /*clear_film_on_build=*/true);
         _kernel_signature = signature;
@@ -614,10 +734,18 @@ bool LuisaRenderSession::update_camera(
     const auto signature = update_kernel_parameters(settings);
     const auto target_generation =
         _scene ? _scene->structural_generation : 0u;
+    const bool same_lod_extent =
+        !signature.texture_lod_telemetry_enabled ||
+        (static_cast<std::size_t>(std::max(settings.full_extent.width, 1u)) *
+             static_cast<std::size_t>(
+                 std::max(settings.full_extent.height, 1u)) *
+             4u ==
+         _allocated_lod_pixel_slots);
     if (_executor_build_count > 0u &&
         _kernel_signature.valid &&
         signature == _kernel_signature &&
-        _built_structural_generation == target_generation) {
+        _built_structural_generation == target_generation &&
+        same_lod_extent) {
         if (_scene) {
             _synced_scene_revision = _scene->revision;
         }
@@ -631,7 +759,8 @@ bool LuisaRenderSession::update_camera(
     _settings = saved_settings;
     _window = saved_window;
     _kernel_parameters = saved_parameters;
-    initialize(settings);
+    // A signature change (e.g. leaving a volume) still targets this camera.
+    initialize(settings, &camera);
     return true;
 }
 

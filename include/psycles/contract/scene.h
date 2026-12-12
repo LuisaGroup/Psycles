@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -470,6 +471,7 @@ struct InstanceDesc {
     bool use_holdout{};
     bool is_caustics_caster{};
     bool is_caustics_receiver{};
+    bool hidden_in_primary_tlas{};
     // Raw BlenderSync Object inputs consumed by Cycles' KernelObject table.
     // These are deliberately not folded into material parameters: Object
     // Info and Texture Coordinate read them per instance at shader runtime.
@@ -577,6 +579,7 @@ struct LightDesc {
     bool use_holdout{};
     bool is_caustics_caster{};
     bool is_caustics_receiver{};
+    bool hidden_in_primary_tlas{};
     bool is_caustics_light{};
     // CyclesLightSettings::max_bounces. This limits NEE selection of lamp
     // emitters; it does not hide a lamp reached by forward path tracing.
@@ -682,6 +685,36 @@ struct SceneCoordinateConvention {
     float meters_per_unit{1.0f};
 };
 
+struct PartitionedInstanceRecord {
+    std::array<float, 12u> transform_3x4{};
+    std::uint32_t template_index{};
+    std::uint32_t global_id{};
+};
+static_assert(sizeof(PartitionedInstanceRecord) == 56u);
+
+struct PartitionedInstanceTemplate {
+    InstanceId template_instance_id{};
+    GeometryId geometry{};
+    std::uint32_t ray_visibility{all_ray_visibility};
+};
+
+struct InstancedPartitionCell {
+    Vec3f bounds_min{};
+    Vec3f bounds_max{};
+    std::uint32_t first_record{};
+    std::uint32_t record_count{};
+};
+
+struct InstancedPartitionSet {
+    std::vector<PartitionedInstanceTemplate> templates;
+    std::vector<InstancedPartitionCell> cells;
+    std::vector<PartitionedInstanceRecord> records;
+    // Nonzero for spatial subpages. These retain the unsplit cache's physical
+    // bank count and record budget while cells index individually loadable pages.
+    std::uint32_t coarse_cell_count{};
+    std::uint32_t coarse_max_records{};
+};
+
 struct CyclesSceneCompatMeta {
     std::optional<std::uint32_t> background_object_index;
     std::string background_asset_name;
@@ -722,6 +755,10 @@ struct SceneSnapshot {
     float ambient_occlusion_distance{10.0f};
     // Maximum decoded texture resolution clamp (0 = unlimited).
     std::uint32_t texture_limit{0u};
+    // Optional spatial partition of massive opaque PointInstancer occurrences
+    // streamed out-of-core via Sub-TLAS slots (templates reside in `instances`
+    // with `hidden_in_primary_tlas = true`).
+    std::shared_ptr<const InstancedPartitionSet> partitioned_instances;
     // Optional Cycles-differential scene metadata omitted by USD / DCC builders.
     std::optional<CyclesSceneCompatMeta> cycles_compat;
 };
@@ -919,6 +956,9 @@ struct SetWorldShader {
 struct SetEnvironment {
     std::optional<EnvironmentDesc> value;
 };
+struct SetPartitionedInstances {
+    std::shared_ptr<const InstancedPartitionSet> value;
+};
 
 using SceneCommand = std::variant<
     UpsertMaterial,
@@ -937,7 +977,8 @@ using SceneCommand = std::variant<
     UpsertLight,
     RemoveLight,
     SetWorldShader,
-    SetEnvironment>;
+    SetEnvironment,
+    SetPartitionedInstances>;
 
 struct SceneDelta {
     std::uint64_t base_revision{};

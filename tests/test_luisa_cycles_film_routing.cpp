@@ -1,4 +1,5 @@
 #include "cycles_film_routing_test_support.h"
+#include "film_atomic_order_diagnostic.h"
 
 #include <cmath>
 #include <fstream>
@@ -106,5 +107,9 @@ bool run(const char *program, const char *backend) {
 }
 } // namespace
 int main(int argc, char **argv) {
+  if (argc > 2 && std::string_view{argv[2]} == "--atomic-order") {
+    luisa::compute::Context context{argv[0]};
+    return psycles::test_support::run_film_atomic_order(context, argv[1], argc, argv);
+  }
   return run(argv[0], argc > 1 ? argv[1] : "hip") ? 0 : 1;
 }

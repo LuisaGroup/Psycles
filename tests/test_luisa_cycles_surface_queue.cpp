@@ -611,8 +611,9 @@ int main(int argc, char **argv) {
       MaterialBindingGpu{.surface_tag = 7u, .cycles_shader_index = 12u},
       MaterialBindingGpu{.surface_tag = 9u, .cycles_shader_index = 38u}};
   const std::array material_slots{0u, 1u};
-  const std::array segments{CurveSegmentGpu{.curve_index = 0u, .cycles_curve_index = 1u},
-                            CurveSegmentGpu{.curve_index = 1u, .cycles_curve_index = 0u}};
+  const std::array segments{
+      CurveSegmentGpu{.key_begin = 0u, .curve_index_and_flags = 1u},
+      CurveSegmentGpu{.key_begin = 0u, .curve_index_and_flags = 0u}};
   const std::array<unsigned, 4u> triangles{
       12u | cycles_shader_identity::smooth_normal | cycles_shader_identity::cast_shadow,
       19u | cycles_shader_identity::cast_shadow,

@@ -376,7 +376,9 @@ class ClosestEventStageImpl final
                     const auto segment =
                         scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                             .read(bounce.hit->prim);
-                    return native.curve_buffer->read(segment.cycles_curve_index)
+                    return native.curve_buffer
+                        ->read(geometry.cycles_primitive_offset +
+                               curve_segment_curve_index(segment))
                         .shader_id.cast<std::uint32_t>();
                 };
                 const auto resolve_triangle_shader = [&] {

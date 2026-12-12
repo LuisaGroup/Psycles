@@ -4,9 +4,14 @@
 #include "path_tracer_internal.h"
 #include "path_tracer_scene_geometry.h"
 
+#include <luisa/core/logging.h>
+#include <psycles/core/parallel.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <span>
@@ -90,7 +95,6 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
 }
 
 [[nodiscard]] ObjectBounds mesh_bounds(const GeometryUpload &upload,
-                                       const contract::InstanceDesc &instance,
                                        bool transform_applied) noexcept {
   ObjectBounds bounds;
   if (transform_applied) {
@@ -104,17 +108,15 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
   for (const auto position : upload.positions) {
     grow(bounds, {position.x, position.y, position.z});
   }
-  return transform_bounds(bounds, instance.transform);
+  return bounds;
 }
 
 [[nodiscard]] ObjectBounds
-curve_bounds(const contract::CurveGeometryDesc &geometry,
-             const contract::InstanceDesc &instance) noexcept {
+curve_bounds(const contract::CurveGeometryDesc &geometry) noexcept {
   const auto geometry_bounds = build_curve_geometry_bounds(geometry);
-  const auto local = ObjectBounds{.valid = geometry_bounds.valid,
-                                  .minimum = geometry_bounds.minimum,
-                                  .maximum = geometry_bounds.maximum};
-  return transform_bounds(local, instance.transform);
+  return {.valid = geometry_bounds.valid,
+          .minimum = geometry_bounds.minimum,
+          .maximum = geometry_bounds.maximum};
 }
 
 [[nodiscard]] bool material_has_volume(const contract::SceneSnapshot &snapshot,
@@ -208,7 +210,8 @@ finalized_attributes(const CyclesSvmGeometrySceneImage &image,
 geometry_record(const FinalizedGeometryAttribute &attributes,
                 std::uint64_t numverts, std::uint64_t numprims,
                 std::int32_t primitive_type, bool transform_applied,
-                bool has_corner_normals, bool has_volume) noexcept {
+                bool has_corner_normals, bool has_volume,
+                bool has_volume_attributes = false) noexcept {
   return {.volume_density = 1.0f,
           .geometry_motion_steps = 0u,
           .numverts = numverts,
@@ -223,7 +226,7 @@ geometry_record(const FinalizedGeometryAttribute &attributes,
           .has_corner_normals = has_corner_normals,
           .has_volume = has_volume,
           .intersects_volume = false,
-          .has_volume_attributes = false,
+          .has_volume_attributes = has_volume_attributes,
           .has_volume_motion = false};
 }
 
@@ -335,6 +338,9 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<contract::GeometryId, std::uint32_t>
         &resource_geometry_indices) {
+  const auto start = std::chrono::steady_clock::now();
+  const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
+  const bool cache_bounds = fast && std::string_view{fast} == "1";
   if (!object_identities.valid) {
     return reject("Cycles object image received an invalid object domain");
   }
@@ -353,10 +359,25 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
                   "wrong instance extent");
   }
 
+  const auto *parallel = std::getenv("PSYCLES_PARALLEL_COMPILE");
+  const bool precompute =
+      cache_bounds && parallel && std::string_view{parallel} == "1" &&
+      snapshot.instances.size() > 1u && psycles::default_parallel_threads() > 1u;
+  struct CachedBounds {
+    ObjectBounds bounds;
+    bool used{};
+  };
+  std::unordered_map<std::uint64_t, CachedBounds> local_bounds;
   std::unordered_map<std::uint64_t, std::vector<contract::MaterialId>>
       override_materials_by_geometry;
+  std::size_t plan_cursor = 0;
   for (const auto &[instance_id, instance] : snapshot.instances) {
-    static_cast<void>(instance_id);
+    if (precompute) {
+      const auto &plan = intersection_plans[plan_cursor++];
+      if (!plan.transform_applied && plan.instance == instance_id) {
+        local_bounds.try_emplace(instance.geometry.value);
+      }
+    }
     if (!instance.material_overrides.empty()) {
       auto &dst = override_materials_by_geometry[instance.geometry.value];
       dst.insert(dst.end(), instance.material_overrides.begin(),
@@ -391,6 +412,41 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     geometry_volumes.emplace(id, has_volume);
   }
 
+  const auto bounds_begin = std::chrono::steady_clock::now();
+  const auto precomputed_count = local_bounds.size();
+  if (precomputed_count) {
+    // No map mutation while workers run. Each distinct, referenced prototype
+    // owns one destination, and the scan order inside it is unchanged.
+    constexpr std::size_t batch_size = 4096u;
+    std::vector<decltype(local_bounds)::value_type *> jobs;
+    jobs.reserve(std::min(batch_size, precomputed_count));
+    auto next = local_bounds.begin();
+    while (next != local_bounds.end()) {
+      jobs.clear();
+      while (next != local_bounds.end() && jobs.size() < batch_size) {
+        jobs.push_back(&*next);
+        ++next;
+      }
+      psycles::parallel_for(jobs.size(), [&](std::size_t i) {
+        auto &[key, entry] = *jobs[i];
+        const contract::GeometryId id{key};
+        if (snapshot.geometries.contains(id)) {
+          const auto resource = resource_geometry_indices.find(id);
+          if (resource != resource_geometry_indices.end() &&
+              resource->second < mesh_uploads.size()) {
+            entry.bounds = mesh_bounds(mesh_uploads[resource->second], false);
+          }
+        } else if (const auto curve = snapshot.curve_geometries.find(id);
+                   curve != snapshot.curve_geometries.end()) {
+          entry.bounds = curve_bounds(curve->second);
+        }
+        // Missing resources are diagnosed in original instance order below.
+      });
+    }
+  }
+  const auto bounds_ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - bounds_begin).count();
+
   std::vector<std::optional<PendingSceneObject>> pending(
       object_identities.object_count);
   const auto install = [&](std::uint32_t index, KernelObjectSource source,
@@ -412,6 +468,22 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     return std::nullopt;
   };
 
+  // Only local bounds are shared. Every instance still transforms all eight
+  // corners, and statically baked world-space mesh positions bypass the cache.
+  std::uint64_t saved_scans = 0, saved_elements = 0;
+  const auto instance_bounds = [&](const contract::InstanceDesc &instance,
+                                   std::size_t elements, auto compute_local) {
+    if (!cache_bounds) return transform_bounds(compute_local(), instance.transform);
+    auto [it, inserted] = local_bounds.try_emplace(instance.geometry.value);
+    if (inserted) {
+      it->second.bounds = compute_local();
+    } else if (it->second.used) {
+      ++saved_scans;
+      saved_elements += elements;
+    }
+    it->second.used = true;
+    return transform_bounds(it->second.bounds, instance.transform);
+  };
   auto plan_index = std::size_t{};
   for (const auto &[instance_id, instance] : snapshot.instances) {
     if (!instance.motion.empty()) {
@@ -461,8 +533,13 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
           *attributes, upload.positions.size(), upload.triangles.size(),
           PRIMITIVE_TRIANGLE, plan.transform_applied,
           (upload.attribute_domains & geometry_normal_corner) != 0u,
-          geometry_volumes.at(instance.geometry));
-      bounds = mesh_bounds(upload, instance, plan.transform_applied);
+          geometry_volumes.at(instance.geometry),
+          geometry_image.volume_attribute_geometries.contains(
+              instance.geometry.value));
+      bounds = plan.transform_applied
+                   ? mesh_bounds(upload, true)
+                   : instance_bounds(instance, upload.positions.size(),
+                                     [&] { return mesh_bounds(upload, false); });
     } else if (const auto curve =
                    snapshot.curve_geometries.find(instance.geometry);
                curve != snapshot.curve_geometries.end()) {
@@ -486,7 +563,8 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
           geometry_record(*attributes, curve->second.keys.size(), 0u,
                           cycles_svm_curve_primitive_type(curve->second.shape),
                           false, false, geometry_volumes.at(instance.geometry));
-      bounds = curve_bounds(curve->second, instance);
+      bounds = instance_bounds(instance, curve->second.keys.size(),
+                               [&] { return curve_bounds(curve->second); });
     } else {
       return reject("Cycles object image cannot resolve instance geometry " +
                     std::to_string(instance.geometry.value));
@@ -611,6 +689,15 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     result.object_flags[index] = finalized.object_flag;
   }
   result.valid = true;
+  if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+      cache_bounds || (trace && std::string_view{trace} == "1")) {
+    const auto elapsed = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    LUISA_INFO("[SVM] fast={} objects_ms={:.2f} cached_bounds={} "
+               "saved_scans={} saved_vertices_or_keys={} precomputed={} bounds_ms={:.2f}",
+               cache_bounds, elapsed, local_bounds.size(), saved_scans, saved_elements,
+               precomputed_count, bounds_ms);
+  }
   return result;
 }
 

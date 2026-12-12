@@ -586,6 +586,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       };
       const auto scene_ref = _scene;
       const auto obj_idx = context.cycles_object_index;
+      const auto *part_hit = context.partition_hit;
       svm::TransformState transform_state{
           context.parameters.camera_transform,
           context.parameters.camera_inverse_transform,
@@ -601,7 +602,35 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     ->read(obj_idx)
                     .itfm);
           }};
-      if (scene_ref && scene_ref->cycles_svm && scene_ref->cycles_svm->objects) {
+      if (part_hit != nullptr) {
+        const Bool is_part = part_hit->is_partitioned();
+        const auto part_o2w = partition_o2w_from_rows(
+            part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
+        const auto part_inv = partition_w2o_and_neg_scale(
+            part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
+        transform_state = svm::TransformState{
+            context.parameters.camera_transform,
+            context.parameters.camera_inverse_transform,
+            [scene_ref, obj_idx, unpack_tfm, is_part, part_o2w]() noexcept {
+              return partition_select_float4x4(
+                  unpack_tfm(
+                      scene_ref->cycles_svm->objects->object_buffer
+                          ->read(obj_idx)
+                          .tfm),
+                  part_o2w, is_part);
+            },
+            [scene_ref, obj_idx, unpack_tfm, is_part,
+             part_w2o = part_inv.w2o]() noexcept {
+              return partition_select_float4x4(
+                  unpack_tfm(
+                      scene_ref->cycles_svm->objects->object_buffer
+                          ->read(obj_idx)
+                          .itfm),
+                  part_w2o, is_part);
+            }};
+      }
+      if (part_hit == nullptr &&
+          scene_ref && scene_ref->cycles_svm && scene_ref->cycles_svm->objects) {
         transform_state.lazy_object_buffer =
             &scene_ref->cycles_svm->objects->object_buffer;
       }

@@ -1,12 +1,17 @@
 #include "path_kernel_caustics_queue.h"
 
+#include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_surface_buckets.h"
+#include "virtual_texture_cache.h"
 #include "warp_append_task_queue.h"
 
+#include <luisa/core/logging.h>
 #include <luisa/coro/schedulers/wavefront.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
@@ -14,6 +19,7 @@ namespace {
 
 using luisa::compute::Buffer;
 using luisa::compute::BufferFloat4;
+using luisa::compute::BufferUInt;
 using luisa::compute::BufferView;
 using luisa::compute::Callable;
 using luisa::compute::CommandList;
@@ -32,19 +38,31 @@ class CausticsTaskQueue final : public RenderAuxiliaryWork,
                                 public CausticsTaskSink {
 private:
   CausticsTaskEvaluator _evaluator;
+  std::shared_ptr<VirtualTextureCache> _vt_cache;
+  std::shared_ptr<OocAccelCache> _ooc_cache;
+  std::shared_ptr<OocInstancePartitionCache> _partition_cache;
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
   std::uint32_t _task_stride_bytes{};
   luisa::compute::ByteBuffer _tasks;
-  // _count[0]: total emitted tasks; _count[1]: overflow diagnostic counter.
+  // _count[0]: total emitted tasks; _count[1]: overflow diagnostic counter;
+  // _count[2]: pending strict-VT replay count.
   Buffer<luisa::uint> _count;
+  Buffer<luisa::uint> _retry_idx_a;
+  Buffer<luisa::uint> _retry_idx_b;
   std::uint32_t _host_count{};
+  std::uint64_t _replay_rounds{0ull};
+  std::uint64_t _replayed_tasks{0ull};
   luisa::vector<luisa::compute::coro::WavefrontCoroAuxiliaryProducer> _producers;
   Shader1D<> _clear_count;
+  Shader1D<luisa::uint> _clear_count_slot;
   Shader1D<luisa::compute::Buffer<luisa::float4>,
            luisa::compute::Buffer<luisa::float4>,
            luisa::compute::Buffer<luisa::float4>,
            RenderKernelParameters,
+           luisa::uint,
+           luisa::compute::Buffer<luisa::uint>,
+           luisa::compute::Buffer<luisa::uint>,
            luisa::uint>
       _consumer;
 
@@ -63,17 +81,27 @@ private:
 
 public:
   CausticsTaskQueue(Device &device, CausticsTaskEvaluator evaluator,
+                    std::shared_ptr<VirtualTextureCache> vt_cache,
+                    std::shared_ptr<OocAccelCache> ooc_cache,
+                    std::shared_ptr<OocInstancePartitionCache> partition_cache,
                     std::uint32_t capacity, std::uint32_t execution_block_size,
                     const ShaderOption &shader_option,
                     std::span<const std::string_view> producer_continuations) noexcept
       : _evaluator{std::move(evaluator)},
+        _vt_cache{std::move(vt_cache)},
+        _ooc_cache{std::move(ooc_cache)},
+        _partition_cache{std::move(partition_cache)},
         _capacity{capacity},
         _warp_size{device.compute_warp_size()},
         _task_stride_bytes{compute_task_stride(_evaluator)},
         _tasks{device.create_byte_buffer(
             static_cast<std::size_t>(_task_stride_bytes) *
             static_cast<std::size_t>(capacity))},
-        _count{device.create_buffer<luisa::uint>(2u)} {
+        _count{device.create_buffer<luisa::uint>(3u)},
+        _retry_idx_a{device.create_buffer<luisa::uint>(
+            (_vt_cache || _ooc_cache) ? capacity : 1u)},
+        _retry_idx_b{device.create_buffer<luisa::uint>(
+            (_vt_cache || _ooc_cache) ? capacity : 1u)} {
     _producers.reserve(producer_continuations.size());
     for (const auto continuation : producer_continuations) {
       _producers.push_back(
@@ -83,24 +111,43 @@ public:
     Kernel1D clear_kernel{[&]() noexcept {
       _count->write(0u, 0u);
       _count->write(1u, 0u);
+      _count->write(2u, 0u);
     }};
     _clear_count = device.compile(clear_kernel, shader_option);
+
+    Kernel1D clear_slot_kernel{[&](UInt slot) noexcept {
+      _count->write(slot, 0u);
+    }};
+    _clear_count_slot = device.compile(clear_slot_kernel, shader_option);
 
     Kernel1D consumer_kernel{
         [&](BufferFloat4 combined, BufferFloat4 light_passes,
             BufferFloat4 volume_guiding_raw,
             Var<RenderKernelParameters> parameters,
-            UInt active_count) noexcept {
+            UInt active_count,
+            BufferUInt idx_in,
+            BufferUInt idx_out,
+            UInt indirect) noexcept {
           set_block_size(execution_block_size);
           const auto x = dispatch_x();
           $if(x < active_count) {
+            UInt slot = def(x);
+            if (_vt_cache || _ooc_cache) {
+              $if(indirect != 0u) {
+                slot = idx_in.read(x);
+              };
+            }
             const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
-            const UInt base = x * _task_stride_bytes;
+            const UInt base = slot * _task_stride_bytes;
             const auto task = buf.read<CausticTaskCall>(base);
             const DirectLightTaskFilm film{
                 .combined = combined,
                 .light_passes = light_passes,
                 .volume_guiding_raw = volume_guiding_raw};
+            UInt vt_miss = vt_invalid_page;
+            UInt *const vt_miss_ptr = _vt_cache ? &vt_miss : nullptr;
+            UInt ooc_miss = ooc_invalid_geometry;
+            UInt *const ooc_miss_ptr = _ooc_cache ? &ooc_miss : nullptr;
             if (_evaluator.is_spectral()) {
               auto path_tp = _evaluator.spectrum->zero();
               auto light_sh = _evaluator.spectrum->zero();
@@ -108,9 +155,34 @@ public:
                   buf, base, static_cast<std::uint32_t>(sizeof(CausticTaskCall)),
                   task.path_throughput, task.light_shader, path_tp, light_sh);
               _evaluator.evaluate_and_accumulate_atomic(
-                  task, film, parameters, &path_tp, &light_sh);
+                  task, film, parameters, &path_tp, &light_sh, vt_miss_ptr,
+                  ooc_miss_ptr);
             } else {
-              _evaluator.evaluate_and_accumulate_atomic(task, film, parameters);
+              _evaluator.evaluate_and_accumulate_atomic(
+                  task, film, parameters, nullptr, nullptr, vt_miss_ptr,
+                  ooc_miss_ptr);
+            }
+            luisa::compute::Bool need_retry = false;
+            if (_vt_cache || _ooc_cache) {
+              if (_vt_cache) {
+                $if(vt_miss != vt_invalid_page) {
+                  _vt_cache->record_aux_miss(vt_miss);
+                  need_retry = true;
+                };
+              }
+              if (_ooc_cache) {
+                $if(ooc_miss != ooc_invalid_geometry) {
+                  _ooc_cache->record_aux_miss(ooc_miss);
+                  need_retry = true;
+                };
+              }
+              $if(need_retry) {
+                const auto out_idx = _count->atomic(2u).fetch_add(1u);
+                idx_out.write(out_idx, slot);
+              };
+            }
+            if (_partition_cache && _partition_cache->sample_milestones_enabled()) {
+              $if(!need_retry) { _partition_cache->change_sample_credit(task.sample_index, task.pixel, false); };
             }
           };
         }};
@@ -118,6 +190,12 @@ public:
         luisa::compute::coro::detail::coro_scheduler_shader_option(
             shader_option, "wavefront_aux_caustics_manifold");
     _consumer = device.compile(consumer_kernel, consumer_option);
+  }
+
+  ~CausticsTaskQueue() noexcept override {
+    LUISA_INFO("Psycles caustics manifold queue summary: "
+               "replay_rounds={} replayed_tasks={}.",
+               _replay_rounds, _replayed_tasks);
   }
 
   void emit(Var<CausticTaskCall> task,
@@ -131,6 +209,9 @@ public:
     $if(slot < runtime_capacity) {
       const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
       const UInt base = slot * _task_stride_bytes;
+      if (_partition_cache && _partition_cache->sample_milestones_enabled()) {
+        _partition_cache->change_sample_credit(task.sample_index, task.pixel, true);
+      }
       buf.write(base, task);
       if (_evaluator.is_spectral() &&
           _evaluator.spectrum->extra_caustics_queue_bytes() > 0u) {
@@ -211,7 +292,7 @@ public:
                                    unsigned) noexcept override {}
 
   void encode_dispatch_stage(
-      unsigned, Stream &, CommandList &commands,
+      unsigned, Stream &stream, CommandList &commands,
       BufferView<luisa::float4> combined,
       BufferView<luisa::float4> normal,
       BufferView<luisa::float4> albedo,
@@ -237,9 +318,52 @@ public:
     const auto active_count = host_count();
     _host_count = 0u;
     if (active_count != 0u) {
-      commands << _consumer(combined, light_passes, volume_guiding_raw,
-                            parameters, active_count)
-                      .dispatch(active_count);
+      if (!_vt_cache && !_ooc_cache) {
+        commands << _consumer(combined, light_passes, volume_guiding_raw,
+                              parameters, active_count, _retry_idx_a,
+                              _retry_idx_b, 0u)
+                        .dispatch(active_count);
+      } else {
+        auto *idx_in = &_retry_idx_a;
+        auto *idx_out = &_retry_idx_b;
+        std::uint32_t retry_count = 0u;
+        commands << _clear_count_slot(2u).dispatch(1u)
+                 << _consumer(combined, light_passes, volume_guiding_raw,
+                              parameters, active_count, *idx_in, *idx_out, 0u)
+                        .dispatch(active_count)
+                 << _count.view(2u, 1u).copy_to(&retry_count);
+        stream << commands.commit() << luisa::compute::synchronize();
+
+        constexpr std::uint32_t kMaxReplayRounds = 256u;
+        std::uint32_t round = 0u;
+        while (retry_count != 0u) {
+          if (round >= kMaxReplayRounds) {
+            LUISA_ERROR_WITH_LOCATION(
+                "strict offline VT/OOC: caustics tasks still missing resources "
+                "(remaining_tasks={} after replay_rounds={}).",
+                retry_count, round);
+          }
+          ++round;
+          ++_replay_rounds;
+          _replayed_tasks += retry_count;
+          if (_vt_cache) {
+            _vt_cache->service_aux_misses(stream);
+          }
+          if (_ooc_cache) {
+            _ooc_cache->service_aux_misses(stream);
+          }
+          std::swap(idx_in, idx_out);
+          const auto dispatch_count = retry_count;
+          retry_count = 0u;
+          commands << _clear_count_slot(2u).dispatch(1u)
+                   << _consumer(combined, light_passes, volume_guiding_raw,
+                                parameters, dispatch_count, *idx_in, *idx_out,
+                                1u)
+                          .dispatch(dispatch_count)
+                   << _count.view(2u, 1u).copy_to(&retry_count);
+          stream << commands.commit() << luisa::compute::synchronize();
+        }
+      }
     }
     commands << _clear_count().dispatch(1u);
   }
@@ -300,18 +424,36 @@ CausticsTaskQueueBinding make_caustics_task_queue(
   auto evaluator = make_caustics_task_evaluator(config);
   const auto bucket_plan = make_path_surface_bucket_plan(config);
   const auto producers = bucket_plan.producer_continuations();
+  auto vt_cache =
+      (config.enable_virtual_texture_cache && config.scene &&
+       config.scene->virtual_texture_cache &&
+       config.scene->virtual_texture_cache->has_virtual_images())
+          ? config.scene->virtual_texture_cache
+          : std::shared_ptr<VirtualTextureCache>{};
+  auto ooc_cache =
+      (config.enable_ooc_accel_cache && config.scene &&
+       config.scene->ooc_accel_cache &&
+       config.scene->ooc_accel_cache->has_ooc_geometries())
+          ? config.scene->ooc_accel_cache
+          : std::shared_ptr<OocAccelCache>{};
+  const bool vt_replay = vt_cache != nullptr;
+  const bool ooc_replay = ooc_cache != nullptr;
   auto queue = std::make_shared<CausticsTaskQueue>(
-      device, std::move(evaluator), capacity, execution_block_size,
-      shader_option, producers);
+      device, std::move(evaluator), std::move(vt_cache), std::move(ooc_cache),
+      config.scene ? config.scene->ooc_instance_partition_cache : nullptr,
+      capacity, execution_block_size, shader_option, producers);
   LUISA_INFO("Psycles caustics manifold queue: method={} unbiased={} "
              "max_trials={} capacity={} payload_fields={} "
-             "payload_aos_bytes={} stages=1 spectrum={}.",
+             "payload_aos_bytes={} stages=1 vt_replay={} ooc_replay={} "
+             "replay_rounds=0 replayed_tasks=0 spectrum={}.",
              config.caustics_is_sms() ? "sms" : "mnee",
              config.sms_unbiased,
              config.sms_max_trials,
              capacity,
              luisa::compute::Type::of<CausticTaskCall>()->members().size(),
              luisa::compute::Type::of<CausticTaskCall>()->size(),
+             vt_replay,
+             ooc_replay,
              config.spectrum ? config.spectrum->name() : "srgb");
   return {.sink = queue, .work = std::move(queue)};
 }

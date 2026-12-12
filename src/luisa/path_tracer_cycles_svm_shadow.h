@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_geometry.h"
+#include "ooc_instance_partition_cache.h"
 
 #include <psycles/luisa/cycles_svm.h>
 
@@ -23,7 +24,8 @@ struct CyclesSvmShadowShaderData {
     const Var<RenderKernelParameters> &parameters,
     Var<InstanceGpu> *out_instance = nullptr,
     cycles_svm::TriangleVertices *out_vertices = nullptr,
-    cycles_svm::TriangleNormals *out_normals = nullptr) noexcept;
+    cycles_svm::TriangleNormals *out_normals = nullptr,
+    const PartitionHitPayload *partition_hit = nullptr) noexcept;
 
 // Cycles shader_setup_from_ray, with intersection barycentrics and native
 // object/triangle identity. ShaderData and SVM scratch never cross a cut.

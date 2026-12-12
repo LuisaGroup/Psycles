@@ -16,6 +16,9 @@ struct PathSampleContext;
 struct DirectLightTransportState;
 class DirectLightEmissionComponent;
 
+[[nodiscard]] ShadowTraceEmitter make_resident_shadow_trace(
+    const PathSampleContext &sample) noexcept;
+
 // Minimal state crossing the surface -> shadow-work boundary. Material
 // closures and surface temporaries deliberately do not escape this record:
 // proposal generation reduces them to an unshadowed contribution and two
@@ -117,6 +120,7 @@ struct DirectLightTaskEvaluator {
   ClampLightContributionCallable clamp_contribution;
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;
   std::shared_ptr<const SpectrumInstance> spectrum;
+  std::shared_ptr<const OocInstancePartitionCache> ooc_part_cache;
   bool volume_guiding{};
 
   [[nodiscard]] bool is_spectral() const noexcept {
@@ -125,14 +129,16 @@ struct DirectLightTaskEvaluator {
 
   [[nodiscard]] Var<ShadowTraceResultCall>
   trace(const Var<DirectLightTaskCall> &task,
-        const Var<RenderKernelParameters> &parameters) const noexcept;
+        const Var<RenderKernelParameters> &parameters,
+        const PathSampleContext *sample = nullptr) const noexcept;
   void trace_shadow_loop(
       Var<DirectLightTaskCall> &task,
       const Var<RenderKernelParameters> &parameters, Bool &active,
       Bool &visible, bool is_coro,
       const std::function<void(Expr<luisa::uint>)> &vt_wait_resident = {},
       DirectLightSpectrumExtension *spectral = nullptr,
-      const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident = {})
+      const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident = {},
+      const std::function<void(Expr<luisa::uint>)> &part_wait_resident = {})
       const noexcept;
   void
   trace_spectral(Var<DirectLightTaskCall> &task,
@@ -150,6 +156,8 @@ struct DirectLightTaskEvaluator {
                    {},
                DirectLightSpectrumExtension *spectral = nullptr,
                const std::function<void(Expr<luisa::uint>)> &ooc_wait_resident =
+                   {},
+               const std::function<void(Expr<luisa::uint>)> &part_wait_resident =
                    {}) const noexcept;
   [[nodiscard]] Bool
   shade_light_nee(Var<DirectLightTaskCall> &task,
@@ -158,13 +166,16 @@ struct DirectLightTaskEvaluator {
                   DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
   [[nodiscard]] Var<ShadowIntersectionBatchCall>
   intersect(const Var<DirectLightTaskCall> &task,
-            const Var<RenderKernelParameters> &parameters) const noexcept;
+            const Var<RenderKernelParameters> &parameters,
+            Expr<luisa::uint2> previous_triangle = luisa::make_uint2(~0u),
+            const ShadowCacheWait &wait_geometry = {}) const noexcept;
   [[nodiscard]] DirectLightShadowStep
   shade_shadow(Var<DirectLightTaskCall> &task,
                const Var<ShadowIntersectionBatchCall> &shadow_batch,
                const Var<RenderKernelParameters> &parameters,
                UInt *vt_miss_page = nullptr,
-               DirectLightSpectrumExtension *spectral = nullptr) const noexcept;
+               DirectLightSpectrumExtension *spectral = nullptr,
+               UInt2 *previous_triangle = nullptr) const noexcept;
   [[nodiscard]] Float3
   contribution(const Var<DirectLightTaskCall> &task, Float3 throughput,
                const Var<RenderKernelParameters> &parameters,

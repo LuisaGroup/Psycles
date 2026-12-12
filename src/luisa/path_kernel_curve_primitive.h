@@ -66,6 +66,12 @@ public:
        Expr<std::uint32_t> segment_id) const noexcept = 0;
 };
 
+[[nodiscard]] CurveControlPoints load_curve_control_points(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    Expr<std::uint32_t> bindless_base,
+    Expr<std::uint32_t> cycles_object_index,
+    const Var<CurveSegmentGpu> &segment) noexcept;
+
 [[nodiscard]] std::shared_ptr<const CurvePrimitiveComponent>
 make_curve_primitive_component();
 

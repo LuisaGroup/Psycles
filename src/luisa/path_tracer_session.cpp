@@ -1,7 +1,11 @@
 #include "path_tracer_internal.h"
+#include "detail/optional_light_passes.h"
+#include "curve_ribbon_component.h"
+#include "detail/curve_ribbon_audit.h"
 #include "scheduler_tiling.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 
 #include <luisa/core/logging.h>
 
@@ -10,16 +14,141 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <locale>
 #include <mutex>
+#include <sstream>
 #include <string_view>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
 namespace {
+
+std::uint64_t curve_profile_sum(const std::vector<luisa::uint> &words,
+                                std::size_t domain, CurveRibbonProbe::Field field) {
+  using C = CurveRibbonProbe;
+  const auto base = domain * C::domain_words + field * C::field_words;
+  auto n = static_cast<std::uint64_t>(words[base + C::shards]) << 32u;
+  for (std::size_t i = 0; i < C::shards; ++i) { n += words[base + i]; }
+  return n;
+}
+
+void report_curve_audit(Stream &stream, const Buffer<luisa::uint4> &records,
+                        const std::vector<luisa::uint> &words, std::uint32_t shift,
+                        std::uint32_t first, std::uint32_t count) {
+  using C = CurveRibbonProbe;
+  const auto start = std::chrono::steady_clock::now();
+  const auto count64 = [&](std::size_t offset) {
+    return words[offset] | (static_cast<std::uint64_t>(words[offset + 1u]) << 32u);
+  };
+  const auto overflow = count64(C::audit_overflow);
+  const auto other = count64(C::audit_other);
+  const auto interior = [&](unsigned domain) { return count64(C::audit_interior + 2u * domain); };
+  const auto interior_count = interior(C::main) + interior(C::shadow) + interior(C::ao);
+  const auto stored = words[C::audit_stored];
+  const auto limit = std::min(stored, C::audit_capacity);
+  std::uint64_t profile_hits{};
+  for (unsigned d = 0; d < C::domain_count; ++d) {
+    profile_hits += curve_profile_sum(words, d, C::hits);
+  }
+  // Only transfer the populated prefix. Each temporary readback is <= 14 MiB.
+  static_assert(sizeof(luisa::uint4) == 16u && C::audit_vectors == 7u);
+  constexpr auto chunk = 1u << 17u;
+  std::vector<luisa::uint4> scratch(std::min(limit, chunk) * C::audit_vectors);
+  CurveRibbonAudit audit{};
+  for (std::size_t begin = 0u; begin < limit; begin += chunk) {
+    const auto n = std::min<std::size_t>(chunk, limit - begin);
+    stream << records.view(begin * C::audit_vectors, n * C::audit_vectors).copy_to(scratch.data())
+           << synchronize();
+    for (std::size_t i = 0; i < n; ++i) {
+      audit.check(scratch.data() + i * C::audit_vectors);
+    }
+  }
+  const auto total = stored + interior_count;
+  bool count_ok = shift != 0u || profile_hits == total + overflow + other;
+  if (!shift && !other && !overflow) {
+    for (unsigned d = 0; d < C::domain_count; ++d)
+      count_ok &= curve_profile_sum(words, d, C::hits) == audit.by_domain[d].checked + interior(d);
+  }
+  const bool complete = !overflow && !audit.invalid && audit.all.checked == stored && count_ok;
+  const bool intervals_ok = complete && total && !audit.all.tight_misses;
+  const bool passed = intervals_ok && !audit.all.tight_prefix_misses && !audit.all.tight_outside;
+  const auto elapsed = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - start).count();
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out.precision(17);
+  out << std::boolalpha << "{\"first\":" << first << ",\"count\":" << count
+      << ",\"bounds\":\"control\",\"capacity\":" << C::audit_capacity
+      << ",\"gpu_record_bytes\":" << records.size_bytes()
+      << ",\"bspline_hits\":" << total + overflow << ",\"stored\":" << stored
+      << ",\"gpu_interior\":" << interior_count
+      << ",\"gpu_interior_main\":" << interior(C::main)
+      << ",\"gpu_interior_shadow\":" << interior(C::shadow)
+      << ",\"gpu_interior_ao\":" << interior(C::ao)
+      << ",\"overflow\":" << overflow << ",\"non_bspline_hits\":" << other
+      << ",\"invalid_records\":" << audit.invalid << ",\"profile_count_match\":";
+  if (shift == 0u) { out << count_ok; } else { out << "null"; }
+  out << ",\"complete\":" << complete << ",\"intervals_passed\":" << intervals_ok
+      << ",\"passed\":" << passed << ",\"readback_check_ms\":" << elapsed << ",\"all\":";
+  audit.all.json(out);
+  out << ",\"guarded_passed\":" << (complete && count_ok && !shift && total &&
+      !other && !audit.guarded.tight_misses && !audit.guarded.tight_prefix_misses &&
+      !audit.guarded.tight_outside) << ",\"guarded\":";
+  audit.guarded.json(out);
+  if (audit.all.tight_outside) {
+    out << ",\"worst_uint4\":[";
+    for (unsigned i = 0; i < audit.worst.size(); ++i) {
+      const auto &v = audit.worst[i];
+      if (i) out << ',';
+      out << '[' << v.x << ',' << v.y << ',' << v.z << ',' << v.w << ']';
+    }
+    out << ']';
+  }
+  out << ",\"main\":";
+  audit.by_domain[C::main].json(out);
+  out << ",\"shadow\":";
+  audit.by_domain[C::shadow].json(out);
+  out << ",\"ao\":";
+  audit.by_domain[C::ao].json(out);
+  out << '}';
+  LUISA_INFO("PSYCLES_CURVE_AUDIT_JSON={}", out.str());
+}
+
+void report_curve_profile(const std::vector<luisa::uint> &words,
+                          std::uint32_t shift, std::uint32_t first,
+                          std::uint32_t count, std::size_t pixels) {
+  using C = CurveRibbonProbe;
+  static constexpr std::array names{"main", "shadow", "ao"};
+  static_assert(names.size() == C::domain_count);
+  std::ostringstream out;
+  out << "{\"first\":" << first << ",\"count\":" << count
+      << ",\"pixels\":" << pixels << ",\"sample_period\":" << (1u << shift)
+      << ",\"raw_counts\":true";
+  for (std::size_t d = 0; d < names.size(); ++d) {
+    const auto sum = [&](C::Field field) { return curve_profile_sum(words, d, field); };
+    const auto calls = sum(C::calls);
+    const auto hits = sum(C::hits);
+    const auto excluded = sum(C::excluded);
+    const auto proxy = sum(C::proxy_probe);
+    const auto outside = sum(C::outside_interval);
+    const auto intervals = sum(C::intervals);
+    const auto quads = sum(C::quads);
+    out << ",\"" << names[d] << "\":{\"candidates\":" << calls + excluded + proxy + outside
+        << ",\"proxy_probe_only\":" << proxy << ",\"outside_interval\":" << outside
+        << ",\"identity_excluded\":" << excluded << ",\"calls\":" << calls
+        << ",\"exact_rejects\":" << calls - hits << ",\"ribbon_hits\":" << hits
+        << ",\"intervals\":" << intervals << ",\"cylinder_rejects\":" << intervals - quads
+        << ",\"quad_tests\":" << quads << ",\"self_rejected_quads\":" << sum(C::radius_rejects)
+        << '}';
+  }
+  out << '}';
+  LUISA_INFO("PSYCLES_CURVE_PROFILE_JSON={}", out.str());
+}
 
 [[nodiscard]] Float3 safe_divide_even_color_device(
     const Float4 &numerator,
@@ -85,16 +214,17 @@ compile_film_pass_accessor(luisa::compute::Device &device,
          BufferFloat4 diagnostic_aovs,
          BufferUInt sample_count,
          BufferFloat resolved_out,
-         UInt out_offset,
+         UInt first_pixel,
          UInt count,
          UInt pass_kind,
          UInt channels,
          Float exposure) noexcept {
         set_block_size(256u);
-        const auto i = dispatch_x();
-        $if (i >= count) {
+        const auto local = dispatch_x();
+        $if (local >= count) {
           $return();
         };
+        const auto i = first_pixel + local;
         const auto samples = sample_count.read(i);
         const auto denominator = cast<float>(max(samples, 1u));
         const auto inv_denominator = 1.0f / denominator;
@@ -195,7 +325,7 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           $default {};
         };
 
-        const auto dst = out_offset + i * channels;
+        const auto dst = local * channels;
         $if (channels == 4u) {
           resolved_out.write(dst + 0u, value.x);
           resolved_out.write(dst + 1u, value.y);
@@ -243,9 +373,11 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           albedo.write(i, zero4);
           sample_count.write(i, 0u);
           const auto light_base = i * light_pass_buffer_count;
-          for (std::uint32_t k = 0u; k < light_pass_buffer_count; ++k) {
-            light_passes.write(light_base + k, zero4);
-          }
+          with_light_storage(light_passes, [&] {
+            for (std::uint32_t k = 0u; k < light_pass_buffer_count; ++k) {
+              light_passes.write(light_base + k, zero4);
+            }
+          });
           const auto raw_base = i * volume_guiding::raw_pixel_stride;
           for (std::uint32_t k = 0u;
                k < volume_guiding::raw_pixel_stride; ++k) {
@@ -400,6 +532,128 @@ void LuisaRenderSession::deliver_surface_closure_count_histogram() {
   _options.surface_closure_count_histogram->sink->write(histogram);
 }
 
+void LuisaRenderSession::deliver_texture_lod_telemetry() {
+  if (!_options.texture_lod_telemetry ||
+      !_options.texture_lod_telemetry->callback ||
+      !_lod_telemetry_pixels || !_lod_telemetry_stats) {
+    return;
+  }
+  const std::uint32_t w = std::max(_settings.full_extent.width, 1u);
+  const std::uint32_t h = std::max(_settings.full_extent.height, 1u);
+  const std::size_t px_count = static_cast<std::size_t>(w) * h;
+  luisa::vector<luisa::float4> px_data(px_count * 4u);
+  luisa::vector<luisa::uint> stat_data(64u * 66u);
+  _stream << _lod_telemetry_pixels.view(0u, px_data.size()).copy_to(luisa::span{px_data})
+          << _lod_telemetry_stats.view(0u, stat_data.size()).copy_to(luisa::span{stat_data})
+          << synchronize();
+
+  LuisaTextureLodTelemetry out{};
+  out.width = w;
+  out.height = h;
+  for (std::size_t shard = 0u; shard < 64u; ++shard) {
+    const std::size_t sb = shard * 66u;
+    for (std::size_t b = 0u; b < 16u; ++b) {
+      out.primary_requested_mip_hist[b] += stat_data[sb + b];
+      out.primary_sampled_mip_hist[b] += stat_data[sb + 16u + b];
+      out.secondary_requested_mip_hist[b] += stat_data[sb + 32u + b];
+      out.secondary_sampled_mip_hist[b] += stat_data[sb + 48u + b];
+    }
+    const auto bitcast_f = [](luisa::uint bits) noexcept -> double {
+      float f = 0.0f;
+      std::memcpy(&f, &bits, sizeof(float));
+      return (std::isfinite(f) && f >= 0.0f) ? static_cast<double>(f) : 0.0;
+    };
+    out.primary_max_abs_diff =
+        std::max(out.primary_max_abs_diff, bitcast_f(stat_data[sb + 64u]));
+    out.secondary_max_abs_diff =
+        std::max(out.secondary_max_abs_diff, bitcast_f(stat_data[sb + 65u]));
+  }
+
+  const bool capture_pixels = _options.texture_lod_telemetry->capture_per_pixel;
+  if (capture_pixels) {
+    out.primary_lod_rgba.resize(px_count * 4u, 0.0f);
+    out.secondary_lod_rgba.resize(px_count * 4u, 0.0f);
+    out.primary_extra_rgba.resize(px_count * 4u, 0.0f);
+    out.secondary_extra_rgba.resize(px_count * 4u, 0.0f);
+  }
+  double pri_cont_sum = 0.0, pri_req_sum = 0.0, pri_samp_sum = 0.0;
+  double pri_aniso_sum = 0.0, pri_tap_sum = 0.0;
+  double sec_cont_sum = 0.0, sec_req_sum = 0.0, sec_samp_sum = 0.0;
+  double sec_aniso_sum = 0.0, sec_tap_sum = 0.0;
+  for (std::size_t p = 0u; p < px_count; ++p) {
+    const auto &p0 = px_data[p * 4u + 0u];
+    const auto &p1 = px_data[p * 4u + 1u];
+    const auto &s0 = px_data[p * 4u + 2u];
+    const auto &s1 = px_data[p * 4u + 3u];
+    const double ph = std::max(0.0, static_cast<double>(p0.w));
+    const double sh = std::max(0.0, static_cast<double>(s0.w));
+    if (ph > 0.0) {
+      out.primary_hit_count += static_cast<std::uint64_t>(std::llround(ph));
+      pri_cont_sum += static_cast<double>(p0.x);
+      pri_req_sum += static_cast<double>(p0.y);
+      pri_samp_sum += static_cast<double>(p0.z);
+      pri_aniso_sum += static_cast<double>(p1.x);
+      pri_tap_sum += static_cast<double>(p1.y);
+      out.primary_mismatch_count +=
+          static_cast<std::uint64_t>(std::llround(std::max(0.0f, p1.w)));
+      if (capture_pixels) {
+        const float inv = static_cast<float>(1.0 / ph);
+        out.primary_lod_rgba[p * 4u + 0u] = p0.x * inv;
+        out.primary_lod_rgba[p * 4u + 1u] = p0.y * inv;
+        out.primary_lod_rgba[p * 4u + 2u] = p0.z * inv;
+        out.primary_lod_rgba[p * 4u + 3u] = p0.w;
+        out.primary_extra_rgba[p * 4u + 0u] = p1.x * inv;
+        out.primary_extra_rgba[p * 4u + 1u] = p1.y * inv;
+        out.primary_extra_rgba[p * 4u + 2u] = p1.z * inv;
+        out.primary_extra_rgba[p * 4u + 3u] = p1.w;
+      }
+    }
+    if (sh > 0.0) {
+      out.secondary_hit_count += static_cast<std::uint64_t>(std::llround(sh));
+      sec_cont_sum += static_cast<double>(s0.x);
+      sec_req_sum += static_cast<double>(s0.y);
+      sec_samp_sum += static_cast<double>(s0.z);
+      sec_aniso_sum += static_cast<double>(s1.x);
+      sec_tap_sum += static_cast<double>(s1.y);
+      out.secondary_mismatch_count +=
+          static_cast<std::uint64_t>(std::llround(std::max(0.0f, s1.w)));
+      if (capture_pixels) {
+        const float inv = static_cast<float>(1.0 / sh);
+        out.secondary_lod_rgba[p * 4u + 0u] = s0.x * inv;
+        out.secondary_lod_rgba[p * 4u + 1u] = s0.y * inv;
+        out.secondary_lod_rgba[p * 4u + 2u] = s0.z * inv;
+        out.secondary_lod_rgba[p * 4u + 3u] = s0.w;
+        out.secondary_extra_rgba[p * 4u + 0u] = s1.x * inv;
+        out.secondary_extra_rgba[p * 4u + 1u] = s1.y * inv;
+        out.secondary_extra_rgba[p * 4u + 2u] = s1.z * inv;
+        out.secondary_extra_rgba[p * 4u + 3u] = s1.w;
+      }
+    }
+  }
+  if (out.primary_hit_count > 0u) {
+    const double inv = 1.0 / static_cast<double>(out.primary_hit_count);
+    out.primary_mean_continuous_lod = pri_cont_sum * inv;
+    out.primary_mean_requested_mip = pri_req_sum * inv;
+    out.primary_mean_sampled_mip = pri_samp_sum * inv;
+    out.primary_mean_aniso_ratio = pri_aniso_sum * inv;
+    out.primary_mean_tap_count = pri_tap_sum * inv;
+  }
+  if (out.secondary_hit_count > 0u) {
+    const double inv = 1.0 / static_cast<double>(out.secondary_hit_count);
+    out.secondary_mean_continuous_lod = sec_cont_sum * inv;
+    out.secondary_mean_requested_mip = sec_req_sum * inv;
+    out.secondary_mean_sampled_mip = sec_samp_sum * inv;
+    out.secondary_mean_aniso_ratio = sec_aniso_sum * inv;
+    out.secondary_mean_tap_count = sec_tap_sum * inv;
+  }
+  _options.texture_lod_telemetry->callback(out);
+}
+
+// Keep the staging buffer and any transient backend download bounded, even
+// if the OS reduces the memory budget during a long render. The host sink
+// still receives a single contiguous, full precision tile for each pass.
+static constexpr std::size_t film_chunk_floats = (8u << 20u) / sizeof(float);
+
 void LuisaRenderSession::prepare_film_pass_accessor() {
   static_cast<void>(get_or_compile_film_pass_accessor(
       _scene->device, _scene->film_pass_accessor,
@@ -411,7 +665,7 @@ void LuisaRenderSession::prepare_film_pass_accessor() {
     }
   }
   const auto staging_floats = std::max<std::size_t>(
-      pixel_count() * static_cast<std::size_t>(max_channels), 1u);
+      std::min<std::size_t>(pixel_count() * max_channels, film_chunk_floats), max_channels);
   if (!_sample_mismatch_flag) {
     _sample_mismatch_flag = _scene->device.create_buffer<luisa::uint>(1u);
   }
@@ -457,12 +711,15 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
     }
     const auto channels = pass_channels(pass);
     const auto element_count = count * static_cast<std::size_t>(channels);
-    if (element_count > _resolved_pass_staging.size()) {
-      _resolved_pass_staging = _scene->device.create_buffer<float>(
-          std::max<std::size_t>(element_count, 1u));
-    }
     _resolved_pass_host.resize(element_count);
-    if (element_count > 0u) {
+    const auto chunk_pixels = _resolved_pass_staging.size() / channels;
+    if (chunk_pixels == 0u) {
+      output.end(true);
+      return false;
+    }
+    for (std::size_t first = 0; first < count; first += chunk_pixels) {
+      const auto n = std::min<std::size_t>(chunk_pixels, count - first);
+      const auto floats = n * channels;
       _stream << accessor->resolve_pass(
                      _combined,
                      _normal,
@@ -471,14 +728,14 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                      _diagnostic_aovs,
                      _sample_count,
                      _resolved_pass_staging,
-                     0u,
-                     static_cast<std::uint32_t>(count),
+                     static_cast<std::uint32_t>(first),
+                     static_cast<std::uint32_t>(n),
                      static_cast<std::uint32_t>(pass.kind),
                      channels,
                      exposure)
-                     .dispatch(count)
-              << _resolved_pass_staging.view(0u, element_count)
-                     .copy_to(luisa::span{_resolved_pass_host})
+                     .dispatch(n)
+              << _resolved_pass_staging.view(0u, floats)
+                     .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
               << synchronize();
     }
     output.write(
@@ -572,14 +829,40 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   std::uint32_t actual_vspg_dispatches = 0u;
   std::vector<std::uint32_t> batch_counts_log;
   const auto total_pixels = pixel_count();
-  const auto light_count = total_pixels * light_pass_buffer_count;
+  const auto light_count = _light_passes.size();
   const auto volume_raw_count =
       total_pixels * volume_guiding::raw_pixel_stride;
   const auto volume_denoised_count =
       total_pixels * volume_guiding::denoised_pixel_stride;
+  if (_scene && _scene->virtual_texture_cache &&
+      _scene->virtual_texture_cache->has_fatal_error()) {
+    LUISA_WARNING("VirtualTextureCache fatal error: {}",
+                _scene->virtual_texture_cache->fatal_error_message());
+    return false;
+  }
+  auto *partition = _scene ? _scene->ooc_instance_partition_cache.get() : nullptr;
+  const bool profile_partition = partition && partition->dispatch_telemetry_enabled();
+  std::vector<luisa::uint> curve_counts;
+  if (_scene && _scene->curve_profile) {
+    curve_counts.resize(_scene->curve_profile->size());
+  }
   for (const auto &batch : batches) {
+    std::chrono::steady_clock::time_point batch_begin;
+    if (profile_partition) {
+      partition->begin_dispatch_telemetry(_stream, batch.first, batch.count,
+          static_cast<std::uint32_t>(total_pixels),
+          _render_executor.scheduler() == LuisaPathScheduler::wavefront_staged);
+      if (_scene->ooc_accel_cache) {
+        LUISA_INFO("PSYCLES_BATCH_BLAS_BEGIN_JSON={}", _scene->ooc_accel_cache->stats_json());
+      }
+      batch_begin = std::chrono::steady_clock::now();
+    }
     if (_cancelled.load()) {
       return false;
+    }
+    if (!curve_counts.empty()) {
+      static constexpr std::array<luisa::uint, CurveRibbonProbe::audit_word_count> zero{};
+      _stream << _scene->curve_profile->copy_from(zero.data());
     }
     _render_executor.dispatch(
         _stream,
@@ -603,8 +886,24 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
             .width = _window.width,
             .height = _window.height,
             .pixel_count = static_cast<std::uint32_t>(total_pixels)});
-    _stream << synchronize();
+    if (!curve_counts.empty()) {
+      _stream << _scene->curve_profile->copy_to(curve_counts.data());
+    }
+    if (profile_partition && partition->sample_milestones_enabled()) {
+      // Reuse the existing path-dispatch fence, before the shared guiding filter.
+      partition->synchronize_sample_milestones(_stream);
+    } else {
+      _stream << synchronize();
+    }
     ++actual_path_dispatches;
+    if (!curve_counts.empty()) {
+      report_curve_profile(curve_counts, _scene->curve_profile_log2,
+                           batch.first, batch.count, total_pixels);
+      if (_scene->curve_audit) {
+        report_curve_audit(_stream, *_scene->curve_audit, curve_counts,
+                           _scene->curve_profile_log2, batch.first, batch.count);
+      }
+    }
     batch_counts_log.push_back(batch.count);
     _rendered_samples += batch.count;
     if (batch.filter_volume_guiding) {
@@ -614,6 +913,25 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
           std::max(_window.width, 1u), std::max(_window.height, 1u));
       _stream << synchronize();
       ++actual_vspg_dispatches;
+    }
+    if (profile_partition) {
+      const auto batch_end = std::chrono::steady_clock::now();
+      const auto micros = [](auto t) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
+      };
+      LUISA_INFO("PSYCLES_BATCH_WALL_JSON={{\"first\":{},\"count\":{},\"pixels\":{},"
+                 "\"begin_us\":{},\"end_us\":{}}}",
+                 batch.first, batch.count, total_pixels, micros(batch_begin), micros(batch_end));
+      LUISA_INFO("PSYCLES_BATCH_PART_JSON={}", partition->end_dispatch_telemetry_json(_stream));
+      if (_scene->ooc_accel_cache) {
+        LUISA_INFO("PSYCLES_BATCH_BLAS_END_JSON={}", _scene->ooc_accel_cache->stats_json());
+      }
+    }
+    if (_scene && _scene->virtual_texture_cache &&
+        _scene->virtual_texture_cache->has_fatal_error()) {
+      LUISA_WARNING("VirtualTextureCache fatal error: {}",
+                  _scene->virtual_texture_cache->fatal_error_message());
+      return false;
     }
   }
   const auto integration_end = std::chrono::steady_clock::now();
@@ -660,12 +978,37 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       static_cast<std::uint64_t>(_options.path_trace->sample) < sample_end) {
     deliver_path_trace();
   }
+  if (_scene && _scene->virtual_texture_cache &&
+      _scene->virtual_texture_cache->has_fatal_error()) {
+    LUISA_WARNING("VirtualTextureCache fatal error: {}",
+                _scene->virtual_texture_cache->fatal_error_message());
+    return false;
+  }
   const auto pass_output_begin = std::chrono::steady_clock::now();
   if (!write_passes(output)) {
     return false;
   }
   const auto pass_output_end = std::chrono::steady_clock::now();
   deliver_surface_closure_count_histogram();
+  deliver_texture_lod_telemetry();
+  if (_off_camera_partition_witness && sample_end == samples.total) {
+    using W = OffCameraPartitionWitness;
+    std::array<luisa::uint, W::word_count> words{};
+    _stream << _off_camera_partition_witness.copy_to(words.data()) << synchronize();
+    if (words[W::claimed] != 0u) {
+      const auto f = [&](W::Word i) { return std::bit_cast<float>(words[i]); };
+      LUISA_INFO("PSYCLES_OOC_PART_OFFCAMERA_WITNESS_JSON={{\"found\":true,"
+                 "\"global_part_id\":{},\"primitive\":{},\"path_depth\":{},"
+                 "\"pixel\":[{},{}],\"sample\":{},\"world\":[{:.9g},{:.9g},{:.9g}],"
+                 "\"ndc\":[{:.9g},{:.9g}],\"camera_depth\":{:.9g}}}",
+                 words[W::placement], words[W::primitive], words[W::depth],
+                 words[W::pixel_x], words[W::pixel_y], words[W::sample_index],
+                 f(W::world_x), f(W::world_y), f(W::world_z),
+                 f(W::ndc_x), f(W::ndc_y), f(W::camera_depth));
+    } else {
+      LUISA_INFO("PSYCLES_OOC_PART_OFFCAMERA_WITNESS_JSON={{\"found\":false}}");
+    }
+  }
   const auto call_end = std::chrono::steady_clock::now();
   _last_render_timings = contract::RenderSampleTimings{
       .integration_seconds =
@@ -685,6 +1028,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       _scene && _scene->ooc_accel_cache) {
     LUISA_INFO("PSYCLES_OOC_ACCEL_STATS_JSON={}",
                _scene->ooc_accel_cache->stats_json());
+  }
+  if (_options.ooc_instance_partition.report_stats &&
+      _scene && _scene->ooc_instance_partition_cache) {
+    LUISA_INFO("PSYCLES_OOC_PART_STATS_JSON={}",
+               _scene->ooc_instance_partition_cache->stats_json());
   }
   return true;
 }

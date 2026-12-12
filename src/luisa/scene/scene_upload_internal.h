@@ -47,6 +47,7 @@ struct InstanceDeltaRecord {
 struct SceneDeltaHostState {
     LuisaPathTracerOptions options{};
     bool apply_static_mesh_bvh{false};
+    bool has_partitioned_instances{false};
     std::map<contract::InstanceId, InstanceDeltaRecord> instances;
     luisa::vector<InstanceGpu> instance_gpu;
     luisa::vector<EmissiveTriangleGpu> emissive_triangles;

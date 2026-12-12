@@ -145,10 +145,34 @@ bool SurfaceAttributeDemand::contains(std::uint64_t id) const noexcept {
 const GeometryAttributeResidency &SceneAttributeResidencyPlan::geometry(
     contract::GeometryId id) const noexcept {
     static const GeometryAttributeResidency conservative{
-        .demand = SurfaceAttributeDemand{.all = true}};
+        .demand = SurfaceAttributeDemand{.all = true, .ids = {}},
+        .generated_needed = true};
     const auto iter = geometries.find(id);
     return iter == geometries.end() ? conservative : iter->second;
 }
+
+namespace {
+
+[[nodiscard]] bool shader_may_read_generated(
+    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    std::uint32_t shader_idx) noexcept {
+    namespace abi = compiler::cycles_svm;
+    if (shader_idx >= compilation.shader_node_types_used.size()) {
+        return true;
+    }
+    const auto &used = compilation.shader_node_types_used[shader_idx];
+    return used[abi::NODE_GEOMETRY] ||
+           used[abi::NODE_GEOMETRY_DERIVATIVE] ||
+           used[abi::NODE_TEX_COORD] ||
+           used[abi::NODE_TEX_COORD_DERIVATIVE] ||
+           used[abi::NODE_TANGENT] ||
+           used[abi::NODE_TANGENT_DERIVATIVE] ||
+           used[abi::NODE_ATTR] ||
+           used[abi::NODE_ATTR_DERIVATIVE] ||
+           used[abi::NODE_OSL_SCRIPT];
+}
+
+}// namespace
 
 SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     const contract::SceneSnapshot &snapshot,
@@ -165,20 +189,29 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                        instance.material_overrides.end());
         }
     }
-    const auto geometry_requests = [&](contract::GeometryId id, const auto &geometry) {
-        std::set<std::uint64_t> requests;
-        const auto append = [&](contract::MaterialId material) {
-            const auto index = material_shader_indices.at(material);
-            const auto &ids = compilation.shader_attribute_ids_used.at(index);
-            requests.insert(ids.begin(), ids.end());
+    const auto geometry_requests =
+        [&](contract::GeometryId id, const auto &geometry, bool *out_reads_generated) {
+            std::set<std::uint64_t> requests;
+            bool reads_generated = false;
+            const auto append = [&](contract::MaterialId material) {
+                const auto index = material_shader_indices.at(material);
+                const auto &ids = compilation.shader_attribute_ids_used.at(index);
+                requests.insert(ids.begin(), ids.end());
+                if (out_reads_generated != nullptr && !reads_generated &&
+                    shader_may_read_generated(compilation, index)) {
+                    reads_generated = true;
+                }
+            };
+            for (const auto material : geometry.material_slots) { append(material); }
+            if (const auto iter = override_materials_by_geometry.find(id.value);
+                iter != override_materials_by_geometry.end()) {
+                for (const auto material : iter->second) { append(material); }
+            }
+            if (out_reads_generated != nullptr) {
+                *out_reads_generated = reads_generated;
+            }
+            return requests;
         };
-        for (const auto material : geometry.material_slots) { append(material); }
-        if (const auto iter = override_materials_by_geometry.find(id.value);
-            iter != override_materials_by_geometry.end()) {
-            for (const auto material : iter->second) { append(material); }
-        }
-        return requests;
-    };
     const auto project_named = [&](SurfaceAttributeDemand &demand,
                                    const auto &geometry, const auto &requests) {
         for (const auto &[name, id] : compilation.named_attributes) {
@@ -226,7 +259,10 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     SceneAttributeResidencyPlan result;
     for (const auto &[id, geometry] : snapshot.geometries) {
         auto &residency = result.geometries[id];
-        const auto requests = geometry_requests(id, geometry);
+        bool reads_generated = false;
+        const auto requests = geometry_requests(id, geometry, &reads_generated);
+        residency.generated_needed =
+            reads_generated && requests.contains(abi::ATTR_STD_GENERATED);
         if (requests.contains(abi::ATTR_STD_POINTINESS)) {
             residency.demand.ids.emplace(contract::cycles_pointiness_attribute_id);
         }
@@ -236,7 +272,7 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     }
     for (const auto &[id, geometry] : snapshot.curve_geometries) {
         auto &residency = result.geometries[id];
-        const auto requests = geometry_requests(id, geometry);
+        const auto requests = geometry_requests(id, geometry, nullptr);
         project_named(residency.demand, geometry, requests);
         measure_geometry(result, geometry, residency);
     }

@@ -1,5 +1,7 @@
 #include "manifold_walk_core.h"
 
+#include "../ooc_accel_cache.h"
+
 #include <psycles/luisa/cycles_svm.h>
 
 namespace psycles::luisa_backend::detail {
@@ -23,12 +25,17 @@ public:
       Float3 *out_diffuse_weight,
       Float3 *out_glossy_weight,
       const SampledSpectrum *ext_path_throughput,
-      const SampledSpectrum *ext_light_shader) const noexcept override {
+      const SampledSpectrum *ext_light_shader,
+      UInt *vt_miss_page,
+      UInt *ooc_miss_geom) const noexcept override {
     const auto &scene = eval.scene;
     Float3 result_rgb = make_float3(0.0f);
     Bool eval_valid = false;
     Float3 eval_diff_w = make_float3(0.0f);
     Float3 eval_gloss_w = make_float3(0.0f);
+    UInt local_ooc_miss = ooc_invalid_geometry;
+    UInt *const local_ooc_ptr =
+        ooc_miss_geom != nullptr ? &local_ooc_miss : nullptr;
     const bool need_weights =
         out_diffuse_weight != nullptr && out_glossy_weight != nullptr;
     const char *outline_name =
@@ -37,7 +44,7 @@ public:
     $outline_with_name(outline_name) {
       const CausticsSpectralContext ctx{
           eval, task, parameters, need_weights,
-          ext_path_throughput, ext_light_shader};
+          ext_path_throughput, ext_light_shader, vt_miss_page};
 
       const auto eval_caster_hit =
           [&](const MnTraceHit &hit, const Var<luisa::compute::Ray> &ray,
@@ -134,7 +141,15 @@ public:
             const auto h = trace_mnee_surface(
                 scene, seed_ray, skip_inst, skip_prim,
                 surface_ray::invalid_primitive, surface_ray::invalid_primitive,
-                surface_ray::invalid_primitive, task.light_cycles_object);
+                surface_ray::invalid_primitive, task.light_cycles_object,
+                local_ooc_ptr);
+            if (local_ooc_ptr != nullptr) {
+              $if(local_ooc_miss != ooc_invalid_geometry) {
+                chain_ok = false;
+                done_seed = true;
+              };
+            }
+            $if(!done_seed & chain_ok) {
             $if(!h.hit) { done_seed = true; }
             $else {
               const auto is_caster =
@@ -162,6 +177,7 @@ public:
                 };
               };
             };
+            };
           };
           seed_i += 1u;
         };
@@ -179,7 +195,11 @@ public:
           const auto tail_h = trace_mnee_surface(
               scene, tail_ray, skip_inst, skip_prim,
               surface_ray::invalid_primitive, surface_ray::invalid_primitive,
-              surface_ray::invalid_primitive, task.light_cycles_object);
+              surface_ray::invalid_primitive, task.light_cycles_object,
+              local_ooc_ptr);
+          if (local_ooc_ptr != nullptr) {
+            $if(local_ooc_miss != ooc_invalid_geometry) { chain_ok = false; };
+          }
           $if(tail_h.hit) { chain_ok = false; };
         };
       }
@@ -216,7 +236,8 @@ public:
             .max_iters = kMaxNewtonIters,
             .conv_tol = kConvTol,
             .step_converged_err_tol = 5.0e-4f,
-            .use_adaptive_step_cap = false};
+            .use_adaptive_step_cap = false,
+            .allow_any_caster_projection = true};
         converged = run_newton_walk(
             scene, task, v, chain_len, walk_cfg, eval_mnee_vertex,
             [&](const MnTraceHit &hit, const Var<luisa::compute::Ray> &proj_ray,
@@ -225,14 +246,21 @@ public:
               eval_caster_hit(hit, proj_ray, proj_v, found_refr, unused_disp,
                               nullptr, true, prev_v.backfacing, true);
               return found_refr;
-            });
+            },
+            local_ooc_ptr);
+        if (local_ooc_ptr != nullptr) {
+          $if(local_ooc_miss != ooc_invalid_geometry) { converged = false; };
+        }
       };
 
       // Step C: Full-Scene Occlusion Check.
       $if(converged) {
         const auto last_v = mux_load(v, chain_len - 1u);
-        eval_valid =
-            check_chain_visibility(scene, task, v, chain_len, last_v, is_distant);
+        eval_valid = check_chain_visibility(
+            scene, task, v, chain_len, last_v, is_distant, local_ooc_ptr);
+        if (local_ooc_ptr != nullptr) {
+          $if(local_ooc_miss != ooc_invalid_geometry) { eval_valid = false; };
+        }
 
         // Step D: Generalized Geometric Term G_manifold & Radiance Contribution.
         $if(eval_valid) {
@@ -325,6 +353,10 @@ public:
       };
     };
 
+    if (ooc_miss_geom != nullptr) {
+      *ooc_miss_geom = select(*ooc_miss_geom, local_ooc_miss,
+                              *ooc_miss_geom == ooc_invalid_geometry);
+    }
     valid = eval_valid;
     if (need_weights) {
       *out_diffuse_weight = eval_diff_w;

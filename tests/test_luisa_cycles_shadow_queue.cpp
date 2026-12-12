@@ -99,7 +99,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
   stream << batches.copy_from(inputs.data()) << synchronize();
   LocalShadowIntersectionCallable collect =
       [batches = batches.view()](Var<luisa::compute::Ray> ray, UInt source,
-                                 UInt, UInt, UInt, UInt) {
+                                 UInt, UInt, UInt, luisa::compute::UInt2, UInt) {
         UInt batch = 0u;
         $if(ray->t_min() > 8.0f) { batch = 2u; }
         $elif(ray->t_min() > 0.0f) { batch = 1u; };

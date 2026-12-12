@@ -1081,6 +1081,7 @@ bool subdivide_catmull_clark(
                         else if (k == 2u) { fu = u1; fv = v1_uv; }
                         else { fu = u0; fv = v1_uv; }
                     }
+                    if (input.transpose_ptex_uvs) std::swap(fu, fv);
                     fu = std::clamp(fu, 0.0f, 1.0f);
                     fv = std::clamp(fv, 0.0f, 1.0f);
                     float combined_val = 1.0f;

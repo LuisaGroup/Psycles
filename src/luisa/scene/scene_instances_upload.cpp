@@ -3,12 +3,18 @@
 #include "scene_caustics_upload.h"
 #include "../cycles_shader_identity.h"
 #include "../ooc_accel_cache.h"
+#include "../ooc_instance_partition_cache.h"
 #include "../path_tracer_light_sampling_scene.h"
 #include "../path_tracer_scene_upload.h"
 
+#include <luisa/core/logging.h>
+
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
@@ -39,7 +45,6 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     emissive_geom_constant_bit) &
                    ~cycles_shader_identity::shader_mask) == 0u);
     auto &data = state.data;
-    auto &stream = *state.stream;
     const bool apply_static_mesh_bvh =
         state.delta_state->apply_static_mesh_bvh;
 
@@ -65,14 +70,57 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     pre_instance_index <
                         state.ao_local_pin_instance_mask.size() &&
                     state.ao_local_pin_instance_mask[pre_instance_index] != 0u;
-                if (is_sub || is_vol || inst.is_caustics_caster ||
-                    is_ao_local) {
-                    data->ooc_accel_cache->pin_geometry(geom_it->second);
+                if (is_sub || is_vol) {
+                    data->ooc_accel_cache->pin_geometry(geom_it->second, OocGeometryPin::required);
+                } else if (is_ao_local) {
+                    data->ooc_accel_cache->pin_geometry(geom_it->second, OocGeometryPin::auxiliary);
                 }
             }
             ++pre_instance_index;
         }
-        data->ooc_accel_cache->prepare_initial_residency(*data, stream);
+        if (snapshot.partitioned_instances) {
+            for (const auto &ptpl : snapshot.partitioned_instances->templates) {
+                if (const auto geom_it = state.geometry_indices.find(ptpl.geometry);
+                    geom_it != state.geometry_indices.end()) {
+                    data->ooc_accel_cache->pin_geometry(geom_it->second, OocGeometryPin::required);
+                }
+            }
+        }
+        data->ooc_accel_cache->prepare_initial_residency(*data, *state.stream);
+        *state.stream << synchronize();
+        state.stream.reset();
+        state.stream.emplace(data->device.create_stream());
+        trace_vram("ooc_prepare_initial_residency", nullptr);
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed_ms = [](Clock::time_point start, Clock::time_point end) {
+        return std::chrono::duration<double, std::milli>(end - start).count();
+    };
+    const auto enabled = [](const char *name) {
+        const auto *value = std::getenv(name);
+        return value && std::string_view{value} == "1";
+    };
+    const bool fast_preload = snapshot.partitioned_instances &&
+                              enabled("PSYCLES_FAST_PART_PRELOAD");
+    const bool profile = snapshot.partitioned_instances &&
+                         (fast_preload || enabled("PSYCLES_VRAM_TRACE") ||
+                          enabled("PSYCLES_OOC_PART_TELEMETRY"));
+    const auto instance_start = Clock::now();
+    std::uint64_t candidate_triangles = 0u, skipped_triangles = 0u;
+    std::uint64_t skipped_instances = 0u;
+    double emission_ms = 0.0;
+    // Every triangle lookup below selects either an instance override or a
+    // mesh slot, including the clamped fallback for out-of-range slot IDs.
+    // Only a negative result for both sets can bypass the original scan.
+    const auto slots_may_emit = [&](const auto &slots) {
+        return std::any_of(slots.begin(), slots.end(), [&](const auto &id) {
+            return material_may_emit.contains(id);
+        });
+    };
+    std::unordered_map<std::uint64_t, std::uint32_t> partitioned_template_instance_indices;
+    if (snapshot.partitioned_instances) {
+        partitioned_template_instance_indices.reserve(
+            snapshot.partitioned_instances->templates.size());
     }
     std::size_t source_instance_index = 0u;
     for (const auto &[instance_id, instance] : snapshot.instances) {
@@ -170,7 +218,15 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             continue;
         }
 
+        if (snapshot.partitioned_instances && instance.hidden_in_primary_tlas) {
+            partitioned_template_instance_indices.emplace(
+                instance_id.value, instance_index);
+        }
+
         const auto &geometry = snapshot.geometries.at(instance.geometry);
+        bool has_emissive = false;
+        const bool hidden_in_primary = instance.hidden_in_primary_tlas;
+        if (!hidden_in_primary) {
         accumulate_caustics_caster_instance(
             state,
             instance,
@@ -179,11 +235,16 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             geometry_iter->second,
             cycles_object_index);
 
-        bool has_emissive = false;
         const auto light_visible =
             instance.visibility_mask == ~std::uint32_t{0u} ||
             (instance.visibility_mask & mesh_light_sampling_visibility) != 0u;
-        if (light_visible) {
+        const auto emission_start = profile && light_visible
+                                        ? Clock::now() : Clock::time_point{};
+        const bool skip_emission = light_visible && fast_preload &&
+            (material_may_emit.empty() ||
+             (!slots_may_emit(geometry.material_slots) &&
+              !slots_may_emit(instance.material_overrides)));
+        if (light_visible && !skip_emission) {
             const auto &upload = state.uploads[geometry_iter->second];
             const bool transform_applied = intersection_plan.transform_applied;
             const auto &isect_positions =
@@ -345,9 +406,20 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 has_emissive = true;
             }
         }
+        if (profile && light_visible) {
+            emission_ms += elapsed_ms(emission_start, Clock::now());
+            candidate_triangles += geometry.triangles.size();
+            if (skip_emission) {
+                ++skipped_instances;
+                skipped_triangles += geometry.triangles.size();
+            }
+        }
+        }
 
         const auto visibility =
-            static_cast<std::uint8_t>(normalized_visibility);
+            hidden_in_primary
+                ? std::uint8_t{0u}
+                : static_cast<std::uint8_t>(normalized_visibility);
         const auto accel_transform =
             (apply_static_mesh_bvh && intersection_plan.transform_applied)
                 ? Mat4f{}
@@ -381,46 +453,50 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 instance_index);
         }
 
-        const std::size_t sub_before =
-            data->subsurface_accel ? data->subsurface_accel->size() : 0u;
-        state.subsurface_scene.append_triangle_instance(
-            data,
-            state.subsurface_scene_plan,
-            instance_index,
-            geometry_iter->second,
-            instance.transform);
-        const bool in_subsurface =
-            data->subsurface_accel &&
-            data->subsurface_accel->size() > sub_before;
-
-        const std::size_t ao_before =
-            data->ambient_occlusion_local_accel
-                ? data->ambient_occlusion_local_accel->size()
-                : 0u;
-        state.ambient_occlusion_scene->append_triangle_instance(
-            data, instance_index, geometry_iter->second, accel_transform);
-        const bool in_ao_local =
-            data->ambient_occlusion_local_accel &&
-            data->ambient_occlusion_local_accel->size() > ao_before;
-
+        bool in_subsurface = false;
+        bool in_ao_local = false;
         bool in_volume = false;
-        if (data->volume_boundary_accel &&
-            state.volume_object_instances.contains(instance_id)) {
-            const auto local_vol_inst =
-                static_cast<luisa::uint>(data->volume_boundary_accel->size());
-            if (instance_index >= data->primary_to_volume_local_host.size()) {
-                data->primary_to_volume_local_host.resize(
-                    static_cast<std::size_t>(instance_index) + 1u,
-                    ~luisa::uint{0u});
+        if (!hidden_in_primary) {
+            const std::size_t sub_before =
+                data->subsurface_accel ? data->subsurface_accel->size() : 0u;
+            state.subsurface_scene.append_triangle_instance(
+                data,
+                state.subsurface_scene_plan,
+                instance_index,
+                geometry_iter->second,
+                instance.transform);
+            in_subsurface =
+                data->subsurface_accel &&
+                data->subsurface_accel->size() > sub_before;
+
+            const std::size_t ao_before =
+                data->ambient_occlusion_local_accel
+                    ? data->ambient_occlusion_local_accel->size()
+                    : 0u;
+            state.ambient_occlusion_scene->append_triangle_instance(
+                data, instance_index, geometry_iter->second, accel_transform);
+            in_ao_local =
+                data->ambient_occlusion_local_accel &&
+                data->ambient_occlusion_local_accel->size() > ao_before;
+
+            if (data->volume_boundary_accel &&
+                state.volume_object_instances.contains(instance_id)) {
+                const auto local_vol_inst =
+                    static_cast<luisa::uint>(data->volume_boundary_accel->size());
+                if (instance_index >= data->primary_to_volume_local_host.size()) {
+                    data->primary_to_volume_local_host.resize(
+                        static_cast<std::size_t>(instance_index) + 1u,
+                        ~luisa::uint{0u});
+                }
+                data->primary_to_volume_local_host[instance_index] = local_vol_inst;
+                data->volume_boundary_accel->emplace_back(
+                    data->geometries[geometry_iter->second].mesh,
+                    to_luisa(accel_transform),
+                    visibility,
+                    false,
+                    instance_index);
+                in_volume = true;
             }
-            data->primary_to_volume_local_host[instance_index] = local_vol_inst;
-            data->volume_boundary_accel->emplace_back(
-                data->geometries[geometry_iter->second].mesh,
-                to_luisa(accel_transform),
-                visibility,
-                false,
-                instance_index);
-            in_volume = true;
         }
 
         state.delta_state->instances.emplace(
@@ -451,6 +527,72 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         return false;
     }
 
+    const auto instances_done = Clock::now();
+    state.delta_state->has_partitioned_instances =
+        snapshot.partitioned_instances != nullptr;
+    data->ooc_instance_partition_cache.reset();
+    if (snapshot.partitioned_instances &&
+        !snapshot.partitioned_instances->records.empty() &&
+        !snapshot.partitioned_instances->cells.empty()) {
+        if (!state.options.ooc_instance_partition.enabled) {
+            diagnose(
+                state.diagnostics,
+                "Partitioned instances present while ooc_instance_partition is disabled.");
+            return false;
+        }
+        luisa::vector<OocInstancePartitionTemplateInit> part_templates;
+        part_templates.reserve(snapshot.partitioned_instances->templates.size());
+        for (const auto &ptpl : snapshot.partitioned_instances->templates) {
+            const auto geom_it = state.geometry_indices.find(ptpl.geometry);
+            const auto inst_it = partitioned_template_instance_indices.find(
+                ptpl.template_instance_id.value);
+            if (geom_it == state.geometry_indices.end() ||
+                geom_it->second >= data->geometries.size() ||
+                !static_cast<bool>(data->geometries[geom_it->second].mesh) ||
+                inst_it == partitioned_template_instance_indices.end()) {
+                diagnose(
+                    state.diagnostics,
+                    "Partitioned instance template failed geometry/instance resolution.");
+                return false;
+            }
+            const auto norm_vis =
+                ptpl.ray_visibility == ~std::uint32_t{0u}
+                    ? contract::all_ray_visibility
+                    : ptpl.ray_visibility;
+            part_templates.push_back(OocInstancePartitionTemplateInit{
+                .mesh_handle = data->geometries[geom_it->second].mesh.handle(),
+                .template_object_index = inst_it->second,
+                .cycles_primitive_offset =
+                    state.instances[inst_it->second].cycles_primitive_offset,
+                .ray_visibility = static_cast<std::uint8_t>(norm_vis)});
+        }
+        const auto templates_done = Clock::now();
+        data->ooc_instance_partition_cache =
+            std::make_shared<OocInstancePartitionCache>(
+                data->device, state.options.ooc_instance_partition,
+                snapshot.partitioned_instances, std::move(part_templates));
+        const auto cache_ready = Clock::now();
+        data->ooc_instance_partition_cache->preload_initial(*state.stream);
+        if (profile) {
+            const auto done = Clock::now();
+            LUISA_INFO(
+                "PSYCLES_PART_PRELOAD_JSON={{\"fast\":{},\"instances\":{},"
+                "\"emission_materials\":{},\"candidate_triangle_visits\":{},"
+                "\"skipped_triangle_visits\":{},\"skipped_instance_scans\":{},"
+                "\"emissive_triangles\":{},\"instances_ms\":{:.3f},"
+                "\"emission_in_instances_ms\":{:.3f},\"resolve_templates_ms\":{:.3f},"
+                "\"cache_constructor_ms\":{:.3f},\"preload_initial_ms\":{:.3f},"
+                "\"wall_ms\":{:.3f}}}",
+                fast_preload, snapshot.instances.size(), material_may_emit.size(),
+                candidate_triangles, skipped_triangles, skipped_instances,
+                state.emissive_triangles.size(), elapsed_ms(instance_start, instances_done),
+                emission_ms, elapsed_ms(instances_done, templates_done),
+                elapsed_ms(templates_done, cache_ready), elapsed_ms(cache_ready, done),
+                elapsed_ms(instance_start, done));
+        }
+        trace_vram("ooc_part_preload_initial", nullptr);
+    }
+
     upload_caustics_caster_buffers(state);
     data->ambient_occlusion_object_distance_count =
         state.has_ambient_occlusion_object_distance
@@ -476,9 +618,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             dummy_triangles.size());
         dummy.mesh = data->device.create_mesh(
             dummy.positions, dummy.triangles, static_scene_accel_option());
-        stream << dummy.positions.copy_from(luisa::span{dummy_positions})
-               << dummy.triangles.copy_from(luisa::span{dummy_triangles})
-               << dummy.mesh.build();
+        *state.stream << dummy.positions.copy_from(luisa::span{dummy_positions})
+                      << dummy.triangles.copy_from(luisa::span{dummy_triangles})
+                      << dummy.mesh.build();
         data->accel.emplace_back(
             dummy.mesh,
             to_luisa(Mat4f{}),
@@ -486,6 +628,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             false,
             0u);
     }
+    trace_vram("instances_emplaced", nullptr);
     return true;
 }
 

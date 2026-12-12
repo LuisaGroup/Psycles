@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_kernel_stage_plan.h"
+#include "../ooc_instance_partition_cache.h"
 
 namespace psycles::luisa_backend::detail {
 
@@ -168,6 +169,7 @@ struct PathSampleContext {
     std::function<void(luisa::compute::Expr<luisa::uint>)> vt_wait_resident;
     UInt *ooc_miss_geometry{nullptr};
     std::function<void(luisa::compute::Expr<luisa::uint>)> ooc_wait_resident;
+    std::function<void(luisa::compute::Expr<luisa::uint>)> part_wait_resident;
 
     // Traversal visibility is a pure projection of the canonical Cycles path
     // visibility. Re-materializing it at each use prevents a duplicate frame
@@ -297,6 +299,8 @@ struct PathBounceContext {
     PathBounceRandomState *random_state;
     Var<luisa::compute::CommittedHit> hit;
     Bool subsurface_exit;
+    std::optional<PartitionHitPayload> partition_hit{};
+    std::optional<Float> effective_tmax{};
 
     [[nodiscard]] PathBounceRandomState &random() const noexcept {
         LUISA_ASSERT(random_state != nullptr, "Path random state has no active consumer.");
@@ -369,7 +373,19 @@ struct SurfaceGeometryContext {
     [[nodiscard]] std::tuple<Float3, Float3, Float3>
     resolve_world_triangle_vertices() noexcept;
     [[nodiscard]] luisa::compute::Float4x4
+    fetch_object_to_world() const noexcept;
+    [[nodiscard]] luisa::compute::Float4x4
     fetch_world_to_object() const noexcept;
+    [[nodiscard]] UInt traversal_source_object() const noexcept {
+        if (bounce.partition_hit.has_value()) {
+            return luisa::compute::select(
+                cycles_object_index,
+                ooc_part_source_object_bit |
+                    bounce.partition_hit->global_part_id,
+                bounce.partition_hit->is_partitioned());
+        }
+        return cycles_object_index;
+    }
 
     // Retain the one graph evaluation's ShaderData::N-equivalent for the
     // shadow-terminator geometry consumer without replaying the graph.

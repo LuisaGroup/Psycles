@@ -19,6 +19,7 @@ struct SurfaceAttributeDemand {
 
 struct GeometryAttributeResidency {
     SurfaceAttributeDemand demand;
+    bool generated_needed{true};
 
     [[nodiscard]] bool contains(std::uint64_t id) const noexcept {
         return demand.contains(id);

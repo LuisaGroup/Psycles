@@ -324,7 +324,8 @@ collect_triangle_instances_with_surface_materials(
         const auto is_curve =
             scene.curve_geometries.contains(instance.geometry);
         const auto geometry = scene.geometries.find(instance.geometry);
-        if (!is_curve && geometry != scene.geometries.end()) {
+        if (!instance.hidden_in_primary_tlas &&
+            !is_curve && geometry != scene.geometries.end()) {
             auto [slots, inserted] =
                 triangle_slot_images.try_emplace(instance.geometry);
             if (inserted) {
@@ -435,7 +436,8 @@ build_cycles_instance_intersection_plan(
             geometry_iter != scene.geometries.end()) {
             const auto &geometry = geometry_iter->second;
             auto blocked = geometry.uses_adaptive_subdivision ||
-                           !instance.motion.empty();
+                           !instance.motion.empty() ||
+                           instance.hidden_in_primary_tlas;
             for (const auto material : geometry.material_slots) {
                 blocked |= material_blocks_static_transform(
                     scene, material, surface_bssrdf_materials);

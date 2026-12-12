@@ -3,6 +3,8 @@
 #include "cycles_shader_identity.h"
 #include "path_kernel_primitive_material.h"
 
+#include <psycles/luisa/cycles_svm.h>
+
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
@@ -40,12 +42,12 @@ public:
   CurveControlPoints emit_control_points(
       const std::shared_ptr<LuisaSceneData> &scene,
       const CurveSegmentMetadata &metadata) const noexcept override {
-    const auto keys = scene->heap->buffer<luisa::float4>(
-        metadata.geometry.bindless_base + 1u);
-    return {.before = keys.read(metadata.segment.key_before),
-            .begin = keys.read(metadata.segment.key_begin),
-            .end = keys.read(metadata.segment.key_end),
-            .after = keys.read(metadata.segment.key_after)};
+    const auto cobj = select(
+        metadata.instance_id, metadata.instance.cycles_object_index,
+        metadata.instance.cycles_object_index !=
+            cycles_shader_identity::invalid_index);
+    return load_curve_control_points(
+        scene, metadata.geometry.bindless_base, cobj, metadata.segment);
   }
 
   CurvePrimitiveContext
@@ -60,7 +62,9 @@ public:
     auto material = _material->emit(
         scene, curve.metadata.instance_id, curve.metadata.instance,
         curve.metadata.geometry, material_slot, false);
-    UInt cycles_primitive_index = curve.metadata.segment.cycles_curve_index;
+    UInt cycles_primitive_index =
+        curve.metadata.geometry.cycles_primitive_offset +
+        curve_segment_curve_index(curve.metadata.segment);
     return {.curve = std::move(curve),
             .material_slot = std::move(material_slot),
             .material_binding = std::move(material.binding),
@@ -100,6 +104,38 @@ VolumeStackEntry CurvePrimitiveContext::volume_stack_entry() const noexcept {
           .instance_id = curve.metadata.instance_id,
           .sample_method = material_binding.volume_sampling,
           .valid = valid};
+}
+
+CurveControlPoints load_curve_control_points(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    Expr<std::uint32_t> bindless_base,
+    Expr<std::uint32_t> cycles_object_index,
+    const Var<CurveSegmentGpu> &segment) noexcept {
+  const auto key_before = curve_segment_key_before(segment);
+  const auto key_end = curve_segment_key_end(segment);
+  const auto key_after = curve_segment_key_after(segment);
+  if (scene != nullptr && scene->cycles_svm != nullptr &&
+      scene->cycles_svm->geometry != nullptr &&
+      scene->cycles_svm->objects != nullptr) {
+    const auto pos_offset =
+        scene->cycles_svm->objects->object_buffer
+            ->read(cycles_object_index)
+            .position_offset.cast<luisa::uint>();
+    const auto load_key = [&](Expr<luisa::uint> k) noexcept -> Float4 {
+      const auto p =
+          scene->cycles_svm->geometry->curve_key_buffer->read(pos_offset + k);
+      return make_float4(p.x, p.y, p.z, p.w);
+    };
+    return {.before = load_key(key_before),
+            .begin = load_key(segment.key_begin),
+            .end = load_key(key_end),
+            .after = load_key(key_after)};
+  }
+  const auto keys = scene->heap->buffer<luisa::float4>(bindless_base + 1u);
+  return {.before = keys.read(key_before),
+          .begin = keys.read(segment.key_begin),
+          .end = keys.read(key_end),
+          .after = keys.read(key_after)};
 }
 
 std::shared_ptr<const CurvePrimitiveComponent>

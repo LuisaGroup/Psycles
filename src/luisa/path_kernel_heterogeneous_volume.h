@@ -83,6 +83,7 @@ class PathHeterogeneousVolumeComponent {
 std::unique_ptr<PathHeterogeneousVolumeComponent>
 make_path_heterogeneous_volume_component(
     std::shared_ptr<LuisaSceneData> scene,
-    std::shared_ptr<const VolumeMajorantRuntime> majorants);
+    std::shared_ptr<const VolumeMajorantRuntime> majorants,
+    std::size_t phase_capacity = maximum_volume_phase_closures);
 
 }// namespace psycles::luisa_backend::detail

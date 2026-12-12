@@ -8,6 +8,7 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
+#include "detail/partition_heat.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_internal.h"
 
@@ -18,7 +19,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -36,6 +39,103 @@ void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error{std::string{msg}};
   }
+}
+
+void test_partition_heat() {
+  using b::detail::plan_partition_heat;
+  using Indices = std::vector<std::uint32_t>;
+  // Directory IDs deliberately differ from spatial order. Pages 1 and 3
+  // have identical heat per record, and page 6 has no observed queries.
+  c::InstancedPartitionSet set;
+  set.cells = {{.first_record = 9, .record_count = 4},
+               {.first_record = 2, .record_count = 3},
+               {.first_record = 14, .record_count = 2},
+               {.first_record = 0, .record_count = 2},
+               {.first_record = 5, .record_count = 4},
+               {.first_record = 13, .record_count = 1},
+               {.first_record = 16, .record_count = 3}};
+  set.records.resize(19);
+  constexpr std::array<std::uint64_t, 7> heat{40, 300, 8, 200, 500, 8, 0};
+  Indices order, starts;
+  require(plan_partition_heat(set, 3, 7, heat, order, starts) &&
+              order == Indices{4, 3, 5, 1, 0, 2, 6} && starts == Indices{0, 7, 14, 19},
+          "heat ranking, spatial tie, whole-page fit or balanced cold split failed");
+  require(plan_partition_heat(set, 1, 19, heat, order, starts) &&
+              order == Indices{3, 1, 4, 0, 5, 2, 6} && starts == Indices{0, 19},
+          "single bank changed the original spatial ordering");
+  auto large = heat;
+  large[2] = 1ull << 63u;
+  large[3] = large[2] - 1u;
+  require(plan_partition_heat(set, 2, 2, large, order, starts) &&
+              !order.empty() && order.front() == 2u,
+          "64-bit heat comparison overflowed or rounded distinct densities to a tie");
+
+  for (std::uint32_t banks = 2; banks <= set.cells.size(); ++banks) {
+    for (std::uint32_t target = 1; target <= set.records.size() + 1; ++target) {
+      require(plan_partition_heat(set, banks, target, heat, order, starts) &&
+                  starts.size() == banks + 1 && starts.front() == 0 && starts[1] <= target &&
+                  starts.back() == set.records.size() && order.size() == set.cells.size(),
+              "feasible heat layout failed or exceeded its budget");
+      std::vector<bool> seen(set.cells.size());
+      std::size_t cursor = 0;
+      std::uint32_t offset = 0, previous_end = 0;
+      for (std::uint32_t bank = 0; bank < banks; ++bank) {
+        require(starts[bank] < starts[bank + 1] &&
+                    starts[bank + 1] - starts[bank] <= (1u << 22u),
+                "empty or oversized bank");
+        while (offset < starts[bank + 1]) {
+          require(cursor < order.size(), "page order ended before the bank boundary");
+          const auto page = order[cursor++];
+          require(page < seen.size() && !seen[page], "invalid or repeated page");
+          seen[page] = true;
+          const auto &cell = set.cells[page];
+          if (bank) {
+            require(cell.first_record >= previous_end, "cold pages lost spatial order");
+            previous_end = cell.first_record + cell.record_count;
+          }
+          offset += cell.record_count;
+        }
+        require(offset == starts[bank + 1], "bank boundary split a page");
+      }
+      require(cursor == set.cells.size(), "heat layout omitted a page");
+    }
+  }
+
+  const auto saved_order = order, saved_starts = starts;
+  const auto reject = [&](const c::InstancedPartitionSet &input, std::uint32_t banks,
+                          std::uint64_t target, std::span<const std::uint64_t> counts) {
+    require(!plan_partition_heat(input, banks, target, counts, order, starts) &&
+                order == saved_order && starts == saved_starts,
+            "invalid heat plan accepted or prior layout overwritten");
+  };
+  reject(set, 0, 7, heat);
+  reject(set, 8, 7, heat);
+  reject(set, 1, 18, heat);
+  reject(set, 3, 0, heat);
+  reject(set, 3, 7, {});
+  reject(set, 3, 7, std::span{heat}.first(6));
+  auto sparse = heat;
+  sparse.fill(0);
+  reject(set, 3, 7, sparse);
+  sparse[4] = 1;
+  reject(set, 3, 3, sparse); // The only hot page needs four records.
+  require(!plan_partition_heat(set, 3, 7, heat, order, order) && order == saved_order,
+          "aliased output buffers corrupted the existing plan");
+  auto bad = set;
+  bad.cells[1].first_record = 1; // overlap
+  reject(bad, 3, 7, heat);
+  bad.cells[1].first_record = 3; // gap
+  reject(bad, 3, 7, heat);
+  bad.cells[1] = set.cells[1];
+  bad.cells[6].record_count = 0;
+  reject(bad, 3, 7, heat);
+  bad.cells[6].record_count = std::numeric_limits<std::uint32_t>::max();
+  reject(bad, 3, 7, heat);
+  bad.cells[6] = set.cells[6];
+  bad.records.pop_back();
+  reject(bad, 3, 7, heat);
+  bad.records.resize(20);
+  reject(bad, 3, 7, heat);
 }
 
 struct ScopedTempDir {
@@ -294,6 +394,51 @@ void attach_orthographic_camera(c::SceneSnapshot &scene, float z, float scale) {
   return scene;
 }
 
+// Orthographic rays see only the floor. Its shadow rays to the +Z distant
+// light cross six tinted sheets, three sheets, or six real holes. All sheet
+// BLASes have overlapping bounds because each includes an off-screen triangle.
+[[nodiscard]] c::SceneSnapshot make_layered_shadow_scene() {
+  c::SceneSnapshot scene;
+  const c::MaterialId white{1u};
+  const c::MaterialId tint{2u};
+  scene.materials.emplace(white, make_diffuse_material("White receiver", {1, 1, 1}, 0u));
+  c::ShaderGraph graph;
+  const auto transparent = graph.add_node(psycles::compiler::node_type::transparent_bsdf, "Tint");
+  require(graph.set_input(transparent, "Color", c::SocketValue::color({0.9f, 0.8f, 0.7f})),
+          "failed to set transparent shadow tint");
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{transparent, "Closure"});
+  scene.materials.emplace(tint, c::MaterialDesc{.name = "Tinted shadow sheet", .shader = std::move(graph),
+      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+  const auto add = [&](std::uint32_t id, c::TriangleMeshDesc mesh, std::uint32_t visibility) {
+    scene.geometries.emplace(c::GeometryId{id}, std::move(mesh));
+    scene.instances.emplace(c::InstanceId{id}, c::InstanceDesc{.geometry = c::GeometryId{id},
+        .visibility_mask = visibility, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = id - 1u}});
+  };
+  add(1u, make_grid_mesh(0, 0, 0, 2.1f, 2.1f, 2u, 2u, white), c::all_ray_visibility);
+  const auto shadow = c::visibility_bit(c::RayVisibility::shadow);
+  for (std::uint32_t layer = 0u; layer < 6u; ++layer) {
+    const float z = 0.35f + 0.20f * layer;
+    const std::uint32_t subdivisions = layer < 4u ? 32u : 8u;
+    auto mesh = make_grid_mesh(0, 0, z, 2.0f, 2.0f, subdivisions, subdivisions, tint);
+    std::erase_if(mesh.triangles, [&](const auto &tri) {
+      const auto &corner = mesh.positions[tri[0]];
+      return corner.x >= 1.0f || ((layer & 1u) && corner.y >= 0.5f);
+    });
+    const auto end = static_cast<std::uint32_t>(mesh.positions.size());
+    // All bounds overlap initially. After shading four hits, advancing the
+    // exact ray interval past the fourth sheet also clears its proxy bounds.
+    mesh.positions.insert(mesh.positions.end(), {{3, 3, 0.1f}, {3.5f, 3, z}, {3, 3.5f, z}});
+    mesh.triangles.push_back({end, end + 1u, end + 2u});
+    mesh.triangle_material_slots.assign(mesh.triangles.size(), 0u);
+    add(layer + 2u, std::move(mesh), shadow);
+  }
+  add(8u, make_grid_mesh(-0.875f, 0, 1.7f, 1.125f, 2.0f, 2u, 2u, white), shadow);
+  scene.lights.emplace(c::LightId{1u}, c::LightDesc{.name = "Distant white", .type = c::LightType::distant,
+      .color = {1, 1, 1}, .power = 3.0f, .cycles_compat = c::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 8u}});
+  attach_orthographic_camera(scene, 5.0f, 4.0f);
+  return scene;
+}
+
 struct RenderOutcome {
   std::vector<float> pixels;
   b::detail::OocAccelCacheStats stats{};
@@ -305,11 +450,11 @@ struct RenderOutcome {
     b::LuisaPathScheduler scheduler,
     const b::LuisaOocAccelCacheOptions &ooc_opts, std::uint32_t size = 32u,
     std::uint32_t spp = 8u, std::uint32_t max_bounces = 2u,
-    std::uint32_t diffuse_bounces = 1u) {
+    std::uint32_t diffuse_bounces = 1u, std::uint32_t frame_capacity = 4096u) {
   b::LuisaPathTracerOptions opts{
       .next_event_estimation = true,
       .scheduler = scheduler,
-      .wavefront_frame_capacity = 4096u,
+      .wavefront_frame_capacity = frame_capacity,
       .ooc_accel_cache = ooc_opts};
   b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(opts)};
   auto compilation = backend.compile_scene(scene);
@@ -419,6 +564,31 @@ void verify_parity(std::string_view label, const RenderOutcome &ref,
 
 int main(int argc, char **argv) {
   try {
+    test_partition_heat();
+    if (argc == 2 && std::string_view{argv[1]} == "--partition-heat-only") {
+      std::cout << "Partition heat CPU tests passed\n";
+      return EXIT_SUCCESS;
+    }
+    {
+      constexpr std::uint64_t mib = 1ull << 20u;
+      const auto observed = b::detail::ooc_import_capacity(
+          15419u * mib, 12070u * mib, 10435u * mib, 1024u * mib);
+      require(observed.os_hard_cap == 11558u * mib &&
+                  observed.step_import_cap == 128u * mib,
+              "reduced WDDM budget starved import batches");
+      const auto near_peak = b::detail::ooc_import_capacity(
+          15419u * mib, 15419u * mib, 13307u * mib, 1024u * mib);
+      require(near_peak.os_hard_cap == 13371u * mib &&
+                  near_peak.step_import_cap == 32u * mib,
+              "WDDM peak reserve or transient allowance exceeded");
+      const auto low = b::detail::ooc_import_capacity(
+          15419u * mib, 384u * mib, 375u * mib, 1024u * mib);
+      require(low.os_hard_cap == 0ull && low.step_import_cap == 0ull,
+              "low WDDM budget wrapped its available capacity");
+      const auto unknown = b::detail::ooc_import_capacity(0u, 0u, 0u, 64u * mib);
+      require(!unknown.os_hard_cap && unknown.step_import_cap == 64u * mib,
+              "unknown WDDM budget ignored the configured cache budget");
+    }
     const std::string_view backend_name{argc > 1 ? argv[1] : "fallback"};
     const bool is_cpu_embree =
         (backend_name == "fallback" || backend_name == "simd");
@@ -556,11 +726,61 @@ int main(int argc, char **argv) {
           device, overlap_scene, b::LuisaPathScheduler::wavefront_staged, opts);
       std::cout << "  [Test 5 Overlapping Thrash Guard Stats] "
                 << thrash.stats.stats_json() << '\n';
-      require(thrash.stats.thrash_guard_expansions > 0ull ||
-                  thrash.stats.peak_resident_blas_bytes > opts.gpu_budget_bytes,
-              "Test 5: expected co-residency / thrash guard expansion on overlapping AABBs");
+      require(thrash.stats.blas_imports > 0ull && thrash.stats.evictions > 0ull,
+              "Test 5: overlapping AABBs did not exercise import and eviction");
       verify_parity("Test 5 Overlapping Thrash Guard", ref_overlap, thrash,
                     is_cpu_embree);
+    }
+
+    // One primary-ray wave, three intersecting sheets. Every BLAS has the same
+    // bounds and wins a different stripe of the image. Emission isolates closest
+    // traversal from shadow paging. A second red placement uses the same BLAS.
+    {
+      c::SceneSnapshot scene;
+      const std::array<psycles::Vec3f, 3u> colors{{
+          {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+      for (std::uint32_t i = 0u; i < 3u; ++i) {
+        const c::MaterialId mat{i + 1u};
+        const c::GeometryId geom{i + 1u};
+        scene.materials.emplace(mat, make_emission_material("sheet", colors[i], 1.0f, i));
+        auto mesh = make_grid_mesh(0.0f, 0.0f, 0.0f, 1.5f, 1.5f, 48u, 48u, mat);
+        for (auto &p : mesh.positions) {
+          p.z = 0.45f * std::cos((p.x + static_cast<float>(i)) * 2.0943951f);
+        }
+        scene.geometries.emplace(geom, std::move(mesh));
+        scene.instances.emplace(c::InstanceId{i + 1u}, c::InstanceDesc{
+            .geometry = geom, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = i}});
+      }
+      auto second_red = scene.instances.at(c::InstanceId{1u});
+      second_red.transform.elements[12] = 0.35f;
+      second_red.cycles_compat->object_index = 3u;
+      scene.instances.emplace(c::InstanceId{4u}, std::move(second_red));
+      attach_orthographic_camera(scene, 5.0f, 3.5f);
+      const auto ref = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged,
+                                  {}, 32u, 1u, 1u, 0u);
+      b::LuisaOocAccelCacheOptions opts{};
+      opts.enabled = true;
+      opts.gpu_budget_bytes = 64ull * 1024ull;
+      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.initial_resident_limit = 0u;
+      opts.max_imports_per_step = 1u;
+      opts.lru_pin_steps = 0u;
+      const auto paged = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged,
+                                    opts, 32u, 1u, 1u, 0u);
+      std::array<std::size_t, 3u> visible{};
+      for (std::size_t px = 0u; px < ref.pixels.size(); px += 4u) {
+        for (std::size_t channel = 0u; channel < 3u; ++channel) {
+          if (ref.pixels[px + channel] > 0.5f) ++visible[channel];
+        }
+      }
+      std::cout << "  [Primary overlap paging] " << paged.stats.stats_json()
+                << " visible_rgb=" << visible[0] << "," << visible[1] << "," << visible[2] << '\n';
+      require(*std::min_element(visible.begin(), visible.end()) > 20u,
+              "Primary overlap reference must see all three sheets");
+      require(paged.stats.initial_resident_geometries == 0ull && paged.stats.blas_imports == 3ull &&
+                  paged.stats.evictions >= 2ull,
+              "Primary overlap wave must test all three BLASes without reimport");
+      verify_parity("Primary overlap paging", ref, paged, is_cpu_embree);
     }
 
     // Test 6: Megakernel eager warm-start from disk archives.
@@ -583,7 +803,84 @@ int main(int argc, char **argv) {
       verify_parity("Test 6 Megakernel Warm", ref_multi, mega, is_cpu_embree);
     }
 
-    std::cout << "ALL 6 OOC ACCEL TESTS PASSED on " << backend_name << '\n';
+    if (backend_name == "vk") {
+      // The center tile lives only in a partition Sub-TLAS. Its raw BLAS handle
+      // must remain valid even with auxiliary pins disabled and cache eviction.
+      auto scene = multi_scene;
+      auto &tile = scene.instances.at(c::InstanceId{5u});
+      tile.hidden_in_primary_tlas = true;
+      auto part = std::make_shared<c::InstancedPartitionSet>();
+      part->templates.push_back({.template_instance_id = c::InstanceId{5u}, .geometry = tile.geometry});
+      part->cells.push_back({.bounds_min = {-0.6f, -0.6f, -0.1f},
+                             .bounds_max = {0.6f, 0.6f, 0.1f}, .record_count = 1u});
+      part->records.push_back({.transform_3x4 = {1,0,0,0, 0,1,0,0, 0,0,1,0}});
+      scene.partitioned_instances = std::move(part);
+      b::LuisaOocAccelCacheOptions opts{};
+      opts.enabled = true;
+      opts.pin_auxiliary_geometries = false;
+      opts.gpu_budget_bytes = 350ull * 1024ull;
+      opts.max_imports_per_step = 2u;
+      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      const auto result = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged, opts);
+      require(result.stats.required_resident_geometries == 1u &&
+                  result.stats.initial_resident_geometries == 1u && result.stats.evictions > 0u,
+              "Test 7: expected a permanently resident partition template under eviction");
+      verify_parity("Test 7 Required Partition Template", ref_multi, result, false);
+    }
+
+    if (backend_name == "vk") {
+      // A single wave tests a working set larger than the cache. This keeps
+      // repeat requests from separate admissions out of the footprint proof.
+      constexpr auto scheduler = b::LuisaPathScheduler::wavefront_staged;
+      auto scene = make_layered_shadow_scene();
+      auto clear = scene;
+      std::erase_if(clear.instances, [](const auto &entry) { return entry.first != c::InstanceId{1u}; });
+      const auto lit = run_render(device, clear, scheduler, {}, 32u, 1u, 1u, 0u, 1024u);
+      const auto eager = run_render(device, scene, scheduler, {}, 32u, 1u, 1u, 0u, 1024u);
+      std::array<std::size_t, 4u> regions{};
+      for (std::size_t p = 0u; p < eager.pixels.size(); p += 4u) {
+        if (lit.pixels[p] < 1e-3f) continue;
+        // Linear green transmittance through one sheet is 0.8. Six hits
+        // necessarily span two Cycles four-hit shadow batches.
+        const float ratio = eager.pixels[p + 1u] / lit.pixels[p + 1u];
+        if (ratio < 0.001f) ++regions[0];
+        if (std::abs(ratio - 1.0f) < 0.01f) ++regions[1];
+        if (std::abs(ratio - std::pow(0.8f, 3)) < 0.01f) ++regions[2];
+        if (std::abs(ratio - std::pow(0.8f, 6)) < 0.01f) ++regions[3];
+      }
+      std::cout << "  [Test 8 shadow regions] blocked=" << regions[0] << " holes=" << regions[1]
+                << " three=" << regions[2] << " six=" << regions[3] << std::endl;
+      require(*std::min_element(regions.begin(), regions.end()) >= 24u,
+              "Test 8: eager render did not distinguish opaque, clear, three- and six-hit regions");
+
+      // The opaque slab is now reachable only through the partition Sub-TLAS.
+      auto &blocker = scene.instances.at(c::InstanceId{8u});
+      blocker.hidden_in_primary_tlas = true;
+      auto part = std::make_shared<c::InstancedPartitionSet>();
+      part->templates.push_back({.template_instance_id = c::InstanceId{8u}, .geometry = blocker.geometry,
+                                 .ray_visibility = blocker.visibility_mask});
+      part->cells.push_back({.bounds_min = {-2, -2, 1.69f}, .bounds_max = {0.25f, 2, 1.71f},
+                             .record_count = 1u});
+      part->records.push_back({.transform_3x4 = {1,0,0,0, 0,1,0,0, 0,0,1,0}});
+      scene.partitioned_instances = std::move(part);
+      b::LuisaOocAccelCacheOptions opts{};
+      opts.enabled = true;
+      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.initial_resident_limit = 0u;
+      opts.pin_auxiliary_geometries = false;
+      opts.gpu_budget_bytes = 24ull * 1024ull;
+      opts.max_imports_per_step = 1u;
+      opts.lru_pin_steps = 0u;
+      const auto paged = run_render(device, scene, scheduler, opts, 32u, 1u, 1u, 0u, 1024u);
+      std::cout << "  [Test 8 queued shadow paging] " << paged.stats.stats_json() << std::endl;
+      require(paged.stats.required_resident_geometries == 1u && paged.stats.initial_resident_geometries == 1u &&
+                  paged.stats.aux_service_passes >= 6u && paged.stats.evictions > 0u &&
+                  paged.stats.peak_resident_blas_bytes * 2u < paged.stats.total_unpacked_blas_bytes,
+              "Test 8: queued shadow failed to page and evict the sheets under a bounded working set");
+      verify_parity("Test 8 queued transparent shadow", eager, paged, false);
+    }
+
+    std::cout << "ALL OOC ACCEL TESTS PASSED on " << backend_name << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &e) {
     std::cerr << "FAILED: " << e.what() << '\n';

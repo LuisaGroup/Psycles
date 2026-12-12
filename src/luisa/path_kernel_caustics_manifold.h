@@ -106,21 +106,27 @@ struct CausticsTaskEvaluator {
       Float3 *out_diffuse_weight = nullptr,
       Float3 *out_glossy_weight = nullptr,
       const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
+      const SampledSpectrum *ext_light_shader = nullptr,
+      luisa::compute::UInt *vt_miss_page = nullptr,
+      luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept;
 
   void evaluate_and_accumulate(
       const FilmAccumulator &film,
       const Var<CausticTaskCall> &task,
       const Var<RenderKernelParameters> &parameters,
       const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
+      const SampledSpectrum *ext_light_shader = nullptr,
+      luisa::compute::UInt *vt_miss_page = nullptr,
+      luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept;
 
   void evaluate_and_accumulate_atomic(
       const Var<CausticTaskCall> &task,
       const DirectLightTaskFilm &film,
       const Var<RenderKernelParameters> &parameters,
       const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr) const noexcept;
+      const SampledSpectrum *ext_light_shader = nullptr,
+      luisa::compute::UInt *vt_miss_page = nullptr,
+      luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept;
 
   void evaluate_and_accumulate_sample(
       PathSampleContext &sample,

@@ -1,4 +1,5 @@
 #include "virtual_texture_cache.h"
+#include "detail/cache_queue_trace.h"
 #include "detail/virtual_texture_cache_detail.h"
 
 #include "cycles_texture_sampling.h"
@@ -9,7 +10,9 @@
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -17,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <numeric>
 #include <tuple>
@@ -247,7 +251,7 @@ void vt_build_ptex_source_layout(
   const std::uint32_t nfaces = nfaces_i > 0 ? static_cast<std::uint32_t>(nfaces_i) : 0u;
   const int nch = std::max(tx->numChannels(), 1);
   const int alpha_ch = tx->alphaChannel();
-  const bool iso_mips = (mip_mode == LuisaTextureMipMode::isotropic);
+  const bool iso_mips = luisa_texture_mip_mode_uses_mipmaps(mip_mode);
 
   out_layout.face_offset = static_cast<std::uint32_t>(ptex_faces.size());
   out_layout.face_count = nfaces;
@@ -560,7 +564,7 @@ bool vt_probe_ptex_metadata(
 #endif
 }
 
-void vt_pack_ptex_page(
+bool vt_pack_ptex_page(
     PtexHostContext &ptex_ctx,
     std::span<const std::string> source_paths,
     const PtexPageDesc &page_desc,
@@ -570,7 +574,8 @@ void vt_pack_ptex_page(
     std::uint32_t border,
     VtTileFormat fmt,
     std::span<std::uint8_t> dst_bytes,
-    Ptex::PtexTexture *preopened_tx) noexcept {
+    VtPtexTexture *preopened_tx,
+    std::string *error_out) noexcept {
   vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
 #ifndef PSYCLES_HAS_PTEX
   static_cast<void>(ptex_ctx);
@@ -580,14 +585,22 @@ void vt_pack_ptex_page(
   static_cast<void>(logical_tile_size);
   static_cast<void>(border);
   static_cast<void>(preopened_tx);
+  if (error_out != nullptr) {
+    *error_out = "Ptex support is disabled in this build.";
+  }
+  return false;
 #else
   if (page_desc.source_index >= source_paths.size()) {
-    return;
+    if (error_out != nullptr) {
+      *error_out = "Ptex source index out of range (" +
+                   std::to_string(page_desc.source_index) + ").";
+    }
+    return false;
   }
+  const std::string &path_str = source_paths[page_desc.source_index];
   Ptex::PtexTexture *tx = preopened_tx;
   bool owns_tx = false;
   if (tx == nullptr) {
-    const std::string &path_str = source_paths[page_desc.source_index];
     Ptex::String err;
     Ptex::PtexCache *cache = nullptr;
     {
@@ -600,10 +613,21 @@ void vt_pack_ptex_page(
     tx = cache != nullptr ? cache->get(path_str.c_str(), err)
                           : Ptex::PtexTexture::open(path_str.c_str(), err, false);
     if (tx == nullptr) {
-      return;
+      if (error_out != nullptr) {
+        *error_out = "Failed to open Ptex '" + path_str + "': " + err.c_str();
+      }
+      return false;
     }
     owns_tx = true;
   }
+  bool pack_ok = true;
+  auto fail_pack = [&](std::string_view reason) noexcept {
+    pack_ok = false;
+    if (error_out != nullptr && error_out->empty()) {
+      *error_out = "Failed packing Ptex '" + path_str + "': " +
+                   std::string(reason);
+    }
+  };
   struct TxGuard {
     Ptex::PtexTexture *p{nullptr};
     bool owns{false};
@@ -736,6 +760,7 @@ void vt_pack_ptex_page(
 
   auto read_texel_from_buf = [&](CachedFaceData &fd, int x, int y) noexcept -> RgbaVal {
     if (fd.fd == nullptr) {
+      fail_pack("null face data");
       return RgbaVal{};
     }
     const int w = 1 << fd.ulog2;
@@ -777,6 +802,7 @@ void vt_pack_ptex_page(
       }
     }
     if (p == nullptr) {
+      fail_pack("null tile/texel data");
       return RgbaVal{};
     }
     RgbaVal out;
@@ -858,10 +884,16 @@ void vt_pack_ptex_page(
     const int h = 1 << vl2;
     if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
       auto *fd = get_face(f, ul2, vl2);
+      if (fd == nullptr) {
+        fail_pack("missing shelf face");
+      }
       return fd != nullptr ? read_texel_from_buf(*fd, gx, gy) : RgbaVal{};
     }
     if (hop >= 2) {
       auto *fd = get_face(f, ul2, vl2);
+      if (fd == nullptr) {
+        fail_pack("missing bordered face");
+      }
       return fd != nullptr ? read_texel_from_buf(*fd, std::clamp(gx, 0, w - 1),
                                                  std::clamp(gy, 0, h - 1))
                            : RgbaVal{};
@@ -1024,7 +1056,10 @@ void vt_pack_ptex_page(
       const auto &slot = shelf_slots[si];
       const int w = 1 << slot.ulog2;
       const int h = 1 << slot.vlog2;
-      static_cast<void>(get_face(static_cast<int>(slot.face_id), slot.ulog2, slot.vlog2));
+      if (get_face(static_cast<int>(slot.face_id), slot.ulog2, slot.vlog2) ==
+          nullptr) {
+        fail_pack("failed to load shelf face");
+      }
       for (int ly = -1; ly <= h; ++ly) {
         const std::uint32_t py = static_cast<std::uint32_t>(
             static_cast<int>(slot.inner_y) + ly);
@@ -1039,8 +1074,11 @@ void vt_pack_ptex_page(
       }
     }
   } else {
-    static_cast<void>(get_face(
-        static_cast<int>(page_desc.face_id), page_desc.ulog2, page_desc.vlog2));
+    if (get_face(
+            static_cast<int>(page_desc.face_id), page_desc.ulog2,
+            page_desc.vlog2) == nullptr) {
+      fail_pack("failed to load tiled face");
+    }
     const int base_x = static_cast<int>(page_desc.tile_x * logical_tile_size) -
                        static_cast<int>(border);
     const int base_y = static_cast<int>(page_desc.tile_y * logical_tile_size) -
@@ -1056,8 +1094,242 @@ void vt_pack_ptex_page(
       }
     }
   }
+  return pack_ok;
 #endif
 }
+
+void VtPtexHintCache::join() noexcept {
+  if (coordinator.joinable()) {
+    const auto t0 = std::chrono::steady_clock::now();
+    coordinator.join();
+    wait_ms = std::chrono::duration<double, std::milli>(
+                  std::chrono::steady_clock::now() - t0).count();
+  }
+}
+
+bool VtPtexHintCache::copy_if_ready(
+    std::uint32_t page, std::span<std::uint8_t> dst) noexcept {
+  lookups.fetch_add(1u, std::memory_order_relaxed);
+  const auto it = std::lower_bound(
+      tiles.begin(), tiles.end(), page,
+      [](const Tile &tile, std::uint32_t id) { return tile.page < id; });
+  if (it == tiles.end() || it->page != page ||
+      it->bytes == 0u || it->bytes != dst.size()) {
+    return false;
+  }
+  std::memcpy(dst.data(), data.get() + it->offset, it->bytes);
+  hits.fetch_add(1u, std::memory_order_relaxed);
+  return true;
+}
+
+namespace {
+using HintFile = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+using HintHeader = std::array<std::uint32_t, 8u>;
+
+void init_ptex_reuse(VirtualTextureCache::Impl &vt) noexcept {
+  const auto *env = std::getenv("PSYCLES_VT_REUSE_MIB");
+  if (!env || !*env) { return; }
+  std::uint32_t mib{};
+  const auto *end = env + std::strlen(env);
+  const auto parsed = std::from_chars(env, end, mib);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || mib > 2048u) {
+    LUISA_WARNING("PSYCLES_VT_REUSE_MIB expects 0..2048, ignoring invalid value.");
+    return;
+  }
+  if (!mib) { return; }
+  if (vt._options.enable_async_worker ||
+      vt._options.prepack_mode != LuisaVirtualTexturePrepackMode::off ||
+      vt.has_fatal_error() || vt._ptex_pages.empty() ||
+      std::none_of(vt._sources.begin(), vt._sources.end(), [](const auto &s) {
+        return s.is_ptex && !s.load_failed && s.ptex_format == VtTileFormat::rgba8;
+      })) {
+    LUISA_INFO("PSYCLES_VT_REUSE_MIB skipped (requires synchronous RGBA8 Ptex without prepack).");
+    return;
+  }
+  using Cache = VtPtexReuseCache;
+  const auto bytes = static_cast<std::size_t>(mib) << 20u;
+  const auto tile_bytes = vt_tile_format_bytes(vt._physical_tile_size, VtTileFormat::rgba8);
+  const auto set_bytes = sizeof(Cache::Set) + Cache::ways * tile_bytes;
+  const auto sets = std::min((bytes - sizeof(Cache)) / set_bytes,
+                             1u + (vt._ptex_pages.size() - 1u) / Cache::ways);
+  if (!sets || !tile_bytes) {
+    LUISA_WARNING("PSYCLES_VT_REUSE_MIB too small for one set, using demand packing.");
+    return;
+  }
+  try {
+    auto cache = std::make_unique<Cache>();
+    cache->set_count = sets;
+    cache->tile_bytes = tile_bytes;
+    cache->allocated_bytes = sizeof(Cache) + sets * set_bytes;
+    cache->sets = std::make_unique<Cache::Set[]>(sets);
+    // Only successful packs publish a tag. No need to fault in unused slots.
+    cache->data.reset(new std::uint8_t[sets * Cache::ways * tile_bytes]);
+    vt._stats.host_allocated_vt_bytes += cache->allocated_bytes;
+    vt._ptex_reuse = std::move(cache);
+  } catch (...) {
+    LUISA_WARNING("PSYCLES_VT_REUSE_MIB allocation failed, using demand packing.");
+  }
+}
+
+// Header followed by strictly increasing global page IDs. No pixels or page
+// descriptions come from disk. Even a stale hint only selects current pages.
+HintHeader hint_header(const VirtualTextureCache::Impl &vt,
+                       std::uint32_t count) noexcept {
+  return {0x48545650u, 1u, static_cast<std::uint32_t>(vt._pages.size()),
+          vt._physical_tile_size, vt._logical_tile_size, vt._tile_border,
+          static_cast<std::uint32_t>(vt._options.mip_mode), count};
+}
+
+HintFile open_hint_file(const char *file, bool create) {
+  const std::filesystem::path path{file};
+  std::FILE *fp = nullptr;
+  if (path.is_absolute() && (create || std::filesystem::is_regular_file(path))) {
+#ifdef _WIN32
+    static_cast<void>(_wfopen_s(&fp, path.c_str(), create ? L"wbx" : L"rb"));
+#else
+    fp = std::fopen(path.c_str(), create ? "wbx" : "rb");
+#endif
+  }
+  return HintFile{fp, &std::fclose};
+}
+
+bool save_ptex_hints(const VirtualTextureCache::Impl &vt, const char *file) noexcept {
+  try {
+    if (vt.has_fatal_error() || vt._pages.size() != vt._page_ever_loaded.size()) {
+      return false;
+    }
+    std::vector<std::uint32_t> ids;
+    for (std::size_t i = 0; i < vt._page_ever_loaded.size(); ++i) {
+      if (vt._page_ever_loaded[i] && vt._pages[i].is_ptex) {
+        ids.push_back(static_cast<std::uint32_t>(i));
+        if (ids.size() == VtPtexHintCache::max_pages) {
+          break;
+        }
+      }
+    }
+    if (ids.empty()) {
+      return false;
+    }
+    auto fp = open_hint_file(file, true);
+    if (!fp) {
+      return false;
+    }
+    const auto header = hint_header(vt, static_cast<std::uint32_t>(ids.size()));
+    if (std::fwrite(header.data(), sizeof(header[0]), header.size(), fp.get()) != header.size() ||
+        std::fwrite(ids.data(), sizeof(ids[0]), ids.size(), fp.get()) != ids.size() ||
+        std::fclose(fp.release()) != 0) {
+      return false;
+    }
+    LUISA_INFO("PSYCLES_VT_HINTS_OUT pages={} file={}", ids.size(), file);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+void pack_ptex_hints(VirtualTextureCache::Impl &vt, VtPtexHintCache &hints) noexcept {
+  const auto t0 = std::chrono::steady_clock::now();
+  std::atomic<std::size_t> next{};
+  auto pack = [&]() noexcept {
+    for (;;) {
+      const auto i = next.fetch_add(1u, std::memory_order_relaxed);
+      if (i >= hints.tiles.size()) {
+        return;
+      }
+      auto &tile = hints.tiles[i];
+      const auto &pm = vt._pages[tile.page];
+      if (!vt_pack_ptex_page(
+              vt._ptex_ctx, vt._ptex_source_paths, vt._ptex_pages[pm.ptex_page_index],
+              vt._ptex_shelf_slots, vt._physical_tile_size, vt._logical_tile_size,
+              vt._tile_border, pm.format,
+              {hints.data.get() + tile.offset, tile.bytes}, nullptr, nullptr)) {
+        tile.bytes = 0u;
+      }
+    }
+  };
+  // Do not take the global parallel_for submit lock during geometry setup.
+  // The coordinator also packs pages and joins its private team before return.
+  const auto limit = std::min<std::size_t>(
+      hints.tiles.size(), std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 8u));
+  {
+    std::vector<std::jthread> team;
+    try {
+      for (std::size_t i = 1; i < limit; ++i) {
+        team.emplace_back(pack);
+      }
+    } catch (...) {
+      // Continue with the workers successfully started.
+    }
+    hints.workers = team.size() + 1u;
+    pack();
+  }
+  for (const auto &tile : hints.tiles) {
+    hints.packed_pages += tile.bytes != 0u;
+  }
+  hints.work_ms = std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - t0).count();
+}
+
+bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept {
+  try {
+    if (vt._options.enable_async_worker || vt._prepack_cache || !vt._has_ptex_images ||
+        vt._options.prepack_mode != LuisaVirtualTexturePrepackMode::off ||
+        vt.has_fatal_error()) {
+      return false;
+    }
+    auto fp = open_hint_file(file, false);
+    HintHeader header{};
+    if (!fp || std::fread(header.data(), sizeof(header[0]), header.size(), fp.get()) != header.size() ||
+        !header.back() || header.back() > VtPtexHintCache::max_pages ||
+        header.back() > vt._pages.size() || header != hint_header(vt, header.back())) {
+      return false;
+    }
+    std::vector<std::uint32_t> ids(header.back());
+    if (std::fread(ids.data(), sizeof(ids[0]), ids.size(), fp.get()) != ids.size() ||
+        std::fgetc(fp.get()) != EOF || std::ferror(fp.get())) {
+      return false;
+    }
+    auto cache = std::make_unique<VtPrepackedPageCache>();
+    cache->ptex_hints = std::make_unique<VtPtexHintCache>();
+    auto &hints = *cache->ptex_hints;
+    hints.requested_pages = ids.size();
+    hints.tiles.reserve(ids.size());
+    const auto index_bytes = hints.tiles.capacity() * sizeof(VtPtexHintCache::Tile);
+    std::size_t bytes = 0u;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      const auto id = ids[i];
+      if (id >= vt._pages.size() || (i && id <= ids[i - 1u])) {
+        return false;
+      }
+      const auto &pm = vt._pages[id];
+      if (!pm.is_ptex || pm.ptex_page_index >= vt._ptex_pages.size() ||
+          pm.pool_index >= vt._pools.size() ||
+          (pm.format != VtTileFormat::rgba8 && pm.format != VtTileFormat::float4)) {
+        continue;
+      }
+      const auto &pool = vt._pools[pm.pool_index].config;
+      if (pool.format != pm.format || !pool.tile_bytes ||
+          pool.tile_bytes != vt_tile_format_bytes(vt._physical_tile_size, pm.format) ||
+          index_bytes + bytes + pool.tile_bytes > VtPtexHintCache::budget_bytes) {
+        continue;
+      }
+      hints.tiles.push_back({id, static_cast<std::uint32_t>(bytes), pool.tile_bytes});
+      bytes += pool.tile_bytes;
+    }
+    if (!bytes) {
+      return false;
+    }
+    hints.data.reset(new std::uint8_t[bytes]);
+    hints.allocated_bytes = index_bytes + bytes;
+    hints.coordinator = std::jthread([&vt, &hints] { pack_ptex_hints(vt, hints); });
+    vt._stats.host_allocated_vt_bytes += hints.allocated_bytes;
+    vt._prepack_cache = std::move(cache);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+} // namespace
 
 void vt_init_pool_geometry(
     luisa::compute::Device &device,
@@ -1083,6 +1355,7 @@ public:
   using CollectShader = VirtualTextureCache::Impl::CollectShaderEntry;
 
 private:
+  CacheQueueTrace _queue_trace;
   std::shared_ptr<VirtualTextureCache> _cache;
   bool _use_fast_field_read{false};
   std::uint32_t _field_index{0u};
@@ -1102,6 +1375,7 @@ private:
                                  luisa::uint, luisa::uint>
       *_cached_shader{nullptr};
   const VirtualTextureCache::FilterReadyShader *_cached_filter_shader{nullptr};
+  bool _defer_service{true};
 
 public:
   VtWavefrontExtensionHandler(
@@ -1134,6 +1408,13 @@ public:
         _fallback_collect_shader{std::move(fallback_collect_shader)},
         _cached_shader{cached_shader},
         _cached_filter_shader{cached_filter_shader} {
+    // In staged mode a deferred VT producer also blocks other deferred
+    // handlers, including instance faults. Test early synchronous service
+    // without changing page contents, residency or the asynchronous path.
+    if (const auto *value = std::getenv("PSYCLES_VT_EARLY_SERVICE");
+        value && std::string_view{value} == "1" && _cache && !_cache->async_worker_enabled()) {
+      _defer_service = false;
+    }
     static_cast<void>(_use_fast_field_read);
     static_cast<void>(_field_index);
     static_cast<void>(_layout);
@@ -1172,7 +1453,7 @@ public:
       bool waiting_for_progress) noexcept override;
 
   [[nodiscard]] bool defer_while_other_queues_nonempty() const noexcept override {
-    return true;
+    return _defer_service;
   }
 
   [[nodiscard]] bool prefer_deferred_entry_drain() const noexcept override {
@@ -1324,10 +1605,11 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
-    const RenderTuningConfig &tuning) {
+    const RenderTuningConfig &tuning,
+    std::vector<std::string> *diagnostics) {
   return std::make_shared<VirtualTextureCache>(
       device, stream, options, probed_images, svm_image_handles,
-      svm_image_bindings, compilation, tuning);
+      svm_image_bindings, compilation, tuning, diagnostics);
 }
 
 VirtualTextureCache::Impl::Impl(
@@ -1338,7 +1620,8 @@ VirtualTextureCache::Impl::Impl(
     std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
-    const RenderTuningConfig &tuning)
+    const RenderTuningConfig &tuning,
+    std::vector<std::string> *diagnostics)
     : _device{std::move(device)},
       _options{options},
       _tuning{tuning},
@@ -1350,8 +1633,20 @@ VirtualTextureCache::Impl::Impl(
       _warp_size{static_cast<std::uint32_t>(_device.compute_warp_size())},
       _upload_event{_device.create_event()},
       _pinned_ext{_device.extension<PinnedMemoryExt>()} {
+  using InitClock = std::chrono::steady_clock;
+  const auto init_start = InitClock::now();
+  const auto init_ms = [](InitClock::time_point begin, InitClock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - begin).count();
+  };
+  const auto init_enabled = [](const char *key) {
+    const auto *value = std::getenv(key);
+    return value && std::string_view{value} == "1";
+  };
+  const bool parallel_probe = init_enabled("PSYCLES_PARALLEL_COMPILE");
+  const bool profile_init = parallel_probe || init_enabled("PSYCLES_VRAM_TRACE");
+  double probe_ms = 0.0, layout_ms = 0.0;
   const bool supports_batch_copy =
-      (_device.impl()->query("vk_batch_copy_cmd") == "1");
+      _device.backend_name() == "vk" && _device.impl()->query("vk_batch_copy_cmd") == "1";
   _compression_mode = _options.compression_mode;
   if (_compression_mode != LuisaVirtualTextureCompressionMode::off &&
       !supports_batch_copy) {
@@ -1361,6 +1656,31 @@ VirtualTextureCache::Impl::Impl(
     _compression_mode = LuisaVirtualTextureCompressionMode::off;
   }
   _filtered_advance_enabled = _tuning.vt_filtered_advance;
+  // Each probe opens and releases its own texture. Only immutable input and
+  // disjoint results cross threads. Publish failures and source IDs in the
+  // original sequence, before the serial page layout assigns any offsets.
+  struct Probe {
+    PtexProbedMetadata metadata{};
+    std::string error;
+    bool ok{};
+  };
+  constexpr std::size_t probe_limit = 8u;
+  std::vector<Probe> probes;
+  if (parallel_probe) {
+    const auto begin = InitClock::now();
+    std::vector<std::size_t> indices;
+    for (std::size_t i = 0; i < probed_images.size(); ++i) {
+      if (probed_images[i].is_ptex) { indices.push_back(i); }
+    }
+    probes.resize(indices.size());
+    psycles::parallel_for(indices.size(), [&](std::size_t n) {
+      auto &p = probes[n];
+      p.ok = vt_probe_ptex_metadata(probed_images[indices[n]].source_path,
+                                    p.metadata, &p.error);
+    }, probe_limit);
+    probe_ms = init_ms(begin, InitClock::now());
+  }
+  std::size_t probe_count = 0u;
   _sources.reserve(probed_images.size());
   for (std::size_t i = 0u; i < probed_images.size(); ++i) {
     const auto &src = probed_images[i];
@@ -1391,12 +1711,28 @@ VirtualTextureCache::Impl::Impl(
     entry.is_ptex = src.is_ptex;
     if (entry.is_ptex) {
       entry.decoded = true;
-      PtexProbedMetadata pm{};
-      std::string ptex_err;
-      if (!vt_probe_ptex_metadata(entry.source_path, pm, &ptex_err)) {
+      Probe serial;
+      if (!parallel_probe) {
+        const auto begin = profile_init ? InitClock::now() : InitClock::time_point{};
+        serial.ok = vt_probe_ptex_metadata(entry.source_path, serial.metadata, &serial.error);
+        if (profile_init) { probe_ms += init_ms(begin, InitClock::now()); }
+      }
+      const auto &result = parallel_probe ? probes[probe_count] : serial;
+      ++probe_count;
+      const auto &pm = result.metadata;
+      const bool was_failed = entry.load_failed;
+      if (!result.ok) {
         entry.load_failed = true;
-        LUISA_WARNING("VirtualTextureCache: Ptex probe failed for '{}': {}",
-                      entry.source_path, ptex_err);
+        const std::string msg =
+            "VirtualTextureCache: Ptex probe failed for '" +
+            entry.source_path + "': " + result.error;
+        LUISA_WARNING("{}", msg);
+        if (!was_failed) {
+          if (diagnostics != nullptr) {
+            diagnostics->push_back(msg);
+          }
+          record_fatal_error(msg);
+        }
       } else {
         entry.ptex_face_count = pm.face_count;
         entry.ptex_u_border_mode = pm.u_border_mode;
@@ -1415,6 +1751,7 @@ VirtualTextureCache::Impl::Impl(
         entry.alpha_type, entry.color_space, entry.source_path);
     _sources.push_back(std::move(entry));
   }
+  const auto sources_ready = InitClock::now();
   _bg_source_queued.assign(_sources.size(), 0u);
   _bg_ready_payloads.resize(_sources.size());
 
@@ -1560,7 +1897,7 @@ VirtualTextureCache::Impl::Impl(
     }
     if (src.force_direct) {
       desc.mip_count =
-          (_options.mip_mode == LuisaTextureMipMode::isotropic)
+          luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
               ? vt_compute_mip_count(src.width, src.height)
               : 1u;
       continue;
@@ -1600,7 +1937,7 @@ VirtualTextureCache::Impl::Impl(
     std::uint32_t mip_count{1u};
     std::uint32_t base_page_offset{};
   };
-  const bool use_mips = (_options.mip_mode == LuisaTextureMipMode::isotropic);
+  const bool use_mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
   std::array<std::vector<PendingRangeAlloc>, kVtTileFormatCount>
       allocs_by_format;
   std::array<std::uint32_t, kVtTileFormatCount> pool_index_by_format{};
@@ -1659,13 +1996,19 @@ VirtualTextureCache::Impl::Impl(
         _ptex_source_paths.push_back(src.source_path);
         PtexLayoutBuildResult layout{};
         std::vector<std::string> ptex_diags;
+        const auto begin = profile_init ? InitClock::now() : InitClock::time_point{};
         vt_build_ptex_source_layout(
             _ptex_ctx, pr.source_index, ptex_src_idx, src.source_path,
             _options.mip_mode, _physical_tile_size, _logical_tile_size,
             _ptex_faces, _ptex_mips, _ptex_const_faces, _ptex_pages,
             _ptex_shelf_slots, layout, ptex_diags);
+        if (profile_init) { layout_ms += init_ms(begin, InitClock::now()); }
         for (const auto &d : ptex_diags) {
           LUISA_WARNING("VirtualTextureCache Ptex layout: {}", d);
+          if (diagnostics != nullptr) {
+            diagnostics->push_back(d);
+          }
+          record_fatal_error(d);
         }
         src.ptex_face_offset = layout.face_offset;
         src.ptex_face_count = layout.face_count;
@@ -1805,6 +2148,7 @@ VirtualTextureCache::Impl::Impl(
   _stats.gpu_budget_bytes = options.gpu_cache_budget_bytes;
   _stats.active_compression_mode = _compression_mode;
 
+  const auto cpu_ready = InitClock::now();
   // Partition GPU budget proportionally across all active format pools.
   // Isotropic dual-mip sampling requires at least 2 slots in a pool to hold mip0/mip1 simultaneously.
   const std::uint64_t min_pool_slots =
@@ -1836,11 +2180,13 @@ VirtualTextureCache::Impl::Impl(
       for (std::size_t p = 0u; p < n_pools; ++p) {
         const std::uint64_t tb = _pools[p].config.tile_bytes;
         const std::uint64_t vp = _pools[p].config.virtual_pages;
+        const std::uint64_t pool_share_cap =
+            (options.gpu_cache_budget_bytes / (4ull * n_pools)) /
+            std::max<std::uint64_t>(1ull, tb);
         const std::uint64_t f = std::min<std::uint64_t>(
             vp, std::max<std::uint64_t>(
-                    1ull, std::min<std::uint64_t>(
-                              16ull, (options.gpu_cache_budget_bytes / n_pools) /
-                                         std::max<std::uint64_t>(1ull, 4ull * tb))));
+                    min_pool_slots,
+                    std::min<std::uint64_t>(2048ull, pool_share_cap)));
         min_tiles[p] = f;
         total_floor_bytes += f * tb;
       }
@@ -2052,19 +2398,28 @@ VirtualTextureCache::Impl::Impl(
             luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
       }
     } else if (!_pages.empty() && !_pools.empty()) {
+#if __has_include(<luisa/runtime/dstorage.h>)
+      _dstorage_caps = _device.query_dstorage_capabilities();
+      if (_dstorage_caps.supports_upload) {
+        _dstorage_stream = _device.create_dstorage_stream();
+      }
+#else
       _dstorage_ext = _device.extension<DStorageExt>();
-      if (_dstorage_ext == nullptr) {
+      if (_dstorage_ext != nullptr) {
+        _dstorage_caps = _dstorage_ext->query_capabilities();
+        _dstorage_stream = _dstorage_ext->create_stream();
+      }
+#endif
+      if (!_dstorage_stream) {
         if (_options.dstorage_mode !=
             LuisaVirtualTextureDStorageMode::auto_select) {
           LUISA_WARNING(
-              "VT dstorage_mode={} requires DStorageExt; falling back to off.",
+              "VT dstorage_mode={} requires DStorage upload support; falling back to off.",
               luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
         }
       } else {
-        _dstorage_caps = _dstorage_ext->query_capabilities();
         _stats.dstorage_hardware_direct_io =
             _dstorage_caps.hardware_direct_io;
-        _dstorage_stream = _dstorage_ext->create_stream();
         _dstorage_event = _device.create_event();
         std::size_t n_staging = 0u;
         std::size_t n_direct = 0u;
@@ -2431,11 +2786,7 @@ VirtualTextureCache::Impl::Impl(
          << _demand_hist.copy_from(luisa::span{_host_demand_hist})
          << _aux_demand_hist.copy_from(luisa::span{_host_aux_demand_hist});
 
-  _clear_u32_shader = _device.compile<1>(
-      [](BufferVar<luisa::uint> buf, UInt count) noexcept {
-        const auto x = dispatch_x();
-        $if(x < count) { buf.write(x, 0u); };
-      });
+  _clear_u32_shader = vt_clear::compile(_device);
 
   bool need_b4_shader = false;
   bool need_f4_shader = false;
@@ -2510,7 +2861,7 @@ VirtualTextureCache::Impl::Impl(
         "vt_sample_general"));
     _preflight_demand_callable.emplace(record_preflight_demand_callable(
         _logical_tile_size, "vt_preflight_demand"));
-    if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
+    if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
       _sample_mip_linear_repeat.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
           "vt_sample_mip_linear_repeat"));
@@ -2523,18 +2874,25 @@ VirtualTextureCache::Impl::Impl(
     }
   }
   if (_has_ptex_images) {
-    if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
+    if (_options.mip_mode == LuisaTextureMipMode::anisotropic) {
+      const auto max_aniso = std::max(_options.ptex_max_anisotropy, 1u);
+      _sample_ptex_aniso.emplace(record_ptex_sampler(
+          _physical_tile_size, _tile_border, _logical_tile_size, true,
+          max_aniso, true, "vt_sample_ptex_aniso"));
+      _preflight_ptex_aniso.emplace(record_preflight_ptex_demand_callable(
+          _logical_tile_size, true, max_aniso, "vt_preflight_ptex_aniso"));
+    } else if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
       _sample_ptex_iso.emplace(record_ptex_sampler(
-          _physical_tile_size, _tile_border, _logical_tile_size, true, true,
+          _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, true,
           "vt_sample_ptex_iso"));
       _preflight_ptex_iso.emplace(record_preflight_ptex_demand_callable(
-          _logical_tile_size, true, "vt_preflight_ptex_iso"));
+          _logical_tile_size, true, 1u, "vt_preflight_ptex_iso"));
     } else {
       _sample_ptex_mip0.emplace(record_ptex_sampler(
-          _physical_tile_size, _tile_border, _logical_tile_size, false, true,
+          _physical_tile_size, _tile_border, _logical_tile_size, false, 1u, true,
           "vt_sample_ptex_mip0"));
       _preflight_ptex_mip0.emplace(record_preflight_ptex_demand_callable(
-          _logical_tile_size, false, "vt_preflight_ptex_mip0"));
+          _logical_tile_size, false, 1u, "vt_preflight_ptex_mip0"));
     }
   }
 
@@ -2592,7 +2950,29 @@ VirtualTextureCache::Impl::Impl(
   _profiler = VtProfileRecorder::create(
       _tuning.vt_profile_json_path, _tuning.vt_profile_isolate_pub);
   register_timeline_labels_if_active();
+  const auto before_sync = InitClock::now();
   stream << synchronize();
+  if (profile_init) {
+    const auto ready = InitClock::now();
+    LUISA_INFO(
+        "PSYCLES_VT_INIT_JSON={{\"parallel_probe\":{},\"probe_thread_limit\":{},"
+        "\"sources\":{},\"ptex_probes\":{},\"ptex_layouts\":{},\"ptex_pages\":{},"
+        "\"probe_ms\":{:.3f},\"sources_including_probes_ms\":{:.3f},"
+        "\"ptex_layout_ms\":{:.3f},\"cpu_prepare_ms\":{:.3f},"
+        "\"device_setup_ms\":{:.3f},\"final_sync_ms\":{:.3f},\"wall_ms\":{:.3f}}}",
+        parallel_probe, parallel_probe ? probe_limit : 1u, _sources.size(), probe_count,
+        _ptex_source_paths.size(), _ptex_pages.size(), probe_ms, init_ms(init_start, sources_ready),
+        layout_ms, init_ms(init_start, cpu_ready), init_ms(cpu_ready, before_sync),
+        init_ms(before_sync, ready), init_ms(init_start, ready));
+  }
+  init_ptex_reuse(*this);
+  // All page descriptions are final. Start last so a constructor failure
+  // cannot destroy the Ptex context underneath a background reader.
+  if (const auto *file = std::getenv("PSYCLES_VT_HINTS_IN"); file && *file) {
+    if (!start_ptex_hints(*this, file)) {
+      LUISA_WARNING("PSYCLES_VT_HINTS_IN ignored (unavailable, incompatible or invalid), using demand packing: {}", file);
+    }
+  }
 }
 
 void VirtualTextureCache::Impl::sync_prepack_stats() noexcept {
@@ -2707,10 +3087,14 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
           }
         }
         if (pm.is_ptex && pm.ptex_page_index < _ptex_pages.size()) {
-          vt_pack_ptex_page(
-              _ptex_ctx, _ptex_source_paths, _ptex_pages[pm.ptex_page_index],
-              _ptex_shelf_slots, P, _logical_tile_size, _tile_border,
-              pm.format, std::span<std::uint8_t>{dst, tb});
+          std::string pack_err;
+          if (!vt_pack_ptex_page(
+                  _ptex_ctx, _ptex_source_paths,
+                  _ptex_pages[pm.ptex_page_index], _ptex_shelf_slots, P,
+                  _logical_tile_size, _tile_border, pm.format,
+                  std::span<std::uint8_t>{dst, tb}, nullptr, &pack_err)) {
+            record_fatal_error(pack_err);
+          }
         } else {
           const auto mv = source_mip_view(src, pm.mip_level);
           vt_pack_tile_formatted(
@@ -2845,6 +3229,7 @@ namespace {
 
 bool VtWavefrontExtensionHandler::submit_async(
     const coro::WavefrontCoroExtensionDispatchContext &ctx) noexcept {
+  _queue_trace.dispatch("VT async", ctx);
   return _cache && _cache->submit_async_wavefront_collect(ctx, collect_shader());
 }
 
@@ -2887,6 +3272,7 @@ void VtWavefrontExtensionHandler::publish_async(
 
 void VtWavefrontExtensionHandler::dispatch(
     const coro::WavefrontCoroExtensionDispatchContext &ctx) noexcept {
+  _queue_trace.dispatch("VT", ctx);
   if (_cache) {
     _cache->dispatch_wavefront_collect(ctx, collect_shader());
   }
@@ -2919,7 +3305,7 @@ void VirtualTextureCache::Impl::dispatch_wavefront_collect(
       ctx.command_list != nullptr ? ctx.command_list : &fallback_collect_cmd;
   const auto total_pages = static_cast<luisa::uint>(_pages.size());
   *active_cmd
-      << _clear_u32_shader(_demand_hist, total_pages).dispatch(total_pages)
+      << clear_u32(_demand_hist, total_pages)
       << collect_shader(ctx.frame_buffer, ctx.frame_indices, _demand_hist,
                         ctx.frame_capacity, ctx.frame_count)
              .dispatch(ctx.frame_count);
@@ -3096,19 +3482,20 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
 }
 
 VirtualTextureCache::Impl::~Impl() noexcept {
+  if (_prepack_cache && _prepack_cache->ptex_hints) {
+    _prepack_cache->ptex_hints->join();
+  }
   stop_async_worker();
   stop_bg_decode_workers();
   if (_use_copy_stream && _copy_stream) {
     _copy_stream.synchronize();
   }
   wait_all_upload_fences();
-  if (_dstorage_ext != nullptr) {
+  if (_dstorage_stream) {
     if (_dstorage_event && _dstorage_event.last_fence() > 0ull) {
       _dstorage_event.synchronize();
     }
-    if (_dstorage_stream) {
-      _dstorage_stream.synchronize();
-    }
+    _dstorage_stream.synchronize();
     std::lock_guard lock{_dstorage_mtx};
     _dstorage_files.clear();
   }
@@ -3124,10 +3511,12 @@ VirtualTextureCache::VirtualTextureCache(
     std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
-    const RenderTuningConfig &tuning)
+    const RenderTuningConfig &tuning,
+    std::vector<std::string> *diagnostics)
     : _impl{std::make_unique<Impl>(
           std::move(device), stream, options, probed_images,
-          svm_image_handles, svm_image_bindings, compilation, tuning)} {}
+          svm_image_handles, svm_image_bindings, compilation, tuning,
+          diagnostics)} {}
 
 VirtualTextureCache::~VirtualTextureCache() noexcept = default;
 
@@ -3181,6 +3570,168 @@ const VirtualTextureCacheStats &VirtualTextureCache::stats() const noexcept {
 }
 void VirtualTextureCache::dump_profile_if_enabled() const noexcept {
   _impl->dump_profile_if_enabled();
+  if (const auto &cache = _impl->_ptex_reuse) {
+    const auto lookups = cache->lookups.load(std::memory_order_relaxed);
+    const auto hits = cache->hits.load(std::memory_order_relaxed);
+    LUISA_INFO(
+        "PSYCLES_VT_REUSE_JSON={{\"cache_bytes\":{},\"slots\":{},\"tile_bytes\":{},"
+        "\"lookups\":{},\"hits\":{},\"misses\":{},\"fills\":{},\"evictions\":{},"
+        "\"busy_bypasses\":{},\"reused_bytes\":{}}}",
+        cache->allocated_bytes, cache->set_count * VtPtexReuseCache::ways, cache->tile_bytes,
+        lookups, hits, lookups - hits, cache->fills.load(std::memory_order_relaxed),
+        cache->evictions.load(std::memory_order_relaxed),
+        cache->busy_bypasses.load(std::memory_order_relaxed), hits * cache->tile_bytes);
+  }
+  if (_impl->_prepack_cache && _impl->_prepack_cache->ptex_hints) {
+    auto &hints = *_impl->_prepack_cache->ptex_hints;
+    hints.join();
+    const auto lookups = hints.lookups.load(std::memory_order_relaxed);
+    const auto hits = hints.hits.load(std::memory_order_relaxed);
+    LUISA_INFO(
+        "PSYCLES_VT_HINTS requested={} selected={} packed={} failed={} "
+        "lookups={} hits={} misses={} workers={} work_ms={:.3f} wait_ms={:.3f} cache_mib={:.3f}",
+        hints.requested_pages, hints.tiles.size(), hints.packed_pages,
+        hints.tiles.size() - hints.packed_pages, lookups, hits, lookups - hits,
+        hints.workers, hints.work_ms, hints.wait_ms, hints.allocated_bytes / 1048576.0);
+  }
+  if (const auto *file = std::getenv("PSYCLES_VT_HINTS_OUT");
+      file && *file && !_impl->_options.enable_async_worker) {
+    if (!save_ptex_hints(*_impl, file)) {
+      LUISA_WARNING("PSYCLES_VT_HINTS_OUT skipped (no pages, existing file or write failure): {}", file);
+    }
+  }
+}
+void VirtualTextureCache::Impl::record_fatal_error(
+    std::string_view message) noexcept {
+  {
+    std::lock_guard lock{_fatal_error_mtx};
+    if (_fatal_error_message.empty()) {
+      _fatal_error_message = std::string(message);
+    }
+  }
+  _fatal_error.store(true, std::memory_order_release);
+}
+bool VirtualTextureCache::has_fatal_error() const noexcept {
+  return _impl && _impl->has_fatal_error();
+}
+std::string VirtualTextureCache::fatal_error_message() const {
+  return _impl ? _impl->fatal_error_message() : std::string{};
+}
+std::uint32_t VirtualTextureCache::Impl::evict_pages_below_mip_for_test(
+    Stream &stream, std::uint32_t min_keep_mip) {
+  drain_async_if_in_flight(stream);
+  stream << synchronize();
+  std::uint32_t evicted = 0u;
+  for (std::size_t pid = 0u; pid < _pages.size(); ++pid) {
+    const luisa::uint entry = _host_page_table[pid];
+    if ((entry & vt_page_resident_bit) == 0u) {
+      continue;
+    }
+    const auto &pm = _pages[pid];
+    bool evict = false;
+    if (!pm.is_ptex) {
+      evict = (pm.mip_level < min_keep_mip);
+    } else if (pm.ptex_page_index < _ptex_pages.size()) {
+      const auto &pp = _ptex_pages[pm.ptex_page_index];
+      if (!pp.is_shelf) {
+        evict = (pp.mip_level < min_keep_mip);
+      } else {
+        const std::size_t s_end = std::min<std::size_t>(
+            pp.shelf_begin + pp.shelf_count, _ptex_shelf_slots.size());
+        for (std::size_t si = pp.shelf_begin; si < s_end; ++si) {
+          if (_ptex_shelf_slots[si].mip_level < min_keep_mip) {
+            evict = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!evict) {
+      continue;
+    }
+    _host_page_table[pid] = 0u;
+    const luisa::uint slot = entry & vt_page_slot_mask;
+    if (pm.pool_index < _pools.size() &&
+        slot < _pools[pm.pool_index].host_slots.size()) {
+      _pools[pm.pool_index].host_slots[slot] = vt_invalid_page;
+      _pools[pm.pool_index].host_slot_meta[slot] = PoolSlotMeta{};
+    }
+    ++evicted;
+  }
+  const std::uint32_t total_pages =
+      static_cast<std::uint32_t>(std::max<std::size_t>(_pages.size(), 1u));
+  const std::uint32_t bitset_words = (total_pages + 31u) / 32u;
+  std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
+  std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
+  std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
+  stream << _page_table.copy_from(luisa::span{_host_page_table})
+         << clear_u32(_miss_bitset, bitset_words)
+         << clear_u32(_demand_hist, total_pages)
+         << clear_u32(_aux_demand_hist, total_pages)
+         << synchronize();
+  return evicted;
+}
+void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
+  if (_prepack_cache && _prepack_cache->ptex_hints) {
+    _prepack_cache->ptex_hints->join();
+    _stats.host_allocated_vt_bytes -= _prepack_cache->ptex_hints->allocated_bytes;
+  }
+  drain_async_if_in_flight(stream);
+  stream << synchronize();
+  std::fill(_host_page_table.begin(), _host_page_table.end(), 0u);
+  for (auto &pr : _pools) {
+    pr.used_slots = 0u;
+    std::fill(pr.host_slots.begin(), pr.host_slots.end(), vt_invalid_page);
+    std::fill(pr.host_slot_meta.begin(), pr.host_slot_meta.end(), PoolSlotMeta{});
+  }
+  for (auto &src : _sources) {
+    src.decoded = false;
+    src.unorm8_pixels.clear();
+    src.unorm8_pixels.shrink_to_fit();
+    src.float_pixels.clear();
+    src.float_pixels.shrink_to_fit();
+    src.unorm8_mips.clear();
+    src.unorm8_mips.shrink_to_fit();
+    src.float4_mips.clear();
+    src.float4_mips.shrink_to_fit();
+    src.decoded_bytes = 0u;
+  }
+  _host_decoded_bytes = 0u;
+  if (_ptex_reuse) {
+    _stats.host_allocated_vt_bytes -= _ptex_reuse->allocated_bytes;
+    _ptex_reuse.reset();
+  }
+  _prepack_cache.reset();
+  _prepack_disk.reset();
+#ifdef PSYCLES_HAS_PTEX
+  {
+    std::lock_guard lock{_ptex_ctx.io_mtx};
+    if (_ptex_ctx.cache != nullptr) {
+      _ptex_ctx.cache->release();
+      _ptex_ctx.cache = nullptr;
+    }
+  }
+#endif
+  const std::uint32_t total_pages =
+      static_cast<std::uint32_t>(std::max<std::size_t>(_pages.size(), 1u));
+  const std::uint32_t bitset_words = (total_pages + 31u) / 32u;
+  std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
+  std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
+  std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
+  stream << _page_table.copy_from(luisa::span{_host_page_table})
+         << clear_u32(_miss_bitset, bitset_words)
+         << clear_u32(_demand_hist, total_pages)
+         << clear_u32(_aux_demand_hist, total_pages)
+         << synchronize();
+}
+std::uint32_t VirtualTextureCache::evict_pages_below_mip_for_test(
+    Stream &stream, std::uint32_t min_keep_mip) {
+  return _impl ? _impl->evict_pages_below_mip_for_test(stream, min_keep_mip) : 0u;
+}
+void VirtualTextureCache::invalidate_host_cache_for_test(Stream &stream) {
+  if (_impl) {
+    _impl->invalidate_host_cache_for_test(stream);
+  }
 }
 void VirtualTextureCache::prepare_timeline_labels_host() const noexcept {
   _impl->prepare_timeline_labels_host();
@@ -3207,9 +3758,11 @@ DirectPtexStore::Impl::Impl(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     LuisaTextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
-    std::vector<std::string> &diagnostics)
+    std::vector<std::string> &diagnostics,
+    std::uint32_t ptex_max_anisotropy)
     : _device{std::move(device)},
       _mip_mode{mip_mode},
+      _ptex_max_anisotropy{std::max(ptex_max_anisotropy, 1u)},
       _physical_tile_size{std::clamp(
           std::bit_ceil(std::clamp(physical_tile_size, 32u, 256u)),
           32u, 256u)},
@@ -3433,6 +3986,7 @@ DirectPtexStore::Impl::Impl(
          << _dummy_u32.copy_from(&zero_u32)
          << synchronize();
 
+#ifdef PSYCLES_HAS_PTEX
   if (!ptex_pages.empty()) {
     auto upload_byte4 = _device.compile<3>(
         [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
@@ -3492,6 +4046,11 @@ DirectPtexStore::Impl::Impl(
           _ptex_ctx.cache != nullptr
               ? _ptex_ctx.cache->get(_ptex_source_paths[si].c_str(), perr)
               : Ptex::PtexTexture::open(_ptex_source_paths[si].c_str(), perr, false);
+      if (preopened_txs[si] == nullptr) {
+        diagnostics.push_back(
+            "DirectPtexStore failed to open '" + _ptex_source_paths[si] +
+            "': " + perr.c_str());
+      }
     }
     struct PreopenedTxCleanup {
       std::vector<Ptex::PtexTexture *> *vec;
@@ -3519,6 +4078,8 @@ DirectPtexStore::Impl::Impl(
         const std::uint32_t count =
             std::min(kSlabPages, pc.virtual_pages - offset);
         const auto pack_t0 = std::chrono::steady_clock::now();
+        std::mutex pack_err_mtx;
+        std::string first_pack_err;
         psycles::parallel_for(count, [&](std::size_t k) {
           const std::uint32_t slot = offset + static_cast<std::uint32_t>(k);
           const std::uint32_t pid = pc.page_begin + slot;
@@ -3530,11 +4091,21 @@ DirectPtexStore::Impl::Impl(
               (pd.source_index < preopened_txs.size())
                   ? preopened_txs[pd.source_index]
                   : nullptr;
-          vt_pack_ptex_page(
-              _ptex_ctx, _ptex_source_paths, pd, ptex_shelf_slots,
-              _physical_tile_size, _logical_tile_size, _tile_border, pc.format,
-              std::span<std::uint8_t>{dst, tile_bytes}, ptx);
+          std::string pack_err;
+          if (!vt_pack_ptex_page(
+                  _ptex_ctx, _ptex_source_paths, pd, ptex_shelf_slots,
+                  _physical_tile_size, _logical_tile_size, _tile_border,
+                  pc.format, std::span<std::uint8_t>{dst, tile_bytes}, ptx,
+                  &pack_err)) {
+            std::lock_guard lock{pack_err_mtx};
+            if (first_pack_err.empty()) {
+              first_pack_err = std::move(pack_err);
+            }
+          }
         });
+        if (!first_pack_err.empty()) {
+          diagnostics.push_back(std::move(first_pack_err));
+        }
         const auto pack_t1 = std::chrono::steady_clock::now();
         _pack_ms +=
             std::chrono::duration<double, std::milli>(pack_t1 - pack_t0).count();
@@ -3594,14 +4165,19 @@ DirectPtexStore::Impl::Impl(
       }
     }
   }
+#endif
 
-  if (_mip_mode == LuisaTextureMipMode::isotropic) {
+  if (_mip_mode == LuisaTextureMipMode::anisotropic) {
+    _sample_ptex_aniso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
+        _physical_tile_size, _tile_border, _logical_tile_size, true,
+        _ptex_max_anisotropy, false, "direct_ptex_sample_aniso"));
+  } else if (_mip_mode == LuisaTextureMipMode::isotropic) {
     _sample_ptex_iso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
-        _physical_tile_size, _tile_border, _logical_tile_size, true, false,
+        _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, false,
         "direct_ptex_sample_iso"));
   } else {
     _sample_ptex_mip0.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
-        _physical_tile_size, _tile_border, _logical_tile_size, false, false,
+        _physical_tile_size, _tile_border, _logical_tile_size, false, 1u, false,
         "direct_ptex_sample_mip0"));
   }
   LUISA_INFO(
@@ -3619,10 +4195,12 @@ DirectPtexStore::DirectPtexStore(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     LuisaTextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
-    std::vector<std::string> &diagnostics)
+    std::vector<std::string> &diagnostics,
+    std::uint32_t ptex_max_anisotropy)
     : _impl{std::make_unique<Impl>(
           std::move(device), stream, probed_images, svm_image_handles,
-          svm_image_bindings, mip_mode, physical_tile_size, diagnostics)} {}
+          svm_image_bindings, mip_mode, physical_tile_size, diagnostics,
+          ptex_max_anisotropy)} {}
 
 DirectPtexStore::~DirectPtexStore() noexcept = default;
 
@@ -3634,10 +4212,11 @@ std::shared_ptr<DirectPtexStore> DirectPtexStore::create(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     LuisaTextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
-    std::vector<std::string> &diagnostics) {
+    std::vector<std::string> &diagnostics,
+    std::uint32_t ptex_max_anisotropy) {
   auto store = std::make_shared<DirectPtexStore>(
       device, stream, probed_images, svm_image_handles, svm_image_bindings,
-      mip_mode, physical_tile_size, diagnostics);
+      mip_mode, physical_tile_size, diagnostics, ptex_max_anisotropy);
   if (!store->has_ptex_images()) {
     return nullptr;
   }

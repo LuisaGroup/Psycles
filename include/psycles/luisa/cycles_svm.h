@@ -1249,6 +1249,15 @@ struct ShaderData {
   std::optional<SampledSpectrum> spectral_extinction{};
   std::optional<SampledSpectrum> spectral_scatter{};
 
+  luisa::compute::UInt lod_sample_count{0u};
+  luisa::compute::Float lod_continuous_sum{0.0f};
+  luisa::compute::Float lod_requested_sum{0.0f};
+  luisa::compute::Float lod_sampled_sum{0.0f};
+  luisa::compute::Float lod_aniso_sum{0.0f};
+  luisa::compute::Float lod_tap_sum{0.0f};
+  luisa::compute::Float lod_abs_diff_max{0.0f};
+  luisa::compute::UInt lod_mismatch_count{0u};
+
   [[nodiscard]] bool spectral_active() const noexcept {
     return spectrum != nullptr && spectrum->is_spectral() &&
            wavelengths.has_value();

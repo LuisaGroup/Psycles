@@ -228,7 +228,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
   LocalShadowIntersectionCallable collect =
       [batch_buffer = batch_buffer.view()](Var<luisa::compute::Ray> ray,
                                            UInt source, UInt, UInt, UInt,
-                                           UInt) noexcept {
+                                           luisa::compute::UInt2, UInt) noexcept {
         auto batch = batch_buffer->read(source);
         $if(ray->t_min() != 0.0f) { batch.count = batch.total = 0u; };
         return batch;

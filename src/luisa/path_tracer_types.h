@@ -30,16 +30,41 @@ struct GeometryGpu {
 inline constexpr std::uint32_t geometry_kind_triangle = 0u;
 inline constexpr std::uint32_t geometry_kind_curve = 1u;
 
+inline constexpr std::uint32_t curve_segment_curve_index_mask = 0x3fffffffu;
+inline constexpr std::uint32_t curve_segment_clamp_before_flag = 1u << 30u;
+inline constexpr std::uint32_t curve_segment_clamp_after_flag = 1u << 31u;
+
 struct CurveSegmentGpu {
-    luisa::uint key_before{};
     luisa::uint key_begin{};
-    luisa::uint key_end{};
-    luisa::uint key_after{};
-    luisa::uint curve_index{};
-    luisa::uint cycles_curve_index{};
-    luisa::uint cycles_segment_index{};
-    luisa::uint padding{};
+    luisa::uint curve_index_and_flags{};
 };
+
+static_assert(sizeof(CurveSegmentGpu) == 8u);
+
+[[nodiscard]] constexpr luisa::uint curve_segment_curve_index(
+    const CurveSegmentGpu &segment) noexcept {
+    return segment.curve_index_and_flags & curve_segment_curve_index_mask;
+}
+
+[[nodiscard]] constexpr luisa::uint curve_segment_key_before(
+    const CurveSegmentGpu &segment) noexcept {
+    return ((segment.curve_index_and_flags & curve_segment_clamp_before_flag) != 0u ||
+            segment.key_begin == 0u)
+               ? segment.key_begin
+               : (segment.key_begin - 1u);
+}
+
+[[nodiscard]] constexpr luisa::uint curve_segment_key_end(
+    const CurveSegmentGpu &segment) noexcept {
+    return segment.key_begin + 1u;
+}
+
+[[nodiscard]] constexpr luisa::uint curve_segment_key_after(
+    const CurveSegmentGpu &segment) noexcept {
+    return (segment.curve_index_and_flags & curve_segment_clamp_after_flag) != 0u
+               ? (segment.key_begin + 1u)
+               : (segment.key_begin + 2u);
+}
 
 struct InstanceGpu {
     luisa::uint geometry_index{};
@@ -457,6 +482,7 @@ struct ShadowTraceResultCall {
     float first_distance{};
     luisa::float2 first_barycentric{};
     luisa::uint vt_miss_page{0xffffffffu};
+    luisa::uint ooc_miss_geometry{0xffffffffu};
 };
 
 struct RenderKernelParameters {
@@ -524,6 +550,8 @@ struct RenderKernelParameters {
     luisa::float4x4 camera_world_to_ndc{};
     luisa::float3 camera_dx{}, camera_dy{};
     float camera_inv_aperture_ratio{1.0f};
+    // Top-left pixel of a drained rectangle in the full render-window film.
+    luisa::uint wavefront_tile_first_pixel{};
 };
 
 }// namespace psycles::luisa_backend::detail
@@ -542,14 +570,8 @@ LUISA_STRUCT(
     generated_transform) {};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::CurveSegmentGpu,
-    key_before,
     key_begin,
-    key_end,
-    key_after,
-    curve_index,
-    cycles_curve_index,
-    cycles_segment_index,
-    padding) {};
+    curve_index_and_flags) {};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::InstanceGpu,
     geometry_index,
@@ -705,7 +727,8 @@ LUISA_STRUCT(
     first_kind,
     first_distance,
     first_barycentric,
-    vt_miss_page) {};
+    vt_miss_page,
+    ooc_miss_geometry) {};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::RenderKernelParameters,
     window_x,
@@ -758,4 +781,36 @@ LUISA_STRUCT(
     camera_world_to_ndc,
     camera_dx,
     camera_dy,
-    camera_inv_aperture_ratio) {};
+    camera_inv_aperture_ratio,
+    wavefront_tile_first_pixel) {};
+
+namespace psycles::luisa_backend::detail {
+
+[[nodiscard]] inline luisa::compute::UInt curve_segment_curve_index(
+    const luisa::compute::Var<CurveSegmentGpu> &segment) noexcept {
+    return segment.curve_index_and_flags & curve_segment_curve_index_mask;
+}
+
+[[nodiscard]] inline luisa::compute::UInt curve_segment_key_before(
+    const luisa::compute::Var<CurveSegmentGpu> &segment) noexcept {
+    return luisa::compute::select(
+        segment.key_begin - 1u,
+        segment.key_begin,
+        ((segment.curve_index_and_flags & curve_segment_clamp_before_flag) != 0u) |
+            (segment.key_begin == 0u));
+}
+
+[[nodiscard]] inline luisa::compute::UInt curve_segment_key_end(
+    const luisa::compute::Var<CurveSegmentGpu> &segment) noexcept {
+    return segment.key_begin + 1u;
+}
+
+[[nodiscard]] inline luisa::compute::UInt curve_segment_key_after(
+    const luisa::compute::Var<CurveSegmentGpu> &segment) noexcept {
+    return luisa::compute::select(
+        segment.key_begin + 2u,
+        segment.key_begin + 1u,
+        (segment.curve_index_and_flags & curve_segment_clamp_after_flag) != 0u);
+}
+
+} // namespace psycles::luisa_backend::detail

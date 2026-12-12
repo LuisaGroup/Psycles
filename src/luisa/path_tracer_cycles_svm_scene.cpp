@@ -1,6 +1,8 @@
 #include "path_tracer_cycles_svm_scene.h"
 
 #include "cycles_svm_scene_image.h"
+#include "detail/geometry_residency_plan.h"
+#include "ooc_accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
 #include "path_tracer_scene_geometry.h"
@@ -8,9 +10,15 @@
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/cycles_svm.h>
 
+#include <luisa/backends/ext/pinned_memory_ext.hpp>
+#include <luisa/core/logging.h>
+
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <memory>
@@ -48,16 +56,59 @@ device_scene_extent(std::size_t semantic_extent) noexcept {
 }
 
 template<typename T>
+[[nodiscard]] std::uint64_t geometry_bytes(const std::vector<T> &source) noexcept {
+  return source.size() * sizeof(T);
+}
+
+// Vk host upload buffers lack TRANSFER_DST. Never recompute their placement
+// from environment variables or live headroom at upload time.
+template<typename T>
+[[nodiscard]] bool use_mapped_geometry(
+    const std::vector<T> &source, std::uint64_t threshold) noexcept {
+  return threshold && geometry_bytes(source) >= threshold;
+}
+
+constexpr std::uint64_t kMaxQueuedSvmCopyBytes = 256ull * 1024ull * 1024ull;
+
+template<typename T>
 void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
-                               const std::vector<T> &source) noexcept {
-  if (!source.empty()) {
-    stream << destination.copy_from(luisa::span{source});
+                               const std::vector<T> &source,
+                               std::uint64_t &queued_bytes) noexcept {
+  if (source.empty()) {
+    // Upload commands may outlive this host function. Static storage makes the
+    // unreachable sentinel's lifetime independent of stream synchronization.
+    static const std::array<T, 1u> zero{};
+    stream << destination.copy_from(luisa::span{zero});
+    queued_bytes += sizeof(T);
+    if (queued_bytes >= kMaxQueuedSvmCopyBytes) {
+      stream << synchronize();
+      queued_bytes = 0ull;
+    }
     return;
   }
-  // Upload commands may outlive this host function. Static storage makes the
-  // unreachable sentinel's lifetime independent of stream synchronization.
-  static const std::array<T, 1u> zero{};
-  stream << destination.copy_from(luisa::span{zero});
+  const std::size_t elem_size = sizeof(T);
+  const std::size_t total_bytes = source.size() * elem_size;
+  if (total_bytes <= kMaxQueuedSvmCopyBytes) {
+    stream << destination.copy_from(luisa::span{source});
+    queued_bytes += static_cast<std::uint64_t>(total_bytes);
+    if (queued_bytes >= kMaxQueuedSvmCopyBytes) {
+      stream << synchronize();
+      queued_bytes = 0ull;
+    }
+    return;
+  }
+  if (queued_bytes > 0ull) {
+    stream << synchronize();
+    queued_bytes = 0ull;
+  }
+  const std::size_t max_piece_elems = std::max<std::size_t>(
+      1u, static_cast<std::size_t>(kMaxQueuedSvmCopyBytes / elem_size));
+  for (std::size_t off = 0u; off < source.size(); off += max_piece_elems) {
+    const std::size_t cnt = std::min(max_piece_elems, source.size() - off);
+    stream << destination.view(off, cnt).copy_from(
+                  static_cast<const void *>(source.data() + off))
+           << synchronize();
+  }
 }
 
 [[nodiscard]] bool material_uses_particle(
@@ -504,48 +555,223 @@ bool finalize_cycles_svm_scene_runtime(
   }
 
   const auto &attributes = geometry_image.attributes;
+  const char *tier = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
+  auto *pinned = scene->ooc_accel_cache && scene->device.backend_name() == "vk" &&
+                         tier && std::strcmp(tier, "1") == 0
+                     ? scene->device.extension<luisa::compute::PinnedMemoryExt>()
+                     : nullptr;
+  std::uint64_t host_backed_bytes = 0ull;
+  GeometryResidencyPlan placement{};
+  bool local_keys = false;
+  const char *key_policy = std::getenv("PSYCLES_OOC_LOCAL_CURVE_KEYS");
+  const bool prefer_keys = key_policy && std::strcmp(key_policy, "1") == 0;
+  const char *keep_local = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY");
+  const bool retain_local = keep_local && std::strcmp(keep_local, "1") == 0;
+  if (pinned && pinned->device() == scene->device.impl()) {
+    const auto &stats = scene->ooc_accel_cache->stats();
+    const auto blas = stats.total_unpacked_blas_bytes;
+    const auto deficit = blas - std::min(blas, stats.gpu_budget_bytes);
+    std::uint64_t local{}, host{}, usage{}, budget{};
+    // Nothing to reclaim for a scene already within its mesh cache budget.
+    // Require an actual host heap on this renderer's device, in addition
+    // to the OS accounting used to admit the BLAS set.
+    // The final pinned/eligible counts are computed only after SVM upload.
+    if (deficit && query_vulkan_render_budget(scene->device, local, host)) {
+      query_os_local_vram(usage, budget);
+      if (usage && budget) {
+        const auto incoming = blas - std::min(blas, stats.resident_blas_bytes);
+        const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
+                             .os_hard_cap.value_or(0);
+        local = std::min(local, cap - std::min(usage, cap));
+        local -= std::min(local, incoming);
+        // Reserve space for remaining object tables, TLAS, VT staging and
+        // wavefront queues before using local memory for smaller arrays.
+        local -= std::min(local, scene->ooc_post_geometry_reserve);
+        // Application cap on optional local retention. Never let it enlarge
+        // the device/OS allowance or relax the BLAS credit requirement.
+        if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB")) {
+          std::uint64_t mib{};
+          const auto end = limit + std::strlen(limit);
+          const auto result = std::from_chars(limit, end, mib);
+          if (result.ec == std::errc{} && result.ptr == end && mib <= (UINT64_MAX >> 20u)) {
+            local = std::min(local, mib << 20u);
+          } else {
+            LUISA_WARNING("Invalid local geometry limit, disabling optional retention");
+            local = 0u;
+          }
+        }
+        host -= std::min(host, std::max(host / 8u, std::uint64_t{512} << 20u));
+        const auto access = plan_geometry_access(std::array{
+            geometry_bytes(attributes.attribute_map),
+            geometry_bytes(attributes.attributes_float),
+            geometry_bytes(attributes.attributes_float2),
+            geometry_bytes(attributes.attributes_float3),
+            geometry_bytes(attributes.attributes_float4),
+            geometry_bytes(attributes.attributes_uchar4),
+            geometry_bytes(attributes.attributes_normal),
+            geometry_bytes(attributes.tri_verts),
+            geometry_bytes(attributes.points),
+            geometry_bytes(geometry_image.triangle_vertex_indices),
+            geometry_bytes(geometry_image.triangle_shaders),
+            geometry_bytes(geometry_image.curves),
+            geometry_bytes(geometry_image.volume_grids),
+            geometry_bytes(geometry_image.volume_voxel_data)},
+            geometry_bytes(attributes.curve_keys), deficit, local, host,
+            retain_local, prefer_keys);
+        placement = access.placement;
+        local_keys = access.keep_candidate_local;
+      }
+    }
+    LUISA_INFO("Cycles geometry placement: retain_local={} threshold={} mapped_bytes={} "
+               "local_bytes={} blas_deficit={} local_allowance={} host_allowance={}",
+               retain_local, placement.host_threshold, placement.mapped_bytes,
+               placement.local_bytes, deficit, local, host);
+  }
+  std::uint64_t host_backing_credit = 0;
+  const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source,
+                                                  bool keep_device = false) {
+    if (keep_device || !pinned || !use_mapped_geometry(source, placement.host_threshold)) {
+      return scene->device.create_buffer<T>(device_scene_extent(source.size()));
+    }
+    // These buffers are read-only for the lifetime of this scene image.
+    // Initialize once before publication and preserve the exact typed layout.
+    std::uint64_t before{}, before_budget{}, after{}, after_budget{};
+    query_os_local_vram(before, before_budget);
+    auto buffer = pinned->allocate_pinned_memory<T>(
+        source.size(), {.write_combined = true, .prefer_host = true});
+    const auto bytes = source.size() * sizeof(T);
+    if (!buffer.native_handle() || buffer.size_bytes() != bytes) {
+      throw std::runtime_error{"Invalid mapped Cycles geometry buffer"};
+    }
+    std::memcpy(buffer.native_handle(), source.data(), bytes);
+    pinned->flush_range(buffer.handle(), 0ull, bytes);
+    host_backed_bytes += bytes;
+    // PREFER_HOST is a preference. Debit measured local growth for this
+    // allocation only. Local arrays never contribute any residency credit.
+    query_os_local_vram(after, after_budget);
+    if (before && after && before_budget && after_budget) {
+      const auto growth = after - std::min(before, after);
+      host_backing_credit += bytes - std::min<std::uint64_t>(bytes, growth);
+    }
+    return buffer;
+  };
   auto attribute_map_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::AttributeMap>(
-          device_scene_extent(attributes.attribute_map.size()));
-  auto attribute_float_buffer = scene->device.create_buffer<float>(
-      device_scene_extent(attributes.attributes_float.size()));
+      allocate_geometry(attributes.attribute_map);
+  auto attribute_float_buffer =
+      allocate_geometry(attributes.attributes_float);
   auto attribute_float2_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float2>(
-          device_scene_extent(attributes.attributes_float2.size()));
+      allocate_geometry(attributes.attributes_float2);
   auto attribute_float3_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float3>(
-          device_scene_extent(attributes.attributes_float3.size()));
+      allocate_geometry(attributes.attributes_float3);
   auto attribute_float4_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float4>(
-          device_scene_extent(attributes.attributes_float4.size()));
+      allocate_geometry(attributes.attributes_float4);
   auto attribute_uchar4_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::uchar4>(
-          device_scene_extent(attributes.attributes_uchar4.size()));
+      allocate_geometry(attributes.attributes_uchar4);
   auto attribute_normal_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_normal>(
-          device_scene_extent(attributes.attributes_normal.size()));
+      allocate_geometry(attributes.attributes_normal);
   auto triangle_vertex_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float3>(
-          device_scene_extent(attributes.tri_verts.size()));
-  auto curve_key_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float4>(
-          device_scene_extent(attributes.curve_keys.size()));
+      allocate_geometry(attributes.tri_verts);
+  const auto before_keys = host_backed_bytes;
+  std::uint64_t before_key_usage{}, after_key_usage{}, key_budget{};
+  const bool trace_keys = pinned && !attributes.curve_keys.empty();
+  if (trace_keys) { query_os_local_vram(before_key_usage, key_budget); }
+  auto curve_key_buffer = allocate_geometry(attributes.curve_keys, local_keys);
+  const bool keys_mapped = host_backed_bytes != before_keys;
+  if (trace_keys) {
+    query_os_local_vram(after_key_usage, key_budget);
+    LUISA_INFO("Cycles curve keys: count={} bytes={} mapped={} prefer_local={} "
+               "promoted={} local_before={} local_after={} budget={}",
+               attributes.curve_keys.size(), curve_key_buffer.size_bytes(),
+               keys_mapped, prefer_keys, local_keys, before_key_usage,
+               after_key_usage, key_budget);
+  }
   auto point_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_float4>(
-          device_scene_extent(attributes.points.size()));
+      allocate_geometry(attributes.points);
   auto triangle_index_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::packed_uint3>(
-          device_scene_extent(geometry_image.triangle_vertex_indices.size()));
-  auto triangle_shader_buffer = scene->device.create_buffer<luisa::uint>(
-      device_scene_extent(geometry_image.triangle_shaders.size()));
+      allocate_geometry(geometry_image.triangle_vertex_indices);
+  auto triangle_shader_buffer =
+      allocate_geometry(geometry_image.triangle_shaders);
   auto curve_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::KernelCurve>(
-          device_scene_extent(geometry_image.curves.size()));
+      allocate_geometry(geometry_image.curves);
+  auto volume_grid_buffer =
+      allocate_geometry(geometry_image.volume_grids);
+  auto volume_voxel_buffer =
+      allocate_geometry(geometry_image.volume_voxel_data);
+  LUISA_ASSERT(host_backed_bytes == placement.mapped_bytes,
+               "Inconsistent immutable geometry placement");
   auto object_buffer =
       scene->device.create_buffer<compiler::cycles_svm::KernelObject>(
           device_scene_extent(object_image.objects.size()));
   auto object_flag_buffer = scene->device.create_buffer<luisa::uint>(
       device_scene_extent(object_image.object_flags.size()));
+
+  if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
+      vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
+    constexpr double kMiB = 1024.0 * 1024.0;
+    const auto buf_mib = [&](auto count, std::size_t elem_size) noexcept {
+      return static_cast<double>(device_scene_extent(count) * elem_size) / kMiB;
+    };
+    const double attr_map_mib = buf_mib(
+        attributes.attribute_map.size(),
+        sizeof(compiler::cycles_svm::AttributeMap));
+    const double attr_f1_mib = buf_mib(attributes.attributes_float.size(), sizeof(float));
+    const double attr_f2_mib = buf_mib(
+        attributes.attributes_float2.size(),
+        sizeof(compiler::cycles_svm::packed_float2));
+    const double attr_f3_mib = buf_mib(
+        attributes.attributes_float3.size(),
+        sizeof(compiler::cycles_svm::packed_float3));
+    const double attr_f4_mib = buf_mib(
+        attributes.attributes_float4.size(),
+        sizeof(compiler::cycles_svm::packed_float4));
+    const double attr_u4_mib = buf_mib(
+        attributes.attributes_uchar4.size(),
+        sizeof(compiler::cycles_svm::uchar4));
+    const double attr_norm_mib = buf_mib(
+        attributes.attributes_normal.size(),
+        sizeof(compiler::cycles_svm::packed_normal));
+    const double tri_verts_mib = buf_mib(
+        attributes.tri_verts.size(),
+        sizeof(compiler::cycles_svm::packed_float3));
+    const double curve_keys_mib = buf_mib(
+        attributes.curve_keys.size(),
+        sizeof(compiler::cycles_svm::packed_float4));
+    const double points_mib = buf_mib(
+        attributes.points.size(),
+        sizeof(compiler::cycles_svm::packed_float4));
+    const double tri_idx_mib = buf_mib(
+        geometry_image.triangle_vertex_indices.size(),
+        sizeof(compiler::cycles_svm::packed_uint3));
+    const double tri_shader_mib = buf_mib(
+        geometry_image.triangle_shaders.size(), sizeof(luisa::uint));
+    const double curves_mib = buf_mib(
+        geometry_image.curves.size(),
+        sizeof(compiler::cycles_svm::KernelCurve));
+    const double vol_grid_mib = buf_mib(
+        geometry_image.volume_grids.size(), sizeof(CyclesSvmVolumeGridGpu));
+    const double vol_vox_mib = buf_mib(
+        geometry_image.volume_voxel_data.size(), sizeof(float));
+    const double objects_mib = buf_mib(
+        object_image.objects.size(),
+        sizeof(compiler::cycles_svm::KernelObject));
+    const double obj_flags_mib = buf_mib(
+        object_image.object_flags.size(), sizeof(luisa::uint));
+    const double total_mib =
+        attr_map_mib + attr_f1_mib + attr_f2_mib + attr_f3_mib + attr_f4_mib +
+        attr_u4_mib + attr_norm_mib + tri_verts_mib + curve_keys_mib +
+        points_mib + tri_idx_mib + tri_shader_mib + curves_mib +
+        vol_grid_mib + vol_vox_mib + objects_mib + obj_flags_mib;
+    LUISA_INFO(
+        "[VRAM] svm_breakdown total_mib={:.1f} attr_map={:.1f} attr_f1={:.1f} "
+        "attr_f2={:.1f} attr_f3={:.1f} attr_f4={:.1f} attr_u4={:.1f} "
+        "attr_norm={:.1f} tri_verts={:.1f} curve_keys={:.1f} points={:.1f} "
+        "tri_idx={:.1f} tri_shader={:.1f} curves={:.1f} vol_grid={:.1f} "
+        "vol_vox={:.1f} objects={:.1f} obj_flags={:.1f}",
+        total_mib, attr_map_mib, attr_f1_mib, attr_f2_mib, attr_f3_mib,
+        attr_f4_mib, attr_u4_mib, attr_norm_mib, tri_verts_mib, curve_keys_mib,
+        points_mib, tri_idx_mib, tri_shader_mib, curves_mib, vol_grid_mib,
+        vol_vox_mib, objects_mib, obj_flags_mib);
+  }
 
   auto geometry_runtime = std::make_unique<CyclesSvmGeometryRuntime>(
       CyclesSvmGeometryRuntime{
@@ -562,7 +788,13 @@ bool finalize_cycles_svm_scene_runtime(
           .point_buffer = std::move(point_buffer),
           .triangle_index_buffer = std::move(triangle_index_buffer),
           .triangle_shader_buffer = std::move(triangle_shader_buffer),
-          .curve_buffer = std::move(curve_buffer)});
+          .curve_buffer = std::move(curve_buffer),
+          .volume_grid_buffer = std::move(volume_grid_buffer),
+          .volume_voxel_buffer = std::move(volume_voxel_buffer),
+          .host_backed_bytes = host_backed_bytes,
+          .host_backing_credit = host_backing_credit,
+          .host_mapping_threshold = placement.host_threshold,
+          .curve_keys_mapped = keys_mapped});
   auto object_runtime = std::make_unique<CyclesSvmObjectRuntime>(
       CyclesSvmObjectRuntime{.image = std::move(object_image),
                              .object_buffer = std::move(object_buffer),
@@ -593,38 +825,56 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   if (!runtime.geometry || !runtime.objects) {
     return;
   }
+  std::uint64_t queued_bytes = 0ull;
   auto &geometry = *runtime.geometry;
   const auto &attributes = geometry.image.attributes;
-  upload_device_scene_array(stream, geometry.attribute_map_buffer,
-                            attributes.attribute_map);
-  upload_device_scene_array(stream, geometry.attribute_float_buffer,
-                            attributes.attributes_float);
-  upload_device_scene_array(stream, geometry.attribute_float2_buffer,
-                            attributes.attributes_float2);
-  upload_device_scene_array(stream, geometry.attribute_float3_buffer,
-                            attributes.attributes_float3);
-  upload_device_scene_array(stream, geometry.attribute_float4_buffer,
-                            attributes.attributes_float4);
-  upload_device_scene_array(stream, geometry.attribute_uchar4_buffer,
-                            attributes.attributes_uchar4);
-  upload_device_scene_array(stream, geometry.attribute_normal_buffer,
-                            attributes.attributes_normal);
-  upload_device_scene_array(stream, geometry.triangle_vertex_buffer,
-                            attributes.tri_verts);
-  upload_device_scene_array(stream, geometry.curve_key_buffer,
-                            attributes.curve_keys);
-  upload_device_scene_array(stream, geometry.point_buffer, attributes.points);
-  upload_device_scene_array(stream, geometry.triangle_index_buffer,
-                            geometry.image.triangle_vertex_indices);
-  upload_device_scene_array(stream, geometry.triangle_shader_buffer,
-                            geometry.image.triangle_shaders);
-  upload_device_scene_array(stream, geometry.curve_buffer,
-                            geometry.image.curves);
+  const auto upload_geometry = [&](auto &buffer, const auto &source) {
+    if (!use_mapped_geometry(source, geometry.host_mapping_threshold)) {
+      upload_device_scene_array(stream, buffer, source, queued_bytes);
+    }
+  };
+  upload_geometry(geometry.attribute_map_buffer,
+                  attributes.attribute_map);
+  upload_geometry(geometry.attribute_float_buffer,
+                  attributes.attributes_float);
+  upload_geometry(geometry.attribute_float2_buffer,
+                  attributes.attributes_float2);
+  upload_geometry(geometry.attribute_float3_buffer,
+                  attributes.attributes_float3);
+  upload_geometry(geometry.attribute_float4_buffer,
+                  attributes.attributes_float4);
+  upload_geometry(geometry.attribute_uchar4_buffer,
+                  attributes.attributes_uchar4);
+  upload_geometry(geometry.attribute_normal_buffer,
+                  attributes.attributes_normal);
+  upload_geometry(geometry.triangle_vertex_buffer,
+                  attributes.tri_verts);
+  // Allocation is authoritative. The key table may be kept local even
+  // when other geometry arrays of the same size use mapped memory.
+  if (!geometry.curve_keys_mapped) {
+    upload_device_scene_array(stream, geometry.curve_key_buffer,
+                              attributes.curve_keys, queued_bytes);
+  }
+  upload_geometry(geometry.point_buffer,
+                  attributes.points);
+  upload_geometry(geometry.triangle_index_buffer,
+                  geometry.image.triangle_vertex_indices);
+  upload_geometry(geometry.triangle_shader_buffer,
+                  geometry.image.triangle_shaders);
+  upload_geometry(geometry.curve_buffer,
+                  geometry.image.curves);
+  upload_geometry(geometry.volume_grid_buffer,
+                  geometry.image.volume_grids);
+  upload_geometry(geometry.volume_voxel_buffer,
+                  geometry.image.volume_voxel_data);
   auto &objects = *runtime.objects;
   upload_device_scene_array(stream, objects.object_buffer,
-                            objects.image.objects);
+                            objects.image.objects, queued_bytes);
   upload_device_scene_array(stream, objects.object_flag_buffer,
-                            objects.image.object_flags);
+                            objects.image.object_flags, queued_bytes);
+  if (queued_bytes > 0ull) {
+    stream << synchronize();
+  }
 }
 
 void reset_cycles_svm_scene_runtime(CyclesSvmRuntime &runtime) noexcept {

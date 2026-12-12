@@ -1852,6 +1852,7 @@ public:
             }
         }
 
+        OutputRef surf_out{.node = pbr, .socket = "Closure"};
         if (diff_trans_gain > 1.0e-5f) {
             const auto trans = graph.add_node(
                 node_type::translucent_bsdf, unique_name(node.name + "_dtrans"));
@@ -1865,13 +1866,37 @@ public:
                                      : std::clamp(diff_trans_gain * 0.5f, 0.0f, 1.0f);
             static_cast<void>(
                 graph.set_input(mix, "Factor", SocketValue::floating(factor)));
-            static_cast<void>(graph.connect(
-                OutputRef{.node = pbr, .socket = "Closure"}, mix, "A"));
+            static_cast<void>(graph.connect(surf_out, mix, "A"));
             static_cast<void>(graph.connect(
                 OutputRef{.node = trans, .socket = "Closure"}, mix, "B"));
-            return OutputRef{.node = mix, .socket = "Closure"};
+            surf_out = OutputRef{.node = mix, .socket = "Closure"};
         }
-        return OutputRef{.node = pbr, .socket = "Closure"};
+        const float thin_shadow =
+            resolved_constant_float(node, {"thinShadow"}).value_or(1.0f);
+        if (refr_gain > 1.0e-5f && thin_shadow > 0.5f) {
+            const auto lp = graph.add_node(
+                node_type::light_path, unique_name(node.name + "_thin_lp"));
+            const auto tr = graph.add_node(
+                node_type::transparent_bsdf, unique_name(node.name + "_thin_tr"));
+            const float t_w = std::clamp(refr_gain, 0.0f, 1.0f);
+            if (has_resolvable_connection(node, {"refractionColor"}) ||
+                resolved_constant_vec3(node, {"refractionColor"}).has_value()) {
+                bind_color_input(node, {"refractionColor"}, tr, "Color",
+                                 {t_w, t_w, t_w}, ImageColorSpace::data);
+            } else {
+                static_cast<void>(graph.set_input(
+                    tr, "Color", SocketValue::color({t_w, t_w, t_w})));
+            }
+            const auto sh_mix = graph.add_node(
+                node_type::mix_closure, unique_name(node.name + "_thin_sh_mix"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = lp, .socket = "IsShadowRay"}, sh_mix, "Factor"));
+            static_cast<void>(graph.connect(surf_out, sh_mix, "A"));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = tr, .socket = "Closure"}, sh_mix, "B"));
+            surf_out = OutputRef{.node = sh_mix, .socket = "Closure"};
+        }
+        return surf_out;
     }
 
     [[nodiscard]] std::optional<OutputRef> lower_pxr_volume(

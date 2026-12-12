@@ -579,7 +579,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
         for (std::size_t p = 0u; p < _pools.size(); ++p) {
           run_pool_chunks(static_cast<std::uint32_t>(p), plans[p]);
         }
-        if (_dstorage_ext != nullptr && !batch.chunks.empty()) {
+        if (_dstorage_stream && !batch.chunks.empty()) {
           const auto ds_t0 = std::chrono::steady_clock::now();
           const std::uint64_t ds_start_ns =
               prof_on ? VtProfileRecorder::steady_ns() : 0ull;
@@ -800,7 +800,7 @@ bool VirtualTextureCache::Impl::submit_async_wavefront_collect(
   auto &rb_slot = _async_slots[slot_idx];
 
   *active_cmd
-      << _clear_u32_shader(_demand_hist, total_pages).dispatch(total_pages)
+      << clear_u32(_demand_hist, total_pages)
       << collect_shader(ctx.frame_buffer, ctx.frame_indices, _demand_hist,
                         ctx.frame_capacity, ctx.frame_count)
              .dispatch(ctx.frame_count);
@@ -819,8 +819,7 @@ bool VirtualTextureCache::Impl::submit_async_wavefront_collect(
           << _slot_epoch.copy_to(luisa::span{rb_slot.fallback_slot_epoch});
     }
   }
-  *active_cmd << _clear_u32_shader(_miss_bitset, bitset_words)
-                     .dispatch(bitset_words);
+  *active_cmd << clear_u32(_miss_bitset, bitset_words);
 
   const std::uint64_t gen = ticket.generation;
   active_cmd->add_callback([this, slot_idx, gen]() noexcept {
@@ -995,7 +994,7 @@ bool VirtualTextureCache::Impl::poll_async_wavefront_ready(
         !_copy_h2d_event.is_completed(sl.ready_batch.h2d_fence)) {
       continue;
     }
-    if (_dstorage_ext != nullptr && sl.ready_batch.dstorage_fence != 0ull &&
+    if (_dstorage_stream && sl.ready_batch.dstorage_fence != 0ull &&
         !_dstorage_event.is_completed(sl.ready_batch.dstorage_fence)) {
       continue;
     }

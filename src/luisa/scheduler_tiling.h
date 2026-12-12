@@ -1,12 +1,79 @@
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
+
+struct WavefrontPixelOrder {
+  enum Mode { current, plane, tile_spp, drain, drain_spp };
+  Mode mode{current};
+  std::uint32_t edge{};
+
+  [[nodiscard]] static std::optional<WavefrontPixelOrder> parse(std::string_view value) {
+    if (value.empty() || value == "current") { return WavefrontPixelOrder{}; }
+    if (value == "plane") { return WavefrontPixelOrder{plane}; }
+    if (value == "tile-spp") { return WavefrontPixelOrder{tile_spp}; }
+    Mode mode;
+    if (value.starts_with("drain:")) {
+      mode = drain;
+      value.remove_prefix(6u);
+    } else if (value.starts_with("drain-spp:")) {
+      mode = drain_spp;
+      value.remove_prefix(10u);
+    } else {
+      return std::nullopt;
+    }
+    std::uint32_t edge{};
+    const auto end = value.data() + value.size();
+    const auto result = std::from_chars(value.data(), end, edge);
+    if (result.ec != std::errc{} || result.ptr != end || !edge) { return std::nullopt; }
+    return WavefrontPixelOrder{mode, edge};
+  }
+};
+
+struct WavefrontScreenTile {
+  std::uint32_t x{}, y{}, width{}, height{};
+};
+
+// The same integer map is used to emit the device expression and check every
+// (local pixel, epoch-relative sample) pair on the CPU.
+template<typename UInt>
+[[nodiscard]] std::pair<UInt, UInt> decode_wavefront_tile_work(
+    const UInt &linear, const UInt &pixels, const UInt &samples, bool spp_inner) {
+  if (spp_inner) {
+    const auto pixel = linear / samples;
+    return {pixel, linear - pixel * samples};
+  }
+  const auto sample = linear / pixels;
+  return {linear - sample * pixels, sample};
+}
+
+// Match both the band order and the clipped final column of the serpentine
+// camera-ray admission map. Keeping only the current rectangle permits edge 1
+// without allocating a host vector for every pixel in a large film.
+template<typename Visit>
+void for_each_wavefront_screen_tile(std::uint32_t width, std::uint32_t height,
+                                    std::uint32_t edge, Visit &&visit) {
+  if (!width || !height || !edge) { return; }
+  bool reverse = false;
+  for (std::uint32_t y = 0u; y < height; reverse = !reverse) {
+    const auto h = std::min(edge, height - y);
+    for (std::uint32_t offset = 0u; offset < width;) {
+      const auto w = std::min(edge, width - offset);
+      const auto x = reverse ? width - offset - w : offset;
+      visit(WavefrontScreenTile{x, y, w, h});
+      offset += w;
+    }
+    y += h;
+  }
+}
 
 struct VspgSampleMilestone {
   std::uint32_t first{};

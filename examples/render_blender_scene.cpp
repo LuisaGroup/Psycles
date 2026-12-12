@@ -695,7 +695,7 @@ int main(int argc, char **argv) {
             arg == "--texture-mip-mode") {
             if (i + 1 >= argc) {
                 std::cerr << "error: " << arg
-                          << " requires mip0|isotropic\n";
+                          << " requires mip0|isotropic|anisotropic\n";
                 return EXIT_FAILURE;
             }
             const std::string_view mode{argv[++i]};
@@ -706,9 +706,12 @@ int main(int argc, char **argv) {
             } else if (mode == "isotropic") {
                 parsed_mode =
                     psycles::luisa_backend::LuisaTextureMipMode::isotropic;
+            } else if (mode == "anisotropic" || mode == "aniso") {
+                parsed_mode =
+                    psycles::luisa_backend::LuisaTextureMipMode::anisotropic;
             } else {
                 std::cerr << "error: " << arg
-                          << " must be mip0 or isotropic\n";
+                          << " must be mip0, isotropic, or anisotropic\n";
                 return EXIT_FAILURE;
             }
             if (arg == "--vt-mip-mode" || arg == "--texture-mip-mode") {

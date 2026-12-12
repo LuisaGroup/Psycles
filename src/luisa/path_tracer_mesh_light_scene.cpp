@@ -232,6 +232,9 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                 continue;
             }
             const auto &instance = *instances[instance_index];
+            if (instance.hidden_in_primary_tlas) {
+                continue;
+            }
             const auto geometry_iter = snapshot.geometries.find(instance.geometry);
             if (geometry_iter == snapshot.geometries.end()) {
                 result.diagnostic =

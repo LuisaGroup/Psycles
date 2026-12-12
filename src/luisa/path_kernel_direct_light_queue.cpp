@@ -4,9 +4,11 @@
 #include "path_kernel_film.h"
 #include "path_kernel_film_accumulator.h"
 #include "path_kernel_shadow_storage.h"
+#include "path_kernel_shadow_spatial_sort.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_transitions.h"
 #include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 #include "warp_append_task_queue.h"
 
@@ -37,12 +39,18 @@ using DirectLightConsumerKernel = luisa::compute::Kernel1D<
     luisa::compute::Buffer<luisa::float4>, RenderKernelParameters, std::uint32_t,
     std::uint32_t>;
 
-class DirectLightTaskQueue final : public RenderAuxiliaryWork,
+class DirectLightTaskQueue final : public DirectLightQueueWork,
                                    public DirectLightTaskSink {
 
 private:
   luisa::compute::ByteBuffer _task_buffer;
   std::shared_ptr<const ShadowIntersectionBatchStorage> _shadow_storage;
+  // Per task: first unresolved geometry, retained hit count, total transparent
+  // hits, completed query flags. Hit records themselves live in _shadow_storage.
+  luisa::compute::Buffer<luisa::uint4> _shadow_progress;
+  luisa::compute::Buffer<luisa::uint2> _previous_shadow_triangle;
+  static constexpr luisa::uint regular_shadow_complete = 1u;
+  static constexpr luisa::uint partition_shadow_complete = 2u;
   luisa::compute::Buffer<luisa::uint> _tokens;
   luisa::compute::Buffer<luisa::uint> _indices;
   std::array<luisa::compute::Buffer<luisa::uint>, 2u> _chained_indices;
@@ -63,6 +71,7 @@ private:
   luisa::vector<luisa::compute::coro::WavefrontCoroAuxiliaryProducer> _producers;
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_accel_cache;
+  std::shared_ptr<OocInstancePartitionCache> _ooc_instance_partition_cache;
   std::uint32_t _capacity{};
   std::uint32_t _execution_block_size{};
   std::uint32_t _warp_size{};
@@ -76,7 +85,67 @@ private:
   bool _has_fallback_light_shader{false};
   std::optional<std::uint32_t> _shadow_chain_max_rounds;
   std::shared_ptr<const SpectrumInstance> _spectrum;
-  std::array<std::uint32_t, 6u> _host_counts{};
+  struct Readback {
+    DirectLightQueueCounts counts{};
+    ShadowSpatialSort::Counters spatial{};
+  } _readback;
+  static_assert(offsetof(Readback, spatial) == sizeof(DirectLightQueueCounts));
+  std::unique_ptr<ShadowSpatialSort> _spatial_sort;
+  DirectLightQueueCounts &_host_counts{_readback.counts};
+  static constexpr unsigned spatial_chain_flag = 1u << 16u;
+
+  [[nodiscard]] UInt source_count(unsigned stage, UInt kind, UInt upper) const noexcept {
+    UInt live = upper;
+    if (stage != 0u && _fuse_unoccluded_shadow) {
+      if (_may_have_shade_shadow) {
+        $if((kind >= 1u) & (kind <= 3u)) {
+          live = _scratch_count->read(kind + 1u);
+        }
+        $elif((kind >= 4u) & (kind <= 6u)) {
+          live = _scratch_count->read(kind - 2u);
+        }
+        $elif(kind >= 7u) {
+          live = _scratch_count->read(kind - 7u);
+        };
+      } else {
+        $if((kind >= 1u) & (kind <= 3u)) {
+          live = _scratch_count->read(kind + 1u);
+        }
+        $elif(kind >= 7u) {
+          live = _scratch_count->read(kind - 7u);
+        };
+      }
+    }
+    return live;
+  }
+
+  [[nodiscard]] UInt source_slot(unsigned stage, UInt kind, UInt x) const noexcept {
+    if (stage == 0u || !_fuse_unoccluded_shadow) { return _indices->read(x); }
+    UInt slot = 0u;
+    $if((kind >= 1u) & (kind <= 3u)) {
+      slot = _chained_indices[0u]->read(x);
+    } $else {
+      if (_may_have_shade_shadow) {
+        $if((kind >= 4u) & (kind <= 6u)) { slot = _chained_indices[1u]->read(x); }
+        $else { slot = _indices->read(x); };
+      } else { slot = _indices->read(x); }
+    };
+    return slot;
+  }
+
+
+  // Called from a divergent event branch. Count its participating lanes once
+  // per warp on backends that support warp votes.
+  void record_trace_event(DirectLightQueueTraceCounter counter) const noexcept {
+    if (_warp_size == 32u) {
+      const auto n = luisa::compute::warp_active_count_bits(true);
+      $if(luisa::compute::warp_prefix_count_bits(true) == 0u) {
+        _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(n);
+      };
+    } else {
+      _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(1u);
+    }
+  }
 
   [[nodiscard]] bool is_spectral() const noexcept {
     return _spectrum && _spectrum->is_spectral();
@@ -111,7 +180,16 @@ private:
   [[nodiscard]] std::uint32_t stride_spectral() const noexcept {
     return stride_after_16() + 16u;
   }
+  [[nodiscard]] std::uint32_t stride_part_tested_lo() const noexcept {
+    return stride_spectral() + ((extra_spectral_bytes() + 15u) & ~15u);
+  }
+  [[nodiscard]] std::uint32_t stride_part_tested_hi() const noexcept {
+    return stride_part_tested_lo() + 16u;
+  }
   [[nodiscard]] std::uint32_t total_slot_stride() const noexcept {
+    if (_ooc_instance_partition_cache != nullptr) {
+      return stride_part_tested_hi() + 16u;
+    }
     return stride_after_16() + 16u + extra_spectral_bytes();
   }
 
@@ -130,7 +208,9 @@ private:
 public:
   [[nodiscard]] std::size_t task_storage_bytes() const noexcept {
     return static_cast<std::size_t>(total_slot_stride()) *
-           static_cast<std::size_t>(_capacity);
+               static_cast<std::size_t>(_capacity) +
+           (_shadow_progress ? _shadow_progress.size_bytes() : 0u) +
+           (_previous_shadow_triangle ? _previous_shadow_triangle.size_bytes() : 0u);
   }
 
   [[nodiscard]] std::size_t shadow_storage_bytes() const noexcept {
@@ -148,18 +228,37 @@ public:
       std::span<const std::string_view> producer_continuations = {},
       std::shared_ptr<VirtualTextureCache> vt_cache = {},
       std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
-      std::shared_ptr<OocAccelCache> ooc_accel_cache = {}) noexcept
+      std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
+      std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {}) noexcept
       : _task_buffer{device.create_byte_buffer(
             static_cast<std::size_t>(
                 (evaluator.light_emission == nullptr ? 160u : 144u) + 16u +
                 (evaluator.is_spectral()
                      ? evaluator.spectrum->extra_direct_light_queue_bytes()
+                     : 0u) +
+                (ooc_instance_partition_cache
+                     ? (((((evaluator.is_spectral()
+                                ? evaluator.spectrum->extra_direct_light_queue_bytes()
+                                : 0u) +
+                           15u) &
+                          ~15u) -
+                         (evaluator.is_spectral()
+                              ? evaluator.spectrum->extra_direct_light_queue_bytes()
+                              : 0u)) +
+                        32u)
                      : 0u)) *
             static_cast<std::size_t>(capacity))},
         _shadow_storage{shadow_storage
                             ? std::move(shadow_storage)
                             : std::make_shared<ShadowIntersectionBatchStorage>(
-                                  device, may_have_shade_shadow ? capacity : 1u)},
+                                  device, (may_have_shade_shadow || ooc_accel_cache)
+                                              ? capacity : 1u)},
+        _shadow_progress{(ooc_accel_cache || ooc_instance_partition_cache)
+                             ? device.create_buffer<luisa::uint4>(capacity)
+                             : luisa::compute::Buffer<luisa::uint4>{}},
+        _previous_shadow_triangle{(may_have_shade_shadow && may_continue_shadow)
+                                      ? device.create_buffer<luisa::uint2>(capacity)
+                                      : luisa::compute::Buffer<luisa::uint2>{}},
         _tokens{device.create_buffer<luisa::uint>(capacity)},
         _indices{device.create_buffer<luisa::uint>(capacity)},
         _chained_indices{
@@ -171,10 +270,15 @@ public:
                 : luisa::compute::Buffer<luisa::uint>{}},
         _scratch_count{device.create_buffer<luisa::uint>(5u)},
         _relocation_counts{device.create_buffer<luisa::uint>(2u)},
-        _count{device.create_buffer<luisa::uint>(6u)},
+        _count{device.create_buffer<luisa::uint>(
+            static_cast<unsigned>(direct_light_queue_count_words) +
+            ((ooc_instance_partition_cache && ray_spatial_order_from_env().shadow &&
+              device.compute_warp_size() == 32u)
+                 ? static_cast<unsigned>(ShadowSpatialSort::counter_count) : 0u))},
         _producers{},
         _vt_cache{std::move(vt_cache)},
         _ooc_accel_cache{std::move(ooc_accel_cache)},
+        _ooc_instance_partition_cache{std::move(ooc_instance_partition_cache)},
         _capacity{capacity}, _execution_block_size{execution_block_size},
         _warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
         _fuse_unoccluded_shadow{fuse_unoccluded_shadow},
@@ -197,11 +301,35 @@ public:
     }
     LUISA_ASSERT(execution_block_size != 0u,
                  "Direct-light consumer block size must be positive.");
+    if (_ooc_instance_partition_cache && ray_spatial_order_from_env().shadow && _warp_size != 32u) {
+      LUISA_WARNING("Skipping shadow spatial ray ordering on subgroup width {}. "
+                    "The native radix requires 32 lanes.", _warp_size);
+    }
+    if (_count.size() > direct_light_queue_count_words) {
+      const auto grid = _ooc_instance_partition_cache->ray_spatial_grid();
+      _spatial_sort = std::make_unique<ShadowSpatialSort>(
+          device, capacity, shader_option, _count, direct_light_queue_count_words,
+          [this](UInt kind, UInt upper) { return source_count(1u, kind, upper); },
+          [this](UInt kind, UInt x) { return source_slot(1u, kind, x); },
+          [this, grid](UInt slot) {
+            const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
+            const auto origin = buf.read<luisa::float4>(
+                slot_byte_offset<luisa::float4>(_capacity, k_stride_ray_origin_tmin, slot));
+            const auto direction = buf.read<luisa::float4>(
+                slot_byte_offset<luisa::float4>(_capacity, k_stride_ray_dir_tmax, slot));
+            return spatial_ray_key(grid, origin.xyz(), direction.xyz());
+          });
+    }
+    const auto *trace_env = std::getenv("PSYCLES_OOC_QUEUE_TRACE");
+    const bool trace_shadow = trace_env && std::string_view{trace_env} == "1";
     luisa::compute::Kernel1D<luisa::uint> initialize = [this](UInt capacity) {
       const auto x = dispatch_x();
       $if(x < capacity) { _tokens->write(x, 0u); };
       $if(x < 5u) { _scratch_count->write(x, 0u); };
-      $if(x < 6u) { _count->write(x, 0u); };
+      if (_spatial_sort) { _spatial_sort->initialize_verification(x, capacity); }
+      $if(x < static_cast<luisa::uint>(_count.size())) {
+        _count->write(x, 0u);
+      };
       $if(x < 2u) {
         _relocation_counts->write(x, 0u);
       };
@@ -353,7 +481,7 @@ public:
     // sources [live, extent) and holes [0, live) are disjoint, so the move is
     // in-place without a second payload allocation or inter-thread barriers.
     luisa::compute::Kernel1D<luisa::uint, luisa::uint> compact =
-        [this](UInt capacity, UInt live) {
+        [this, trace_shadow](UInt capacity, UInt live) {
           const auto index = dispatch_x();
           $if(index < _relocation_counts->read(1u)) {
             const auto source = _indices->read(index);
@@ -380,6 +508,10 @@ public:
             if (_may_have_shade_shadow) {
               copy_shader_context();
             }
+            else if (_ooc_instance_partition_cache &&
+                     _ooc_instance_partition_cache->sample_milestones_enabled()) {
+              copy_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths);
+            }
             $if(token == 1u) {
               if (!_may_have_shade_shadow) {
                 copy_shader_context();
@@ -397,12 +529,33 @@ public:
                  off += 4u) {
               copy_chunk.operator()<luisa::uint>(stride_spectral() + off);
             }
-            // Only this edge owns a traversal batch. Never read the scratch
-            // fields of a task at NEE or INTERSECT_SHADOW.
-            if (_may_have_shade_shadow) {
+            if (_ooc_instance_partition_cache != nullptr) {
+              copy_chunk.operator()<luisa::uint4>(stride_part_tested_lo());
+              copy_chunk.operator()<luisa::uint4>(stride_part_tested_hi());
+            }
+            if (_shadow_progress) {
+              const auto progress = _shadow_progress->read(source);
+              _shadow_progress->write(destination, progress);
+              // A suspended intersection can own a partial batch, or a
+              // complete regular batch awaiting a partition cell.
+              if (_may_have_shade_shadow || _ooc_accel_cache) {
+                $if((token == 3u) | ((token == 2u) & (progress.y != 0u))) {
+                  _shadow_storage->relocate(source, destination, capacity);
+                  if (trace_shadow) {
+                    $if(token == 2u) {
+                      record_trace_event(shadow_retained_batch_relocations);
+                    };
+                  }
+                };
+              }
+            } else if (_may_have_shade_shadow) {
               $if(token == 3u) {
                 _shadow_storage->relocate(source, destination, capacity);
               };
+            }
+            if (_previous_shadow_triangle) {
+              _previous_shadow_triangle->write(
+                  destination, _previous_shadow_triangle->read(source));
             }
             _tokens->write(destination, token);
             _tokens->write(source, 0u);
@@ -413,6 +566,7 @@ public:
     const auto active_stages = _may_have_shade_shadow ? 3u : 2u;
     const bool vt_enabled = _vt_cache != nullptr;
     const bool ooc_enabled = _ooc_accel_cache != nullptr;
+    const bool part_enabled = _ooc_instance_partition_cache != nullptr;
     std::array<std::optional<DirectLightConsumerKernel>, 3u> consumer_kernels;
     std::array<luisa::compute::ShaderOption, 3u> consumer_options;
     for (auto stage = 0u; stage < active_stages; ++stage) {
@@ -422,12 +576,13 @@ public:
           fuse_unoccluded_shadow &&
           ((stage == 0u) ||
            (stage == 1u && stage_may_have_shade_shadow) ||
-           (stage == 2u && stage_may_continue_shadow && !vt_enabled && !ooc_enabled));
+           (stage == 2u && stage_may_continue_shadow && !vt_enabled &&
+            !ooc_enabled && !part_enabled));
       consumer_kernels[stage].emplace([this, evaluator, execution_block_size,
                                        stage, fuse_unoccluded_shadow,
                                        may_have_shade_shadow = stage_may_have_shade_shadow,
                                        can_chain_out,
-                                       vt_enabled, ooc_enabled](
+                                       vt_enabled, ooc_enabled, part_enabled, trace_shadow](
                                           BufferFloat4 combined,
                                           BufferFloat4 light_passes,
                                           BufferFloat4 volume_guiding_raw,
@@ -440,28 +595,9 @@ public:
         }
         const auto x = dispatch_x();
         const auto in_kind = chain_mode & 0xffu;
-        const auto out_kind = chain_mode >> 8u;
-        UInt active_count = count;
-        if (stage != 0u && fuse_unoccluded_shadow) {
-          if (may_have_shade_shadow) {
-            $if((in_kind >= 1u) & (in_kind <= 3u)) {
-              active_count = _scratch_count->read(in_kind + 1u);
-            }
-            $elif((in_kind >= 4u) & (in_kind <= 6u)) {
-              active_count = _scratch_count->read(in_kind - 2u);
-            }
-            $elif(in_kind >= 7u) {
-              active_count = _scratch_count->read(in_kind - 7u);
-            };
-          } else {
-            $if((in_kind >= 1u) & (in_kind <= 3u)) {
-              active_count = _scratch_count->read(in_kind + 1u);
-            }
-            $elif(in_kind >= 7u) {
-              active_count = _scratch_count->read(in_kind - 7u);
-            };
-          }
-        }
+        const auto out_kind = stage == 1u && _spatial_sort
+                                  ? ((chain_mode >> 8u) & 0xffu) : chain_mode >> 8u;
+        const UInt active_count = source_count(stage, in_kind, count);
         UInt slot = 0u;
         UInt next = 0u;
         const auto accumulate_visible =
@@ -478,26 +614,11 @@ public:
               accumulate_direct_light_to_film(film_acc, task, value);
             };
         $if(x < active_count) {
-          if (stage == 0u || !fuse_unoccluded_shadow) {
-            slot = _indices->read(x);
-          } else if (may_have_shade_shadow) {
-            $if((in_kind >= 1u) & (in_kind <= 3u)) {
-              slot = _chained_indices[0u]->read(x);
-            }
-            $elif((in_kind >= 4u) & (in_kind <= 6u)) {
-              slot = _chained_indices[1u]->read(x);
-            }
-            $else {
-              slot = _indices->read(x);
-            };
-          } else {
-            $if((in_kind >= 1u) & (in_kind <= 3u)) {
-              slot = _chained_indices[0u]->read(x);
-            }
-            $else {
-              slot = _indices->read(x);
-            };
-          }
+          if (stage == 1u && _spatial_sort) {
+            $if((chain_mode & spatial_chain_flag) != 0u) {
+              slot = _spatial_sort->sorted_slot(x);
+            } $else { slot = source_slot(stage, in_kind, x); };
+          } else { slot = source_slot(stage, in_kind, x); }
           const auto cap = parameters.wavefront_frame_capacity;
           const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
           const auto read_chunk = [&]<typename T>(std::uint32_t prefix_stride) {
@@ -628,48 +749,143 @@ public:
                 evaluator.intersect_shadow != nullptr &&
                 evaluator.intersect_shadow->has_summary_callable();
             UInt batch_blocked = 0u;
+            luisa::compute::UInt2 previous_triangle = luisa::compute::make_uint2(~0u);
+            if (_previous_shadow_triangle) {
+              previous_triangle = _previous_shadow_triangle->read(slot);
+            }
             UInt batch_count = 0u;
             UInt batch_total = 0u;
-            if (use_summary) {
-              const auto ray = luisa::compute::make_ray(
-                  task.ray_origin, task.ray_direction, task.ray_minimum,
-                  task.ray_maximum);
-              const auto remaining =
-                  parameters.transparent_max_bounces -
-                  luisa::compute::min(task.transparent_depth.cast<unsigned>(),
-                                      parameters.transparent_max_bounces);
-              const auto summary =
-                  evaluator.intersect_shadow->summary_callable()(
-                      ray, task.source_object, task.source_primitive,
-                      task.light_object, task.light_primitive, remaining, slot,
-                      parameters.wavefront_frame_capacity);
-              batch_blocked = summary.blocked;
-              batch_count = summary.count;
-              batch_total = summary.total;
-            } else {
-              const auto batch = evaluator.intersect(task, parameters);
-              batch_blocked = batch.blocked;
-              batch_count = batch.count;
-              batch_total = batch.total;
-              $if(batch_blocked == 0u) {
-                if (fuse_unoccluded_shadow) {
-                  $if(batch_count != 0u) {
+            luisa::compute::UInt4 progress = luisa::compute::make_uint4(0u);
+            UInt regular_miss = ooc_invalid_geometry;
+            UInt cell_miss = ooc_part_invalid_id;
+            const auto ray = luisa::compute::make_ray(
+                task.ray_origin, task.ray_direction, task.ray_minimum,
+                task.ray_maximum);
+            const auto trace_regular = [&] {
+              if (use_summary || ooc_enabled) {
+                const auto remaining =
+                    parameters.transparent_max_bounces -
+                    luisa::compute::min(task.transparent_depth.cast<unsigned>(),
+                                        parameters.transparent_max_bounces);
+                if (ooc_enabled) {
+                  const auto summary =
+                      evaluator.intersect_shadow->resume_summary_callable()(
+                          ray, task.source_object, task.source_primitive,
+                          task.light_object, task.light_primitive, previous_triangle, remaining,
+                          slot, parameters.wavefront_frame_capacity,
+                          progress.x, progress.y, progress.z);
+                  batch_count = summary.x;
+                  batch_total = summary.y;
+                  batch_blocked = summary.z;
+                  regular_miss = summary.w;
+                  if (trace_shadow) {
+                    $if((batch_blocked == shadow_result_ooc_miss) &
+                        (regular_miss > progress.x)) {
+                      record_trace_event(shadow_cursor_advances);
+                    };
+                  }
+                  progress.x = regular_miss;
+                } else {
+                  const auto summary =
+                      evaluator.intersect_shadow->summary_callable()(
+                          ray, task.source_object, task.source_primitive,
+                          task.light_object, task.light_primitive, previous_triangle, remaining,
+                          slot, parameters.wavefront_frame_capacity);
+                  batch_blocked = summary.blocked;
+                  batch_count = summary.count;
+                  batch_total = summary.total;
+                }
+              } else {
+                const auto batch = evaluator.intersect(task, parameters, previous_triangle);
+                batch_blocked = batch.blocked;
+                batch_count = batch.count;
+                batch_total = batch.total;
+                $if(batch_blocked == 0u) {
+                  if (fuse_unoccluded_shadow) {
+                    $if(batch_count != 0u) {
+                      _shadow_storage->write_batch(
+                          slot, batch, parameters.wavefront_frame_capacity);
+                    };
+                  } else {
                     _shadow_storage->write_batch(
                         slot, batch, parameters.wavefront_frame_capacity);
-                  };
-                } else {
-                  _shadow_storage->write_batch(
-                      slot, batch, parameters.wavefront_frame_capacity);
-                }
+                  }
+                };
+              }
+            };
+            if (ooc_enabled || part_enabled) {
+              progress = _shadow_progress->read(slot);
+              batch_count = progress.y;
+              batch_total = progress.z;
+              if (trace_shadow) {
+                $if((progress.w & regular_shadow_complete) != 0u) {
+                  record_trace_event(shadow_regular_reuses);
+                };
+              }
+              $if((progress.w & regular_shadow_complete) == 0u) {
+                trace_regular();
+                progress.y = batch_count;
+                progress.z = batch_total;
+                $if(batch_blocked == 0u) { progress.w |= regular_shadow_complete; };
+              };
+            } else {
+              trace_regular();
+            }
+            if (part_enabled) {
+              $if((batch_blocked != 1u) &
+                  ((progress.w & partition_shadow_complete) == 0u)) {
+                auto tested_lo =
+                    read_chunk.operator()<luisa::uint4>(stride_part_tested_lo());
+                auto tested_hi =
+                    read_chunk.operator()<luisa::uint4>(stride_part_tested_hi());
+                const auto pstep =
+                    _ooc_instance_partition_cache->emit_trace_shadow_any_step(
+                        ray, shadow_visibility,
+                        task.source_object, task.source_primitive, tested_lo,
+                        tested_hi);
+                write_chunk.operator()<luisa::uint4>(stride_part_tested_lo(),
+                                                     tested_lo);
+                write_chunk.operator()<luisa::uint4>(stride_part_tested_hi(),
+                                                     tested_hi);
+                $if(pstep.occluded) {
+                  if (trace_shadow && ooc_enabled) {
+                    $if(batch_blocked == shadow_result_ooc_miss) {
+                      record_trace_event(shadow_partition_blocks_on_regular_miss);
+                    };
+                  }
+                  batch_blocked = 1u;
+                } $elif(pstep.miss_cell == ooc_part_invalid_id) {
+                  progress.w |= partition_shadow_complete;
+                } $else {
+                  cell_miss = pstep.miss_cell;
+                };
               };
             }
-            if (ooc_enabled) {
-              $if(batch_blocked == shadow_result_ooc_miss) {
-                _ooc_accel_cache->record_aux_miss(batch_total);
-                $if(_count->read(5u) == 0u) {
-                  _count->atomic(5u).fetch_add(1u);
-                };
-                next = 2u;
+            if (ooc_enabled || part_enabled) {
+              $if(batch_blocked != 1u) {
+                _shadow_progress->write(slot, progress);
+                if (ooc_enabled) {
+                  $if(batch_blocked == shadow_result_ooc_miss) {
+                    if (trace_shadow) {
+                      record_trace_event(shadow_regular_miss_requests);
+                    }
+                    _ooc_accel_cache->record_aux_miss(regular_miss);
+                    $if(_count->read(5u) == 0u) {
+                      _count->atomic(5u).fetch_add(1u);
+                    };
+                    next = 2u;
+                  };
+                }
+                if (part_enabled) {
+                  $if(cell_miss != ooc_part_invalid_id) {
+                    _ooc_instance_partition_cache->record_aux_miss(cell_miss);
+                    $if(_count->read(6u) == 0u) {
+                      _count->atomic(6u).fetch_add(1u);
+                    };
+                    batch_blocked = shadow_result_ooc_miss;
+                    next = 2u;
+                  };
+                }
               };
             }
             $if(batch_blocked == 0u) {
@@ -849,9 +1065,11 @@ public:
                       spec->shadow_throughput, nullptr, nullptr,
                       spec->u_lambda);
                 }
+                luisa::compute::UInt2 last_triangle = luisa::compute::make_uint2(~0u);
                 const auto step = evaluator.shade_shadow(
                     task, batch, parameters, vt_enabled ? &vt_miss : nullptr,
-                    spec ? &*spec : nullptr);
+                    spec ? &*spec : nullptr,
+                    _previous_shadow_triangle ? &last_triangle : nullptr);
                 Bool row_vt_missed = false;
                 if (vt_enabled) {
                   row_vt_missed = (vt_miss != vt_invalid_page);
@@ -866,6 +1084,17 @@ public:
                 $if(!row_vt_missed) {
                   if (_may_continue_shadow) {
                     $if(step.continue_shadow) {
+                      if (_previous_shadow_triangle) {
+                        _previous_shadow_triangle->write(slot, last_triangle);
+                      }
+                      if (ooc_enabled || part_enabled) {
+                        // The new t_min and remaining transparent budget start
+                        // another regular batch. The new segment is a subset
+                        // of the one just proved clear of partition blockers.
+                        _shadow_progress->write(slot, luisa::compute::make_uint4(
+                            0u, 0u, 0u,
+                            part_enabled ? partition_shadow_complete : 0u));
+                      }
                       write_chunk.operator()<luisa::float4>(
                           k_stride_ray_origin_tmin,
                           def(luisa::compute::make_float4(task.ray_origin,
@@ -906,6 +1135,13 @@ public:
               };
             };
           }
+          if (_ooc_instance_partition_cache && _ooc_instance_partition_cache->sample_milestones_enabled()) {
+            $if(next == 0u) {
+              const auto sample_id = read_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths).x;
+              const auto pixel = read_chunk.operator()<luisa::uint4>(k_stride_film_meta).x;
+              _ooc_instance_partition_cache->change_sample_credit(sample_id, pixel, false);
+            };
+          }
         };
         if (can_chain_out) {
           const auto target_next =
@@ -932,7 +1168,8 @@ public:
             $if((x < active_count) & (next == 0u)) {
               _tokens->write(slot, 0u);
             };
-            if ((vt_enabled && stage != 1u) || (ooc_enabled && stage == 1u)) {
+            if ((vt_enabled && stage != 1u) ||
+                ((ooc_enabled || part_enabled) && stage == 1u)) {
               const auto retry_tok = static_cast<luisa::uint>(stage + 1u);
               const auto vt_retry = (x < active_count) & (next == retry_tok);
               $if(vt_retry) {
@@ -1194,6 +1431,12 @@ public:
       if (_may_have_shade_shadow) {
         write_shader_context();
       }
+      else if (_ooc_instance_partition_cache &&
+               _ooc_instance_partition_cache->sample_milestones_enabled()) {
+        // Constant lights also need the sample ID in the opaque-only layout.
+        buf.write(slot_byte_offset<luisa::uint4>(runtime_capacity, k_stride_rng_and_depths, slot),
+                  luisa::compute::make_uint4(task.sample_index, 0u, 0u, 0u));
+      }
       $if(!is_const_light) {
         if (!_may_have_shade_shadow) {
           write_shader_context();
@@ -1227,6 +1470,23 @@ public:
             _has_fallback_light_shader ? &spectral->light_shader : nullptr,
             spectral->u_lambda);
       }
+      if (_previous_shadow_triangle) {
+        _previous_shadow_triangle->write(slot, luisa::compute::make_uint2(~0u));
+      }
+      if (_shadow_progress) {
+        _shadow_progress->write(slot, luisa::compute::make_uint4(0u));
+      }
+      if (_ooc_instance_partition_cache != nullptr) {
+        buf.write(slot_byte_offset<luisa::uint4>(
+                      runtime_capacity, stride_part_tested_lo(), slot),
+                  luisa::compute::make_uint4(0u));
+        buf.write(slot_byte_offset<luisa::uint4>(
+                      runtime_capacity, stride_part_tested_hi(), slot),
+                  luisa::compute::make_uint4(0u));
+      }
+      if (_ooc_instance_partition_cache && _ooc_instance_partition_cache->sample_milestones_enabled()) {
+        _ooc_instance_partition_cache->change_sample_credit(task.sample_index, task.pixel, true);
+      }
       tokens.write(slot, token);
       if (_warp_size == 32u) {
         const auto c_nonconst =
@@ -1243,34 +1503,43 @@ public:
     };
   }
 
+  ~DirectLightTaskQueue() noexcept override {
+    if (_spatial_sort) { _spatial_sort->report_and_reset(_readback.spatial); }
+  }
+
   void reset(Stream &stream) noexcept override {
-    _host_counts = {};
+    if (_spatial_sort) { _spatial_sort->report_and_reset(_readback.spatial); }
+    _readback = {};
     _scratch_slot = 0u;
     _chain_count_slot = 0u;
     _chain_buf_slot = 0u;
     _consecutive_stage1_dispatches = 0u;
-    stream << _initialize(_capacity).dispatch(std::max(_capacity, 5u));
+    stream << _initialize(_capacity).dispatch(
+        std::max(_capacity, static_cast<std::uint32_t>(_count.size())));
   }
 
   void encode_reset(Stream &, luisa::compute::CommandList &commands) noexcept override {
-    _host_counts = {};
+    if (_spatial_sort) { _spatial_sort->report_and_reset(_readback.spatial); }
+    _readback = {};
     _scratch_slot = 0u;
     _chain_count_slot = 0u;
     _chain_buf_slot = 0u;
     _consecutive_stage1_dispatches = 0u;
-    commands << _initialize(_capacity).dispatch(std::max(_capacity, 6u));
+    commands << _initialize(_capacity).dispatch(
+        std::max(_capacity, static_cast<std::uint32_t>(_count.size())));
   }
 
   void enqueue_count_readback(Stream &stream) noexcept override {
-    stream << _count.copy_to(luisa::span{_host_counts});
+    stream << _count.copy_to(static_cast<void *>(&_readback));
   }
 
   void encode_count_readback(Stream &,
                              luisa::compute::CommandList &commands) noexcept override {
-    commands << _count.copy_to(luisa::span{_host_counts});
+    commands << _count.copy_to(static_cast<void *>(&_readback));
   }
 
   [[nodiscard]] std::uint32_t host_count() const noexcept override {
+    if (observe_counts) { observe_counts(_host_counts); }
     LUISA_ASSERT(_host_counts[3] <= _capacity,
                  "Shadow append extent {} exceeds capacity {}.", _host_counts[3],
                  _capacity);
@@ -1334,6 +1603,10 @@ public:
       return false;
     }
     if (_ooc_accel_cache != nullptr && (stage == 0u || stage == 1u)) {
+      return false;
+    }
+    if (_ooc_instance_partition_cache != nullptr &&
+        (stage == 0u || stage == 1u)) {
       return false;
     }
     if (_fuse_unoccluded_shadow && !_may_have_shade_shadow) {
@@ -1403,6 +1676,15 @@ public:
       _host_counts[5u] = 0u;
       commands << _clear_count_slot(5u).dispatch(1u);
     }
+    if (_ooc_instance_partition_cache && _host_counts[6u] != 0u &&
+        (stage == 0u || stage == 1u)) {
+      if (!commands.empty()) {
+        stream << commands.commit();
+      }
+      _ooc_instance_partition_cache->service_aux_misses(stream);
+      _host_counts[6u] = 0u;
+      commands << _clear_count_slot(6u).dispatch(1u);
+    }
     const auto count = stage_host_count(stage);
     LUISA_ASSERT(parameters.wavefront_frame_capacity == _capacity,
                  "Direct-light queue runtime capacity {} does not match its "
@@ -1422,6 +1704,11 @@ public:
         _warp_size == 32u
             ? ((std::max(_host_counts[3], 1u) + 255u) / 256u) * 256u
             : std::max(_host_counts[3], 1u);
+    // Every partition-enabled intersection pass consumes the complete prior
+    // stage-1 cohort. Fused NEE explicitly gathers old and new shadows together.
+    if (_ooc_instance_partition_cache && (stage == 1u || (stage == 0u && _fuse_unoccluded_shadow))) {
+      _ooc_instance_partition_cache->begin_aux_intersections(commands);
+    }
     const auto alloc_chain_slot = [&](bool use_buf1) noexcept {
       const auto slot = _chain_count_slot;
       _chain_count_slot = (_chain_count_slot + 1u) % 3u;
@@ -1430,11 +1717,21 @@ public:
     if (stage == 0u) {
       _consecutive_stage1_dispatches = 0u;
     }
+    const auto intersect = [&](std::uint32_t in_kind, std::uint32_t out_kind,
+                               std::uint32_t upper) {
+      auto mode = pack_chain_mode(in_kind, out_kind);
+      if (_spatial_sort && _spatial_sort->encode(commands, upper, in_kind)) {
+        mode |= spatial_chain_flag;
+      }
+      commands << _consumers[1u](combined, light_passes, volume_guiding_raw,
+                                 consumer_parameters, upper, mode).dispatch(upper);
+    };
     auto encode_chained_shade_and_intersect = [&](std::uint32_t in_kind,
                                                   std::uint32_t threads) {
       const std::uint32_t chain_rounds =
           (_may_continue_shadow && _vt_cache == nullptr &&
-           _ooc_accel_cache == nullptr)
+           _ooc_accel_cache == nullptr &&
+           _ooc_instance_partition_cache == nullptr)
               ? (threads <= 262144u ? 4u : 2u)
               : 1u;
       std::uint32_t cur_in = in_kind;
@@ -1442,11 +1739,8 @@ public:
         const auto mid_kind = alloc_chain_slot(true);
         const auto next_in =
             (r + 1u < chain_rounds) ? alloc_chain_slot(false) : 0u;
-        commands << _consumers[1u](combined, light_passes, volume_guiding_raw,
-                                   consumer_parameters, threads,
-                                   pack_chain_mode(cur_in, mid_kind))
-                        .dispatch(threads)
-                 << _consumers[2u](combined, light_passes, volume_guiding_raw,
+        intersect(cur_in, mid_kind, threads);
+        commands << _consumers[2u](combined, light_passes, volume_guiding_raw,
                                    consumer_parameters, threads,
                                    pack_chain_mode(mid_kind, next_in))
                         .dispatch(threads);
@@ -1468,10 +1762,7 @@ public:
         if (_may_have_shade_shadow && _host_counts[2u] == 0u) {
           encode_chained_shade_and_intersect(chain01, count);
         } else {
-          commands << _consumers[1u](combined, light_passes, volume_guiding_raw,
-                                     consumer_parameters, count,
-                                     pack_chain_mode(chain01, 0u))
-                          .dispatch(count);
+          intersect(chain01, 0u, count);
         }
       } else {
         const auto stage1_scratch = _scratch_slot;
@@ -1488,10 +1779,7 @@ public:
         if (_may_have_shade_shadow && _host_counts[2u] == 0u) {
           encode_chained_shade_and_intersect(7u + stage1_scratch, upper_bound);
         } else {
-          commands << _consumers[1u](combined, light_passes, volume_guiding_raw,
-                                     consumer_parameters, upper_bound,
-                                     pack_chain_mode(7u + stage1_scratch, 0u))
-                          .dispatch(upper_bound);
+          intersect(7u + stage1_scratch, 0u, upper_bound);
         }
       }
       return;
@@ -1500,7 +1788,8 @@ public:
         _host_counts[2u] == 0u) {
       std::uint32_t rounds = 1u;
       if (_may_continue_shadow && _vt_cache == nullptr &&
-          _ooc_accel_cache == nullptr) {
+          _ooc_accel_cache == nullptr &&
+          _ooc_instance_partition_cache == nullptr) {
         if (count <= 256u) {
           rounds = 4u;
         } else if (count <= 4096u) {
@@ -1524,10 +1813,7 @@ public:
       for (std::uint32_t r = 0u; r < rounds; ++r) {
         const auto chain12 = alloc_chain_slot(use_buf1);
         use_buf1 = !use_buf1;
-        commands << _consumers[1u](combined, light_passes, volume_guiding_raw,
-                                   consumer_parameters, count,
-                                   pack_chain_mode(cur_in, chain12))
-                        .dispatch(count);
+        intersect(cur_in, chain12, count);
         if (r + 1u < rounds) {
           const auto chain21 = alloc_chain_slot(use_buf1);
           use_buf1 = !use_buf1;
@@ -1551,11 +1837,14 @@ public:
     const auto scratch_slot = _scratch_slot;
     _scratch_slot ^= 1u;
     commands << _gather(stage + 1u, _host_counts[3], scratch_slot, 0u)
-                    .dispatch(gather_threads)
-             << _consumers[stage](combined, light_passes, volume_guiding_raw,
-                                  consumer_parameters, count,
-                                  pack_chain_mode(0u, 0u))
-                    .dispatch(count);
+                    .dispatch(gather_threads);
+    if (stage == 1u) {
+      intersect(0u, 0u, count);
+    } else {
+      commands << _consumers[stage](combined, light_passes, volume_guiding_raw,
+                                    consumer_parameters, count,
+                                    pack_chain_mode(0u, 0u)).dispatch(count);
+    }
   }
 
   void dispatch_stage(unsigned stage, Stream &stream,
@@ -1610,21 +1899,22 @@ make_direct_light_task_queue_impl(
     std::span<const std::string_view> producer_continuations = {},
     std::shared_ptr<VirtualTextureCache> vt_cache = {},
     std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
-    std::shared_ptr<OocAccelCache> ooc_accel_cache = {}) noexcept {
+    std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
+    std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {}) noexcept {
   LUISA_ASSERT(capacity != 0u, "Direct-light task queue capacity must be positive.");
   auto queue = std::make_shared<DirectLightTaskQueue>(
       device, std::move(evaluator), capacity, execution_block_size,
       shader_option, fuse_unoccluded_shadow, std::move(shadow_storage),
       may_have_shade_shadow, may_continue_shadow, producer_continuations,
       std::move(vt_cache), shadow_chain_max_rounds,
-      std::move(ooc_accel_cache));
+      std::move(ooc_accel_cache), std::move(ooc_instance_partition_cache));
   LUISA_INFO("Psycles direct-light shadow queue: capacity={} "
              "payload_fields={} payload_aos_bytes={} task_soa_bytes={} "
              "traversal_soa_bytes={} queue_bytes={} stages={} fused_unoccluded={}.",
              capacity, luisa::compute::Type::of<DirectLightTaskCall>()->members().size(),
              luisa::compute::Type::of<DirectLightTaskCall>()->size(),
              queue->task_storage_bytes(), queue->shadow_storage_bytes(),
-             (2ull * capacity + 8u) * sizeof(luisa::uint),
+             (2ull * capacity + direct_light_queue_count_words) * sizeof(luisa::uint),
              may_have_shade_shadow ? 3u : 2u, fuse_unoccluded_shadow);
   return {.sink = queue, .work = std::move(queue)};
 }
@@ -1664,7 +1954,7 @@ make_direct_light_task_queue(luisa::compute::Device &device,
           ? config.scene->ooc_accel_cache
           : std::shared_ptr<OocAccelCache>{};
   auto shadow_storage = std::make_shared<ShadowIntersectionBatchStorage>(
-      device, may_have_shade_shadow ? capacity : 1u);
+      device, (may_have_shade_shadow || ooc_accel_cache) ? capacity : 1u);
   auto evaluator = make_direct_light_task_evaluator(config);
   evaluator.intersect_shadow = make_shadow_intersection_component(
       config.scene, shadow_storage, config.transparent_max_bounces,
@@ -1677,11 +1967,16 @@ make_direct_light_task_queue(luisa::compute::Device &device,
        config.scene->virtual_texture_cache->has_virtual_images())
           ? config.scene->virtual_texture_cache
           : std::shared_ptr<VirtualTextureCache>{};
+  auto ooc_instance_partition_cache =
+      (config.scene && config.scene->ooc_instance_partition_cache)
+          ? config.scene->ooc_instance_partition_cache
+          : std::shared_ptr<OocInstancePartitionCache>{};
   return make_direct_light_task_queue_impl(
       device, std::move(evaluator), capacity, execution_block_size,
       shader_option, true, std::move(shadow_storage), may_have_shade_shadow,
       may_continue_shadow, producers, std::move(vt_cache),
-      config.tuning.shadow_chain_max_rounds, std::move(ooc_accel_cache));
+      config.tuning.shadow_chain_max_rounds, std::move(ooc_accel_cache),
+      std::move(ooc_instance_partition_cache));
 }
 
 } // namespace psycles::luisa_backend::detail

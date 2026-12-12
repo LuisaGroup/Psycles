@@ -21,11 +21,70 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
+// A straight-line Principled Volume instruction allocates at most one HG
+// closure. Reject other emitters (notably two-phase Mie), unknown opcodes
+// and control flow, including any in currently unused volume routines.
+[[nodiscard]] bool single_phase_per_entry(
+    const compiler::cycles_svm::ShaderTableImage &table) noexcept {
+    using namespace compiler::cycles_svm;
+    if (!table.valid || !table.ir.valid || table.ir.shaders.size() != table.shader_count) {
+        return false;
+    }
+    bool found = false;
+    for (const auto &shader : table.ir.shaders) {
+        bool allocated = false;
+        for (const auto &op : shader.routine_for(SHADER_TYPE_VOLUME)) {
+            if (op.is_conditional || !op.children.empty()) { return false; }
+            switch (op.instruction.opcode) {
+                case NODE_PRINCIPLED_VOLUME:
+                    if (allocated) { return false; }
+                    allocated = true;
+                    found = true;
+                    break;
+                case NODE_CLOSURE_SET_WEIGHT:
+                case NODE_CLOSURE_WEIGHT:
+                case NODE_VALUE_F:
+                case NODE_VALUE_V:
+                case NODE_GAMMA:
+                case NODE_CONVERT:
+                case NODE_END: break;
+                default: return false;
+            }
+        }
+    }
+    return found;
+}
+
+struct VolumeScratchSizes {
+    std::uint32_t closures{cycles_svm::maximum_closure_capacity};
+    std::size_t phases{maximum_volume_phase_closures};
+};
+
+[[nodiscard]] VolumeScratchSizes volume_scratch_sizes(const PathKernelConfig &config) noexcept {
+    const auto *mode = std::getenv("PSYCLES_VOLUME_NARROW");
+    if (!mode || std::string_view{mode} != "1" || !config.scene || !config.scene->cycles_svm) {
+        return {};
+    }
+    const auto &compiled = config.scene->cycles_svm->compilation;
+    VolumeScratchSizes sizes{compiled.max_closures};
+    // One sentinel slot is reserved. Evaluation resets the pool for every
+    // candidate, merging only removes records, and phases copy from this pool.
+    const bool proven = config.volume_stack_size > 1u && single_phase_per_entry(compiled.table);
+    if (proven) {
+        sizes.closures = std::min(sizes.closures, config.volume_stack_size - 1u);
+        sizes.phases = std::min<std::size_t>(sizes.phases, sizes.closures);
+    }
+    LUISA_INFO("[Volume] narrow=1 proven={} stack_size={} global_closures={} closures={} phases={}",
+               proven, config.volume_stack_size, compiled.max_closures, sizes.closures, sizes.phases);
+    return sizes;
+}
+
 class PathVolumeSegmentStageImpl final
     : public PathVolumeSegmentStage {
 
   private:
     std::shared_ptr<LuisaSceneData> _scene;
+    VolumeScratchSizes _scratch;
     std::unique_ptr<
         HomogeneousVolumeSegmentComponent>
         _homogeneous;
@@ -54,11 +113,13 @@ class PathVolumeSegmentStageImpl final
     explicit PathVolumeSegmentStageImpl(
         const PathKernelConfig &config)
         : _scene{config.scene},
+          _scratch{volume_scratch_sizes(config)},
           _homogeneous{
-              make_homogeneous_volume_segment_component()},
+              make_homogeneous_volume_segment_component(_scratch.phases)},
           _heterogeneous{
               _has_majorant_resources(config.volume_majorants)
-                  ? make_path_heterogeneous_volume_component(_scene, config.volume_majorants)
+                  ? make_path_heterogeneous_volume_component(
+                        _scene, config.volume_majorants, _scratch.phases)
                   : nullptr},
           _direct_lighting{
               config.next_event_estimation
@@ -188,7 +249,8 @@ class PathVolumeSegmentStageImpl final
             _scene && static_cast<bool>(_scene->device) &&
             _scene->device.backend_name() == "simd" &&
             _scene->device.compute_warp_size() > 1u &&
-            _scene->tuning.simd_outline_volume;
+            _scene->tuning.simd_outline_volume && !sample.part_wait_resident &&
+            !sample.ooc_wait_resident && !sample.vt_wait_resident;
         std::unique_ptr<
             VolumeDirectLightProvider>
             direct_provider;
@@ -228,7 +290,7 @@ class PathVolumeSegmentStageImpl final
             cycles_noise::hash_uint3(
                 sample.rng_hash ^ 0x15b4f88du, cycles_rng_offset, sample.sample_index),
             false, false, sample.is_spectral() ? &sample.spectrum() : nullptr,
-            sample.sampled_wavelengths()};
+            sample.sampled_wavelengths(), _scratch.closures};
         const auto phase_random =
             sampler->sample_2d(
                 sample.sample_index,

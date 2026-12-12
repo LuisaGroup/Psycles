@@ -477,7 +477,8 @@ Float4 VirtualTextureCache::Impl::sample_2d_const(
     std::int32_t binding_id,
     Expr<luisa::float2> uv,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   static_cast<void>(record_bitset);
   if (binding_id < 0 ||
       static_cast<std::size_t>(binding_id) >= _descs.size()) {
@@ -510,6 +511,14 @@ Float4 VirtualTextureCache::Impl::sample_2d_const(
     *miss_page_out =
         ite(*miss_page_out == vt_invalid_page, res.miss_page, *miss_page_out);
   }
+  if (lod_out != nullptr) {
+    lod_out->valid = (res.miss_page == vt_invalid_page);
+    lod_out->continuous_lod = 0.0f;
+    lod_out->requested_mip = 0.0f;
+    lod_out->sampled_mip = 0.0f;
+    lod_out->aniso_ratio = 1.0f;
+    lod_out->tap_count = 1.0f;
+  }
   return res.color;
 }
 
@@ -518,7 +527,8 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic(
     Expr<luisa::float2> uv,
     const BindlessArray &direct_heap,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   static_cast<void>(record_bitset);
   Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
   if (_descs.empty()) {
@@ -541,9 +551,25 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic(
             *miss_page_out = ite(*miss_page_out == vt_invalid_page,
                                  res.miss_page, *miss_page_out);
           }
+          if (lod_out != nullptr) {
+            lod_out->valid = (res.miss_page == vt_invalid_page);
+            lod_out->continuous_lod = 0.0f;
+            lod_out->requested_mip = 0.0f;
+            lod_out->sampled_mip = 0.0f;
+            lod_out->aniso_ratio = 1.0f;
+            lod_out->tap_count = 1.0f;
+          }
           result = res.color;
         }
       } $else {
+        if (lod_out != nullptr) {
+          lod_out->valid = Bool(true);
+          lod_out->continuous_lod = 0.0f;
+          lod_out->requested_mip = 0.0f;
+          lod_out->sampled_mip = 0.0f;
+          lod_out->aniso_ratio = 1.0f;
+          lod_out->tap_count = 1.0f;
+        }
         auto tex = direct_heap->tex2d(desc.direct_texture_slot);
         $if(interp == 2u) {
           result = sample_cycles_texture_2d_bicubic(
@@ -653,9 +679,15 @@ VirtualTextureCache::Impl::record_mip_sampler(
           Float2 uv,
           Float2 duv_dx,
           Float2 duv_dy) noexcept {
-        Var<VtSampleResult> out;
+        Var<VtSampleLodResult> out;
         out.color = make_float4(0.0f);
         out.miss_page = vt_invalid_page;
+        out.continuous_lod = 0.0f;
+        out.requested_mip = 0.0f;
+        out.sampled_mip = 0.0f;
+        out.aniso_ratio = 1.0f;
+        out.tap_count = 1u;
+        out.lod_valid = 0u;
         const auto cfg = pool_cfgs.read(pool_idx);
         $if(cfg.num_atlases == 0u) {
           out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
@@ -667,9 +699,16 @@ VirtualTextureCache::Impl::record_mip_sampler(
           const auto mip_count = max(desc.mip_count, 1u);
           const auto lod = vt_compute_isotropic_lod(
               duv_dx, duv_dy, desc.width, desc.height, mip_count);
+          const auto fp_iso = vt_compute_anisotropic_lod_and_axis(
+              duv_dx, duv_dy, desc.width, desc.height, mip_count, 1u);
           const Bool is_closest =
               linear_repeat_only ? Bool(false) : (dyn_interp == 0u);
           const auto sel = vt_select_mip_levels(lod, mip_count, is_closest);
+          out.continuous_lod = fp_iso.unclamped_lod;
+          out.requested_mip = select(
+              cast<float>(sel.mip0),
+              cast<float>(sel.mip0) + sel.frac,
+              (sel.mip1 != sel.mip0) & (sel.frac > 0.0f));
 
           auto resolve_for_mip = [&](const Var<VtMipLevelGpu> &ml) noexcept {
             const UInt ext_mode = linear_repeat_only ? UInt(0u) : dyn_ext;
@@ -780,10 +819,15 @@ VirtualTextureCache::Impl::record_mip_sampler(
               const auto entry0 = page_table.read(c0.page_id);
               $if((entry0 & vt_page_resident_bit) != 0u) {
                 out.color = sample_resident_coords(entry0, c0);
+                out.sampled_mip = out.requested_mip;
+                out.lod_valid = 1u;
               } $else {
                 out.miss_page = c0.page_id;
                 emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
               };
+            } $else {
+              out.sampled_mip = out.requested_mip;
+              out.lod_valid = 1u;
             };
           } $else {
             const auto ml1 = mip_levels.read(desc.mip_table_offset + sel.mip1);
@@ -802,6 +846,8 @@ VirtualTextureCache::Impl::record_mip_sampler(
               $if(!c0.clipped) { col0 = sample_resident_coords(entry0, c0); };
               $if(!c1.clipped) { col1 = sample_resident_coords(entry1, c1); };
               out.color = lerp(col0, col1, sel.frac);
+              out.sampled_mip = out.requested_mip;
+              out.lod_valid = 1u;
             } $else {
               // Never substitute a resident coarse mip in final renders; stamp
               // slot_epoch on any resident partner so it survives while waiting.
@@ -885,9 +931,10 @@ Float4 VirtualTextureCache::Impl::sample_2d_const_mip(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
-  if (_options.mip_mode != LuisaTextureMipMode::isotropic) {
-    return sample_2d_const(binding_id, uv, miss_page_out, record_bitset);
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
+  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+    return sample_2d_const(binding_id, uv, miss_page_out, record_bitset, lod_out);
   }
   static_cast<void>(record_bitset);
   if (binding_id < 0 ||
@@ -919,6 +966,14 @@ Float4 VirtualTextureCache::Impl::sample_2d_const_mip(
     *miss_page_out =
         ite(*miss_page_out == vt_invalid_page, res.miss_page, *miss_page_out);
   }
+  if (lod_out != nullptr) {
+    lod_out->valid = (res.lod_valid != 0u);
+    lod_out->continuous_lod = res.continuous_lod;
+    lod_out->requested_mip = res.requested_mip;
+    lod_out->sampled_mip = res.sampled_mip;
+    lod_out->aniso_ratio = res.aniso_ratio;
+    lod_out->tap_count = cast<float>(res.tap_count);
+  }
   return res.color;
 }
 
@@ -929,10 +984,12 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic_mip(
     Expr<luisa::float2> duv_dy,
     const BindlessArray &direct_heap,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
-  if (_options.mip_mode != LuisaTextureMipMode::isotropic) {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
+  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
     return sample_2d_dynamic(
-        image_texture_id, uv, direct_heap, miss_page_out, record_bitset);
+        image_texture_id, uv, direct_heap, miss_page_out, record_bitset,
+        lod_out);
   }
   static_cast<void>(record_bitset);
   Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
@@ -955,9 +1012,30 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic_mip(
             *miss_page_out = ite(*miss_page_out == vt_invalid_page,
                                  res.miss_page, *miss_page_out);
           }
+          if (lod_out != nullptr) {
+            lod_out->valid = (res.lod_valid != 0u);
+            lod_out->continuous_lod = res.continuous_lod;
+            lod_out->requested_mip = res.requested_mip;
+            lod_out->sampled_mip = res.sampled_mip;
+            lod_out->aniso_ratio = res.aniso_ratio;
+            lod_out->tap_count = cast<float>(res.tap_count);
+          }
           result = res.color;
         }
       } $else {
+        if (lod_out != nullptr) {
+          const auto mip_count = max(desc.mip_count, 1u);
+          const auto lod = vt_compute_isotropic_lod(
+              duv_dx, duv_dy, desc.width, desc.height, mip_count);
+          const auto fp = vt_compute_anisotropic_lod_and_axis(
+              duv_dx, duv_dy, desc.width, desc.height, mip_count, 1u);
+          lod_out->valid = Bool(true);
+          lod_out->continuous_lod = fp.unclamped_lod;
+          lod_out->requested_mip = lod;
+          lod_out->sampled_mip = lod;
+          lod_out->aniso_ratio = 1.0f;
+          lod_out->tap_count = 1.0f;
+        }
         result = sample_direct_texture_2d_isotropic(
             direct_heap->tex2d(desc.direct_texture_slot), uv, duv_dx, duv_dy,
             desc.width, desc.height, desc.mip_count, interp);
@@ -973,7 +1051,7 @@ void VirtualTextureCache::Impl::record_preflight_demand_2d(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     Expr<luisa::uint> weight) const noexcept {
-  if (_options.mip_mode != LuisaTextureMipMode::isotropic ||
+  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode) ||
       !_preflight_mip_demand_callable) {
     record_preflight_demand_2d(image_texture_id, uv, weight);
     return;
@@ -997,16 +1075,18 @@ Float4 VirtualTextureCache::sample_2d_const(
     std::int32_t binding_id,
     Expr<luisa::float2> uv,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
-  return _impl->sample_2d_const(binding_id, uv, miss_page_out, record_bitset);
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
+  return _impl->sample_2d_const(binding_id, uv, miss_page_out, record_bitset, lod_out);
 }
 Float4 VirtualTextureCache::sample_2d_dynamic(
     Expr<std::int32_t> image_texture_id,
     Expr<luisa::float2> uv,
     const BindlessArray &direct_heap,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
-  return _impl->sample_2d_dynamic(image_texture_id, uv, direct_heap, miss_page_out, record_bitset);
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
+  return _impl->sample_2d_dynamic(image_texture_id, uv, direct_heap, miss_page_out, record_bitset, lod_out);
 }
 Float4 VirtualTextureCache::sample_2d_const_mip(
     std::int32_t binding_id,
@@ -1014,9 +1094,10 @@ Float4 VirtualTextureCache::sample_2d_const_mip(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   return _impl->sample_2d_const_mip(
-      binding_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+      binding_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset, lod_out);
 }
 Float4 VirtualTextureCache::sample_2d_dynamic_mip(
     Expr<std::int32_t> image_texture_id,
@@ -1025,9 +1106,10 @@ Float4 VirtualTextureCache::sample_2d_dynamic_mip(
     Expr<luisa::float2> duv_dy,
     const BindlessArray &direct_heap,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   return _impl->sample_2d_dynamic_mip(
-      image_texture_id, uv, duv_dx, duv_dy, direct_heap, miss_page_out, record_bitset);
+      image_texture_id, uv, duv_dx, duv_dy, direct_heap, miss_page_out, record_bitset, lod_out);
 }
 void VirtualTextureCache::record_aux_miss(Expr<luisa::uint> page_id) const noexcept {
   _impl->record_aux_miss(page_id);
@@ -1053,11 +1135,12 @@ VirtualTextureCache::Impl::record_ptex_sampler(
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     bool isotropic_mips,
+    std::uint32_t max_anisotropy,
     bool virtual_mode,
     luisa::string_view name) noexcept {
   VirtualTextureCache::Impl::SamplePtexCallable fn{
       [physical_tile_size, tile_border, logical_tile_size, isotropic_mips,
-       virtual_mode](
+       max_anisotropy, virtual_mode](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtPtexFaceGpu> ptex_faces,
@@ -1074,23 +1157,38 @@ VirtualTextureCache::Impl::record_ptex_sampler(
           Float2 uv,
           Float2 duv_dx,
           Float2 duv_dy) noexcept {
-        Var<VtSampleResult> out;
+        Var<VtSampleLodResult> out;
         out.color = make_float4(0.0f);
         out.miss_page = vt_invalid_page;
+        out.continuous_lod = 0.0f;
+        out.requested_mip = 0.0f;
+        out.sampled_mip = 0.0f;
+        out.aniso_ratio = 1.0f;
+        out.tap_count = 1u;
+        out.lod_valid = 0u;
         const auto cfg = pool_cfgs.read(pool_idx);
         const auto desc = descs.read(binding_id);
-        $if((cfg.num_atlases == 0u) |
-            ((desc.flags & vt_desc_flag_ptex) == 0u) |
+        $if(((desc.flags & vt_desc_flag_ptex) == 0u) |
             ((desc.flags & vt_desc_flag_load_failed) != 0u) |
             (face_id >= desc.width)) {
           out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
         } $else {
           const auto face = ptex_faces.read(desc.page_table_offset + face_id);
           $if(face.mip_count == 0u) {
+            const auto fp_const = vt_compute_anisotropic_lod_and_axis(
+                duv_dx, duv_dy, 1u, 1u, 1u, 1u);
+            // Constant faces are stored directly and need no atlas or page.
             out.color = ptex_const_faces.read(face.mip_or_const_offset);
+            out.continuous_lod = fp_const.unclamped_lod;
+            out.requested_mip = 0.0f;
+            out.sampled_mip = 0.0f;
+            out.aniso_ratio = 1.0f;
+            out.tap_count = 1u;
+            out.lod_valid = 1u;
+          } $elif(cfg.num_atlases == 0u) {
+            out.color = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
           } $else {
-            const auto u = clamp(uv.x, 0.0f, 1.0f);
-            const auto v = clamp(uv.y, 0.0f, 1.0f);
+            const auto uv_clamped = clamp(uv, make_float2(0.0f), make_float2(1.0f));
             const auto interp = desc.flags & vt_desc_interp_mask;
             const auto is_closest = (interp == 0u);
 
@@ -1099,8 +1197,8 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               Float lx;
               Float ly;
             };
-            auto resolve_ptex_mip = [&](const UInt &mip_idx) noexcept {
-              const auto mip = ptex_mips.read(face.mip_or_const_offset + mip_idx);
+            auto resolve_local_coords = [&](const Var<VtPtexMipGpu> &mip,
+                                            const Float2 &sample_uv) noexcept {
               const auto ulog2 = mip.packed_info & 0xffu;
               const auto vlog2 = (mip.packed_info >> 8u) & 0xffu;
               const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
@@ -1108,8 +1206,8 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               const auto mh_u = 1u << vlog2;
               const auto mw_f = cast<float>(mw_u);
               const auto mh_f = cast<float>(mh_u);
-              const auto px = u * mw_f;
-              const auto py = v * mh_f;
+              const auto px = sample_uv.x * mw_f;
+              const auto py = sample_uv.y * mh_f;
               UInt pid = 0u;
               Float lx = 0.0f;
               Float ly = 0.0f;
@@ -1148,7 +1246,8 @@ VirtualTextureCache::Impl::record_ptex_sampler(
             };
 
             auto sample_resident_ptex = [&](const UInt &entry,
-                                            const PtexMipCoords &c) noexcept {
+                                            const PtexMipCoords &c,
+                                            bool stamp_epoch = true) noexcept {
               Float ox_f;
               Float oy_f;
               UInt bindless_base;
@@ -1157,7 +1256,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               emit_vt_pool_hit_coords(
                   cfg, slot_epoch, current_epoch, pool_idx, entry,
                   physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h,
-                  virtual_mode);
+                  virtual_mode && stamp_epoch);
               const auto coord =
                   make_float2((ox_f + c.lx) * inv_w, (oy_f + c.ly) * inv_h);
               Float4 raw = def(make_float4(0.0f));
@@ -1169,11 +1268,22 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               return apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
             };
 
+            const auto base_w = 1u << (face.packed_res & 0xffu);
+            const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
+            const auto mip_count = max(face.mip_count, 1u);
+
             if (!isotropic_mips) {
-              const auto c0 = resolve_ptex_mip(UInt(0u));
+              const auto fp0 = vt_compute_anisotropic_lod_and_axis(
+                  duv_dx, duv_dy, base_w, base_h, mip_count, 1u);
+              out.continuous_lod = fp0.unclamped_lod;
+              out.requested_mip = 0.0f;
+              const auto mip = ptex_mips.read(face.mip_or_const_offset);
+              const auto c0 = resolve_local_coords(mip, uv_clamped);
               const auto entry0 = page_table.read(c0.page_id);
               $if((entry0 & vt_page_resident_bit) != 0u) {
                 out.color = sample_resident_ptex(entry0, c0);
+                out.sampled_mip = 0.0f;
+                out.lod_valid = 1u;
               } $else {
                 if (virtual_mode) {
                   out.miss_page = c0.page_id;
@@ -1181,52 +1291,156 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                 }
               };
             } else {
-              const auto base_w = 1u << (face.packed_res & 0xffu);
-              const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
-              const auto mip_count = max(face.mip_count, 1u);
-              const auto lod = vt_compute_isotropic_lod(
-                  duv_dx, duv_dy, base_w, base_h, mip_count);
+              const std::uint32_t eff_max_aniso = std::max(max_anisotropy, 1u);
+              const auto fp = vt_compute_anisotropic_lod_and_axis(
+                  duv_dx, duv_dy, base_w, base_h, mip_count, eff_max_aniso);
               const auto sel =
-                  vt_select_mip_levels(lod, mip_count, is_closest);
-              const auto c0 = resolve_ptex_mip(sel.mip0);
-              const auto entry0 = page_table.read(c0.page_id);
-              const Bool res0 = (entry0 & vt_page_resident_bit) != 0u;
-              $if((sel.frac <= 0.0f) | (sel.mip1 == sel.mip0)) {
-                $if(res0) {
-                  out.color = sample_resident_ptex(entry0, c0);
+                  vt_select_mip_levels(fp.lod, mip_count, is_closest);
+              const Bool has_second_mip =
+                  (sel.frac > 0.0f) & (sel.mip1 != sel.mip0);
+              out.continuous_lod = fp.unclamped_lod;
+              out.requested_mip = select(
+                  cast<float>(sel.mip0),
+                  cast<float>(sel.mip0) + sel.frac,
+                  has_second_mip);
+              out.aniso_ratio = fp.aniso_ratio;
+              out.tap_count = fp.tap_count;
+
+              auto sample_mip_footprint = [&](const UInt &mip_idx,
+                                              Float4 &mip_col_out,
+                                              Bool &mip_ok_out) noexcept {
+                const auto mip =
+                    ptex_mips.read(face.mip_or_const_offset + mip_idx);
+                if (eff_max_aniso <= 1u) {
+                  const auto c = resolve_local_coords(mip, uv_clamped);
+                  const auto entry = page_table.read(c.page_id);
+                  const Bool res = (entry & vt_page_resident_bit) != 0u;
+                  $if(res) {
+                    mip_col_out = sample_resident_ptex(entry, c);
+                    mip_ok_out = true;
+                  } $else {
+                    mip_col_out = make_float4(0.0f);
+                    mip_ok_out = false;
+                    if (virtual_mode) {
+                      $if(out.miss_page == vt_invalid_page) {
+                        out.miss_page = c.page_id;
+                      };
+                      emit_vt_record_miss_bitset(miss_bitset, c.page_id);
+                    }
+                  };
+                  return;
+                }
+
+                const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
+                $if(is_shelf) {
+                  const auto entry = page_table.read(mip.page_offset);
+                  const Bool res = (entry & vt_page_resident_bit) != 0u;
+                  $if(res) {
+                    Float ox_f;
+                    Float oy_f;
+                    UInt bindless_base;
+                    Float inv_w;
+                    Float inv_h;
+                    emit_vt_pool_hit_coords(
+                        cfg, slot_epoch, current_epoch, pool_idx, entry,
+                        physical_tile_size, ox_f, oy_f, bindless_base, inv_w,
+                        inv_h, virtual_mode);
+                    const auto ulog2 = mip.packed_info & 0xffu;
+                    const auto vlog2 = (mip.packed_info >> 8u) & 0xffu;
+                    const auto mw_u = 1u << ulog2;
+                    const auto mh_u = 1u << vlog2;
+                    const auto mw_f = cast<float>(mw_u);
+                    const auto mh_f = cast<float>(mh_u);
+                    Float4 accum = make_float4(0.0f);
+                    const Float taps_f = cast<float>(max(fp.tap_count, 1u));
+                    $for(tap, fp.tap_count) {
+                      const Float t_off =
+                          (cast<float>(tap) + 0.5f) / taps_f - 0.5f;
+                      const Float2 tap_uv = clamp(
+                          uv_clamped + t_off * fp.major_span_uv,
+                          make_float2(0.0f), make_float2(1.0f));
+                      const Float px = tap_uv.x * mw_f;
+                      const Float py = tap_uv.y * mh_f;
+                      Float lx = 0.0f;
+                      Float ly = 0.0f;
+                      $if(is_closest) {
+                        const auto ix = min(cast<uint>(floor(px)), mw_u - 1u);
+                        const auto iy = min(cast<uint>(floor(py)), mh_u - 1u);
+                        lx = cast<float>(mip.tiles_x + ix) + 0.5f;
+                        ly = cast<float>(mip.tiles_y + iy) + 0.5f;
+                      } $else {
+                        lx = cast<float>(mip.tiles_x) + px;
+                        ly = cast<float>(mip.tiles_y) + py;
+                      };
+                      const auto coord = make_float2(
+                          (ox_f + lx) * inv_w, (oy_f + ly) * inv_h);
+                      Float4 raw = def(make_float4(0.0f));
+                      $if(is_closest) {
+                        raw = atlas_heap.tex2d(bindless_base + 1u).sample(coord);
+                      } $else {
+                        raw = atlas_heap.tex2d(bindless_base).sample(coord);
+                      };
+                      accum += apply_vt_pool_swizzle(raw, cfg.channel_swizzle);
+                    };
+                    mip_col_out = accum / taps_f;
+                    mip_ok_out = true;
+                  } $else {
+                    mip_col_out = make_float4(0.0f);
+                    mip_ok_out = false;
+                    if (virtual_mode) {
+                      $if(out.miss_page == vt_invalid_page) {
+                        out.miss_page = mip.page_offset;
+                      };
+                      emit_vt_record_miss_bitset(miss_bitset, mip.page_offset);
+                    }
+                  };
                 } $else {
-                  if (virtual_mode) {
-                    out.miss_page = c0.page_id;
-                    emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
-                  }
+                  Float4 accum = make_float4(0.0f);
+                  Bool all_taps_ok = true;
+                  const Float taps_f = cast<float>(max(fp.tap_count, 1u));
+                  $for(tap, fp.tap_count) {
+                    const Float t_off =
+                        (cast<float>(tap) + 0.5f) / taps_f - 0.5f;
+                    const Float2 tap_uv = clamp(
+                        uv_clamped + t_off * fp.major_span_uv,
+                        make_float2(0.0f), make_float2(1.0f));
+                    const auto c = resolve_local_coords(mip, tap_uv);
+                    const auto entry = page_table.read(c.page_id);
+                    $if((entry & vt_page_resident_bit) != 0u) {
+                      accum += sample_resident_ptex(entry, c);
+                    } $else {
+                      all_taps_ok = false;
+                      if (virtual_mode) {
+                        $if(out.miss_page == vt_invalid_page) {
+                          out.miss_page = c.page_id;
+                        };
+                        emit_vt_record_miss_bitset(miss_bitset, c.page_id);
+                      }
+                    };
+                  };
+                  mip_ok_out = all_taps_ok;
+                  mip_col_out = select(
+                      make_float4(0.0f), accum / taps_f, all_taps_ok);
+                };
+              };
+
+              Float4 col0 = make_float4(0.0f);
+              Bool ok0 = false;
+              sample_mip_footprint(sel.mip0, col0, ok0);
+              $if(!has_second_mip) {
+                $if(ok0) {
+                  out.color = col0;
+                  out.sampled_mip = out.requested_mip;
+                  out.lod_valid = 1u;
                 };
               } $else {
-                const auto c1 = resolve_ptex_mip(sel.mip1);
-                const auto entry1 = page_table.read(c1.page_id);
-                const Bool res1 = (entry1 & vt_page_resident_bit) != 0u;
-                $if(res0 & res1) {
-                  const auto col0 = sample_resident_ptex(entry0, c0);
-                  const auto col1 = sample_resident_ptex(entry1, c1);
+                Float4 col1 = make_float4(0.0f);
+                Bool ok1 = false;
+                sample_mip_footprint(sel.mip1, col1, ok1);
+                $if(ok0 & ok1) {
                   out.color = lerp(col0, col1, sel.frac);
-                } $else {
-                  if (virtual_mode) {
-                    $if(res0) {
-                      emit_vt_stamp_slot_epoch(
-                          cfg, slot_epoch, current_epoch, pool_idx, entry0);
-                    } $else {
-                      out.miss_page = c0.page_id;
-                      emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
-                    };
-                    $if(res1) {
-                      emit_vt_stamp_slot_epoch(
-                          cfg, slot_epoch, current_epoch, pool_idx, entry1);
-                    } $else {
-                      $if(out.miss_page == vt_invalid_page) {
-                        out.miss_page = c1.page_id;
-                      };
-                      emit_vt_record_miss_bitset(miss_bitset, c1.page_id);
-                    };
-                  }
+                  out.sampled_mip = out.requested_mip;
+                  out.lod_valid = 1u;
                 };
               };
             }
@@ -1242,9 +1456,10 @@ VirtualTextureCache::Impl::PreflightPtexDemandCallable
 VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
     std::uint32_t logical_tile_size,
     bool isotropic_mips,
+    std::uint32_t max_anisotropy,
     luisa::string_view name) noexcept {
   VirtualTextureCache::Impl::PreflightPtexDemandCallable fn{
-      [logical_tile_size, isotropic_mips](
+      [logical_tile_size, isotropic_mips, max_anisotropy](
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtPtexFaceGpu> ptex_faces,
           BufferVar<VtPtexMipGpu> ptex_mips,
@@ -1261,10 +1476,10 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
             (face_id < desc.width)) {
           const auto face = ptex_faces.read(desc.page_table_offset + face_id);
           $if(face.mip_count > 0u) {
-            const auto u = clamp(uv.x, 0.0f, 1.0f);
-            const auto v = clamp(uv.y, 0.0f, 1.0f);
-            auto resolve_page_id = [&](const UInt &mip_idx) noexcept {
-              const auto mip = ptex_mips.read(face.mip_or_const_offset + mip_idx);
+            const auto uv_clamped = clamp(
+                uv, make_float2(0.0f), make_float2(1.0f));
+            auto resolve_page_id_at = [&](const Var<VtPtexMipGpu> &mip,
+                                          const Float2 &sample_uv) noexcept {
               const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
               UInt pid = 0u;
               $if(is_shelf) {
@@ -1274,33 +1489,61 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
                 const auto mh_f =
                     cast<float>(1u << ((mip.packed_info >> 8u) & 0xffu));
                 const auto L_f = static_cast<float>(logical_tile_size);
-                const auto tx =
-                    min(cast<uint>(floor((u * mw_f) / L_f)), mip.tiles_x - 1u);
-                const auto ty =
-                    min(cast<uint>(floor((v * mh_f) / L_f)), mip.tiles_y - 1u);
+                const auto tx = min(
+                    cast<uint>(floor((sample_uv.x * mw_f) / L_f)),
+                    mip.tiles_x - 1u);
+                const auto ty = min(
+                    cast<uint>(floor((sample_uv.y * mh_f) / L_f)),
+                    mip.tiles_y - 1u);
                 pid = mip.page_offset + ty * mip.tiles_x + tx;
               };
               return pid;
             };
             if (!isotropic_mips) {
-              const auto p0 = resolve_page_id(UInt(0u));
+              const auto mip0 = ptex_mips.read(face.mip_or_const_offset);
+              const auto p0 = resolve_page_id_at(mip0, uv_clamped);
               aux_demand_hist.atomic(p0).fetch_add(weight);
             } else {
               const auto is_closest = (desc.flags & vt_desc_interp_mask) == 0u;
               const auto base_w = 1u << (face.packed_res & 0xffu);
               const auto base_h = 1u << ((face.packed_res >> 8u) & 0xffu);
               const auto mip_count = max(face.mip_count, 1u);
-              const auto lod = vt_compute_isotropic_lod(
-                  duv_dx, duv_dy, base_w, base_h, mip_count);
+              const std::uint32_t eff_max_aniso = std::max(max_anisotropy, 1u);
+              const auto fp = vt_compute_anisotropic_lod_and_axis(
+                  duv_dx, duv_dy, base_w, base_h, mip_count, eff_max_aniso);
               const auto sel =
-                  vt_select_mip_levels(lod, mip_count, is_closest);
-              const auto p0 = resolve_page_id(sel.mip0);
-              aux_demand_hist.atomic(p0).fetch_add(weight);
-              $if(sel.mip1 != sel.mip0) {
-                const auto p1 = resolve_page_id(sel.mip1);
-                $if(p1 != p0) {
-                  aux_demand_hist.atomic(p1).fetch_add(weight);
+                  vt_select_mip_levels(fp.lod, mip_count, is_closest);
+              auto demand_mip_taps = [&](const UInt &mip_idx) noexcept {
+                const auto mip =
+                    ptex_mips.read(face.mip_or_const_offset + mip_idx);
+                if (eff_max_aniso <= 1u) {
+                  const auto p = resolve_page_id_at(mip, uv_clamped);
+                  aux_demand_hist.atomic(p).fetch_add(weight);
+                  return;
+                }
+                const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
+                $if(is_shelf) {
+                  aux_demand_hist.atomic(mip.page_offset).fetch_add(weight);
+                } $else {
+                  UInt last_pid = vt_invalid_page;
+                  const Float taps_f = cast<float>(max(fp.tap_count, 1u));
+                  $for(tap, fp.tap_count) {
+                    const Float t_off =
+                        (cast<float>(tap) + 0.5f) / taps_f - 0.5f;
+                    const Float2 tap_uv = clamp(
+                        uv_clamped + t_off * fp.major_span_uv,
+                        make_float2(0.0f), make_float2(1.0f));
+                    const auto p = resolve_page_id_at(mip, tap_uv);
+                    $if(p != last_pid) {
+                      aux_demand_hist.atomic(p).fetch_add(weight);
+                      last_pid = p;
+                    };
+                  };
                 };
+              };
+              demand_mip_taps(sel.mip0);
+              $if((sel.frac > 0.0f) & (sel.mip1 != sel.mip0)) {
+                demand_mip_taps(sel.mip1);
               };
             }
           };
@@ -1317,7 +1560,8 @@ Float4 VirtualTextureCache::Impl::sample_ptex_const(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   static_cast<void>(record_bitset);
   if (binding_id < 0 ||
       static_cast<std::size_t>(binding_id) >= _descs.size() ||
@@ -1330,8 +1574,12 @@ Float4 VirtualTextureCache::Impl::sample_ptex_const(
       (desc.flags & vt_desc_flag_virtual) == 0u) {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
-  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
-  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  const auto &fn =
+      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+          ? _sample_ptex_aniso
+          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+                 ? _sample_ptex_iso
+                 : _sample_ptex_mip0);
   if (!fn) {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
@@ -1345,6 +1593,14 @@ Float4 VirtualTextureCache::Impl::sample_ptex_const(
     *miss_page_out =
         ite(*miss_page_out == vt_invalid_page, res.miss_page, *miss_page_out);
   }
+  if (lod_out != nullptr) {
+    lod_out->valid = (res.lod_valid != 0u);
+    lod_out->continuous_lod = res.continuous_lod;
+    lod_out->requested_mip = res.requested_mip;
+    lod_out->sampled_mip = res.sampled_mip;
+    lod_out->aniso_ratio = res.aniso_ratio;
+    lod_out->tap_count = cast<float>(res.tap_count);
+  }
   return res.color;
 }
 
@@ -1355,14 +1611,19 @@ Float4 VirtualTextureCache::Impl::sample_ptex_dynamic(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   static_cast<void>(record_bitset);
   Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
   if (_descs.empty() || !_has_ptex_images) {
     return result;
   }
-  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
-  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  const auto &fn =
+      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+          ? _sample_ptex_aniso
+          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+                 ? _sample_ptex_iso
+                 : _sample_ptex_mip0);
   if (!fn) {
     return result;
   }
@@ -1382,6 +1643,14 @@ Float4 VirtualTextureCache::Impl::sample_ptex_dynamic(
         *miss_page_out = ite(*miss_page_out == vt_invalid_page,
                              res.miss_page, *miss_page_out);
       }
+      if (lod_out != nullptr) {
+        lod_out->valid = (res.lod_valid != 0u);
+        lod_out->continuous_lod = res.continuous_lod;
+        lod_out->requested_mip = res.requested_mip;
+        lod_out->sampled_mip = res.sampled_mip;
+        lod_out->aniso_ratio = res.aniso_ratio;
+        lod_out->tap_count = cast<float>(res.tap_count);
+      }
       result = res.color;
     };
   };
@@ -1398,8 +1667,12 @@ void VirtualTextureCache::Impl::record_preflight_demand_ptex(
   if (_descs.empty() || _pages.empty() || !_has_ptex_images) {
     return;
   }
-  const bool iso = (_options.mip_mode == LuisaTextureMipMode::isotropic);
-  const auto &fn = iso ? _preflight_ptex_iso : _preflight_ptex_mip0;
+  const auto &fn =
+      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+          ? _preflight_ptex_aniso
+          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+                 ? _preflight_ptex_iso
+                 : _preflight_ptex_mip0);
   if (!fn) {
     return;
   }
@@ -1418,9 +1691,11 @@ Float4 VirtualTextureCache::sample_ptex_const(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   return _impl->sample_ptex_const(
-      binding_id, face_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+      binding_id, face_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset,
+      lod_out);
 }
 
 Float4 VirtualTextureCache::sample_ptex_dynamic(
@@ -1430,9 +1705,11 @@ Float4 VirtualTextureCache::sample_ptex_dynamic(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     UInt *miss_page_out,
-    bool record_bitset) const noexcept {
+    bool record_bitset,
+    VtLodSampleInfo *lod_out) const noexcept {
   return _impl->sample_ptex_dynamic(
-      image_texture_id, face_id, uv, duv_dx, duv_dy, miss_page_out, record_bitset);
+      image_texture_id, face_id, uv, duv_dx, duv_dy, miss_page_out,
+      record_bitset, lod_out);
 }
 
 void VirtualTextureCache::record_preflight_demand_ptex(
@@ -1451,7 +1728,8 @@ Float4 DirectPtexStore::Impl::sample_ptex_const(
     Expr<luisa::uint> face_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
-    Expr<luisa::float2> duv_dy) const noexcept {
+    Expr<luisa::float2> duv_dy,
+    VtLodSampleInfo *lod_out) const noexcept {
   if (!_has_ptex_images || binding_id < 0 ||
       static_cast<std::size_t>(binding_id) >= _descs.size()) {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
@@ -1461,8 +1739,12 @@ Float4 DirectPtexStore::Impl::sample_ptex_const(
       (desc.flags & vt_desc_flag_load_failed) != 0u) {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
-  const bool iso = (_mip_mode == LuisaTextureMipMode::isotropic);
-  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  const auto &fn =
+      (_mip_mode == LuisaTextureMipMode::anisotropic)
+          ? _sample_ptex_aniso
+          : ((_mip_mode == LuisaTextureMipMode::isotropic)
+                 ? _sample_ptex_iso
+                 : _sample_ptex_mip0);
   if (!fn) {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
@@ -1472,6 +1754,14 @@ Float4 DirectPtexStore::Impl::sample_ptex_const(
       _dummy_u32, _atlas_heap, UInt(desc.pool_index),
       UInt(static_cast<std::uint32_t>(binding_id)), face_id, uv, duv_dx,
       duv_dy);
+  if (lod_out != nullptr) {
+    lod_out->valid = (res.lod_valid != 0u);
+    lod_out->continuous_lod = res.continuous_lod;
+    lod_out->requested_mip = res.requested_mip;
+    lod_out->sampled_mip = res.sampled_mip;
+    lod_out->aniso_ratio = res.aniso_ratio;
+    lod_out->tap_count = cast<float>(res.tap_count);
+  }
   return res.color;
 }
 
@@ -1480,13 +1770,18 @@ Float4 DirectPtexStore::Impl::sample_ptex_dynamic(
     Expr<luisa::uint> face_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
-    Expr<luisa::float2> duv_dy) const noexcept {
+    Expr<luisa::float2> duv_dy,
+    VtLodSampleInfo *lod_out) const noexcept {
   Float4 result = def(make_float4(1.0f, 0.0f, 1.0f, 1.0f));
   if (!_has_ptex_images || _descs.empty()) {
     return result;
   }
-  const bool iso = (_mip_mode == LuisaTextureMipMode::isotropic);
-  const auto &fn = iso ? _sample_ptex_iso : _sample_ptex_mip0;
+  const auto &fn =
+      (_mip_mode == LuisaTextureMipMode::anisotropic)
+          ? _sample_ptex_aniso
+          : ((_mip_mode == LuisaTextureMipMode::isotropic)
+                 ? _sample_ptex_iso
+                 : _sample_ptex_mip0);
   if (!fn) {
     return result;
   }
@@ -1501,6 +1796,14 @@ Float4 DirectPtexStore::Impl::sample_ptex_dynamic(
           _ptex_mips_buffer, _ptex_const_faces_buffer, _page_table, _dummy_u32,
           _dummy_u32, _dummy_u32, _atlas_heap, desc.pool_index, desc_idx, face_id,
           uv, duv_dx, duv_dy);
+      if (lod_out != nullptr) {
+        lod_out->valid = (res.lod_valid != 0u);
+        lod_out->continuous_lod = res.continuous_lod;
+        lod_out->requested_mip = res.requested_mip;
+        lod_out->sampled_mip = res.sampled_mip;
+        lod_out->aniso_ratio = res.aniso_ratio;
+        lod_out->tap_count = cast<float>(res.tap_count);
+      }
       result = res.color;
     };
   };
@@ -1512,8 +1815,10 @@ Float4 DirectPtexStore::sample_ptex_const(
     Expr<luisa::uint> face_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
-    Expr<luisa::float2> duv_dy) const noexcept {
-  return _impl->sample_ptex_const(binding_id, face_id, uv, duv_dx, duv_dy);
+    Expr<luisa::float2> duv_dy,
+    VtLodSampleInfo *lod_out) const noexcept {
+  return _impl->sample_ptex_const(
+      binding_id, face_id, uv, duv_dx, duv_dy, lod_out);
 }
 
 Float4 DirectPtexStore::sample_ptex_dynamic(
@@ -1521,8 +1826,10 @@ Float4 DirectPtexStore::sample_ptex_dynamic(
     Expr<luisa::uint> face_id,
     Expr<luisa::float2> uv,
     Expr<luisa::float2> duv_dx,
-    Expr<luisa::float2> duv_dy) const noexcept {
-  return _impl->sample_ptex_dynamic(image_texture_id, face_id, uv, duv_dx, duv_dy);
+    Expr<luisa::float2> duv_dy,
+    VtLodSampleInfo *lod_out) const noexcept {
+  return _impl->sample_ptex_dynamic(
+      image_texture_id, face_id, uv, duv_dx, duv_dy, lod_out);
 }
 
 } // namespace psycles::luisa_backend::detail

@@ -1,4 +1,5 @@
 #include "../src/luisa/scheduler_tiling.h"
+#include "../src/luisa/ray_spatial_order.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/render.h>
@@ -29,6 +30,36 @@ void require(bool condition, std::string_view message) {
     std::cerr << "FAILED: " << message << '\n';
     std::exit(EXIT_FAILURE);
   }
+}
+
+void verify_spatial_ray_keys(Device &device) {
+  using luisa::make_float3;
+  const std::array origins{
+      make_float3(-20.f), make_float3(-20.f), make_float3(-20.f), make_float3(-20.f),
+      make_float3(-6.5f, -7.5f, -7.5f), make_float3(-7.5f, -6.5f, -7.5f),
+      make_float3(-7.5f, -7.5f, -6.5f), make_float3(0.5f, -7.5f, -7.5f),
+      make_float3(20.f), make_float3(20.f)};
+  const std::array directions{
+      make_float3(0, 0, 1), make_float3(0, 0, -1), make_float3(1, 0, 0), make_float3(-1, 0, 0),
+      make_float3(0, 1, 0), make_float3(0, -1, 0), make_float3(0, 0, 1), make_float3(0, 0, 1),
+      make_float3(-1, 1, -1), make_float3(-2, 2, -2)};
+  const std::array expected{0x88u, 0xffu, 0x8fu, 0x80u, 0x1f8u, 0x208u, 0x488u, 0x20088u,
+                            0xfffd2u, 0xfffd2u};
+  const b::detail::RaySpatialGrid grid{make_float3(-8.f), make_float3(1.f / 16.f)};
+  const auto count = static_cast<unsigned>(origins.size());
+  auto origin_buffer = device.create_buffer<luisa::float3>(count);
+  auto direction_buffer = device.create_buffer<luisa::float3>(count);
+  auto key_buffer = device.create_buffer<luisa::uint>(count);
+  Kernel1D kernel = [&] {
+    const auto i = dispatch_x();
+    key_buffer->write(i, b::detail::spatial_ray_key(grid, origin_buffer->read(i), direction_buffer->read(i)));
+  };
+  auto shader = device.compile(kernel);
+  auto stream = device.create_stream();
+  std::array<unsigned, expected.size()> keys{};
+  stream << origin_buffer.copy_from(origins.data()) << direction_buffer.copy_from(directions.data())
+         << shader().dispatch(count) << key_buffer.copy_to(keys.data()) << synchronize();
+  require(keys == expected, "Incorrect Morton origin or octahedral direction keys");
 }
 
 void verify_tiling_math() {
@@ -138,7 +169,8 @@ void verify_tiling_math() {
 [[nodiscard]] std::vector<float> render_chunks(
     Device &device, const c::CompiledScene &compiled,
     b::LuisaPathScheduler scheduler, std::uint32_t width, std::uint32_t height,
-    c::PixelWindow window, std::uint32_t total_spp, std::uint32_t chunk_size) {
+    c::PixelWindow window, std::uint32_t total_spp, std::uint32_t chunk_size,
+    bool extra_passes = false) {
   b::LuisaPathTracerBackend renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
@@ -152,6 +184,10 @@ void verify_tiling_math() {
   settings.integrator.max_bounces = 3u;
   settings.integrator.diffuse_bounces = 3u;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4u}};
+  if (extra_passes) {
+    settings.passes.push_back({.kind = c::PassKind::normal, .channels = 3u});
+    settings.passes.push_back({.kind = c::PassKind::sample_count, .channels = 1u});
+  }
 
   auto session = renderer.create_session(compiled, settings);
   require(session != nullptr, "failed to create session for tiling test");
@@ -170,6 +206,15 @@ void verify_tiling_math() {
   }
   const auto tile = output.find(c::PassKind::combined);
   require(tile != nullptr, "missing combined pass");
+  if (extra_passes) {
+    auto packed = tile->pixels;
+    for (const auto pass : {c::PassKind::normal, c::PassKind::sample_count}) {
+      const auto *image = output.find(pass);
+      require(image != nullptr, "missing film readback pass");
+      packed.insert(packed.end(), image->pixels.begin(), image->pixels.end());
+    }
+    return packed;
+  }
   return tile->pixels;
 }
 
@@ -181,6 +226,7 @@ int main(int argc, char **argv) {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     Context context{argv[0]};
     auto device = context.create_device(backend);
+    verify_spatial_ray_keys(device);
     b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}, {}};
     auto compiled = compiler.compile_scene(make_tiling_scene());
     require(compiled.ok(), "scene compile failed");
@@ -234,6 +280,25 @@ int main(int argc, char **argv) {
       std::cout << "  [PASS] Scheduler tiling & PixelWindow parity verified for "
                 << b::luisa_path_scheduler_name(sched) << " on " << backend
                 << '\n';
+    }
+    // Both RGBA and RGB cross 8 MiB partway through a row. Two disjoint
+    // windows each fit a single readback. The sink expands them to full size.
+    if (backend == "vk") {
+      constexpr std::uint32_t w = 937, h = 819, split = 411;
+      const auto draw = [&](c::PixelWindow window) {
+        return render_chunks(device, *compiled.scene, b::LuisaPathScheduler::megakernel,
+                             w, h, window, 1u, 1u, true);
+      };
+      const auto full = draw({});
+      const auto top = draw({.x = 0, .y = 0, .width = w, .height = split});
+      const auto bottom = draw({.x = 0, .y = split, .width = w, .height = h - split});
+      require(full.size() == w * h * 8u && full.size() == top.size() &&
+                  full.size() == bottom.size(), "missing film tile data");
+      for (std::size_t i = 0; i < full.size(); ++i) {
+        require(std::isfinite(full[i]) && std::abs(full[i] - (top[i] + bottom[i])) <= 1e-5f,
+                "chunked film readback differs from disjoint windows");
+      }
+      std::cout << "  [PASS] multi-chunk film RGBA/RGB/sample-count floats=" << full.size() << '\n';
     }
     std::cout << "test_luisa_scheduler_tiling PASSED on " << backend << '\n';
     return EXIT_SUCCESS;

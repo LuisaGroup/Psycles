@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_surfaces.h"
+#include "ooc_instance_partition_cache.h"
 
 #include <psycles/compiler/cycles_svm_compiler.h>
 #include <psycles/luisa/cycles_svm.h>
@@ -85,6 +86,8 @@ class PathCyclesSvmKernelGlobals final
     Bool _caustics_refractive;
     luisa::compute::Float4x4 _camera_to_world;
     luisa::compute::Float4x4 _world_to_camera;
+    Bool _is_primary_camera_ray{false};
+    const PartitionHitPayload *_partition_hit{nullptr};
 
   public:
     PathCyclesSvmKernelGlobals(
@@ -99,7 +102,9 @@ class PathCyclesSvmKernelGlobals final
         bool force_direct_textures = false,
         UInt *vt_miss_page = nullptr,
         const UInt *vt_preflight_weight = nullptr,
-        const SpectrumInstance *spectrum = nullptr) noexcept;
+        const SpectrumInstance *spectrum = nullptr,
+        std::optional<Expr<bool>> is_primary_camera_ray = std::nullopt,
+        const PartitionHitPayload *partition_hit = nullptr) noexcept;
     PathCyclesSvmKernelGlobals(
         std::shared_ptr<LuisaSceneData> scene,
         const SurfacePopulationContext &context,

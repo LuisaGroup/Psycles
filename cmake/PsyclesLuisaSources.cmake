@@ -16,6 +16,7 @@ set(PSYCLES_FRONTEND_BLENDER_SOURCES
 set(PSYCLES_FRONTEND_USD_SOURCES
     src/frontend_usd/catmull_clark_subdiv.cpp
     src/frontend_usd/openusd_stage_loader.cpp
+    src/frontend_usd/openvdb_dense_reader.cpp
     src/frontend_usd/usd_scene_loader.cpp
     src/frontend_usd/usd_space.cpp
     src/frontend_usd/usda_parser.cpp)
@@ -238,6 +239,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_cache.cpp
     src/luisa/virtual_texture_cache_async.cpp
     src/luisa/ooc_accel_cache.cpp
+    src/luisa/ooc_instance_partition_cache.cpp
     src/luisa/virtual_texture_cache_staging.cpp
     src/luisa/virtual_texture_cache_bc.cpp
     src/luisa/virtual_texture_cache_gpu_bc.cpp

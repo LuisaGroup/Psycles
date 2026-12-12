@@ -5,9 +5,12 @@
 #include "scene/scene_upload_internal.h"
 
 #include "cycles_shader_identity.h"
+#include "detail/geometry_residency_plan.h"
+#include "ooc_instance_partition_cache.h"
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_internal.h"
+#include "virtual_texture_cache.h"
 
 #include <psycles/luisa/spectrum.h>
 
@@ -66,6 +69,28 @@ CompiledSceneDataResult compile_scene_data(
     auto &data = state.data;
     data->device = luisa::compute::Device{device.impl_shared()};
     data->tuning = options.tuning;
+    if (options.scheduler == LuisaPathScheduler::wavefront_staged ||
+        options.scheduler == LuisaPathScheduler::wavefront_graph ||
+        options.scheduler == LuisaPathScheduler::wavefront) {
+        data->ooc_post_geometry_reserve = post_geometry_reserve(options.wavefront_frame_capacity);
+    }
+    const std::uint32_t eff_aniso =
+        (options.virtual_texture_cache.enabled &&
+         options.virtual_texture_cache.ptex_max_anisotropy != 8u)
+            ? options.virtual_texture_cache.ptex_max_anisotropy
+            : options.ptex_max_anisotropy;
+    data->ptex_max_anisotropy = std::max(eff_aniso, 1u);
+    const bool eff_legacy_ptex =
+        options.ptex_legacy_compact_derivatives ||
+        (options.virtual_texture_cache.enabled &&
+         options.virtual_texture_cache.ptex_legacy_compact_derivatives);
+    data->ptex_legacy_compact_derivatives = eff_legacy_ptex;
+    if (options.virtual_texture_cache.enabled) {
+        state.options.virtual_texture_cache.ptex_max_anisotropy =
+            data->ptex_max_anisotropy;
+        state.options.virtual_texture_cache.ptex_legacy_compact_derivatives =
+            eff_legacy_ptex;
+    }
     data->revision = snapshot.revision;
     data->has_cycles_compat = snapshot.cycles_compat.has_value();
     data->camera = camera_iter->second;
@@ -91,11 +116,11 @@ CompiledSceneDataResult compile_scene_data(
     {
         std::string diagnostic;
         const bool enable_texture_derivatives =
-            (options.direct_texture_mip_mode ==
-             LuisaTextureMipMode::isotropic) ||
+            luisa_texture_mip_mode_uses_mipmaps(
+                options.direct_texture_mip_mode) ||
             (options.virtual_texture_cache.enabled &&
-             options.virtual_texture_cache.mip_mode ==
-                 LuisaTextureMipMode::isotropic);
+             luisa_texture_mip_mode_uses_mipmaps(
+                 options.virtual_texture_cache.mip_mode));
         data->cycles_svm = build_cycles_svm_runtime(
             data, snapshot, diagnostic, enable_texture_derivatives);
         if (!data->cycles_svm) {
@@ -280,12 +305,31 @@ CompiledSceneDataResult compile_scene_data(
         *state.stream, data, snapshot.ambient_occlusion_distance);
     upload_cycles_svm_runtime(*state.stream, *data->cycles_svm);
 
-    if (!upload_scene_images(state, snapshot) ||
-        !upload_scene_geometry(state, snapshot) ||
-        !upload_scene_instances(state, snapshot) ||
-        !upload_scene_lights(state, snapshot)) {
+    auto reset_compile_stream = [&]() {
+        if (state.stream) {
+            *state.stream << synchronize();
+            state.stream.reset();
+        }
+        state.stream.emplace(data->device.create_stream());
+    };
+    if (!upload_scene_images(state, snapshot)) {
         result.diagnostics = std::move(state.diagnostics);
         return result;
+    }
+    reset_compile_stream();
+    if (!upload_scene_geometry(state, snapshot) ||
+        !upload_scene_instances(state, snapshot)) {
+        result.diagnostics = std::move(state.diagnostics);
+        return result;
+    }
+    reset_compile_stream();
+    if (!upload_scene_lights(state, snapshot)) {
+        result.diagnostics = std::move(state.diagnostics);
+        return result;
+    }
+    if (state.stream) {
+        *state.stream << synchronize();
+        state.stream.reset();
     }
 
     result.data = std::move(state.data);
@@ -308,6 +352,26 @@ contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
     result.scene = std::make_unique<LuisaCompiledScene>(
         std::move(compiled.data), std::move(compiled.delta_state));
     return result;
+}
+
+std::string luisa_compiled_scene_fatal_error(const contract::CompiledScene &scene) {
+    const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
+    if (luisa_scene != nullptr && luisa_scene->data() &&
+        luisa_scene->data()->virtual_texture_cache &&
+        luisa_scene->data()->virtual_texture_cache->has_fatal_error()) {
+        return luisa_scene->data()->virtual_texture_cache->fatal_error_message();
+    }
+    return {};
+}
+
+std::optional<std::string> luisa_compiled_scene_ooc_partition_stats_json(
+    const contract::CompiledScene &scene) {
+    const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
+    if (luisa_scene != nullptr && luisa_scene->data() &&
+        luisa_scene->data()->ooc_instance_partition_cache) {
+        return luisa_scene->data()->ooc_instance_partition_cache->stats_json();
+    }
+    return std::nullopt;
 }
 
 }// namespace psycles::luisa_backend

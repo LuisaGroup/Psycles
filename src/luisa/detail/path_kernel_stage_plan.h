@@ -11,6 +11,7 @@
 #include "path_tracer_light_tree.h"
 #include "path_tracer_lighting.h"
 #include "path_tracer_surfaces.h"
+#include "ray_spatial_order.h"
 
 #include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>
@@ -101,6 +102,7 @@ struct PathKernelConfig {
     // Graph/persistent compatibility paths retain the legacy export ABI.
     // Host wavefront uses the application's typed Extension/Handler instead.
     bool staged_surface_sort_annotation{};
+    std::optional<RaySpatialGrid> staged_main_ray_order;
   // Optional host/JIT execution policy. When present, the canonical direct-
   // light transport stage publishes its reduced visibility task instead of
   // evaluating it inline. The material/lighting algorithm remains the same
@@ -128,8 +130,14 @@ struct PathKernelConfig {
     TraceShadowCallable trace_shadow;
     const luisa::compute::Buffer<luisa::ulong> *megakernel_stage_profile_buffer{
         nullptr};
+    const luisa::compute::Buffer<luisa::float4> *texture_lod_pixel_buffer{
+        nullptr};
+    const luisa::compute::Buffer<luisa::uint> *texture_lod_stat_buffer{
+        nullptr};
     bool enable_virtual_texture_cache{false};
     bool enable_ooc_accel_cache{false};
+    bool enable_ooc_instance_partition{false};
+    const luisa::compute::Buffer<luisa::uint> *off_camera_partition_witness{nullptr};
     std::shared_ptr<const SpectrumInstance> spectrum;
     std::shared_ptr<const IntegratorInstance> integrator;
     bool xyz3_force_collapse{false};

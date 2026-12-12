@@ -26,11 +26,12 @@ class PathHeterogeneousVolumeComponentImpl final
   public:
     PathHeterogeneousVolumeComponentImpl(
         std::shared_ptr<LuisaSceneData> scene,
-        std::shared_ptr<const VolumeMajorantRuntime> majorants)
+        std::shared_ptr<const VolumeMajorantRuntime> majorants,
+        std::size_t phase_capacity)
         : _scene{std::move(scene)}, _majorants{std::move(majorants)},
           _segment{
               make_heterogeneous_volume_segment_component(
-                  8u)} {}
+                  phase_capacity)} {}
 
     Bool stack_is_heterogeneous(
         const VolumeStack &stack)
@@ -210,10 +211,11 @@ class PathHeterogeneousVolumeComponentImpl final
 std::unique_ptr<PathHeterogeneousVolumeComponent>
 make_path_heterogeneous_volume_component(
     std::shared_ptr<LuisaSceneData> scene,
-    std::shared_ptr<const VolumeMajorantRuntime> majorants) {
+    std::shared_ptr<const VolumeMajorantRuntime> majorants,
+    std::size_t phase_capacity) {
     return std::make_unique<
         PathHeterogeneousVolumeComponentImpl>(
-        std::move(scene), std::move(majorants));
+        std::move(scene), std::move(majorants), phase_capacity);
 }
 
 }// namespace psycles::luisa_backend::detail

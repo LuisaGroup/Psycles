@@ -40,6 +40,96 @@ namespace psycles::luisa_backend::detail {
   return dsl::clamp(raw_lod, 0.0f, max_lod);
 }
 
+struct VtAnisotropicFootprint {
+  luisa::compute::Float unclamped_lod;
+  luisa::compute::Float lod;
+  luisa::compute::Float aniso_ratio;
+  luisa::compute::UInt tap_count;
+  luisa::compute::Float2 major_span_uv;
+};
+
+// Rotation-invariant elliptical LOD + major-axis span in normalized UV space.
+// When max_anisotropy == 1, tap_count == 1 and lod reduces to 0.5 * log2(lambda_max).
+[[nodiscard]] inline VtAnisotropicFootprint vt_compute_anisotropic_lod_and_axis(
+    luisa::compute::Expr<luisa::float2> duv_dx,
+    luisa::compute::Expr<luisa::float2> duv_dy,
+    luisa::compute::Expr<luisa::uint> width,
+    luisa::compute::Expr<luisa::uint> height,
+    luisa::compute::Expr<luisa::uint> mip_count,
+    luisa::compute::Expr<luisa::uint> max_anisotropy) noexcept {
+  using namespace luisa::compute;
+  const auto dims = make_float2(
+      dsl::max(cast<float>(width), 1.0f),
+      dsl::max(cast<float>(height), 1.0f));
+  const auto tx = duv_dx * dims;
+  const auto ty = duv_dy * dims;
+  const auto finite_grads =
+      !(dsl::isnan(tx.x) | dsl::isinf(tx.x) |
+        dsl::isnan(tx.y) | dsl::isinf(tx.y) |
+        dsl::isnan(ty.x) | dsl::isinf(ty.x) |
+        dsl::isnan(ty.y) | dsl::isinf(ty.y));
+  const auto m_uu = tx.x * tx.x + ty.x * ty.x;
+  const auto m_uv = tx.x * tx.y + ty.x * ty.y;
+  const auto m_vv = tx.y * tx.y + ty.y * ty.y;
+  const auto half_tr = 0.5f * (m_uu + m_vv);
+  const auto half_diff = 0.5f * (m_uu - m_vv);
+  const auto half_disc =
+      dsl::sqrt(dsl::max(half_diff * half_diff + m_uv * m_uv, 0.0f));
+  const auto lambda_max = dsl::max(half_tr + half_disc, 0.0f);
+  const auto lambda_min = dsl::max(half_tr - half_disc, 0.0f);
+  const auto r_major = dsl::sqrt(lambda_max);
+  const auto r_minor = dsl::sqrt(lambda_min);
+  const auto clamped_max_aniso = dsl::max(max_anisotropy, 1u);
+  const auto max_aniso_f = cast<float>(clamped_max_aniso);
+  const auto aniso_enabled = max_anisotropy > 1u;
+
+  const auto denom_minor = dsl::max(r_minor, 1.0f);
+  const auto raw_aniso = r_major / dsl::max(denom_minor, 1.0e-12f);
+  const auto clamped_aniso = dsl::clamp(raw_aniso, 1.0f, max_aniso_f);
+  const auto use_multi_tap =
+      finite_grads & aniso_enabled & (clamped_aniso > 1.05f) & (r_major > 1.0f);
+  const auto computed_taps = dsl::clamp(
+      cast<luisa::uint>(dsl::ceil(clamped_aniso - 1.0e-4f)),
+      1u, clamped_max_aniso);
+  const auto tap_count = dsl::select(1u, computed_taps, use_multi_tap);
+
+  const auto filter_width = dsl::select(
+      r_major,
+      dsl::max(r_minor, r_major / cast<float>(dsl::max(tap_count, 1u))),
+      aniso_enabled);
+  const auto valid_footprint =
+      finite_grads & (filter_width > 0.0f) & (lambda_max > 0.0f);
+  const auto raw_lod = dsl::select(
+      0.0f,
+      dsl::log2(dsl::max(filter_width, 1.0e-15f)),
+      valid_footprint);
+  const auto max_lod =
+      cast<float>(dsl::select(0u, mip_count - 1u, mip_count > 0u));
+  const auto clamped_lod = dsl::clamp(raw_lod, 0.0f, max_lod);
+
+  const auto eig_x_pos = make_float2(half_diff + half_disc, m_uv);
+  const auto eig_y_pos = make_float2(m_uv, -half_diff + half_disc);
+  const auto eig_raw = dsl::select(eig_y_pos, eig_x_pos, half_diff >= 0.0f);
+  const auto eig_len2 = dsl::dot(eig_raw, eig_raw);
+  const auto has_eig = use_multi_tap & (eig_len2 > 1.0e-24f);
+  const auto eig_dir = dsl::select(
+      make_float2(1.0f, 0.0f),
+      eig_raw * (1.0f / dsl::sqrt(dsl::max(eig_len2, 1.0e-24f))),
+      has_eig);
+  const auto span_uv = dsl::select(
+      make_float2(0.0f, 0.0f),
+      (eig_dir * r_major) / dims,
+      has_eig);
+  return VtAnisotropicFootprint{
+      .unclamped_lod = raw_lod,
+      .lod = clamped_lod,
+      .aniso_ratio = dsl::select(
+          1.0f, clamped_aniso, finite_grads & aniso_enabled),
+      .tap_count = tap_count,
+      .major_span_uv = span_uv,
+  };
+}
+
 struct VtMipSelection {
   luisa::compute::UInt mip0;
   luisa::compute::UInt mip1;

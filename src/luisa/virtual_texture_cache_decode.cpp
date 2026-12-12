@@ -112,6 +112,9 @@ void VirtualTextureCache::Impl::apply_decoded_source_payload(
   if (!payload.ok) {
     src.load_failed = true;
     src.decoded = true;
+    record_fatal_error(
+        "Failed to decode virtual texture source '" +
+        (src.source_path.empty() ? src.name : src.source_path) + "'");
   } else {
     ++_stats.images_decoded;
     src.width = payload.width;
@@ -134,7 +137,7 @@ void VirtualTextureCache::Impl::decode_sources_batch(
     return;
   }
   const bool build_mips =
-      (_options.mip_mode == LuisaTextureMipMode::isotropic);
+      luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<DecodedSourcePayload> payloads(source_indices.size());
   if (source_indices.size() > 1u) {
@@ -171,7 +174,7 @@ void VirtualTextureCache::Impl::bg_decode_worker_loop() noexcept {
       _bg_source_queued[idx] = 2u;
     }
     const bool build_mips =
-        (_options.mip_mode == LuisaTextureMipMode::isotropic);
+        luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
     DecodedSourcePayload payload =
         decode_source_payload(_sources[idx], build_mips);
     {
@@ -396,9 +399,13 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
         scene.device, stream, ptex_probed,
         scene.cycles_svm->compilation.images,
         scene.cycles_svm->image_bindings,
-        _options.mip_mode, _physical_tile_size, ptex_diags);
+        _options.mip_mode, _physical_tile_size, ptex_diags,
+        _options.ptex_max_anisotropy);
     for (const auto &msg : ptex_diags) {
       LUISA_WARNING("{}", msg);
+    }
+    if (!ptex_diags.empty()) {
+      record_fatal_error(ptex_diags.front());
     }
   }
 

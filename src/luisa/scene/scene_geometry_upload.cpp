@@ -2,20 +2,27 @@
 
 #include "scene_caustics_upload.h"
 #include "../ooc_accel_cache.h"
+#include "../path_tracer_displacement_plan.h"
 #include "../path_tracer_displacement_scene.h"
 #include "../path_tracer_generated_coordinates.h"
+#include "../path_tracer_light_sampling_scene.h"
 #include "../path_tracer_scene_upload.h"
 #include "../path_tracer_tangent_space.h"
 
 #include <luisa/backends/ext/accel_archive_ext_interface.h>
+#include <psycles/compiler/cycles_svm_geometry_scene.h>
 #include <psycles/contract/cycles_pointiness.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
@@ -23,7 +30,14 @@ namespace psycles::luisa_backend::detail {
 bool upload_scene_geometry(SceneUploadBuildState &state,
                            const contract::SceneSnapshot &snapshot) {
     auto &data = state.data;
-    auto &stream = *state.stream;
+    auto reset_upload_stream = [&]() {
+        if (state.stream) {
+            *state.stream << synchronize();
+            state.stream.reset();
+        }
+        state.stream.emplace(data->device.create_stream());
+    };
+    trace_vram("geom_upload_start", state.stream ? &(*state.stream) : nullptr);
     const bool apply_static_mesh_bvh =
         state.delta_state->apply_static_mesh_bvh;
 
@@ -193,16 +207,18 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     value.x, value.y, value.z, value.w));
             }
         }
-        if (geometry.generated.values.empty()) {
-            upload.generated.reserve(geometry.positions.size());
-            for (const auto position : geometry.positions) {
-                upload.generated.emplace_back(
-                    to_luisa(generated_mapping.apply(position)));
-            }
-        } else {
-            upload.generated.reserve(geometry.generated.values.size());
-            for (const auto value : geometry.generated.values) {
-                upload.generated.emplace_back(to_luisa(value));
+        if (geometry_attribute_residency.generated_needed) {
+            if (geometry.generated.values.empty()) {
+                upload.generated.reserve(geometry.positions.size());
+                for (const auto position : geometry.positions) {
+                    upload.generated.emplace_back(
+                        to_luisa(generated_mapping.apply(position)));
+                }
+            } else {
+                upload.generated.reserve(geometry.generated.values.size());
+                for (const auto value : geometry.generated.values) {
+                    upload.generated.emplace_back(to_luisa(value));
+                }
             }
         }
         upload.attributes.reserve(
@@ -349,6 +365,89 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         if (!diags.empty()) {
             return;
         }
+        if ((upload.attribute_domains & geometry_normal_corner) != 0u &&
+            !upload.triangles.empty() &&
+            upload.normals.size() == upload.triangles.size() * 3u &&
+            !upload.positions.empty()) {
+            const std::size_t n_verts = upload.positions.size();
+            const std::size_t n_tris = upload.triangles.size();
+            std::vector<std::uint32_t> packed_vert(n_verts, 0u);
+            std::vector<std::uint8_t> seen_vert(n_verts, 0u);
+            luisa::vector<luisa::float3> vert_normals(
+                n_verts, luisa::make_float3(0.0f, 0.0f, 1.0f));
+            bool can_compact_normals = true;
+            for (std::size_t t = 0u; t < n_tris; ++t) {
+                const auto &tri = upload.triangles[t];
+                const std::array<std::uint32_t, 3u> vi{
+                    tri.i0, tri.i1, tri.i2};
+                const std::array<luisa::float3, 3u> cn{
+                    upload.normals[t * 3u + 0u],
+                    upload.normals[t * 3u + 1u],
+                    upload.normals[t * 3u + 2u]};
+                for (std::size_t c = 0u; c < 3u; ++c) {
+                    if (vi[c] >= n_verts) {
+                        can_compact_normals = false;
+                        break;
+                    }
+                    const auto pn =
+                        compiler::cycles_svm::pack_geometry_normal(
+                            {cn[c].x, cn[c].y, cn[c].z})
+                            .value;
+                    if (seen_vert[vi[c]] == 0u) {
+                        seen_vert[vi[c]] = 1u;
+                        packed_vert[vi[c]] = pn;
+                        vert_normals[vi[c]] = cn[c];
+                    } else if (packed_vert[vi[c]] != pn) {
+                        can_compact_normals = false;
+                        break;
+                    }
+                }
+                if (!can_compact_normals) {
+                    break;
+                }
+                if (t < upload.triangle_smooth.size() &&
+                    upload.triangle_smooth[t] == 0u) {
+                    const auto &p0 = upload.positions[tri.i0];
+                    const auto &p1 = upload.positions[tri.i1];
+                    const auto &p2 = upload.positions[tri.i2];
+                    const auto e1 = luisa::make_float3(
+                        p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+                    const auto e2 = luisa::make_float3(
+                        p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
+                    const auto cr = luisa::make_float3(
+                        e1.y * e2.z - e1.z * e2.y,
+                        e1.z * e2.x - e1.x * e2.z,
+                        e1.x * e2.y - e1.y * e2.x);
+                    const float len2 =
+                        cr.x * cr.x + cr.y * cr.y + cr.z * cr.z;
+                    if (len2 > 1.0e-20f && std::isfinite(len2)) {
+                        const float inv_len = 1.0f / std::sqrt(len2);
+                        const auto ng = luisa::make_float3(
+                            cr.x * inv_len, cr.y * inv_len, cr.z * inv_len);
+                        const auto matches_ng = [&](const luisa::float3 &n) noexcept {
+                            const float nl2 =
+                                n.x * n.x + n.y * n.y + n.z * n.z;
+                            if (!(nl2 > 1.0e-20f) || !std::isfinite(nl2)) {
+                                return false;
+                            }
+                            const float inv_nl = 1.0f / std::sqrt(nl2);
+                            const float d =
+                                (n.x * ng.x + n.y * ng.y + n.z * ng.z) * inv_nl;
+                            return d >= 0.9999f;
+                        };
+                        if (!matches_ng(cn[0u]) || !matches_ng(cn[1u]) ||
+                            !matches_ng(cn[2u])) {
+                            can_compact_normals = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (can_compact_normals) {
+                upload.normals = std::move(vert_normals);
+                upload.attribute_domains &= ~geometry_normal_corner;
+            }
+        }
         recompute_cycles_tangent_space(upload);
         initialize_cycles_undisplaced_tangent_space(upload);
     });
@@ -370,6 +469,88 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             data->ooc_accel_cache = ooc_cache;
         }
     }
+
+    const bool can_release_redundant_mesh_buffers =
+        ooc_cache && !ooc_cache->stats().backend_requires_geometry_rebind &&
+        data->cycles_svm &&
+        (data->volume_metadata.stack_size == 0u ||
+         data->volume_boundary_accel.has_value());
+    std::unordered_set<std::uint64_t> keep_bindless_geom_ids;
+    if (can_release_redundant_mesh_buffers) {
+        const auto emissive_materials =
+            collect_emission_sampling_materials(*data);
+        const auto has_volume_material = [&](contract::MaterialId mat) noexcept {
+            const auto it = data->material_bindings.find(mat);
+            return it != data->material_bindings.end() &&
+                   (it->second.flags & material_flag_has_volume) != 0u;
+        };
+        const auto keeps_bindless = [&](contract::MaterialId mat) noexcept {
+            return emissive_materials.contains(mat) ||
+                   state.surface_bssrdf_materials.contains(mat) ||
+                   has_volume_material(mat);
+        };
+        for (const auto &entry : mesh_entries) {
+            if (!entry.geometry->volume_grids.empty()) {
+                keep_bindless_geom_ids.insert(entry.id.value);
+                continue;
+            }
+            for (const auto mat : entry.geometry->material_slots) {
+                if (keeps_bindless(mat)) {
+                    keep_bindless_geom_ids.insert(entry.id.value);
+                    break;
+                }
+            }
+        }
+        for (const auto &[inst_id, inst] : snapshot.instances) {
+            static_cast<void>(inst_id);
+            if (keep_bindless_geom_ids.contains(inst.geometry.value)) {
+                continue;
+            }
+            for (const auto mat : inst.material_overrides) {
+                if (keeps_bindless(mat)) {
+                    keep_bindless_geom_ids.insert(inst.geometry.value);
+                    break;
+                }
+            }
+        }
+    }
+
+    bool has_any_shader_displacement = false;
+    if (can_release_redundant_mesh_buffers) {
+        bool any_disp_material = false;
+        for (const auto &[mat_id, mat] : snapshot.materials) {
+            static_cast<void>(mat_id);
+            if (contract::uses_true_displacement(mat.displacement_method) &&
+                mat.shader.root(contract::ShaderDomain::displacement)) {
+                any_disp_material = true;
+                break;
+            }
+        }
+        if (any_disp_material) {
+            std::unordered_map<std::uint64_t, const contract::InstanceDesc *>
+                first_obj;
+            for (const auto &[inst_id, inst] : snapshot.instances) {
+                static_cast<void>(inst_id);
+                first_obj.try_emplace(inst.geometry.value, &inst);
+            }
+            for (const auto &entry : mesh_entries) {
+                const auto obj_it = first_obj.find(entry.id.value);
+                const auto overrides =
+                    obj_it != first_obj.end() && obj_it->second != nullptr
+                        ? std::span<const contract::MaterialId>{
+                              obj_it->second->material_overrides}
+                        : std::span<const contract::MaterialId>{};
+                if (!make_cycles_mesh_displacement_plan(
+                         *entry.geometry, snapshot.materials, overrides)
+                         .empty()) {
+                    has_any_shader_displacement = true;
+                    break;
+                }
+            }
+        }
+    }
+    const bool defer_ooc_mesh_buffers =
+        can_release_redundant_mesh_buffers && !has_any_shader_displacement;
 
     std::uint64_t queued_copy_bytes = 0u;
     constexpr std::uint64_t kMaxQueuedCopyBytes = 256ull * 1024ull * 1024ull;
@@ -397,60 +578,77 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
 
         auto &resource = data->geometries.emplace_back();
-        resource.positions = data->device.create_buffer<luisa::float3>(
-            upload.positions.size());
-        resource.triangles = data->device.create_buffer<Triangle>(
-            upload.triangles.size());
-        resource.triangle_material_slots = data->device.create_buffer<luisa::uint>(
-            upload.triangle_material_slots.size());
-        resource.triangle_smooth = data->device.create_buffer<luisa::uint>(
-            upload.triangle_smooth.size());
-        if (!upload.cycles_intersection_positions.empty()) {
-            resource.cycles_intersection_positions.emplace(
-                data->device.create_buffer<luisa::float3>(
-                    upload.cycles_intersection_positions.size()));
-        }
-        if (!ooc_cache) {
-            resource.mesh = data->device.create_mesh(
-                (apply_static_mesh_bvh && resource.cycles_intersection_positions)
-                    ? *resource.cycles_intersection_positions
-                    : resource.positions,
-                resource.triangles,
-                static_scene_accel_option());
-        }
-        data->heap.emplace_on_update(bindless_base, resource.triangles);
-        data->heap.emplace_on_update(bindless_base + 1u, resource.positions);
-        data->heap.emplace_on_update(
-            bindless_base + 4u, resource.triangle_material_slots);
-        data->heap.emplace_on_update(
-            bindless_base + 8u, resource.triangle_smooth);
-        if (resource.cycles_intersection_positions) {
+        const bool skip_upfront_gpu_buffers =
+            defer_ooc_mesh_buffers &&
+            !keep_bindless_geom_ids.contains(geometry_id.value);
+        if (!skip_upfront_gpu_buffers) {
+            resource.positions = data->device.create_buffer<luisa::float3>(
+                upload.positions.size());
+            resource.triangles = data->device.create_buffer<Triangle>(
+                upload.triangles.size());
+            resource.triangle_material_slots =
+                data->device.create_buffer<luisa::uint>(
+                    upload.triangle_material_slots.size());
+            resource.triangle_smooth = data->device.create_buffer<luisa::uint>(
+                upload.triangle_smooth.size());
+            if (!upload.cycles_intersection_positions.empty()) {
+                resource.cycles_intersection_positions.emplace(
+                    data->device.create_buffer<luisa::float3>(
+                        upload.cycles_intersection_positions.size()));
+            }
+            if (!ooc_cache) {
+                resource.mesh = data->device.create_mesh(
+                    (apply_static_mesh_bvh &&
+                     resource.cycles_intersection_positions)
+                        ? *resource.cycles_intersection_positions
+                        : resource.positions,
+                    resource.triangles,
+                    static_scene_accel_option());
+            }
+            data->heap.emplace_on_update(bindless_base, resource.triangles);
+            data->heap.emplace_on_update(bindless_base + 1u, resource.positions);
             data->heap.emplace_on_update(
-                bindless_base + 9u, *resource.cycles_intersection_positions);
-        } else {
+                bindless_base + 4u, resource.triangle_material_slots);
             data->heap.emplace_on_update(
-                bindless_base + 9u, resource.positions);
-        }
-        stream << resource.positions.copy_from(luisa::span{upload.positions})
-               << resource.triangles.copy_from(luisa::span{upload.triangles})
-               << resource.triangle_material_slots.copy_from(
-                      luisa::span{upload.triangle_material_slots})
-               << resource.triangle_smooth.copy_from(
-                      luisa::span{upload.triangle_smooth});
-        if (resource.cycles_intersection_positions) {
-            stream << resource.cycles_intersection_positions->copy_from(
-                luisa::span{upload.cycles_intersection_positions});
-        }
-        queued_copy_bytes +=
-            static_cast<std::uint64_t>(upload.positions.size()) * sizeof(luisa::float3) +
-            static_cast<std::uint64_t>(upload.triangles.size()) * sizeof(Triangle) +
-            static_cast<std::uint64_t>(upload.triangle_material_slots.size()) * sizeof(luisa::uint) +
-            static_cast<std::uint64_t>(upload.triangle_smooth.size()) * sizeof(luisa::uint) +
-            static_cast<std::uint64_t>(upload.cycles_intersection_positions.size()) *
-                sizeof(luisa::float3);
-        if (queued_copy_bytes >= kMaxQueuedCopyBytes) {
-            stream << synchronize();
-            queued_copy_bytes = 0u;
+                bindless_base + 8u, resource.triangle_smooth);
+            if (resource.cycles_intersection_positions) {
+                data->heap.emplace_on_update(
+                    bindless_base + 9u,
+                    *resource.cycles_intersection_positions);
+            } else {
+                data->heap.emplace_on_update(
+                    bindless_base + 9u, resource.positions);
+            }
+            *state.stream << resource.positions.copy_from(
+                                luisa::span{upload.positions})
+                          << resource.triangles.copy_from(
+                                 luisa::span{upload.triangles})
+                          << resource.triangle_material_slots.copy_from(
+                                 luisa::span{upload.triangle_material_slots})
+                          << resource.triangle_smooth.copy_from(
+                                 luisa::span{upload.triangle_smooth});
+            if (resource.cycles_intersection_positions) {
+                *state.stream
+                    << resource.cycles_intersection_positions->copy_from(
+                           luisa::span{upload.cycles_intersection_positions});
+            }
+            queued_copy_bytes +=
+                static_cast<std::uint64_t>(upload.positions.size()) *
+                    sizeof(luisa::float3) +
+                static_cast<std::uint64_t>(upload.triangles.size()) *
+                    sizeof(Triangle) +
+                static_cast<std::uint64_t>(
+                    upload.triangle_material_slots.size()) *
+                    sizeof(luisa::uint) +
+                static_cast<std::uint64_t>(upload.triangle_smooth.size()) *
+                    sizeof(luisa::uint) +
+                static_cast<std::uint64_t>(
+                    upload.cycles_intersection_positions.size()) *
+                    sizeof(luisa::float3);
+            if (queued_copy_bytes >= kMaxQueuedCopyBytes) {
+                *state.stream << synchronize();
+                queued_copy_bytes = 0u;
+            }
         }
         state.geometry_indices.emplace(geometry_id, index);
         state.geometry_gpu.emplace_back(GeometryGpu{
@@ -464,49 +662,26 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             .generated_transform = upload.generated_transform});
     }
     if (queued_copy_bytes > 0u) {
-        stream << synchronize();
+        *state.stream << synchronize();
     }
     if (!state.diagnostics.empty()) {
         return false;
     }
+    reset_upload_stream();
+    trace_vram("mesh_attrs_uploaded", nullptr);
 
-    state.curve_upload = CurveSceneUploadComponent{}.upload(
-        data,
-        snapshot,
-        stream,
-        state.geometry_indices,
-        state.geometry_gpu,
-        state.geometry_materials,
-        state.attribute_residency,
-        state.next_attribute_slot);
-    if (!state.curve_upload.ok()) {
-        diagnose(state.diagnostics, state.curve_upload.diagnostic);
-        return false;
-    }
-
-    const auto displacement = MeshDisplacementSceneComponent{}.build(
-        data,
-        stream,
-        snapshot,
-        state.cycles_instance_intersection_plan,
-        state.geometry_indices,
-        state.cycles_primitive_offsets,
-        state.curve_upload.cycles_curve_offsets,
-        state.uploads);
-    if (!displacement.ok()) {
-        diagnose(state.diagnostics, displacement.diagnostic);
-        return false;
-    }
-    if (ooc_cache && !data->geometries.empty()) {
+    auto run_ooc_build_and_archive = [&]() {
+        if (!ooc_cache || data->geometries.empty()) {
+            return;
+        }
         std::vector<OocAccelGeometryInit> inits;
         inits.resize(data->geometries.size());
         psycles::parallel_for(
             data->geometries.size(), [&](std::size_t g) {
-                const auto &res = data->geometries[g];
                 const auto &up = state.uploads[g];
                 const bool use_cycles_pos =
                     apply_static_mesh_bvh &&
-                    static_cast<bool>(res.cycles_intersection_positions);
+                    !up.cycles_intersection_positions.empty();
                 const auto &pos_vec =
                     use_cycles_pos ? up.cycles_intersection_positions
                                    : up.positions;
@@ -535,15 +710,131 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     .bounds_min = bmin,
                     .bounds_max = bmax,
                     .geometry_content_hash = hash,
-                    .use_cycles_intersection_positions = use_cycles_pos};
+                    .use_cycles_intersection_positions = use_cycles_pos,
+                    .host_positions = pos_vec.empty() ? nullptr : pos_vec.data(),
+                    .host_triangles =
+                        up.triangles.empty() ? nullptr : up.triangles.data()};
             });
-        ooc_cache->build_and_archive_all(*data, stream, inits);
+        ooc_cache->build_and_archive_all(*data, *state.stream, inits);
+        trace_vram("ooc_build_and_archive_done", nullptr);
+        reset_upload_stream();
+        trace_vram("ooc_after_stream_reset", nullptr);
+        if (defer_ooc_mesh_buffers) {
+            std::uint64_t fallback_copy_bytes = 0u;
+            for (std::size_t entry_idx = 0u; entry_idx < mesh_entries.size();
+                 ++entry_idx) {
+                const auto geom_id = mesh_entries[entry_idx].id;
+                if (keep_bindless_geom_ids.contains(geom_id.value)) {
+                    continue;
+                }
+                const auto g = state.geometry_indices.at(geom_id);
+                if (ooc_cache->has_archive(g)) {
+                    continue;
+                }
+                const auto &up = state.uploads[g];
+                auto &res = data->geometries[g];
+                res.positions = data->device.create_buffer<luisa::float3>(
+                    up.positions.size());
+                res.triangles =
+                    data->device.create_buffer<Triangle>(up.triangles.size());
+                *state.stream << res.positions.copy_from(luisa::span{up.positions})
+                              << res.triangles.copy_from(luisa::span{up.triangles});
+                fallback_copy_bytes +=
+                    static_cast<std::uint64_t>(up.positions.size()) *
+                        sizeof(luisa::float3) +
+                    static_cast<std::uint64_t>(up.triangles.size()) *
+                        sizeof(Triangle);
+                if (!up.cycles_intersection_positions.empty()) {
+                    res.cycles_intersection_positions.emplace(
+                        data->device.create_buffer<luisa::float3>(
+                            up.cycles_intersection_positions.size()));
+                    *state.stream
+                        << res.cycles_intersection_positions->copy_from(
+                               luisa::span{up.cycles_intersection_positions});
+                    fallback_copy_bytes +=
+                        static_cast<std::uint64_t>(
+                            up.cycles_intersection_positions.size()) *
+                        sizeof(luisa::float3);
+                }
+                if (fallback_copy_bytes >= kMaxQueuedCopyBytes) {
+                    *state.stream << synchronize();
+                    fallback_copy_bytes = 0u;
+                }
+            }
+            if (fallback_copy_bytes > 0u) {
+                reset_upload_stream();
+            }
+            trace_vram("ooc_released_redundant_mesh_buffers", nullptr);
+        } else if (can_release_redundant_mesh_buffers) {
+            for (std::size_t entry_idx = 0u; entry_idx < mesh_entries.size();
+                 ++entry_idx) {
+                const auto geom_id = mesh_entries[entry_idx].id;
+                if (keep_bindless_geom_ids.contains(geom_id.value)) {
+                    continue;
+                }
+                const auto g = state.geometry_indices.at(geom_id);
+                if (!ooc_cache->has_archive(g)) {
+                    continue;
+                }
+                const auto bindless_base = g * geometry_bindless_stride;
+                for (const auto slot_offset :
+                     std::array<std::uint32_t, 5u>{0u, 1u, 4u, 8u, 9u}) {
+                    data->heap.remove_buffer_on_update(bindless_base +
+                                                       slot_offset);
+                }
+                auto &res = data->geometries[g];
+                res.positions = {};
+                res.triangles = {};
+                res.triangle_material_slots = {};
+                res.triangle_smooth = {};
+                res.cycles_intersection_positions.reset();
+            }
+            trace_vram("ooc_released_redundant_mesh_buffers", nullptr);
+        }
+    };
+
+    if (defer_ooc_mesh_buffers) {
+        run_ooc_build_and_archive();
+    }
+
+    state.curve_upload = CurveSceneUploadComponent{}.upload(
+        data,
+        snapshot,
+        *state.stream,
+        state.geometry_indices,
+        state.geometry_gpu,
+        state.geometry_materials,
+        state.attribute_residency,
+        state.next_attribute_slot);
+    if (!state.curve_upload.ok()) {
+        diagnose(state.diagnostics, state.curve_upload.diagnostic);
+        return false;
+    }
+    reset_upload_stream();
+    trace_vram("curves_uploaded", nullptr);
+
+    if (!defer_ooc_mesh_buffers) {
+        const auto displacement = MeshDisplacementSceneComponent{}.build(
+            data,
+            *state.stream,
+            snapshot,
+            state.cycles_instance_intersection_plan,
+            state.geometry_indices,
+            state.cycles_primitive_offsets,
+            state.curve_upload.cycles_curve_offsets,
+            state.uploads);
+        if (!displacement.ok()) {
+            diagnose(state.diagnostics, displacement.diagnostic);
+            return false;
+        }
+        run_ooc_build_and_archive();
     }
     if (!data->geometries.empty() || !data->curve_geometries.empty()) {
         // Sync BLAS builds before TLAS emplace so backends compact in place and
         // release build scratch buffers prior to TLAS allocation.
-        stream << synchronize();
+        *state.stream << synchronize();
     }
+    trace_vram("geom_upload_post_sync", nullptr);
     data->blas_build_count = 1u;
 
     std::string cycles_svm_geometry_diagnostic;
@@ -559,8 +850,10 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         diagnose(state.diagnostics, std::move(cycles_svm_geometry_diagnostic));
         return false;
     }
-    upload_cycles_svm_scene_runtime(stream, *data->cycles_svm);
-    stream << synchronize();
+    trace_vram("svm_buffers_created", state.stream ? &(*state.stream) : nullptr);
+    upload_cycles_svm_scene_runtime(*state.stream, *data->cycles_svm);
+    reset_upload_stream();
+    trace_vram("svm_scene_uploaded", nullptr);
     data->has_dispersive_materials =
         data->cycles_svm && data->cycles_svm->has_dispersive_materials;
     initialize_caustics_shader_masks(*data);

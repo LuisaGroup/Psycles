@@ -3,6 +3,7 @@
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <mutex>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -107,8 +109,38 @@ struct VtPrepackedCacheStats {
   std::size_t entry_count{};
 };
 
+// An optional, scene-local prepack. Only page numbers cross process boundaries.
+// The coordinator owns all writes until joined on the first staging call.
+struct VtPtexHintCache {
+  struct Tile {
+    std::uint32_t page{};
+    std::uint32_t offset{};
+    std::uint32_t bytes{}; // zero on pack failure, so a demand retries normally
+  };
+  static constexpr std::uint32_t max_pages = 1u << 18u;
+  static constexpr std::size_t budget_bytes = 512ull << 20u;
+  std::vector<Tile> tiles;
+  std::unique_ptr<std::uint8_t[]> data;
+  std::size_t allocated_bytes{};
+  std::size_t requested_pages{};
+  std::size_t packed_pages{};
+  std::size_t workers{};
+  double work_ms{};
+  double wait_ms{};
+  std::atomic<std::uint64_t> lookups{};
+  std::atomic<std::uint64_t> hits{};
+  std::jthread coordinator;
+
+  void join() noexcept;
+  [[nodiscard]] bool copy_if_ready(
+      std::uint32_t page, std::span<std::uint8_t> dst) noexcept;
+};
+
 class VtPrepackedPageCache final {
 public:
+  // Independent of the regular image grid, disk format and eviction policy.
+  std::unique_ptr<VtPtexHintCache> ptex_hints;
+
   static constexpr std::size_t kInvalidSlot = ~std::size_t{0u};
   static constexpr std::uint32_t kInvalidSlot32 = ~std::uint32_t{0u};
 

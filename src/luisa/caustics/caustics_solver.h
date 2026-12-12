@@ -27,7 +27,9 @@ public:
       luisa::compute::Float3 *out_diffuse_weight = nullptr,
       luisa::compute::Float3 *out_glossy_weight = nullptr,
       const SampledSpectrum *ext_path_throughput = nullptr,
-      const SampledSpectrum *ext_light_shader = nullptr) const noexcept = 0;
+      const SampledSpectrum *ext_light_shader = nullptr,
+      luisa::compute::UInt *vt_miss_page = nullptr,
+      luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept = 0;
 };
 
 class CausticsSolverPlugin {

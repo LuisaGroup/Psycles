@@ -251,6 +251,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         _data->accel = luisa::compute::Accel{};
         _data->virtual_texture_cache.reset();
         _data->ooc_accel_cache.reset();
+        _data->ooc_instance_partition_cache.reset();
         _data->geometries.clear();
         _data->curve_geometries.clear();
 
@@ -282,7 +283,9 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         contract::change_bit(contract::SceneChange::world) |
         contract::change_bit(contract::SceneChange::images);
 
-    if ((change_mask & structural_bits) != 0u || change_mask == 0u) {
+    if ((change_mask & structural_bits) != 0u || change_mask == 0u ||
+        snapshot.partitioned_instances != nullptr ||
+        _delta_state->has_partitioned_instances) {
         return structural_fallback();
     }
 
@@ -611,11 +614,11 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         }
         std::string svm_diagnostic;
         const bool enable_texture_derivatives =
-            (_delta_state->options.direct_texture_mip_mode ==
-             LuisaTextureMipMode::isotropic) ||
+            luisa_texture_mip_mode_uses_mipmaps(
+                _delta_state->options.direct_texture_mip_mode) ||
             (_delta_state->options.virtual_texture_cache.enabled &&
-             _delta_state->options.virtual_texture_cache.mip_mode ==
-                 LuisaTextureMipMode::isotropic);
+             luisa_texture_mip_mode_uses_mipmaps(
+                 _delta_state->options.virtual_texture_cache.mip_mode));
         auto new_svm = build_cycles_svm_runtime(
             _data, snapshot, svm_diagnostic, enable_texture_derivatives);
         if (!new_svm || !new_svm->compilation.table.valid) {

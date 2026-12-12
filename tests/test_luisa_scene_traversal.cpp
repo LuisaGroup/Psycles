@@ -1,9 +1,11 @@
+#include "curve_ribbon_component.h"
 #include "cycles_shader_identity.h"
 #include "path_kernel_curve_geometry.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_scene_traversal.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_kernel_subsurface_intersection.h"
+#include "path_tracer_curve_scene.h"
 #include "path_tracer_geometry.h"
 #include "path_tracer_scene_geometry.h"
 #include "path_tracer_scene_upload.h"
@@ -46,6 +48,140 @@ inline constexpr std::size_t record_count = 23u;
                                 luisa::float4 expected) noexcept {
   return is_near(actual.x, expected.x) && is_near(actual.y, expected.y) &&
          is_near(actual.z, expected.z) && is_near(actual.w, expected.w);
+}
+
+// Compare the two BLAS bounds with the same production shadow traversal and
+// SVM key storage. The two instances differ only in bounds and visibility bit.
+[[nodiscard]] bool check_bspline_shadows(Device &device, Stream &stream, const char *bounds_mode) {
+  namespace abi = psycles::compiler::cycles_svm;
+  constexpr float r = 0x1p-18f;
+  const psycles::contract::CurveGeometryDesc geometry{
+      .basis = psycles::contract::CurveBasis::bspline,
+      .subdivisions = 4u,
+      .keys = {{-1, 0, 0, r}, {0, 0, 0, 2*r}, {1, 0, 0, 3*r}, {2, 0, 0, 4*r},
+               {-1, 3.5f, 0, 4*r}, {0, 2, 0, r}, {1, 2, 0, r}, {2, 3.5f, 0, 4*r}},
+      .curve_first_key = {0u, 4u}};
+  const auto set_bounds = [](const char *value) {
+#ifdef _WIN32
+    return _putenv_s("PSYCLES_CURVE_BOUNDS", value ? value : "");
+#else
+    return value ? setenv("PSYCLES_CURVE_BOUNDS", value, 1)
+                 : unsetenv("PSYCLES_CURVE_BOUNDS");
+#endif
+  };
+  const auto *env = std::getenv("PSYCLES_CURVE_BOUNDS");
+  const bool had_env = env != nullptr;
+  const std::string saved = env ? env : "";
+  if (set_bounds(nullptr)) { return false; }
+  const auto wide = build_curve_geometry_upload(geometry, 17u, 0u);
+  const bool changed = set_bounds(bounds_mode) == 0;
+  const auto tight = build_curve_geometry_upload(geometry, 17u, 0u);
+  if (set_bounds(had_env ? saved.c_str() : nullptr) || !changed ||
+      wide.bounds.size() != 2u || tight.bounds.size() != 2u ||
+      tight.bounds[0].packed_min[0] <= wide.bounds[0].packed_min[0]) {
+    std::cerr << "B-spline bounds A/B control failed\n";
+    return false;
+  }
+
+  // Straight span x=u, radius=(2+u)r. Probe both sides of each endpoint
+  // and transverse edge. On an exact boundary only require agreement.
+  constexpr int miss = -1, edge = -2;
+  enum Mode { ordinary, source, light, sibling, grazing };
+  struct Probe { float x, y, distance; Mode mode; int primitive; };
+  constexpr float h = 0x1p-11f;
+  constexpr Probe probes[]{
+      {h, 1.9f*r, 4, ordinary, 0}, {-h, 0, 4, ordinary, miss},
+      {1-h, -2.9f*r, 4, ordinary, 0}, {1+h, 0, 4, ordinary, miss},
+      {0, 0, 4, ordinary, edge}, {1, 0, 4, ordinary, edge},
+      {.5f, 2.49f*r, 4, ordinary, 0}, {.5f, 2.51f*r, 4, ordinary, miss},
+      {.5f, 2.5f*r, 4, ordinary, edge}, {.5f, -2.5f*r, 4, ordinary, edge},
+      {.5f, 0, 1, grazing, 0}, {.5f, 2.6f*r, 1, grazing, miss},
+      // D_object=(0,0,1/4), so strict 2r/|D| exclusion at u=.5 is 20r.
+      {.5f, 0, 19*r, ordinary, miss}, {.5f, 0, 20*r, ordinary, edge},
+      {.5f, 0, 21*r, ordinary, 0}, {.5f, 0, 4, source, miss},
+      {.5f, 0, 4, light, miss}, {.5f, 0, 4, sibling, 0},
+      // Curved span has y(.5)=2.0625; the Catmull-Rom value is 1.8125.
+      {.5f, 2.0625f, 4, source, 1}, {.5f, 1.8125f, 4, ordinary, miss}};
+  constexpr auto n = std::size(probes);
+  std::array<luisa::float4, n> inputs{};
+  for (unsigned i = 0; i < n; ++i) {
+    const auto &p = probes[i];
+    const auto dx = p.mode == grazing ? 1.f : 0.f;
+    const auto dz = p.mode == grazing ? 0x1p-10f : 1.f;
+    inputs[i] = luisa::make_float4(2*p.x - dx*p.distance, .5f*p.y,
+                                   -dz*p.distance, static_cast<float>(p.mode));
+  }
+  auto scene = std::make_shared<LuisaSceneData>();
+  scene->curve_geometries.resize(1u);
+  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
+  auto &svm = *scene->cycles_svm;
+  svm.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  svm.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  const auto upload = [&]<typename T>(const T &values) {
+    auto buffer = device.create_buffer<typename T::value_type>(values.size());
+    stream << buffer.copy_from(values.data());
+    return buffer;
+  };
+  std::array<abi::KernelObject, 2> objects{};
+  objects[1].position_offset = 1;
+  std::vector<abi::packed_float4> keys(1);
+  for (auto k : wide.keys) { keys.push_back({k.x, k.y, k.z, k.w}); }
+  svm.objects->object_buffer = upload(objects);
+  svm.geometry->curve_key_buffer = upload(keys);
+  const SceneTraversalInstanceGpu entry{
+      .cycles_object_index = 1u, .cycles_primitive_offset = 17u,
+      .primitive_kind_and_curve_subdivision = pack_scene_traversal_primitive(
+          geometry_kind_curve, curve_basis_bspline_flag | geometry.subdivisions)};
+  const std::array instances{entry, entry};
+  scene->traversal_instance_buffer = upload(instances);
+  auto segments = upload(wide.segments);
+  scene->heap = device.create_bindless_array(geometry_bindless_stride);
+  scene->heap.emplace_on_update(0u, segments);
+  auto broad_boxes = upload(wide.bounds), tight_boxes = upload(tight.bounds);
+  auto a = device.create_procedural_primitive(broad_boxes);
+  auto b = device.create_procedural_primitive(tight_boxes);
+  const auto tfm = luisa::make_float4x4(
+      luisa::make_float4(2.f, 0.f, 0.f, 0.f), luisa::make_float4(0.f, .5f, 0.f, 0.f),
+      luisa::make_float4(0.f, 0.f, 4.f, 0.f), luisa::make_float4(0.f, 0.f, 0.f, 1.f));
+  scene->accel = device.create_accel();
+  scene->accel.emplace_back(a, tfm, 1u, 0u);
+  scene->accel.emplace_back(b, tfm, 2u, 1u);
+  const auto traversal = make_scene_traversal_component({.primitives = {.curves = true}});
+  Kernel1D trace = [scene, traversal](BufferFloat4 rays, BufferFloat4 out) noexcept {
+    const auto i = dispatch_x();
+    const auto p = rays.read(i / 2u);
+    const auto d = select(make_float3(0.f, 0.f, 1.f), make_float3(1.f, 0.f, 0x1p-10f),
+                          p.w == float(grazing));
+    const auto hit = traversal->closest_shadow(
+        scene, make_ray(p.xyz(), d, 0.f, 8.f), 1u << (i & 1u),
+        {.object = select(1u, 0u, p.w == float(sibling)),
+         .primitive = select(invalid_primitive, 17u,
+                             (p.w == float(source)) | (p.w == float(sibling)))},
+        {.object = 1u, .primitive = select(invalid_primitive, 17u, p.w == float(light))});
+    out.write(i, make_float4(select(-1.f, cast<float>(hit->prim), hit->is_procedural()),
+                             hit->committed_ray_t, cast<float>(hit->inst), 0.f));
+  };
+  auto shader = device.compile(trace);
+  auto rays = upload(inputs);
+  std::array<luisa::float4, 2*n> records{};
+  auto output = device.create_buffer<luisa::float4>(records.size());
+  stream << scene->heap.update() << a.build() << b.build() << scene->accel.build()
+         << shader(rays, output).dispatch(2*n) << output.copy_to(luisa::span{records})
+         << synchronize();
+  for (unsigned i = 0; i < n; ++i) {
+    const auto &p = probes[i];
+    const auto ref = records[2*i], test = records[2*i+1];
+    if (ref.x != test.x || !is_near(ref.y, test.y) ||
+        (p.primitive != edge && ref.x != float(p.primitive)) ||
+        (ref.x >= 0 && (ref.z != 0 || test.z != 1 ||
+                       !is_near(ref.y, p.distance, 1.e-5f)))) {
+      std::cerr << "B-spline shadow probe " << i << " wide/tight primitives "
+                << ref.x << '/' << test.x << " distances " << ref.y << '/' << test.y << '\n';
+      return false;
+    }
+  }
+  std::cout << "B-spline shadow bounds: " << n << " wide/Bezier pairs passed\n";
+  return true;
 }
 
 [[nodiscard]] bool
@@ -151,7 +287,7 @@ traversal_xir_shape(const std::shared_ptr<LuisaSceneData> &scene,
     if (collect_shadow) {
       const auto batch = traversal->collect_shadow(
           scene, ray, 0xffu, ScenePrimitiveIdentity::invalid(),
-          ScenePrimitiveIdentity::invalid(), 8u);
+          ScenePrimitiveIdentity::invalid(), luisa::make_uint2(~0u), 8u);
       output.write(0u, batch->count);
     } else {
       const auto hit = traversal->closest(scene, ray, 0xffu,
@@ -256,6 +392,11 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
+  if (backend == "vk" && !local_shadow_hits &&
+      (!check_bspline_shadows(device, stream, "bezier") ||
+       !check_bspline_shadows(device, stream, "guarded"))) {
+    return EXIT_FAILURE;
+  }
   auto scene = std::make_shared<LuisaSceneData>();
   // Production traversal plans are derived from these host capability lists;
   // the synthetic test populates device buffers manually, so mirror the one
@@ -557,20 +698,8 @@ int main(int argc, char **argv) {
                                   luisa::float4{1.0f, 0.0f, 2.0f, 0.4f},
                                   luisa::float4{2.0f, 0.0f, 2.0f, 0.4f}};
   constexpr std::array curve_segments{
-      CurveSegmentGpu{.key_before = 0u,
-                      .key_begin = 1u,
-                      .key_end = 2u,
-                      .key_after = 3u,
-                      .curve_index = 0u,
-                      .cycles_curve_index = 200u,
-                      .cycles_segment_index = 301u},
-      CurveSegmentGpu{.key_before = 4u,
-                      .key_begin = 5u,
-                      .key_end = 6u,
-                      .key_after = 7u,
-                      .curve_index = 0u,
-                      .cycles_curve_index = 200u,
-                      .cycles_segment_index = 300u}};
+      CurveSegmentGpu{.key_begin = 1u, .curve_index_and_flags = 0u},
+      CurveSegmentGpu{.key_begin = 5u, .curve_index_and_flags = 0u}};
   constexpr std::array curve_bounds{AABB{.packed_min = {-2.5f, -0.5f, 1.5f},
                                          .packed_max = {2.5f, 0.5f, 2.5f}},
                                     AABB{.packed_min = {-2.5f, -0.5f, 1.5f},
@@ -997,9 +1126,10 @@ int main(int argc, char **argv) {
             Expr<std::uint32_t> visibility,
             const ScenePrimitiveIdentity &source,
             const ScenePrimitiveIdentity &light,
-            Expr<std::uint32_t> transparent_maximum) noexcept {
+            Expr<std::uint32_t> transparent_maximum,
+            Expr<luisa::uint2> previous_triangle = luisa::make_uint2(~0u)) noexcept {
           const auto summary = traversal->collect_shadow_summary(
-              scene, query_ray, visibility, source, light,
+              scene, query_ray, visibility, source, light, previous_triangle,
               transparent_maximum, *shadow_batch_storage,
               storage_invocation, runtime_capacity);
           return shadow_batch_storage->materialize(
@@ -1031,7 +1161,7 @@ int main(int argc, char **argv) {
     auto continuation =
         collect(continuation_ray, 0x02u,
                 ScenePrimitiveIdentity::invalid(),
-                ScenePrimitiveIdentity::invalid(), 4u);
+                ScenePrimitiveIdentity::invalid(), 4u, shadow_continuation_triangle(all->hits[3u]));
     sort_shadow_intersection_batch(continuation);
     records.write(record_base + 5u,
                   make_float4(continuation->hits[0u]->distance,
@@ -1159,7 +1289,7 @@ int main(int argc, char **argv) {
                                   0.0f, 10.0f);
         const auto batch = stored_intersection->collect(
             ray, invalid_primitive, invalid_primitive,
-            invalid_primitive, invalid_primitive, 8u, runtime_capacity,
+            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u, runtime_capacity,
             runtime_block_size);
         records.write(dispatch_x(),
                       make_float4(cast<float>(batch->count),
@@ -1190,7 +1320,7 @@ int main(int argc, char **argv) {
                                   cast<float>(skipped) + 0.125f, 10.0f);
         auto batch = stored_intersection->collect(
             ray, invalid_primitive, invalid_primitive,
-            invalid_primitive, invalid_primitive, 8u, runtime_capacity,
+            invalid_primitive, invalid_primitive, luisa::make_uint2(~0u), 8u, runtime_capacity,
             runtime_block_size);
         const auto record_base =
             dispatch_x() *

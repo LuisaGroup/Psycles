@@ -57,7 +57,8 @@ public:
       const cycles_svm::PathState &state, UInt lcg_state, bool shadow,
       bool coefficients_only = false,
       const SpectrumInstance *spectrum = nullptr,
-      std::optional<SampledWavelengths> wavelengths = std::nullopt) noexcept;
+      std::optional<SampledWavelengths> wavelengths = std::nullopt,
+      std::uint32_t closure_capacity = cycles_svm::maximum_closure_capacity) noexcept;
   [[nodiscard]] VolumeCoefficients evaluate(
       const VolumeStack &stack, Float3 position,
       VolumePhaseSet *phases = nullptr) const noexcept override;

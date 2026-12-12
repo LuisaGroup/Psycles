@@ -165,8 +165,9 @@ void node_set_bump(Cursor &cursor, Stack &stack,
       normal_out = normal_in;
     }
     $else {
-      normal_out = normalize_cycles(strength * normal_out +
-                                   (1.0f - strength) * normal_in);
+      const auto blended = safe_normalize_cycles(
+          strength * normal_out + (1.0f - strength) * normal_in);
+      normal_out = select(blended, normal_in, all(blended == 0.0f));
     };
 
     if (bump_object_space_enabled) {

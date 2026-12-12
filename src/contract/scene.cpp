@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <type_traits>
 
 namespace psycles::contract {
@@ -560,6 +561,78 @@ template<typename Id>
         }
     }
 
+    if (scene.partitioned_instances) {
+        const auto &part = *scene.partitioned_instances;
+        if (!part.coarse_cell_count && part.cells.size() > 256u) {
+            diagnose(
+                SceneDiagnosticCode::invalid_reference,
+                "partitioned instances exceed the 256-cell bitset limit");
+        }
+        if (part.coarse_cell_count &&
+            (part.coarse_cell_count > 256u || part.coarse_cell_count > part.cells.size() ||
+             !part.coarse_max_records || part.coarse_max_records > part.records.size() ||
+             part.cells.size() > std::numeric_limits<std::uint32_t>::max())) {
+            diagnose(SceneDiagnosticCode::invalid_reference, "invalid coarse layout for partitioned subpages");
+        }
+        for (const auto &tpl : part.templates) {
+            if (!scene.instances.contains(tpl.template_instance_id)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "partitioned instance template references a missing instance");
+            }
+            if (!scene.geometries.contains(tpl.geometry)) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "partitioned instance template references a missing geometry");
+            }
+        }
+        std::uint64_t covered_records = 0ull;
+        for (const auto &cell : part.cells) {
+            if (part.coarse_cell_count && cell.record_count > part.coarse_max_records) {
+                diagnose(SceneDiagnosticCode::invalid_reference, "partitioned subpage exceeds its coarse capacity");
+            }
+            if (!std::isfinite(cell.bounds_min.x) || !std::isfinite(cell.bounds_min.y) ||
+                !std::isfinite(cell.bounds_min.z) || !std::isfinite(cell.bounds_max.x) ||
+                !std::isfinite(cell.bounds_max.y) || !std::isfinite(cell.bounds_max.z) ||
+                cell.bounds_min.x > cell.bounds_max.x ||
+                cell.bounds_min.y > cell.bounds_max.y ||
+                cell.bounds_min.z > cell.bounds_max.z) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "partitioned cell contains invalid world bounds");
+            }
+            if (static_cast<std::uint64_t>(cell.first_record) +
+                    static_cast<std::uint64_t>(cell.record_count) >
+                part.records.size()) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "partitioned cell record range exceeds record buffer");
+            }
+            covered_records += cell.record_count;
+        }
+        if (covered_records != part.records.size()) {
+            diagnose(
+                SceneDiagnosticCode::invalid_reference,
+                "partitioned cell ranges do not cover all records");
+        }
+        for (const auto &rec : part.records) {
+            if (rec.template_index >= part.templates.size()) {
+                diagnose(
+                    SceneDiagnosticCode::invalid_reference,
+                    "partitioned record references out-of-range template");
+                break;
+            }
+            for (const float v : rec.transform_3x4) {
+                if (!std::isfinite(v)) {
+                    diagnose(
+                        SceneDiagnosticCode::invalid_reference,
+                        "partitioned record contains non-finite transform");
+                    break;
+                }
+            }
+        }
+    }
+
     return diagnostics;
 }
 
@@ -644,6 +717,10 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     std::is_same_v<T, SetEnvironment>) {
                     candidate.environment = operation.value;
                     changes |= change_bit(SceneChange::world);
+                } else if constexpr (
+                    std::is_same_v<T, SetPartitionedInstances>) {
+                    candidate.partitioned_instances = operation.value;
+                    changes |= change_bit(SceneChange::instances);
                 }
             },
             command);

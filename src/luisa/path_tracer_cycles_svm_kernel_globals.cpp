@@ -10,9 +10,11 @@
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <utility>
 
+#include <luisa/core/logging.h>
 #include <luisa/dsl/struct.h>
 
 namespace psycles::luisa_backend::detail {
@@ -282,7 +284,12 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
           force_direct_textures,
           vt_miss_page != nullptr ? vt_miss_page : context.vt_miss_page,
           nullptr,
-          spectrum != nullptr ? spectrum : context.spectrum) {
+          spectrum != nullptr ? spectrum : context.spectrum,
+          Bool(((context.point.ray_visibility &
+                 contract::visibility_bit(contract::RayVisibility::camera)) !=
+                0u) &
+               (context.portal_depth == 0u)),
+          context.partition_hit) {
   _ambient_occlusion = context.ambient_occlusion;
 }
 
@@ -296,7 +303,9 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
     bool force_direct_textures,
     UInt *vt_miss_page,
     const UInt *vt_preflight_weight,
-    const SpectrumInstance *spectrum) noexcept
+    const SpectrumInstance *spectrum,
+    std::optional<Expr<bool>> is_primary_camera_ray,
+    const PartitionHitPayload *partition_hit) noexcept
     : _scene{std::move(scene)},
       _parameters{parameters},
       _camera_projection{camera_projection},
@@ -305,9 +314,14 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
       _caustics_refractive{refractive_caustics},
       _camera_to_world{parameters.camera_transform},
       _world_to_camera{parameters.camera_inverse_transform},
+      _is_primary_camera_ray{
+          is_primary_camera_ray.has_value()
+              ? Bool(*is_primary_camera_ray)
+              : Bool(false)},
       _force_direct_textures{force_direct_textures},
       _vt_miss_page{vt_miss_page},
-      _vt_preflight_weight{vt_preflight_weight} {
+      _vt_preflight_weight{vt_preflight_weight},
+      _partition_hit{partition_hit} {
   LUISA_ASSERT(_scene && _scene->cycles_svm &&
                    _scene->cycles_svm->geometry &&
                    _scene->cycles_svm->objects,
@@ -1032,8 +1046,19 @@ PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     result.set_name("cycles_obj_inv_pos_if_obj");
     return result;
   }();
-  return callable(_scene->cycles_svm->objects->object_buffer,
-                  shader_data.object, value);
+  const auto buf_p = callable(_scene->cycles_svm->objects->object_buffer,
+                              shader_data.object, value);
+  if (_partition_hit != nullptr) {
+    const auto part_inv = partition_w2o_and_neg_scale(
+        _partition_hit->o2w_r0, _partition_hit->o2w_r1,
+        _partition_hit->o2w_r2);
+    const auto part_p = cycles_transform::point(part_inv.w2o, value);
+    return select(
+        buf_p, part_p,
+        (shader_data.object != svm::object_none) &
+            _partition_hit->is_partitioned());
+  }
+  return buf_p;
 }
 
 svm::Dual3 PathCyclesSvmKernelGlobals::
@@ -1064,6 +1089,20 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
   }();
   const auto res = callable(_scene->cycles_svm->objects->object_buffer,
                             shader_data.object, value.val, value.dx, value.dy);
+  if (_partition_hit != nullptr) {
+    const auto part_inv = partition_w2o_and_neg_scale(
+        _partition_hit->o2w_r0, _partition_hit->o2w_r1,
+        _partition_hit->o2w_r2);
+    const auto part_val = cycles_transform::point(part_inv.w2o, value.val);
+    const auto part_dx = cycles_transform::direction(part_inv.w2o, value.dx);
+    const auto part_dy = cycles_transform::direction(part_inv.w2o, value.dy);
+    const auto is_part =
+        (shader_data.object != svm::object_none) &
+        _partition_hit->is_partitioned();
+    return {.val = select(res.val, part_val, is_part),
+            .dx = select(res.dx, part_dx, is_part),
+            .dy = select(res.dy, part_dy, is_part)};
+  }
   return {.val = res.val, .dx = res.dx, .dy = res.dy};
 }
 
@@ -1083,8 +1122,19 @@ Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     result.set_name("cycles_obj_inv_pos");
     return result;
   }();
-  return callable(_scene->cycles_svm->objects->object_buffer,
-                  shader_data.object, value);
+  const auto buf_p = callable(_scene->cycles_svm->objects->object_buffer,
+                              shader_data.object, value);
+  if (_partition_hit != nullptr) {
+    const auto part_inv = partition_w2o_and_neg_scale(
+        _partition_hit->o2w_r0, _partition_hit->o2w_r1,
+        _partition_hit->o2w_r2);
+    const auto part_p = cycles_transform::point(part_inv.w2o, value);
+    return select(
+        buf_p, part_p,
+        (shader_data.object != svm::object_none) &
+            _partition_hit->is_partitioned());
+  }
+  return buf_p;
 }
 
 std::optional<svm::DirectImageSlotInfo>
@@ -1104,9 +1154,9 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
     return std::nullopt;
   }
   const bool vt_isotropic =
-      use_vt && (vt->mip_mode() == LuisaTextureMipMode::isotropic);
+      use_vt && luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
-      (_scene->direct_texture_mip_mode == LuisaTextureMipMode::isotropic) ||
+      luisa_texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
   if (direct_isotropic && _scene->direct_image_mip_descs) {
     return std::nullopt;
@@ -1148,6 +1198,19 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
   const bool use_vt =
       vt && !_force_direct_textures && _vt_miss_page != nullptr &&
       !vt->eager_fallback_active();
+  const auto warn_null_vt_miss_page = [&](const char *branch) noexcept {
+    if (vt && !_force_direct_textures && _vt_miss_page == nullptr &&
+        _vt_preflight_weight == nullptr && !vt->eager_fallback_active()) {
+      static std::atomic<bool> warned{false};
+      if (!warned.exchange(true, std::memory_order_relaxed)) {
+        LUISA_WARNING(
+            "VirtualTextureCache lookup ({}) emitted with _vt_miss_page == "
+            "nullptr and _vt_preflight_weight == nullptr; VT sampling is "
+            "bypassed and may return the magenta sentinel.",
+            branch);
+      }
+    }
+  };
   struct PtexCoordSample {
     Bool valid;
     UInt face_id;
@@ -1158,15 +1221,169 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
         *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_FACE_ID));
     const auto uv_desc = svm::find_attribute(
         *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_UV));
-    const UInt face_id = cast<luisa::uint>(max(
-        svm::primitive_surface_attribute_float(*this, sd, face_desc) + 0.5f,
-        0.0f));
-    const svm::Dual2 ptex_uv =
-        svm::primitive_surface_attribute_float2_derivative(*this, sd, uv_desc);
-    const Bool valid =
-        attribute_found(face_desc) & attribute_found(uv_desc);
+    const Float raw_face_f =
+        svm::primitive_surface_attribute_float(*this, sd, face_desc);
+    svm::ShaderData ptex_sd = sd;
+    const bool use_projected_derivatives =
+        !(_scene && _scene->ptex_legacy_compact_derivatives);
+    if (use_projected_derivatives) {
+      // Surface-projected ray differentials onto the hit tangent plane
+      // (preserving primary perspective/orthographic pixel footprints and
+      // secondary/DOF elliptical ray-cone projections) instead of compact
+      // isotropic sphere-radius tangent derivatives.
+      const Float3 D = svm_detail::safe_normalize_cycles(-sd.wi);
+      const Float cos_theta = dot(D, sd.Ng);
+      const Float safe_cos = select(
+          select(-1.0f / 32.0f, 1.0f / 32.0f, cos_theta >= 0.0f),
+          cos_theta,
+          abs(cos_theta) >= (1.0f / 32.0f));
+
+      const bool rectilinear_proj =
+          (_camera_projection == CameraProjection::perspective) ||
+          (_camera_projection == CameraProjection::orthographic);
+      const Bool has_dof =
+          (_parameters.camera_aperture_radius > 0.0f) &
+          (_parameters.camera_focal_distance > 0.0f);
+      const Bool can_pinhole_proj =
+          rectilinear_proj
+              ? (_is_primary_camera_ray & !has_dof)
+              : Bool(false);
+      const Float3 P_cam = cycles_transform::point(_world_to_camera, sd.P);
+      const Float3 plane_cam = cycles_transform::perspective(
+          _parameters.camera_raster_to_camera, make_float3(0.0f, 0.0f, 0.0f));
+      const Float z_plane = select(
+          1.0f, plane_cam.z, abs(plane_cam.z) > 1.0e-6f);
+      // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
+      // uses Cycles +Z (`near_clip`).
+      const Float z_cycles = -P_cam.z;
+      const Float persp_ratio = z_cycles / z_plane;
+      const Bool pinhole_valid =
+          (_camera_projection == CameraProjection::perspective)
+              ? (can_pinhole_proj & (persp_ratio > 0.0f))
+              : can_pinhole_proj;
+      const Float pinhole_scale =
+          (_camera_projection == CameraProjection::perspective)
+              ? max(persp_ratio, 0.0f)
+              : Float(1.0f);
+      const Float3 pinhole_dP_dx =
+          pinhole_scale *
+          (_parameters.camera_dx -
+           (dot(_parameters.camera_dx, sd.Ng) / safe_cos) * D);
+      const Float3 pinhole_dP_dy =
+          pinhole_scale *
+          (_parameters.camera_dy -
+           (dot(_parameters.camera_dy, sd.Ng) / safe_cos) * D);
+
+      const Float3 n_cross_d = cross(D, sd.Ng);
+      const Float n_cross_d_len2 = dot(n_cross_d, n_cross_d);
+      const Bool has_inc_plane = n_cross_d_len2 > 1.0e-12f;
+      const Float3 ortho_ref = select(
+          make_float3(1.0f, 0.0f, 0.0f),
+          make_float3(0.0f, 1.0f, 0.0f),
+          abs(D.x) > 0.9f);
+      const Float3 fallback_b1 =
+          svm_detail::safe_normalize_cycles(cross(ortho_ref, D));
+      const Float3 inc_b1 =
+          n_cross_d * (1.0f / sqrt(max(n_cross_d_len2, 1.0e-12f)));
+      const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);
+      const Float3 b2 = cross(D, b1);
+      const Float3 cone_dP_dx =
+          sd.dP * (b1 - (dot(b1, sd.Ng) / safe_cos) * D);
+      const Float3 cone_dP_dy =
+          sd.dP * (b2 - (dot(b2, sd.Ng) / safe_cos) * D);
+
+      const Float3 dP_dx = select(cone_dP_dx, pinhole_dP_dx, pinhole_valid);
+      const Float3 dP_dy = select(cone_dP_dy, pinhole_dP_dy, pinhole_valid);
+
+      const Float len_u = length(sd.dPdu);
+      const Float len_v = length(sd.dPdv);
+      const Float max_len = max(len_u, len_v);
+      const Float inv_max_len = 1.0f / max(max_len, 1.0e-12f);
+      const Float3 u_n = sd.dPdu * inv_max_len;
+      const Float3 v_n = sd.dPdv * inv_max_len;
+      const Float3 cross_n = cross(u_n, v_n);
+      const Float area2_n = dot(cross_n, cross_n);
+      const Bool is_tri =
+          (sd.type & static_cast<std::uint32_t>(abi::PRIMITIVE_TRIANGLE)) != 0u;
+      $if(is_tri & (max_len > 1.0e-12f) & (area2_n > 1.0e-12f)) {
+        const Float inv_denom = inv_max_len / max(area2_n, 1.0e-12f);
+        ptex_sd.du.dx = dot(cross(dP_dx, v_n), cross_n) * inv_denom;
+        ptex_sd.du.dy = dot(cross(dP_dy, v_n), cross_n) * inv_denom;
+        ptex_sd.dv.dx = dot(cross(u_n, dP_dx), cross_n) * inv_denom;
+        ptex_sd.dv.dy = dot(cross(u_n, dP_dy), cross_n) * inv_denom;
+      };
+    }
+    const Bool has_uv = attribute_found(uv_desc);
+    UInt face_id = 0u;
+    svm::Dual2 ptex_uv{
+        .val = make_float2(0.0f),
+        .dx = make_float2(0.0f),
+        .dy = make_float2(0.0f)};
+    $if(has_uv) {
+      face_id = cast<luisa::uint>(max(raw_face_f + 0.5f, 0.0f));
+      ptex_uv =
+          svm::primitive_surface_attribute_float2_derivative(*this, ptex_sd, uv_desc);
+    }
+    $else {
+      const UInt bits = raw_face_f.as<luisa::uint>();
+      face_id = (bits >> 10u) & 0x3ffffu;
+      const Bool is_special = ((bits >> 28u) & 1u) != 0u;
+      $if(is_special) {
+        const UInt scode = bits & 3u;
+        const auto eval_special = [&](Expr<float> du_v,
+                                      Expr<float> dv_v) noexcept -> Float2 {
+          const Float2 t0 = make_float2(du_v + 0.5f * dv_v, dv_v);
+          const Float2 t1 = make_float2(0.5f * du_v + dv_v, du_v);
+          return select(select(t0, t1, scode == 1u), make_float2(0.0f),
+                        scode >= 2u);
+        };
+        ptex_uv.val = eval_special(ptex_sd.u, ptex_sd.v);
+        ptex_uv.dx = eval_special(ptex_sd.du.dx, ptex_sd.dv.dx);
+        ptex_uv.dy = eval_special(ptex_sd.du.dy, ptex_sd.dv.dy);
+      }
+      $else {
+        const UInt code = bits & 3u;
+        const UInt ix = (bits >> 2u) & 7u;
+        const UInt iy = (bits >> 5u) & 7u;
+        const UInt level = (bits >> 8u) & 3u;
+        const Float scale = 1.0f / cast<float>(1u << level);
+        const Bool is_sub1 = (code & 1u) != 0u;
+        const Bool swap_uv = (code & 2u) != 0u;
+        const auto eval_unit_quad = [&](Expr<float> du_val,
+                                        Expr<float> dv_val) noexcept -> Float2 {
+          const Float eu = select(du_val, dv_val, swap_uv);
+          const Float ev = select(dv_val, du_val, swap_uv);
+          const Float s = eu + ev;
+          return select(make_float2(s, ev), make_float2(eu, s), is_sub1);
+        };
+        const Float2 origin = make_float2(cast<float>(ix), cast<float>(iy));
+        ptex_uv.val = (origin + eval_unit_quad(ptex_sd.u, ptex_sd.v)) * scale;
+        ptex_uv.dx = eval_unit_quad(ptex_sd.du.dx, ptex_sd.dv.dx) * scale;
+        ptex_uv.dy = eval_unit_quad(ptex_sd.du.dy, ptex_sd.dv.dy) * scale;
+      };
+    };
+    const Bool valid = attribute_found(face_desc);
     return PtexCoordSample{
         .valid = valid, .face_id = face_id, .uv = ptex_uv};
+  };
+
+  const auto record_lod = [&](const VtLodSampleInfo &info) noexcept {
+    if (_vt_preflight_weight != nullptr) {
+      return;
+    }
+    $if(info.valid) {
+      sd.lod_sample_count += 1u;
+      sd.lod_continuous_sum += info.continuous_lod;
+      sd.lod_requested_sum += info.requested_mip;
+      sd.lod_sampled_sum += info.sampled_mip;
+      sd.lod_aniso_sum += info.aniso_ratio;
+      sd.lod_tap_sum += info.tap_count;
+      const Float abs_diff = abs(info.requested_mip - info.sampled_mip);
+      sd.lod_abs_diff_max = max(sd.lod_abs_diff_max, abs_diff);
+      $if(abs_diff > 1.0e-4f) {
+        sd.lod_mismatch_count += 1u;
+      };
+    };
   };
 
   if (const auto cid = svm_detail::try_const_int(image_texture_id)) {
@@ -1194,20 +1411,31 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
         }
         return make_float4(0.5f, 0.5f, 0.5f, 0.5f);
       }
+      if (vt && vt->has_ptex_images()) {
+        warn_null_vt_miss_page("const ptex");
+      }
       if (use_vt && vt->has_ptex_images()) {
         const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
-        return ite(valid_ptex,
-                   vt->sample_ptex_const(
-                       *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy,
-                       _vt_miss_page, false),
-                   make_float4(magenta));
+        Float4 out = make_float4(magenta);
+        $if(valid_ptex) {
+          VtLodSampleInfo lod_info;
+          out = vt->sample_ptex_const(
+              *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy,
+              _vt_miss_page, false, &lod_info);
+          record_lod(lod_info);
+        };
+        return out;
       }
       if (direct_ptex && direct_ptex->has_ptex_images()) {
         const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
-        return ite(valid_ptex,
-                   direct_ptex->sample_ptex_const(
-                       *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy),
-                   make_float4(magenta));
+        Float4 out = make_float4(magenta);
+        $if(valid_ptex) {
+          VtLodSampleInfo lod_info;
+          out = direct_ptex->sample_ptex_const(
+              *cid, face_id, ptex_uv.val, ptex_uv.dx, ptex_uv.dy, &lod_info);
+          record_lod(lod_info);
+        };
+        return out;
       }
       return make_float4(magenta);
     }
@@ -1237,7 +1465,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
                   ptex_uv.dy, *_vt_preflight_weight);
             };
           } $else {
-            if (vt->mip_mode() == LuisaTextureMipMode::isotropic) {
+            if (luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
               vt->record_preflight_demand_2d(
                   image_texture_id, sample_uv, duv_dx, duv_dy,
                   *_vt_preflight_weight);
@@ -1248,7 +1476,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
           };
         };
       } else {
-        if (vt->mip_mode() == LuisaTextureMipMode::isotropic) {
+        if (luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
           vt->record_preflight_demand_2d(
               image_texture_id, sample_uv, duv_dx, duv_dy,
               *_vt_preflight_weight);
@@ -1261,10 +1489,11 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     return make_float4(0.5f, 0.5f, 0.5f, 0.5f);
   }
   const bool vt_isotropic =
-      use_vt && (vt->mip_mode() == LuisaTextureMipMode::isotropic);
+      use_vt && luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
-      (_scene->direct_texture_mip_mode == LuisaTextureMipMode::isotropic) ||
+      luisa_texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
+
   if (const auto cid = svm_detail::try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
@@ -1277,11 +1506,19 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
       return make_float4(magenta);
     }
+    if (vt && vt->is_virtual_binding(*cid)) {
+      warn_null_vt_miss_page("const 2d virtual");
+    }
     if (use_vt && vt->is_virtual_binding(*cid)) {
-      return vt_isotropic
-                 ? vt->sample_2d_const_mip(
-                       *cid, sample_uv, duv_dx, duv_dy, _vt_miss_page, false)
-                 : vt->sample_2d_const(*cid, sample_uv, _vt_miss_page, false);
+      VtLodSampleInfo lod_info;
+      Float4 out = vt_isotropic
+                       ? vt->sample_2d_const_mip(
+                             *cid, sample_uv, duv_dx, duv_dy, _vt_miss_page,
+                             false, &lod_info)
+                       : vt->sample_2d_const(*cid, sample_uv, _vt_miss_page,
+                                             false, &lod_info);
+      record_lod(lod_info);
+      return out;
     }
     auto texture = _scene->texture_heap->tex2d(b.texture_slot);
     const std::uint32_t ch_mode =
@@ -1311,6 +1548,11 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     }
     return expand_channels(texture.sample(sample_uv));
   }
+  if (vt && ((vt->has_ptex_images() &&
+              _scene->cycles_svm->image_binding_buffer.has_value()) ||
+             vt->has_virtual_images())) {
+    warn_null_vt_miss_page("dynamic ptex/2d");
+  }
   const bool has_any_ptex =
       ((use_vt && vt->has_ptex_images()) ||
        (direct_ptex && direct_ptex->has_ptex_images())) &&
@@ -1326,24 +1568,31 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
         const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
         $if(valid_ptex) {
           if (use_vt && vt->has_ptex_images()) {
+            VtLodSampleInfo lod_info;
             out_col = vt->sample_ptex_dynamic(
                 image_texture_id, face_id, ptex_uv.val, ptex_uv.dx,
-                ptex_uv.dy, _vt_miss_page, false);
+                ptex_uv.dy, _vt_miss_page, false, &lod_info);
+            record_lod(lod_info);
           } else if (direct_ptex && direct_ptex->has_ptex_images()) {
+            VtLodSampleInfo lod_info;
             out_col = direct_ptex->sample_ptex_dynamic(
                 image_texture_id, face_id, ptex_uv.val, ptex_uv.dx,
-                ptex_uv.dy);
+                ptex_uv.dy, &lod_info);
+            record_lod(lod_info);
           }
         };
       } $else {
         if (use_vt && vt->has_virtual_images()) {
+          VtLodSampleInfo lod_info;
           out_col = vt_isotropic
                         ? vt->sample_2d_dynamic_mip(
                               image_texture_id, sample_uv, duv_dx, duv_dy,
-                              _scene->texture_heap, _vt_miss_page, false)
+                              _scene->texture_heap, _vt_miss_page, false,
+                              &lod_info)
                         : vt->sample_2d_dynamic(
                               image_texture_id, sample_uv, _scene->texture_heap,
-                              _vt_miss_page, false);
+                              _vt_miss_page, false, &lod_info);
+          record_lod(lod_info);
         } else if (direct_isotropic && _scene->direct_image_mip_descs) {
           out_col = svm_detail::sample_scene_image_2d_isotropic(
               _scene->texture_heap,
@@ -1365,13 +1614,17 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     return out_col;
   }
   if (use_vt && vt->has_virtual_images()) {
-    return vt_isotropic
-               ? vt->sample_2d_dynamic_mip(
-                     image_texture_id, sample_uv, duv_dx, duv_dy,
-                     _scene->texture_heap, _vt_miss_page, false)
-               : vt->sample_2d_dynamic(
-                     image_texture_id, sample_uv, _scene->texture_heap,
-                     _vt_miss_page, false);
+    VtLodSampleInfo lod_info;
+    Float4 out = vt_isotropic
+                     ? vt->sample_2d_dynamic_mip(
+                           image_texture_id, sample_uv, duv_dx, duv_dy,
+                           _scene->texture_heap, _vt_miss_page, false,
+                           &lod_info)
+                     : vt->sample_2d_dynamic(
+                           image_texture_id, sample_uv, _scene->texture_heap,
+                           _vt_miss_page, false, &lod_info);
+    record_lod(lod_info);
+    return out;
   }
   if (!_scene->cycles_svm->image_binding_buffer) {
     dsl::unreachable(
@@ -1396,20 +1649,86 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
-    svm::ShaderData &, Expr<std::int32_t>, Expr<luisa::float3>,
+    svm::ShaderData &, Expr<std::int32_t> id, Expr<luisa::float3> P,
     Expr<std::int32_t>, Expr<bool>) const noexcept {
-  dsl::unreachable(
-      "3D image SVM service reached before voxel scene-image support");
-  return make_float4(0.0f);
+  if (!_scene || !_scene->cycles_svm || !_scene->cycles_svm->geometry ||
+      _scene->cycles_svm->geometry->image.volume_grids.empty()) {
+    return make_float4(0.0f);
+  }
+  const Expr<Buffer<CyclesSvmVolumeGridGpu>> grid_buf{
+      _scene->cycles_svm->geometry->volume_grid_buffer};
+  const Expr<Buffer<float>> voxel_buf{
+      _scene->cycles_svm->geometry->volume_voxel_buffer};
+  const UInt grid_count = static_cast<std::uint32_t>(
+      _scene->cycles_svm->geometry->image.volume_grids.size());
+
+  Float out_val = 0.0f;
+  $if((id >= 0) & (id.cast<std::uint32_t>() < grid_count)) {
+    const auto g = grid_buf->read(id.cast<std::uint32_t>());
+    const Float3 uvw =
+        (P - g.bounds_min_pad.xyz()) * g.bounds_inv_extent_pad.xyz();
+    $if(all(uvw >= 0.0f) & all(uvw <= 1.0f)) {
+      const Float3 dims_f = make_float3(
+          g.dim_x.cast<float>(), g.dim_y.cast<float>(), g.dim_z.cast<float>());
+      const Float3 fc = clamp(uvw * dims_f - 0.5f,
+                              make_float3(0.0f),
+                              max(dims_f - 1.0f, make_float3(0.0f)));
+      const UInt3 i0 = make_uint3(
+          fc.x.cast<std::uint32_t>(),
+          fc.y.cast<std::uint32_t>(),
+          fc.z.cast<std::uint32_t>());
+      const UInt3 max_idx = make_uint3(
+          max(g.dim_x, 1u) - 1u,
+          max(g.dim_y, 1u) - 1u,
+          max(g.dim_z, 1u) - 1u);
+      const UInt3 i1 = min(i0 + 1u, max_idx);
+      const Float3 f = fc - make_float3(
+          i0.x.cast<float>(), i0.y.cast<float>(), i0.z.cast<float>());
+
+      const auto sample_voxel = [&](Expr<std::uint32_t> vx,
+                                    Expr<std::uint32_t> vy,
+                                    Expr<std::uint32_t> vz) noexcept {
+        const UInt idx = g.data_offset + (vz * g.dim_y + vy) * g.dim_x + vx;
+        return voxel_buf->read(idx);
+      };
+
+      const Float c000 = sample_voxel(i0.x, i0.y, i0.z);
+      const Float c100 = sample_voxel(i1.x, i0.y, i0.z);
+      const Float c010 = sample_voxel(i0.x, i1.y, i0.z);
+      const Float c110 = sample_voxel(i1.x, i1.y, i0.z);
+      const Float c001 = sample_voxel(i0.x, i0.y, i1.z);
+      const Float c101 = sample_voxel(i1.x, i0.y, i1.z);
+      const Float c011 = sample_voxel(i0.x, i1.y, i1.z);
+      const Float c111 = sample_voxel(i1.x, i1.y, i1.z);
+
+      const Float c00 = lerp(c000, c100, f.x);
+      const Float c10 = lerp(c010, c110, f.x);
+      const Float c01 = lerp(c001, c101, f.x);
+      const Float c11 = lerp(c011, c111, f.x);
+      const Float c0 = lerp(c00, c10, f.y);
+      const Float c1 = lerp(c01, c11, f.y);
+      out_val = max(lerp(c0, c1, f.z), 0.0f);
+    };
+  };
+  return make_float4(out_val, out_val, out_val, 1.0f);
 }
 
 Float3 PathCyclesSvmKernelGlobals::object_location(
     const svm::ShaderData &shader_data) const noexcept {
   const auto object = object_record(*_scene, shader_data.object);
-  return select(make_float3(0.0f),
-                make_float3(object.tfm.x.w, object.tfm.y.w,
-                            object.tfm.z.w),
-                shader_data.object != svm::object_none);
+  const auto buf_loc = select(make_float3(0.0f),
+                              make_float3(object.tfm.x.w, object.tfm.y.w,
+                                          object.tfm.z.w),
+                              shader_data.object != svm::object_none);
+  if (_partition_hit != nullptr) {
+    const auto part_loc = make_float3(_partition_hit->o2w_r0.w,
+                                      _partition_hit->o2w_r1.w,
+                                      _partition_hit->o2w_r2.w);
+    return select(buf_loc, part_loc,
+                  (shader_data.object != svm::object_none) &
+                      _partition_hit->is_partitioned());
+  }
+  return buf_loc;
 }
 
 Float3 PathCyclesSvmKernelGlobals::object_color(
@@ -1442,7 +1761,15 @@ Float PathCyclesSvmKernelGlobals::shader_pass_id(
 Float PathCyclesSvmKernelGlobals::object_random_number(
     Expr<std::uint32_t> object) const noexcept {
   const auto record = object_record(*_scene, object);
-  return select(0.0f, record.random_number, object != svm::object_none);
+  const auto buf_rand =
+      select(0.0f, record.random_number, object != svm::object_none);
+  if (_partition_hit != nullptr) {
+    return select(buf_rand,
+                  partition_object_random(_partition_hit->global_part_id),
+                  (object != svm::object_none) &
+                      _partition_hit->is_partitioned());
+  }
+  return buf_rand;
 }
 
 Int PathCyclesSvmKernelGlobals::object_particle_id(

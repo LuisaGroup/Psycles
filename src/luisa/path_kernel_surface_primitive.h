@@ -2,6 +2,7 @@
 
 #include "path_kernel_scene_geometry_plan.h"
 #include "path_tracer_lighting.h"
+#include "ooc_instance_partition_cache.h"
 
 #include <memory>
 #include <optional>
@@ -43,7 +44,8 @@ public:
        const Var<luisa::compute::Ray> &ray, Expr<float> ray_dP,
        Expr<float> ray_dD, Expr<float> ray_time,
        const Var<RenderKernelParameters> &parameters,
-       const SafeNormalizeCallable &safe_normalize) const noexcept = 0;
+       const SafeNormalizeCallable &safe_normalize,
+       const PartitionHitPayload *partition_hit = nullptr) const noexcept = 0;
 };
 
 [[nodiscard]] std::shared_ptr<const SurfacePrimitiveGeometryComponent>

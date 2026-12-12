@@ -412,6 +412,8 @@ struct VtPreflightCacheKey {
   bool assume_no_packed_textures{false};
   bool enable_driver_optimization{false};
   LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+  std::uint32_t ptex_max_anisotropy{8u};
+  bool ptex_legacy_compact_derivatives{false};
 
   [[nodiscard]] bool operator==(
       const VtPreflightCacheKey &other) const noexcept {
@@ -423,7 +425,10 @@ struct VtPreflightCacheKey {
            enable_fast_math == other.enable_fast_math &&
            assume_no_packed_textures == other.assume_no_packed_textures &&
            enable_driver_optimization == other.enable_driver_optimization &&
-           mip_mode == other.mip_mode;
+           mip_mode == other.mip_mode &&
+           ptex_max_anisotropy == other.ptex_max_anisotropy &&
+           ptex_legacy_compact_derivatives ==
+               other.ptex_legacy_compact_derivatives;
   }
 };
 
@@ -601,7 +606,7 @@ struct VtPreflightCacheEntry {
               scene, parameters, key.projection, true, true,
               PathCyclesSvmShaderDomain::surface_only,
               std::span<const std::uint8_t>{preflight_svm.surface_active_mask},
-              false, nullptr, &demand_weight};
+              false, nullptr, &demand_weight, nullptr, is_camera_step};
           auto setup = setup_cycles_svm_ray_shader_data(
               scene, surf_kg, ray, hit->inst, hit->prim, hit->bary,
               hit->committed_ray_t, ray_dP, ray_dD, 0.0f, step_lcg, parameters,
@@ -800,7 +805,10 @@ PreflightOverlapHandle start_vt_preflight(
       .enable_fast_math = pf_shader_option.enable_fast_math,
       .assume_no_packed_textures = pf_shader_option.assume_no_packed_textures,
       .enable_driver_optimization = pf_shader_option.enable_driver_optimization,
-      .mip_mode = scene->virtual_texture_cache->mip_mode()};
+      .mip_mode = scene->virtual_texture_cache->mip_mode(),
+      .ptex_max_anisotropy = scene->ptex_max_anisotropy,
+      .ptex_legacy_compact_derivatives =
+          scene->ptex_legacy_compact_derivatives};
 
   PreflightShader *shader_ptr = nullptr;
   const auto compile_t0 = VtProfileRecorder::steady_ns();
@@ -908,7 +916,7 @@ void VirtualTextureCache::Impl::clear_preflight_demand_buffers(
     return;
   }
   const auto total_pages = static_cast<luisa::uint>(_pages.size());
-  cmd << _clear_u32_shader(_aux_demand_hist, total_pages).dispatch(total_pages);
+  cmd << clear_u32(_aux_demand_hist, total_pages);
 }
 
 void VirtualTextureCache::Impl::enqueue_preflight_demand_readback(
@@ -1007,8 +1015,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
 
   if (discovered_total == 0u) {
     CommandList clear_cmd;
-    clear_cmd << _clear_u32_shader(_aux_demand_hist, total_pages)
-                     .dispatch(total_pages);
+    clear_cmd << clear_u32(_aux_demand_hist, total_pages);
     stream << clear_cmd.commit() << synchronize();
     _stats.preflight_tiles_loaded = 0u;
     _stats.preflight_upload_bytes = 0ull;
@@ -1072,8 +1079,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
 
   if (last_active_pool == _pools.size()) {
     CommandList clear_cmd;
-    clear_cmd << _clear_u32_shader(_aux_demand_hist, total_pages)
-                     .dispatch(total_pages);
+    clear_cmd << clear_u32(_aux_demand_hist, total_pages);
     stream << clear_cmd.commit() << synchronize();
     _stats.preflight_tiles_loaded = 0u;
     _stats.preflight_upload_bytes = 0ull;
@@ -1301,8 +1307,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
   }
 
   CommandList finalize_cmd;
-  finalize_cmd << _clear_u32_shader(_aux_demand_hist, total_pages)
-                      .dispatch(total_pages);
+  finalize_cmd << clear_u32(_aux_demand_hist, total_pages);
   if (gpu_state_dirty && pt_upd_count > 0u) {
     std::uint32_t b4_resident = 0u;
     std::uint32_t f4_resident = 0u;

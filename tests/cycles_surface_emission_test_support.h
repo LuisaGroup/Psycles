@@ -56,6 +56,7 @@ inline void record(const PathKernelConfig &config, PathFilmAccumulation mode,
                                   .volume_guiding_raw = film,
                                   .volume_guiding_denoised = counts,
                                   .path_trace = trace,
+                                  .diagnostic_aovs = film,
                                   .sample_first = first,
                                   .filter_table = dummy,
                                   .parameters = parameters};

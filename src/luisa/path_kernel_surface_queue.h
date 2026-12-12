@@ -36,6 +36,16 @@ make_surface_sort_annotation(
     UInt shader, std::uint32_t shader_count, bool native_cycles,
     std::optional<std::uint32_t> min_sort_frames = std::nullopt) noexcept;
 
+[[nodiscard]] bool supports_main_ray_sort(const luisa::compute::Device &device) noexcept;
+
+[[nodiscard]] luisa::compute::CoroSuspendExtensionPtr
+make_main_ray_sort_annotation(UInt spatial_key) noexcept;
+
+[[nodiscard]] luisa::unique_ptr<luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>
+make_main_ray_sort_handler(
+    luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
+    const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept;
+
 // Cycles locality policy belongs to Psycles. The SDK sees only the generic
 // typed binding and the exact pre-resume queue handoff.
 [[nodiscard]] luisa::unique_ptr<

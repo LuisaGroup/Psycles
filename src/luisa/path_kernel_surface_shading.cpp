@@ -104,7 +104,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 .include_aov = include_aov};
             const PathSurfaceAmbientOcclusionContext ao_ctx{
                 .traversal = _options.traversal,
-                .source = {.object = cycles_object_index,
+                .source = {.object = surface.traversal_source_object(),
                            .primitive = cycles_primitive_index},
                 .sampler = config.sampler.get(),
                 .sample_index = sample.sample_index,
@@ -146,7 +146,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .record_sms_eligibility = config.caustics_is_sms(),
                  .vt_miss_page = sample.vt_miss_page,
                  .spectrum = config.spectrum.get(),
-                 .wavelengths = sample.sampled_wavelengths()});
+                 .wavelengths = sample.sampled_wavelengths(),
+                 .partition_hit =
+                     surface.bounce.partition_hit
+                         ? &*surface.bounce.partition_hit
+                         : nullptr});
         }
         LUISA_ASSERT(populated_surface != nullptr,
                      "Native surface population returned null.");
@@ -154,6 +158,66 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         Float3 bsdf_sample = make_float3(0.0f);
         Float3 final_shading_normal = point.shading_normal;
         const auto commit_surface_post_populate = [&]() noexcept {
+        if (config.texture_lod_pixel_buffer != nullptr &&
+            config.texture_lod_stat_buffer != nullptr) {
+            const auto native_lod = populated_surface->native_surface_state();
+            if (native_lod.has_value()) {
+                const auto &sd_lod = native_lod->shader_data;
+                $if(sd_lod.lod_sample_count > 0u) {
+                    const Bool is_primary =
+                        (!bounce.subsurface_exit) & (path_depth == 0u);
+                    const Float cnt_f = cast<float>(sd_lod.lod_sample_count);
+                    const UInt full_px =
+                        invocation.full_y * kernel_parameters.full_width +
+                        invocation.full_x;
+                    const UInt slot_base =
+                        full_px * 4u + select(2u, 0u, is_primary);
+                    {
+                        auto dst0 = (*config.texture_lod_pixel_buffer)
+                                        ->atomic(slot_base + 0u);
+                        dst0.x.fetch_add(sd_lod.lod_continuous_sum);
+                        dst0.y.fetch_add(sd_lod.lod_requested_sum);
+                        dst0.z.fetch_add(sd_lod.lod_sampled_sum);
+                        dst0.w.fetch_add(cnt_f);
+                    }
+                    {
+                        auto dst1 = (*config.texture_lod_pixel_buffer)
+                                        ->atomic(slot_base + 1u);
+                        dst1.x.fetch_add(sd_lod.lod_aniso_sum);
+                        dst1.y.fetch_add(sd_lod.lod_tap_sum);
+                        $if(sd_lod.lod_abs_diff_max > 0.0f) {
+                            dst1.z.fetch_add(sd_lod.lod_abs_diff_max);
+                        };
+                        $if(sd_lod.lod_mismatch_count > 0u) {
+                            dst1.w.fetch_add(
+                                cast<float>(sd_lod.lod_mismatch_count));
+                        };
+                    }
+                    const Float mean_req = sd_lod.lod_requested_sum / cnt_f;
+                    const Float mean_samp = sd_lod.lod_sampled_sum / cnt_f;
+                    const UInt shard_base = (full_px & 63u) * 66u;
+                    const UInt req_bin = cast<luisa::uint>(
+                        clamp(floor(mean_req + 0.5f), 0.0f, 15.0f));
+                    const UInt samp_bin = cast<luisa::uint>(
+                        clamp(floor(mean_samp + 0.5f), 0.0f, 15.0f));
+                    const UInt pri_off = select(32u, 0u, is_primary);
+                    (*config.texture_lod_stat_buffer)
+                        ->atomic(shard_base + pri_off + req_bin)
+                        .fetch_add(sd_lod.lod_sample_count);
+                    (*config.texture_lod_stat_buffer)
+                        ->atomic(shard_base + pri_off + 16u + samp_bin)
+                        .fetch_add(sd_lod.lod_sample_count);
+                    $if(sd_lod.lod_abs_diff_max > 0.0f) {
+                        const UInt diff_idx =
+                            shard_base + select(65u, 64u, is_primary);
+                        (*config.texture_lod_stat_buffer)
+                            ->atomic(diff_idx)
+                            .fetch_max(
+                                sd_lod.lod_abs_diff_max.as<luisa::uint>());
+                    };
+                };
+            }
+        }
         {
             namespace abi = compiler::cycles_svm;
             bool scene_may_have_holdout = true;

@@ -53,7 +53,9 @@ public:
     // currently admitted non-motion production path.
     auto primitive =
         _geometry->emit(scene, hit, ray, ray_dP, ray_dD, 0.5f,
-                        kernel_parameters, safe_normalize);
+                        kernel_parameters, safe_normalize,
+                        bounce.partition_hit ? &*bounce.partition_hit
+                                             : nullptr);
     auto point = std::move(primitive.point);
     point.ray_visibility = shader_ray_visibility;
     point.ray_events = ray_events;
@@ -194,9 +196,7 @@ SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
   auto [v0, v1, v2] = fetch_cycles_triangle_vertices(
       scene, cycles_object_index, cycles_primitive_index);
   $if(!cycles_transform_applied) {
-    const auto o2w = unpack_packed_transform(
-        scene.cycles_svm->objects->object_buffer->read(cycles_object_index)
-            .tfm);
+    const auto o2w = fetch_object_to_world();
     v0 = cycles_transform::point(o2w, v0);
     v1 = cycles_transform::point(o2w, v1);
     v2 = cycles_transform::point(o2w, v2);
@@ -205,11 +205,34 @@ SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
 }
 
 luisa::compute::Float4x4
+SurfaceGeometryContext::fetch_object_to_world() const noexcept {
+  const auto &scene = *bounce.sample.invocation.config.scene;
+  const auto buf_o2w = unpack_packed_transform(
+      scene.cycles_svm->objects->object_buffer->read(cycles_object_index).tfm);
+  if (bounce.partition_hit.has_value()) {
+    return partition_select_float4x4(
+        buf_o2w,
+        partition_o2w_from_rows(bounce.partition_hit->o2w_r0,
+                                bounce.partition_hit->o2w_r1,
+                                bounce.partition_hit->o2w_r2),
+        bounce.partition_hit->is_partitioned());
+  }
+  return buf_o2w;
+}
+
+luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_world_to_object() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
-  return unpack_packed_transform(
-      scene.cycles_svm->objects->object_buffer->read(cycles_object_index)
-          .itfm);
+  const auto buf_w2o = unpack_packed_transform(
+      scene.cycles_svm->objects->object_buffer->read(cycles_object_index).itfm);
+  if (bounce.partition_hit.has_value()) {
+    const auto part_inv = partition_w2o_and_neg_scale(
+        bounce.partition_hit->o2w_r0, bounce.partition_hit->o2w_r1,
+        bounce.partition_hit->o2w_r2);
+    return partition_select_float4x4(
+        buf_w2o, part_inv.w2o, bounce.partition_hit->is_partitioned());
+  }
+  return buf_w2o;
 }
 
 void SurfaceGeometryContext::set_evaluated_shadow_shading_normal(
@@ -244,9 +267,7 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
     Float3 cycles_origin = hit_position;
     Float3 cycles_direction = direction;
     $if(!cycles_transform_applied) {
-      const auto w2o = unpack_packed_transform(
-          scene.cycles_svm->objects->object_buffer->read(cycles_object_index)
-              .itfm);
+      const auto w2o = fetch_world_to_object();
       cycles_origin = cycles_transform::point(w2o, hit_position);
       cycles_direction = cycles_transform::direction(w2o, direction);
     };
@@ -346,7 +367,7 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
                 (norm_base + ni2.cast<std::int32_t>()).cast<std::uint32_t>()));
         luisa::compute::Float4x4 o2w = make_float4x4(1.0f);
         $if(!cycles_transform_applied) {
-          o2w = unpack_packed_transform(object.tfm);
+          o2w = fetch_object_to_world();
         };
         const auto offset = surface_ray::smooth_surface_offset(
             o2w, cycles_transform_applied, bounce.hit->bary,
@@ -377,9 +398,7 @@ Float3 SurfaceGeometryContext::apply_shadow_certificate(
       Float3 object_origin = position;
       Float3 object_direction = direction;
       $if(!cycles_transform_applied) {
-        const auto w2o = unpack_packed_transform(
-            scene.cycles_svm->objects->object_buffer->read(cycles_object_index)
-                .itfm);
+        const auto w2o = fetch_world_to_object();
         object_origin = cycles_transform::point(w2o, position);
         object_direction = cycles_transform::direction(w2o, direction);
       };

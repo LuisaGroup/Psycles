@@ -26,7 +26,7 @@ public:
       const Var<CurveSegmentGpu> &segment) const noexcept override {
     return scene->heap
         ->buffer<luisa::uint>(geometry.bindless_base + 4u)
-        .read(segment.curve_index);
+        .read(curve_segment_curve_index(segment));
   }
 
   Var<MaterialBindingGpu> resolve_binding(

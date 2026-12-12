@@ -33,6 +33,50 @@ namespace {
       .count();
 }
 
+template<typename Pack>
+[[nodiscard]] bool pack_or_reuse_ptex(
+    VtPtexReuseCache &cache, std::uint32_t page, std::uint32_t shelf_count,
+    std::span<std::uint8_t> dst, const Pack &pack) noexcept {
+  cache.lookups.fetch_add(1u, std::memory_order_relaxed);
+  const std::uint32_t hash = page * 0x9e3779b1u;
+  const auto set_index = (static_cast<std::uint64_t>(hash) * cache.set_count) >> 32u;
+  auto &set = cache.sets[set_index];
+  // Never block another staging worker behind an OpenPtex read.
+  if (set.busy.test_and_set(std::memory_order_acquire)) {
+    cache.busy_bypasses.fetch_add(1u, std::memory_order_relaxed);
+    return pack(dst);
+  }
+  struct Release {
+    std::atomic_flag &busy;
+    ~Release() { busy.clear(std::memory_order_release); }
+  } release{set.busy};
+  const auto tile = [&](std::size_t i) {
+    return cache.data.get() + (set_index * cache.ways + i) * cache.tile_bytes;
+  };
+  std::size_t victim = 0u;
+  for (std::size_t i = 0; i < cache.ways; ++i) {
+    auto &entry = set.entries[i];
+    if (entry.priority && entry.page == page) {
+      std::memcpy(dst.data(), tile(i), dst.size());
+      if (entry.priority < std::numeric_limits<std::uint32_t>::max()) { ++entry.priority; }
+      cache.hits.fetch_add(1u, std::memory_order_relaxed);
+      return true;
+    }
+    if (entry.priority < set.entries[victim].priority) { victim = i; }
+  }
+  // Keep expensive multi-face shelves and previously reused tiles in
+  // preference to a one-off page. The GPU victim policy stays independent.
+  auto &entry = set.entries[victim];
+  if (entry.priority) { cache.evictions.fetch_add(1u, std::memory_order_relaxed); }
+  entry.priority = 0u;
+  auto *bytes = tile(victim);
+  if (!pack(std::span<std::uint8_t>{bytes, dst.size()})) { return false; }
+  std::memcpy(dst.data(), bytes, dst.size());
+  entry = {page, std::max(1u, shelf_count)};
+  cache.fills.fetch_add(1u, std::memory_order_relaxed);
+  return true;
+}
+
 } // namespace
 
 VirtualTextureCache::Impl::PackedChunkMeta
@@ -63,10 +107,18 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   const std::size_t total_load = plan.misses.size();
   const std::size_t num_atlases = pool.atlases.size();
   const std::size_t tile_bytes = pool.tile_bytes;
+  auto *const hints = _prepack_cache ? _prepack_cache->ptex_hints.get() : nullptr;
+  if (hints) {
+    // Once joined, staging workers only read the immutable CPU tile data.
+    hints->join();
+  }
   const bool use_prepack =
       (_options.prepack_mode != LuisaVirtualTexturePrepackMode::off) &&
       (_prepack_cache != nullptr) &&
       (_page_prepack_keys.size() == _pages.size());
+  auto *const reuse = _ptex_reuse && !use_prepack && pool.format == VtTileFormat::rgba8 &&
+                              _ptex_reuse->tile_bytes == tile_bytes
+                          ? _ptex_reuse.get() : nullptr;
   const bool use_disk_prepack =
       use_prepack &&
       (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) &&
@@ -136,7 +188,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     auto &dstorage_slots = scratch.dstorage_slots;
     slot_dstorage_ok.assign(chunk_count, std::uint8_t{0u});
     const bool ds_enabled =
-        use_disk_prepack && (_dstorage_ext != nullptr) &&
+        use_disk_prepack && _dstorage_stream &&
         (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
     if (ds_enabled) {
       dstorage_slots.assign(chunk_count, DStorageTileDesc{});
@@ -313,6 +365,9 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         if (ok) {
           std::memcpy(staging_ptr, s.fill_ptr, tile_bytes);
         } else {
+          record_fatal_error(
+              "Prepack disk read failed for virtual texture source '" +
+              _sources[pm.source_index].name + "'");
           vt_fill_zero_tile(
               _physical_tile_size, pool.format,
               std::span<std::uint8_t>{s.fill_ptr, tile_bytes});
@@ -323,6 +378,9 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             key, pm.tiles_x, pm.tiles_y,
             std::span<std::uint8_t>{staging_ptr, tile_bytes});
         if (!ok) {
+          record_fatal_error(
+              "Prepack disk read failed for virtual texture source '" +
+              _sources[pm.source_index].name + "'");
           vt_fill_zero_tile(
               _physical_tile_size, pool.format,
               std::span<std::uint8_t>{staging_ptr, tile_bytes});
@@ -539,13 +597,34 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
                                                tile_bytes}
                      : std::span<std::uint8_t>{staging_dst, tile_bytes};
         if (pm.is_ptex && pm.ptex_page_index < _ptex_pages.size()) {
-          vt_pack_ptex_page(
-              _ptex_ctx, _ptex_source_paths, _ptex_pages[pm.ptex_page_index],
-              _ptex_shelf_slots, _physical_tile_size, _logical_tile_size,
-              _tile_border, pool.format, pack_dst);
+          if (hints && hints->copy_if_ready(plan.misses[chunk_begin + k].page, pack_dst)) {
+            return;
+          }
+          std::string ptex_err;
+          const auto &desc = _ptex_pages[pm.ptex_page_index];
+          const auto pack = [&](std::span<std::uint8_t> dst) noexcept {
+            return vt_pack_ptex_page(
+                _ptex_ctx, _ptex_source_paths, desc, _ptex_shelf_slots,
+                _physical_tile_size, _logical_tile_size, _tile_border,
+                pool.format, dst, nullptr, &ptex_err);
+          };
+          const bool ok = reuse ? pack_or_reuse_ptex(
+              *reuse, plan.misses[chunk_begin + k].page, desc.shelf_count, pack_dst, pack)
+                                : pack(pack_dst);
+          if (!ok) {
+            record_fatal_error(ptex_err);
+            vt_fill_zero_tile(_physical_tile_size, pool.format, pack_dst);
+          }
         } else {
           const auto &src = _sources[pm.source_index];
           const auto mip_view = source_mip_view(src, pm.mip_level);
+          if (src.load_failed ||
+              (mip_view.unorm8_pixels == nullptr &&
+               mip_view.float_pixels == nullptr)) {
+            record_fatal_error(
+                "Virtual texture page pack failed for source '" +
+                (src.source_path.empty() ? src.name : src.source_path) + "'");
+          }
           vt_pack_tile_formatted(
               mip_view.unorm8_pixels, mip_view.float_pixels,
               mip_view.width, mip_view.height, pm.tile_x, pm.tile_y, pm.extension,
@@ -699,7 +778,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           static_cast<std::uint64_t>(std::max(src.width, 1u)) *
           static_cast<std::uint64_t>(std::max(src.height, 1u)) *
           (is_f ? 16ull : 4ull);
-      return (_options.mip_mode == LuisaTextureMipMode::isotropic)
+      return luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
                  ? (base_b + (base_b / 3ull))
                  : base_b;
     };
@@ -863,7 +942,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   out_chunk.chunk_slot = target.chunk_slot;
   out_chunk.chunk_count = static_cast<std::uint32_t>(chunk_count);
   const bool ds_chunk_enabled =
-      use_disk_prepack && (_dstorage_ext != nullptr) &&
+      use_disk_prepack && _dstorage_stream &&
       (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
   const bool ds_direct =
       ds_chunk_enabled &&
@@ -1121,7 +1200,7 @@ void VirtualTextureCache::Impl::submit_direct_copy_chunks(
 const luisa::compute::DStorageFile *
 VirtualTextureCache::Impl::acquire_dstorage_file(
     const std::filesystem::path &file_path) noexcept {
-  if (_dstorage_ext == nullptr || file_path.empty()) {
+  if (!_dstorage_stream || file_path.empty()) {
     return nullptr;
   }
   const auto u8 = file_path.u8string();
@@ -1134,7 +1213,11 @@ VirtualTextureCache::Impl::acquire_dstorage_file(
       .sequential_access = false,
       .bypass_os_cache = _options.dstorage_bypass_os_cache,
       .allow_full_mmap = false};
+#if __has_include(<luisa/runtime/dstorage.h>)
+  auto opened = _device.open_dstorage_file(key, opt);
+#else
   auto opened = _dstorage_ext->open_file(key, opt);
+#endif
   if (!opened) {
     return nullptr;
   }
@@ -1144,7 +1227,7 @@ VirtualTextureCache::Impl::acquire_dstorage_file(
 
 std::uint64_t VirtualTextureCache::Impl::submit_dstorage_chunks(
     std::span<const PackedChunkMeta> chunks) noexcept {
-  if (_dstorage_ext == nullptr || chunks.empty()) {
+  if (!_dstorage_stream || chunks.empty()) {
     return 0ull;
   }
   std::size_t total_reqs = 0u;
@@ -1216,7 +1299,7 @@ std::uint64_t VirtualTextureCache::Impl::submit_dstorage_chunks(
     std::lock_guard lock{_dstorage_mtx};
     auto sig = _dstorage_event.signal();
     fence = sig.fence;
-    CommandList ds_cmd;
+    VtDStorageCommandList ds_cmd;
     ds_cmd << luisa::make_unique<DStorageReadBatchCommand>(
         std::move(requests), DStorageBatchFlags::UnorderedDestinations);
     _dstorage_stream << ds_cmd.commit() << std::move(sig);

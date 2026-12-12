@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace psycles::compiler::cycles_svm {
@@ -547,6 +549,26 @@ GeometryAttributeTableImage build_geometry_attribute_table(
     const std::vector<GeometryAttributeInput> &geometries) {
   GeometryAttributeTableImage result;
   result.geometries.reserve(geometries.size());
+
+  if (const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
+      fast && std::string_view{fast} == "1") {
+    // append_position_radius reserves the exact new size for every prototype.
+    // Reserve once so each existing key is not moved once per later prototype.
+    // Use the actual position payload (including motion steps) only as a hint.
+    std::size_t keys = 0;
+    for (const auto &geometry : geometries) {
+      if (geometry.kind != GeometryAttributeKind::hair) continue;
+      const auto *position = find_source(geometry, ATTR_STD_POSITION);
+      if (!position) continue;
+      const auto *values = std::get_if<std::vector<packed_float3>>(&position->payload);
+      if (!values || values->size() > result.curve_keys.max_size() - keys) {
+        keys = 0;
+        break;
+      }
+      keys += values->size();
+    }
+    result.curve_keys.reserve(keys);
+  }
 
   for (const auto &geometry : geometries) {
     std::string diagnostic;

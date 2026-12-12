@@ -40,7 +40,8 @@ public:
   closest(const std::shared_ptr<LuisaSceneData> &scene,
           const Var<luisa::compute::Ray> &ray,
           Expr<std::uint32_t> visibility_mask,
-          const ScenePrimitiveIdentity &source) const noexcept = 0;
+          const ScenePrimitiveIdentity &source,
+          bool page_geometries = false) const noexcept = 0;
 
   [[nodiscard]] virtual Var<luisa::compute::CommittedHit>
   closest_shadow(const std::shared_ptr<LuisaSceneData> &scene,
@@ -78,7 +79,7 @@ public:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum) const noexcept = 0;
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum) const noexcept = 0;
 
   // Same order-independent reduction, but the callback writes retained hits
   // directly to external SoA and returns only its compact private summary.
@@ -90,11 +91,31 @@ public:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
       const ShadowIntersectionBatchStorage &storage,
       Expr<std::uint32_t> storage_invocation,
       Expr<std::uint32_t> storage_capacity,
       std::uint32_t max_transparent_bounces = ~0u) const noexcept = 0;
+
+  // Append one resident geometry interval to the queue slot's retained hits.
+  // Returns count, total, blocked/missing status, and the first unresolved ID.
+  [[nodiscard]] virtual luisa::compute::UInt4 collect_shadow_prefix(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
+      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
+      const ShadowIntersectionBatchStorage &storage,
+      Expr<std::uint32_t> invocation, Expr<std::uint32_t> capacity,
+      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
+      Expr<std::uint32_t> total) const noexcept = 0;
+
+  // Inline coroutine rays own their partial batch across scheduler relocation.
+  [[nodiscard]] virtual UInt collect_local_shadow_prefix(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
+      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,
+      Var<ShadowIntersectionBatchCall> &batch) const noexcept = 0;
 };
 
 [[nodiscard]] std::shared_ptr<const SceneTraversalComponent>

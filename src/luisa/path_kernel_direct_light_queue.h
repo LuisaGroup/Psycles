@@ -3,6 +3,8 @@
 #include "path_kernel_builder.h"
 #include "path_kernel_direct_light_task.h"
 
+#include <array>
+#include <functional>
 #include <memory>
 
 #include <luisa/coro/schedulers/wavefront_auxiliary.h>
@@ -18,12 +20,27 @@ template <typename... Args> struct RenderAuxiliaryWorkTypes<void(Args...)> {
 
 using RenderAuxiliaryWork = RenderAuxiliaryWorkTypes<RenderKernelSignature>::Work;
 
+enum DirectLightQueueTraceCounter : std::uint32_t {
+  shadow_cursor_advances = 7u,
+  shadow_regular_reuses,
+  shadow_partition_blocks_on_regular_miss,
+  shadow_retained_batch_relocations,
+  shadow_regular_miss_requests,
+  direct_light_queue_count_words
+};
+using DirectLightQueueCounts = std::array<std::uint32_t, direct_light_queue_count_words>;
+
+class DirectLightQueueWork : public RenderAuxiliaryWork {
+public:
+  std::function<void(const DirectLightQueueCounts &)> observe_counts;
+};
+
 // Both views own the same queue object. The sink is captured while recording
 // the canonical path pipeline; the scheduler view controls only host-side
 // admission, draining, and dispatch order.
 struct DirectLightTaskQueueBinding {
   std::shared_ptr<const DirectLightTaskSink> sink;
-  std::shared_ptr<RenderAuxiliaryWork> work;
+  std::shared_ptr<DirectLightQueueWork> work;
 };
 
 // Interpret the queue's complete backing allocation with a device-provided

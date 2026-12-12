@@ -330,6 +330,13 @@ struct CyclesSvmGeometryRuntime {
     Buffer<compiler::cycles_svm::packed_uint3> triangle_index_buffer;
     Buffer<luisa::uint> triangle_shader_buffer;
     Buffer<compiler::cycles_svm::KernelCurve> curve_buffer;
+    Buffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
+    Buffer<float> volume_voxel_buffer;
+    // Bytes initialized via the Vulkan host-visible storage path.
+    std::uint64_t host_backed_bytes{};
+    std::uint64_t host_backing_credit{};
+    std::uint64_t host_mapping_threshold{};
+    bool curve_keys_mapped{};
 };
 
 struct CyclesSvmObjectRuntime {
@@ -394,6 +401,7 @@ struct SceneDeltaHostState;
 struct LuisaSceneData {
     luisa::compute::Device device;
     RenderTuningConfig tuning{};
+    std::uint64_t ooc_post_geometry_reserve{1536ull << 20u};
     std::uint64_t revision{};
     std::uint64_t blas_build_count{0u};
     std::uint64_t tlas_build_count{0u};
@@ -438,13 +446,17 @@ struct LuisaSceneData {
     }
     std::vector<GeometryResource> geometries;
     std::vector<CurveGeometryResource> curve_geometries;
+    std::optional<std::uint32_t> uniform_curve_tag;
     std::vector<Image<float>> images;
     BindlessArray texture_heap;
     LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
+    std::uint32_t ptex_max_anisotropy{8u};
+    bool ptex_legacy_compact_derivatives{false};
     Buffer<luisa::uint4> direct_image_mip_descs;
     std::shared_ptr<VirtualTextureCache> virtual_texture_cache;
     std::shared_ptr<DirectPtexStore> direct_ptex_store;
     std::shared_ptr<class OocAccelCache> ooc_accel_cache;
+    std::shared_ptr<class OocInstancePartitionCache> ooc_instance_partition_cache;
     std::shared_ptr<struct VtPreflightShaderCache> vt_preflight_cache;
     // The scene image upload below has one closed set of storage choices:
     // decoded UNORM8 images become BYTE4 and wider/HDR images become FLOAT4.
@@ -550,6 +562,9 @@ struct LuisaSceneData {
     // distinction explicit. Curves are intentionally absent.
     std::optional<Accel> ambient_occlusion_local_accel;
     std::optional<Accel> volume_boundary_accel;
+    std::optional<Buffer<luisa::uint>> curve_profile;
+    std::optional<Buffer<luisa::uint4>> curve_audit;
+    std::uint32_t curve_profile_log2{6u};
     std::optional<Buffer<luisa::uint>> volume_shadow_guard_hits;
     std::uint64_t last_volume_shadow_guard_hits{0ull};
     Accel accel;
@@ -708,6 +723,7 @@ struct SessionKernelSignature {
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     bool diagnostic_aovs_enabled{false};
+    bool texture_lod_telemetry_enabled{false};
     bool valid{false};
 
     [[nodiscard]] bool operator==(
@@ -715,6 +731,7 @@ struct SessionKernelSignature {
 };
 
 class LuisaRenderSession final : public contract::RenderSession {
+    friend struct TileGuidingTestAccess;
 
 private:
     std::shared_ptr<LuisaSceneData> _scene;
@@ -733,16 +750,30 @@ private:
     Buffer<luisa::uint> _volume_guiding_intermediate;
     Buffer<luisa::float4> _path_trace;
     Buffer<luisa::float4> _diagnostic_aovs;
+    Buffer<luisa::float4> _lod_telemetry_pixels;
+    Buffer<luisa::uint> _lod_telemetry_stats;
+    std::optional<luisa::compute::Shader1D<luisa::compute::Buffer<luisa::float4>,
+                                           luisa::uint>>
+        _clear_lod_pixels_shader;
+    std::optional<luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>,
+                                           luisa::uint>>
+        _clear_lod_stats_shader;
     std::shared_ptr<const SpectrumInstance> _spectrum;
     std::shared_ptr<SamplerInstance> _sampler;
     std::shared_ptr<IntegratorInstance> _integrator;
     Buffer<float> _pixel_filter_table;
     Buffer<luisa::uint> _sample_mismatch_flag;
+    Buffer<luisa::uint> _off_camera_partition_witness;
     Buffer<float> _resolved_pass_staging;
     std::vector<float> _resolved_pass_host;
     std::size_t _allocated_pixel_count{};
     std::size_t _allocated_path_trace_slots{};
     std::size_t _allocated_diagnostic_aov_slots{};
+    std::size_t _allocated_lod_pixel_slots{};
+    std::uint64_t _built_lod_pixel_buffer_handle{
+        luisa::compute::invalid_resource_handle};
+    std::uint64_t _built_lod_stat_buffer_handle{
+        luisa::compute::invalid_resource_handle};
     contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
@@ -778,10 +809,12 @@ private:
         const RenderSettings &settings);
     void initialize_executor(const SessionKernelSignature &signature,
                              std::size_t count, bool clear_film_on_build);
-    void initialize(const RenderSettings &settings);
+    void initialize(const RenderSettings &settings,
+                    const CameraDesc *camera_override = nullptr);
     [[nodiscard]] bool write_passes(contract::OutputSink &output);
     void deliver_path_trace();
     void deliver_surface_closure_count_histogram();
+    void deliver_texture_lod_telemetry();
 
   public:
     LuisaRenderSession(

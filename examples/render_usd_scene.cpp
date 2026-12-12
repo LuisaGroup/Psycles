@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -80,6 +81,90 @@ struct TelemetryMem {
     bool has_dxgi{false};
 };
 
+// CPU time includes all process threads. Divide by the matching wall interval
+// to measure average logical CPU use, including worker and driver threads.
+[[nodiscard]] double process_cpu_ms() noexcept {
+#ifdef _WIN32
+    FILETIME creation{}, exit_time{}, kernel{}, user{};
+    if (GetProcessTimes(GetCurrentProcess(), &creation, &exit_time, &kernel, &user)) {
+        const auto ticks = [](FILETIME t) {
+            return (static_cast<std::uint64_t>(t.dwHighDateTime) << 32u) | t.dwLowDateTime;
+        };
+        return static_cast<double>(ticks(kernel) + ticks(user)) / 10000.0;
+    }
+#endif
+    return -1.0;
+}
+
+void report_cpu(const char *name, double start_ms, double wall_ms) {
+    const auto end_ms = process_cpu_ms();
+    if (start_ms >= 0.0 && end_ms >= start_ms && wall_ms > 0.0) {
+        std::cout << "PSYCLES_PREP_CPU stage=" << name << " cpu_ms=" << end_ms - start_ms
+                  << " avg_cores=" << (end_ms - start_ms) / wall_ms
+                  << " logical_cpus=" << std::thread::hardware_concurrency() << '\n';
+    }
+}
+
+#ifdef _WIN32
+[[nodiscard]] IDXGIAdapter3 *open_best_dxgi_adapter() noexcept {
+    IDXGIFactory4 *factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(
+            __uuidof(IDXGIFactory4),
+            reinterpret_cast<void **>(&factory))) ||
+        factory == nullptr) {
+        return nullptr;
+    }
+    IDXGIAdapter1 *best_adapter = nullptr;
+    std::size_t best_dedicated = 0u;
+    for (UINT idx = 0u;; ++idx) {
+        IDXGIAdapter1 *adp = nullptr;
+        if (factory->EnumAdapters1(idx, &adp) == DXGI_ERROR_NOT_FOUND) {
+            break;
+        }
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adp->GetDesc1(&desc)) &&
+            (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u &&
+            desc.DedicatedVideoMemory >= best_dedicated) {
+            if (best_adapter != nullptr) {
+                best_adapter->Release();
+            }
+            best_adapter = adp;
+            best_dedicated = desc.DedicatedVideoMemory;
+        } else {
+            adp->Release();
+        }
+    }
+    IDXGIAdapter3 *adp3 = nullptr;
+    if (best_adapter != nullptr) {
+        if (FAILED(best_adapter->QueryInterface(
+                __uuidof(IDXGIAdapter3),
+                reinterpret_cast<void **>(&adp3)))) {
+            adp3 = nullptr;
+        }
+        best_adapter->Release();
+    }
+    factory->Release();
+    return adp3;
+}
+
+[[nodiscard]] bool query_dxgi_local_vram_bytes(
+    IDXGIAdapter3 *adp3,
+    std::uint64_t &usage_bytes,
+    std::uint64_t &budget_bytes) noexcept {
+    if (adp3 == nullptr) {
+        return false;
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(adp3->QueryVideoMemoryInfo(
+            0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+        return false;
+    }
+    usage_bytes = static_cast<std::uint64_t>(info.CurrentUsage);
+    budget_bytes = static_cast<std::uint64_t>(info.Budget);
+    return true;
+}
+#endif
+
 [[nodiscard]] TelemetryMem query_memory_telemetry() {
     TelemetryMem mem{};
 #ifdef _WIN32
@@ -93,56 +178,110 @@ struct TelemetryMem {
         mem.working_set_mib = static_cast<double>(pmc.WorkingSetSize) / kMiB;
     }
 
-    IDXGIFactory4 *factory = nullptr;
-    if (SUCCEEDED(CreateDXGIFactory1(
-            __uuidof(IDXGIFactory4),
-            reinterpret_cast<void **>(&factory))) &&
-        factory != nullptr) {
-        IDXGIAdapter1 *best_adapter = nullptr;
-        std::size_t best_dedicated = 0u;
-        for (UINT idx = 0u;; ++idx) {
-            IDXGIAdapter1 *adp = nullptr;
-            if (factory->EnumAdapters1(idx, &adp) == DXGI_ERROR_NOT_FOUND) {
-                break;
-            }
-            DXGI_ADAPTER_DESC1 desc{};
-            if (SUCCEEDED(adp->GetDesc1(&desc)) &&
-                (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u &&
-                desc.DedicatedVideoMemory >= best_dedicated) {
-                if (best_adapter != nullptr) {
-                    best_adapter->Release();
-                }
-                best_adapter = adp;
-                best_dedicated = desc.DedicatedVideoMemory;
-            } else {
-                adp->Release();
-            }
+    if (IDXGIAdapter3 *adp3 = open_best_dxgi_adapter(); adp3 != nullptr) {
+        std::uint64_t usage_bytes = 0u;
+        std::uint64_t budget_bytes = 0u;
+        if (query_dxgi_local_vram_bytes(adp3, usage_bytes, budget_bytes)) {
+            constexpr double kMiB = 1024.0 * 1024.0;
+            mem.vram_usage_mib = static_cast<double>(usage_bytes) / kMiB;
+            mem.vram_budget_mib = static_cast<double>(budget_bytes) / kMiB;
+            mem.has_dxgi = true;
         }
-        if (best_adapter != nullptr) {
-            IDXGIAdapter3 *adp3 = nullptr;
-            if (SUCCEEDED(best_adapter->QueryInterface(
-                    __uuidof(IDXGIAdapter3),
-                    reinterpret_cast<void **>(&adp3))) &&
-                adp3 != nullptr) {
-                DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-                if (SUCCEEDED(adp3->QueryVideoMemoryInfo(
-                        0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
-                    constexpr double kMiB = 1024.0 * 1024.0;
-                    mem.vram_usage_mib =
-                        static_cast<double>(info.CurrentUsage) / kMiB;
-                    mem.vram_budget_mib =
-                        static_cast<double>(info.Budget) / kMiB;
-                    mem.has_dxgi = true;
-                }
-                adp3->Release();
-            }
-            best_adapter->Release();
-        }
-        factory->Release();
+        adp3->Release();
     }
 #endif
     return mem;
 }
+
+class VramPeakMonitor {
+private:
+    static constexpr double kMiB = 1024.0 * 1024.0;
+    std::atomic<bool> _stop{false};
+    std::atomic<std::uint64_t> _peak_vram_bytes{0u};
+    std::atomic<std::uint64_t> _budget_bytes{0u};
+    std::atomic<std::uint64_t> _last_vram_bytes{0u};
+    std::thread _worker;
+
+    void record_bytes(std::uint64_t usage_bytes, std::uint64_t budget_bytes) noexcept {
+        _last_vram_bytes.store(usage_bytes, std::memory_order_relaxed);
+        _budget_bytes.store(budget_bytes, std::memory_order_relaxed);
+        std::uint64_t cur = _peak_vram_bytes.load(std::memory_order_relaxed);
+        while (usage_bytes > cur &&
+               !_peak_vram_bytes.compare_exchange_weak(
+                   cur, usage_bytes,
+                   std::memory_order_relaxed, std::memory_order_relaxed)) {}
+    }
+
+public:
+    explicit VramPeakMonitor(const std::filesystem::path &exr_path) {
+#ifdef _WIN32
+        std::filesystem::path sample_path;
+        const char *profile = std::getenv("PSYCLES_OOC_PART_TELEMETRY");
+        if (!exr_path.empty() && profile && std::string_view{profile} == "1") {
+            sample_path = exr_path;
+            sample_path.replace_extension(".vram.csv");
+        }
+        _worker = std::thread([this, sample_path]() {
+            std::ofstream samples;
+            if (!sample_path.empty()) {
+                samples.open(sample_path);
+                samples << "steady_us,local_usage_bytes,local_budget_bytes\n";
+            }
+            IDXGIAdapter3 *adp3 = open_best_dxgi_adapter();
+            while (!_stop.load(std::memory_order_relaxed)) {
+                std::uint64_t usage_bytes = 0u;
+                std::uint64_t budget_bytes = 0u;
+                if (query_dxgi_local_vram_bytes(adp3, usage_bytes, budget_bytes)) {
+                    record_bytes(usage_bytes, budget_bytes);
+                    if (samples.is_open()) {
+                        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                        samples << std::chrono::duration_cast<std::chrono::microseconds>(now).count()
+                                << ',' << usage_bytes << ',' << budget_bytes << '\n';
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            if (adp3 != nullptr) {
+                adp3->Release();
+            }
+        });
+#endif
+    }
+
+    ~VramPeakMonitor() noexcept { stop_and_join(); }
+
+    VramPeakMonitor(const VramPeakMonitor &) = delete;
+    VramPeakMonitor &operator=(const VramPeakMonitor &) = delete;
+
+    void stop_and_join() noexcept {
+        _stop.store(true, std::memory_order_relaxed);
+        if (_worker.joinable()) {
+            _worker.join();
+        }
+    }
+
+    TelemetryMem sample_now() noexcept {
+        const TelemetryMem mem = query_memory_telemetry();
+        if (mem.has_dxgi) {
+            record_bytes(
+                static_cast<std::uint64_t>(std::max(0.0, mem.vram_usage_mib) * kMiB),
+                static_cast<std::uint64_t>(std::max(0.0, mem.vram_budget_mib) * kMiB));
+        }
+        return mem;
+    }
+
+    [[nodiscard]] double peak_vram_mib() const noexcept {
+        return static_cast<double>(_peak_vram_bytes.load(std::memory_order_relaxed)) / kMiB;
+    }
+
+    [[nodiscard]] double last_vram_mib() const noexcept {
+        return static_cast<double>(_last_vram_bytes.load(std::memory_order_relaxed)) / kMiB;
+    }
+
+    [[nodiscard]] double budget_mib() const noexcept {
+        return static_cast<double>(_budget_bytes.load(std::memory_order_relaxed)) / kMiB;
+    }
+};
 
 [[nodiscard]] CameraDesc make_auto_framed_camera(const SceneSnapshot &snap) {
     Vec3f bmin{1.0e30f, 1.0e30f, 1.0e30f};
@@ -150,6 +289,9 @@ struct TelemetryMem {
     bool any = false;
     for (const auto &[iid, inst] : snap.instances) {
         (void)iid;
+        if (inst.hidden_in_primary_tlas) {
+            continue;
+        }
         const auto git = snap.geometries.find(inst.geometry);
         if (git == snap.geometries.end()) {
             continue;
@@ -165,6 +307,17 @@ struct TelemetryMem {
             bmax.x = std::max(bmax.x, wx);
             bmax.y = std::max(bmax.y, wy);
             bmax.z = std::max(bmax.z, wz);
+            any = true;
+        }
+    }
+    if (snap.partitioned_instances) {
+        for (const auto &cell : snap.partitioned_instances->cells) {
+            bmin.x = std::min(bmin.x, cell.bounds_min.x);
+            bmin.y = std::min(bmin.y, cell.bounds_min.y);
+            bmin.z = std::min(bmin.z, cell.bounds_min.z);
+            bmax.x = std::max(bmax.x, cell.bounds_max.x);
+            bmax.y = std::max(bmax.y, cell.bounds_max.y);
+            bmax.z = std::max(bmax.z, cell.bounds_max.z);
             any = true;
         }
     }
@@ -439,15 +592,47 @@ struct CropRect {
             return false;
         }
     }
-    (void)exposure_stops;
+    const std::array<std::pair<PassKind, const char *>, 8u> light_passes{{
+        {PassKind::diffuse_direct, "diff_dir"},
+        {PassKind::diffuse_indirect, "diff_ind"},
+        {PassKind::glossy_direct, "gloss_dir"},
+        {PassKind::glossy_indirect, "gloss_ind"},
+        {PassKind::transmission_direct, "trans_dir"},
+        {PassKind::transmission_indirect, "trans_ind"},
+        {PassKind::glossy_color, "glossy_color"},
+        {PassKind::transmission_color, "transmission_color"}}};
+    for (const auto &[pk, stem] : light_passes) {
+        if (const auto *img = find_pass(pk)) {
+            if (!write_multilayer_exr(
+                    std::vector<PassImage>{*img},
+                    dir / (std::string{stem} + ".exr"),
+                    "ViewLayer", error)) {
+                return false;
+            }
+            if (!write_tonemapped_png(
+                    *img, dir / (std::string{stem} + ".png"),
+                    DisplayTransformOptions{
+                        .exposure_stops = exposure_stops,
+                        .apply_aces_tonemap = false,
+                        .apply_srgb_transfer = true},
+                    error)) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
 struct CliArgs {
+    struct AdditionalView {
+        std::string camera;
+        std::filesystem::path directory;
+    };
     std::filesystem::path usd_path;
     std::string backend{"vk"};
     std::string scheduler{"wavefront-staged"};
     std::string camera;
+    std::vector<AdditionalView> additional_views;
     std::string element;
     std::uint32_t width{1024u};
     std::uint32_t height{429u};
@@ -458,9 +643,15 @@ struct CliArgs {
     std::uint32_t glossy_bounces{4u};
     std::uint32_t transmission_bounces{8u};
     std::uint32_t transparent_bounces{8u};
+    std::uint32_t volume_bounces{0u};
+    float filter_glossy{0.0f};
+    bool reflective_caustics{true};
+    bool refractive_caustics{true};
+    float sample_clamp_indirect{0.0f};
     std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
     std::uint64_t ooc_budget_mb{0u};
+    std::uint32_t wavefront_frame_capacity{0u};
     bool include_pi{false};
     bool include_curves{false};
     bool include_volumes{false};
@@ -474,14 +665,43 @@ struct CliArgs {
     bool inspect_prims{false};
     std::filesystem::path inspect_ptex_path;
     LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+    std::uint32_t ptex_max_aniso{8u};
+    bool legacy_ptex_lod{false};
     std::uint32_t vt_tile_size{64u};
     bool vt_preflight{false};
     bool box_filter{false};
     bool albedo_only{false};
     bool raw_ptex_only{false};
     std::filesystem::path verify_ptex_parity_dir;
+    std::filesystem::path dump_lod_dir;
     std::string curves_elements;
     std::string instancers_elements;
+    float pi_cull_frustum_margin_deg{-1.0f};
+    bool pi_spatial_batch{true};
+    std::uint64_t pi_bake_max_tris_per_pi{2'000'000ull};
+    std::uint32_t pi_bake_max_tris_per_instance{128u};
+    std::uint32_t pi_patch_target_tris{250'000u};
+    std::uint64_t pi_nested_proto_bake_max_tris{8'000'000ull};
+    bool pi_nested_fit_budget{false};
+    std::uint64_t pi_max_instances_per_pi{0ull};
+    bool lossless_pi_partition{false};
+    std::uint64_t pi_partition_threshold{50'000ull};
+    std::uint32_t pi_partition_max_cells{256u};
+    std::uint32_t pi_partition_max_insts_per_cell{393'216u};
+    std::uint32_t pi_partition_page_records{};
+    std::uint32_t pi_partition_slots{12u};
+    std::string ooc_storage{"auto"};
+    std::filesystem::path ooc_disk_dir;
+    std::filesystem::path reconcile_json;
+    std::filesystem::path verify_reconcile_json;
+    std::string dump_material;
+    std::string no_shadow_elements;
+    std::string caustics_casters;
+    std::string caustics_receivers;
+    std::string caustics_lights;
+    std::string disable_lights;
+    CausticsMethod caustics_method{CausticsMethod::mnee};
+    bool save_light_aovs{false};
     std::optional<Vec3f> debug_foliage_color;
     std::optional<CropRect> crop;
     float exposure_stops{0.0f};
@@ -499,21 +719,33 @@ void print_usage(const char *argv0) {
         << "  --backend <vk|dx|hip|fallback|simd>   (default: vk)\n"
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
+        << "  --next-camera <name_or_path> <new_output_dir> (repeatable, reuses the compiled scene)\n"
         << "  --element <name[,name...]>\n"
         << "  --width <px> --height <px>            (default: 1024x429)\n"
         << "  --crop <x,y,w,h>\n"
         << "  --spp <n> --seed <n> --max-bounces <n>\n"
+        << "  --volume-bounces <n> --filter-glossy <f> --sample-clamp-indirect <f>\n"
+        << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
-        << "  --vt-budget-mb <n> --ooc-budget-mb <n>\n"
-        << "  --mip-mode <mip0|isotropic> --vt-tile-size <n> --vt-preflight\n"
+        << "  --vt-budget-mb <n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
+        << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
+        << "  --reconcile-json <path> --verify-reconcile <path>\n"
+        << "  --wavefront-frame-capacity <n>\n"
+        << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
+        << "  --vt-tile-size <n> --vt-preflight --dump-lod-dir <dir>\n"
         << "  --box-filter --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
         << "  --include-pi --include-curves --include-volumes --enable-ptex\n"
         << "  --curves-elements <csv> --instancers-elements <csv>\n"
+        << "  --pi-cull-frustum-margin-deg <deg> (APPROX PointInstancer frustum culling)\n"
+        << "  --no-pi-spatial-batch --pi-bake-max-tris <n> --pi-patch-target-tris <n> --pi-nested-bake-max-tris <n> --pi-nested-fit-budget --pi-max-instances-per-pi <n>\n"
         << "  --subdiv-level <auto|0|1|2|3> --flat-cage --enable-displacement\n"
         << "  --debug-foliage-color <r,g,b> --inspect-prims\n"
         << "  --no-merge --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
+        << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
+        << "  --caustics-lights <csv|all> --caustics-method <mnee|sms> --disable-lights <csv>\n"
+        << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
         << "  --save-aovs-dir <dir>\n";
 }
@@ -547,6 +779,12 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.camera = *v;
+        } else if (a == "--next-camera") {
+            const auto name = next_val(a);
+            const auto directory = next_val(a);
+            if (!name || !directory || name->empty() || directory->empty() ||
+                name->starts_with("--") || directory->starts_with("--")) return false;
+            args.additional_views.push_back({*name, *directory});
         } else if (a == "--element") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -588,6 +826,22 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.transparent_bounces = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--volume-bounces") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.volume_bounces = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--filter-glossy") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.filter_glossy = std::stof(*v);
+        } else if (a == "--sample-clamp-indirect") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.sample_clamp_indirect = std::stof(*v);
+        } else if (a == "--no-reflective-caustics") {
+            args.reflective_caustics = false;
+        } else if (a == "--no-refractive-caustics") {
+            args.refractive_caustics = false;
         } else if (a == "--texture-limit") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -607,10 +861,23 @@ void print_usage(const char *argv0) {
                 args.mip_mode = LuisaTextureMipMode::mip0;
             } else if (*v == "isotropic") {
                 args.mip_mode = LuisaTextureMipMode::isotropic;
+            } else if (*v == "anisotropic" || *v == "aniso") {
+                args.mip_mode = LuisaTextureMipMode::anisotropic;
             } else {
-                std::cerr << "Invalid --mip-mode (expected mip0|isotropic): " << *v << '\n';
+                std::cerr << "Invalid --mip-mode (expected mip0|isotropic|anisotropic): "
+                          << *v << '\n';
                 return false;
             }
+        } else if (a == "--ptex-max-aniso") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.ptex_max_aniso = std::max(1u, static_cast<std::uint32_t>(std::stoul(*v)));
+        } else if (a == "--legacy-ptex-lod") {
+            args.legacy_ptex_lod = true;
+        } else if (a == "--dump-lod-dir") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.dump_lod_dir = *v;
         } else if (a == "--vt-preflight") {
             args.vt_preflight = true;
         } else if (a == "--box-filter") {
@@ -627,6 +894,24 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.ooc_budget_mb = std::stoull(*v);
+        } else if (a == "--ooc-storage") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.ooc_storage = *v;
+        } else if (a == "--ooc-disk-dir") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.ooc_disk_dir = *v;
+        } else if (a == "--wavefront-frame-capacity") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const auto cap = std::stoull(*v);
+            if (cap == 0u || cap > std::numeric_limits<std::uint32_t>::max()) {
+                std::cerr << "Invalid --wavefront-frame-capacity: " << *v << '\n';
+                return false;
+            }
+            args.wavefront_frame_capacity =
+                std::max<std::uint32_t>(4096u, static_cast<std::uint32_t>(cap));
         } else if (a == "--include-pi") {
             args.include_pi = true;
         } else if (a == "--include-curves") {
@@ -653,6 +938,60 @@ void print_usage(const char *argv0) {
             if (!v) return false;
             if (!args.instancers_elements.empty()) args.instancers_elements.push_back(',');
             args.instancers_elements.append(*v);
+        } else if (a == "--pi-cull-frustum-margin-deg") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_cull_frustum_margin_deg = std::stof(*v);
+        } else if (a == "--no-pi-spatial-batch") {
+            args.pi_spatial_batch = false;
+        } else if (a == "--pi-bake-max-tris") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_bake_max_tris_per_pi = std::stoull(*v);
+        } else if (a == "--pi-patch-target-tris") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_patch_target_tris = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--pi-nested-bake-max-tris") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_nested_proto_bake_max_tris = std::stoull(*v);
+        } else if (a == "--pi-nested-fit-budget") {
+            args.pi_nested_fit_budget = true;
+        } else if (a == "--pi-max-instances-per-pi") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_max_instances_per_pi = std::stoull(*v);
+        } else if (a == "--lossless-pi-partition") {
+            args.lossless_pi_partition = true;
+        } else if (a == "--pi-partition-threshold") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_partition_threshold = std::stoull(*v);
+        } else if (a == "--pi-partition-max-cells") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_partition_max_cells = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--pi-partition-max-insts-per-cell") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_partition_max_insts_per_cell = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--pi-partition-page-records") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_partition_page_records = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--pi-partition-slots") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.pi_partition_slots = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--reconcile-json") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.reconcile_json = *v;
+        } else if (a == "--verify-reconcile") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.verify_reconcile_json = *v;
         } else if (a == "--inspect-prims") {
             args.inspect_prims = true;
         } else if (a == "--inspect-ptex") {
@@ -693,6 +1032,48 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.save_aovs_dir = *v;
+        } else if (a == "--save-light-aovs") {
+            args.save_light_aovs = true;
+        } else if (a == "--dump-material") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.dump_material = *v;
+        } else if (a == "--no-shadow-elements") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.no_shadow_elements.empty()) args.no_shadow_elements.push_back(',');
+            args.no_shadow_elements.append(*v);
+        } else if (a == "--caustics-casters") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.caustics_casters.empty()) args.caustics_casters.push_back(',');
+            args.caustics_casters.append(*v);
+        } else if (a == "--caustics-receivers") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.caustics_receivers.empty()) args.caustics_receivers.push_back(',');
+            args.caustics_receivers.append(*v);
+        } else if (a == "--caustics-lights") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.caustics_lights.empty()) args.caustics_lights.push_back(',');
+            args.caustics_lights.append(*v);
+        } else if (a == "--caustics-method") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "mnee") {
+                args.caustics_method = CausticsMethod::mnee;
+            } else if (*v == "sms") {
+                args.caustics_method = CausticsMethod::sms;
+            } else {
+                std::cerr << "Invalid --caustics-method (expected mnee|sms): " << *v << '\n';
+                return false;
+            }
+        } else if (a == "--disable-lights") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (!args.disable_lights.empty()) args.disable_lights.push_back(',');
+            args.disable_lights.append(*v);
         } else if (a == "--no-merge") {
             args.merge_static_meshes = false;
         } else if (a == "--no-payloads") {
@@ -732,6 +1113,13 @@ void print_usage(const char *argv0) {
     }
     if (args.usd_path.empty() && args.inspect_ptex_path.empty()) {
         print_usage(argv[0]);
+        return false;
+    }
+    if (!args.additional_views.empty() &&
+        (args.camera.empty() || args.pi_cull_frustum_margin_deg >= 0.0f || args.enable_displacement ||
+         !args.verify_reconcile_json.empty() || args.inspect_prims || !args.inspect_ptex_path.empty())) {
+        std::cerr << "ERROR: --next-camera needs an explicit --camera and a camera-independent "
+                     "scene (no frustum culling or displacement).\n";
         return false;
     }
     return true;
@@ -833,6 +1221,9 @@ struct ParityBvhNode {
     std::vector<ParityCpuTri> tris;
     for (const auto &[iid, inst] : snap.instances) {
         (void)iid;
+        if (inst.hidden_in_primary_tlas) {
+            continue;
+        }
         const auto git = snap.geometries.find(inst.geometry);
         if (git == snap.geometries.end()) {
             continue;
@@ -953,28 +1344,20 @@ struct ParityBvhNode {
     };
     static_cast<void>(build_bvh(build_bvh, 0u, static_cast<std::uint32_t>(tri_indices.size())));
 
-    std::vector<Ptex::PtexTexture *> opened_ptex(ptex_paths.size(), nullptr);
-    Ptex::PtexCache *ptex_cache = Ptex::PtexCache::create(32, 1024ull << 20, false);
-    for (std::size_t i = 0u; i < ptex_paths.size(); ++i) {
-        Ptex::String err;
-        opened_ptex[i] = ptex_cache->get(ptex_paths[i].c_str(), err);
-        if (opened_ptex[i] == nullptr) {
-            std::cerr << "ERROR: Failed to open Ptex '" << ptex_paths[i] << "': "
-                      << err.c_str() << '\n';
-            ptex_cache->release();
-            return false;
-        }
+    Ptex::PtexCache *ptex_cache = Ptex::PtexCache::create(64, 512ull << 20, false);
+    if (ptex_cache == nullptr) {
+        std::cerr << "ERROR: Failed to create PtexCache for --verify-ptex-parity.\n";
+        return false;
     }
     struct PtexCleanup {
-        std::vector<Ptex::PtexTexture *> *txs;
         Ptex::PtexCache *cache;
         ~PtexCleanup() {
-            for (auto *p : *txs) {
-                if (p != nullptr) p->release();
-            }
             if (cache != nullptr) cache->release();
         }
-    } ptex_cleanup{&opened_ptex, ptex_cache};
+    } ptex_cleanup{ptex_cache};
+    std::atomic<bool> ptex_open_failed{false};
+    std::mutex ptex_err_mutex;
+    std::string ptex_err_msg;
 
     const auto &cam = snap.cameras.at(*snap.active_camera);
     const auto proj = psycles::compiler::make_cycles_camera_projection(cam, full_w, full_h);
@@ -1171,20 +1554,62 @@ struct ParityBvhNode {
             out_mip0 = 0u;
             return read_px(static_cast<int>(fid), 0u, 0u, 0, 0, 0, read_px);
         }
+        const bool uses_mips = luisa_texture_mip_mode_uses_mipmaps(args.mip_mode);
         const std::uint32_t max_mip =
-            (args.mip_mode == LuisaTextureMipMode::isotropic)
+            uses_mips
                 ? static_cast<std::uint32_t>(std::max<int>(fi.res.ulog2, fi.res.vlog2))
                 : 0u;
+        const std::uint32_t eff_aniso =
+            (args.mip_mode == LuisaTextureMipMode::anisotropic)
+                ? std::max(args.ptex_max_aniso, 1u)
+                : 1u;
         float lod = 0.0f;
-        if (max_mip > 0u) {
+        std::uint32_t tap_count = 1u;
+        float span_u = 0.0f, span_v = 0.0f;
+        if (uses_mips) {
             const float bw = static_cast<float>(1 << fi.res.ulog2);
             const float bh = static_cast<float>(1 << fi.res.vlog2);
-            const float len2_x = (du_dx * bw) * (du_dx * bw) + (dv_dx * bh) * (dv_dx * bh);
-            const float len2_y = (du_dy * bw) * (du_dy * bw) + (dv_dy * bh) * (dv_dy * bh);
-            const float ml2 = std::max(len2_x, len2_y);
-            if (std::isfinite(len2_x) && std::isfinite(len2_y) && ml2 > 0.0f) {
-                lod = std::clamp(0.5f * std::log2(std::max(ml2, 1.0e-30f)),
-                                 0.0f, static_cast<float>(max_mip));
+            const float tx_x = du_dx * bw, tx_y = dv_dx * bh;
+            const float ty_x = du_dy * bw, ty_y = dv_dy * bh;
+            if (std::isfinite(tx_x) && std::isfinite(tx_y) &&
+                std::isfinite(ty_x) && std::isfinite(ty_y)) {
+                const float m_uu = tx_x * tx_x + ty_x * ty_x;
+                const float m_uv = tx_x * tx_y + ty_x * ty_y;
+                const float m_vv = tx_y * tx_y + ty_y * ty_y;
+                const float half_tr = 0.5f * (m_uu + m_vv);
+                const float half_diff = 0.5f * (m_uu - m_vv);
+                const float half_disc = std::sqrt(std::max(half_diff * half_diff + m_uv * m_uv, 0.0f));
+                const float lambda_max = std::max(half_tr + half_disc, 0.0f);
+                const float lambda_min = std::max(half_tr - half_disc, 0.0f);
+                const float r_major = std::sqrt(lambda_max);
+                const float r_minor = std::sqrt(lambda_min);
+                const float denom_minor = std::max(r_minor, 1.0f);
+                const float clamped_aniso = std::clamp(
+                    r_major / std::max(denom_minor, 1.0e-12f),
+                    1.0f, static_cast<float>(eff_aniso));
+                const bool multi_tap =
+                    (eff_aniso > 1u) && (clamped_aniso > 1.05f) && (r_major > 1.0f);
+                tap_count = multi_tap
+                    ? std::clamp(static_cast<std::uint32_t>(std::ceil(clamped_aniso - 1.0e-4f)),
+                                 1u, eff_aniso)
+                    : 1u;
+                const float filter_w = (eff_aniso > 1u)
+                    ? std::max(r_minor, r_major / static_cast<float>(std::max(tap_count, 1u)))
+                    : r_major;
+                if (filter_w > 0.0f && lambda_max > 0.0f && max_mip > 0u) {
+                    lod = std::clamp(std::log2(std::max(filter_w, 1.0e-15f)),
+                                     0.0f, static_cast<float>(max_mip));
+                }
+                if (multi_tap) {
+                    const float ex = (half_diff >= 0.0f) ? (half_diff + half_disc) : m_uv;
+                    const float ey = (half_diff >= 0.0f) ? m_uv : (-half_diff + half_disc);
+                    const float el2 = ex * ex + ey * ey;
+                    if (el2 > 1.0e-24f) {
+                        const float inv_e = 1.0f / std::sqrt(el2);
+                        span_u = (ex * inv_e * r_major) / bw;
+                        span_v = (ey * inv_e * r_major) / bh;
+                    }
+                }
             }
         }
         std::uint32_t m0 = 0u, m1 = 0u;
@@ -1207,20 +1632,32 @@ struct ParityBvhNode {
         auto sample_mip_bilin = [&](std::uint32_t mip) -> Vec3f {
             const auto ul2 = static_cast<std::uint8_t>(std::max<int>(0, static_cast<int>(fi.res.ulog2) - static_cast<int>(mip)));
             const auto vl2 = static_cast<std::uint8_t>(std::max<int>(0, static_cast<int>(fi.res.vlog2) - static_cast<int>(mip)));
-            const float px = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(1 << ul2) - 0.5f;
-            const float py = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(1 << vl2) - 0.5f;
-            const int x0 = static_cast<int>(std::floor(px));
-            const int y0 = static_cast<int>(std::floor(py));
-            const float wx = px - static_cast<float>(x0);
-            const float wy = py - static_cast<float>(y0);
-            const Vec3f c00 = read_px(static_cast<int>(fid), ul2, vl2, x0, y0, 0, read_px);
-            const Vec3f c10 = read_px(static_cast<int>(fid), ul2, vl2, x0 + 1, y0, 0, read_px);
-            const Vec3f c01 = read_px(static_cast<int>(fid), ul2, vl2, x0, y0 + 1, 0, read_px);
-            const Vec3f c11 = read_px(static_cast<int>(fid), ul2, vl2, x0 + 1, y0 + 1, 0, read_px);
+            const float mw_f = static_cast<float>(1 << ul2);
+            const float mh_f = static_cast<float>(1 << vl2);
             auto mix3 = [](const Vec3f &a, const Vec3f &b, float t) noexcept -> Vec3f {
                 return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
             };
-            return mix3(mix3(c00, c10, wx), mix3(c01, c11, wx), wy);
+            Vec3f acc{0.0f, 0.0f, 0.0f};
+            const float taps_f = static_cast<float>(std::max(tap_count, 1u));
+            for (std::uint32_t tap = 0u; tap < tap_count; ++tap) {
+                const float t_off = (static_cast<float>(tap) + 0.5f) / taps_f - 0.5f;
+                const float tu = std::clamp(u + t_off * span_u, 0.0f, 1.0f);
+                const float tv = std::clamp(v + t_off * span_v, 0.0f, 1.0f);
+                const float px = tu * mw_f - 0.5f;
+                const float py = tv * mh_f - 0.5f;
+                const int x0 = static_cast<int>(std::floor(px));
+                const int y0 = static_cast<int>(std::floor(py));
+                const float wx = px - static_cast<float>(x0);
+                const float wy = py - static_cast<float>(y0);
+                const Vec3f c00 = read_px(static_cast<int>(fid), ul2, vl2, x0, y0, 0, read_px);
+                const Vec3f c10 = read_px(static_cast<int>(fid), ul2, vl2, x0 + 1, y0, 0, read_px);
+                const Vec3f c01 = read_px(static_cast<int>(fid), ul2, vl2, x0, y0 + 1, 0, read_px);
+                const Vec3f c11 = read_px(static_cast<int>(fid), ul2, vl2, x0 + 1, y0 + 1, 0, read_px);
+                const Vec3f s = mix3(mix3(c00, c10, wx), mix3(c01, c11, wx), wy);
+                acc.x += s.x; acc.y += s.y; acc.z += s.z;
+            }
+            const float inv_t = 1.0f / taps_f;
+            return {acc.x * inv_t, acc.y * inv_t, acc.z * inv_t};
         };
         const Vec3f c0 = sample_mip_bilin(m0);
         if (frac <= 0.0f || m0 == m1) return c0;
@@ -1237,6 +1674,14 @@ struct ParityBvhNode {
         workers.emplace_back([&, tid]() {
             std::vector<std::uint32_t> stack;
             stack.reserve(64u);
+            std::int32_t cached_asset_idx = -1;
+            Ptex::PtexTexture *cached_tx = nullptr;
+            struct WorkerTxCleanup {
+                Ptex::PtexTexture **tx;
+                ~WorkerTxCleanup() {
+                    if (*tx != nullptr) (*tx)->release();
+                }
+            } worker_tx_cleanup{&cached_tx};
             const std::uint32_t row_begin = (out_h * tid) / nthreads;
             const std::uint32_t row_end = (out_h * (tid + 1u)) / nthreads;
             for (std::uint32_t ry = row_begin; ry < row_end; ++ry) {
@@ -1351,40 +1796,133 @@ struct ParityBvhNode {
                         (gpu_ng_len > 0.5f &&
                          std::abs(dot3(Ng, gpu_ng)) / gpu_ng_len > 0.98f);
                     pix_info[pidx].sub_tri = tr.sub_tri;
-                    const float sd_dP = ray_dP + best_t * dD;
-                    Vec3f ortho;
-                    if (Ng.x != Ng.y || Ng.x != Ng.z) {
-                        ortho = {Ng.z - Ng.y, Ng.x - Ng.z, Ng.y - Ng.x};
-                    } else {
-                        ortho = {Ng.z - Ng.y, Ng.x + Ng.z, -Ng.y - Ng.x};
-                    }
-                    ortho = norm3(ortho);
-                    const Vec3f ortho2 = cross3(Ng, ortho);
-                    Vec3f dpx{sd_dP * ortho.x, sd_dP * ortho.y, sd_dP * ortho.z};
-                    Vec3f dpy{sd_dP * ortho2.x, sd_dP * ortho2.y, sd_dP * ortho2.z};
-                    Vec3f pdu = dPdu, pdv = dPdv;
-                    const float ax = std::abs(Ng.x), ay = std::abs(Ng.y), az = std::abs(Ng.z);
-                    if (az < ax || az < ay) {
-                        if (ay < ax || ay < az) {
-                            pdu.x = pdu.y; pdv.x = pdv.y; dpx.x = dpx.y; dpy.x = dpy.y;
-                        }
-                        pdu.y = pdu.z; pdv.y = pdv.z; dpx.y = dpx.z; dpy.y = dpy.z;
-                    }
-                    float det2 = pdu.x * pdv.y - pdv.x * pdu.y;
-                    if (det2 != 0.0f) det2 = 1.0f / det2;
-                    const float du_dx = (dpx.x * pdv.y - dpx.y * pdv.x) * det2;
-                    const float dv_dx = (dpx.y * pdu.x - dpx.x * pdu.y) * det2;
-                    const float du_dy = (dpy.x * pdv.y - dpy.y * pdv.x) * det2;
-                    const float dv_dy = (dpy.y * pdu.x - dpy.x * pdu.y) * det2;
-
                     const float p_u = b0 * tr.uv0.x + best_u * tr.uv1.x + best_v * tr.uv2.x;
                     const float p_v = b0 * tr.uv0.y + best_u * tr.uv1.y + best_v * tr.uv2.y;
-                    const float pu_dx = du_dx * tr.uv1.x + dv_dx * tr.uv2.x - (du_dx + dv_dx) * tr.uv0.x;
-                    const float pv_dx = du_dx * tr.uv1.y + dv_dx * tr.uv2.y - (du_dx + dv_dx) * tr.uv0.y;
-                    const float pu_dy = du_dy * tr.uv1.x + dv_dy * tr.uv2.x - (du_dy + dv_dy) * tr.uv0.x;
-                    const float pv_dy = du_dy * tr.uv1.y + dv_dy * tr.uv2.y - (du_dy + dv_dy) * tr.uv0.y;
 
-                    Ptex::PtexTexture *tx = opened_ptex[static_cast<std::size_t>(tr.ptex_asset_idx)];
+                    // Derive independent face-UV derivatives from neighboring primary
+                    // rays (px+-0.5, py) and (px, py+-0.5) intersected against the
+                    // triangle's geometric plane, rather than using Cycles' compact sd_dP.
+                    const Vec3f e1_w{tr.v1.x - tr.v0.x, tr.v1.y - tr.v0.y, tr.v1.z - tr.v0.z};
+                    const Vec3f e2_w{tr.v2.x - tr.v0.x, tr.v2.y - tr.v0.y, tr.v2.z - tr.v0.z};
+                    const Vec3f ng_raw = cross3(e1_w, e2_w);
+                    const float ng_raw_len2 = dot3(ng_raw, ng_raw);
+                    const float center_denom = dot3(dir, ng_raw);
+                    const Vec3f base_org{c2w.elements[12], c2w.elements[13], c2w.elements[14]};
+                    auto cast_neighbor_ray = [&](float r_x, float r_cy, Vec3f &no, Vec3f &nd) noexcept {
+                        const Vec3f pc = xform_persp(proj.raster_to_camera, Vec3f{r_x, r_cy, 0.0f});
+                        if (cam.projection == CameraProjection::orthographic) {
+                            const Vec3f po = xform_dir(c2w, Vec3f{pc.x, pc.y, pc.z + cam.near_clip});
+                            no = {base_org.x + po.x, base_org.y + po.y, base_org.z + po.z};
+                            nd = norm3(xform_dir(c2w, Vec3f{0.0f, 0.0f, 1.0f}));
+                        } else {
+                            nd = norm3(xform_dir(c2w, pc));
+                            const Vec3f np = norm3(pc);
+                            const float zi = (np.z != 0.0f) ? (1.0f / np.z) : 1.0f;
+                            const float nt = cam.near_clip * zi;
+                            no = {base_org.x + nd.x * nt, base_org.y + nd.y * nt, base_org.z + nd.z * nt};
+                        }
+                    };
+                    auto intersect_neighbor_uv = [&](float off_x, float off_cy, Vec2f &out_uv) noexcept -> bool {
+                        if (ng_raw_len2 <= 1.0e-24f) return false;
+                        Vec3f no{}, nd{};
+                        cast_neighbor_ray(raster.x + off_x, raster.y + off_cy, no, nd);
+                        const float denom = dot3(nd, ng_raw);
+                        if (denom * center_denom <= 0.0f ||
+                            std::abs(denom) <= 1.0e-12f * std::sqrt(ng_raw_len2)) {
+                            return false;
+                        }
+                        const Vec3f ro{tr.v0.x - no.x, tr.v0.y - no.y, tr.v0.z - no.z};
+                        const float tp = dot3(ro, ng_raw) / denom;
+                        if (!std::isfinite(tp) || tp <= 0.0f) return false;
+                        const Vec3f ph{no.x + tp * nd.x, no.y + tp * nd.y, no.z + tp * nd.z};
+                        const Vec3f dl{ph.x - tr.v0.x, ph.y - tr.v0.y, ph.z - tr.v0.z};
+                        const float inv_n2 = 1.0f / ng_raw_len2;
+                        const float ub = dot3(cross3(dl, e2_w), ng_raw) * inv_n2;
+                        const float vb = dot3(cross3(e1_w, dl), ng_raw) * inv_n2;
+                        const float wb = 1.0f - ub - vb;
+                        out_uv = {wb * tr.uv0.x + ub * tr.uv1.x + vb * tr.uv2.x,
+                                  wb * tr.uv0.y + ub * tr.uv1.y + vb * tr.uv2.y};
+                        return std::isfinite(out_uv.x) && std::isfinite(out_uv.y);
+                    };
+                    float pu_dx = 0.0f, pv_dx = 0.0f, pu_dy = 0.0f, pv_dy = 0.0f;
+                    Vec2f uv_xm{}, uv_xp{}, uv_ym{}, uv_yp{};
+                    const bool ok_xm = intersect_neighbor_uv(-0.5f, 0.0f, uv_xm);
+                    const bool ok_xp = intersect_neighbor_uv(+0.5f, 0.0f, uv_xp);
+                    if (ok_xm && ok_xp) {
+                        pu_dx = uv_xp.x - uv_xm.x;
+                        pv_dx = uv_xp.y - uv_xm.y;
+                    } else if (ok_xp) {
+                        pu_dx = 2.0f * (uv_xp.x - p_u);
+                        pv_dx = 2.0f * (uv_xp.y - p_v);
+                    } else if (ok_xm) {
+                        pu_dx = 2.0f * (p_u - uv_xm.x);
+                        pv_dx = 2.0f * (p_v - uv_xm.y);
+                    }
+                    const bool ok_ym = intersect_neighbor_uv(0.0f, -0.5f, uv_ym);
+                    const bool ok_yp = intersect_neighbor_uv(0.0f, +0.5f, uv_yp);
+                    if (ok_ym && ok_yp) {
+                        pu_dy = uv_yp.x - uv_ym.x;
+                        pv_dy = uv_yp.y - uv_ym.y;
+                    } else if (ok_yp) {
+                        pu_dy = 2.0f * (uv_yp.x - p_u);
+                        pv_dy = 2.0f * (uv_yp.y - p_v);
+                    } else if (ok_ym) {
+                        pu_dy = 2.0f * (p_u - uv_ym.x);
+                        pv_dy = 2.0f * (p_v - uv_ym.y);
+                    }
+                    if (!((ok_xm || ok_xp) && (ok_ym || ok_yp))) {
+                        const float sd_dP = ray_dP + best_t * dD;
+                        Vec3f ortho = (Ng.x != Ng.y || Ng.x != Ng.z)
+                            ? Vec3f{Ng.z - Ng.y, Ng.x - Ng.z, Ng.y - Ng.x}
+                            : Vec3f{Ng.z - Ng.y, Ng.x + Ng.z, -Ng.y - Ng.x};
+                        ortho = norm3(ortho);
+                        const Vec3f ortho2 = cross3(Ng, ortho);
+                        Vec3f dpx{sd_dP * ortho.x, sd_dP * ortho.y, sd_dP * ortho.z};
+                        Vec3f dpy{sd_dP * ortho2.x, sd_dP * ortho2.y, sd_dP * ortho2.z};
+                        Vec3f pdu = dPdu, pdv = dPdv;
+                        const float ax = std::abs(Ng.x), ay = std::abs(Ng.y), az = std::abs(Ng.z);
+                        if (az < ax || az < ay) {
+                            if (ay < ax || ay < az) {
+                                pdu.x = pdu.y; pdv.x = pdv.y; dpx.x = dpx.y; dpy.x = dpy.y;
+                            }
+                            pdu.y = pdu.z; pdv.y = pdv.z; dpx.y = dpx.z; dpy.y = dpy.z;
+                        }
+                        float det2 = pdu.x * pdv.y - pdv.x * pdu.y;
+                        if (det2 != 0.0f) det2 = 1.0f / det2;
+                        const float du_dx = (dpx.x * pdv.y - dpx.y * pdv.x) * det2;
+                        const float dv_dx = (dpx.y * pdu.x - dpx.x * pdu.y) * det2;
+                        const float du_dy = (dpy.x * pdv.y - dpy.y * pdv.x) * det2;
+                        const float dv_dy = (dpy.y * pdu.x - dpy.x * pdu.y) * det2;
+                        pu_dx = du_dx * tr.uv1.x + dv_dx * tr.uv2.x - (du_dx + dv_dx) * tr.uv0.x;
+                        pv_dx = du_dx * tr.uv1.y + dv_dx * tr.uv2.y - (du_dx + dv_dx) * tr.uv0.y;
+                        pu_dy = du_dy * tr.uv1.x + dv_dy * tr.uv2.x - (du_dy + dv_dy) * tr.uv0.x;
+                        pv_dy = du_dy * tr.uv1.y + dv_dy * tr.uv2.y - (du_dy + dv_dy) * tr.uv0.y;
+                    }
+
+                    if (tr.ptex_asset_idx != cached_asset_idx) {
+                        if (cached_tx != nullptr) {
+                            cached_tx->release();
+                            cached_tx = nullptr;
+                        }
+                        cached_asset_idx = tr.ptex_asset_idx;
+                        if (cached_asset_idx >= 0 &&
+                            static_cast<std::size_t>(cached_asset_idx) < ptex_paths.size()) {
+                            Ptex::String err;
+                            cached_tx = ptex_cache->get(
+                                ptex_paths[static_cast<std::size_t>(cached_asset_idx)].c_str(), err);
+                            if (cached_tx == nullptr &&
+                                !ptex_open_failed.exchange(true, std::memory_order_acq_rel)) {
+                                std::lock_guard<std::mutex> lock(ptex_err_mutex);
+                                ptex_err_msg = "Failed to open Ptex '" +
+                                               ptex_paths[static_cast<std::size_t>(cached_asset_idx)] +
+                                               "': " + err.c_str();
+                            }
+                        }
+                    }
+                    Ptex::PtexTexture *tx = cached_tx;
+                    if (tx == nullptr) {
+                        continue;
+                    }
                     const Ptex::FaceInfo fi = tx->getFaceInfo(static_cast<int>(tr.ptex_face_id));
                     const int nch = std::max(tx->numChannels(), 1);
                     const float fw = static_cast<float>(1 << fi.res.ulog2);
@@ -1415,12 +1953,12 @@ struct ParityBvhNode {
                     pix_info[pidx].mip_selected = mip_sel;
 
                     std::array<float, 4> filt_vals{};
+                    const bool use_fp = luisa_texture_mip_mode_uses_mipmaps(args.mip_mode);
                     const Ptex::PtexFilter::Options fopts(
                         Ptex::PtexFilter::f_bilinear,
-                        args.mip_mode == LuisaTextureMipMode::isotropic,
+                        use_fp,
                         0.0f,
                         false);
-                    const bool use_fp = (args.mip_mode == LuisaTextureMipMode::isotropic);
                     Ptex::PtexFilter::eval(
                         tx, fopts, filt_vals.data(), 0, std::min(nch, 4),
                         static_cast<int>(tr.ptex_face_id),
@@ -1449,6 +1987,10 @@ struct ParityBvhNode {
         });
     }
     for (auto &w : workers) w.join();
+    if (ptex_open_failed.load(std::memory_order_acquire)) {
+        std::cerr << "ERROR: " << ptex_err_msg << '\n';
+        return false;
+    }
 
     struct BucketStats {
         std::size_t count{};
@@ -1471,7 +2013,7 @@ struct ParityBvhNode {
     };
 
     BucketStats vs_mip_all, vs_mip_interior, vs_mip_bound, vs_mip_sub0, vs_mip_sub1, vs_mip_diag;
-    BucketStats vs_filt_all, vs_flat_all;
+    BucketStats vs_filt_all, vs_filt_interior, vs_filt_bound, vs_filt_diag, vs_flat_all;
     std::array<BucketStats, 12> vs_mip_per_level{};
     std::size_t hit_total = 0u, matched_total = 0u, grazing_mismatches = 0u;
 
@@ -1505,8 +2047,10 @@ struct ParityBvhNode {
             accum(vs_flat_all, gr - flat_fb.x, gg - flat_fb.y, gb - flat_fb.z, roi.x + rx, roi.y + ry);
             if (pi.is_boundary) {
                 accum(vs_mip_bound, dr, dg, db, roi.x + rx, roi.y + ry);
+                accum(vs_filt_bound, dfr, dfg, dfb, roi.x + rx, roi.y + ry);
             } else {
                 accum(vs_mip_interior, dr, dg, db, roi.x + rx, roi.y + ry);
+                accum(vs_filt_interior, dfr, dfg, dfb, roi.x + rx, roi.y + ry);
             }
             if (pi.sub_tri == 0u) {
                 accum(vs_mip_sub0, dr, dg, db, roi.x + rx, roi.y + ry);
@@ -1515,6 +2059,7 @@ struct ParityBvhNode {
             }
             if (pi.is_diag) {
                 accum(vs_mip_diag, dr, dg, db, roi.x + rx, roi.y + ry);
+                accum(vs_filt_diag, dfr, dfg, dfb, roi.x + rx, roi.y + ry);
             }
             if (pi.mip_selected < vs_mip_per_level.size()) {
                 accum(vs_mip_per_level[pi.mip_selected], dr, dg, db, roi.x + rx, roi.y + ry);
@@ -1541,7 +2086,9 @@ struct ParityBvhNode {
         return oss.str();
     };
     std::cout << "PTEX PARITY (" << (args.raw_ptex_only ? "RAW_PTEX" : "ALBEDO_GAMMA")
-              << ", mip=" << (args.mip_mode == LuisaTextureMipMode::isotropic ? "isotropic" : "mip0")
+              << ", mip=" << luisa_texture_mip_mode_name(args.mip_mode)
+              << ", max_aniso=" << args.ptex_max_aniso
+              << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
               << ") hits=" << hit_total << " pos_matched=" << matched_total
               << " grazing_skipped=" << grazing_mismatches << '\n'
               << "  " << stats_str("vs_mipmatched_all", vs_mip_all) << '\n'
@@ -1550,7 +2097,10 @@ struct ParityBvhNode {
               << "  " << stats_str("vs_mipmatched_subtri0", vs_mip_sub0) << '\n'
               << "  " << stats_str("vs_mipmatched_subtri1", vs_mip_sub1) << '\n'
               << "  " << stats_str("vs_mipmatched_diag", vs_mip_diag) << '\n'
-              << "  " << stats_str("vs_ptexfilter_all", vs_filt_all) << '\n'
+              << "  " << stats_str("vs_ind_ptexfilter_all", vs_filt_all) << '\n'
+              << "  " << stats_str("vs_ind_ptexfilter_interior", vs_filt_interior) << '\n'
+              << "  " << stats_str("vs_ind_ptexfilter_boundary", vs_filt_bound) << '\n'
+              << "  " << stats_str("vs_ind_ptexfilter_diag", vs_filt_diag) << '\n'
               << "  " << stats_str("vs_flat_fallback_all", vs_flat_all) << '\n';
     for (std::size_t m = 0u; m < vs_mip_per_level.size(); ++m) {
         if (vs_mip_per_level[m].count > 0u) {
@@ -1574,21 +2124,26 @@ struct ParityBvhNode {
     std::string io_err;
     const DisplayTransformOptions d_opts{
         .exposure_stops = 0.0f, .apply_aces_tonemap = false, .apply_srgb_transfer = true};
+    PassImage ind_filt_ref_img = filt_ref_img;
     if (!write_multilayer_exr(std::vector<PassImage>{*combined_pass}, dir / "gpu_combined.exr", "ViewLayer", &io_err) ||
         !write_tonemapped_png(*combined_pass, dir / "gpu_combined.png", d_opts, &io_err) ||
         !write_multilayer_exr(std::vector<PassImage>{mip_ref_img}, dir / "openptex_mipmatched_ref.exr", "ViewLayer", &io_err) ||
         !write_tonemapped_png(mip_ref_img, dir / "openptex_mipmatched_ref.png", d_opts, &io_err) ||
         !write_multilayer_exr(std::vector<PassImage>{filt_ref_img}, dir / "openptex_filter_ref.exr", "ViewLayer", &io_err) ||
         !write_tonemapped_png(filt_ref_img, dir / "openptex_filter_ref.png", d_opts, &io_err) ||
+        !write_multilayer_exr(std::vector<PassImage>{ind_filt_ref_img}, dir / "openptex_independent_filter_ref.exr", "ViewLayer", &io_err) ||
+        !write_tonemapped_png(ind_filt_ref_img, dir / "openptex_independent_filter_ref.png", d_opts, &io_err) ||
         !write_rgb8_png(out_w, out_h, diff_mip_rgb, dir / "diff_gpu_vs_openptex_10x.png", &io_err) ||
         !write_rgb8_png(out_w, out_h, diff_filt_rgb, dir / "diff_gpu_vs_filter_10x.png", &io_err) ||
+        !write_rgb8_png(out_w, out_h, diff_filt_rgb, dir / "diff_gpu_vs_ind_filter_10x.png", &io_err) ||
         !write_rgb8_png(out_w, out_h, boundary_mask_rgb, dir / "ptex_face_boundary_mask.png", &io_err)) {
         std::cerr << "ERROR writing parity outputs in '" << dir.string() << "': " << io_err << '\n';
         return false;
     }
 
-    std::ofstream jf(dir / "parity_report.json");
-    if (jf) {
+    for (const char *json_name : {"parity_report.json", "ptex_parity_summary.json"}) {
+        std::ofstream jf(dir / json_name);
+        if (!jf) continue;
         auto write_json_b = [&](const char *k, const BucketStats &s, bool comma) {
             const double rmse = s.count > 0u ? std::sqrt(s.sum_sq / s.count) : 0.0;
             const double mae = s.count > 0u ? (s.sum_abs / s.count) : 0.0;
@@ -1600,7 +2155,9 @@ struct ParityBvhNode {
         };
         jf << "{\n"
            << "  \"mode\": \"" << (args.raw_ptex_only ? "raw_ptex" : "albedo_gamma") << "\",\n"
-           << "  \"mip_mode\": \"" << (args.mip_mode == LuisaTextureMipMode::isotropic ? "isotropic" : "mip0") << "\",\n"
+           << "  \"mip_mode\": \"" << luisa_texture_mip_mode_name(args.mip_mode) << "\",\n"
+           << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
+           << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
            << "  \"hits\": " << hit_total << ",\n"
            << "  \"pos_matched\": " << matched_total << ",\n"
            << "  \"grazing_skipped\": " << grazing_mismatches << ",\n";
@@ -1610,6 +2167,10 @@ struct ParityBvhNode {
         write_json_b("vs_mipmatched_subtri0", vs_mip_sub0, true);
         write_json_b("vs_mipmatched_subtri1", vs_mip_sub1, true);
         write_json_b("vs_mipmatched_diag", vs_mip_diag, true);
+        write_json_b("vs_ind_ptexfilter_all", vs_filt_all, true);
+        write_json_b("vs_ind_ptexfilter_interior", vs_filt_interior, true);
+        write_json_b("vs_ind_ptexfilter_boundary", vs_filt_bound, true);
+        write_json_b("vs_ind_ptexfilter_diag", vs_filt_diag, true);
         write_json_b("vs_ptexfilter_all", vs_filt_all, true);
         write_json_b("vs_flat_fallback_all", vs_flat_all, false);
         jf << "}\n";
@@ -1617,6 +2178,228 @@ struct ParityBvhNode {
     return true;
 }
 #endif
+
+[[nodiscard]] bool write_lod_telemetry_outputs(
+    const std::filesystem::path &dir,
+    const LuisaTextureLodTelemetry &lod,
+    const CliArgs &args) {
+    if (lod.width == 0u || lod.height == 0u) {
+        std::cerr << "ERROR: Empty LOD telemetry dimensions.\n";
+        return false;
+    }
+    const CropRect roi = args.crop
+                             ? *args.crop
+                             : CropRect{.x = 0u, .y = 0u, .w = lod.width, .h = lod.height};
+    auto extract_rgba = [&](const std::vector<float> &src) -> std::vector<float> {
+        const std::size_t out_n = static_cast<std::size_t>(roi.w) * roi.h * 4u;
+        std::vector<float> out(out_n, 0.0f);
+        if (src.size() < static_cast<std::size_t>(lod.width) * lod.height * 4u) {
+            return out;
+        }
+        for (std::uint32_t ry = 0u; ry < roi.h; ++ry) {
+            const std::uint32_t sy = roi.y + ry;
+            if (sy >= lod.height) continue;
+            for (std::uint32_t rx = 0u; rx < roi.w; ++rx) {
+                const std::uint32_t sx = roi.x + rx;
+                if (sx >= lod.width) continue;
+                const std::size_t si = (static_cast<std::size_t>(sy) * lod.width + sx) * 4u;
+                const std::size_t di = (static_cast<std::size_t>(ry) * roi.w + rx) * 4u;
+                out[di + 0u] = src[si + 0u];
+                out[di + 1u] = src[si + 1u];
+                out[di + 2u] = src[si + 2u];
+                out[di + 3u] = src[si + 3u];
+            }
+        }
+        return out;
+    };
+    const ImageExtent ext{.width = roi.w, .height = roi.h};
+    auto make_pass = [&](const char *name, std::vector<float> pixels) {
+        return PassImage{
+            .pass = PassRequest{.kind = PassKind::combined, .name = name, .channels = 4u},
+            .extent = ext,
+            .channels = 4u,
+            .pixels = std::move(pixels)};
+    };
+    const auto pri_lod = extract_rgba(lod.primary_lod_rgba);
+    const auto sec_lod = extract_rgba(lod.secondary_lod_rgba);
+    const auto pri_ext = extract_rgba(lod.primary_extra_rgba);
+
+    std::filesystem::create_directories(dir);
+    std::string io_err;
+    if (!write_multilayer_exr(
+            std::vector<PassImage>{make_pass("LodPrimary", pri_lod)},
+            dir / "lod_primary.exr", "ViewLayer", &io_err) ||
+        !write_multilayer_exr(
+            std::vector<PassImage>{make_pass("LodSecondary", sec_lod)},
+            dir / "lod_secondary.exr", "ViewLayer", &io_err) ||
+        !write_multilayer_exr(
+            std::vector<PassImage>{make_pass("LodPrimaryExtra", pri_ext)},
+            dir / "lod_primary_extra.exr", "ViewLayer", &io_err)) {
+        std::cerr << "ERROR writing LOD EXRs in '" << dir.string() << "': " << io_err << '\n';
+        return false;
+    }
+
+    auto colormap_turbo = [](float t) noexcept -> std::array<std::uint8_t, 3> {
+        const float x = std::clamp(t, 0.0f, 1.0f);
+        // Compact 5-stop heatmap: dark blue (0) -> cyan -> green -> yellow -> red (1).
+        const float r = std::clamp(1.5f - std::abs(4.0f * x - 3.0f), 0.0f, 1.0f) +
+                        0.6f * std::max(0.0f, x - 0.75f);
+        const float g = std::clamp(1.5f - std::abs(4.0f * x - 2.0f), 0.0f, 1.0f);
+        const float b = std::clamp(1.5f - std::abs(4.0f * x - 1.0f), 0.0f, 1.0f);
+        return {to_unorm8_clamped(std::clamp(r, 0.0f, 1.0f)),
+                to_unorm8_clamped(std::clamp(g, 0.0f, 1.0f)),
+                to_unorm8_clamped(std::clamp(b, 0.0f, 1.0f))};
+    };
+    auto draw_digit3x5 = [](std::vector<std::uint8_t> &rgb, std::uint32_t w,
+                            std::uint32_t h, int x0, int y0, int digit) {
+        static constexpr std::array<std::uint16_t, 10> kGlyphs = {
+            075557, // 0: 111 101 101 101 111
+            026227, // 1
+            071747, // 2
+            071717, // 3
+            055711, // 4
+            074717, // 5
+            074757, // 6
+            071111, // 7
+            075757, // 8
+            075717, // 9
+        };
+        if (digit < 0 || digit > 9) return;
+        const std::uint16_t g = kGlyphs[static_cast<std::size_t>(digit)];
+        for (int row = 0; row < 5; ++row) {
+            const int bits = (g >> ((4 - row) * 3)) & 7;
+            for (int col = 0; col < 3; ++col) {
+                if ((bits & (4 >> col)) == 0) continue;
+                for (int sy = 0; sy < 2; ++sy) {
+                    for (int sx = 0; sx < 2; ++sx) {
+                        const int px = x0 + col * 2 + sx;
+                        const int py = y0 + row * 2 + sy;
+                        if (px >= 0 && px < static_cast<int>(w) &&
+                            py >= 0 && py < static_cast<int>(h)) {
+                            const std::size_t o = (static_cast<std::size_t>(py) * w + px) * 3u;
+                            rgb[o + 0u] = 255u; rgb[o + 1u] = 255u; rgb[o + 2u] = 255u;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    auto write_heatmap = [&](const std::filesystem::path &path,
+                             const std::vector<float> &src_rgba,
+                             int chan, float min_v, float max_v,
+                             int min_tick, int max_tick) -> bool {
+        const std::uint32_t bar_h = 26u;
+        const std::uint32_t out_h = roi.h + bar_h;
+        std::vector<std::uint8_t> rgb(static_cast<std::size_t>(roi.w) * out_h * 3u, 0u);
+        for (std::uint32_t ry = 0u; ry < roi.h; ++ry) {
+            for (std::uint32_t rx = 0u; rx < roi.w; ++rx) {
+                const std::size_t i = static_cast<std::size_t>(ry) * roi.w + rx;
+                const float hits = pri_lod[i * 4u + 3u];
+                if (hits > 0.0f) {
+                    const float val = src_rgba[i * 4u + static_cast<std::size_t>(chan)];
+                    const float t = (max_v > min_v) ? ((val - min_v) / (max_v - min_v)) : 0.0f;
+                    const auto c = colormap_turbo(t);
+                    rgb[i * 3u + 0u] = c[0];
+                    rgb[i * 3u + 1u] = c[1];
+                    rgb[i * 3u + 2u] = c[2];
+                }
+            }
+        }
+        const int span = std::max(max_tick - min_tick, 1);
+        for (std::uint32_t y = roi.h + 2u; y < out_h; ++y) {
+            for (std::uint32_t x = 0u; x < roi.w; ++x) {
+                const float t = static_cast<float>(x) / static_cast<float>(std::max(roi.w, 2u) - 1u);
+                const auto c = (y < roi.h + 13u) ? colormap_turbo(t) : std::array<std::uint8_t, 3>{16u, 16u, 16u};
+                const std::size_t o = (static_cast<std::size_t>(y) * roi.w + x) * 3u;
+                rgb[o + 0u] = c[0]; rgb[o + 1u] = c[1]; rgb[o + 2u] = c[2];
+            }
+        }
+        for (int tk = min_tick; tk <= max_tick; ++tk) {
+            const float f = static_cast<float>(tk - min_tick) / static_cast<float>(span);
+            const int tx = static_cast<int>(std::llround(f * static_cast<float>(std::max(roi.w, 8u) - 8u)));
+            for (std::uint32_t y = roi.h + 2u; y < roi.h + 13u; ++y) {
+                if (tx >= 0 && tx < static_cast<int>(roi.w)) {
+                    const std::size_t o = (static_cast<std::size_t>(y) * roi.w + tx) * 3u;
+                    rgb[o + 0u] = 255u; rgb[o + 1u] = 255u; rgb[o + 2u] = 255u;
+                }
+            }
+            draw_digit3x5(rgb, roi.w, out_h, std::min(tx, static_cast<int>(roi.w) - 8),
+                          static_cast<int>(roi.h) + 15, tk);
+        }
+        return write_rgb8_png(roi.w, out_h, rgb, path, &io_err);
+    };
+
+    if (!write_heatmap(dir / "mip_heatmap_primary.png", pri_lod, 1, 0.0f, 8.0f, 0, 8) ||
+        !write_heatmap(dir / "aniso_heatmap_primary.png", pri_ext, 0, 1.0f, 8.0f, 1, 8)) {
+        std::cerr << "ERROR writing LOD heatmaps in '" << dir.string() << "': " << io_err << '\n';
+        return false;
+    }
+
+    std::ofstream jf(dir / "lod_summary.json");
+    if (jf) {
+        auto write_hist = [&](const char *k, const std::array<std::uint64_t, 16> &h, bool comma) {
+            jf << "  \"" << k << "\": [";
+            for (std::size_t i = 0u; i < h.size(); ++i) {
+                jf << (i == 0u ? "" : ", ") << h[i];
+            }
+            jf << "]" << (comma ? "," : "") << '\n';
+        };
+        jf << "{\n"
+           << "  \"mip_mode\": \"" << luisa_texture_mip_mode_name(args.mip_mode) << "\",\n"
+           << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
+           << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
+           << "  \"width\": " << lod.width << ",\n"
+           << "  \"height\": " << lod.height << ",\n"
+           << "  \"primary_hit_count\": " << lod.primary_hit_count << ",\n"
+           << "  \"secondary_hit_count\": " << lod.secondary_hit_count << ",\n"
+           << "  \"primary_mismatch_count\": " << lod.primary_mismatch_count << ",\n"
+           << "  \"secondary_mismatch_count\": " << lod.secondary_mismatch_count << ",\n"
+           << "  \"primary_max_abs_diff\": " << lod.primary_max_abs_diff << ",\n"
+           << "  \"secondary_max_abs_diff\": " << lod.secondary_max_abs_diff << ",\n"
+           << "  \"primary_mean_continuous_lod\": " << lod.primary_mean_continuous_lod << ",\n"
+           << "  \"primary_mean_requested_mip\": " << lod.primary_mean_requested_mip << ",\n"
+           << "  \"primary_mean_sampled_mip\": " << lod.primary_mean_sampled_mip << ",\n"
+           << "  \"primary_mean_aniso_ratio\": " << lod.primary_mean_aniso_ratio << ",\n"
+           << "  \"primary_mean_tap_count\": " << lod.primary_mean_tap_count << ",\n"
+           << "  \"secondary_mean_continuous_lod\": " << lod.secondary_mean_continuous_lod << ",\n"
+           << "  \"secondary_mean_requested_mip\": " << lod.secondary_mean_requested_mip << ",\n"
+           << "  \"secondary_mean_sampled_mip\": " << lod.secondary_mean_sampled_mip << ",\n"
+           << "  \"secondary_mean_aniso_ratio\": " << lod.secondary_mean_aniso_ratio << ",\n"
+           << "  \"secondary_mean_tap_count\": " << lod.secondary_mean_tap_count << ",\n";
+        write_hist("primary_requested_mip_hist", lod.primary_requested_mip_hist, true);
+        write_hist("primary_sampled_mip_hist", lod.primary_sampled_mip_hist, true);
+        write_hist("secondary_requested_mip_hist", lod.secondary_requested_mip_hist, true);
+        write_hist("secondary_sampled_mip_hist", lod.secondary_sampled_mip_hist, false);
+        jf << "}\n";
+    }
+    return true;
+}
+
+// Camera names need not be unique in USD. Never silently render another prim in a batch.
+[[nodiscard]] std::optional<CameraId> resolve_camera(
+    const UsdSceneSession &usd, const SceneSnapshot &snap, std::string_view name) {
+    if (name.starts_with('/')) return usd.find_camera(name);
+    std::optional<CameraId> result;
+    for (const auto &[id, cam] : snap.cameras) {
+        if (cam.name != name) continue;
+        if (result) return std::nullopt;
+        result = id;
+    }
+    return result;
+}
+
+struct ViewRenderer {
+    RenderSession &session;
+    const SceneCompilation &compilation;
+    const SceneSnapshot &snap;
+    const std::optional<LuisaTextureLodTelemetry> &captured_lod;
+    VramPeakMonitor &vram_monitor;
+    std::chrono::steady_clock::time_point t_wall0;
+    double compile_ms;
+    double session_compile_ms;
+
+    [[nodiscard]] int render(const CliArgs &args, bool last_view);
+};
 
 }// namespace
 
@@ -1655,6 +2438,9 @@ int main(int argc, char **argv) {
         }
     }
 
+    const auto t_wall0 = std::chrono::steady_clock::now();
+    VramPeakMonitor vram_monitor{args.out_exr};
+
     UsdLoadOptions load_opts{};
     load_opts.include_point_instancers = args.include_pi;
     load_opts.include_curves = args.include_curves;
@@ -1670,22 +2456,98 @@ int main(int argc, char **argv) {
     load_opts.element_filter = args.element;
     load_opts.curves_elements = args.curves_elements;
     load_opts.instancers_elements = args.instancers_elements;
+    load_opts.pi_cull_frustum_margin_deg = args.pi_cull_frustum_margin_deg;
+    load_opts.pi_spatial_batch = args.pi_spatial_batch;
+    load_opts.pi_bake_max_tris_per_pi = args.pi_bake_max_tris_per_pi;
+    load_opts.pi_patch_target_tris = args.pi_patch_target_tris;
+    load_opts.pi_nested_proto_bake_max_tris = args.pi_nested_proto_bake_max_tris;
+    load_opts.pi_nested_fit_budget = args.pi_nested_fit_budget;
+    load_opts.pi_max_instances_per_pi = args.pi_max_instances_per_pi;
+    load_opts.dump_material_substr = args.dump_material;
+    load_opts.no_shadow_elements = args.no_shadow_elements;
+    load_opts.caustics_casters = args.caustics_casters;
+    load_opts.caustics_receivers = args.caustics_receivers;
+    load_opts.caustics_lights = args.caustics_lights;
+    load_opts.disable_lights = args.disable_lights;
     load_opts.debug_foliage_color = args.debug_foliage_color;
     load_opts.albedo_only_override = args.albedo_only;
     load_opts.raw_ptex_only_override = args.raw_ptex_only;
+    load_opts.reconcile_json_path = args.reconcile_json.string();
+    load_opts.lossless_pi_partition = args.lossless_pi_partition;
+    load_opts.pi_partition_threshold = args.pi_partition_threshold;
+    load_opts.pi_partition_max_cells = args.pi_partition_max_cells;
+    load_opts.pi_partition_max_insts_per_cell = args.pi_partition_max_insts_per_cell;
+    load_opts.pi_partition_page_records = args.pi_partition_page_records;
 
+    if (!args.verify_reconcile_json.empty()) {
+        std::string report;
+        if (!verify_usd_reconciliation(
+                args.usd_path, args.verify_reconcile_json, load_opts, &report)) {
+            std::cerr << "RECONCILE FAIL:\n" << report << '\n';
+            return EXIT_FAILURE;
+        }
+        std::cout << "RECONCILE PASS:\n" << report << '\n';
+        return EXIT_SUCCESS;
+    }
+
+    const auto cpu_load0 = process_cpu_ms();
+    const auto t_load0 = std::chrono::steady_clock::now();
     UsdSceneSession usd_session;
     const auto loaded = usd_session.load_usd_file(args.usd_path, load_opts);
     for (const auto &d : loaded.diagnostics) {
         std::cerr << "usd diagnostic: " << d << '\n';
     }
     if (!loaded.ok) {
+        const auto t_load1 = std::chrono::steady_clock::now();
+        const double load_ms =
+            std::chrono::duration<double, std::milli>(t_load1 - t_load0).count();
+        const TelemetryMem s1_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 1/5] Scene Load: load_ms=" << load_ms
+                  << " parse_ms=" << loaded.stats.parse_ms
+                  << " vram_mib=" << s1_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s1_mem.peak_rss_mib << '\n'
+                  << std::flush;
         std::cerr << "ERROR: Failed to load USD stage '"
                   << args.usd_path.string() << "'\n";
         return EXIT_FAILURE;
     }
 
     SceneSnapshot snap = usd_session.snapshot();
+    const auto t_load1 = std::chrono::steady_clock::now();
+    const double load_ms =
+        std::chrono::duration<double, std::milli>(t_load1 - t_load0).count();
+    report_cpu("load", cpu_load0, load_ms);
+    {
+        const TelemetryMem s1_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 1/5] Scene Load: load_ms=" << load_ms
+                  << " parse_ms=" << loaded.stats.parse_ms
+                  << " vram_mib=" << s1_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s1_mem.peak_rss_mib << '\n'
+                  << std::flush;
+    }
+    std::vector<CameraId> camera_ids;
+    if (!args.additional_views.empty()) {
+        const auto first = resolve_camera(usd_session, snap, args.camera);
+        if (!first || first != snap.active_camera || !snap.cameras.contains(*first)) {
+            std::cerr << "ERROR: Missing or ambiguous first camera: " << args.camera << '\n';
+            return EXIT_FAILURE;
+        }
+        camera_ids.push_back(*first);
+        for (const auto &view : args.additional_views) {
+            const auto id = resolve_camera(usd_session, snap, view.camera);
+            if (!id || !snap.cameras.contains(*id)) {
+                std::cerr << "ERROR: Missing or ambiguous camera: " << view.camera << '\n';
+                return EXIT_FAILURE;
+            }
+            if (std::filesystem::exists(view.directory)) {
+                std::cerr << "ERROR: Output directory already exists: " << view.directory << '\n';
+                return EXIT_FAILURE;
+            }
+            camera_ids.push_back(*id);
+        }
+    }
     if (!snap.active_camera ||
         !snap.cameras.contains(*snap.active_camera)) {
         const CameraId cid{9000001u};
@@ -1706,10 +2568,19 @@ int main(int argc, char **argv) {
               << " lights=" << loaded.stats.emitted_lights
               << " cameras=" << loaded.stats.emitted_cameras
               << " skipped_pi=" << loaded.stats.skipped_point_instancers
-              << " (pi_instances=" << loaded.stats.logical_point_instances << ")"
+              << " (pi_instances=" << loaded.stats.logical_point_instances
+              << ", partitioned_pi_instances=" << loaded.stats.partitioned_pi_instances
+              << ", partitioned_cells=" << loaded.stats.partitioned_cells
+              << ", partitioned_templates=" << loaded.stats.partitioned_templates << ")"
               << " skipped_curves=" << loaded.stats.skipped_curves
-              << " (logical_curves=" << loaded.stats.logical_curves << ")"
-              << " skipped_volumes=" << loaded.stats.skipped_volumes << '\n';
+              << " (logical_curves=" << loaded.stats.logical_curves
+              << ", emitted_curves=" << loaded.stats.emitted_curves
+              << ", emitted_curve_geometries=" << loaded.stats.emitted_curve_geometries
+              << ", unsupported_curves=" << loaded.stats.unsupported_curves << ")"
+              << " emitted_pi_instances=" << loaded.stats.emitted_pi_instances
+              << " culled_pi_instances=" << loaded.stats.culled_pi_instances
+              << " skipped_volumes=" << loaded.stats.skipped_volumes << '\n'
+              << std::flush;
     if (!loaded.stats.unknown_shader_ids.empty()) {
         std::cout << "Unknown shader IDs:";
         for (const auto &s : loaded.stats.unknown_shader_ids) {
@@ -1726,9 +2597,19 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     backend_opts.direct_texture_mip_mode = args.mip_mode;
+    backend_opts.ptex_max_anisotropy = args.ptex_max_aniso;
+    backend_opts.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.mip_mode = args.mip_mode;
+    backend_opts.virtual_texture_cache.ptex_max_anisotropy = args.ptex_max_aniso;
+    backend_opts.virtual_texture_cache.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.physical_tile_size = args.vt_tile_size;
     backend_opts.virtual_texture_cache.enable_preflight = args.vt_preflight;
+    std::optional<LuisaTextureLodTelemetry> captured_lod;
+    if (!args.dump_lod_dir.empty()) {
+        backend_opts.texture_lod_telemetry = LuisaTextureLodTelemetryRequest{
+            .capture_per_pixel = true,
+            .callback = [&](const LuisaTextureLodTelemetry &t) { captured_lod = t; }};
+    }
     if (args.vt_budget_mb > 0u) {
         backend_opts.virtual_texture_cache.enabled = true;
         backend_opts.virtual_texture_cache.gpu_cache_budget_bytes =
@@ -1741,17 +2622,53 @@ int main(int argc, char **argv) {
             args.ooc_budget_mb * 1024ull * 1024ull;
         backend_opts.ooc_accel_cache.report_stats = true;
     }
+    if (args.ooc_storage == "disk") {
+        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::disk;
+    } else if (args.ooc_storage == "memory") {
+        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::memory;
+    } else if (args.ooc_storage == "auto") {
+        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::auto_select;
+    } else {
+        std::cerr << "Invalid --ooc-storage '" << args.ooc_storage
+                  << "' (expected auto|disk|memory)\n";
+        return EXIT_FAILURE;
+    }
+    if (!args.ooc_disk_dir.empty()) {
+        backend_opts.ooc_accel_cache.disk_dir = args.ooc_disk_dir.string();
+    }
+    backend_opts.ooc_instance_partition.max_resident_slots = args.pi_partition_slots;
+    if (args.lossless_pi_partition) {
+        backend_opts.ooc_instance_partition.report_stats = true;
+    }
+    if (args.wavefront_frame_capacity > 0u) {
+        backend_opts.wavefront_frame_capacity = args.wavefront_frame_capacity;
+    }
     apply_psycles_env_overrides(backend_opts);
 
+    const auto t_dev0 = std::chrono::steady_clock::now();
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(args.backend);
     LuisaPathTracerBackend backend{std::move(device), backend_opts};
+    const auto t_dev1 = std::chrono::steady_clock::now();
+    const double device_init_ms =
+        std::chrono::duration<double, std::milli>(t_dev1 - t_dev0).count();
 
+    const auto cpu_comp0 = process_cpu_ms();
     const auto t_comp0 = std::chrono::steady_clock::now();
     auto compilation = backend.compile_scene(snap);
     const auto t_comp1 = std::chrono::steady_clock::now();
     const double compile_ms =
         std::chrono::duration<double, std::milli>(t_comp1 - t_comp0).count();
+    report_cpu("compile", cpu_comp0, compile_ms);
+    {
+        const TelemetryMem s2_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 2/5] Scene Compile: device_init_ms=" << device_init_ms
+                  << " scene_compile_ms=" << compile_ms
+                  << " vram_mib=" << s2_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s2_mem.peak_rss_mib << '\n'
+                  << std::flush;
+    }
     for (const auto &d : compilation.diagnostics) {
         std::cerr << "compile diagnostic: " << d.message << '\n';
     }
@@ -1786,7 +2703,13 @@ int main(int argc, char **argv) {
     rset.integrator.glossy_bounces = args.glossy_bounces;
     rset.integrator.transmission_bounces = args.transmission_bounces;
     rset.integrator.transparent_max_bounces = args.transparent_bounces;
+    rset.integrator.volume_bounces = args.volume_bounces;
+    rset.integrator.filter_glossy = args.filter_glossy;
+    rset.integrator.sample_clamp_indirect = args.sample_clamp_indirect;
+    rset.integrator.reflective_caustics = args.reflective_caustics;
+    rset.integrator.refractive_caustics = args.refractive_caustics;
     rset.integrator.use_light_tree = args.use_light_tree;
+    rset.integrator.caustics_method = args.caustics_method;
     rset.passes = {PassRequest{
         .kind = PassKind::combined,
         .name = "Combined",
@@ -1805,20 +2728,115 @@ int main(int argc, char **argv) {
         rset.passes.push_back(PassRequest{
             .kind = PassKind::albedo, .name = "Albedo", .channels = 4u});
     }
+    if (args.save_light_aovs) {
+        if (args.save_aovs_dir.empty()) {
+            rset.passes.push_back(PassRequest{
+                .kind = PassKind::albedo, .name = "Albedo", .channels = 4u});
+        }
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::glossy_color, .name = "GlossyColor", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::transmission_color,
+            .name = "TransmissionColor",
+            .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::diffuse_direct, .name = "DiffDir", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::diffuse_indirect, .name = "DiffInd", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::glossy_direct, .name = "GlossDir", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::glossy_indirect, .name = "GlossInd", .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::transmission_direct,
+            .name = "TransDir",
+            .channels = 3u});
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::transmission_indirect,
+            .name = "TransInd", .channels = 3u});
+    }
     if (!args.verify_ptex_parity_dir.empty() && args.save_aovs_dir.empty()) {
         rset.passes.push_back(PassRequest{
             .kind = PassKind::geometric_normal, .name = "GeometricNormal", .channels = 3u});
     }
 
+    const auto cpu_sess0 = process_cpu_ms();
+    const auto t_sess0 = std::chrono::steady_clock::now();
     auto session = backend.create_session(*compilation.scene, rset);
+    const auto t_sess1 = std::chrono::steady_clock::now();
+    const double session_compile_ms =
+        std::chrono::duration<double, std::milli>(t_sess1 - t_sess0).count();
+    report_cpu("session", cpu_sess0, session_compile_ms);
+    {
+        const TelemetryMem s3_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 3/5] Shader Compile (create_session): shader_compile_ms="
+                  << session_compile_ms
+                  << " vram_mib=" << s3_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s3_mem.peak_rss_mib << '\n'
+                  << std::flush;
+    }
     if (!session) {
         std::cerr << "ERROR: Failed to create RenderSession\n";
         return EXIT_FAILURE;
     }
 
+    ViewRenderer renderer{*session, compilation, snap, captured_lod, vram_monitor,
+                          t_wall0, compile_ms, session_compile_ms};
+    if (camera_ids.empty()) return renderer.render(args, true);
+
+    // Film, guiding and the sample range restart per view. Scene caches and the
+    // process-wide peak monitor are shared. Stage 5 wall time is cumulative.
+    CliArgs view = args;
+    for (std::size_t i = 0; i < camera_ids.size(); ++i) {
+        const auto id = camera_ids[i];
+        const auto &camera = snap.cameras.at(id);
+        double update_ms = 0.0;
+        if (i != 0u) {
+            const auto &next = args.additional_views[i - 1u];
+            std::error_code ec;
+            if (!std::filesystem::create_directories(next.directory, ec)) {
+                std::cerr << "ERROR: Need a new output directory: " << next.directory << '\n';
+                return EXIT_FAILURE;
+            }
+            view.camera = next.camera;
+            if (!args.out_exr.empty()) view.out_exr = next.directory / "combined.exr";
+            if (!args.out_png.empty()) view.out_png = next.directory / "combined.png";
+            if (!args.out_aces_png.empty()) view.out_aces_png = next.directory / "combined_aces.png";
+            if (!args.out_ppm.empty()) view.out_ppm = next.directory / "combined.ppm";
+            if (!args.save_aovs_dir.empty()) view.save_aovs_dir = next.directory / "aovs";
+            if (!args.dump_lod_dir.empty()) view.dump_lod_dir = next.directory / "lod";
+            if (!args.verify_ptex_parity_dir.empty()) view.verify_ptex_parity_dir = next.directory / "parity";
+            captured_lod.reset();
+            snap.active_camera = id;
+            const auto start = std::chrono::steady_clock::now();
+            if (!session->update_camera(camera, rset)) {
+                std::cerr << "ERROR: Cannot switch to camera: " << view.camera << '\n';
+                return EXIT_FAILURE;
+            }
+            update_ms = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - start).count();
+        }
+        std::ostringstream marker;
+        marker << std::setprecision(9) << "PSYCLES_VIEW_BEGIN index=" << i
+               << " id=" << id.value << " name=" << camera.name
+               << " update_ms=" << update_ms << " executor_builds=" << session->executor_build_count()
+               << " hfov=" << camera.horizontal_field_of_view << " vfov=" << camera.field_of_view
+               << " transform=";
+        for (auto v : camera.transform.elements) marker << ' ' << v;
+        std::cout << marker.str() << '\n';
+        const int status = renderer.render(view, i + 1u == camera_ids.size());
+        if (status != EXIT_SUCCESS) return status;
+        std::cout << "PSYCLES_VIEW_END index=" << i
+                  << " executor_builds=" << session->executor_build_count() << '\n';
+    }
+    return EXIT_SUCCESS;
+}
+
+int ViewRenderer::render(const CliArgs &args, bool last_view) {
     MemoryOutputSink sink;
     const auto t_ren0 = std::chrono::steady_clock::now();
-    const bool ok = session->render_samples(
+    const bool ok = session.render_samples(
         SampleRange{.first = 0u,
                     .count = args.spp,
                     .offset = 0u,
@@ -1827,8 +2845,24 @@ int main(int argc, char **argv) {
     const auto t_ren1 = std::chrono::steady_clock::now();
     const double render_ms =
         std::chrono::duration<double, std::milli>(t_ren1 - t_ren0).count();
+    {
+        const TelemetryMem s4_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 4/5] Render: render_ms=" << render_ms
+                  << " vram_mib=" << s4_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s4_mem.peak_rss_mib << '\n'
+                  << std::flush;
+    }
     if (!ok) {
-        std::cerr << "ERROR: Render failed\n";
+        const std::string vt_fatal =
+            compilation.scene
+                ? luisa_compiled_scene_fatal_error(*compilation.scene)
+                : std::string{};
+        if (!vt_fatal.empty()) {
+            std::cerr << "ERROR: Render failed (VT fatal): " << vt_fatal << '\n';
+        } else {
+            std::cerr << "ERROR: Render failed\n";
+        }
         return EXIT_FAILURE;
     }
 
@@ -1873,7 +2907,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    const TelemetryMem mem = query_memory_telemetry();
+    const TelemetryMem mem = vram_monitor.sample_now();
     const double mean_lum =
         sum_lum /
         static_cast<double>(std::max<std::size_t>(
@@ -1887,6 +2921,7 @@ int main(int argc, char **argv) {
               << " full_extent=" << args.width << "x" << args.height
               << " spp=" << args.spp
               << " compile_ms=" << compile_ms
+              << " shader_compile_ms=" << session_compile_ms
               << " render_ms=" << render_ms
               << " blas_builds=" << compilation.scene->blas_build_count()
               << " tlas_builds=" << compilation.scene->tlas_build_count()
@@ -1895,8 +2930,11 @@ int main(int argc, char **argv) {
               << " non_finite=" << non_finite
               << " peak_rss_mib=" << mem.peak_rss_mib
               << " vram_usage_mib=" << mem.vram_usage_mib
-              << " vram_budget_mib=" << mem.vram_budget_mib << '\n';
+              << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+              << " vram_budget_mib=" << mem.vram_budget_mib << '\n'
+              << std::flush;
 
+    const auto t_io0 = std::chrono::steady_clock::now();
     std::string io_err;
     if (!args.out_exr.empty()) {
         if (!args.out_exr.parent_path().empty()) {
@@ -1953,6 +2991,46 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
     }
+    const auto t_io1 = std::chrono::steady_clock::now();
+    const double io_ms =
+        std::chrono::duration<double, std::milli>(t_io1 - t_io0).count();
+    const TelemetryMem final_mem = vram_monitor.sample_now();
+    if (last_view) vram_monitor.stop_and_join();
+    const auto t_wall1 = std::chrono::steady_clock::now();
+    const double wall_ms =
+        std::chrono::duration<double, std::milli>(t_wall1 - t_wall0).count();
+    const double eff_budget_mib =
+        final_mem.has_dxgi ? final_mem.vram_budget_mib : vram_monitor.budget_mib();
+    std::cout << "[Stage 5/5] Complete: io_ms=" << io_ms
+              << " wall_ms=" << wall_ms
+              << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+              << " vram_budget_mib=" << eff_budget_mib
+              << " peak_rss_mib=" << final_mem.peak_rss_mib << '\n'
+              << std::flush;
+    if (!args.dump_lod_dir.empty()) {
+        if (!captured_lod.has_value()) {
+            std::cerr << "ERROR: --dump-lod-dir requested but no LOD telemetry was delivered.\n";
+            return EXIT_FAILURE;
+        }
+        std::cout << "LOD TELEMETRY (" << luisa_texture_mip_mode_name(args.mip_mode)
+                  << ", max_aniso=" << args.ptex_max_aniso
+                  << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
+                  << ") primary_hits=" << captured_lod->primary_hit_count
+                  << " primary_cont=" << captured_lod->primary_mean_continuous_lod
+                  << " primary_req=" << captured_lod->primary_mean_requested_mip
+                  << " primary_samp=" << captured_lod->primary_mean_sampled_mip
+                  << " primary_aniso=" << captured_lod->primary_mean_aniso_ratio
+                  << " primary_taps=" << captured_lod->primary_mean_tap_count
+                  << " primary_mismatch=" << captured_lod->primary_mismatch_count
+                  << " secondary_hits=" << captured_lod->secondary_hit_count
+                  << " secondary_cont=" << captured_lod->secondary_mean_continuous_lod
+                  << " secondary_mismatch=" << captured_lod->secondary_mismatch_count
+                  << '\n';
+        if (!write_lod_telemetry_outputs(args.dump_lod_dir, *captured_lod, args)) {
+            return EXIT_FAILURE;
+        }
+    }
+
     if (!args.verify_ptex_parity_dir.empty()) {
 #ifdef PSYCLES_HAS_PTEX
         const PassImage *ng_pass = nullptr;

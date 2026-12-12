@@ -51,8 +51,11 @@ public:
                object_distance != 0.0f);
     const auto object_position =
         object_origin + unit_object_direction * object_distance;
+    const auto is_bspline =
+        (primitive.curve.metadata.geometry.curve_subdivision_level &
+         curve_basis_bspline_flag) != 0u;
     const auto object_dpdu4 =
-        _ribbon->derivative(primitive.curve.control_points, intersection.u);
+        _ribbon->derivative(primitive.curve.control_points, intersection.u, is_bspline);
     const auto object_dpdu = object_dpdu4.xyz();
     const auto tangent = normalize(object_dpdu);
     const auto bitangent = normalize(cross(tangent, -unit_object_direction));
@@ -69,13 +72,15 @@ public:
     const auto geometric_normal = incoming;
     const auto dpdv = cross(dpdu, geometric_normal);
 
+    const auto curve_index =
+        curve_segment_curve_index(primitive.curve.metadata.segment);
     Float2 uv = make_float2(0.0f);
     $if ((primitive.curve.metadata.geometry.attribute_domains &
           geometry_curve_default_uv) != 0u) {
       uv = scene->heap
                ->buffer<luisa::float2>(
                    primitive.curve.metadata.geometry.bindless_base + 2u)
-               .read(primitive.curve.metadata.segment.curve_index);
+               .read(curve_index);
     };
 
     const auto intercepts = scene->heap->buffer<float>(
@@ -83,18 +88,18 @@ public:
     const auto intercept_begin =
         intercepts.read(primitive.curve.metadata.segment.key_begin);
     const auto intercept_end =
-        intercepts.read(primitive.curve.metadata.segment.key_end);
+        intercepts.read(curve_segment_key_end(primitive.curve.metadata.segment));
     const auto intercept = lerp(intercept_begin, intercept_end, intersection.u);
     const auto curve_length =
         scene->heap
             ->buffer<float>(primitive.curve.metadata.geometry.bindless_base +
                             5u)
-            .read(primitive.curve.metadata.segment.curve_index);
+            .read(curve_index);
     const auto curve_random =
         scene->heap
             ->buffer<float>(primitive.curve.metadata.geometry.bindless_base +
                             6u)
-            .read(primitive.curve.metadata.segment.curve_index);
+            .read(curve_index);
 
     // curve_thickness uses linear radius interpolation between the two
     // source keys, independently of the Catmull-Rom intersection radius.

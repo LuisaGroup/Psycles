@@ -317,7 +317,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     shadow.position, shadow_direction, shadow.skip_self);
                 const auto source_object =
                     select(surface_ray::invalid_primitive,
-                           surface.cycles_object_index, shadow.skip_self);
+                           surface.traversal_source_object(), shadow.skip_self);
                 const auto source_primitive =
                     select(surface_ray::invalid_primitive,
                            surface.cycles_primitive_index, shadow.skip_self);
@@ -455,7 +455,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         _evaluator.trace_shadow_loop(
                             task, invocation.parameters, active, visible, true,
                             sample.vt_wait_resident, spectral_ptr,
-                            sample.ooc_wait_resident);
+                            sample.ooc_wait_resident, sample.part_wait_resident);
                     } else {
                         $if(active) {
                             if (cut_policy == PathCoroutineCutPolicy::none &&
@@ -465,7 +465,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             }
                             _evaluator.trace_shadow_loop(
                                 task, invocation.parameters, active, visible,
-                                false, sample.vt_wait_resident, spectral_ptr);
+                                false, sample.vt_wait_resident, spectral_ptr, {},
+                                sample.part_wait_resident);
                         };
                     }
 
@@ -498,23 +499,21 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             invocation.stage_profile->enter(
                                 MegakernelStageProfileState::stage_shadow_trace);
                         }
-                        Var<ShadowTraceResultCall> shadow_result;
-                        if (sample.vt_wait_resident) {
-                            $loop {
-                                shadow_result = _evaluator.trace(
-                                    task, invocation.parameters);
-                                $if(shadow_result->vt_miss_page !=
-                                    vt_invalid_page) {
-                                    sample.vt_wait_resident(
-                                        shadow_result->vt_miss_page);
-                                    $continue;
-                                };
-                                $break;
-                            };
-                        } else {
-                            shadow_result = _evaluator.trace(
-                                task, invocation.parameters);
+                        Bool part_occluded = false;
+                        if (_evaluator.ooc_part_cache) {
+                            const auto part_shadow_ray = make_ray(
+                                task.ray_origin, task.ray_direction,
+                                task.ray_minimum, task.ray_maximum);
+                            _evaluator.ooc_part_cache
+                                ->emit_trace_shadow_any_blocking(
+                                    part_shadow_ray,
+                                    shadow_visibility,
+                                    task.source_object, task.source_primitive,
+                                    part_occluded, sample.part_wait_resident);
                         }
+                        $if(!part_occluded) {
+                        const auto shadow_result =
+                            _evaluator.trace(task, invocation.parameters, &sample);
                         const auto transmittance = shadow_result->transmittance;
                         _trace->record_shadow(
                             bounce,
@@ -551,6 +550,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             const LocalRegisterFilmAccumulator film_acc{sample};
                             accumulate_direct_light_to_film(
                                 film_acc, task, contribution);
+                        };
                         };
                     };
                 }

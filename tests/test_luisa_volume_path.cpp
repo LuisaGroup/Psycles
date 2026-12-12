@@ -2,21 +2,48 @@
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/volume_guiding.h>
 
+#include "../src/luisa/ooc_accel_cache.h"
 #include "../src/luisa/path_tracer_internal.h"
 #include "../src/luisa/path_tracer_volume_majorant_scene.h"
+#include "../src/luisa/virtual_texture_cache.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <luisa/runtime/context.h>
+
+namespace psycles::luisa_backend::detail {
+
+struct TileGuidingTestAccess {
+    struct Snapshot {
+        std::vector<luisa::float4> raw;
+        std::vector<luisa::uint> denoised;
+    };
+
+    static Snapshot read(contract::RenderSession &base) {
+        auto &session = static_cast<LuisaRenderSession &>(base);
+        Snapshot result;
+        result.raw.resize(session._volume_guiding_raw.size());
+        result.denoised.resize(session._volume_guiding_denoised.size());
+        session._stream << session._volume_guiding_raw.copy_to(result.raw.data())
+                        << session._volume_guiding_denoised.copy_to(result.denoised.data())
+                        << luisa::compute::synchronize();
+        return result;
+    }
+};
+
+}// namespace psycles::luisa_backend::detail
 
 namespace {
 
@@ -192,17 +219,17 @@ shadow_ray_length_volume_shader() {
 }
 
 [[nodiscard]] ShaderGraph
-transparent_surface_shader() {
+transparent_surface_shader(float transmission = 1.0f) {
     ShaderGraph graph;
     const auto transparent =
         graph.add_node(
             node_type::transparent_bsdf,
-            "White transparent shadow splitter");
+            transmission == 1.0f ? "White transparent shadow splitter" : "Attenuating shadow splitter");
     static_cast<void>(graph.set_input(
         transparent,
         "Color",
         SocketValue::color(
-            {1.0f, 1.0f, 1.0f})));
+            {transmission, transmission, transmission})));
     graph.set_root(
         ShaderDomain::surface,
         OutputRef{
@@ -501,6 +528,73 @@ make_shadow_ray_length_scene() {
     return scene;
 }
 
+[[nodiscard]] SceneSnapshot make_layered_volume_shadow_scene() {
+    auto scene = make_direct_scene();
+    const MaterialId half{8u}, white{9u};
+    scene.materials.emplace(half, MaterialDesc{.name = "Half-transmitting sheet",
+        .shader = transparent_surface_shader(0.5f), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 3u}});
+    scene.materials.emplace(white, MaterialDesc{.name = "White sheet",
+        .shader = transparent_surface_shader(), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 4u}});
+
+    // A real regular-image lookup on the last sheet crosses the VT wait edge
+    // after the first batch of transparent hits. White leaves the independent
+    // half-energy Cycles oracle unchanged.
+    const ImageId white_image{1u};
+    const std::string header = "P6\n128 128\n255\n";
+    std::vector<std::uint8_t> ppm(header.begin(), header.end());
+    ppm.resize(ppm.size() + 128u * 128u * 3u, 255u);
+    scene.images.emplace(white_image, ImageDesc{.name = "white-shadow.ppm",
+        .color_space = ImageColorSpace::data, .width = 128u, .height = 128u,
+        .encoded_data = std::move(ppm)});
+    const MaterialId sampled_white{16u};
+    ShaderGraph sampled;
+    const auto tex = sampled.add_node(node_type::image_texture, "Shadow transmission image");
+    const auto bsdf = sampled.add_node(node_type::transparent_bsdf, "Sampled transparent sheet");
+    static_cast<void>(sampled.set_property(tex, "Image", SocketValue::unsigned_integer(white_image.value)));
+    static_cast<void>(sampled.set_property(tex, "ColorSpace", SocketValue::string("Non-Color")));
+    static_cast<void>(sampled.set_input(tex, "Vector", SocketValue::vector({0.5f, 0.5f, 0.0f})));
+    static_cast<void>(sampled.connect({tex, "Color"}, bsdf, "Color"));
+    sampled.set_root(ShaderDomain::surface, OutputRef{bsdf, "Closure"});
+    scene.materials.emplace(sampled_white, MaterialDesc{.name = "Sampled white sheet",
+        .shader = std::move(sampled), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 5u}});
+
+    // Every camera scatter point is at z < 0, and its distant-light ray runs
+    // along +Z. All six sheets contribute, across two four-hit shadow batches.
+    for (std::uint32_t layer = 0; layer < 6u; ++layer) {
+        const float z = 0.125f + 0.25f * layer;
+        const std::uint32_t n = layer < 4u ? 32u : 8u;
+        TriangleMeshDesc sheet;
+        sheet.material_slots = {layer == 0u ? half : (layer == 5u ? sampled_white : white)};
+        for (std::uint32_t y = 0; y <= n; ++y) {
+            for (std::uint32_t x = 0; x <= n; ++x) {
+                sheet.positions.push_back({4.0f + 2.0f * x / n, 4.0f + 2.0f * y / n, z});
+            }
+        }
+        for (std::uint32_t y = 0; y < n; ++y) {
+            for (std::uint32_t x = 0; x < n; ++x) {
+                const auto i = y * (n + 1u) + x;
+                sheet.triangles.push_back({i, i + 1u, i + n + 2u});
+                sheet.triangles.push_back({i, i + n + 2u, i + n + 1u});
+            }
+        }
+        // A single triangle covers the entire illuminated aperture at each z,
+        // avoiding shared-edge double hits in the shadow oracle. Offset one
+        // corner of the off-screen grid to make the six proxy bounds overlap.
+        sheet.positions.front().z = -2.0f;
+        const auto end = static_cast<std::uint32_t>(sheet.positions.size());
+        sheet.positions.insert(sheet.positions.end(), {{-3, -3, z}, {3, -3, z}, {0, 3, z}});
+        sheet.triangles.push_back({end, end + 1u, end + 2u});
+        sheet.triangle_material_slots.assign(sheet.triangles.size(), 0u);
+        const GeometryId geometry{10u + layer};
+        scene.geometries.emplace(geometry, std::move(sheet));
+        scene.instances.emplace(InstanceId{10u + layer}, InstanceDesc{
+            .name = "Shadow-only sheet", .geometry = geometry,
+            .visibility_mask = visibility_bit(RayVisibility::shadow),
+            .cycles_compat = CyclesInstanceCompatMeta{.object_index = 3u + layer}});
+    }
+    return scene;
+}
+
 [[nodiscard]] SceneSnapshot
 make_shadow_invisible_volume_scene() {
     auto scene =
@@ -701,7 +795,8 @@ render_direct_fixture(
     std::string_view label,
     const std::array<float, N> &expected,
     psycles::io::MemoryOutputSink
-        &sink) {
+        &sink,
+    bool expect_cold_shadow_caches = false) {
     const auto compilation =
         renderer.compile_scene(scene);
     if (!compilation.ok()) {
@@ -736,6 +831,32 @@ render_direct_fixture(
         sink.find(PassKind::combined);
     const auto *volume =
         sink.find(PassKind::volume_direct);
+    if (expect_cold_shadow_caches) {
+        const auto *native = dynamic_cast<const psycles::luisa_backend::detail::LuisaCompiledScene *>(
+            compilation.scene.get());
+        if (!native || !native->data()->ooc_accel_cache || !native->data()->virtual_texture_cache) {
+            std::cerr << label << " missing OOC or VT cache\n";
+            return false;
+        }
+        const auto &vt = *native->data()->virtual_texture_cache;
+        const auto texture_stats = vt.stats();
+        std::cout << label << " VT faults=" << texture_stats.fault_batches
+                  << ", pages loaded=" << texture_stats.tiles_loaded << '\n';
+        if (vt.eager_fallback_active() || texture_stats.virtual_images != 1u ||
+            texture_stats.fault_batches == 0u || texture_stats.tiles_loaded == 0u) {
+            std::cerr << label << " did not service the sampled shadow texture\n";
+            return false;
+        }
+        const auto &stats = native->data()->ooc_accel_cache->stats();
+        std::cout << label << " " << stats.stats_json() << std::endl;
+        if (stats.total_geometries != 7u || stats.required_resident_geometries != 1u ||
+            stats.initial_resident_geometries != 1u || stats.demand_service_passes < 6u ||
+            stats.evictions == 0u || stats.blas_imports < 7u ||
+            stats.peak_resident_blas_bytes * 2u >= stats.total_unpacked_blas_bytes) {
+            std::cerr << label << " did not exercise bounded inline shadow paging\n";
+            return false;
+        }
+    }
     if (combined == nullptr ||
         volume == nullptr) {
         std::cerr << label
@@ -820,6 +941,381 @@ inline constexpr std::array
         0.014666975f,
         0.017768230f};
 
+// The rect light lies to the right of the camera. Direct rays from the receiver
+// cross pixel-column boundaries and the narrow blocker before reaching it.
+// The volume surrounds the receiver, blocker, camera and light.
+[[nodiscard]] SceneSnapshot make_tile_guiding_scene(bool with_volume) {
+    auto scene = make_area_direct_scene();
+    if (!with_volume) {
+        ShaderGraph boundary;
+        const auto node = boundary.add_node(node_type::transparent_bsdf, "Clear boundary");
+        static_cast<void>(boundary.set_input(node, "Color", SocketValue::color({1.f, 1.f, 1.f})));
+        boundary.set_root(ShaderDomain::surface, OutputRef{node, "Closure"});
+        scene.materials.at(MaterialId{1u}).shader = std::move(boundary);
+    }
+    constexpr MaterialId surface{20u};
+    ShaderGraph diffuse;
+    const auto node = diffuse.add_node(node_type::diffuse_bsdf, "Receiver diffuse");
+    static_cast<void>(diffuse.set_input(node, "Color", SocketValue::color({0.8f,0.5f,0.3f})));
+    diffuse.set_root(ShaderDomain::surface, OutputRef{node, "Closure"});
+    scene.materials.emplace(surface, MaterialDesc{.name = "Tile seam receiver",
+        .shader = std::move(diffuse), .cycles_compat = CyclesMaterialCompatMeta{.shader_index = 3u}});
+    scene.geometries.emplace(GeometryId{21u}, shadow_split_plane(surface));
+    scene.instances.emplace(InstanceId{22u}, InstanceDesc{.name = "Diffuse receiver",
+        .geometry = GeometryId{21u}, .transform = translated(0.f, 0.f, -1.45f),
+        .cycles_compat = CyclesInstanceCompatMeta{.object_index = 2u}});
+    auto blocker = shadow_split_plane(surface);
+    for (auto &p : blocker.positions) p.x = p.x * 0.045f + 0.18f;
+    scene.geometries.emplace(GeometryId{23u}, std::move(blocker));
+    scene.instances.emplace(InstanceId{24u}, InstanceDesc{.name = "Shadow-only strip",
+        .geometry = GeometryId{23u}, .transform = translated(0.f, 0.f, -0.85f),
+        .visibility_mask = visibility_bit(RayVisibility::shadow),
+        .cycles_compat = CyclesInstanceCompatMeta{.object_index = 3u}});
+    ensure_cycles_compat(scene).background_object_index = 4u;
+    scene.lights.at(LightId{6u}).transform = translated(0.65f, 0.10f, -0.25f);
+    return scene;
+}
+
+void set_tile_test_environment(const char *key, std::string_view value) {
+    const std::string setting{value};
+#ifdef _WIN32
+    _putenv_s(key, setting.c_str());
+#else
+    if (value.empty()) { unsetenv(key); }
+    else { setenv(key, setting.c_str(), 1); }
+#endif
+}
+
+struct RestoreTileEnvironment {
+    const char *key;
+    std::string previous;
+    explicit RestoreTileEnvironment(const char *name) : key{name} {
+        if (const char *value = std::getenv(key)) previous = value;
+    }
+    ~RestoreTileEnvironment() { set_tile_test_environment(key, previous); }
+};
+
+struct TileComparisonError {
+    double sum{};
+    float maximum{};
+    unsigned count{};
+    unsigned nonfinite{};
+
+    void add(float a, float b) {
+        ++count;
+        const float delta = std::abs(a - b);
+        if (std::isfinite(delta)) {
+            sum += delta;
+            maximum = std::max(maximum, delta);
+        } else {
+            ++nonfinite;
+        }
+    }
+    [[nodiscard]] double mean() const { return count ? sum / count : 0.0; }
+};
+
+[[nodiscard]] bool test_camera_update(luisa::compute::Device &device) {
+    using namespace psycles::luisa_backend;
+    using Guide = detail::TileGuidingTestAccess;
+    const auto check = [](bool ok, const char *why) {
+        if (!ok) throw std::runtime_error(why);
+    };
+    try {
+        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
+            {.next_event_estimation = true, .scheduler = LuisaPathScheduler::wavefront_staged,
+             .wavefront_frame_capacity = 128u}};
+        const auto scene = make_tile_guiding_scene(true);
+        const auto original = scene.cameras.at(*scene.active_camera);
+        auto compiled = renderer.compile_scene(scene);
+        check(compiled.ok(), "compile failed");
+        auto settings = make_direct_settings();
+        settings.full_extent = {17u, 13u};
+        settings.integrator.max_bounces = 3u;
+        settings.integrator.diffuse_bounces = 2u;
+        settings.integrator.volume_bounces = 2u;
+        settings.passes = {{.kind = PassKind::combined, .name = "Combined", .channels = 4u},
+            {.kind = PassKind::sample_count, .name = "Sample Count", .channels = 1u}};
+        auto session = renderer.create_session(*compiled.scene, settings);
+        check(session != nullptr, "session creation failed");
+        const auto render = [&] {
+            psycles::io::MemoryOutputSink sink;
+            check(session->render_samples({.first = 0u, .count = 2u, .total = 2u}, sink),
+                  "two-sample render failed");
+            const auto *film = sink.find(PassKind::combined);
+            const auto *count = sink.find(PassKind::sample_count);
+            check(film && count && film->pixels.size() == 17u * 13u * 4u &&
+                  count->pixels.size() == 17u * 13u, "invalid output extent");
+            for (float n : count->pixels) check(n == 2.f, "stale sample count");
+            for (float v : film->pixels) check(std::isfinite(v), "nonfinite output");
+            return film->pixels;
+        };
+        const auto zero = [](luisa::float4 v) {
+            return v.x == 0.f && v.y == 0.f && v.z == 0.f && v.w == 0.f;
+        };
+        const auto move = [&](float x, bool rebuild) {
+            const auto before = Guide::read(*session);
+            check(!std::all_of(before.raw.begin(), before.raw.end(), zero), "empty initial VSPG");
+            auto camera = original;
+            camera.transform = translated(x, 0.f, 0.f);
+            const auto builds = session->executor_build_count();
+            check(session->update_camera(camera, settings), "camera update failed");
+            check(session->executor_build_count() == builds + (rebuild ? 1u : 0u),
+                  "unexpected camera executor rebuild count");
+            const auto after = Guide::read(*session);
+            check(std::all_of(after.raw.begin(), after.raw.end(), zero) &&
+                  std::all_of(after.denoised.begin(), after.denoised.end(),
+                              [](auto word) { return word == 0u; }), "stale VSPG history");
+            return render();
+        };
+        const auto a = render();
+        const auto b = move(0.6f, false);
+        const auto again = move(0.f, false);
+        float change = 0.f;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            change = std::max(change, std::abs(a[i] - b[i]));
+            check(approximately_equal(a[i], again[i]), "camera round trip changed pixels");
+        }
+        check(change > 1e-3f, "in-volume camera move did not change image");
+        // The orthographic view now misses every object against a black world.
+        // Leaving the volume changes the kernel signature even with the same lens.
+        const auto outside = move(10.f, true);
+        for (std::size_t i = 0; i < outside.size(); ++i) {
+            if (i % 4u != 3u) check(outside[i] == 0.f, "rebuilt camera saw the original scene");
+        }
+        std::cout << "[PASS] session camera reuse, volume exit rebuild, film and VSPG reset\n";
+        return true;
+    } catch (const std::exception &e) {
+        std::cerr << "Camera update regression: " << e.what() << '\n';
+        return false;
+    }
+}
+
+[[nodiscard]] bool test_tile_guiding_case(luisa::compute::Device &device,
+                                          std::string_view only_mode, std::string_view scenario) {
+    using namespace psycles::luisa_backend;
+    const bool volume = scenario != "surface";
+    const bool frozen = scenario == "frozen";
+    set_tile_test_environment("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH", frozen ? "1" : "");
+    const auto check = [](bool ok, const std::string &why) {
+        if (!ok) throw std::runtime_error(why);
+    };
+    try {
+        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
+            {.next_event_estimation = true, .scheduler = LuisaPathScheduler::wavefront_staged,
+             .wavefront_frame_capacity = 128u}};
+        auto compiled = renderer.compile_scene(make_tile_guiding_scene(volume));
+        if (!compiled.ok() || !compiled.scene) {
+            for (const auto &diagnostic : compiled.diagnostics) std::cerr << diagnostic.message << '\n';
+            throw std::runtime_error("could not compile tile/volume fixture");
+        }
+        auto settings = make_direct_settings();
+        constexpr unsigned w = 17u, h = 13u;
+        settings.full_extent = {w,h};
+        settings.integrator.max_bounces = 3u;
+        settings.integrator.diffuse_bounces = 2u;
+        settings.integrator.volume_bounces = 2u;
+        settings.passes = {{.kind = PassKind::combined, .name = "Combined", .channels = 4u},
+            {.kind = PassKind::volume_direct, .name = "Volume Direct", .channels = 3u},
+            {.kind = PassKind::diffuse_direct, .name = "Diffuse Direct", .channels = 3u},
+            {.kind = PassKind::albedo, .name = "Albedo", .channels = 3u},
+            {.kind = PassKind::normal, .name = "Normal", .channels = 3u},
+            {.kind = PassKind::sample_count, .name = "Sample Count", .channels = 1u}};
+        constexpr std::array<unsigned, 4> ends{1u, 2u, 4u, 7u};
+        using Guide = detail::TileGuidingTestAccess;
+        struct Epoch { psycles::io::MemoryOutputSink film; Guide::Snapshot guide; };
+        using Snapshots = std::array<Epoch, ends.size()>;
+        const auto run = [&](const char *mode, PixelWindow window) {
+            set_tile_test_environment("PSYCLES_WAVEFRONT_PIXEL_ORDER", mode);
+            settings.window = window;
+            auto session = renderer.create_session(*compiled.scene, settings);
+            check(session != nullptr, "could not create tile/volume session");
+            Snapshots film;
+            unsigned start = 0;
+            for (unsigned i = 0; i < ends.size(); ++i) {
+                check(session->render_samples({.first = start, .count = ends[i] - start, .total = ends.back()}, film[i].film),
+                      "tile/volume progressive render failed at " + std::to_string(ends[i]));
+                if (volume) film[i].guide = Guide::read(*session);
+                start = ends[i];
+            }
+            return film;
+        };
+        float largest_error = 0.f;
+        bool passed = true, ran_mode = false;
+        const auto compare = [&](const Snapshots &reference, const Snapshots &sample,
+                                 PixelWindow window, std::string_view mode) {
+            for (unsigned i = 0; i < ends.size(); ++i) {
+                const auto count_in_epoch = ends[i] - (i ? ends[i - 1u] : 0u);
+                // Both windows fit in one native 128x128 tile. Plane and
+                // default thus assign the same pixel and sample to every lane.
+                const bool strict_epoch = scenario != "live" || mode == "plane" || count_in_epoch == 1u;
+                bool observed_guide_divergence = false;
+                if (volume) {
+                    const auto &a = reference[i].guide;
+                    const auto &b = sample[i].guide;
+                    const auto pixels = window.width * window.height;
+                    check(a.raw.size() == pixels * volume_guiding::raw_pixel_stride &&
+                          b.raw.size() == a.raw.size() &&
+                          a.denoised.size() == pixels * volume_guiding::denoised_pixel_stride &&
+                          b.denoised.size() == a.denoised.size(), "invalid per-pixel guide buffers");
+                    TileComparisonError raw_sum, raw_depth, frozen_sum, frozen_depth;
+                    unsigned raw_count_changes = 0, frozen_count_changes = 0, populated = 0;
+                    unsigned denoised_changes = 0, state_errors = 0;
+                    for (unsigned p = 0; p < pixels; ++p) {
+                        const auto slot = p * volume_guiding::raw_pixel_stride + volume_guiding::optical_depth_slot;
+                        const auto av = a.raw[slot], bv = b.raw[slot];
+                        raw_sum.add(av.x, bv.x);
+                        frozen_sum.add(av.z, bv.z);
+                        raw_count_changes += av.y != bv.y || !std::isfinite(av.y);
+                        frozen_count_changes += av.w != bv.w || !std::isfinite(av.w);
+                        const auto validate_state = [&](const Snapshots &snapshots, const luisa::float4 &depth) {
+                            const auto valid_count = [&](float count) {
+                                return std::isfinite(count) && count >= 0.f && count <= ends[i] &&
+                                       std::floor(count) == count;
+                            };
+                            if (!valid_count(depth.y) || !valid_count(depth.w)) return false;
+                            if (!frozen) return depth.z == 0.f && depth.w == 0.f;
+                            // Cuts 1, 2 and 4 run the full-frame filter. The last
+                            // three samples retain the proposal captured at 4.
+                            const auto &last = snapshots[i + 1u == ends.size() ? i - 1u : i].guide.raw[slot];
+                            return depth.z == last.x && depth.w == last.y;
+                        };
+                        state_errors += !validate_state(reference, av) || !validate_state(sample, bv);
+                        populated += av.y > 0.f;
+                        // Zero history selects an infinite majorant fallback. A change
+                        // into/out of that branch is separately caught by the count check.
+                        raw_depth.add(av.x / std::max(av.y, 1.f), bv.x / std::max(bv.y, 1.f));
+                        frozen_depth.add(av.z / std::max(av.w, 1.f), bv.z / std::max(bv.w, 1.f));
+                    }
+                    for (std::size_t word = 0; word < a.denoised.size(); ++word)
+                        denoised_changes += a.denoised[word] != b.denoised[word];
+                    const unsigned invalid = raw_sum.nonfinite + raw_depth.nonfinite +
+                        frozen_sum.nonfinite + frozen_depth.nonfinite;
+                    const bool raw_changed = raw_count_changes != 0u || raw_sum.maximum > 1e-4f ||
+                                             raw_depth.maximum > 1e-4f;
+                    // Reordered concurrent samples may use another live history.
+                    // Require independent raw and filtered evidence at this cut
+                    // before attributing a film difference to that history.
+                    observed_guide_divergence = raw_changed && denoised_changes != 0u;
+                    const bool same_guide = !raw_changed && denoised_changes == 0u &&
+                        frozen_count_changes == 0u && frozen_sum.maximum <= 1e-4f &&
+                        frozen_depth.maximum <= 1e-4f;
+                    passed &= populated != 0u && invalid == 0u && state_errors == 0u &&
+                              (!strict_epoch || same_guide);
+                    std::cout << "[Tile guide] case=" << scenario << " mode=" << mode
+                              << " crop=" << window.x << "," << window.y << "," << window.width << "," << window.height
+                              << " spp=" << ends[i] << " populated=" << populated
+                              << " raw_sum_max=" << raw_sum.maximum << " raw_sum_mean=" << raw_sum.mean()
+                              << " raw_count_changes=" << raw_count_changes << " raw_depth_max=" << raw_depth.maximum
+                              << " raw_depth_mean=" << raw_depth.mean() << " frozen_sum_max=" << frozen_sum.maximum
+                              << " frozen_sum_mean=" << frozen_sum.mean() << " frozen_count_changes=" << frozen_count_changes
+                              << " frozen_depth_max=" << frozen_depth.maximum << " frozen_depth_mean=" << frozen_depth.mean()
+                              << " denoised_changed=" << denoised_changes << "/" << a.denoised.size()
+                              << " nonfinite=" << invalid << " state_errors=" << state_errors
+                              << " strict_epoch=" << strict_epoch
+                              << " live_guide_diverged=" << (!strict_epoch && observed_guide_divergence) << '\n';
+                }
+                for (const auto &request : settings.passes) {
+                    const auto *a = reference[i].film.find(request.kind);
+                    const auto *b = sample[i].film.find(request.kind);
+                    check(a && b && a->channels == request.channels && b->channels == request.channels &&
+                          a->pixels.size() == w*h*request.channels && b->pixels.size() == a->pixels.size(),
+                          "missing tile/volume pass " + request.name);
+                    std::array<unsigned, 2> lit_reference{}, lit_candidate{};
+                    unsigned failures = 0, hard_failures = 0, nonfinite = 0, samples = 0, count_errors = 0;
+                    unsigned max_x = 0, max_y = 0, max_channel = 0;
+                    float max_error = 0.f, max_reference = 0.f, max_candidate = 0.f;
+                    double error_sum = 0.0;
+                    for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) {
+                        const bool in = x >= window.x && x < window.x + window.width &&
+                                        y >= window.y && y < window.y + window.height;
+                        const auto idx = (y*w + x) * request.channels;
+                        for (unsigned k = 0; k < request.channels; ++k) {
+                            const float av = a->pixels[idx+k], bv = b->pixels[idx+k];
+                            const float error = std::abs(av-bv);
+                            const bool counted = request.kind == PassKind::sample_count;
+                            const bool valid = std::isfinite(av) && std::isfinite(bv) &&
+                                (in || (av == 0.f && bv == 0.f)) &&
+                                (volume || request.kind != PassKind::volume_direct || (av == 0.f && bv == 0.f)) &&
+                                (!counted || (av == (in ? static_cast<float>(ends[i]) : 0.f) && bv == av));
+                            const bool different = error > 1e-4f;
+                            failures += !valid || different;
+                            hard_failures += !valid || (different && (strict_epoch || !observed_guide_divergence));
+                            if (counted && (av != (in ? static_cast<float>(ends[i]) : 0.f) || bv != av)) ++count_errors;
+                            if (in) {
+                                ++samples;
+                                if (std::isfinite(error)) {
+                                    error_sum += error;
+                                    if (error > max_error) {
+                                        max_error = error; max_reference = av; max_candidate = bv;
+                                        max_x = x; max_y = y; max_channel = k;
+                                    }
+                                } else { ++nonfinite; }
+                            }
+                        }
+                        if (in) {
+                            const auto side = (x - window.x) >= 5u;
+                            lit_reference[side] += a->pixels[idx] > 1.e-5f;
+                            lit_candidate[side] += b->pixels[idx] > 1.e-5f;
+                        }
+                    }
+                    passed &= hard_failures == 0;
+                    largest_error = std::max(largest_error, max_error);
+                    std::cout << "[Tile parity] case=" << scenario << " mode=" << mode << " crop=" << window.x << "," << window.y
+                              << "," << window.width << "," << window.height << " spp=" << ends[i]
+                              << " pass=" << request.name << " max=" << max_error
+                              << " mean=" << error_sum / samples << " bad_channels=" << failures
+                              << " hard_failures=" << hard_failures
+                              << " nonfinite=" << nonfinite << " sample_count_errors=" << count_errors
+                              << " max_at=" << max_x << "," << max_y << "," << max_channel
+                              << " reference=" << max_reference << " candidate=" << max_candidate << '\n';
+                    if (i + 1u == ends.size() && ((volume && request.kind == PassKind::volume_direct) ||
+                                                   request.kind == PassKind::diffuse_direct)) {
+                        if (!lit_reference[0] || !lit_reference[1] || !lit_candidate[0] || !lit_candidate[1]) {
+                            std::cerr << "No " << request.name << " on both sides of tile seam\n";
+                            passed = false;
+                        }
+                    }
+                }
+            }
+        };
+        // The crop has its own VSPG filter domain. Compare matching domains
+        // through all three global guide milestones and the remaining 3 spp.
+        for (PixelWindow region : {PixelWindow{0,0,w,h}, PixelWindow{2,1,12,9}}) {
+            const auto reference = run("", region);
+            for (const char *mode : {"plane", "tile-spp", "drain:5", "drain-spp:5"}) {
+                if (!only_mode.empty() && only_mode != mode) continue;
+                ran_mode = true;
+                const auto candidate = run(mode, region);
+                compare(reference, candidate, region, mode);
+            }
+        }
+        check(ran_mode, "unknown tile_order mode " + std::string{only_mode});
+        check(passed, "tile parity differences reported above");
+        std::cout << "[PASS] staged tile order " << scenario << ", 17x13 and crop (2,1,12,9), "
+                     "1/2/4/7 spp, six AOVs, maximum observed difference " << largest_error << '\n';
+        return true;
+    } catch (const std::exception &e) {
+        std::cerr << "Tile regression " << scenario << ": " << e.what() << '\n';
+        return false;
+    }
+}
+
+[[nodiscard]] bool test_tile_guiding(luisa::compute::Device &device,
+                                     std::string_view mode = {}, std::string_view scenario = {}) {
+    RestoreTileEnvironment old_mode{"PSYCLES_WAVEFRONT_PIXEL_ORDER"};
+    RestoreTileEnvironment old_depth{"PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH"};
+    if (mode == "all") mode = {};
+    if (scenario == "all") scenario = {};
+    bool passed = true, ran = false;
+    for (std::string_view current : {"surface", "frozen", "live"}) {
+        if (!scenario.empty() && current != scenario) continue;
+        ran = true;
+        passed &= test_tile_guiding_case(device, mode, current);
+    }
+    if (!ran) std::cerr << "Unknown tile_order scenario " << scenario << '\n';
+    return ran && passed;
+}
+
 }// namespace
 
 int main(int argc, char **argv) {
@@ -828,9 +1324,15 @@ int main(int argc, char **argv) {
             argc > 1 ? argv[1] : "fallback"};
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
+    if (argc > 2 && std::string_view{argv[2]} == "camera_update") {
+        return test_camera_update(device) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if (argc > 2 && std::string_view{argv[2]} == "tile_order") {
+        return test_tile_guiding(device, argc > 3 ? argv[3] : "", argc > 4 ? argv[4] : "") ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     psycles::luisa_backend::LuisaPathTracerBackend
         renderer{
-            std::move(device),
+            luisa::compute::Device{device.impl_shared()},
             {.next_event_estimation = true}};
     if (argc > 2 &&
         std::string_view{argv[2]} ==
@@ -1300,6 +1802,54 @@ int main(int argc, char **argv) {
             cycles_direct,
             shadow_ray_length_sink)) {
         return EXIT_FAILURE;
+    }
+
+    if (backend == "vk") {
+        namespace b = psycles::luisa_backend;
+        const auto layered = make_layered_volume_shadow_scene();
+        auto attenuated = cycles_direct;
+        for (auto &value : attenuated) value *= 0.5f;
+        b::LuisaPathTracerOptions options{
+            .next_event_estimation = true,
+            .scheduler = b::LuisaPathScheduler::wavefront_staged,
+            .wavefront_frame_capacity = 64u};
+        b::LuisaPathTracerBackend resident{luisa::compute::Device{device.impl_shared()}, options};
+        psycles::io::MemoryOutputSink plain_sink, resident_sink;
+        const bool plain_passed = render_direct_fixture(
+            resident, make_direct_scene(), direct_settings, backend, "plain staged volume", cycles_direct, plain_sink);
+        const bool resident_passed = render_direct_fixture(resident, layered, direct_settings, backend,
+            "resident layered volume shadow, transparent limit 8", attenuated, resident_sink);
+        options.virtual_texture_cache.enabled = true;
+        options.virtual_texture_cache.gpu_cache_budget_bytes = 4ull * 1024ull * 1024ull;
+        options.ooc_accel_cache.enabled = true;
+        options.ooc_accel_cache.initial_resident_limit = 0u;
+        options.ooc_accel_cache.max_imports_per_step = 1u;
+        options.ooc_accel_cache.gpu_budget_bytes = 24ull * 1024ull;
+        options.ooc_accel_cache.lru_pin_steps = 0u;
+        options.ooc_accel_cache.pin_auxiliary_geometries = false;
+        options.ooc_accel_cache.storage_mode = b::LuisaOocAccelStorageMode::memory;
+        b::LuisaPathTracerBackend streamed{
+            luisa::compute::Device{device.impl_shared()}, options};
+        psycles::io::MemoryOutputSink streamed_sink;
+        // Exercise mixed suspension even when an independent eager oracle reports
+        // a disagreement. Use precisely the same integrator on both sides.
+        const bool cold_passed = render_direct_fixture(streamed, layered, direct_settings, backend,
+            "cold layered volume shadow", attenuated, streamed_sink, true);
+        float max_difference = 0.0f;
+        for (const auto pass : {PassKind::combined, PassKind::volume_direct}) {
+            const auto *eager_pass = resident_sink.find(pass);
+            const auto *cold_pass = streamed_sink.find(pass);
+            if (!eager_pass || !cold_pass) return EXIT_FAILURE;
+            const auto &reference = eager_pass->pixels;
+            const auto &actual = cold_pass->pixels;
+            if (actual.size() != reference.size()) return EXIT_FAILURE;
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                max_difference = std::max(max_difference, std::abs(actual[i] - reference[i]));
+            }
+        }
+        std::cout << "cold layered volume shadow: maximum eager difference=" << max_difference << '\n';
+        if (!plain_passed || !resident_passed || !cold_passed ||
+            max_difference >= 1.0e-6f) return EXIT_FAILURE;
     }
 
     // Cycles copies the complete heterogeneous camera volume stack into the
@@ -1928,5 +2478,7 @@ int main(int argc, char **argv) {
         }
     }
 #endif
+    if (backend == "vk" && !test_camera_update(device)) return EXIT_FAILURE;
+    if (backend == "vk" && !test_tile_guiding(device)) return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }

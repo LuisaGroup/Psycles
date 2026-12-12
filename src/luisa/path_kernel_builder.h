@@ -3,6 +3,7 @@
 #include "detail/path_kernel_stage_plan.h"
 #include "detail/path_kernel_contexts.h"
 #include "detail/path_kernel_stages.h"
+#include "scheduler_tiling.h"
 
 namespace psycles::luisa_backend::detail {
 
@@ -48,6 +49,7 @@ build_path_serial_kernel(const PathKernelConfig &config) noexcept;
 build_path_sample_kernel(const PathKernelConfig &config) noexcept;
 [[nodiscard]] RenderCoroutine
 build_path_coroutine(const PathKernelConfig &config,
-                     PathCoroutineCutPolicy cut_policy);
+                     PathCoroutineCutPolicy cut_policy,
+                     WavefrontPixelOrder order = {});
 
 } // namespace psycles::luisa_backend::detail

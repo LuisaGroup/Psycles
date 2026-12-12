@@ -1,6 +1,7 @@
 #include "scene_images_upload.h"
 
 #include "../path_tracer_image_decode.h"
+#include "../ooc_accel_cache.h"
 #include "../virtual_texture_cache.h"
 #include "../virtual_texture_cache_mipmap.h"
 
@@ -150,10 +151,10 @@ bool upload_scene_images(SceneUploadBuildState &state,
     const bool use_vt =
         options.virtual_texture_cache.enabled && !snapshot.images.empty();
     const bool build_direct_mips =
-        (options.direct_texture_mip_mode == LuisaTextureMipMode::isotropic) ||
+        luisa_texture_mip_mode_uses_mipmaps(options.direct_texture_mip_mode) ||
         (use_vt &&
-         options.virtual_texture_cache.mip_mode ==
-             LuisaTextureMipMode::isotropic);
+         luisa_texture_mip_mode_uses_mipmaps(
+             options.virtual_texture_cache.mip_mode));
     std::set<contract::ImageId> vt_force_direct_ids;
     if (use_vt && data->cycles_svm) {
         const auto shader_count = static_cast<std::uint32_t>(
@@ -673,6 +674,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             luisa::span{direct_mip_desc_upload});
     }
     if (use_vt && state.diagnostics.empty()) {
+        std::vector<std::string> vt_diagnostics;
         data->virtual_texture_cache = VirtualTextureCache::create(
             data->device,
             stream,
@@ -681,7 +683,11 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->cycles_svm->compilation.images,
             data->cycles_svm->image_bindings,
             &data->cycles_svm->compilation,
-            data->tuning);
+            data->tuning,
+            &vt_diagnostics);
+        for (auto &msg : vt_diagnostics) {
+            diagnose(state.diagnostics, std::move(msg));
+        }
     } else if (!use_vt && !ptex_direct_entries.empty() && state.diagnostics.empty()) {
         std::vector<std::string> ptex_diagnostics;
         data->direct_ptex_store = DirectPtexStore::create(
@@ -692,11 +698,13 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->cycles_svm->image_bindings,
             options.direct_texture_mip_mode,
             options.virtual_texture_cache.physical_tile_size,
-            ptex_diagnostics);
+            ptex_diagnostics,
+            data->ptex_max_anisotropy);
         for (auto &msg : ptex_diagnostics) {
             diagnose(state.diagnostics, std::move(msg));
         }
     }
+    trace_vram("vt_or_direct_ptex_initialized", &stream);
 
     const auto &nishita_bindings = data->cycles_svm->nishita_images;
     std::vector<luisa::vector<luisa::float4>> nishita_uploads(
@@ -849,6 +857,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     // explicit branches above: BYTE4 for decoded UNORM8 and FLOAT4 for wider
     // or generated data.
     data->may_have_packed_textures = false;
+    trace_vram("images_upload_done", &stream);
     return true;
 }
 

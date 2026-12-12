@@ -1,13 +1,39 @@
 #include "path_tracer_curve_scene.h"
 
+#include "curve_ribbon_component.h"
+#include "detail/curve_blas_stats.h"
+#include "detail/curve_bspline_bounds.h"
 #include "path_tracer_scene_geometry.h"
 
+#include <luisa/core/logging.h>
+
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <optional>
 
 namespace psycles::luisa_backend::detail {
 namespace {
+
+enum class CurveBounds { control, bezier, guarded };
+[[nodiscard]] CurveBounds curve_bounds_mode() noexcept {
+  const auto *mode = std::getenv("PSYCLES_CURVE_BOUNDS");
+  if (mode && std::strcmp(mode, "guarded") == 0) return CurveBounds::guarded;
+  if (mode && std::strcmp(mode, "bezier") == 0) return CurveBounds::bezier;
+  return CurveBounds::control;
+}
+
+[[nodiscard]] double surface_area(const luisa::compute::AABB &box) noexcept {
+  const auto extent = [&](std::size_t axis) {
+    return static_cast<double>(box.packed_max[axis]) - box.packed_min[axis];
+  };
+  const auto x = extent(0), y = extent(1), z = extent(2);
+  return 2.0 * (x * y + y * z + z * x);
+}
 
 struct ScalarBounds {
   float lower{};
@@ -50,11 +76,28 @@ catmull_rom_bounds(const std::array<float, 4u> &control) noexcept {
 
 [[nodiscard]] luisa::compute::AABB
 segment_bounds(const contract::CurveGeometryDesc &geometry,
-               const CurveSegmentGpu &segment) noexcept {
-  const auto &p0 = geometry.keys[segment.key_before];
+               const CurveSegmentGpu &segment, CurveBounds mode) noexcept {
+  const auto &p0 = geometry.keys[curve_segment_key_before(segment)];
   const auto &p1 = geometry.keys[segment.key_begin];
-  const auto &p2 = geometry.keys[segment.key_end];
-  const auto &p3 = geometry.keys[segment.key_after];
+  const auto &p2 = geometry.keys[curve_segment_key_end(segment)];
+  const auto &p3 = geometry.keys[curve_segment_key_after(segment)];
+  if (geometry.basis == contract::CurveBasis::bspline) {
+    if (mode != CurveBounds::control) {
+      return bspline_bezier_bounds(p0, p1, p2, p3, mode == CurveBounds::guarded);
+    }
+    // Cubic B-spline basis functions are non-negative and sum to 1, so both
+    // position and radius stay within the 4-CV convex hull.
+    const float extent = std::max(
+        std::max(p0.w, p1.w), std::max(p2.w, p3.w));
+    return {.packed_min =
+                {std::min(std::min(p0.x, p1.x), std::min(p2.x, p3.x)) - extent,
+                 std::min(std::min(p0.y, p1.y), std::min(p2.y, p3.y)) - extent,
+                 std::min(std::min(p0.z, p1.z), std::min(p2.z, p3.z)) - extent},
+            .packed_max =
+                {std::max(std::max(p0.x, p1.x), std::max(p2.x, p3.x)) + extent,
+                 std::max(std::max(p0.y, p1.y), std::max(p2.y, p3.y)) + extent,
+                 std::max(std::max(p0.z, p1.z), std::max(p2.z, p3.z)) + extent}};
+  }
   const auto x = catmull_rom_bounds({p0.x, p1.x, p2.x, p3.x});
   const auto y = catmull_rom_bounds({p0.y, p1.y, p2.y, p3.y});
   const auto z = catmull_rom_bounds({p0.z, p1.z, p2.z, p3.z});
@@ -72,7 +115,9 @@ void for_each_curve_segment(const contract::CurveGeometryDesc &geometry,
                             std::uint32_t cycles_curve_offset,
                             std::uint32_t cycles_segment_offset,
                             F &&callback) {
-  auto segment_index = std::uint32_t{};
+  static_cast<void>(cycles_curve_offset);
+  static_cast<void>(cycles_segment_offset);
+  const bool is_bspline = (geometry.basis == contract::CurveBasis::bspline);
   for (auto curve = std::size_t{};
        curve < geometry.curve_first_key.size(); ++curve) {
     const auto first =
@@ -81,20 +126,24 @@ void for_each_curve_segment(const contract::CurveGeometryDesc &geometry,
         curve + 1u < geometry.curve_first_key.size()
             ? static_cast<std::size_t>(geometry.curve_first_key[curve + 1u])
             : geometry.keys.size();
-    for (auto key = first; key + 1u < end; ++key) {
-      const CurveSegmentGpu segment{
-          .key_before =
-              static_cast<std::uint32_t>(key > first ? key - 1u : first),
-          .key_begin = static_cast<std::uint32_t>(key),
-          .key_end = static_cast<std::uint32_t>(key + 1u),
-          .key_after = static_cast<std::uint32_t>(
-              std::min(key + 2u, end - 1u)),
-          .curve_index = static_cast<std::uint32_t>(curve),
-          .cycles_curve_index =
-              cycles_curve_offset + static_cast<std::uint32_t>(curve),
-          .cycles_segment_index = cycles_segment_offset + segment_index};
-      callback(segment);
-      ++segment_index;
+    if (is_bspline) {
+      for (auto key = first; key + 3u < end; ++key) {
+        const CurveSegmentGpu segment{
+            .key_begin = static_cast<std::uint32_t>(key + 1u),
+            .curve_index_and_flags = static_cast<std::uint32_t>(curve)};
+        callback(segment);
+      }
+    } else {
+      for (auto key = first; key + 1u < end; ++key) {
+        const std::uint32_t flags =
+            ((key == first) ? curve_segment_clamp_before_flag : 0u) |
+            ((key + 2u >= end) ? curve_segment_clamp_after_flag : 0u);
+        const CurveSegmentGpu segment{
+            .key_begin = static_cast<std::uint32_t>(key),
+            .curve_index_and_flags =
+                static_cast<std::uint32_t>(curve) | flags};
+        callback(segment);
+      }
     }
   }
 }
@@ -104,9 +153,11 @@ void for_each_curve_segment(const contract::CurveGeometryDesc &geometry,
 CurveGeometryBounds
 build_curve_geometry_bounds(const contract::CurveGeometryDesc &geometry) {
   CurveGeometryBounds result;
+  // Object bounds decide Cycles volume membership. The tighter procedural
+  // boxes are a BLAS-only choice and must not affect those shader flags.
   for_each_curve_segment(
       geometry, 0u, 0u, [&](const CurveSegmentGpu &segment) noexcept {
-        const auto bounds = segment_bounds(geometry, segment);
+        const auto bounds = segment_bounds(geometry, segment, CurveBounds::control);
         const auto minimum = Vec3f{bounds.packed_min[0u],
                                    bounds.packed_min[1u],
                                    bounds.packed_min[2u]};
@@ -174,11 +225,12 @@ build_curve_geometry_upload(const contract::CurveGeometryDesc &geometry,
     upload.random.emplace_back(
         curve < geometry.random.size() ? geometry.random[curve] : 0.0f);
   }
+  const auto mode = curve_bounds_mode();
   for_each_curve_segment(
       geometry, cycles_curve_offset, cycles_segment_offset,
       [&](const CurveSegmentGpu &segment) {
         upload.segments.emplace_back(segment);
-        upload.bounds.emplace_back(segment_bounds(geometry, segment));
+        upload.bounds.emplace_back(segment_bounds(geometry, segment, mode));
       });
   return upload;
 }
@@ -195,9 +247,68 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   CyclesPrimitiveIntervalResolver curve_intervals;
   CyclesPrimitiveIntervalResolver segment_intervals;
   data->curve_geometries.reserve(snapshot.curve_geometries.size());
+  if (!snapshot.curve_geometries.empty()) {
+    stream << luisa::compute::synchronize();
+  }
+  const auto *trace = std::getenv("PSYCLES_CURVE_PROFILE");
+  const bool profile = trace && std::strcmp(trace, "1") == 0;
+  using Clock = std::chrono::steady_clock;
+  const auto elapsed_ms = [](Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  };
+  const auto phase_begin = Clock::now();
+  double prepare_ms{}, submit_ms{}, sync_ms{}, profile_ms{};
+  double total_area{}, bspline_area{};
+  std::uint64_t bspline_segments{}, batches{}, max_bounds_bytes{}, max_copy_bytes{};
+  std::uint64_t queued_segments{}, queued_copy_bytes{};
+  CurveBlasStats blas{};
+  std::uint64_t max_build_bytes{}, max_scratch_bytes{};
+  std::optional<luisa::compute::Stream> batch_stream;
+  std::vector<std::size_t> batch_resource_indices;
+  const bool release_vk_curve_bounds = (data->device.backend_name() == "vk");
+  auto flush_batch_stream = [&]() {
+    if (batch_stream) {
+      const auto sync_begin = Clock::now();
+      *batch_stream << luisa::compute::synchronize();
+      sync_ms += elapsed_ms(sync_begin);
+      batch_stream.reset();
+      if (profile) {
+        const auto stats_begin = Clock::now();
+        ++batches;
+        max_bounds_bytes = std::max<std::uint64_t>(max_bounds_bytes, queued_segments * sizeof(luisa::compute::AABB));
+        max_copy_bytes = std::max(max_copy_bytes, queued_copy_bytes);
+        std::vector<std::uint64_t> handles;
+        for (const auto idx : batch_resource_indices) {
+          handles.push_back(data->curve_geometries[idx].primitive.handle());
+        }
+        const auto batch = curve_blas_stats(data->device, handles);
+        blas.count += batch.count;
+        blas.compacted += batch.compacted;
+        blas.buffer_bytes += batch.buffer_bytes;
+        blas.build_buffer_bytes += batch.build_buffer_bytes;
+        max_build_bytes = std::max(max_build_bytes, batch.build_buffer_bytes);
+        max_scratch_bytes = std::max(max_scratch_bytes, batch.scratch_bytes);
+        profile_ms += elapsed_ms(stats_begin);
+      }
+    }
+    if (release_vk_curve_bounds) {
+      for (const auto idx : batch_resource_indices) {
+        data->curve_geometries[idx].bounds = {};
+      }
+    }
+    batch_resource_indices.clear();
+  };
+  std::uint64_t total_curve_geoms = 0ull;
+  std::uint64_t total_curves = 0ull;
+  std::uint64_t total_keys = 0ull;
+  std::uint64_t total_segments = 0ull;
+  std::uint64_t total_mat_slot_elems = 0ull;
+  constexpr std::uint64_t kMaxCurveSegmentsPerBuildBatch = 4'000'000ull;
+  constexpr std::uint64_t kMaxCurveQueuedCopyBytes = 256ull * 1024ull * 1024ull;
 
   for (const auto &[geometry_id, geometry] : snapshot.curve_geometries) {
     if (geometry.shape != contract::CurveShape::ribbon) {
+      flush_batch_stream();
       result.diagnostic = "Curve geometry '" + geometry.name +
                           "' does not use the currently implemented Cycles "
                           "RIBBON intersection model.";
@@ -205,12 +316,14 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     }
     if (geometry.keys.size() > std::numeric_limits<std::uint32_t>::max() ||
         geometry.curve_first_key.size() >
-            std::numeric_limits<std::uint32_t>::max()) {
+            static_cast<std::size_t>(curve_segment_curve_index_mask + 1u)) {
+      flush_batch_stream();
       result.diagnostic = "Curve geometry '" + geometry.name +
-                          "' exceeds the 32-bit Cycles geometry address space.";
+                          "' exceeds the packed Cycles curve index address space.";
       return result;
     }
     std::size_t segment_count = 0u;
+    const bool is_bspline = (geometry.basis == contract::CurveBasis::bspline);
     for (std::size_t curve = 0u; curve < geometry.curve_first_key.size();
          ++curve) {
       const auto first =
@@ -219,7 +332,15 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
           curve + 1u < geometry.curve_first_key.size()
               ? static_cast<std::size_t>(geometry.curve_first_key[curve + 1u])
               : geometry.keys.size();
-      segment_count += end - first - 1u;
+      if (is_bspline) {
+        if (end > first + 3u) {
+          segment_count += end - first - 3u;
+        }
+      } else {
+        if (end > first + 1u) {
+          segment_count += end - first - 1u;
+        }
+      }
     }
     const auto curve_interval = curve_intervals.resolve(
         geometry.curve_first_key.size(),
@@ -227,14 +348,28 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     const auto segment_interval = segment_intervals.resolve(
         segment_count, contract::cycles_segment_offset_of(geometry));
     if (!curve_interval.offset || !segment_interval.offset) {
+      flush_batch_stream();
       result.diagnostic = "Curve geometry '" + geometry.name +
                           "' has overlapping or out-of-range Cycles curve "
                           "or segment intervals.";
       return result;
     }
 
+    const auto prepare_begin = Clock::now();
     auto upload = build_curve_geometry_upload(geometry, *curve_interval.offset,
                                               *segment_interval.offset);
+    prepare_ms += elapsed_ms(prepare_begin);
+    if (profile) {
+      const auto stats_begin = Clock::now();
+      double area{};
+      for (const auto &box : upload.bounds) { area += surface_area(box); }
+      total_area += area;
+      if (is_bspline) {
+        bspline_area += area;
+        bspline_segments += upload.segments.size();
+      }
+      profile_ms += elapsed_ms(stats_begin);
+    }
     const auto geometry_index = static_cast<std::uint32_t>(geometry_gpu.size());
     const auto bindless_base = geometry_index * geometry_bindless_stride;
     const auto material_offset =
@@ -252,6 +387,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
 
     static_cast<void>(attribute_residency);
     static_cast<void>(next_attribute_slot);
+    const bool share_cycles_svm_curve_keys = (data->cycles_svm != nullptr);
     const auto resource_index =
         static_cast<std::uint32_t>(data->curve_geometries.size());
     auto &resource = data->curve_geometries.emplace_back();
@@ -259,25 +395,60 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         data->device.create_buffer<luisa::compute::AABB>(upload.bounds.size());
     resource.segments =
         data->device.create_buffer<CurveSegmentGpu>(upload.segments.size());
-    resource.keys =
-        data->device.create_buffer<luisa::float4>(upload.keys.size());
+    if (!share_cycles_svm_curve_keys) {
+      resource.keys =
+          data->device.create_buffer<luisa::float4>(upload.keys.size());
+    }
     resource.material_slots =
         data->device.create_buffer<luisa::uint>(upload.material_slots.size());
     resource.primitive = data->device.create_procedural_primitive(
         resource.bounds, static_scene_accel_option());
 
     data->heap.emplace_on_update(bindless_base, resource.segments);
-    data->heap.emplace_on_update(bindless_base + 1u, resource.keys);
+    if (!share_cycles_svm_curve_keys) {
+      data->heap.emplace_on_update(bindless_base + 1u, resource.keys);
+    }
     data->heap.emplace_on_update(bindless_base + 4u, resource.material_slots);
     const bool default_uv_available =
         upload.default_uv_layer &&
         upload.uv_layers.contains(*upload.default_uv_layer);
-    stream << resource.bounds.copy_from(luisa::span{upload.bounds})
-           << resource.segments.copy_from(luisa::span{upload.segments})
-           << resource.keys.copy_from(luisa::span{upload.keys})
-           << resource.material_slots.copy_from(
-                  luisa::span{upload.material_slots})
-           << resource.primitive.build();
+    if (!batch_stream) {
+      batch_stream.emplace(data->device.create_stream());
+    }
+    const auto submit_begin = Clock::now();
+    *batch_stream << resource.bounds.copy_from(luisa::span{upload.bounds})
+                  << resource.segments.copy_from(luisa::span{upload.segments});
+    if (!share_cycles_svm_curve_keys) {
+      *batch_stream << resource.keys.copy_from(luisa::span{upload.keys});
+    }
+    *batch_stream << resource.material_slots.copy_from(
+                         luisa::span{upload.material_slots})
+                  << resource.primitive.build();
+    submit_ms += elapsed_ms(submit_begin);
+    batch_resource_indices.push_back(resource_index);
+    queued_segments += static_cast<std::uint64_t>(upload.segments.size());
+    ++total_curve_geoms;
+    total_curves += static_cast<std::uint64_t>(geometry.curve_first_key.size());
+    total_keys += static_cast<std::uint64_t>(geometry.keys.size());
+    total_segments += static_cast<std::uint64_t>(upload.segments.size());
+    total_mat_slot_elems += static_cast<std::uint64_t>(upload.material_slots.size());
+    queued_copy_bytes +=
+        static_cast<std::uint64_t>(upload.bounds.size()) *
+            sizeof(luisa::compute::AABB) +
+        static_cast<std::uint64_t>(upload.segments.size()) *
+            sizeof(CurveSegmentGpu) +
+        (share_cycles_svm_curve_keys
+             ? 0ull
+             : static_cast<std::uint64_t>(upload.keys.size()) *
+                   sizeof(luisa::float4)) +
+        static_cast<std::uint64_t>(upload.material_slots.size()) *
+            sizeof(luisa::uint);
+    if (queued_segments >= kMaxCurveSegmentsPerBuildBatch ||
+        queued_copy_bytes >= kMaxCurveQueuedCopyBytes) {
+      flush_batch_stream();
+      queued_segments = 0ull;
+      queued_copy_bytes = 0ull;
+    }
 
     geometry_indices.emplace(geometry_id, geometry_index);
     result.resource_indices.emplace(geometry_id, resource_index);
@@ -296,8 +467,54 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         .cycles_segment_offset = *segment_interval.offset,
         .primitive_kind = geometry_kind_curve,
         .curve_shape = static_cast<std::uint32_t>(geometry.shape),
-        .curve_subdivision_level = geometry.subdivisions,
+        .curve_subdivision_level =
+            std::min(geometry.subdivisions, curve_subdivision_level_mask) |
+            (is_bspline ? curve_basis_bspline_flag : 0u),
         .generated_transform = luisa::make_float4x4(1.0f)});
+  }
+  flush_batch_stream();
+  // These are the actual uploaded basis/subdivision tags. Mixed scenes
+  // retain the per-instance lookup. The tag belongs to the scene image,
+  // so a structural recompile also invalidates the specialization.
+  data->uniform_curve_tag.reset();
+  const auto *specialize = std::getenv("PSYCLES_CURVE_SPECIALIZE");
+  if (total_curve_geoms && specialize && std::strcmp(specialize, "1") == 0) {
+    const auto first = geometry_gpu.end() - total_curve_geoms;
+    const auto tag = first->curve_subdivision_level;
+    if (std::all_of(first, geometry_gpu.end(), [tag](const GeometryGpu &g) {
+          return g.primitive_kind == geometry_kind_curve && g.curve_subdivision_level == tag;
+        })) {
+      data->uniform_curve_tag = tag;
+      LUISA_INFO("Specializing Ribbon traversal: geometries={} tag={}", total_curve_geoms, tag);
+    }
+  }
+  if (profile && total_curve_geoms) {
+    // Host submit and waits overlap other CPU/GPU work. Scratch and initial
+    // BLAS buffer sizes are queried sums per batch, not physical heap peaks.
+    LUISA_INFO("[CURVE] bounds={} geoms={} curves={} keys={} segments={} bspline_segments={} "
+               "aabb_surface_sum={:.12g} bspline_surface_sum={:.12g} batches={} "
+               "upload_build_wall_ms={:.3f} prepare_cpu_ms={:.3f} submit_cpu_ms={:.3f} "
+               "batch_sync_ms={:.3f} profile_cpu_ms={:.3f}",
+               curve_bounds_mode() == CurveBounds::guarded ? "guarded" :
+                   curve_bounds_mode() == CurveBounds::bezier ? "bezier" : "control",
+               total_curve_geoms, total_curves,
+               total_keys, total_segments, bspline_segments, total_area, bspline_area, batches,
+               elapsed_ms(phase_begin), prepare_ms, submit_ms, sync_ms, profile_ms);
+    LUISA_INFO("[CURVE] vk_blas_measured={} compacted={} live_buffer_bytes={} "
+               "queried_build_buffer_bytes={} max_batch_build_buffer_bytes={} "
+               "max_batch_scratch_requested_bytes={} max_batch_aabb_bytes={} max_batch_copy_bytes={}",
+               blas.count, blas.compacted, blas.buffer_bytes, blas.build_buffer_bytes,
+               max_build_bytes, max_scratch_bytes, max_bounds_bytes, max_copy_bytes);
+  }
+  if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
+      vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
+    constexpr double kMiB = 1024.0 * 1024.0;
+    LUISA_INFO(
+        "[VRAM] curve_upload_stats geoms={} curves={} keys={} segments={} "
+        "seg_mib={:.1f} mat_slot_mib={:.1f}",
+        total_curve_geoms, total_curves, total_keys, total_segments,
+        static_cast<double>(total_segments * sizeof(CurveSegmentGpu)) / kMiB,
+        static_cast<double>(total_mat_slot_elems * sizeof(luisa::uint)) / kMiB);
   }
   return result;
 }

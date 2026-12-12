@@ -7,6 +7,8 @@
 
 #include <psycles/luisa/cycles_svm_translator.h>
 
+#include <algorithm>
+
 namespace psycles::luisa_backend::detail {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
@@ -211,9 +213,11 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
     const svm::PathState &state, UInt lcg_state, bool shadow,
     bool coefficients_only,
     const SpectrumInstance *spectrum,
-    std::optional<SampledWavelengths> wavelengths) noexcept
+    std::optional<SampledWavelengths> wavelengths,
+    std::uint32_t closure_capacity) noexcept
     : _scene{std::move(scene)}, _parameters{parameters},
-      _closures{shadow || coefficients_only ? 0u : _scene->cycles_svm->compilation.max_closures},
+      _closures{shadow || coefficients_only ? 0u :
+                    std::min(closure_capacity, _scene->cycles_svm->compilation.max_closures)},
       _sd{setup_cycles_svm_volume_shader_data(
           origin, direction, minimum, time, object, &_closures)},
       _state{state}, _shadow{shadow} {

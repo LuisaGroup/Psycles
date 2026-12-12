@@ -42,6 +42,7 @@ struct CatmullClarkInput {
     std::span<const Vec2f> corner_uvs;
     std::string_view interpolate_boundary{"edgeAndCorner"};
     bool is_left_handed{false};
+    bool transpose_ptex_uvs{false};
     int subdiv_level{0};
     bool compute_limit_normals{true};
     bool flat_cage{false};

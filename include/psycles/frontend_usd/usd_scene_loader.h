@@ -32,9 +32,48 @@ struct UsdLoadOptions {
     std::string element_filter;
     std::string curves_elements;
     std::string instancers_elements;
+    float pi_cull_frustum_margin_deg{-1.0f};
+    bool pi_spatial_batch{true};
+    std::uint64_t pi_bake_max_tris_per_pi{2'000'000ull};
+    std::uint32_t pi_bake_max_tris_per_instance{128u};
+    std::uint32_t pi_patch_target_tris{250'000u};
+    std::uint64_t pi_nested_proto_bake_max_tris{8'000'000ull};
+    bool pi_nested_fit_budget{false};
+    std::uint64_t pi_max_instances_per_pi{0ull};
+    std::uint32_t tlas_instance_limit{16777215u};
+    std::string dump_material_substr;
+    std::string no_shadow_elements;
+    std::string caustics_casters;
+    std::string caustics_receivers;
+    std::string caustics_lights;
+    std::string disable_lights;
     std::optional<Vec3f> debug_foliage_color;
     bool albedo_only_override{false};
     bool raw_ptex_only_override{false};
+    std::string reconcile_json_path;
+    bool lossless_pi_partition{false};
+    std::uint64_t pi_partition_threshold{50000ull};
+    std::uint32_t pi_partition_max_cells{256u};
+    std::uint32_t pi_partition_max_insts_per_cell{393216u};
+    std::uint32_t pi_partition_page_records{};
+};
+
+struct UsdReconcilePiEntry {
+    std::string path;
+    std::uint64_t raw_instances{};
+    std::uint64_t authored_masked{};
+    std::uint64_t active_depth0{};
+    std::uint64_t nested_active{};
+    std::uint64_t draw_items{};
+    std::uint64_t renderer_culled{};
+    std::uint64_t renderer_capped{};
+    std::uint64_t skipped_empty_proto{};
+    std::uint64_t skipped_invalid_proto_index{};
+    std::uint64_t geometry_substitutions{};
+    std::string depth0_sum_hex;
+    std::string depth0_xor_hex;
+    std::string nested_sum_hex;
+    std::string nested_xor_hex;
 };
 
 struct UsdLoadStats {
@@ -54,7 +93,23 @@ struct UsdLoadStats {
     std::uint64_t emitted_cameras{};
     std::uint64_t skipped_point_instancers{};
     std::uint64_t skipped_curves{};
+    std::uint64_t unsupported_curves{};
+    std::uint64_t emitted_curves{};
+    std::uint64_t emitted_curve_geometries{};
+    std::uint64_t emitted_pi_instances{};
+    std::uint64_t culled_pi_instances{};
+    std::uint64_t authored_masked_pi_instances{};
+    std::uint64_t renderer_culled_pi_instances{};
+    std::uint64_t renderer_capped_pi_instances{};
+    std::uint64_t skipped_empty_proto_instances{};
+    std::uint64_t skipped_invalid_proto_index_instances{};
+    std::uint64_t geometry_substitutions{};
+    std::uint64_t partitioned_pi_instances{};
+    std::uint64_t partitioned_cells{};
+    std::uint64_t partitioned_templates{};
+    std::uint64_t nested_pi_occurrences{};
     std::uint64_t skipped_volumes{};
+    std::vector<UsdReconcilePiEntry> reconcile_pis;
     std::vector<std::string> unknown_shader_ids;
 };
 
@@ -154,5 +209,11 @@ public:
     const std::filesystem::path &ptex_path,
     std::ostream &out,
     std::string *error = nullptr);
+
+[[nodiscard]] bool verify_usd_reconciliation(
+    const std::filesystem::path &usd_path,
+    const std::filesystem::path &reconcile_json_path,
+    const UsdLoadOptions &options,
+    std::string *diagnostic = nullptr);
 
 }// namespace psycles::frontend_usd

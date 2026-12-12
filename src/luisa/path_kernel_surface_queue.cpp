@@ -8,7 +8,11 @@
 #include <psycles/luisa/cycles_svm.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <string_view>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -21,6 +25,20 @@ namespace psycles::luisa_backend::detail {
 namespace {
 
 constexpr auto surface_sort_schema = "org.psycles.cycles.surface_sort";
+constexpr auto main_ray_sort_schema = "org.psycles.wavefront.main_ray_sort";
+constexpr unsigned main_ray_sort_min_frames = 1024u;
+
+struct ResumeSortDomain {
+  const char *schema;
+  const char *batch;
+  const char *key;
+  const char *profile;
+};
+constexpr ResumeSortDomain material_sort_domain{
+    surface_sort_schema, "org.psycles.cycles.surface_sort.batch.v1", "shader", "psycles_surface_sort"};
+constexpr ResumeSortDomain main_ray_sort_domain{
+    main_ray_sort_schema, "org.psycles.wavefront.main_ray_sort.batch.v1",
+    "spatial_key", "psycles_main_spatial_ray_sort"};
 
 struct FusedSurfaceSortShaders {
   luisa::compute::Shader1D<luisa::compute::ByteBuffer,
@@ -149,7 +167,7 @@ make_fused_shader_cache_key(
   return key;
 }
 
-class SurfaceSortHandler final
+class IndexedResumeSortHandler
     : public luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler {
   using Prepare = luisa::compute::coro::WavefrontCoroExtensionPrepareContext;
   using Stage = luisa::compute::coro::WavefrontCoroExtensionStage;
@@ -185,6 +203,7 @@ class SurfaceSortHandler final
   bool _warp32{false};
   bool _fused_buffers_allocated{false};
   bool _fallback_shaders_compiled{false};
+  const ResumeSortDomain &_domain;
   unsigned _min_sort_frames{512u};
   luisa::compute::Device *_device{nullptr};
   unsigned _frame_capacity{0u};
@@ -199,13 +218,14 @@ class SurfaceSortHandler final
       _sort;
 
 public:
-  SurfaceSortHandler(Prepare &context, const Stage &stage, unsigned range,
+  IndexedResumeSortHandler(Prepare &context, const Stage &stage, unsigned range,
                      unsigned partition, unsigned composite_range,
                      std::optional<unsigned> min_sort_frames = std::nullopt,
-                     std::shared_ptr<SurfaceSortShaderCache> shader_cache = nullptr)
+                     std::shared_ptr<SurfaceSortShaderCache> shader_cache = nullptr,
+                     const ResumeSortDomain &domain = material_sort_domain)
       : _range{std::max(range, 1u)}, _partition{partition},
         _composite_range{std::max(composite_range, 1u)},
-        _warp32{context.device.compute_warp_size() == 32u},
+        _warp32{context.device.compute_warp_size() == 32u}, _domain{domain},
         _device{&context.device},
         _frame_capacity{context.frame_capacity},
         _shader_option{context.shader_option} {
@@ -220,7 +240,7 @@ public:
     if (!_use_fused_partition_sort) {
       _indices = context.device.create_buffer<luisa::uint>(context.frame_capacity);
     }
-    const auto *binding = &stage.binding("shader");
+    const auto *binding = &stage.binding(_domain.key);
     const auto *desc = &context.frame_desc;
     auto fields = binding->reconstruct_slots();
     Callable<luisa::uint(luisa::uint, ByteBuffer, luisa::uint)> read_shader =
@@ -650,12 +670,12 @@ public:
           digit,
           0u,
           high_bit,
-          "psycles_surface_sort",
+          _domain.profile,
           false};
     }
-    LUISA_INFO("Psycles surface-sort Handler: boundary={} shader_keys={} "
+    LUISA_INFO("Psycles {} Handler: boundary={} keys={} "
                "partition_size={} composite_keys={} fused_partition={}.",
-               stage.boundary->index, range, partition, composite_range,
+               _domain.schema, stage.boundary->index, range, partition, composite_range,
                _use_fused_partition_sort);
   }
   void _ensure_fused_buffers() noexcept {
@@ -725,8 +745,12 @@ public:
     _fallback_shaders_compiled = true;
   }
 
+protected:
+  [[nodiscard]] const auto &frame_key() const noexcept { return *_key_callable; }
+
+public:
   [[nodiscard]] luisa::string_view name() const noexcept override {
-    return surface_sort_schema;
+    return _domain.schema;
   }
   [[nodiscard]] luisa::compute::coro::WavefrontCoroExtensionExecution
   execution() const noexcept override {
@@ -737,7 +761,7 @@ public:
     // scheduler's shared capacity/layout. Any compatible instance can sort
     // the union: neither predecessor identity nor per-boundary calls matter.
     // Luisa still proves identical typed bindings and resident certificates.
-    return "org.psycles.cycles.surface_sort.batch.v1";
+    return _domain.batch;
   }
   [[nodiscard]] bool supports_command_list() const noexcept override {
     return true;
@@ -875,6 +899,146 @@ public:
   }
 };
 
+// Ray sorting consumes only the source queue's gathered frame indices. A
+// skipped dispatch returns the same view and never requests a scene query.
+class MainRaySortHandler final : public IndexedResumeSortHandler {
+  using Prepare = luisa::compute::coro::WavefrontCoroExtensionPrepareContext;
+  using Stage = luisa::compute::coro::WavefrontCoroExtensionStage;
+  using Dispatch = luisa::compute::coro::WavefrontCoroExtensionDispatchContext;
+  using Clock = std::chrono::steady_clock;
+  std::size_t _boundary;
+  luisa::compute::Buffer<luisa::uint2> _snapshot;
+  luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>, luisa::compute::ByteBuffer,
+                           luisa::compute::Buffer<luisa::uint2>, luisa::uint, luisa::uint> _read_keys;
+  bool _checked{};
+  std::uint64_t _sorts{}, _sorted_frames{}, _skips{}, _skipped_frames{};
+  Clock::duration _host_encode{};
+
+public:
+  MainRaySortHandler(Prepare &context, const Stage &stage)
+      : IndexedResumeSortHandler(context, stage, ray_spatial_key_count, 0u,
+                                ray_spatial_key_count, 0u, nullptr, main_ray_sort_domain),
+        _boundary{stage.boundary->index} {
+    using namespace luisa::compute;
+    const auto *verify = std::getenv("PSYCLES_VERIFY_MAIN_RAY_ORDER");
+    if (!verify || std::string_view{verify} != "1") { return; }
+    _snapshot = context.device.create_buffer<luisa::uint2>(context.frame_capacity);
+    Kernel1D read = [this](BufferUInt ids, ByteBufferVar frames, BufferVar<luisa::uint2> out,
+                            UInt count, UInt capacity) {
+      const auto i = dispatch_x();
+      $if(i < count) {
+        const auto slot = ids.read(i);
+        UInt key = ~0u;
+        $if(slot < capacity) { key = frame_key()(i, ids, frames, capacity, ray_spatial_key_count, 0u); };
+        out.write(i, make_uint2(slot, key));
+      };
+    };
+    _read_keys = context.device.compile(read, context.shader_option);
+    _read_keys.set_name("psycles_main_spatial_ray_sort_verify");
+  }
+
+  ~MainRaySortHandler() noexcept override {
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(_host_encode).count();
+    LUISA_INFO("PSYCLES_MAIN_RAY_SORT_JSON={{\"boundary\":{},\"min_frames\":{},"
+               "\"sorted_queues\":{},\"sorted_frames\":{},\"skipped_queues\":{},"
+               "\"skipped_frames\":{},\"host_encode_us\":{}}}",
+               _boundary, main_ray_sort_min_frames, _sorts, _sorted_frames, _skips, _skipped_frames, us);
+  }
+
+private:
+  [[nodiscard]] luisa::compute::BufferView<luisa::uint> verify_sort(
+      const Dispatch &context, luisa::compute::CommandList &commands) noexcept {
+    struct Samples { std::vector<luisa::uint2> before, after; };
+    auto samples = std::make_shared<Samples>();
+    const auto n = context.frame_count;
+    samples->before.resize(n);
+    samples->after.resize(n);
+    const auto out = _snapshot.view(0u, n);
+    const auto capture = [&](auto indices, auto &host) {
+      commands << _read_keys(indices, context.frame_buffer, out, n, context.frame_capacity).dispatch(n)
+               << out.copy_to(host.data());
+    };
+    capture(context.frame_indices, samples->before);
+    auto queued = context;
+    queued.command_list = &commands;
+    const auto sorted = IndexedResumeSortHandler::dispatch_queue(queued);
+    capture(sorted, samples->after);
+    commands.add_callback([samples, capacity = context.frame_capacity, boundary = _boundary] {
+      auto &before = samples->before;
+      auto &after = samples->after;
+      const auto key_less = [](auto a, auto b) { return a.y < b.y; };
+      const auto id_less = [](auto a, auto b) { return a.x < b.x; };
+      const bool ordered = std::is_sorted(after.begin(), after.end(), key_less);
+      // The shared 20-bit key packs a 12-bit origin cell above its direction byte.
+      std::array<bool, (ray_spatial_key_count >> 8u)> origins{};
+      std::array<bool, 256u> directions{};
+      std::size_t changed = 0u, key_before = 0u, key_after = 0u, cell_before = 0u, cell_after = 0u;
+      for (std::size_t i = 0; i < before.size(); ++i) {
+        const unsigned a = before[i].y, b = after[i].y;
+        changed += before[i].x != after[i].x;
+        if (a < ray_spatial_key_count) { origins[a >> 8u] = true; directions[a & 255u] = true; }
+        if (i) {
+          key_before += a == before[i - 1u].y;
+          key_after += b == after[i - 1u].y;
+          cell_before += (a >> 8u) == (before[i - 1u].y >> 8u);
+          cell_after += (b >> 8u) == (after[i - 1u].y >> 8u);
+        }
+      }
+      std::sort(before.begin(), before.end(), id_less);
+      std::sort(after.begin(), after.end(), id_less);
+      bool permutation = true;
+      for (std::size_t i = 0; i < before.size(); ++i) {
+        permutation &= before[i].x == after[i].x && before[i].y == after[i].y &&
+                       before[i].x < capacity && before[i].y < ray_spatial_key_count &&
+                       (i == 0 || before[i].x != before[i-1].x);
+      }
+      LUISA_INFO("PSYCLES_MAIN_RAY_VERIFY_JSON={{\"boundary\":{},\"frames\":{},"
+                 "\"exact_permutation\":{},\"keys_nondecreasing\":{},\"changed_indices\":{},"
+                 "\"adjacent_pairs\":{},\"same_key_before\":{},\"same_key_after\":{},"
+                 "\"same_origin_before\":{},\"same_origin_after\":{},"
+                 "\"distinct_origins\":{},\"distinct_directions\":{}}}",
+                 boundary, before.size(), permutation, ordered, changed, before.size() - 1u,
+                 key_before, key_after, cell_before, cell_after,
+                 std::count(origins.begin(), origins.end(), true),
+                 std::count(directions.begin(), directions.end(), true));
+      LUISA_ASSERT(permutation && ordered, "Main ray sort returned invalid resume indices.");
+    });
+    return sorted;
+  }
+
+public:
+  [[nodiscard]] bool gathers_selected_frames() const noexcept override { return false; }
+  [[nodiscard]] bool gathers_selected_frames_for(unsigned, unsigned) const noexcept override { return false; }
+
+  [[nodiscard]] luisa::compute::BufferView<luisa::uint> dispatch_queue(
+      const Dispatch &context) noexcept override {
+    LUISA_ASSERT(!context.ungathered_scan, "Main ray sort needs gathered resume indices.");
+    if (context.frame_count < main_ray_sort_min_frames) {
+      ++_skips;
+      _skipped_frames += context.frame_count;
+      return context.frame_indices;
+    }
+    const auto begin = Clock::now();
+    auto indices = context.frame_indices;
+    if (_snapshot && !_checked) {
+      _checked = true;
+      if (context.command_list) {
+        indices = verify_sort(context, *context.command_list);
+      } else {
+        auto commands = luisa::compute::CommandList::create(10u);
+        indices = verify_sort(context, commands);
+        context.stream << commands.commit();
+      }
+    } else {
+      indices = IndexedResumeSortHandler::dispatch_queue(context);
+    }
+    _host_encode += Clock::now() - begin;
+    ++_sorts;
+    _sorted_frames += context.frame_count;
+    return indices;
+  }
+};
+
 class SurfaceQueueKeyStageImpl final : public SurfaceQueueKeyStage {
 
 private:
@@ -909,7 +1073,9 @@ public:
           scene->geometry_buffer->read(instance.geometry_index);
       const auto segment =
           scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
-      shader = native.curve_buffer->read(segment.cycles_curve_index)
+      shader = native.curve_buffer
+                   ->read(geometry.cycles_primitive_offset +
+                          curve_segment_curve_index(segment))
                    .shader_id.cast<std::uint32_t>();
     };
     if (_plan.mixed()) {
@@ -976,7 +1142,7 @@ make_surface_sort_handler_with_cache(
         sort::warp_size);
     return nullptr;
   }
-  return luisa::make_unique<SurfaceSortHandler>(
+  return luisa::make_unique<IndexedResumeSortHandler>(
       context, stage, shader_count, partition, static_cast<unsigned>(composite),
       min_sort_frames, std::move(shader_cache));
 }
@@ -995,6 +1161,33 @@ std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept {
   LUISA_ASSERT(count <= std::numeric_limits<std::uint32_t>::max(),
                "Surface queue key range {} exceeds the uint32 scheduler ABI.", count);
   return static_cast<std::uint32_t>(count);
+}
+
+bool supports_main_ray_sort(const luisa::compute::Device &device) noexcept {
+  namespace radix = luisa::compute::coro::radix_sort;
+  return ray_spatial_key_count <= radix::hist_block_size || device.compute_warp_size() == radix::warp_size;
+}
+
+luisa::compute::CoroSuspendExtensionPtr make_main_ray_sort_annotation(UInt spatial_key) noexcept {
+  auto annotation = luisa::compute::coro_annotation(main_ray_sort_schema, 1u);
+  annotation.read("spatial_key", spatial_key);
+  return std::move(annotation).build();
+}
+
+luisa::unique_ptr<luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>
+make_main_ray_sort_handler(
+    luisa::compute::coro::WavefrontCoroExtensionPrepareContext &context,
+    const luisa::compute::coro::WavefrontCoroExtensionStage &stage) noexcept {
+  if (stage.extension->schema() != main_ray_sort_schema) { return nullptr; }
+  if (!supports_main_ray_sort(context.device)) {
+    LUISA_WARNING("Ignoring main spatial ray sort on an unsupported subgroup.");
+    return nullptr;
+  }
+  const auto &binding = stage.binding("spatial_key");
+  LUISA_ASSERT(stage.extension->version() == 1u &&
+                   binding.type() == luisa::compute::Type::of<luisa::uint>() && binding.readable(),
+               "Invalid main spatial ray sort extension binding.");
+  return luisa::make_unique<MainRaySortHandler>(context, stage);
 }
 
 luisa::compute::CoroSuspendExtensionPtr

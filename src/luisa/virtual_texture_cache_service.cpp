@@ -77,13 +77,11 @@ void VirtualTextureCache::Impl::wait_all_upload_fences() noexcept {
       _copy_stream.synchronize();
     }
   }
-  if (_dstorage_ext != nullptr) {
+  if (_dstorage_stream) {
     if (_dstorage_event && _dstorage_event.last_fence() > 0ull) {
       _dstorage_event.synchronize();
     }
-    if (_dstorage_stream) {
-      _dstorage_stream.synchronize();
-    }
+    _dstorage_stream.synchronize();
   }
 }
 
@@ -201,10 +199,8 @@ void VirtualTextureCache::Impl::scan_miss_candidates(
       }
     }
   } else if (source == MissSource::aux_demand) {
-    auto handle_aux_page = [&](std::uint32_t pk) noexcept {
-      const auto primary = aux_demand_hist_read[pk];
-      if (primary == 0u ||
-          (_host_page_table[pk] & vt_page_resident_bit) != 0u) {
+    auto handle_aux_page = [&](std::uint32_t pk, std::uint32_t primary) noexcept {
+      if ((_host_page_table[pk] & vt_page_resident_bit) != 0u) {
         return;
       }
       pool_misses[_pages[pk].pool_index].push_back(
@@ -217,11 +213,37 @@ void VirtualTextureCache::Impl::scan_miss_candidates(
         continue;
       }
       for (std::uint32_t k = 0u; k < 4u; ++k) {
-        handle_aux_page(p + k);
+        const auto pk = p + k;
+        const auto primary = aux_demand_hist_read[pk];
+        if (primary != 0u) {
+          handle_aux_page(pk, primary);
+        }
       }
     }
     for (; p < num_pages; ++p) {
-      handle_aux_page(p);
+      const auto primary = aux_demand_hist_read[p];
+      if (primary != 0u) {
+        handle_aux_page(p, primary);
+      }
+    }
+    if (any_miss_bit) {
+      for (std::uint32_t wi = 0u; wi < bitset_words; ++wi) {
+        std::uint32_t word = miss_bitset_read[wi];
+        if (word == 0u) {
+          continue;
+        }
+        const std::uint32_t base = wi * 32u;
+        while (word != 0u) {
+          const unsigned bit =
+              static_cast<unsigned>(std::countr_zero(word));
+          word &= (word - 1u);
+          const std::uint32_t pk = base + static_cast<std::uint32_t>(bit);
+          if (pk >= num_pages || aux_demand_hist_read[pk] != 0u) {
+            continue;
+          }
+          handle_aux_page(pk, 1u);
+        }
+      }
     }
   } else {
     auto handle_wf_page = [&](std::uint32_t pk, std::uint32_t primary,
@@ -442,9 +464,33 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
     if (misses.empty()) {
       return;
     }
-    out_plan.victim_slots.resize(misses.size());
-    for (std::size_t k = 0u; k < misses.size(); ++k) {
-      out_plan.victim_slots[k] = used_slots++;
+    if (used_slots + misses.size() <= cap && pin_ctx == nullptr) {
+      out_plan.victim_slots.resize(misses.size());
+      for (std::size_t k = 0u; k < misses.size(); ++k) {
+        out_plan.victim_slots[k] = used_slots++;
+      }
+    } else {
+      out_plan.victim_slots.clear();
+      out_plan.victim_slots.reserve(std::min<std::size_t>(misses.size(), cap));
+      for (std::uint32_t s = 0u;
+           s < cap && out_plan.victim_slots.size() < misses.size(); ++s) {
+        const bool inflight =
+            pin_ctx != nullptr && s < pin_ctx->slot_inflight_owner.size() &&
+            pin_ctx->slot_inflight_owner[s] != PoolRuntime::kInvalidAsyncSlot;
+        if (!inflight && host_slots[s] == vt_invalid_page) {
+          out_plan.victim_slots.push_back(s);
+          used_slots = std::max(used_slots, s + 1u);
+        }
+      }
+      if (out_plan.victim_slots.empty()) {
+        if (pool_backpressured_out != nullptr) {
+          *pool_backpressured_out = true;
+        }
+        return;
+      }
+      if (out_plan.victim_slots.size() < misses.size()) {
+        misses.resize(out_plan.victim_slots.size());
+      }
     }
     for (const auto &m : misses) {
       propagate_partners(_pages[m.page].source_index);
@@ -995,7 +1041,7 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
         b.clear();
       }
       for (auto &v : unpinned_candidates) {
-        if (_options.mip_mode == LuisaTextureMipMode::isotropic && !is_aux &&
+        if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode) && !is_aux &&
             v.tier == 3u) {
           const std::uint32_t p = host_slots[v.slot];
           if (p != vt_invalid_page) {
@@ -1142,9 +1188,11 @@ void VirtualTextureCache::Impl::service_misses_impl(
     case MissSource::aux_demand:
       if (_use_pinned_readback) {
         cmd << _aux_demand_hist.view().copy_to(
-            _readback_aux_demand_hist.view());
+                   _readback_aux_demand_hist.view())
+            << _miss_bitset.view().copy_to(_readback_miss_bitset.view());
       } else {
-        cmd << _aux_demand_hist.copy_to(luisa::span{_host_aux_demand_hist});
+        cmd << _aux_demand_hist.copy_to(luisa::span{_host_aux_demand_hist})
+            << _miss_bitset.copy_to(luisa::span{_host_miss_bitset});
       }
       break;
     case MissSource::bitset_only:
@@ -1208,6 +1256,9 @@ void VirtualTextureCache::Impl::service_misses_impl(
         _pinned_ext->flush_range(
             _readback_aux_demand_hist.handle(), 0ull,
             static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
+        _pinned_ext->flush_range(
+            _readback_miss_bitset.handle(), 0ull,
+            static_cast<std::uint64_t>(bitset_words) * sizeof(luisa::uint));
         break;
       case MissSource::bitset_only:
         _pinned_ext->flush_range(
@@ -1237,7 +1288,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
       _use_pinned_readback ? _pinned_slot_epoch_ptr : _host_slot_epoch.data();
 
   bool any_miss_bit = false;
-  if (is_wavefront || source == MissSource::bitset_only) {
+  if (is_wavefront || source == MissSource::bitset_only || is_aux) {
     for (std::uint32_t wi = 0u; wi < bitset_words; ++wi) {
       if (miss_bitset_read[wi] != 0u) {
         any_miss_bit = true;
@@ -1270,8 +1321,13 @@ void VirtualTextureCache::Impl::service_misses_impl(
       CommandList local_clear_cmd;
       CommandList &clear_cmd =
           (wavefront_cmd != nullptr) ? *wavefront_cmd : local_clear_cmd;
-      clear_cmd << _clear_u32_shader(_aux_demand_hist, total_pages)
-                       .dispatch(total_pages);
+      clear_cmd << clear_u32(_aux_demand_hist, total_pages);
+      if (any_miss_bit) {
+        if (!_use_pinned_readback) {
+          std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
+        }
+        clear_cmd << clear_u32(_miss_bitset, bitset_words);
+      }
       if (wavefront_cmd == nullptr) {
         stream << local_clear_cmd.commit();
       }
@@ -1282,8 +1338,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
       CommandList local_clear_cmd;
       CommandList &clear_cmd =
           (wavefront_cmd != nullptr) ? *wavefront_cmd : local_clear_cmd;
-      clear_cmd << _clear_u32_shader(_miss_bitset, bitset_words)
-                       .dispatch(bitset_words);
+      clear_cmd << clear_u32(_miss_bitset, bitset_words);
       if (wavefront_cmd == nullptr) {
         stream << local_clear_cmd.commit();
       }
@@ -1597,14 +1652,18 @@ void VirtualTextureCache::Impl::service_misses_impl(
   CommandList &finalize_cmd =
       (wavefront_cmd != nullptr) ? *wavefront_cmd : local_finalize_cmd;
   if (is_aux) {
-    finalize_cmd << _clear_u32_shader(_aux_demand_hist, total_pages)
-                        .dispatch(total_pages);
+    finalize_cmd << clear_u32(_aux_demand_hist, total_pages);
+    if (any_miss_bit) {
+      if (!_use_pinned_readback) {
+        std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
+      }
+      finalize_cmd << clear_u32(_miss_bitset, bitset_words);
+    }
   } else if (any_miss_bit) {
     if (!_use_pinned_readback) {
       std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
     }
-    finalize_cmd << _clear_u32_shader(_miss_bitset, bitset_words)
-                        .dispatch(bitset_words);
+    finalize_cmd << clear_u32(_miss_bitset, bitset_words);
   }
   bool used_meta_buffers = false;
   if (gpu_state_dirty && pt_upd_count > 0u) {

@@ -1,4 +1,5 @@
 #include "path_kernel_film.h"
+#include "detail/optional_light_passes.h"
 
 #include <utility>
 
@@ -29,8 +30,10 @@ void atomic_accumulate_light_pass(const BufferFloat4 &light_passes,
                                   const UInt &light_pass_base,
                                   LightPassBuffer pass,
                                   const Float3 &value) noexcept {
-  atomic_accumulate_float3(light_passes,
-                           light_pass_base + light_pass_index(pass), value);
+  with_light_storage(light_passes, [&] {
+    atomic_accumulate_float3(light_passes,
+                             light_pass_base + light_pass_index(pass), value);
+  });
 }
 
 void atomic_accumulate_radiance(

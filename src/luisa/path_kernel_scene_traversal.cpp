@@ -2,9 +2,12 @@
 
 #include "curve_ribbon_component.h"
 #include "ooc_accel_cache.h"
+#include "path_kernel_curve_primitive.h"
 #include "path_kernel_shadow_storage.h"
+#include "path_kernel_transitions.h"
 
 #include <psycles/luisa/surface_ray.h>
+#include <luisa/dsl/coro_func.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -20,6 +23,32 @@ Bool ScenePrimitiveIdentity::matches(
 }
 
 namespace {
+
+template<typename Hit>
+[[nodiscard]] std::optional<CurveRibbonProbe> curve_probe(
+    const LuisaSceneData &scene, CurveRibbonProbe::Domain domain,
+    const Var<luisa::compute::Ray> &ray, const Hit &hit,
+    Expr<bool> rejected, CurveRibbonProbe::Field reason = CurveRibbonProbe::excluded) noexcept {
+  if (!scene.curve_profile) { return std::nullopt; }
+  // A deterministic sample of ray/segment pairs, independent of the sampler
+  // and of queue order. A resumed pair is counted again if traversed again.
+  const auto shift = scene.curve_profile_log2;
+  UInt key = as<luisa::uint>(ray->direction().x) ^ as<luisa::uint>(ray->origin().y) ^
+             (hit->prim * 0x9e3779b9u) ^ hit->inst;
+  key = (key ^ (key >> 16u)) * 0x85ebca6bu;
+  key = key ^ (key >> 13u);
+  CurveRibbonProbe probe{
+      *scene.curve_profile, domain, (key >> shift) & (CurveRibbonProbe::shards - 1u),
+      (key & ((1u << shift) - 1u)) == 0u};
+  if (scene.curve_audit && reason == CurveRibbonProbe::excluded) {
+    probe.audit = &*scene.curve_audit;
+    probe.audit_ids.emplace(make_uint2(hit->inst, hit->prim));
+  }
+  $if(probe.sampled & rejected) {
+    probe.add(reason, 1u);
+  };
+  return probe;
+}
 
 void initialize_shadow_intersection(Var<ShadowIntersectionCall> &hit,
                                     Expr<float> miss_distance) noexcept {
@@ -56,6 +85,13 @@ public:
          index < shadow_intersection_batch_capacity; ++index) {
       initialize_shadow_intersection(
           _batch->hits[static_cast<luisa::uint>(index)], miss_distance);
+    }
+  }
+
+  LocalShadowHitStorage(const Var<ShadowIntersectionBatchCall> &prior,
+                        Expr<float> miss_distance) noexcept : LocalShadowHitStorage{miss_distance} {
+    for (std::uint32_t i = 0; i < shadow_intersection_batch_capacity; ++i) {
+      $if(i < prior->count) { _batch->hits[i] = prior->hits[i]; };
     }
   }
 
@@ -190,6 +226,14 @@ public:
                      Expr<float> miss_distance) noexcept
       : _hits{hits}, _max_record_distance{miss_distance} {}
 
+  void restore(Expr<std::uint32_t> count, Expr<std::uint32_t> total) noexcept {
+    _count = count;
+    _total = total;
+    $if(_count == static_cast<std::uint32_t>(shadow_intersection_batch_capacity)) {
+      update_farthest();
+    };
+  }
+
   template <typename Candidate>
   void reduce(Candidate &query_candidate,
               const Var<ShadowIntersectionCall> &intersection,
@@ -286,8 +330,9 @@ private:
         .instance_id = std::move(resolved_instance_id),
         .instance = std::move(instance),
         .primitive_kind = packed & scene_traversal_primitive_kind_mask,
-        .curve_subdivision_level =
-            packed >> scene_traversal_curve_subdivision_shift};
+        .curve_subdivision_level = scene->uniform_curve_tag
+            ? UInt{*scene->uniform_curve_tag}
+            : UInt{packed >> scene_traversal_curve_subdivision_shift}};
   }
 
   [[nodiscard]] TraversalCurveMetadata emit_curve_metadata(
@@ -304,12 +349,9 @@ private:
   [[nodiscard]] CurveControlPoints emit_curve_control_points(
       const std::shared_ptr<LuisaSceneData> &scene,
       const TraversalCurveMetadata &curve) const noexcept {
-    const auto keys = scene->heap->buffer<luisa::float4>(
-        curve.primitive.instance.bindless_base + 1u);
-    return {.before = keys.read(curve.segment.key_before),
-            .begin = keys.read(curve.segment.key_begin),
-            .end = keys.read(curve.segment.key_end),
-            .after = keys.read(curve.segment.key_after)};
+    return load_curve_control_points(
+        scene, curve.primitive.instance.bindless_base,
+        curve.primitive.instance.cycles_object_index, curve.segment);
   }
 
   [[nodiscard]] UInt resolve_material_flags(
@@ -345,13 +387,12 @@ private:
     Bool inside_parallel = true;
     const auto clip_axis = [&](Expr<float> ox, Expr<float> dx,
                                Expr<float> bmin, Expr<float> bmax) noexcept {
-      $if(abs(dx) < 1.0e-12f) {
+      $if(dx == 0.0f) {
         inside_parallel &= (ox >= bmin) & (ox <= bmax);
       }
       $else {
-        const auto inv_d = 1.0f / dx;
-        const auto a = (bmin - ox) * inv_d;
-        const auto b = (bmax - ox) * inv_d;
+        const auto a = (bmin - ox) / dx;
+        const auto b = (bmax - ox) / dx;
         t0 = max(t0, min(a, b));
         t1 = min(t1, max(a, b));
       };
@@ -364,13 +405,19 @@ private:
     return {.hit = hit, .t_enter = t_enter};
   }
 
+  struct ClosestPagingCursor {
+    UInt first_geometry{0u};
+    UInt missing_geometry{ooc_invalid_geometry};
+  };
+
   [[nodiscard]] Var<luisa::compute::CommittedHit>
   trace(const std::shared_ptr<LuisaSceneData> &scene,
         const Var<luisa::compute::Ray> &ray,
         Expr<std::uint32_t> visibility_mask,
         const ScenePrimitiveIdentity &source,
         const ScenePrimitiveIdentity &light,
-        bool has_light_exclusion = true) const noexcept {
+        bool has_light_exclusion = true,
+        ClosestPagingCursor *paging = nullptr) const noexcept {
     if (_plan.primitives.empty()) {
       Var<luisa::compute::CommittedHit> miss;
       miss->inst = surface_ray::invalid_primitive;
@@ -397,20 +444,40 @@ private:
     const bool has_ooc_proxies =
         _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
     const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
+    const auto handle_proxy = [&](luisa::compute::ProceduralCandidate &candidate) {
+      const auto geom = scene->instance_buffer->read(candidate.hit()->inst).geometry_index;
+      if (paging) {
+        $if(geom >= paging->first_geometry) {
+          const auto slab = emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), geom);
+          $if(slab.hit) { paging->missing_geometry = min(paging->missing_geometry, geom); };
+        };
+      } else {
+        const auto slab = emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), geom);
+        $if(slab.hit) { candidate.commit(slab.t_enter); };
+      }
+    };
     const auto handle_procedural =
         [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
           const auto hit = candidate.hit();
           if (_plan.primitives.curves) {
-            const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
-            $if(curve.primitive.primitive_kind == geometry_kind_curve) {
+            auto metadata = emit_primitive_metadata(scene, hit->inst);
+            $if(metadata.primitive_kind == geometry_kind_curve) {
+              const auto segments = scene->heap->buffer<CurveSegmentGpu>(metadata.instance.bindless_base);
+              const TraversalCurveMetadata curve{
+                  .primitive = std::move(metadata), .segment = segments.read(hit->prim)};
               const auto object =
                   curve.primitive.instance.cycles_object_index;
-              const auto primitive = curve.segment.cycles_curve_index;
+              const auto primitive =
+                  curve.primitive.instance.cycles_primitive_offset +
+                  curve_segment_curve_index(curve.segment);
               const auto excluded =
                   has_light_exclusion
                       ? (source.matches(object, primitive) |
                          light.matches(object, primitive))
                       : source.matches(object, primitive);
+              const auto probe = curve_probe(*scene,
+                  has_light_exclusion ? CurveRibbonProbe::shadow : CurveRibbonProbe::main,
+                  ray, hit, excluded);
               $if(!excluded) {
                 // The backend already owns the candidate instance transform.
                 // Consume its native object-space traversal ray directly; its
@@ -419,7 +486,8 @@ private:
                 const auto control_points = emit_curve_control_points(scene, curve);
                 const auto intersection =
                     _ribbons->intersect(object_ray, control_points,
-                                        curve.primitive.curve_subdivision_level);
+                                        curve.primitive.curve_subdivision_level,
+                                        probe ? &*probe : nullptr);
                 $if(intersection.valid) {
                   candidate.commit(intersection.distance);
                 };
@@ -427,19 +495,11 @@ private:
             }
             $else {
               if (has_ooc_proxies) {
-                const auto geom_idx =
-                    scene->instance_buffer->read(hit->inst).geometry_index;
-                const auto slab = emit_ooc_proxy_aabb_test(
-                    scene, candidate.object_ray(), geom_idx);
-                $if(slab.hit) { candidate.commit(slab.t_enter); };
+                handle_proxy(candidate);
               }
             };
           } else if (has_ooc_proxies) {
-            const auto geom_idx =
-                scene->instance_buffer->read(hit->inst).geometry_index;
-            const auto slab = emit_ooc_proxy_aabb_test(
-                scene, candidate.object_ray(), geom_idx);
-            $if(slab.hit) { candidate.commit(slab.t_enter); };
+            handle_proxy(candidate);
           }
         };
 
@@ -543,18 +603,32 @@ private:
             .on_procedural_candidate(handle_procedural));
   }
 
+  static Bool matches_consumed_triangle(Expr<luisa::uint2> previous,
+                                        Expr<luisa::uint> instance, Expr<luisa::uint> primitive) noexcept {
+    return (previous.x == instance) & (previous.y == primitive);
+  }
+
+  struct ShadowGeometryInterval {
+    UInt first;
+    UInt end;
+    UInt retained_count;
+    UInt retained_total;
+  };
+
   [[nodiscard]] Var<ShadowIntersectionSummaryCall> reduce_shadow_candidates(
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum,
-      ShadowHitStorage &hit_storage) const noexcept {
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
+      ShadowHitStorage &hit_storage,
+      const ShadowGeometryInterval *interval = nullptr) const noexcept {
     ShadowBatchReducer reducer{hit_storage, ray->t_max()};
+    if (interval) { reducer.restore(interval->retained_count, interval->retained_total); }
     if (_plan.primitives.empty()) {
       return reducer.summary();
     }
 
-    if (can_use_fast_triangle_shadow(scene)) {
+    if (!interval && can_use_fast_triangle_shadow(scene)) {
       const auto src = resolve_excluded_triangle_identity(scene, source);
       const auto dst = resolve_excluded_triangle_identity(scene, light);
       if (!scene->has_transparent_shadow_materials) {
@@ -563,7 +637,8 @@ private:
               const auto hit = candidate.hit();
               const auto excluded =
                   ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                  ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                  ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                  matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
               $if(!excluded) {
                 candidate.commit();
                 candidate.terminate();
@@ -587,7 +662,8 @@ private:
             const auto hit = candidate.hit();
             const auto excluded =
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               const auto code = opacity_words.read(hit->inst);
               Bool has_transparent = code != 0u;
@@ -645,6 +721,7 @@ private:
             excluded = source.matches(object, primitive) |
                        light.matches(object, primitive);
           }
+          excluded |= matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
           $if(!excluded) {
             if (_plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr) {
               scene->ooc_accel_cache->record_resident_hit(
@@ -692,7 +769,7 @@ private:
           };
         };
     const bool has_ooc_proxies =
-        _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
+        !interval && _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
     const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
     std::optional<UInt> ooc_miss_geom;
     if (has_ooc_proxies) {
@@ -717,25 +794,32 @@ private:
                                            &candidate) noexcept {
       const auto hit = candidate.hit();
       if (_plan.primitives.curves) {
-        const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
-        $if(curve.primitive.primitive_kind == geometry_kind_curve) {
+        auto metadata = emit_primitive_metadata(scene, hit->inst);
+        $if(metadata.primitive_kind == geometry_kind_curve) {
+          const auto segments = scene->heap->buffer<CurveSegmentGpu>(
+              metadata.instance.bindless_base);
+          const TraversalCurveMetadata curve{
+              .primitive = std::move(metadata), .segment = segments.read(hit->prim)};
           const auto object = curve.primitive.instance.cycles_object_index;
-          const auto primitive = curve.segment.cycles_curve_index;
+          const auto primitive =
+              curve.primitive.instance.cycles_primitive_offset +
+              curve_segment_curve_index(curve.segment);
           const auto excluded = source.matches(object, primitive) |
                                 light.matches(object, primitive);
+          const auto probe = curve_probe(*scene, CurveRibbonProbe::shadow, ray, hit, excluded);
           $if(!excluded) {
             const auto object_ray = candidate.object_ray();
             const auto control_points = emit_curve_control_points(scene, curve);
             const auto exact =
                 _ribbons->intersect(object_ray, control_points,
-                                    curve.primitive.curve_subdivision_level);
+                                    curve.primitive.curve_subdivision_level,
+                                    probe ? &*probe : nullptr);
             $if(exact.valid) {
-              const auto material_slot = scene->heap
-                                             ->buffer<luisa::uint>(
-                                                 curve.primitive.instance
-                                                         .bindless_base +
-                                                 4u)
-                                             .read(curve.segment.curve_index);
+              const auto material_slot =
+                  scene->heap
+                      ->buffer<luisa::uint>(
+                          curve.primitive.instance.bindless_base + 4u)
+                      .read(curve_segment_curve_index(curve.segment));
               const auto material_flags = resolve_material_flags(
                   scene, curve.primitive, material_slot);
               Var<ShadowIntersectionCall> intersection;
@@ -760,23 +844,46 @@ private:
       }
     };
 
+    const auto within_interval = [&](auto &&handle, auto &candidate) {
+      if (interval) {
+        const auto g = scene->instance_buffer->read(candidate.hit()->inst).geometry_index;
+        $if((g >= interval->first) & (g < interval->end)) { handle(candidate); };
+      } else {
+        handle(candidate);
+      }
+    };
+    const auto surface_in_range = [&](luisa::compute::SurfaceCandidate &c) {
+      within_interval(handle_surface, c);
+    };
+    const auto procedural_in_range = [&](luisa::compute::ProceduralCandidate &c) {
+      if (interval && _plan.primitives.curves && scene->curve_profile) {
+        const auto hit = c.hit();
+        const auto g = scene->instance_buffer->read(hit->inst).geometry_index;
+        $if((g < interval->first) | (g >= interval->end)) {
+          const auto metadata = emit_primitive_metadata(scene, hit->inst);
+          static_cast<void>(curve_probe(*scene, CurveRibbonProbe::shadow, ray, hit,
+              metadata.primitive_kind == geometry_kind_curve, CurveRibbonProbe::outside_interval));
+        };
+      }
+      within_interval(handle_procedural, c);
+    };
     if (_plan.primitives.triangles && has_procedural) {
       const auto ignored =
           scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-              .on_surface_candidate(handle_surface)
-              .on_procedural_candidate(handle_procedural)
+              .on_surface_candidate(surface_in_range)
+              .on_procedural_candidate(procedural_in_range)
               .trace();
       static_cast<void>(ignored);
     } else if (_plan.primitives.triangles) {
       const auto ignored =
           scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-              .on_surface_candidate(handle_surface)
+              .on_surface_candidate(surface_in_range)
               .trace();
       static_cast<void>(ignored);
     } else {
       const auto ignored =
           scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-              .on_procedural_candidate(handle_procedural)
+              .on_procedural_candidate(procedural_in_range)
               .trace();
       static_cast<void>(ignored);
     }
@@ -825,7 +932,7 @@ private:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
       UInt *ooc_miss_geometry = nullptr) const noexcept {
     const bool cpu_unordered_shadow = is_cpu_scene(scene);
     const bool cpu_occluded_shadow = is_cpu_scene(scene);
@@ -889,7 +996,8 @@ private:
             const auto hit = candidate.hit();
             const auto excluded =
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);
               terminate_opaque_candidate(candidate);
@@ -907,7 +1015,8 @@ private:
         } else {
           const Bool bypass_excl =
               (src.inst == surface_ray::invalid_primitive) &
-              (dst.inst == surface_ray::invalid_primitive);
+              (dst.inst == surface_ray::invalid_primitive) &
+              (previous_triangle.x == surface_ray::invalid_primitive);
           Bool occluded = false;
           $if(bypass_excl & (ray->t_min() == 0.0f)) {
             occluded = scene->accel->intersect_any(
@@ -1048,7 +1157,8 @@ private:
           const auto hit = candidate.hit();
           const auto excluded =
               ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-              ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+              ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+              matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
           $if(!excluded) {
             if (_plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr) {
               scene->ooc_accel_cache->record_resident_hit(
@@ -1089,16 +1199,20 @@ private:
             const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
             $if(curve.primitive.primitive_kind == geometry_kind_curve) {
               const auto object = curve.primitive.instance.cycles_object_index;
-              const auto primitive = curve.segment.cycles_curve_index;
+              const auto primitive =
+                  curve.primitive.instance.cycles_primitive_offset +
+                  curve_segment_curve_index(curve.segment);
               const auto excluded = source.matches(object, primitive) |
                                     light.matches(object, primitive);
+              const auto probe = curve_probe(*scene, CurveRibbonProbe::shadow, ray, hit, excluded);
               $if(!excluded) {
                 const auto object_ray = candidate.object_ray();
                 const auto control_points =
                     emit_curve_control_points(scene, curve);
                 const auto exact =
                     _ribbons->intersect(object_ray, control_points,
-                                        curve.primitive.curve_subdivision_level);
+                                        curve.primitive.curve_subdivision_level,
+                                        probe ? &*probe : nullptr);
                 $if(exact.valid) {
                   Bool has_transparent = false;
                   if (scene->has_transparent_shadow_materials) {
@@ -1106,7 +1220,7 @@ private:
                         scene->heap
                             ->buffer<luisa::uint>(
                                 curve.primitive.instance.bindless_base + 4u)
-                            .read(curve.segment.curve_index);
+                            .read(curve_segment_curve_index(curve.segment));
                     const auto material_flags = resolve_material_flags(
                         scene, curve.primitive, material_slot);
                     has_transparent =
@@ -1158,7 +1272,8 @@ private:
             const auto hit = candidate.hit();
             const auto excluded =
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);
               terminate_opaque_candidate(candidate);
@@ -1364,12 +1479,17 @@ private:
                 (curve.primitive.primitive_kind == geometry_kind_curve)) {
               const auto object =
                   curve.primitive.instance.cycles_object_index;
-              const auto primitive = curve.segment.cycles_curve_index;
-              $if(!source.matches(object, primitive)) {
+              const auto primitive =
+                  curve.primitive.instance.cycles_primitive_offset +
+                  curve_segment_curve_index(curve.segment);
+              const auto excluded = source.matches(object, primitive);
+              const auto probe = curve_probe(*scene, CurveRibbonProbe::ao, ray, hit, excluded);
+              $if(!excluded) {
                 const auto exact = _ribbons->intersect(
                     candidate.object_ray(),
                     emit_curve_control_points(scene, curve),
-                    curve.primitive.curve_subdivision_level);
+                    curve.primitive.curve_subdivision_level,
+                    probe ? &*probe : nullptr);
                 $if(exact.valid) {
                   occluded = true;
                   candidate.terminate();
@@ -1593,9 +1713,45 @@ public:
   closest(const std::shared_ptr<LuisaSceneData> &scene,
           const Var<luisa::compute::Ray> &ray,
           Expr<std::uint32_t> visibility_mask,
-          const ScenePrimitiveIdentity &source) const noexcept override {
-    return trace(scene, ray, visibility_mask, source,
-                 ScenePrimitiveIdentity::invalid(), false);
+          const ScenePrimitiveIdentity &source,
+          bool page_geometries) const noexcept override {
+    const auto light = ScenePrimitiveIdentity::invalid();
+    if (!page_geometries) {
+      return trace(scene, ray, visibility_mask, source, light, false);
+    }
+
+    Var<luisa::compute::CommittedHit> best;
+    best->inst = surface_ray::invalid_primitive;
+    best->prim = surface_ray::invalid_primitive;
+    best->bary = make_float2(0.0f);
+    best->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
+    best->committed_ray_t = ray->t_max();
+    UInt pending = ooc_invalid_geometry;
+    $loop {
+      // A resumed pass advances beyond pending only if the exact BLAS is
+      // resident for this traversal. A later eviction cannot invalidate a
+      // hit already retained in best.
+      $if((pending == ooc_invalid_geometry) | scene->ooc_accel_cache->is_resident(pending)) {
+        ClosestPagingCursor paging;
+        paging.first_geometry = pending + 1u; // ~0u wraps to the initial geometry 0
+        const auto bounded = make_ray(ray->origin(), ray->direction(), ray->t_min(),
+                                      best->committed_ray_t);
+        const auto hit = trace(scene, bounded, visibility_mask, source, light, false, &paging);
+        $if(!hit->miss() & (best->miss() | (hit->committed_ray_t < best->committed_ray_t))) {
+          best = hit;
+          $if(hit->is_triangle()) {
+            scene->ooc_accel_cache->record_resident_hit(
+                scene->instance_buffer->read(hit->inst).geometry_index);
+          };
+        };
+        pending = paging.missing_geometry;
+        $if(pending == ooc_invalid_geometry) { $break; };
+      };
+      $suspend(path_transition::accel_cache,
+               luisa::compute::coro_stage(luisa::string{ooc_accel_extension_schema})
+                   .read(luisa::string{ooc_accel_extension_binding}, pending));
+    };
+    return best;
   }
 
   Var<luisa::compute::CommittedHit>
@@ -1630,7 +1786,7 @@ public:
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum) const noexcept override {
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum) const noexcept override {
     if (can_use_fast_shadow_collect(scene)) {
       const bool has_ooc_proxies =
           _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
@@ -1639,7 +1795,7 @@ public:
         ooc_miss.emplace(ooc_invalid_geometry);
       }
       const auto state = reduce_triangle_shadow_fast(
-          scene, ray, visibility_mask, source, light, transparent_maximum,
+          scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
           ooc_miss ? &*ooc_miss : nullptr);
       const auto count = state->packed_state & 7u;
       const auto blocked = (state->packed_state >> 5u) & 1u;
@@ -1684,7 +1840,7 @@ public:
     }
     LocalShadowHitStorage storage{ray->t_max()};
     const auto summary = reduce_shadow_candidates(
-        scene, ray, visibility_mask, source, light, transparent_maximum,
+        scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
         storage);
     Var<ShadowIntersectionBatchCall> batch;
     storage.materialize(batch, summary->count, ray->t_max());
@@ -1694,11 +1850,97 @@ public:
     return batch;
   }
 
+  luisa::compute::UInt4 append_shadow_prefix(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
+      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
+      ShadowHitStorage &hits,
+      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
+      Expr<std::uint32_t> total) const noexcept {
+    luisa::compute::UInt4 result =
+        luisa::compute::make_uint4(count, total, shadow_result_ooc_miss, first_geometry);
+    // A nonzero cursor is an outstanding request. Other lanes in this queue
+    // may have been serviced first, or its geometry evicted before resumption.
+    $if((first_geometry == 0u) | scene->ooc_accel_cache->is_resident(first_geometry)) {
+      UInt first_missing = ooc_invalid_geometry;
+      const auto probe = [&](luisa::compute::ProceduralCandidate &candidate) {
+        const auto inst = candidate.hit()->inst;
+        const auto visit_proxy = [&] {
+          const auto g = scene->instance_buffer->read(inst).geometry_index;
+          $if((g >= first_geometry) & (g < first_missing)) {
+            const auto slab = emit_ooc_proxy_aabb_test(scene, candidate.object_ray(), g);
+            $if(slab.hit) { first_missing = g; };
+          };
+        };
+        if (_plan.primitives.curves) {
+          const auto metadata = emit_primitive_metadata(scene, inst);
+          if (scene->curve_profile) {
+            static_cast<void>(curve_probe(*scene, CurveRibbonProbe::shadow, ray, candidate.hit(),
+                metadata.primitive_kind == geometry_kind_curve, CurveRibbonProbe::proxy_probe));
+          }
+          $if(metadata.primitive_kind != geometry_kind_curve) { visit_proxy(); };
+        } else {
+          visit_proxy();
+        }
+      };
+      // Mesh instances are nonopaque. No candidate is committed in the
+      // probe, so traversal sees every proxy intersecting the full ray.
+      static_cast<void>(
+          scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+              .on_procedural_candidate(probe).trace());
+
+      // Both queries run in the same dispatch with the same TLAS. Every
+      // intersected geometry in this interval is resident, across all its
+      // placements. Its hits can be merged exactly once and then evicted.
+      $if(first_missing != first_geometry) {
+        ShadowGeometryInterval interval{.first = first_geometry, .end = first_missing,
+                                        .retained_count = count, .retained_total = total};
+        const auto summary = reduce_shadow_candidates(
+            scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum, hits, &interval);
+        const auto pending = (summary->blocked == 0u) & (first_missing != ooc_invalid_geometry);
+        result = luisa::compute::make_uint4(summary->count, summary->total,
+                            select(summary->blocked, shadow_result_ooc_miss, pending), first_missing);
+      };
+    };
+    return result;
+  }
+
+  luisa::compute::UInt4 collect_shadow_prefix(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
+      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, const ShadowIntersectionBatchStorage &storage,
+      Expr<std::uint32_t> invocation, Expr<std::uint32_t> capacity,
+      Expr<std::uint32_t> first_geometry, Expr<std::uint32_t> count,
+      Expr<std::uint32_t> total) const noexcept override {
+    SoAShadowHitStorage hits{&storage, invocation, capacity};
+    return append_shadow_prefix(scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
+                                hits, first_geometry, count, total);
+  }
+
+  UInt collect_local_shadow_prefix(
+      const std::shared_ptr<LuisaSceneData> &scene,
+      const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
+      const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,
+      Var<ShadowIntersectionBatchCall> &batch) const noexcept override {
+    LocalShadowHitStorage hits{batch, ray->t_max()};
+    const auto progress = append_shadow_prefix(scene, ray, visibility_mask, source, light,
+                                               previous_triangle, transparent_maximum, hits, first_geometry,
+                                               batch->count, batch->total);
+    hits.materialize(batch, progress.x, ray->t_max());
+    batch->count = progress.x;
+    batch->total = progress.y;
+    batch->blocked = progress.z;
+    return progress.w;
+  }
+
   Var<ShadowIntersectionSummaryCall> collect_shadow_summary(
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
-      Expr<std::uint32_t> transparent_maximum,
+      Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
       const ShadowIntersectionBatchStorage &storage,
       Expr<std::uint32_t> storage_invocation,
       Expr<std::uint32_t> storage_capacity,
@@ -1722,7 +1964,7 @@ public:
           };
       if (!scene->has_transparent_shadow_materials) {
         const auto state = reduce_triangle_shadow_fast(
-            scene, ray, visibility_mask, source, light, transparent_maximum,
+            scene, ray, visibility_mask, source, light, previous_triangle, transparent_maximum,
             ooc_miss ? &*ooc_miss : nullptr);
         Var<ShadowIntersectionSummaryCall> result;
         result->count = 0u;
@@ -1784,7 +2026,8 @@ public:
               const auto hit = candidate.hit();
               const auto excluded =
                   ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                  ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                  ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                  matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
               $if(!excluded) {
                 record_resident_hit(hit->inst);
                 $if(max_trans == 0u) {
@@ -1884,7 +2127,8 @@ public:
             const auto hit = candidate.hit();
             const auto excluded =
                 ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);
               $if(max_trans == 0u) {
@@ -2005,7 +2249,7 @@ public:
     }
     SoAShadowHitStorage hits{&storage, storage_invocation, storage_capacity};
     return reduce_shadow_candidates(scene, ray, visibility_mask, source, light,
-                                    transparent_maximum, hits);
+                                    previous_triangle, transparent_maximum, hits);
   }
 };
 

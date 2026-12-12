@@ -263,10 +263,13 @@ luisa_virtual_texture_compression_quality_name(
 }
 
 // Mip level selection mode for texture lookups. `mip0` samples base mip 0 only;
-// `isotropic` computes ray-differential texel footprints and samples trilinearly.
+// `isotropic` computes ray-differential texel footprints and samples trilinearly;
+// `anisotropic` computes the elliptical texel footprint and samples multiple
+// points along the major axis.
 enum class LuisaTextureMipMode : std::uint8_t {
   mip0 = 0,
   isotropic = 1,
+  anisotropic = 2,
 };
 
 enum class LuisaVirtualTextureDStorageMode : std::uint8_t {
@@ -299,8 +302,15 @@ luisa_texture_mip_mode_name(LuisaTextureMipMode mode) noexcept {
     return "mip0";
   case LuisaTextureMipMode::isotropic:
     return "isotropic";
+  case LuisaTextureMipMode::anisotropic:
+    return "anisotropic";
   }
   return "mip0";
+}
+
+[[nodiscard]] constexpr bool
+luisa_texture_mip_mode_uses_mipmaps(LuisaTextureMipMode mode) noexcept {
+  return mode != LuisaTextureMipMode::mip0;
 }
 
 // Bounded-VRAM tiled virtual texture cache and on-demand texture streaming for
@@ -334,9 +344,48 @@ struct LuisaVirtualTextureCacheOptions {
   std::uint32_t preflight_bounces{1u};
   bool preflight_overlap_pso{true};
   LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+  std::uint32_t ptex_max_anisotropy{8u};
+  bool ptex_legacy_compact_derivatives{false};
   LuisaVirtualTextureDStorageMode dstorage_mode{
       LuisaVirtualTextureDStorageMode::off};
   bool dstorage_bypass_os_cache{false};
+};
+
+struct LuisaTextureLodTelemetry {
+  std::uint32_t width{0};
+  std::uint32_t height{0};
+  std::uint64_t primary_hit_count{0};
+  std::uint64_t secondary_hit_count{0};
+  std::uint64_t primary_mismatch_count{0};
+  std::uint64_t secondary_mismatch_count{0};
+  double primary_max_abs_diff{0.0};
+  double secondary_max_abs_diff{0.0};
+  double primary_mean_continuous_lod{0.0};
+  double primary_mean_requested_mip{0.0};
+  double primary_mean_sampled_mip{0.0};
+  double primary_mean_aniso_ratio{1.0};
+  double primary_mean_tap_count{1.0};
+  double secondary_mean_continuous_lod{0.0};
+  double secondary_mean_requested_mip{0.0};
+  double secondary_mean_sampled_mip{0.0};
+  double secondary_mean_aniso_ratio{1.0};
+  double secondary_mean_tap_count{1.0};
+  std::array<std::uint64_t, 16> primary_requested_mip_hist{};
+  std::array<std::uint64_t, 16> primary_sampled_mip_hist{};
+  std::array<std::uint64_t, 16> secondary_requested_mip_hist{};
+  std::array<std::uint64_t, 16> secondary_sampled_mip_hist{};
+  std::vector<float> primary_lod_rgba;
+  std::vector<float> secondary_lod_rgba;
+  std::vector<float> primary_extra_rgba;
+  std::vector<float> secondary_extra_rgba;
+};
+
+using LuisaTextureLodTelemetrySink =
+    std::function<void(const LuisaTextureLodTelemetry &)>;
+
+struct LuisaTextureLodTelemetryRequest {
+  bool capture_per_pixel{true};
+  LuisaTextureLodTelemetrySink callback{};
 };
 
 [[nodiscard]] constexpr bool
@@ -362,6 +411,12 @@ luisa_ooc_accel_storage_mode_name(LuisaOocAccelStorageMode mode) noexcept {
   }
   return "auto";
 }
+
+struct LuisaOocInstancePartitionOptions {
+  bool enabled{true};
+  std::uint32_t max_resident_slots{12u};
+  bool report_stats{false};
+};
 
 // Out-of-core static triangle BLAS cache & streaming manager backed by
 // LuisaCompute's AccelArchiveExt API. Evicted meshes remain represented in TLAS
@@ -464,7 +519,11 @@ struct LuisaPathTracerOptions {
       surface_closure_count_histogram;
   LuisaVirtualTextureCacheOptions virtual_texture_cache{};
   LuisaOocAccelCacheOptions ooc_accel_cache{};
+  LuisaOocInstancePartitionOptions ooc_instance_partition{};
   LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
+  std::uint32_t ptex_max_anisotropy{8u};
+  bool ptex_legacy_compact_derivatives{false};
+  std::optional<LuisaTextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};
 };
@@ -494,5 +553,12 @@ public:
 // overrides onto `config`. CLI binaries call this during startup; library
 // embedders and multi-session processes should configure `config` directly.
 void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept;
+
+[[nodiscard]] std::string
+luisa_compiled_scene_fatal_error(const contract::CompiledScene &scene);
+
+[[nodiscard]] std::optional<std::string>
+luisa_compiled_scene_ooc_partition_stats_json(
+    const contract::CompiledScene &scene);
 
 } // namespace psycles::luisa_backend

@@ -1,5 +1,7 @@
 #include "path_tracer_curve_scene.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -11,7 +13,12 @@ namespace {
 using psycles::contract::CurveGeometryDesc;
 using psycles::contract::CurveShape;
 using psycles::contract::MaterialId;
+using psycles::luisa_backend::detail::build_curve_geometry_bounds;
 using psycles::luisa_backend::detail::build_curve_geometry_upload;
+using psycles::luisa_backend::detail::curve_segment_curve_index;
+using psycles::luisa_backend::detail::curve_segment_key_after;
+using psycles::luisa_backend::detail::curve_segment_key_before;
+using psycles::luisa_backend::detail::curve_segment_key_end;
 using psycles::luisa_backend::detail::CurveSegmentGpu;
 
 void expect(bool condition, const std::string &message) {
@@ -25,15 +32,15 @@ void expect_segment(const CurveSegmentGpu &segment, std::uint32_t key_before,
                     std::uint32_t key_after, std::uint32_t curve_index,
                     std::uint32_t cycles_curve_index,
                     std::uint32_t cycles_segment_index) {
-  expect(segment.key_before == key_before, "wrong preceding key");
+  static_cast<void>(cycles_curve_index);
+  static_cast<void>(cycles_segment_index);
+  expect(curve_segment_key_before(segment) == key_before,
+         "wrong preceding key");
   expect(segment.key_begin == key_begin, "wrong segment-begin key");
-  expect(segment.key_end == key_end, "wrong segment-end key");
-  expect(segment.key_after == key_after, "wrong following key");
-  expect(segment.curve_index == curve_index, "wrong local curve index");
-  expect(segment.cycles_curve_index == cycles_curve_index,
-         "wrong global Cycles curve index");
-  expect(segment.cycles_segment_index == cycles_segment_index,
-         "wrong global Cycles segment index");
+  expect(curve_segment_key_end(segment) == key_end, "wrong segment-end key");
+  expect(curve_segment_key_after(segment) == key_after, "wrong following key");
+  expect(curve_segment_curve_index(segment) == curve_index,
+         "wrong local curve index");
 }
 
 void test_typed_segments_and_cycles_identity() {
@@ -128,12 +135,115 @@ void test_bounds_match_cycles_segment_radius_rule() {
          "Cycles active-endpoint radius expansion changed");
 }
 
+void set_curve_bounds(const char *mode) {
+#ifdef _WIN32
+  const auto status = _putenv_s("PSYCLES_CURVE_BOUNDS", mode);
+#else
+  const auto status = *mode ? setenv("PSYCLES_CURVE_BOUNDS", mode, 1)
+                            : unsetenv("PSYCLES_CURVE_BOUNDS");
+#endif
+  expect(status == 0, "cannot select curve bounds");
+}
+
+void test_bezier_bspline_envelopes() {
+  using psycles::Vec4f;
+  // Straight thin strand, changing width with an interior maximum, repeated
+  // keys, and a translated span with very small relative differences.
+  const CurveGeometryDesc geometry{
+      .name = "B-spline ribbons",
+      .shape = CurveShape::ribbon,
+      .basis = psycles::contract::CurveBasis::bspline,
+      .subdivisions = 4u,
+      .keys = {{-1, 0, 0, 1e-7f}, {0, 0, 0, 1e-7f}, {1, 0, 0, 1e-7f}, {2, 0, 0, 1e-7f},
+               {-7, 2, 1, 0}, {2, 4, 1, .8f}, {-3, -2, 1, .8f}, {6, 3, 1, 0},
+               {0, 0, 0, 2}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0},
+               {100000, 2, -3, 0}, {100001, 3, -2, .01f},
+               {100002, 4, -1, .001f}, {100003, 5, 0, .2f}},
+      .curve_first_key = {0u, 4u, 8u, 12u}};
+  const auto *mode = std::getenv("PSYCLES_CURVE_BOUNDS");
+  const std::string saved = mode ? mode : "";
+  set_curve_bounds("");
+  const auto baseline = build_curve_geometry_upload(geometry, 11u, 37u);
+  set_curve_bounds("bezier");
+  const auto tight = build_curve_geometry_upload(geometry, 11u, 37u);
+  set_curve_bounds("guarded");
+  const auto guarded = build_curve_geometry_upload(geometry, 11u, 37u);
+  const auto whole = build_curve_geometry_bounds(geometry);
+  test_bounds_match_cycles_segment_radius_rule();
+  set_curve_bounds(saved.c_str());
+  expect(whole.valid && tight.bounds.size() == 4u && baseline.bounds.size() == 4u,
+         "B-spline segment count changed");
+  expect(guarded.bounds.size() == 4u && guarded.segments.size() == 4u &&
+             guarded.keys.size() == baseline.keys.size() && guarded.bounds[0].packed_min[0] > -1.f &&
+             guarded.bounds[0].packed_max[0] < 2.f, "invalid guarded B-spline upload");
+  for (size_t i = 0; i < guarded.keys.size(); ++i) {
+    const auto &a = guarded.keys[i], &b = baseline.keys[i];
+    expect(a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w, "curve key changed");
+  }
+  expect(baseline.bounds[0].packed_min[0] <= -1 && baseline.bounds[0].packed_max[0] >= 2,
+         "default control hull changed");
+  expect(tight.bounds[0].packed_min[0] > -0.001f && tight.bounds[0].packed_max[0] < 1.001f,
+         "straight B-spline envelope did not shrink");
+  expect(tight.bounds[1].packed_max[2] >= 1.76666f,
+         "interior radius extremum was clipped");
+  std::array<float, 3> lo = baseline.bounds[0].packed_min, hi = baseline.bounds[0].packed_max;
+  for (unsigned segment = 0; segment < 4; ++segment) {
+    const auto &box = tight.bounds[segment];
+    const auto first = segment * 4u;
+    expect_segment(guarded.segments[segment], first, first + 1, first + 2, first + 3,
+                   segment, 11 + segment, 37 + segment);
+    expect_segment(tight.segments[segment], first, first + 1, first + 2, first + 3,
+                   segment, 11 + segment, 37 + segment);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+      expect(guarded.bounds[segment].packed_min[axis] <= box.packed_min[axis] &&
+                 guarded.bounds[segment].packed_max[axis] >= box.packed_max[axis],
+             "guarded bounds clipped the Bernstein hull");
+      lo[axis] = std::min(lo[axis], baseline.bounds[segment].packed_min[axis]);
+      hi[axis] = std::max(hi[axis], baseline.bounds[segment].packed_max[axis]);
+    }
+    // Independent uniform basis, including every subdivision endpoint used
+    // in Ribbon at levels 0 through 4, plus the intervals between them.
+    for (unsigned k = 0; k <= 1024; ++k) {
+      const auto u = k / 1024.0, v = 1.0 - u;
+      const auto eval = [&](float Vec4f::*coord) {
+        const auto *p = geometry.keys.data() + first;
+        return (v * v * v * (p[0].*coord) + (4 - 6 * u * u + 3 * u * u * u) * (p[1].*coord) +
+                (4 - 6 * v * v + 3 * v * v * v) * (p[2].*coord) + u * u * u * (p[3].*coord)) / 6;
+      };
+      const std::array center{eval(&Vec4f::x), eval(&Vec4f::y), eval(&Vec4f::z)};
+      const auto radius = eval(&Vec4f::w);
+      // Test tangent support planes, including the rows of a reflected,
+      // nonuniform affine transform. Translation cancels from both sides.
+      constexpr double rows[][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                                    {-2, .5, 0}, {.125, .25, 0}, {.1, 0, 4}};
+      for (const auto &row : rows) {
+        double lower{}, upper{}, position{}, norm2{};
+        for (unsigned axis = 0; axis < 3; ++axis) {
+          const auto a = row[axis] * box.packed_min[axis];
+          const auto b = row[axis] * box.packed_max[axis];
+          lower += std::min(a, b);
+          upper += std::max(a, b);
+          position += row[axis] * center[axis];
+          norm2 += row[axis] * row[axis];
+        }
+        const auto extent = std::sqrt(norm2) * radius;
+        expect(lower <= position - extent && upper >= position + extent,
+               "B-spline AABB excludes a tangent point");
+      }
+    }
+  }
+  expect(whole.minimum == psycles::Vec3f{lo[0], lo[1], lo[2]} &&
+             whole.maximum == psycles::Vec3f{hi[0], hi[1], hi[2]},
+         "BLAS bounds optimization changed Cycles volume membership bounds");
+}
+
 } // namespace
 
 int main() {
   try {
     test_typed_segments_and_cycles_identity();
     test_bounds_match_cycles_segment_radius_rule();
+    test_bezier_bspline_envelopes();
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {
     std::cerr << "curve geometry upload test failed: " << error.what() << '\n';

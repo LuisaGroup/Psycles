@@ -1,5 +1,6 @@
 #include "path_kernel_builder.h"
 #include "path_tracer_cycles_svm_emission.h"
+#include "volume_guiding_filter.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_path_state.h>
@@ -233,6 +234,9 @@ volume_guiding_majorant_optical_depth()
         history = volume_guiding_raw.read(
             volume_guiding_raw_base +
             volume_guiding::optical_depth_slot);
+        if (use_epoch_optical_depth_diagnostic()) {
+            history = make_float4(history.z, history.w, 0.0f, 0.0f);
+        }
     }
     return select(
         std::numeric_limits<float>::max(),

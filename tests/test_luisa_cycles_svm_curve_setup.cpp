@@ -66,6 +66,7 @@ bool run(const char *program, const char *backend) {
     instances[i].cycles_object_index = count - 1u - i;
     instances[i].geometry_index = i;
     geometries[i].primitive_kind = geometry_kind_curve;
+    geometries[i].cycles_primitive_offset = curve_setup_primitive_base + i;
     geometries[i].bindless_base = i * geometry_bindless_stride;
     geometries[i].curve_subdivision_level = c.subdivision_level;
     geometries[i].material_offset = i;
@@ -73,7 +74,7 @@ bool run(const char *program, const char *backend) {
     materials[i].cycles_shader_index = i;
     CurveSegmentGpu segment{};
     segment.key_begin = 2u + c.segment;
-    segment.cycles_curve_index = curve_setup_primitive_base + i;
+    segment.curve_index_and_flags = 0u;
     segments.emplace_back(upload(device, stream, std::vector{segment}));
     scene->heap.emplace_on_update(geometries[i].bindless_base, segments.back());
     scene->heap.emplace_on_update(geometries[i].bindless_base + 4u, material_slot);

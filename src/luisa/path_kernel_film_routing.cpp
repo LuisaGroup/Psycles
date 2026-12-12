@@ -1,4 +1,5 @@
 #include "path_kernel_film.h"
+#include "detail/optional_light_passes.h"
 
 #include <array>
 #include <optional>
@@ -44,8 +45,10 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
 
 void PathSampleContext::accumulate_light_pass(UInt pass, Float3 contribution) noexcept {
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
-    atomic_accumulate_float3(invocation.light_passes, invocation.light_pass_base + pass,
-                             contribution);
+    with_light_storage(invocation.light_passes, [&] {
+      atomic_accumulate_float3(invocation.light_passes, invocation.light_pass_base + pass,
+                               contribution);
+    });
     return;
   }
   // Serial scheduling keeps its existing named per-sample fields. No local
@@ -80,10 +83,12 @@ void PathSampleContext::accumulate_emission_or_background(
 void atomic_accumulate_scattered_light_passes(
     const BufferFloat4 &light_passes, UInt light_pass_base,
     Float3 contribution, UInt flags, Float3 diffuse, Float3 glossy, Bool direct) noexcept {
-  route_light_passes(contribution, flags, diffuse, glossy, direct, std::nullopt,
-                     [&](UInt pass, Float3 value) {
-                       atomic_accumulate_float3(light_passes, light_pass_base + pass, value);
-                     });
+  with_light_storage(light_passes, [&] {
+    route_light_passes(contribution, flags, diffuse, glossy, direct, std::nullopt,
+                       [&](UInt pass, Float3 value) {
+                         atomic_accumulate_float3(light_passes, light_pass_base + pass, value);
+                       });
+  });
 }
 
 } // namespace psycles::luisa_backend::detail

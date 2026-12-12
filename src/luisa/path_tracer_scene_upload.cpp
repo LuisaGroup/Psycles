@@ -2,6 +2,7 @@
 
 #include "cycles_shader_identity.h"
 #include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -838,8 +839,12 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     if (scene->ooc_accel_cache) {
         scene->ooc_accel_cache->upload_device_tables(stream);
     }
-    stream << scene->texture_heap.update() << scene->heap.update()
-           << scene->accel.build();
+    if (scene->ooc_instance_partition_cache) {
+        scene->ooc_instance_partition_cache->upload_device_tables(stream);
+    }
+    stream << scene->texture_heap.update() << scene->heap.update();
+    trace_vram("tables_uploaded_pre_tlas", &stream);
+    stream << scene->accel.build();
     if (scene->subsurface_accel) {
         stream << scene->subsurface_accel->build();
     }
@@ -850,6 +855,7 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
         stream << scene->volume_boundary_accel->build();
     }
     stream << synchronize();
+    trace_vram("tlas_build_done", nullptr);
     return {};
 }
 

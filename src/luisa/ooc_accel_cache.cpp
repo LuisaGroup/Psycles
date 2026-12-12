@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "ooc_accel_cache.h"
+#include "detail/cache_queue_trace.h"
 
 #include "path_tracer_internal.h"
 
@@ -27,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -190,6 +192,69 @@ void pad_degenerate_bounds(luisa::float3 &bmin, luisa::float3 &bmax) noexcept {
   return true;
 }
 
+struct CollectShaderKey {
+  bool soa{};
+  bool single_field{};
+  std::size_t field_index{};
+  std::uint64_t layout_hash{};
+  const luisa::compute::CoroFrameDesc *frame_desc{};
+  luisa::uint boundary_index{};
+
+  [[nodiscard]] bool operator==(const CollectShaderKey &rhs) const noexcept =
+      default;
+};
+
+[[nodiscard]] std::uint64_t hash_frame_layout(
+    const luisa::compute::coro::CoroFrameStorageLayout &layout) noexcept {
+  std::uint64_t h = 14695981039346656037ull;
+  h ^= static_cast<std::uint64_t>(layout.frame_stride);
+  h *= 1099511628211ull;
+  h ^= static_cast<std::uint64_t>(layout.has_runtime_capacity() ? 1u : 0u);
+  h *= 1099511628211ull;
+  for (const auto off : layout.field_offsets) {
+    h ^= static_cast<std::uint64_t>(off);
+    h *= 1099511628211ull;
+  }
+  for (const auto st : layout.field_strides) {
+    h ^= static_cast<std::uint64_t>(st);
+    h *= 1099511628211ull;
+  }
+  for (const auto cs : layout.field_capacity_strides) {
+    h ^= static_cast<std::uint64_t>(cs);
+    h *= 1099511628211ull;
+  }
+  return h;
+}
+
+} // namespace
+
+OocImportCapacity ooc_import_capacity(
+    std::uint64_t peak_budget, std::uint64_t current_budget,
+    std::uint64_t current_usage, std::uint64_t cache_budget) noexcept {
+  constexpr std::uint64_t max_batch = 128ull << 20u;
+  constexpr std::uint64_t peak_reserve = 2048ull << 20u;
+  constexpr std::uint64_t live_reserve = 512ull << 20u;
+  OocImportCapacity capacity{
+      .os_hard_cap = std::nullopt,
+      .step_import_cap = cache_budget ? std::min(cache_budget, max_batch)
+                                      : max_batch};
+  peak_budget = std::max(peak_budget, current_budget);
+  if (peak_budget == 0u) {
+    return capacity;
+  }
+  // WDDM can reduce the live budget under pressure. Keep the full allowance
+  // against the peak, and separately reserve space for import/TLAS transients
+  // against the live budget.
+  auto cap = peak_budget - std::min(peak_budget, peak_reserve);
+  if (current_budget != 0u) {
+    cap = std::min(cap, current_budget - std::min(current_budget, live_reserve));
+  }
+  capacity.os_hard_cap = cap;
+  const auto headroom = cap - std::min(cap, current_usage);
+  capacity.step_import_cap = std::min(capacity.step_import_cap, headroom / 2u);
+  return capacity;
+}
+
 void query_os_local_vram(std::uint64_t &out_usage_bytes,
                          std::uint64_t &out_budget_bytes) noexcept {
 #if defined(_WIN32)
@@ -245,41 +310,25 @@ void query_os_local_vram(std::uint64_t &out_usage_bytes,
 #endif
 }
 
-struct CollectShaderKey {
-  bool soa{};
-  bool single_field{};
-  std::size_t field_index{};
-  std::uint64_t layout_hash{};
-  const luisa::compute::CoroFrameDesc *frame_desc{};
-  luisa::uint boundary_index{};
-
-  [[nodiscard]] bool operator==(const CollectShaderKey &rhs) const noexcept =
-      default;
-};
-
-[[nodiscard]] std::uint64_t hash_frame_layout(
-    const luisa::compute::coro::CoroFrameStorageLayout &layout) noexcept {
-  std::uint64_t h = 14695981039346656037ull;
-  h ^= static_cast<std::uint64_t>(layout.frame_stride);
-  h *= 1099511628211ull;
-  h ^= static_cast<std::uint64_t>(layout.has_runtime_capacity() ? 1u : 0u);
-  h *= 1099511628211ull;
-  for (const auto off : layout.field_offsets) {
-    h ^= static_cast<std::uint64_t>(off);
-    h *= 1099511628211ull;
+void trace_vram(std::string_view phase, luisa::compute::Stream *stream) {
+  static const bool enabled = []() noexcept {
+    const char *v = std::getenv("PSYCLES_VRAM_TRACE");
+    return v != nullptr && std::string_view{v} == "1";
+  }();
+  if (!enabled) {
+    return;
   }
-  for (const auto st : layout.field_strides) {
-    h ^= static_cast<std::uint64_t>(st);
-    h *= 1099511628211ull;
+  if (stream != nullptr) {
+    *stream << luisa::compute::synchronize();
   }
-  for (const auto cs : layout.field_capacity_strides) {
-    h ^= static_cast<std::uint64_t>(cs);
-    h *= 1099511628211ull;
-  }
-  return h;
+  std::uint64_t usage_bytes = 0ull;
+  std::uint64_t budget_bytes = 0ull;
+  query_os_local_vram(usage_bytes, budget_bytes);
+  constexpr double kMiB = 1024.0 * 1024.0;
+  LUISA_INFO("[VRAM] {} usage_mib={:.1f} budget_mib={:.1f}", phase,
+             static_cast<double>(usage_bytes) / kMiB,
+             static_cast<double>(budget_bytes) / kMiB);
 }
-
-} // namespace
 
 std::string OocAccelCacheStats::stats_json() const {
   std::uint64_t live_vram = os_vram_usage_bytes;
@@ -295,7 +344,10 @@ std::string OocAccelCacheStats::stats_json() const {
      << ",\"total_geometries\":" << total_geometries
      << ",\"ooc_eligible_geometries\":" << ooc_eligible_geometries
      << ",\"pinned_geometries\":" << pinned_geometries
+     << ",\"required_resident_geometries\":" << required_resident_geometries
      << ",\"initial_resident_geometries\":" << initial_resident_geometries
+     << ",\"host_geometry_full_residency\":"
+     << (host_geometry_full_residency ? "true" : "false")
      << ",\"archive_cache_hits\":" << archive_cache_hits
      << ",\"archive_cache_builds\":" << archive_cache_builds
      << ",\"archive_exports\":" << archive_exports
@@ -366,7 +418,7 @@ struct OocAccelCache::Impl {
     luisa::vector<std::uint32_t> tlas_instances;
     luisa::vector<std::uint32_t> ao_local_instances;
 
-    bool pinned{false};
+    OocGeometryPin pin{OocGeometryPin::none};
     bool resident{false};
     bool ever_evicted{false};
     std::uint64_t last_loaded_step{0ull};
@@ -416,6 +468,8 @@ struct OocAccelCache::Impl {
   luisa::compute::Buffer<luisa::uint> demand_counts_gpu;
   luisa::compute::Buffer<luisa::uint> resident_used_bitset_gpu;
   luisa::compute::Buffer<luisa::uint> aux_demand_counts_gpu;
+  luisa::compute::Buffer<luisa::float3> dummy_positions;
+  luisa::compute::Buffer<luisa::compute::Triangle> dummy_triangles;
   luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>, luisa::uint>
       clear_u32_buffer_shader;
   bool gpu_tables_uploaded{false};
@@ -423,8 +477,11 @@ struct OocAccelCache::Impl {
   std::deque<CollectShaderEntry> collect_shader_cache;
   OocAccelCacheStats stats{};
   std::uint64_t service_step{0ull};
+  CacheQueueTrace queue_trace;
+  bool trace_primary_batch{false};
   std::uint64_t memory_archive_bytes_used{0ull};
   std::uint64_t memory_archive_tick{0ull};
+  std::uint64_t peak_os_budget_bytes{0ull};
 
   Impl(luisa::compute::Device dev, const LuisaOocAccelCacheOptions &opts)
       : device{std::move(dev)}, options{opts},
@@ -485,6 +542,10 @@ struct OocAccelCache::Impl {
         }
       }
     }
+    std::uint64_t init_os_usage = 0ull;
+    std::uint64_t init_os_budget = 0ull;
+    query_os_local_vram(init_os_usage, init_os_budget);
+    peak_os_budget_bytes = init_os_budget;
   }
 
   ~Impl() noexcept {
@@ -718,6 +779,7 @@ struct OocAccelCache::Impl {
                              std::span<const OocAccelGeometryInit> inits) {
     std::lock_guard lock{mutex};
     scene = &target_scene;
+    stats.host_geometry_full_residency = false;
     geometries.clear();
     geometries.resize(inits.size());
     proxy_bounds_host.assign(inits.size() * 2u, luisa::make_float4(0.0f));
@@ -731,6 +793,8 @@ struct OocAccelCache::Impl {
     bool pack_verify_opened = false;
 
     luisa::compute::CommandList proxy_cmds;
+    std::vector<const luisa::float3 *> host_pos_ptrs(inits.size(), nullptr);
+    std::vector<const luisa::compute::Triangle *> host_tri_ptrs(inits.size(), nullptr);
     std::vector<std::uint32_t> uncached;
     uncached.reserve(inits.size());
     const auto kind_sv = luisa::compute::to_string(caps.backend_kind);
@@ -748,6 +812,8 @@ struct OocAccelCache::Impl {
       entry.bounds_min = init.bounds_min;
       entry.bounds_max = init.bounds_max;
       entry.geometry_content_hash = init.geometry_content_hash;
+      host_pos_ptrs[init.geometry_index] = init.host_positions;
+      host_tri_ptrs[init.geometry_index] = init.host_triangles;
       create_proxy_for_entry(entry, proxy_cmds);
       proxy_bounds_host[static_cast<std::size_t>(init.geometry_index) * 2u + 0u] =
           luisa::make_float4(entry.bounds_min, 0.0f);
@@ -864,6 +930,7 @@ struct OocAccelCache::Impl {
     if (!proxy_cmds.empty()) {
       stream << proxy_cmds.commit() << luisa::compute::synchronize();
     }
+    trace_vram("ooc_proxies_built", nullptr);
 
     std::ofstream pack_ofs;
     std::uint64_t pack_write_pos = pack_file_committed_bytes;
@@ -896,6 +963,7 @@ struct OocAccelCache::Impl {
     constexpr std::uint64_t kMaxTrisPerBuildBatch = 4'000'000ull;
     const std::size_t batch_size =
         std::max<std::size_t>(1u, options.build_batch_size);
+    std::size_t batch_idx = 0u;
     for (std::size_t offset = 0u; offset < uncached.size();) {
       std::size_t end = offset;
       std::uint64_t batch_tris = 0u;
@@ -909,6 +977,11 @@ struct OocAccelCache::Impl {
         ++end;
       }
       const auto t_build0 = std::chrono::steady_clock::now();
+      struct BatchTempBuffers {
+        luisa::compute::Buffer<luisa::float3> positions;
+        luisa::compute::Buffer<luisa::compute::Triangle> triangles;
+      };
+      std::vector<BatchTempBuffers> batch_temps;
       luisa::compute::CommandList build_cmds;
       for (std::size_t k = offset; k < end; ++k) {
         const auto g = uncached[k];
@@ -919,13 +992,35 @@ struct OocAccelCache::Impl {
              res.cycles_intersection_positions)
                 ? *res.cycles_intersection_positions
                 : res.positions;
-        res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
+        if (static_cast<bool>(pos_buf) && static_cast<bool>(res.triangles)) {
+          res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
+        } else if (host_pos_ptrs[g] != nullptr && host_tri_ptrs[g] != nullptr &&
+                   entry.vertex_count > 0u && entry.triangle_count > 0u) {
+          auto &tmp = batch_temps.emplace_back();
+          tmp.positions = device.create_buffer<luisa::float3>(entry.vertex_count);
+          tmp.triangles =
+              device.create_buffer<luisa::compute::Triangle>(entry.triangle_count);
+          build_cmds << tmp.positions.copy_from(
+                            luisa::span<const luisa::float3>{
+                                host_pos_ptrs[g], entry.vertex_count})
+                     << tmp.triangles.copy_from(
+                            luisa::span<const luisa::compute::Triangle>{
+                                host_tri_ptrs[g], entry.triangle_count});
+          res.mesh = device.create_mesh(tmp.positions, tmp.triangles, accel_opt);
+        } else {
+          LUISA_ERROR_WITH_LOCATION(
+              "OocAccelCache: missing both GPU and host source buffers for geometry {}.",
+              g);
+        }
         build_cmds << res.mesh.build();
         ++stats.archive_cache_builds;
       }
       if (!build_cmds.empty()) {
         stream << build_cmds.commit() << luisa::compute::synchronize();
       }
+      trace_vram("ooc_batch" + std::to_string(batch_idx) + "_built tris=" +
+                     std::to_string(batch_tris),
+                 nullptr);
       stats.compile_build_ms += steady_ms_since(t_build0);
 
       const auto t_exp0 = std::chrono::steady_clock::now();
@@ -1019,6 +1114,13 @@ struct OocAccelCache::Impl {
         res.mesh = luisa::compute::Mesh{};
       }
       stats.compile_export_ms += steady_ms_since(t_exp0);
+      if (!batch_temps.empty()) {
+        stream << luisa::compute::synchronize();
+        batch_temps.clear();
+      }
+      trace_vram("ooc_batch" + std::to_string(batch_idx) + "_exported_released",
+                 &stream);
+      ++batch_idx;
       offset = end;
     }
 
@@ -1034,9 +1136,50 @@ struct OocAccelCache::Impl {
     }
 
     stream << luisa::compute::synchronize();
+    trace_vram("ooc_all_done", nullptr);
   }
 
-  void import_geometries_batch_unlocked(
+  void ensure_dummy_mesh_buffers() noexcept {
+    if (dummy_positions && dummy_triangles) {
+      return;
+    }
+    dummy_positions = device.create_buffer<luisa::float3>(3u);
+    dummy_triangles = device.create_buffer<luisa::compute::Triangle>(1u);
+  }
+
+  [[nodiscard]] static bool has_geometry_source_buffers(
+      const GeometryEntry &entry, const GeometryResource &res) noexcept {
+    const bool use_cycles_pos =
+        entry.use_cycles_intersection_positions &&
+        static_cast<bool>(res.cycles_intersection_positions);
+    const auto &pos_buf =
+        use_cycles_pos ? *res.cycles_intersection_positions : res.positions;
+    return static_cast<bool>(pos_buf) && static_cast<bool>(res.triangles);
+  }
+
+  bool create_import_mesh_unlocked(
+      GeometryEntry &entry, GeometryResource &res,
+      const luisa::compute::AccelOption &accel_opt) noexcept {
+    if (has_geometry_source_buffers(entry, res)) {
+      const auto &pos_buf =
+          (entry.use_cycles_intersection_positions &&
+           res.cycles_intersection_positions)
+              ? *res.cycles_intersection_positions
+              : res.positions;
+      res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
+      return true;
+    }
+    if (!caps.requires_geometry_rebind &&
+        (entry.has_memory_archive || entry.has_disk_archive)) {
+      ensure_dummy_mesh_buffers();
+      res.mesh = device.create_mesh(dummy_positions, dummy_triangles, accel_opt);
+      return false;
+    }
+    res.mesh = {};
+    return false;
+  }
+
+  void import_geometries_chunk_unlocked(
       std::span<const std::uint32_t> geom_indices,
       luisa::compute::Stream &stream) noexcept {
     if (scene == nullptr || geom_indices.empty()) {
@@ -1069,12 +1212,13 @@ struct OocAccelCache::Impl {
         continue;
       }
       auto &res = scene->geometries[g];
-      const auto &pos_buf =
-          (entry.use_cycles_intersection_positions &&
-           res.cycles_intersection_positions)
-              ? *res.cycles_intersection_positions
-              : res.positions;
-      res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
+      const bool has_source = create_import_mesh_unlocked(entry, res, accel_opt);
+      if (!res.mesh) {
+        LUISA_ERROR_WITH_LOCATION(
+            "OocAccelCache: cannot create import mesh for geometry {} (missing both source buffers and archive).",
+            g);
+      }
+      static_cast<void>(has_source);
       const auto item_desc = make_desc(entry);
       const auto item_binding =
           luisa::compute::make_accel_archive_geometry_binding(res.mesh);
@@ -1191,6 +1335,11 @@ struct OocAccelCache::Impl {
     if (!build_only_indices.empty()) {
       luisa::compute::CommandList rebuild_cmds;
       for (const auto g : build_only_indices) {
+        if (!has_geometry_source_buffers(geometries[g], scene->geometries[g])) {
+          LUISA_ERROR_WITH_LOCATION(
+              "OocAccelCache: fallback BLAS rebuild requested for geometry {} after source mesh buffers were released.",
+              g);
+        }
         rebuild_cmds << scene->geometries[g].mesh.build();
         ++stats.fallback_rebuilds;
       }
@@ -1221,19 +1370,49 @@ struct OocAccelCache::Impl {
     stats.import_ms += steady_ms_since(t0);
   }
 
+  void import_geometries_batch_unlocked(
+      std::span<const std::uint32_t> geom_indices,
+      luisa::compute::Stream &stream) noexcept {
+    if (scene == nullptr || geom_indices.empty()) {
+      return;
+    }
+    constexpr std::uint64_t kMaxImportChunkBytes = 128ull << 20u;
+    std::size_t pos = 0u;
+    while (pos < geom_indices.size()) {
+      std::size_t end = pos;
+      std::uint64_t chunk_bytes = 0ull;
+      while (end < geom_indices.size()) {
+        const auto g = geom_indices[end];
+        const std::uint64_t sz =
+            (g < geometries.size()) ? geometries[g].unpacked_as_size : 0ull;
+        if (end > pos && chunk_bytes + sz > kMaxImportChunkBytes) {
+          break;
+        }
+        chunk_bytes += sz;
+        ++end;
+      }
+      import_geometries_chunk_unlocked(geom_indices.subspan(pos, end - pos),
+                                       stream);
+      if (pos > 0u || end < geom_indices.size()) {
+        stream << luisa::compute::synchronize();
+      }
+      pos = end;
+    }
+  }
+
   void import_geometry_unlocked(GeometryEntry &entry, GeometryResource &res,
                                 luisa::compute::Stream &stream) noexcept {
     if (entry.resident) {
       return;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    const auto &pos_buf =
-        (entry.use_cycles_intersection_positions &&
-         res.cycles_intersection_positions)
-            ? *res.cycles_intersection_positions
-            : res.positions;
     const auto accel_opt = static_scene_accel_option();
-    res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
+    const bool has_source = create_import_mesh_unlocked(entry, res, accel_opt);
+    if (!res.mesh) {
+      LUISA_ERROR_WITH_LOCATION(
+          "OocAccelCache: cannot create import mesh for geometry {} (missing both source buffers and archive).",
+          entry.geometry_index);
+    }
 
     luisa::compute::AccelArchiveImportOptions import_opts{};
     import_opts.verify_payload_checksum = options.verify_checksum;
@@ -1309,6 +1488,11 @@ struct OocAccelCache::Impl {
     }
 
     if (!imported) {
+      if (!has_source) {
+        LUISA_ERROR_WITH_LOCATION(
+            "OocAccelCache: fallback BLAS rebuild requested for geometry {} after source mesh buffers were released.",
+            entry.geometry_index);
+      }
       stream << res.mesh.build() << luisa::compute::synchronize();
       ++stats.fallback_rebuilds;
     }
@@ -1380,18 +1564,68 @@ struct OocAccelCache::Impl {
     stats.tlas_rebuild_ms += steady_ms_since(t0);
   }
 
+  [[nodiscard]] bool can_admit_all_with_host_backing(
+      LuisaSceneData &target_scene) const noexcept {
+    const char *setting = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
+    if (!setting || std::string_view{setting} != "1") {
+      return false;
+    }
+    const auto *geometry = target_scene.cycles_svm
+                               ? target_scene.cycles_svm->geometry.get()
+                               : nullptr;
+    if (!geometry || !geometry->host_backed_bytes ||
+        stats.ooc_eligible_geometries == 0u) {
+      return false;
+    }
+
+    // Charge the complete set, including required pins, to the configured
+    // BLAS budget plus only the SVM bytes actually moved out of local memory.
+    const auto total = stats.total_unpacked_blas_bytes;
+    const auto credit_needed = total - std::min(total, options.gpu_budget_bytes);
+    const auto incoming = total - std::min(total, stats.resident_blas_bytes);
+    std::uint64_t usage = 0u, budget = 0u;
+    query_os_local_vram(usage, budget);
+    const auto cap = ooc_import_capacity(peak_os_budget_bytes, budget, usage,
+                                         options.gpu_budget_bytes)
+                         .os_hard_cap.value_or(0ull);
+    std::uint64_t device_local{}, host{};
+    if (!query_vulkan_render_budget(target_scene.device, device_local, host)) {
+      return false;
+    }
+    const auto headroom = std::min(device_local, cap - std::min(cap, usage));
+    // At this point the instance pages, main TLAS and wavefront queues have
+    // yet to be allocated. Reserve space for them on top of the OS guard.
+    const auto scene_reserve = target_scene.ooc_post_geometry_reserve;
+    const bool admit = budget && usage &&
+                       credit_needed <= geometry->host_backing_credit &&
+                       headroom >= scene_reserve &&
+                       incoming <= headroom - scene_reserve;
+    LUISA_INFO("OocAccelCache: host_backed_bytes={} credit_granted_bytes={} credit_needed_bytes={} "
+               "incoming_blas_bytes={} os_usage_bytes={} os_budget_bytes={} "
+               "os_cap_bytes={} scene_reserve_bytes={} admit_all={}",
+               geometry->host_backed_bytes, geometry->host_backing_credit, credit_needed, incoming, usage,
+               budget, cap, scene_reserve, admit);
+    return admit;
+  }
+
   void prepare_initial_residency(LuisaSceneData &target_scene,
                                  luisa::compute::Stream &stream) {
     std::lock_guard lock{mutex};
     scene = &target_scene;
+    stats.host_geometry_full_residency = false;
     std::uint64_t pinned_count = 0ull;
     std::vector<std::uint32_t> init_indices;
     init_indices.reserve(geometries.size());
     std::vector<bool> planned(geometries.size(), false);
     std::uint64_t planned_bytes = 0ull;
 
+    stats.required_resident_geometries = 0u;
     for (auto &entry : geometries) {
-      if (options.pin_auxiliary_geometries && entry.pinned) {
+      if (entry.pin == OocGeometryPin::required ||
+          (options.pin_auxiliary_geometries && entry.pin == OocGeometryPin::auxiliary)) {
+        if (entry.pin == OocGeometryPin::required) {
+          ++stats.required_resident_geometries;
+        }
         ++pinned_count;
         init_indices.push_back(entry.geometry_index);
         planned[entry.geometry_index] = true;
@@ -1404,27 +1638,52 @@ struct OocAccelCache::Impl {
             ? (stats.total_geometries - pinned_count)
             : 0ull;
 
+    // Use the credit only when it eliminates regular mesh paging entirely.
+    // Otherwise retain the usual warm-up limit and demand eviction policy.
+    const bool admit_all = can_admit_all_with_host_backing(target_scene);
     std::uint32_t warmed_ooc = 0u;
     for (auto &entry : geometries) {
-      if (warmed_ooc >= options.initial_resident_limit) {
+      if (!admit_all && warmed_ooc >= options.initial_resident_limit) {
         break;
       }
       if (planned[entry.geometry_index] || entry.resident) {
         continue;
       }
-      if (stats.resident_blas_bytes + planned_bytes + entry.unpacked_as_size <=
-          options.gpu_budget_bytes) {
+      if (admit_all ||
+          stats.resident_blas_bytes + planned_bytes + entry.unpacked_as_size <=
+              options.gpu_budget_bytes) {
         init_indices.push_back(entry.geometry_index);
         planned[entry.geometry_index] = true;
         planned_bytes += entry.unpacked_as_size;
         ++warmed_ooc;
       }
     }
+    {
+      char plan_buf[192];
+      std::snprintf(
+          plan_buf, sizeof(plan_buf),
+          "ooc_init_residency_plan pinned=%llu total_init=%zu planned_mib=%.1f",
+          static_cast<unsigned long long>(pinned_count), init_indices.size(),
+          static_cast<double>(planned_bytes) / (1024.0 * 1024.0));
+      trace_vram(plan_buf, nullptr);
+    }
     if (!init_indices.empty()) {
       import_geometries_batch_unlocked(init_indices, stream);
     }
     stats.initial_resident_geometries = static_cast<std::uint64_t>(init_indices.size());
     stream << luisa::compute::synchronize();
+    // Freeze the shader choice before TLAS emplacement. A normal warm-up,
+    // manual pin or temporary eager restore must never switch a paging scene
+    // to non-paging shaders. No demand service can evict a mesh in this mode.
+    stats.host_geometry_full_residency =
+        admit_all && stats.initial_resident_geometries == stats.total_geometries &&
+        stats.resident_blas_bytes == stats.total_unpacked_blas_bytes &&
+        std::all_of(geometries.begin(), geometries.end(), [&](const auto &entry) {
+          const auto g = entry.geometry_index;
+          return entry.resident && g < resident_flags_host.size() &&
+                 resident_flags_host[g] != 0u && g < target_scene.geometries.size() &&
+                 target_scene.geometries[g].mesh;
+        });
   }
 
   void upload_device_tables(luisa::compute::Stream &stream) {
@@ -1550,17 +1809,29 @@ struct OocAccelCache::Impl {
       return a < b;
     });
 
+    std::uint64_t os_usage_bytes = 0ull;
+    std::uint64_t os_budget_bytes = 0ull;
+    query_os_local_vram(os_usage_bytes, os_budget_bytes);
+    if (os_budget_bytes > peak_os_budget_bytes) {
+      peak_os_budget_bytes = os_budget_bytes;
+    }
+    const auto capacity = ooc_import_capacity(peak_os_budget_bytes, os_budget_bytes,
+                                              os_usage_bytes, options.gpu_budget_bytes);
+    const auto os_hard_cap = capacity.os_hard_cap.value_or(0ull);
+    const auto step_import_cap = capacity.step_import_cap;
+
     const std::size_t max_imports =
         std::max<std::size_t>(1u, options.max_imports_per_step);
     if (missing.size() > max_imports) {
       missing.resize(max_imports);
     }
-    if (options.gpu_budget_bytes > 0ull && missing.size() > 1u) {
+    // Admit one indivisible geometry even when it exceeds the batch limit.
+    if (missing.size() > 1u) {
       std::uint64_t cumulative = geometries[missing[0]].unpacked_as_size;
       std::size_t keep = 1u;
       while (keep < missing.size()) {
         const std::uint64_t next_sz = geometries[missing[keep]].unpacked_as_size;
-        if (cumulative + next_sz > options.gpu_budget_bytes) {
+        if (cumulative + next_sz > step_import_cap) {
           break;
         }
         cumulative += next_sz;
@@ -1604,22 +1875,32 @@ struct OocAccelCache::Impl {
       incoming_bytes += geometries[g].unpacked_as_size;
     }
 
+    const std::uint64_t hard_cap_bytes =
+        (options.gpu_budget_bytes > 0ull)
+            ? std::max<std::uint64_t>(options.gpu_budget_bytes * 2ull,
+                                      options.gpu_budget_bytes + (512ull << 20u))
+            : std::numeric_limits<std::uint64_t>::max();
+
     // Select GDSF victims when incoming + resident exceeds budget.
     std::vector<std::uint32_t> victims;
     std::uint64_t planned_free_bytes = 0ull;
     std::vector<bool> chosen_victim(geometries.size(), false);
-    const auto select_victim = [&](bool respect_soft_pin) -> std::int64_t {
+    const auto select_victim = [&](bool respect_soft_pin,
+                                   bool respect_thrash_pin,
+                                   bool allow_pinned) -> std::int64_t {
       std::int64_t best_idx = -1;
       double best_score = -1.0;
       for (std::size_t g = 0u; g < geometries.size(); ++g) {
         const auto &cand = geometries[g];
-        if (!cand.resident || chosen_victim[g] || demanded_now[g]) {
+        if (!cand.resident || chosen_victim[g] || demanded_now[g] ||
+            cand.pin == OocGeometryPin::required) {
           continue;
         }
-        if (options.pin_auxiliary_geometries && cand.pinned) {
+        if (!allow_pinned && options.pin_auxiliary_geometries &&
+            cand.pin == OocGeometryPin::auxiliary) {
           continue;
         }
-        if (service_step < cand.thrash_pin_until) {
+        if (respect_thrash_pin && service_step < cand.thrash_pin_until) {
           continue;
         }
         if (respect_soft_pin &&
@@ -1648,13 +1929,62 @@ struct OocAccelCache::Impl {
 
     while (stats.resident_blas_bytes + incoming_bytes - planned_free_bytes >
            options.gpu_budget_bytes) {
-      std::int64_t v = select_victim(true);
+      std::int64_t v = select_victim(true, true, false);
       if (v < 0 && !thrash_detected) {
-        v = select_victim(false);
+        v = select_victim(false, true, false);
       }
       if (v < 0) {
         // Co-residency guard: all other resident meshes are currently active or
-        // thrash-pinned; allow temporary co-residency over budget for progress.
+        // thrash-pinned; allow temporary co-residency over soft budget.
+        break;
+      }
+      const auto vg = static_cast<std::uint32_t>(v);
+      chosen_victim[vg] = true;
+      victims.push_back(vg);
+      planned_free_bytes += geometries[vg].unpacked_as_size;
+    }
+
+    // Hard VRAM cap guard: never let thrash-pinning expand resident BLASes past
+    // physical OS VRAM budget or twice the configured OOC budget.
+    const std::uint64_t os_emergency_cap =
+        (capacity.os_hard_cap.has_value()) ? (os_hard_cap + (256ull << 20u)) : 0ull;
+    const std::uint64_t os_evict_floor =
+        (os_emergency_cap > 0ull && os_usage_bytes > os_emergency_cap)
+            ? (256ull << 20u)
+            : (options.gpu_budget_bytes > 0ull
+                   ? std::min<std::uint64_t>(
+                         options.gpu_budget_bytes,
+                         std::max<std::uint64_t>(options.gpu_budget_bytes / 2ull,
+                                                 512ull << 20u))
+                   : (512ull << 20u));
+    const auto over_hard_ceiling = [&]() noexcept {
+      if (stats.resident_blas_bytes + incoming_bytes <= planned_free_bytes) {
+        return false;
+      }
+      const std::uint64_t projected_resident =
+          stats.resident_blas_bytes + incoming_bytes - planned_free_bytes;
+      if (projected_resident > hard_cap_bytes) {
+        return true;
+      }
+      if (capacity.os_hard_cap.has_value() &&
+          projected_resident > os_evict_floor &&
+          (os_usage_bytes + incoming_bytes > os_hard_cap + planned_free_bytes)) {
+        return true;
+      }
+      return false;
+    };
+    while (over_hard_ceiling()) {
+      std::int64_t v = select_victim(false, false, false);
+      if (v < 0) {
+        v = select_victim(false, false, true);
+      }
+      if (v < 0) {
+        // The remaining handles must stay resident. Retry lower-priority
+        // demands on later passes rather than importing the entire batch.
+        while (missing.size() > 1u && over_hard_ceiling()) {
+          incoming_bytes -= geometries[missing.back()].unpacked_as_size;
+          missing.pop_back();
+        }
         break;
       }
       const auto vg = static_cast<std::uint32_t>(v);
@@ -1669,6 +1999,20 @@ struct OocAccelCache::Impl {
     // proxies, batch-release BLAS backing geometry on backends that require
     // explicit sync (HIP), destroy victim Mesh objects, batch-import incoming
     // meshes, and rebuild dirty TLASes ONCE.
+    if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
+        vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
+      LUISA_INFO(
+          "[VRAM] ooc_service step={} missing={} incoming_mib={:.1f} victims={} "
+          "free_mib={:.1f} resident_mib={:.1f} os_usage_mib={:.1f} "
+          "os_hard_cap_mib={:.1f} auxiliary={}",
+          service_step, missing.size(),
+          static_cast<double>(incoming_bytes) / (1024.0 * 1024.0),
+          victims.size(),
+          static_cast<double>(planned_free_bytes) / (1024.0 * 1024.0),
+          static_cast<double>(stats.resident_blas_bytes) / (1024.0 * 1024.0),
+          static_cast<double>(os_usage_bytes) / (1024.0 * 1024.0),
+          static_cast<double>(os_hard_cap) / (1024.0 * 1024.0), from_aux);
+    }
     bool touched_main = false;
     bool touched_ao = false;
     if (!victims.empty()) {
@@ -1695,6 +2039,7 @@ struct OocAccelCache::Impl {
       for (const auto vg : victims) {
         scene->geometries[vg].mesh = luisa::compute::Mesh{};
       }
+      stream << luisa::compute::synchronize();
       stats.evict_ms += steady_ms_since(t_ev0);
     }
 
@@ -1812,7 +2157,8 @@ OocAccelCache::~OocAccelCache() noexcept = default;
 bool OocAccelCache::supported() const noexcept { return _impl->supported; }
 
 bool OocAccelCache::has_ooc_geometries() const noexcept {
-  return _impl->supported && _impl->stats.ooc_eligible_geometries > 0ull;
+  return _impl->supported && _impl->stats.ooc_eligible_geometries > 0ull &&
+         !_impl->stats.host_geometry_full_residency;
 }
 
 const LuisaOocAccelCacheOptions &OocAccelCache::options() const noexcept {
@@ -1825,11 +2171,21 @@ void OocAccelCache::build_and_archive_all(
   _impl->build_and_archive_all(scene, stream, inits);
 }
 
-void OocAccelCache::pin_geometry(std::uint32_t geometry_index) noexcept {
+void OocAccelCache::pin_geometry(std::uint32_t geometry_index, OocGeometryPin pin) noexcept {
   std::lock_guard lock{_impl->mutex};
   if (geometry_index < _impl->geometries.size()) {
-    _impl->geometries[geometry_index].pinned = true;
+    auto &current = _impl->geometries[geometry_index].pin;
+    current = std::max(current, pin);
   }
+}
+
+bool OocAccelCache::has_archive(std::uint32_t geometry_index) const noexcept {
+  std::lock_guard lock{_impl->mutex};
+  if (geometry_index >= _impl->geometries.size()) {
+    return false;
+  }
+  const auto &entry = _impl->geometries[geometry_index];
+  return entry.has_memory_archive || entry.has_disk_archive;
 }
 
 void OocAccelCache::prepare_initial_residency(LuisaSceneData &scene,
@@ -1876,7 +2232,8 @@ void OocAccelCache::ensure_all_resident_eager(LuisaSceneData &scene) {
 
 void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
   std::lock_guard lock{_impl->mutex};
-  if (!_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
+  if (_impl->stats.host_geometry_full_residency ||
+      !_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
     return;
   }
   const auto n = _impl->geometries.size();
@@ -1899,6 +2256,19 @@ void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
     demands[i] = {static_cast<std::uint32_t>(i), _impl->demand_counts_host[i]};
     any_nonzero |= (_impl->demand_counts_host[i] != 0u);
   }
+  if (_impl->trace_primary_batch) {
+    std::uint64_t valid_count = 0u;
+    std::uint32_t printed = 0u;
+    for (const auto &[id, count] : demands) {
+      valid_count += count;
+      if (count && printed < 8u) {
+        LUISA_INFO("OOC queue demand geometry={} count={} resident={}", id, count,
+                   _impl->resident_flags_host[id]);
+        ++printed;
+      }
+    }
+    LUISA_INFO("OOC queue valid demand count={}", valid_count);
+  }
   if (any_nonzero) {
     _impl->service_demands_locked(stream, demands, false);
   } else {
@@ -1915,7 +2285,8 @@ void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
 
 void OocAccelCache::service_aux_misses(luisa::compute::Stream &stream) {
   std::lock_guard lock{_impl->mutex};
-  if (!_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
+  if (_impl->stats.host_geometry_full_residency ||
+      !_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
     return;
   }
   const auto n = _impl->geometries.size();
@@ -2026,6 +2397,7 @@ void OocAccelCache::encode_wavefront_filter_ready(
 void OocAccelCache::dispatch_wavefront_collect(
     const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) {
+  _impl->trace_primary_batch = _impl->queue_trace.dispatch("BLAS", ctx);
   if (ctx.command_list != nullptr && !ctx.command_list->empty()) {
     ctx.stream << ctx.command_list->commit();
   }

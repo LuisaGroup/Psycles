@@ -6,6 +6,10 @@
 
 namespace psycles::luisa_backend::detail {
 
+// Diagnostic for measuring pixel/sample scheduling independently of Cycles'
+// online optical-depth proposal. Selected when the session shaders are built.
+[[nodiscard]] bool use_epoch_optical_depth_diagnostic() noexcept;
+
 using VolumeGuidingFilterXShader =
     luisa::compute::Shader2D<
         luisa::compute::Buffer<luisa::float4>,

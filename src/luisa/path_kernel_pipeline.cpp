@@ -11,6 +11,7 @@
 #include "path_kernel_transitions.h"
 #include "path_tracer_cycles_svm_surface.h"
 #include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_closure.h>
@@ -19,11 +20,13 @@
 #include <psycles/sampling/light_distribution.h>
 
 #include <charconv>
+#include <cstdlib>
 #include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <luisa/core/logging.h>
 #include <luisa/dsl/coro_func.h>
 
 namespace psycles::luisa_backend::detail {
@@ -225,7 +228,7 @@ void emit_serial_path_program(
 }
 
 void emit_per_sample_path_program(
-    const PathKernelConfig &config, PathCoroutineCutPolicy cut_policy,
+    const PathKernelConfig &config, PathCoroutineCutPolicy cut_policy, WavefrontPixelOrder order,
     const BufferFloat4 &combined, const BufferFloat4 &normal,
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
@@ -235,20 +238,47 @@ void emit_per_sample_path_program(
     const Var<RenderKernelParameters> &parameters) noexcept {
   UInt pixel;
   UInt sub_spp_index;
-  if (cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
-      (config.enable_virtual_texture_cache ||
-       config.enable_ooc_accel_cache) &&
-      !config.path_trace_enabled) {
-    // 128x128 serpentine screen-tile ordering keeps active wavefront samples
-    // spatially coherent to shrink the simultaneous virtual-texture working set.
+  if (order.edge) {
+    const auto size = luisa::compute::dispatch_size();
+    const UInt pixels = size.x * size.y;
+    const UInt linear = luisa::compute::dispatch_z() * pixels +
+                        luisa::compute::dispatch_y() * size.x + dispatch_x();
+    const auto [local_pixel, sample] = decode_wavefront_tile_work<UInt>(
+        linear, pixels, size.z, order.mode == WavefrontPixelOrder::drain_spp);
+    const auto local_y = local_pixel / size.x;
+    const auto local_x = local_pixel - local_y * size.x;
+    const auto stride = parameters.window_width;
+    const auto origin = parameters.wavefront_tile_first_pixel;
+    const auto reverse = ((origin / stride / order.edge) & 1u) != 0u;
+    const auto x = ite(reverse, size.x - 1u - local_x, local_x);
+    pixel = origin + local_y * stride + x;
+    sub_spp_index = sample;
+  } else if (order.mode == WavefrontPixelOrder::tile_spp ||
+             (order.mode == WavefrontPixelOrder::current &&
+              cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
+              (config.enable_virtual_texture_cache || config.enable_ooc_accel_cache) &&
+              !config.path_trace_enabled)) {
+    // Keep one dispatch for the entire epoch. Only permute the entries, so
+    // live paths can overlap tile boundaries without draining the queues.
+    unsigned edge = 128u;
+    if (const auto *value = std::getenv("PSYCLES_WAVEFRONT_SOFT_TILE")) {
+      const std::string_view setting{value};
+      unsigned requested = 0;
+      const auto end = setting.data() + setting.size();
+      const auto parsed = std::from_chars(setting.data(), end, requested);
+      if (parsed.ec == std::errc{} && parsed.ptr == end && requested && requested <= edge) {
+        edge = requested;
+        LUISA_INFO("Wavefront soft tile edge={} (no drain).", edge);
+      }
+    }
     const auto w = luisa::compute::dispatch_size().x;
     const auto h = luisa::compute::dispatch_size().y;
     const auto s = luisa::compute::dispatch_size().z;
     const auto linear =
         dispatch_x() + luisa::compute::dispatch_y() * w +
         luisa::compute::dispatch_z() * (w * h);
-    const auto tile_h_nom = min(UInt(128u), h);
-    const auto tile_w_nom = min(UInt(128u), w);
+    const auto tile_h_nom = min(UInt(edge), h);
+    const auto tile_w_nom = min(UInt(edge), w);
     const auto band_size = w * tile_h_nom * s;
     const auto band = linear / band_size;
     const auto rem = linear - band * band_size;
@@ -260,15 +290,23 @@ void emit_per_sample_path_program(
     const auto x0 = tx_raw * tile_w_nom;
     const auto tw = min(tile_w_nom, w - x0);
     const auto tile_pixels = tw * bh;
-    const auto sub_spp = rem2 / tile_pixels;
-    const auto p_in_tile = rem2 - sub_spp * tile_pixels;
-    const auto ly = p_in_tile / tw;
-    const auto lx = p_in_tile - ly * tw;
-    const auto px_raw = x0 + lx;
-    const auto px = ite((band & 1u) != 0u, (w - 1u) - px_raw, px_raw);
-    const auto py = y0 + ly;
-    pixel = py * w + px;
-    sub_spp_index = sub_spp;
+    auto set_tile_entry = [&](const auto &p_in_tile, const auto &sub_spp) {
+      const auto ly = p_in_tile / tw;
+      const auto lx = p_in_tile - ly * tw;
+      const auto px_raw = x0 + lx;
+      const auto px = ite((band & 1u) != 0u, (w - 1u) - px_raw, px_raw);
+      const auto py = y0 + ly;
+      pixel = py * w + px;
+      sub_spp_index = sub_spp;
+    };
+    if (order.mode == WavefrontPixelOrder::tile_spp) {
+      const auto [p_in_tile, sub_spp] = decode_wavefront_tile_work<UInt>(rem2, tile_pixels, s, true);
+      set_tile_entry(p_in_tile, sub_spp);
+    } else {
+      const auto sub_spp = rem2 / tile_pixels;
+      const auto p_in_tile = rem2 - sub_spp * tile_pixels;
+      set_tile_entry(p_in_tile, sub_spp);
+    }
   } else {
     pixel = luisa::compute::dispatch_y() * luisa::compute::dispatch_size().x +
             dispatch_x();
@@ -280,6 +318,11 @@ void emit_per_sample_path_program(
       path_trace, diagnostic_aovs, sample_first, filter_table, parameters);
   emit_path_sample(config, invocation, sub_spp_index, cut_policy);
   invocation.write_film();
+  if (config.scene && config.scene->ooc_instance_partition_cache &&
+      config.scene->ooc_instance_partition_cache->sample_milestones_enabled()) {
+    config.scene->ooc_instance_partition_cache->change_sample_credit(
+        sample_first + sub_spp_index, pixel, false);
+  }
 }
 
 [[nodiscard]] luisa::uint3 resolve_megakernel_block_size(
@@ -465,6 +508,12 @@ DirectLightTransportState emit_direct_light_nee(
                     sample.invocation.parameters.wavefront_frame_capacity,
                     ext_tp, ext_ls);
               } else if (caustics_evaluator != nullptr) {
+                if (sample.vt_miss_page != nullptr) {
+                  LUISA_ERROR_WITH_LOCATION(
+                      "inline MNEE/SMS caustics do not support strict "
+                      "VirtualTextureCache replay; use the staged caustics "
+                      "queue");
+                }
                 caustics_evaluator->evaluate_and_accumulate_sample(
                     sample, caustic_task, sample.invocation.parameters, ext_tp,
                     ext_ls);
@@ -720,16 +769,14 @@ void PathKernelPipeline::emit(
           ? pipeline_config.scene->virtual_texture_cache
           : std::shared_ptr<VirtualTextureCache>{};
   if (pipeline_vt) {
-    sample.vt_wait_resident = [vt = pipeline_vt](Expr<luisa::uint> page_id) noexcept {
-      UInt missed_page = page_id;
-      $loop {
-        $suspend(path_transition::texture_cache,
-                 luisa::compute::coro_stage(luisa::string{vt_extension_schema})
-                     .read(luisa::string{vt_extension_binding}, missed_page)
-                     .blocking_async()
-                     .async_domain(luisa::string{vt_extension_schema}));
-        $if(vt->is_resident(missed_page)) { $break; };
-      };
+    // The faulting operation rechecks residency on replay and publishes its
+    // result only on success. Suspend once on this attempt's actual miss.
+    sample.vt_wait_resident = [](Expr<luisa::uint> page_id) noexcept {
+      $suspend(path_transition::texture_cache,
+               luisa::compute::coro_stage(luisa::string{vt_extension_schema})
+                   .read(luisa::string{vt_extension_binding}, page_id)
+                   .blocking_async()
+                   .async_domain(luisa::string{vt_extension_schema}));
     };
   }
   const auto pipeline_ooc =
@@ -739,16 +786,28 @@ void PathKernelPipeline::emit(
           ? pipeline_config.scene->ooc_accel_cache
           : std::shared_ptr<OocAccelCache>{};
   if (pipeline_ooc) {
-    sample.ooc_wait_resident =
-        [ooc = pipeline_ooc](Expr<luisa::uint> geometry_index) noexcept {
-      UInt missed_geom = geometry_index;
-      $loop {
-        $suspend(
-            path_transition::accel_cache,
-            luisa::compute::coro_stage(luisa::string{ooc_accel_extension_schema})
-                .read(luisa::string{ooc_accel_extension_binding}, missed_geom));
-        $if(ooc->is_resident(missed_geom)) { $break; };
-      };
+    sample.ooc_wait_resident = [](Expr<luisa::uint> geometry_index) noexcept {
+      $suspend(path_transition::accel_cache,
+               luisa::compute::coro_stage(luisa::string{ooc_accel_extension_schema})
+                   .read(luisa::string{ooc_accel_extension_binding}, geometry_index));
+    };
+  }
+  const auto pipeline_ooc_part =
+      (is_coro && pipeline_config.enable_ooc_instance_partition &&
+       pipeline_config.scene &&
+       pipeline_config.scene->ooc_instance_partition_cache != nullptr)
+          ? pipeline_config.scene->ooc_instance_partition_cache
+          : std::shared_ptr<OocInstancePartitionCache>{};
+  if (pipeline_ooc_part) {
+    sample.part_wait_resident =
+        [pipeline_ooc_part](Expr<luisa::uint> cell_index) noexcept {
+      UInt missed_cell = cell_index;
+      pipeline_ooc_part->record_main_wait(missed_cell, true);
+      $suspend(
+          path_transition::accel_part_cache,
+          luisa::compute::coro_stage(luisa::string{ooc_part_extension_schema})
+              .read(luisa::string{ooc_part_extension_binding}, missed_cell));
+      pipeline_ooc_part->record_main_wait(missed_cell, false);
     };
   }
 
@@ -771,61 +830,81 @@ void PathKernelPipeline::emit(
                              .random_state = nullptr,
                              .hit = Var<luisa::compute::CommittedHit>{},
                              .subsurface_exit = false};
+    if (pipeline_config.scene &&
+        pipeline_config.scene->ooc_instance_partition_cache) {
+      bounce.partition_hit = PartitionHitPayload{
+          .global_part_id = ooc_part_invalid_id,
+          .o2w_r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f),
+          .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
+          .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
+    }
     UInt previous_analytic_light = surface_ray::invalid_primitive;
     Bool search_events = true;
     Bool path_terminated = false;
     Bool volume_scattered = false;
     const bool can_reuse_closest_shader_id =
         (_impl->volume_segment == nullptr) && !sample.vt_wait_resident &&
-        !sample.ooc_wait_resident &&
+        !sample.ooc_wait_resident && !sample.part_wait_resident &&
         (pipeline_config.scene != nullptr) &&
         (pipeline_config.scene->cycles_svm != nullptr) &&
         (pipeline_config.scene->cycles_svm->geometry != nullptr) &&
         pipeline_config.scene->cycles_svm->kernel_shader_buffer.has_value();
     UInt cached_surface_shader_id = 0u;
+    std::function<luisa::compute::CoroSuspendExtensionPtr()> main_ray_annotation;
+    if (pipeline_config.staged_main_ray_order) {
+      main_ray_annotation = [&] {
+        return make_main_ray_sort_annotation(spatial_ray_key(
+            *pipeline_config.staged_main_ray_order, sample.ray->origin(), sample.ray->direction()));
+      };
+    }
     $while(search_events & !path_terminated) {
       suspend_before_closest_intersection(
           cut_policy, static_cast<bool>(_impl->subsurface_transport),
-          sample.pending_subsurface_exit);
+          sample.pending_subsurface_exit, main_ray_annotation);
       if (prof != nullptr) {
         prof->enter(MegakernelStageProfileState::stage_closest_trace);
       }
       const auto next = _impl->bounce_setup->emit(sample, path_step);
       bounce.hit = next.hit;
       bounce.subsurface_exit = next.subsurface_exit;
-      if (sample.ooc_wait_resident) {
-        if (_impl->primitive_plan.curves) {
-          $if(!bounce.subsurface_exit & bounce.hit->is_procedural()) {
-            const auto kind =
-                pipeline_config.scene->traversal_instance_buffer
-                    ->read(bounce.hit->inst)
-                    .primitive_kind_and_curve_subdivision &
-                scene_traversal_primitive_kind_mask;
-            $if(kind != geometry_kind_curve) {
-              sample.ooc_wait_resident(
-                  pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
-                      .geometry_index);
-              $continue;
-            };
-          }
-          $elif(!bounce.subsurface_exit & bounce.hit->is_triangle()) {
-            pipeline_config.scene->ooc_accel_cache->record_resident_hit(
-                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
-                    .geometry_index);
+      if (pipeline_config.scene &&
+          pipeline_config.scene->ooc_instance_partition_cache) {
+        const auto &part_cache =
+            *pipeline_config.scene->ooc_instance_partition_cache;
+        bounce.partition_hit->global_part_id = ooc_part_invalid_id;
+        $if(!bounce.subsurface_exit) {
+          Float best_t = select(next.effective_tmax.value_or(sample.ray->t_max()),
+                                bounce.hit->committed_ray_t,
+                                !bounce.hit->miss());
+          luisa::compute::UInt4 tested_lo = luisa::compute::make_uint4(0u);
+          luisa::compute::UInt4 tested_hi = luisa::compute::make_uint4(0u);
+          Bool hit_is_part = false;
+          UInt part_tpl_inst = 0u;
+          UInt part_prim = 0u;
+          UInt part_gid = ooc_part_invalid_id;
+          Float2 part_bary = make_float2(0.0f);
+          Float4 r0 = make_float4(1.0f, 0.0f, 0.0f, 0.0f);
+          Float4 r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f);
+          Float4 r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f);
+          part_cache.emit_trace_closest_step(
+              sample.ray, sample.traversal_ray_visibility(),
+              sample.ray_source_object, sample.ray_source_primitive,
+              tested_lo, tested_hi, best_t, hit_is_part, part_tpl_inst,
+              part_prim, part_gid, part_bary, r0, r1, r2,
+              sample.part_wait_resident);
+          $if(hit_is_part) {
+            bounce.hit->inst = part_tpl_inst;
+            bounce.hit->prim = part_prim;
+            bounce.hit->bary = part_bary;
+            bounce.hit->hit_type =
+                static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
+            bounce.hit->committed_ray_t = best_t;
+            bounce.partition_hit->global_part_id = part_gid;
+            bounce.partition_hit->o2w_r0 = r0;
+            bounce.partition_hit->o2w_r1 = r1;
+            bounce.partition_hit->o2w_r2 = r2;
           };
-        } else {
-          $if(!bounce.subsurface_exit & bounce.hit->is_procedural()) {
-            sample.ooc_wait_resident(
-                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
-                    .geometry_index);
-            $continue;
-          }
-          $elif(!bounce.subsurface_exit & bounce.hit->is_triangle()) {
-            pipeline_config.scene->ooc_accel_cache->record_resident_hit(
-                pipeline_config.scene->instance_buffer->read(bounce.hit->inst)
-                    .geometry_index);
-          };
-        }
+        };
       }
       $if(bounce.subsurface_exit) { $break; };
       if (prof != nullptr) {
@@ -847,9 +926,13 @@ void PathKernelPipeline::emit(
           maybe_suspend(is_coro, path_transition::shade_volume);
           auto volume_random_state = _impl->bounce_random->emit(sample);
           bounce.random_state = &volume_random_state;
-          $outline_with_name("path_volume_segment") {
+          if (sample.part_wait_resident || sample.ooc_wait_resident || sample.vt_wait_resident) {
             volume = _impl->volume_segment->emit(event);
-          };
+          } else {
+            $outline_with_name("path_volume_segment") {
+              volume = _impl->volume_segment->emit(event);
+            };
+          }
           bounce.random_state = nullptr;
         };
         path_terminated = path_terminated | volume.terminated;
@@ -857,6 +940,36 @@ void PathKernelPipeline::emit(
         search_events = search_events & !volume.scattered & !volume.terminated;
       }
       $if(search_events & !path_terminated) {
+        // Only the surviving surface event is evidence: an analytic light or
+        // volume scatter may be nearer than the closest triangle candidate.
+        if (pipeline_config.off_camera_partition_witness && bounce.partition_hit) {
+          using W = OffCameraPartitionWitness;
+          const auto &witness = *pipeline_config.off_camera_partition_witness;
+          $if(event.surface & bounce.partition_hit->is_partitioned() & (sample.path_depth > 0u) &
+              ((sample.cycles_path_visibility & cycles_path_state::visibility_camera) == 0u)) {
+            const auto p = sample.ray->origin() + sample.ray->direction() * bounce.hit->committed_ray_t;
+            const auto clip = sample.invocation.parameters.camera_world_to_ndc * make_float4(p, 1.0f);
+            // The final-render projection maps the frame to [0,1]^2. A one
+            // percent margin excludes edge jitter and projection roundoff.
+            $if((clip.w > 0.0f) & ((clip.x < -0.01f * clip.w) | (clip.x > 1.01f * clip.w) |
+                                    (clip.y < -0.01f * clip.w) | (clip.y > 1.01f * clip.w))) {
+              $if(witness->atomic(static_cast<luisa::uint>(W::claimed)).compare_exchange(0u, 1u) == 0u) {
+                witness->write(static_cast<luisa::uint>(W::placement), bounce.partition_hit->global_part_id);
+                witness->write(static_cast<luisa::uint>(W::primitive), bounce.hit->prim);
+                witness->write(static_cast<luisa::uint>(W::depth), sample.path_depth);
+                witness->write(static_cast<luisa::uint>(W::pixel_x), sample.invocation.full_x);
+                witness->write(static_cast<luisa::uint>(W::pixel_y), sample.invocation.full_y);
+                witness->write(static_cast<luisa::uint>(W::sample_index), sample.sample_index);
+                witness->write(static_cast<luisa::uint>(W::world_x), as<luisa::uint>(p.x));
+                witness->write(static_cast<luisa::uint>(W::world_y), as<luisa::uint>(p.y));
+                witness->write(static_cast<luisa::uint>(W::world_z), as<luisa::uint>(p.z));
+                witness->write(static_cast<luisa::uint>(W::ndc_x), as<luisa::uint>(clip.x / clip.w));
+                witness->write(static_cast<luisa::uint>(W::ndc_y), as<luisa::uint>(clip.y / clip.w));
+                witness->write(static_cast<luisa::uint>(W::camera_depth), as<luisa::uint>(clip.w));
+              };
+            };
+          };
+        }
         auto emit_background_stage = [&]() noexcept {
           search_events = false;
           $if(event.background) {
@@ -954,7 +1067,7 @@ void PathKernelPipeline::emit(
           const auto commit_volume_continue = [&]() noexcept {
             sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
                                   next.ray_tmin, sample.ray->t_max());
-            sample.ray_source_object = surface.cycles_object_index;
+            sample.ray_source_object = surface.traversal_source_object();
             sample.ray_source_primitive = surface.cycles_primitive_index;
             config.volume_state->cross_surface(
                 sample.volume, surface.volume_stack_entry,
@@ -1541,7 +1654,7 @@ build_path_sample_kernel(const PathKernelConfig &config) noexcept {
           Var<RenderKernelParameters> parameters) noexcept {
         set_block_size(block_size.x, block_size.y, block_size.z);
         emit_per_sample_path_program(
-            config, PathCoroutineCutPolicy::none, combined, normal, albedo,
+            config, PathCoroutineCutPolicy::none, {}, combined, normal, albedo,
             light_passes, sample_count, volume_guiding_raw,
             volume_guiding_denoised, path_trace, diagnostic_aovs,
             sample_first, filter_table, parameters);
@@ -1550,11 +1663,12 @@ build_path_sample_kernel(const PathKernelConfig &config) noexcept {
 }
 
 RenderCoroutine build_path_coroutine(const PathKernelConfig &config,
-                                     PathCoroutineCutPolicy cut_policy) {
+                                     PathCoroutineCutPolicy cut_policy,
+                                     WavefrontPixelOrder order) {
   LUISA_ASSERT(cut_policy != PathCoroutineCutPolicy::none,
                "A path coroutine requires at least one suspension policy.");
   return RenderCoroutine{
-      [&config, cut_policy](
+      [&config, cut_policy, order](
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,
           BufferFloat4 light_passes, BufferUInt sample_count,
           BufferFloat4 volume_guiding_raw, BufferUInt volume_guiding_denoised,
@@ -1564,7 +1678,7 @@ RenderCoroutine build_path_coroutine(const PathKernelConfig &config,
           Var<RenderKernelParameters> parameters) noexcept {
         static_cast<void>(samples);
         emit_per_sample_path_program(
-            config, cut_policy, combined, normal, albedo, light_passes,
+            config, cut_policy, order, combined, normal, albedo, light_passes,
             sample_count, volume_guiding_raw, volume_guiding_denoised,
             path_trace, diagnostic_aovs, sample_first, filter_table,
             parameters);

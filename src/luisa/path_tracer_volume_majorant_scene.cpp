@@ -3,13 +3,18 @@
 #include "cycles_shader_identity.h"
 #include "path_tracer_cycles_svm_volume.h"
 
+#include <luisa/core/logging.h>
 #include <psycles/luisa/volume_majorant_prepass.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <set>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
@@ -215,6 +220,9 @@ VolumeMajorantSceneComponent::plan(
         contract::MaterialId,
         VolumeMajorantSceneMaterial>
         &materials) const {
+    const auto start = std::chrono::steady_clock::now();
+    const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
+    const bool cache_bounds = fast && std::string_view{fast} == "1";
     VolumeMajorantScenePlan result;
     const auto instance_count =
         snapshot.instances.size();
@@ -277,6 +285,23 @@ VolumeMajorantSceneComponent::plan(
             return true;
         };
 
+    // Cache only this plan's local-space vertex reduction, including a
+    // collapsed mesh's null result. The majorant's finite-value rules differ
+    // from SVM object bounds, so use the original reduction in both modes.
+    std::unordered_map<std::uint64_t, std::optional<VolumeMajorantBounds>> local_bounds;
+    std::uint64_t saved_scans = 0, saved_vertices = 0;
+    const auto bounds_for = [&](contract::GeometryId id,
+                                const contract::TriangleMeshDesc &mesh) {
+        if (!cache_bounds) return object_bounds(mesh);
+        auto [it, inserted] = local_bounds.try_emplace(id.value);
+        if (inserted) {
+            it->second = object_bounds(mesh);
+        } else {
+            ++saved_scans;
+            saved_vertices += mesh.positions.size();
+        }
+        return it->second;
+    };
     auto instance_index = std::uint32_t{0u};
     for (const auto &[instance_id, instance] :
          snapshot.instances) {
@@ -288,10 +313,11 @@ VolumeMajorantSceneComponent::plan(
         const auto geometry =
             snapshot.geometries.find(
                 instance.geometry);
-        if (geometry !=
-            snapshot.geometries.end()) {
+        if (!instance.hidden_in_primary_tlas &&
+            geometry !=
+                snapshot.geometries.end()) {
             const auto bounds =
-                object_bounds(geometry->second);
+                bounds_for(instance.geometry, geometry->second);
             if (bounds) {
                 const auto volume_scale =
                     cycles_volume_scale(
@@ -307,10 +333,13 @@ VolumeMajorantSceneComponent::plan(
                 const auto object =
                     contract::cycles_object_index_of(instance)
                         .value_or(instance_index);
+                const bool geom_has_voxels =
+                    !geometry->second.volume_grids.empty();
                 for (const auto material :
                      effective_materials(
                          geometry->second,
                          instance)) {
+                    const std::size_t prev_roots = result.roots.size();
                     if (!append_material(
                             material,
                             instance_index,
@@ -320,6 +349,9 @@ VolumeMajorantSceneComponent::plan(
                             instance.transform,
                             volume_scale)) {
                         return result;
+                    }
+                    if (geom_has_voxels && result.roots.size() > prev_roots) {
+                        result.roots.back().heterogeneous = true;
                     }
                 }
             }
@@ -359,6 +391,15 @@ VolumeMajorantSceneComponent::plan(
         static_cast<std::uint32_t>(
             result.roots.size()) -
         world.offset;
+    if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+        cache_bounds || (trace && std::string_view{trace} == "1")) {
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        LUISA_INFO("[SVM] fast={} volume_majorants_ms={:.2f} cached_bounds={} "
+                   "saved_scans={} saved_vertices={} ranges={} roots={}",
+                   cache_bounds, elapsed, local_bounds.size(), saved_scans,
+                   saved_vertices, result.ranges.size(), result.roots.size());
+    }
     return result;
 }
 

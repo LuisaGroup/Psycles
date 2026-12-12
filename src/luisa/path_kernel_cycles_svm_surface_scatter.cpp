@@ -429,7 +429,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
         sample.throughput.terminate_secondary();
       };
     }
-    sample.ray_source_object = context.surface.cycles_object_index;
+    sample.ray_source_object = context.surface.traversal_source_object();
     sample.ray_source_primitive = context.surface.cycles_primitive_index;
     if (config.volume_state) {
       config.volume_state->cross_surface(
@@ -672,7 +672,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         }
         // Traversal has already replaced Cycles' isect with this hit. The
         // split source-identity representation commits that same identity here.
-        sample.ray_source_object = context.surface.cycles_object_index;
+        sample.ray_source_object = context.surface.traversal_source_object();
         sample.ray_source_primitive = context.surface.cycles_primitive_index;
         if (config.path_trace_enabled) {
           trace(path_trace_schema::EventSlot::post_depth,
@@ -714,7 +714,12 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
             } else {
               sample.throughput = SampledSpectrum::from_vec3(state.throughput);
             }
-            sample.ray_source_object = state.isect_object;
+            sample.ray_source_object =
+                context.surface.bounce.partition_hit
+                    ? select(state.isect_object,
+                             context.surface.traversal_source_object(),
+                             context.surface.bounce.partition_hit->is_partitioned())
+                    : state.isect_object;
             sample.ray_source_primitive = context.surface.cycles_primitive_index;
             store_path(state.path);
           };

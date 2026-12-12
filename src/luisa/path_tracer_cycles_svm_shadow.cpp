@@ -27,7 +27,8 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     const Var<RenderKernelParameters> &parameters,
     Var<InstanceGpu> *out_instance,
     svm::TriangleVertices *out_vertices,
-    svm::TriangleNormals *out_normals) noexcept {
+    svm::TriangleNormals *out_normals,
+    const PartitionHitPayload *partition_hit) noexcept {
   const auto instance = scene->instance_buffer->read(instance_id);
   if (out_instance != nullptr) {
     *out_instance = instance;
@@ -54,6 +55,31 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
         return unpack(
             scene->cycles_svm->objects->object_buffer->read(object_index).itfm);
       }};
+  if (partition_hit != nullptr) {
+    const Bool is_part = partition_hit->is_partitioned();
+    const auto part_o2w = partition_o2w_from_rows(
+        partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
+    const auto part_inv = partition_w2o_and_neg_scale(
+        partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
+    transforms = svm::TransformState{
+        parameters.camera_transform,
+        parameters.camera_inverse_transform,
+        [scene, object_index, unpack, is_part, part_o2w]() noexcept {
+          return partition_select_float4x4(
+              unpack(
+                  scene->cycles_svm->objects->object_buffer->read(object_index)
+                      .tfm),
+              part_o2w, is_part);
+        },
+        [scene, object_index, unpack, is_part,
+         part_w2o = part_inv.w2o]() noexcept {
+          return partition_select_float4x4(
+              unpack(
+                  scene->cycles_svm->objects->object_buffer->read(object_index)
+                      .itfm),
+              part_w2o, is_part);
+        }};
+  }
   const auto identity = make_float4x4(1.0f);
   svm::ShaderData sd{make_float3(0.0f),
                      make_float3(0.0f),
@@ -84,6 +110,18 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   sd.ray_P = ray->origin();
   sd.object_flag =
       scene->cycles_svm->objects->object_flag_buffer->read(object_index);
+  if (partition_hit != nullptr) {
+    const Bool is_part = partition_hit->is_partitioned();
+    const auto part_inv = partition_w2o_and_neg_scale(
+        partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
+    $if(is_part) {
+      sd.object_flag &= ~(static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED) |
+                          static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE));
+      $if(part_inv.neg_scale) {
+        sd.object_flag |= static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE);
+      };
+    };
+  }
   sd.type = object.primitive_type.cast<unsigned>();
   const auto pos_offset = object.position_offset.cast<unsigned>();
   const auto triangle_setup = [&] {

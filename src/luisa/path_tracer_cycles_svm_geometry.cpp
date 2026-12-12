@@ -5,17 +5,29 @@
 
 #include "cycles_shader_identity.h"
 #include "path_tracer_generated_coordinates.h"
+#include "virtual_texture_cache.h"
+
+#include <luisa/core/logging.h>
+#include <psycles/compiler/cycles_svm_attribute_request.h>
+#include <psycles/core/parallel.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -45,6 +57,28 @@ struct StaticMeshTransform {
 struct GeometryInstanceUser {
   std::uint32_t object_index{};
   const contract::InstanceDesc *instance{nullptr};
+};
+
+struct GeometryPackingStats {
+  std::uint64_t compact_ptex_meshes{};
+  std::uint64_t compact_ptex_tris{};
+  std::uint64_t fallback_ptex_meshes{};
+  std::uint64_t fallback_ptex_tris{};
+  std::uint64_t vertex_normal_meshes{};
+  std::uint64_t vertex_normal_verts{};
+  std::uint64_t corner_normal_meshes{};
+  std::uint64_t corner_normal_corners{};
+
+  void merge(const GeometryPackingStats &other) noexcept {
+    compact_ptex_meshes += other.compact_ptex_meshes;
+    compact_ptex_tris += other.compact_ptex_tris;
+    fallback_ptex_meshes += other.fallback_ptex_meshes;
+    fallback_ptex_tris += other.fallback_ptex_tris;
+    vertex_normal_meshes += other.vertex_normal_meshes;
+    vertex_normal_verts += other.vertex_normal_verts;
+    corner_normal_meshes += other.corner_normal_meshes;
+    corner_normal_corners += other.corner_normal_corners;
+  }
 };
 
 [[nodiscard]] CyclesSvmGeometrySceneImage reject(std::string diagnostic) {
@@ -174,6 +208,20 @@ void append_tangent_sources(GeometryAttributeInput &input,
                                       std::uint64_t id) noexcept {
   return std::ranges::find(input.requested_attributes, id) !=
          input.requested_attributes.end();
+}
+
+[[nodiscard]] bool has_ptx_extension_ci(std::string_view path) noexcept {
+  if (path.size() < 4u) {
+    return false;
+  }
+  const auto tail = path.substr(path.size() - 4u);
+  return tail[0u] == '.' &&
+         static_cast<char>(std::tolower(static_cast<unsigned char>(tail[1u]))) ==
+             'p' &&
+         static_cast<char>(std::tolower(static_cast<unsigned char>(tail[2u]))) ==
+             't' &&
+         static_cast<char>(std::tolower(static_cast<unsigned char>(tail[3u]))) ==
+             'x';
 }
 
 [[nodiscard]] bool append_shader_requests(
@@ -431,7 +479,9 @@ template <typename Geometry>
     const std::map<contract::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation,
-    const StaticMeshTransform *static_transform, std::string &diagnostic) {
+    std::span<const std::uint8_t> shader_uses_ptex,
+    const StaticMeshTransform *static_transform,
+    GeometryPackingStats &packing_stats, std::string &diagnostic) {
   GeometryAttributeInput input;
   input.name = geometry.name;
   input.kind = GeometryAttributeKind::mesh;
@@ -443,6 +493,32 @@ template <typename Geometry>
                                  compilation, input.requested_attributes,
                                  diagnostic)) {
     return {};
+  }
+  const auto material_uses_ptex = [&](contract::MaterialId mat) noexcept {
+    const auto it = material_shader_indices.find(mat);
+    return it != material_shader_indices.end() &&
+           it->second < shader_uses_ptex.size() &&
+           shader_uses_ptex[it->second] != 0u;
+  };
+  bool mesh_uses_ptex = false;
+  for (const auto mat : geometry.material_slots) {
+    if (material_uses_ptex(mat)) {
+      mesh_uses_ptex = true;
+      break;
+    }
+  }
+  if (!mesh_uses_ptex) {
+    for (const auto &user : users) {
+      for (const auto mat : user.instance->material_overrides) {
+        if (material_uses_ptex(mat)) {
+          mesh_uses_ptex = true;
+          break;
+        }
+      }
+      if (mesh_uses_ptex) {
+        break;
+      }
+    }
   }
 
   if (static_transform != nullptr) {
@@ -493,6 +569,13 @@ template <typename Geometry>
 
   const auto corner_normals =
       (upload.attribute_domains & geometry_normal_corner) != 0u;
+  if (corner_normals) {
+    ++packing_stats.corner_normal_meshes;
+    packing_stats.corner_normal_corners += upload.normals.size();
+  } else {
+    ++packing_stats.vertex_normal_meshes;
+    packing_stats.vertex_normal_verts += upload.normals.size();
+  }
   input.attributes.emplace_back(GeometryAttributeSource{
       .standard =
           corner_normals ? ATTR_STD_CORNER_NORMAL : ATTR_STD_VERTEX_NORMAL,
@@ -539,7 +622,42 @@ template <typename Geometry>
                            undisplaced_uv_tangents);
   }
 
-  if (!upload.generated.empty()) {
+  const auto material_may_read_generated = [&](contract::MaterialId mat) noexcept {
+    const auto it = material_shader_indices.find(mat);
+    if (it == material_shader_indices.end() ||
+        it->second >= compilation.shader_node_types_used.size()) {
+      return true;
+    }
+    const auto &used = compilation.shader_node_types_used[it->second];
+    return used[NODE_GEOMETRY] || used[NODE_GEOMETRY_DERIVATIVE] ||
+           used[NODE_TEX_COORD] || used[NODE_TEX_COORD_DERIVATIVE] ||
+           used[NODE_TANGENT] || used[NODE_TANGENT_DERIVATIVE] ||
+           used[NODE_ATTR] || used[NODE_ATTR_DERIVATIVE] ||
+           used[NODE_OSL_SCRIPT];
+  };
+  bool mesh_may_read_generated = false;
+  for (const auto mat : geometry.material_slots) {
+    if (material_may_read_generated(mat)) {
+      mesh_may_read_generated = true;
+      break;
+    }
+  }
+  if (!mesh_may_read_generated) {
+    for (const auto &user : users) {
+      for (const auto mat : user.instance->material_overrides) {
+        if (material_may_read_generated(mat)) {
+          mesh_may_read_generated = true;
+          break;
+        }
+      }
+      if (mesh_may_read_generated) {
+        break;
+      }
+    }
+  }
+
+  if (mesh_may_read_generated && requests_attribute(input, ATTR_STD_GENERATED) &&
+      !upload.generated.empty()) {
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_GENERATED,
         .named_id = std::nullopt,
@@ -562,7 +680,8 @@ template <typename Geometry>
         .payload =
             std::vector<PackedTransform>{pack_transform(generated_transform)}});
   }
-  if (!upload.triangle_random_per_island.empty()) {
+  if (!upload.triangle_random_per_island.empty() &&
+      requests_attribute(input, ATTR_STD_RANDOM_PER_ISLAND)) {
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_RANDOM_PER_ISLAND,
         .named_id = std::nullopt,
@@ -572,28 +691,134 @@ template <typename Geometry>
             std::vector<float>{upload.triangle_random_per_island.begin(),
                                upload.triangle_random_per_island.end()}});
   }
-  if (!upload.triangle_ptex_face_id.empty()) {
-    input.attributes.emplace_back(GeometryAttributeSource{
-        .standard = ATTR_STD_PTEX_FACE_ID,
-        .named_id = std::nullopt,
-        .element = ATTR_ELEMENT_FACE,
-        .type = NODE_ATTR_FLOAT,
-        .payload =
-            std::vector<float>{upload.triangle_ptex_face_id.begin(),
-                               upload.triangle_ptex_face_id.end()}});
-  }
-  if (!upload.ptex_uv_corner.empty()) {
-    std::vector<packed_float2> packed;
-    packed.reserve(upload.ptex_uv_corner.size());
-    for (const auto &v : upload.ptex_uv_corner) {
-      packed.emplace_back(packed_float2{v.x, v.y});
+  if (mesh_uses_ptex && !upload.triangle_ptex_face_id.empty()) {
+    const std::size_t n_tris = upload.triangle_ptex_face_id.size();
+    bool can_compact_ptex =
+        (upload.ptex_uv_corner.size() == n_tris * 3u);
+    std::vector<float> compact_face_ids;
+    if (can_compact_ptex) {
+      compact_face_ids.reserve(n_tris);
+      constexpr float kTol = 1.0e-5f;
+      const auto near_uv = [](auto a, float bx, float by) noexcept {
+        return std::fabs(a.x - bx) <= kTol &&
+               std::fabs(a.y - by) <= kTol;
+      };
+      for (std::size_t t = 0u; t < n_tris; ++t) {
+        const float raw_face = upload.triangle_ptex_face_id[t];
+        const auto face_i =
+            static_cast<std::int64_t>(std::llround(raw_face));
+        if (!std::isfinite(raw_face) || raw_face < 0.0f || face_i < 0 ||
+            face_i > 0x3ffffll ||
+            std::fabs(raw_face - static_cast<float>(face_i)) > kTol) {
+          can_compact_ptex = false;
+          break;
+        }
+        const auto &uv0 = upload.ptex_uv_corner[t * 3u + 0u];
+        const auto &uv1 = upload.ptex_uv_corner[t * 3u + 1u];
+        const auto &uv2 = upload.ptex_uv_corner[t * 3u + 2u];
+        std::uint32_t encoded_bits = 0u;
+        bool matched = false;
+
+        // Case A: non-quad triangles ((0,0),(1,0),(0.5,1)), swapped, or zeroed padding.
+        if (near_uv(uv0, 0.0f, 0.0f)) {
+          std::uint32_t scode = 4u;
+          if (near_uv(uv1, 1.0f, 0.0f) && near_uv(uv2, 0.5f, 1.0f)) {
+            scode = 0u;
+          } else if (near_uv(uv1, 0.5f, 1.0f) && near_uv(uv2, 1.0f, 0.0f)) {
+            scode = 1u;
+          } else if (near_uv(uv1, 0.0f, 0.0f) && near_uv(uv2, 0.0f, 0.0f)) {
+            scode = 2u;
+          }
+          if (scode < 3u) {
+            encoded_bits = 0x20000000u | (1u << 28u) |
+                           (static_cast<std::uint32_t>(face_i) << 10u) |
+                           scode;
+            matched = true;
+          }
+        }
+
+        // Case B: dyadic quad sub-tiles for subdiv levels L = 0..3.
+        if (!matched) {
+          for (std::uint32_t level = 0u; level <= 3u && !matched; ++level) {
+            const std::uint32_t dim = 1u << level;
+            const float step = 1.0f / static_cast<float>(dim);
+            const auto ix = static_cast<std::int64_t>(std::llround(
+                static_cast<double>(uv0.x) * static_cast<double>(dim)));
+            const auto iy = static_cast<std::int64_t>(std::llround(
+                static_cast<double>(uv0.y) * static_cast<double>(dim)));
+            if (ix < 0 || ix >= static_cast<std::int64_t>(dim) ||
+                iy < 0 || iy >= static_cast<std::int64_t>(dim)) {
+              continue;
+            }
+            const float u0 = static_cast<float>(ix) * step;
+            const float v0 = static_cast<float>(iy) * step;
+            if (!near_uv(uv0, u0, v0)) {
+              continue;
+            }
+            const float u1 = static_cast<float>(ix + 1) * step;
+            const float v1 = static_cast<float>(iy + 1) * step;
+            std::uint32_t code = 4u;
+            if (near_uv(uv1, u1, v0) && near_uv(uv2, u1, v1)) {
+              code = 0u;
+            } else if (near_uv(uv1, u1, v1) && near_uv(uv2, u0, v1)) {
+              code = 1u;
+            } else if (near_uv(uv1, u1, v1) && near_uv(uv2, u1, v0)) {
+              code = 2u;
+            } else if (near_uv(uv1, u0, v1) && near_uv(uv2, u1, v1)) {
+              code = 3u;
+            }
+            if (code < 4u) {
+              encoded_bits = 0x20000000u |
+                             (static_cast<std::uint32_t>(face_i) << 10u) |
+                             (level << 8u) |
+                             (static_cast<std::uint32_t>(iy) << 5u) |
+                             (static_cast<std::uint32_t>(ix) << 2u) | code;
+              matched = true;
+            }
+          }
+        }
+
+        if (!matched) {
+          can_compact_ptex = false;
+          break;
+        }
+        compact_face_ids.push_back(std::bit_cast<float>(encoded_bits));
+      }
     }
-    input.attributes.emplace_back(GeometryAttributeSource{
-        .standard = ATTR_STD_PTEX_UV,
-        .named_id = std::nullopt,
-        .element = ATTR_ELEMENT_CORNER,
-        .type = NODE_ATTR_FLOAT2,
-        .payload = std::move(packed)});
+    if (can_compact_ptex) {
+      ++packing_stats.compact_ptex_meshes;
+      packing_stats.compact_ptex_tris += n_tris;
+      input.attributes.emplace_back(GeometryAttributeSource{
+          .standard = ATTR_STD_PTEX_FACE_ID,
+          .named_id = std::nullopt,
+          .element = ATTR_ELEMENT_FACE,
+          .type = NODE_ATTR_FLOAT,
+          .payload = std::move(compact_face_ids)});
+    } else {
+      ++packing_stats.fallback_ptex_meshes;
+      packing_stats.fallback_ptex_tris += n_tris;
+      input.attributes.emplace_back(GeometryAttributeSource{
+          .standard = ATTR_STD_PTEX_FACE_ID,
+          .named_id = std::nullopt,
+          .element = ATTR_ELEMENT_FACE,
+          .type = NODE_ATTR_FLOAT,
+          .payload =
+              std::vector<float>{upload.triangle_ptex_face_id.begin(),
+                                 upload.triangle_ptex_face_id.end()}});
+      if (!upload.ptex_uv_corner.empty()) {
+        std::vector<packed_float2> packed;
+        packed.reserve(upload.ptex_uv_corner.size());
+        for (const auto &v : upload.ptex_uv_corner) {
+          packed.emplace_back(packed_float2{v.x, v.y});
+        }
+        input.attributes.emplace_back(GeometryAttributeSource{
+            .standard = ATTR_STD_PTEX_UV,
+            .named_id = std::nullopt,
+            .element = ATTR_ELEMENT_CORNER,
+            .type = NODE_ATTR_FLOAT2,
+            .payload = std::move(packed)});
+      }
+    }
   }
 
   if (!upload.undisplaced_positions.empty()) {
@@ -661,6 +886,108 @@ template <typename Geometry>
     return {};
   }
   return input;
+}
+
+[[nodiscard]] bool append_mesh_volume_grid_sources(
+    GeometryAttributeInput &input,
+    const contract::TriangleMeshDesc &geometry,
+    const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
+    CyclesSvmGeometrySceneImage &result,
+    contract::GeometryId geometry_id,
+    std::string &diagnostic) {
+  if (geometry.volume_grids.empty()) {
+    return true;
+  }
+  std::set<AttributeStandard> emitted_std;
+  std::set<std::uint64_t> emitted_named;
+  bool any_emitted = false;
+  for (const auto &grid : geometry.volume_grids) {
+    if (grid.format != contract::VolumeGridFormat::dense_float32 ||
+        grid.payload.size() < 16u) {
+      continue;
+    }
+    std::uint32_t header[4]{};
+    std::memcpy(header, grid.payload.data(), 16u);
+    const std::uint32_t dim_x = header[0u];
+    const std::uint32_t dim_y = header[1u];
+    const std::uint32_t dim_z = header[2u];
+    if (dim_x == 0u || dim_y == 0u || dim_z == 0u) {
+      continue;
+    }
+    const std::size_t voxel_count =
+        static_cast<std::size_t>(dim_x) *
+        static_cast<std::size_t>(dim_y) *
+        static_cast<std::size_t>(dim_z);
+    if (grid.payload.size() != 16u + voxel_count * sizeof(float)) {
+      diagnostic = "Cycles volume grid '" + grid.name +
+                   "' dense_float32 payload size mismatch";
+      return false;
+    }
+
+    const auto std_attr = attribute_standard_from_name(grid.name);
+    const bool want_std =
+        std_attr != ATTR_STD_NONE &&
+        requests_attribute(input, static_cast<std::uint64_t>(std_attr)) &&
+        !emitted_std.contains(std_attr);
+    std::optional<std::uint64_t> named_id;
+    if (const auto nit = named_ids.find(grid.name); nit != named_ids.end()) {
+      if (requests_attribute(input, nit->second) &&
+          !emitted_named.contains(nit->second)) {
+        named_id = nit->second;
+      }
+    }
+    if (!want_std && !named_id) {
+      continue;
+    }
+
+    const std::size_t data_offset = result.volume_voxel_data.size();
+    if (result.volume_grids.size() >
+            static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()) ||
+        data_offset + voxel_count >
+            static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
+      diagnostic = "Cycles GPU dense volume buffer exceeds 32-bit offset limit";
+      return false;
+    }
+
+    const auto slot = static_cast<std::uint32_t>(result.volume_grids.size());
+    const float ext_x = grid.bounds_max.x - grid.bounds_min.x;
+    const float ext_y = grid.bounds_max.y - grid.bounds_min.y;
+    const float ext_z = grid.bounds_max.z - grid.bounds_min.z;
+    result.volume_grids.push_back(CyclesSvmVolumeGridGpu{
+        .bounds_min_pad = {grid.bounds_min.x, grid.bounds_min.y,
+                           grid.bounds_min.z, 0.0f},
+        .bounds_inv_extent_pad = {
+            ext_x > 1.0e-7f ? (1.0f / ext_x) : 0.0f,
+            ext_y > 1.0e-7f ? (1.0f / ext_y) : 0.0f,
+            ext_z > 1.0e-7f ? (1.0f / ext_z) : 0.0f,
+            0.0f},
+        .data_offset = static_cast<luisa::uint>(data_offset),
+        .dim_x = dim_x,
+        .dim_y = dim_y,
+        .dim_z = dim_z});
+    result.volume_voxel_data.resize(data_offset + voxel_count);
+    std::memcpy(result.volume_voxel_data.data() + data_offset,
+                grid.payload.data() + 16u,
+                voxel_count * sizeof(float));
+
+    if (want_std) {
+      emitted_std.insert(std_attr);
+    }
+    if (named_id) {
+      emitted_named.insert(*named_id);
+    }
+    input.attributes.emplace_back(GeometryAttributeSource{
+        .standard = want_std ? std_attr : ATTR_STD_NONE,
+        .named_id = named_id,
+        .element = ATTR_ELEMENT_VOXEL,
+        .type = NODE_ATTR_FLOAT,
+        .payload = VoxelAttributeHandle{.slot = slot}});
+    any_emitted = true;
+  }
+  if (any_emitted) {
+    result.volume_attribute_geometries.insert(geometry_id.value);
+  }
+  return true;
 }
 
 [[nodiscard]] GeometryAttributeInput make_curve_input(
@@ -921,16 +1248,64 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
                              std::tuple{rhs.order, rhs.kind, rhs.id};
                     });
 
-  std::vector<GeometryAttributeInput> inputs;
-  inputs.reserve(order.size());
-  CyclesSvmGeometrySceneImage result;
-  for (const auto item : order) {
-    if (inputs.size() >
-        static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
-      return reject("Cycles geometry image exceeds the uint32 geometry domain");
+  std::unordered_set<std::uint64_t> ptex_image_ids;
+  for (const auto &[img_id, img] : snapshot.images) {
+    if (img.source_format == "ptex" || has_ptx_extension_ci(img.source_path)) {
+      ptex_image_ids.insert(img_id.value);
     }
-    const auto image_index = static_cast<std::uint32_t>(inputs.size());
+  }
+  std::vector<std::uint8_t> shader_uses_ptex(
+      compilation.table.shader_count, 0u);
+  if (!ptex_image_ids.empty()) {
+    for (std::uint32_t s = 0u; s < compilation.table.shader_count; ++s) {
+      const std::array<std::uint32_t, 1u> one_shader{s};
+      const auto surf_imgs = collect_shader_routine_image_ids(
+          compilation, one_shader, SHADER_TYPE_SURFACE);
+      const auto disp_imgs = collect_shader_routine_image_ids(
+          compilation, one_shader, SHADER_TYPE_DISPLACEMENT);
+      bool uses_ptex = false;
+      for (const auto img_id : surf_imgs) {
+        if (ptex_image_ids.contains(img_id.value)) {
+          uses_ptex = true;
+          break;
+        }
+      }
+      if (!uses_ptex) {
+        for (const auto img_id : disp_imgs) {
+          if (ptex_image_ids.contains(img_id.value)) {
+            uses_ptex = true;
+            break;
+          }
+        }
+      }
+      if (uses_ptex) {
+        shader_uses_ptex[s] = 1u;
+      }
+    }
+  }
+
+  using Clock = std::chrono::steady_clock;
+  const auto input_begin = Clock::now();
+  const auto *parallel_env = std::getenv("PSYCLES_PARALLEL_COMPILE");
+  const bool parallel = parallel_env && std::string_view{parallel_env} == "1";
+  if (!order.empty() && order.size() - 1u > std::numeric_limits<std::uint32_t>::max()) {
+    return reject("Cycles geometry image exceeds the uint32 geometry domain");
+  }
+  std::vector<GeometryAttributeInput> inputs(order.size());
+  CyclesSvmGeometrySceneImage result;
+  GeometryPackingStats packing_stats{};
+  // Each worker owns one input. Keep the error order, volume grid indices
+  // and geometry indices deterministic by registering them on the caller.
+  struct InputStatus {
     std::string diagnostic;
+    GeometryPackingStats stats{};
+    std::thread::id worker;
+  };
+  const auto make_input = [&](std::size_t index, InputStatus &status) {
+    const auto item = order[index];
+    auto &input = inputs[index];
+    auto &diagnostic = status.diagnostic;
+    status.worker = std::this_thread::get_id();
     switch (item.kind) {
     case OrderedGeometryKind::mesh: {
       const contract::GeometryId id{item.id};
@@ -939,48 +1314,39 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       if (resource == resource_geometry_indices.end() ||
           resource->second >= mesh_uploads.size() ||
           primitive == triangle_primitive_offsets.end()) {
-        return reject("Cycles mesh geometry " + std::to_string(id.value) +
-                      " has no finalized post-displacement upload");
+        diagnostic = "Cycles mesh geometry " + std::to_string(id.value) +
+                     " has no finalized post-displacement upload";
+        return;
       }
       const auto static_transform_iter = static_mesh_transforms.find(id);
       const auto *const static_transform =
           static_transform_iter == static_mesh_transforms.end()
               ? nullptr
               : &static_transform_iter->second;
-      auto input = make_mesh_input(
+      input = make_mesh_input(
           lookup_users(id), snapshot.geometries.at(id),
           mesh_uploads[resource->second], primitive->second, named_ids,
-          material_shader_indices, compilation,
-          static_transform, diagnostic);
-      if (!diagnostic.empty()) {
-        return reject(std::move(diagnostic));
-      }
-      result.attribute_geometry_indices.emplace(id, image_index);
-      inputs.emplace_back(std::move(input));
+          material_shader_indices, compilation, shader_uses_ptex,
+          static_transform, status.stats, diagnostic);
       break;
     }
     case OrderedGeometryKind::curve: {
       const contract::GeometryId id{item.id};
       const auto primitive = curve_primitive_offsets.find(id);
       if (primitive == curve_primitive_offsets.end()) {
-        return reject("Cycles curve geometry " + std::to_string(id.value) +
-                      " has no finalized primitive offset");
+        diagnostic = "Cycles curve geometry " + std::to_string(id.value) +
+                     " has no finalized primitive offset";
+        return;
       }
-      auto input = make_curve_input(
+      input = make_curve_input(
           lookup_users(id), snapshot.curve_geometries.at(id), primitive->second,
           named_ids, material_shader_indices, compilation,
           diagnostic);
-      if (!diagnostic.empty()) {
-        return reject(std::move(diagnostic));
-      }
-      result.attribute_geometry_indices.emplace(id, image_index);
-      inputs.emplace_back(std::move(input));
       break;
     }
     case OrderedGeometryKind::light: {
       const contract::LightId id{item.id};
       const auto &light = snapshot.lights.at(id);
-      GeometryAttributeInput input;
       input.name = light.name;
       input.kind = GeometryAttributeKind::light;
       if (light.shader) {
@@ -988,15 +1354,12 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
         if (!append_shader_requests(input.requested_attributes, seen,
                                     *light.shader, material_shader_indices,
                                     compilation, diagnostic)) {
-          return reject(std::move(diagnostic));
+          return;
         }
       }
-      result.light_attribute_geometry_indices.emplace(id, image_index);
-      inputs.emplace_back(std::move(input));
       break;
     }
     case OrderedGeometryKind::background: {
-      GeometryAttributeInput input;
       input.name = "Cycles background light";
       input.kind = GeometryAttributeKind::light;
       if (snapshot.world_shader) {
@@ -1004,21 +1367,85 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
         if (!append_shader_requests(
                 input.requested_attributes, seen, *snapshot.world_shader,
                 material_shader_indices, compilation, diagnostic)) {
-          return reject(std::move(diagnostic));
+          return;
         }
       }
-      result.background_attribute_geometry_index = image_index;
-      inputs.emplace_back(std::move(input));
       break;
     }
     }
+  };
+  std::unordered_set<std::thread::id> input_workers;
+  const auto batch_size = parallel ? 1024u : 1u;
+  std::vector<InputStatus> statuses(std::min<std::size_t>(order.size(), batch_size));
+  for (std::size_t base = 0; base < order.size(); base += batch_size) {
+    const auto count = std::min(statuses.size(), order.size() - base);
+    const auto prepare = [&](std::size_t i) { make_input(base + i, statuses[i]); };
+    if (parallel) psycles::parallel_for(count, prepare);
+    else prepare(0);
+    for (std::size_t i = 0; i < count; ++i) {
+      auto &status = statuses[i];
+      auto &diagnostic = status.diagnostic;
+      if (!diagnostic.empty()) return reject(std::move(diagnostic));
+      packing_stats.merge(status.stats);
+      status.stats = {};
+      input_workers.insert(status.worker);
+      const auto item = order[base + i];
+      const auto image_index = static_cast<std::uint32_t>(base + i);
+      if (item.kind == OrderedGeometryKind::light) {
+        result.light_attribute_geometry_indices.emplace(contract::LightId{item.id}, image_index);
+      } else if (item.kind == OrderedGeometryKind::background) {
+        result.background_attribute_geometry_index = image_index;
+      } else {
+        const contract::GeometryId id{item.id};
+        if (item.kind == OrderedGeometryKind::mesh &&
+            !append_mesh_volume_grid_sources(inputs[base + i], snapshot.geometries.at(id),
+                                             named_ids, result, id, diagnostic)) {
+          return reject(std::move(diagnostic));
+        }
+        result.attribute_geometry_indices.emplace(id, image_index);
+      }
+    }
   }
 
+  if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
+      vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
+    LUISA_INFO(
+        "[VRAM] svm_geometry_stats compact_ptex_meshes={} compact_ptex_tris={} "
+        "fallback_ptex_meshes={} fallback_ptex_tris={} vertex_normal_meshes={} "
+        "vertex_normal_verts={} corner_normal_meshes={} corner_normal_corners={}",
+        packing_stats.compact_ptex_meshes, packing_stats.compact_ptex_tris,
+        packing_stats.fallback_ptex_meshes, packing_stats.fallback_ptex_tris,
+        packing_stats.vertex_normal_meshes, packing_stats.vertex_normal_verts,
+        packing_stats.corner_normal_meshes, packing_stats.corner_normal_corners);
+  }
+  const auto *fast_env = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
+  const bool fast = fast_env && std::string_view{fast_env} == "1";
+  const auto attr_begin = Clock::now();
   result.attributes = build_geometry_attribute_table(inputs);
   if (!result.attributes.valid) {
     return reject(result.attributes.diagnostic);
   }
 
+  const auto triangle_begin = Clock::now();
+  // Resolve only referenced slots, in original primitive order. The slot
+  // array (including instance overrides) is constant within one geometry.
+  constexpr auto unresolved = std::numeric_limits<std::uint32_t>::max();
+  static_assert(cycles_shader_identity::shader_mask != unresolved);
+  std::vector<std::uint32_t> slot_shaders;
+  std::size_t saved_lookups = 0;
+  const auto shader_for = [&](const std::vector<contract::MaterialId> &slots,
+                              std::size_t slot, std::uint32_t &shader,
+                              std::string &diagnostic) {
+    if (fast && slot_shaders[slot] != unresolved) {
+      shader = slot_shaders[slot];
+      ++saved_lookups;
+      return true;
+    }
+    if (!resolve_shader_index(slots[slot], material_shader_indices, compilation,
+                              shader, diagnostic)) return false;
+    if (fast) slot_shaders[slot] = shader;
+    return true;
+  };
   std::size_t triangle_extent{};
   std::vector<bool> occupied_triangles;
   for (const auto &[id, geometry] : snapshot.geometries) {
@@ -1080,6 +1507,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     }
     const auto has_corner_normals =
         (upload.attribute_domains & geometry_normal_corner) != 0u;
+    if (fast) slot_shaders.assign(shader_slots.size(), unresolved);
     for (auto i = std::size_t{}; i < upload.triangles.size(); ++i) {
       const auto destination = static_cast<std::size_t>(offset) + i;
       if (occupied_triangles[destination]) {
@@ -1103,8 +1531,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       const auto slot = std::min<std::size_t>(source_slot,
                                               shader_slots.size() - 1u);
       std::uint32_t shader{};
-      if (!resolve_shader_index(shader_slots[slot], material_shader_indices,
-                                compilation, shader, diagnostic)) {
+      if (!shader_for(shader_slots, slot, shader, diagnostic)) {
         return reject(std::move(diagnostic));
       }
       // Mesh::pack_shaders ignores authored flatness when corner normals are
@@ -1121,6 +1548,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     }
   }
 
+  const auto curve_begin = Clock::now();
   std::size_t curve_extent{};
   std::vector<bool> occupied_curves;
   for (const auto &[id, geometry] : snapshot.curve_geometries) {
@@ -1149,6 +1577,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
                                        diagnostic)) {
       return reject(std::move(diagnostic));
     }
+    if (fast) slot_shaders.assign(shader_slots.size(), unresolved);
     for (auto curve = std::size_t{}; curve < geometry.curve_first_key.size();
          ++curve) {
       const auto destination = static_cast<std::size_t>(offset) + curve;
@@ -1171,11 +1600,9 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       const auto slot = curve < geometry.curve_material_slots.size()
                             ? geometry.curve_material_slots[curve]
                             : 0u;
-      const auto material = shader_slots[std::min<std::size_t>(
-          slot, shader_slots.size() - 1u)];
+      const auto resolved_slot = std::min<std::size_t>(slot, shader_slots.size() - 1u);
       std::uint32_t shader{};
-      if (!resolve_shader_index(material, material_shader_indices, compilation,
-                                shader, diagnostic)) {
+      if (!shader_for(shader_slots, resolved_slot, shader, diagnostic)) {
         return reject(std::move(diagnostic));
       }
       result.curves[destination] = KernelCurve{
@@ -1186,6 +1613,17 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
           .type =
               cycles_svm_curve_primitive_type(geometry.shape)};
     }
+  }
+  if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+      fast || (trace && std::string_view{trace} == "1")) {
+    const auto ms = [](Clock::duration d) {
+      return std::chrono::duration<double, std::milli>(d).count();
+    };
+    LUISA_INFO("[SVM] fast={} input_workers={} inputs_ms={:.2f} attributes_ms={:.2f} triangles_ms={:.2f} "
+               "curves_ms={:.2f} saved_shader_lookups={}",
+               fast, input_workers.size(), ms(attr_begin - input_begin),
+               ms(triangle_begin - attr_begin), ms(curve_begin - triangle_begin),
+               ms(Clock::now() - curve_begin), saved_lookups);
   }
   result.valid = true;
   return result;

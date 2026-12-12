@@ -2,6 +2,7 @@
 
 #include "../cycles_svm_microfacet_fresnel.h"
 #include "../cycles_svm_surface_shader.h"
+#include "../ooc_accel_cache.h"
 #include "../path_kernel_area_light.h"
 #include "../path_kernel_builder.h"
 #include "../path_tracer_cycles_svm_light.h"
@@ -144,7 +145,8 @@ CausticsSpectralContext::CausticsSpectralContext(
     const Var<RenderKernelParameters> &parameters,
     bool need_weights_in,
     const SampledSpectrum *ext_path_throughput,
-    const SampledSpectrum *ext_light_shader) noexcept
+    const SampledSpectrum *ext_light_shader,
+    UInt *vt_miss_page_in) noexcept
     : need_weights{need_weights_in},
       spectral{eval.is_spectral()},
       is_xyz3{spectral && eval.spectrum->is_xyz3()},
@@ -163,6 +165,7 @@ CausticsSpectralContext::CausticsSpectralContext(
                          eval.spectrum->reconstruct_wavelengths_from_u(
                              task.u_lambda, task.path_flags)}
                    : std::nullopt},
+      vt_miss_page{vt_miss_page_in},
       kg_caster{eval.scene,
                 parameters,
                 eval.camera_projection,
@@ -171,7 +174,7 @@ CausticsSpectralContext::CausticsSpectralContext(
                 PathCyclesSvmShaderDomain::surface_only,
                 eval.scene->caustics_caster_shader_mask,
                 false,
-                nullptr,
+                vt_miss_page_in,
                 nullptr,
                 spectral ? eval.spectrum.get() : nullptr},
       caster_closure_types{svm_detail::closure_types_for_kernel_features(
@@ -679,28 +682,115 @@ MnTraceHit trace_mnee_surface(
     Expr<std::uint32_t> skip_inst0, Expr<std::uint32_t> skip_prim0,
     Expr<std::uint32_t> skip_inst1, Expr<std::uint32_t> skip_prim1,
     Expr<std::uint32_t> target_cycles_object,
-    Expr<std::uint32_t> ignore_light_cycles_object) noexcept {
+    Expr<std::uint32_t> ignore_light_cycles_object,
+    UInt *ooc_miss_geom) noexcept {
   MnTraceHit result{};
-  auto committed =
+  const bool check_ooc =
+      (ooc_miss_geom != nullptr) && (scene != nullptr) &&
+      (scene->ooc_accel_cache != nullptr) &&
+      scene->ooc_accel_cache->has_ooc_geometries();
+  const auto accept_candidate_object =
+      [&](Expr<std::uint32_t> cobj) noexcept -> Bool {
+    Bool accept = true;
+    $if(target_cycles_object == kTargetAnyCausticsCaster) {
+      const auto obj_flags =
+          scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+      accept &= (obj_flags &
+                 static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+    }
+    $else {
+      $if(target_cycles_object != surface_ray::invalid_primitive) {
+        accept &= (cobj == target_cycles_object);
+      };
+    };
+    $if(ignore_light_cycles_object != surface_ray::invalid_primitive) {
+      accept &= (cobj != ignore_light_cycles_object);
+    };
+    return accept;
+  };
+  auto query =
       scene->accel->traverse(ray, {.visibility_mask = 0xffu})
           .on_surface_candidate([&](SurfaceCandidate &candidate) noexcept {
-          const auto h = candidate.hit();
-          const auto skipped0 = (h->inst == skip_inst0) & (h->prim == skip_prim0);
-          const auto skipped1 = (h->inst == skip_inst1) & (h->prim == skip_prim1);
-          $if(!skipped0 & !skipped1) {
-            const auto instance = scene->instance_buffer->read(h->inst);
-            const auto cobj = instance.cycles_object_index;
-            Bool accept = true;
-            $if(target_cycles_object != surface_ray::invalid_primitive) {
-              accept &= (cobj == target_cycles_object);
+            const auto h = candidate.hit();
+            const auto skipped0 =
+                (h->inst == skip_inst0) & (h->prim == skip_prim0);
+            const auto skipped1 =
+                (h->inst == skip_inst1) & (h->prim == skip_prim1);
+            $if(!skipped0 & !skipped1) {
+              const auto instance = scene->instance_buffer->read(h->inst);
+              const auto cobj = instance.cycles_object_index;
+              const Bool accept = accept_candidate_object(cobj);
+              $if(accept) {
+                if (check_ooc) {
+                  scene->ooc_accel_cache->record_resident_hit(
+                      instance.geometry_index);
+                }
+                candidate.commit();
+              };
             };
-            $if(ignore_light_cycles_object != surface_ray::invalid_primitive) {
-              accept &= (cobj != ignore_light_cycles_object);
-            };
-            $if(accept) { candidate.commit(); };
-          };
-        })
-          .trace();
+          });
+  Var<luisa::compute::CommittedHit> committed;
+  if (check_ooc) {
+    UInt best_miss_geom = ooc_invalid_geometry;
+    Float best_miss_t = ray->t_max();
+    committed =
+        std::move(query)
+            .on_procedural_candidate(
+                [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+                  const auto h = candidate.hit();
+                  const auto instance = scene->instance_buffer->read(h->inst);
+                  const auto geom_idx = instance.geometry_index;
+                  const auto geom = scene->geometry_buffer->read(geom_idx);
+                  const auto cobj = instance.cycles_object_index;
+                  const Bool accept_proxy =
+                      (geom.primitive_kind != geometry_kind_curve) &
+                      accept_candidate_object(cobj);
+                  $if(accept_proxy) {
+                    const auto bounds =
+                        scene->ooc_accel_cache->proxy_bounds(geom_idx);
+                    const auto object_ray = candidate.object_ray();
+                    const auto o = object_ray->origin();
+                    const auto d = object_ray->direction();
+                    Float t0 = object_ray->t_min();
+                    Float t1 = object_ray->t_max();
+                    Bool inside_parallel = true;
+                    const auto clip_axis = [&](Expr<float> ox, Expr<float> dx,
+                                               Expr<float> bmin,
+                                               Expr<float> bmax) noexcept {
+                      $if(abs(dx) < 1.0e-12f) {
+                        inside_parallel &= (ox >= bmin) & (ox <= bmax);
+                      }
+                      $else {
+                        const auto inv_d = 1.0f / dx;
+                        const auto a = (bmin - ox) * inv_d;
+                        const auto b = (bmax - ox) * inv_d;
+                        t0 = max(t0, min(a, b));
+                        t1 = min(t1, max(a, b));
+                      };
+                    };
+                    clip_axis(o.x, d.x, bounds.first.x, bounds.second.x);
+                    clip_axis(o.y, d.y, bounds.first.y, bounds.second.y);
+                    clip_axis(o.z, d.z, bounds.first.z, bounds.second.z);
+                    const Bool slab_hit =
+                        inside_parallel & (t0 <= t1) &
+                        (t1 >= object_ray->t_min());
+                    const Float t_enter =
+                        min(object_ray->t_max(), max(t0, object_ray->t_min()));
+                    $if(slab_hit & (t_enter < best_miss_t)) {
+                      best_miss_t = t_enter;
+                      best_miss_geom = geom_idx;
+                    };
+                  };
+                })
+            .trace();
+    $if((best_miss_geom != ooc_invalid_geometry) &
+        ((committed->miss()) | (best_miss_t <= committed->committed_ray_t))) {
+      *ooc_miss_geom = select(*ooc_miss_geom, best_miss_geom,
+                              *ooc_miss_geom == ooc_invalid_geometry);
+    };
+  } else {
+    committed = std::move(query).trace();
+  }
   result.hit = committed->miss() == false;
   $if(result.hit) {
     result.inst = committed->inst;
@@ -1064,7 +1154,8 @@ Bool run_newton_walk(
     Expr<std::uint32_t> chain_len,
     const NewtonWalkConfig &walk_config,
     const EvalConstraintVertexFn &eval_vertex_constraint,
-    const ProjectCasterVertexFn &project_vertex) noexcept {
+    const ProjectCasterVertexFn &project_vertex,
+    UInt *ooc_miss_geom) noexcept {
   Bool converged = false;
   Float beta = 1.0f;
   Bool stop_walk = false;
@@ -1159,11 +1250,15 @@ Bool run_newton_walk(
               const auto proj_ray = make_ray(
                   prev_p, dir_vec / dir_len, kRayEps,
                   cycles_light::distant_ray_length);
+              const auto proj_target_cobj =
+                  walk_config.allow_any_caster_projection
+                      ? UInt{kTargetAnyCausticsCaster}
+                      : vi.cycles_object;
               const auto h = trace_mnee_surface(
                   scene, proj_ray, skip_inst, skip_prim,
                   surface_ray::invalid_primitive,
-                  surface_ray::invalid_primitive, vi.cycles_object,
-                  surface_ray::invalid_primitive);
+                  surface_ray::invalid_primitive, proj_target_cobj,
+                  surface_ray::invalid_primitive, ooc_miss_geom);
               $if(!h.hit) { step_accepted = false; }
               $else {
                 CasterVertexVar proj_v{};
@@ -1205,7 +1300,8 @@ Bool check_chain_visibility(
     const std::array<CasterVertexVar, kMaxChainLen> &v,
     Expr<std::uint32_t> chain_len,
     const CasterVertexVar &last_v,
-    Expr<bool> is_distant) noexcept {
+    Expr<bool> is_distant,
+    UInt *ooc_miss_geom) noexcept {
   Bool vis_ok = true;
   UInt vis_i = 0u;
   $while(vis_ok & (vis_i < chain_len)) {
@@ -1223,7 +1319,8 @@ Bool check_chain_visibility(
           prev_p, seg / seg_len, kRayEps, max(seg_len - kRayEps, kRayEps));
       const auto blk = trace_mnee_surface(
           scene, seg_ray, p_inst, p_prim, vi.inst, vi.prim,
-          surface_ray::invalid_primitive, task.light_cycles_object);
+          surface_ray::invalid_primitive, task.light_cycles_object,
+          ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
     vis_i += 1u;
@@ -1245,7 +1342,8 @@ Bool check_chain_visibility(
       const auto blk = trace_mnee_surface(
           scene, l_ray, last_v.inst, last_v.prim,
           surface_ray::invalid_primitive, surface_ray::invalid_primitive,
-          surface_ray::invalid_primitive, task.light_cycles_object);
+          surface_ray::invalid_primitive, task.light_cycles_object,
+          ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
   };
@@ -1432,7 +1530,7 @@ Bool evaluate_receiver_radiance(
         PathCyclesSvmShaderDomain::surface_only,
         eval.scene->caustics_receiver_shader_mask,
         false,
-        nullptr,
+        ctx.vt_miss_page,
         nullptr,
         ctx.spectral ? eval.spectrum.get() : nullptr};
     const auto recv_pool_opts = closure_pool_options_for_kg(

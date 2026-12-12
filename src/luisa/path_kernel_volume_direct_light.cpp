@@ -1,11 +1,13 @@
 #include "path_kernel_volume_direct_light.h"
 
+#include "ooc_instance_partition_cache.h"
 #include "path_kernel_area_light.h"
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_volume_environment_light.h"
 #include "path_kernel_volume_mesh_light.h"
 #include "path_kernel_volume_shadow.h"
 #include "path_tracer_cycles_svm_light.h"
+#include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_light.h>
 
@@ -565,17 +567,31 @@ class CombinedVolumeLightProvider final
                 task.glossy_depth = sample.glossy_depth;
                 task.transmission_depth = sample.transmission_depth;
                 task.portal_depth = sample.portal_depth.cast<std::uint16_t>();
-                if (sample.is_spectral() && _result.spectral_radiance.has_value()) {
-                    *_result.spectral_radiance *=
-                        _native_emission
-                            ->evaluate_spectral(
-                                task, sample.invocation.parameters,
-                                sample.spectrum(),
-                                sample.effective_wavelengths())
-                            .chunk_at(0u);
+                const bool spectral = sample.is_spectral() && _result.spectral_radiance.has_value();
+                const auto evaluate_emitter = [&](UInt *miss) -> Float4 {
+                    if (spectral) {
+                        return _native_emission->evaluate_spectral(
+                            task, sample.invocation.parameters, sample.spectrum(),
+                            sample.effective_wavelengths(), miss).chunk_at(0u);
+                    }
+                    return make_float4(_native_emission->evaluate(
+                        task, sample.invocation.parameters, miss), 0.0f);
+                };
+                Float4 emitted;
+                if (sample.vt_wait_resident) {
+                    $loop {
+                        UInt miss = vt_invalid_page;
+                        emitted = evaluate_emitter(&miss);
+                        $if(miss == vt_invalid_page) { $break; };
+                        sample.vt_wait_resident(miss);
+                    };
                 } else {
-                    _result.radiance *= _native_emission->evaluate(
-                        task, sample.invocation.parameters);
+                    emitted = evaluate_emitter(nullptr);
+                }
+                if (spectral) {
+                    *_result.spectral_radiance *= emitted;
+                } else {
+                    _result.radiance *= emitted.xyz();
                 }
             };
         }
@@ -1009,8 +1025,19 @@ class PathVolumeDirectLightingComponent final
                     position, light.direction, 0.0f, light.maximum_distance);
                 Var<luisa::compute::Ray> volume_shadow_ray = make_ray(
                     position, light.direction, 0.0f, light.maximum_distance);
-                const auto surface_shadow =
-                    _config.trace_shadow(
+                Bool part_occluded = false;
+                if (_config.scene && _config.scene->ooc_instance_partition_cache) {
+                    _config.scene->ooc_instance_partition_cache
+                        ->emit_trace_shadow_any_blocking(
+                            surface_shadow_ray,
+                            shadow_visibility,
+                            surface_ray::invalid_primitive,
+                            surface_ray::invalid_primitive,
+                            part_occluded, sample.part_wait_resident);
+                }
+                contribution_out = make_float3(0.0f);
+                $if(!part_occluded) {
+                const auto surface_shadow = make_resident_shadow_trace(sample)(
                         surface_shadow_ray,
                         0.0f,
                         0.0f,
@@ -1101,6 +1128,7 @@ class PathVolumeDirectLightingComponent final
                         continuation * unshadowed * surface_transmittance *
                         volume_transmittance * roulette_weight;
                 }
+                };
             };
             if (sample.is_spectral()) {
                 const auto sec_term =

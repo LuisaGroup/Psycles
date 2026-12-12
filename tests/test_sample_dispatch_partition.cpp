@@ -1,4 +1,5 @@
 #include "../src/luisa/path_tracer_backend_policy.h"
+#include "../src/luisa/detail/geometry_residency_plan.h"
 #include "../src/luisa/scheduler_tiling.h"
 
 #include <array>
@@ -11,12 +12,53 @@
 
 namespace {
 
+// Placement is independent of array order. Preserve equal-size groups,
+// account for local tables, and decline activation on insufficient memory.
+constexpr bool check_geometry_residency_plan() {
+  using psycles::luisa_backend::detail::plan_geometry_residency;
+  constexpr std::uint64_t m = 1u << 20;
+  constexpr std::array sizes{80*m, 160*m, 2*m, 80*m, 64*m};
+  const auto adaptive = plan_geometry_residency(sizes, 200*m, 70*m, 512*m, true);
+  const auto standard = plan_geometry_residency(sizes, 200*m, 70*m, 512*m, false);
+  const auto tight = plan_geometry_residency(sizes, 200*m, 12*m, 512*m, true);
+  return adaptive.host_threshold == 80*m && adaptive.mapped_bytes == 320*m &&
+         adaptive.local_bytes == 66*m && standard.mapped_bytes == 384*m &&
+         tight.host_threshold == 64*m && tight.local_bytes == 2*m &&
+         !plan_geometry_residency(sizes, 0, 70*m, 512*m, true).host_threshold &&
+         !plan_geometry_residency(sizes, 200*m, 70*m, 200*m, true).host_threshold &&
+         !plan_geometry_residency(sizes, 390*m, 70*m, 512*m, true).host_threshold;
+}
+static_assert(check_geometry_residency_plan());
+constexpr bool check_intersection_residency() {
+  using namespace psycles::luisa_backend::detail;
+  constexpr std::uint64_t m = 1u << 20;
+  constexpr std::array tables{96*m, 4*m};
+  const auto tight = plan_geometry_access(tables, 96*m, 96*m, 100*m - 1, 256*m, false, true);
+  const auto shortfall = plan_geometry_access(tables, 96*m, 96*m + 1, 100*m, 256*m, true, true);
+  const auto equal = plan_geometry_access(tables, 96*m, 96*m, 100*m, 256*m, false, true);
+  const auto priority = plan_geometry_access(std::array{96*m, 64*m, 4*m}, 128*m,
+                                             160*m, 132*m, 320*m, true, true);
+  return !tight.keep_candidate_local && tight.placement.local_bytes == 4*m &&
+         !shortfall.keep_candidate_local && shortfall.placement.mapped_bytes == 192*m &&
+         equal.keep_candidate_local && equal.placement.local_bytes == 100*m &&
+         equal.placement.mapped_bytes == 96*m && priority.keep_candidate_local &&
+         priority.placement.mapped_bytes == 160*m && priority.placement.local_bytes == 132*m &&
+         !plan_geometry_access(tables, 96*m, 0, 100*m, 256*m, true, true).placement.host_threshold;
+}
+static_assert(check_intersection_residency());
+static_assert(psycles::luisa_backend::detail::post_geometry_reserve(1u << 20u) >
+              psycles::luisa_backend::detail::post_geometry_reserve(1u << 19u));
+
 using psycles::luisa_backend::detail::PixelSampleDispatchPlan;
 using psycles::luisa_backend::detail::SchedulerTilePlan;
 using psycles::luisa_backend::detail::VspgSampleMilestone;
 using psycles::luisa_backend::detail::VspgSampleMilestonePlan;
 using psycles::luisa_backend::detail::WavefrontFrameCapacityPlan;
+using psycles::luisa_backend::detail::WavefrontPixelOrder;
+using psycles::luisa_backend::detail::WavefrontScreenTile;
 using psycles::luisa_backend::detail::backend_watchdog_max_pixel_samples;
+using psycles::luisa_backend::detail::decode_wavefront_tile_work;
+using psycles::luisa_backend::detail::for_each_wavefront_screen_tile;
 using psycles::luisa_backend::detail::watchdog_max_pixel_samples_per_dispatch;
 
 void require(bool condition, std::string_view message) {
@@ -59,9 +101,78 @@ void require_exact_tile_cover(
   }
 }
 
+void require_screen_tile_order(std::uint32_t width, std::uint32_t height,
+                               std::uint32_t edge, std::uint32_t first,
+                               std::uint32_t samples, bool spp_inner) {
+  std::vector<std::uint32_t> emitted;
+  std::vector<std::uint32_t> expected;
+  for_each_wavefront_screen_tile(width, height, edge, [&](WavefrontScreenTile tile) {
+    require(tile.width && tile.height && tile.x + tile.width <= width &&
+                tile.y + tile.height <= height, "screen tile exceeded the film window");
+    const auto pixels = tile.width * tile.height;
+    for (auto lane = 0u; lane < pixels * samples; ++lane) {
+      const auto [pixel, offset] = decode_wavefront_tile_work(lane, pixels, samples, spp_inner);
+      const auto local_x = pixel % tile.width;
+      const auto x = tile.x + ((tile.y / edge) % 2u ? tile.width - 1u - local_x : local_x);
+      const auto y = tile.y + pixel / tile.width;
+      emitted.push_back(((first + offset) * height + y) * width + x);
+    }
+  });
+  // Construct the desired sequence directly from screen coordinates, including
+  // right-to-left traversal and an independent clipped row/column calculation.
+  for (auto y0 = 0u; y0 < height; y0 += edge) {
+    for (auto x0 = 0u; x0 < width; x0 += edge) {
+      auto visit_pixel = [&](auto fn) {
+        for (auto y = y0; y < std::min(y0 + edge, height); ++y) {
+          for (auto axis = x0; axis < std::min(x0 + edge, width); ++axis) {
+            const auto x = (y0 / edge) % 2u ? width - 1u - axis : axis;
+            fn(y * width + x);
+          }
+        }
+      };
+      auto record = [&](auto pixel, auto sample) { expected.push_back(sample * height * width + pixel); };
+      if (spp_inner) {
+        visit_pixel([&](auto pixel) {
+          for (auto s = first; s < first + samples; ++s) { record(pixel, s); }
+        });
+      } else {
+        for (auto s = first; s < first + samples; ++s) {
+          visit_pixel([&](auto pixel) { record(pixel, s); });
+        }
+      }
+    }
+  }
+  require(emitted == expected, "entry order or pixel/sample identity changed within a drained tile");
+  std::sort(emitted.begin(), emitted.end());
+  require(emitted.size() == width * height * samples, "incomplete tile work count");
+  for (std::uint32_t i = 0u; i < emitted.size(); ++i) {
+    require(emitted[i] == first * width * height + i, "missing or duplicated pixel/sample identity");
+  }
+}
+
 } // namespace
 
 int main() {
+  require(WavefrontPixelOrder::parse("")->mode == WavefrontPixelOrder::current &&
+          WavefrontPixelOrder::parse("plane")->mode == WavefrontPixelOrder::plane &&
+          WavefrontPixelOrder::parse("tile-spp")->mode == WavefrontPixelOrder::tile_spp &&
+          WavefrontPixelOrder::parse("tile-spp")->edge == 0u &&
+          WavefrontPixelOrder::parse("drain:128")->edge == 128u &&
+          WavefrontPixelOrder::parse("drain-spp:7")->mode == WavefrontPixelOrder::drain_spp &&
+          !WavefrontPixelOrder::parse("drain:0") && !WavefrontPixelOrder::parse("drain:4x") &&
+          !WavefrontPixelOrder::parse("drain-spp:4294967296"), "wavefront pixel order parsing failed");
+  require_screen_tile_order(139u, 135u, 128u, 17u, 3u, true);
+  for (auto width : {1u, 7u, 19u}) {
+    for (auto height : {1u, 9u, 13u}) {
+      for (auto edge : {1u, 4u, 16u}) {
+        for (auto samples : {1u, 2u, 3u, 8u}) {
+          for (bool spp_inner : {false, true}) {
+            require_screen_tile_order(width, height, edge, 17u, samples, spp_inner);
+          }
+        }
+      }
+    }
+  }
   require(!WavefrontFrameCapacityPlan::make(0u, 1u) &&
               !WavefrontFrameCapacityPlan::make(1u, 0u),
           "empty wavefront capacity domain was accepted");
