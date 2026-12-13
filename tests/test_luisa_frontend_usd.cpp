@@ -477,7 +477,7 @@ def Xform "World" {
     const auto difference = rgb_max_abs_diff(eager, paged);
     expect(difference < 1.0e-6, "Ptex face offset eviction parity failed");
     std::cout << "[PASS] Ptex scalar and singleton local offsets, shared, zero-offset and explicit face colors, 2592 pixel pairs, max="
-              << difference << '\n';
+              << difference << std::endl;
 }
 #endif
 
@@ -3096,7 +3096,7 @@ def Xform "World"
                 const auto *host_mode = std::getenv("PSYCLES_OOC_PART_HOST_AS");
                 const auto *host_limit = std::getenv("PSYCLES_OOC_PART_HOST_LIMIT_MIB");
                 const bool force_fallback = host_limit && std::string_view{host_limit} == "0";
-                const bool mapped_as = backend == "vk" && host_mode && std::string_view{host_mode} == "1" && !force_fallback;
+                const bool mapped_as = host_mode && std::string_view{host_mode} == "1" && !force_fallback;
                 auto run_subpages = [&](LuisaPathTracerBackend &rt, const SceneSnapshot &snapshot,
                                         std::uint32_t expected_banks = 1u) {
                     auto compiled = rt.compile_scene(snapshot);
@@ -3125,7 +3125,7 @@ def Xform "World"
                         expect(parse_json_u64_field(*stats, "physical_banks") == expected_banks,
                                "Unexpected number of subpage banks");
                         const auto reserved = parse_json_u64_field(*stats, "reserved_bytes");
-                        if (backend == "vk") {
+                        if (mapped_as || reserved > 0u) {
                             expect(reserved > 0u && reserved <= parse_json_u64_field(*stats, "coarse_budget_bytes"),
                                    "Subpage fixture exceeded its original bank budget");
                         } else {

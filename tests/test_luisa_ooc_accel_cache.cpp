@@ -10,6 +10,7 @@
 #include <psycles/luisa/path_tracer.h>
 
 #include "detail/partition_heat.h"
+#include "detail/partition_page_budget.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_internal.h"
 
@@ -565,6 +566,18 @@ void verify_parity(std::string_view label, const RenderOutcome &ref,
 
 int main(int argc, char **argv) {
   try {
+    using b::detail::first_fitting_host_plan;
+    using b::detail::PartitionPageBudget;
+    // Ten banks meet the per-bank limit. Twelve would exceed the total budget.
+    constexpr auto fit = [](std::uint32_t n) {
+      return 100u <= 10u * n && n <= 11u ? PartitionPageBudget{.banks = n} : PartitionPageBudget{};
+    };
+    static_assert(first_fitting_host_plan(6u, 32u, fit).banks == 10u);
+    static_assert(first_fitting_host_plan(11u, 32u, fit).banks == 11u);
+    static_assert(!first_fitting_host_plan(6u, 9u, fit).banks);
+    static_assert(first_fitting_host_plan(6u, 32u, [](std::uint32_t n) {
+      return n >= 16u ? PartitionPageBudget{.banks = n} : PartitionPageBudget{};
+    }).banks == 16u);
     using b::detail::ooc_blas_charge;
     constexpr std::uint64_t placement = 64ull << 10u;
     static_assert(ooc_blas_charge(1, placement) == placement &&
