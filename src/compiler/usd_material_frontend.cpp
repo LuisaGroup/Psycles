@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace psycles::compiler {
@@ -248,7 +249,12 @@ public:
     UsdMaterialLowerOptions options{};
     ShaderGraph graph;
     std::vector<ShaderFrontendDiagnostic> diagnostics;
-    std::map<std::pair<std::string, std::string>, TypedOutput> value_cache;
+    // A shared shader output can feed both albedo and utility inputs. Only a
+    // disabled Ptex texture on the albedo path can use the material base color.
+    enum class PtexFallback { missing_color, base_color };
+    std::optional<Vec3f> ptex_base_color;
+    using ValueKey = std::tuple<std::string, std::string, PtexFallback>;
+    std::map<ValueKey, TypedOutput> value_cache;
     std::map<std::string, NodeId, std::less<>> tex_nodes;
     std::map<std::string, NodeId, std::less<>> sep_nodes;
     std::set<std::string, std::less<>> active_stack;
@@ -256,11 +262,24 @@ public:
     std::uint64_t helper_seq{0u};
     float dispersion_abbe{0.0f};
 
+    [[nodiscard]] static bool is_ptex_shader(std::string_view id) noexcept {
+        return id == "PxrPtexture" || id == "HwPtexTexture_1";
+    }
+
     UsdLoweringContext(
         const UsdShaderNetwork &net,
         const UsdImageResolver &res,
         const UsdMaterialLowerOptions &opts = {})
-        : network{net}, image_resolver{res}, options{opts} {}
+        : network{net}, image_resolver{res}, options{opts} {
+        if (options.enable_ptex_textures) { return; }
+        const auto *base = resolve_direct_material_input(find_material_input("baseColor"));
+        if (base && !base->connection && base->value &&
+            std::any_of(network.nodes.begin(), network.nodes.end(), [](const auto &node) {
+                return is_ptex_shader(node.shader_id);
+            })) {
+            ptex_base_color = value_as_vec3(*base->value);
+        }
+    }
 
     [[nodiscard]] std::string unique_name(std::string_view base) {
         return std::string{base} + "_" + std::to_string(helper_seq++);
@@ -300,10 +319,10 @@ public:
 
     [[nodiscard]] std::optional<TypedOutput> lower_material_input(
         std::string_view raw_param,
-        ImageColorSpace suggested_colorspace) {
+        ImageColorSpace suggested_colorspace,
+        PtexFallback fallback) {
         const auto param = strip_inputs_prefix(raw_param);
-        const auto cache_key =
-            std::make_pair(std::string{"__material__"}, std::string{param});
+        const ValueKey cache_key{"__material__", param, fallback};
         if (const auto it = value_cache.find(cache_key);
             it != value_cache.end()) {
             return it->second;
@@ -324,7 +343,7 @@ public:
         active_stack.insert(stack_key);
         std::optional<TypedOutput> res;
         if (mat_in->connection) {
-            res = lower_connection(*mat_in->connection, suggested_colorspace);
+            res = lower_connection(*mat_in->connection, suggested_colorspace, fallback);
         } else if (mat_in->value) {
             if (const auto *v3 = std::get_if<Vec3f>(&*mat_in->value)) {
                 const auto cid = graph.add_node(
@@ -358,11 +377,15 @@ public:
 
     [[nodiscard]] std::optional<TypedOutput> lower_connection(
         const UsdShaderConnection &conn,
-        ImageColorSpace suggested_colorspace = ImageColorSpace::data) {
+        ImageColorSpace suggested_colorspace = ImageColorSpace::data,
+        PtexFallback fallback = PtexFallback::missing_color) {
         if (conn.node.empty() || conn.node == "__material__") {
-            return lower_material_input(conn.output, suggested_colorspace);
+            return lower_material_input(conn.output, suggested_colorspace, fallback);
         }
-        const auto cache_key = std::make_pair(conn.node, conn.output);
+        if (fallback == PtexFallback::base_color && !color_channel(conn.output).empty()) {
+            fallback = PtexFallback::missing_color;
+        }
+        const ValueKey cache_key{conn.node, conn.output, fallback};
         if (const auto it = value_cache.find(cache_key);
             it != value_cache.end()) {
             return it->second;
@@ -378,7 +401,7 @@ public:
             return std::nullopt;
         }
         active_stack.insert(src->name);
-        auto res = lower_value_node(*src, conn.output, suggested_colorspace);
+        auto res = lower_value_node(*src, conn.output, suggested_colorspace, fallback);
         active_stack.erase(src->name);
         if (res) {
             value_cache.emplace(cache_key, *res);
@@ -392,7 +415,8 @@ public:
         NodeId target_node,
         std::string_view target_socket,
         Vec3f fallback,
-        ImageColorSpace colorspace = ImageColorSpace::srgb) {
+        ImageColorSpace colorspace = ImageColorSpace::srgb,
+        PtexFallback ptex_fallback = PtexFallback::missing_color) {
         const auto *in = find_any_input(usd_node, usd_names);
         if (in == nullptr) {
             static_cast<void>(graph.set_input(
@@ -401,7 +425,12 @@ public:
             return false;
         }
         if (in->connection) {
-            if (const auto out = lower_connection(*in->connection, colorspace)) {
+            if (ptex_base_color && network.surface_output &&
+                network.surface_output->node == usd_node.name && usd_node.shader_id != "PxrVolume" &&
+                in == find_any_input(usd_node, {"baseColor", "diffuseColor", "base_color"})) {
+                ptex_fallback = PtexFallback::base_color;
+            }
+            if (const auto out = lower_connection(*in->connection, colorspace, ptex_fallback)) {
                 const auto conv = convert_output(
                     graph, *out, SocketType::color, usd_node.name);
                 static_cast<void>(graph.connect(
@@ -607,7 +636,8 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower_value_node(
         const UsdShaderNode &node,
         std::string_view out_name,
-        ImageColorSpace suggested_cs) {
+        ImageColorSpace suggested_cs,
+        PtexFallback fallback) {
         const auto &sid = node.shader_id;
         if (sid == "UsdUVTexture" ||
             sid == "ND_image_color3" ||
@@ -687,9 +717,9 @@ public:
             static_cast<void>(
                 graph.set_input(mul, "Factor", SocketValue::floating(1.0f)));
             bind_color_input(node, {"in1"}, mul, "A", {1.0f, 1.0f, 1.0f},
-                             suggested_cs);
+                             suggested_cs, fallback);
             bind_color_input(node, {"in2"}, mul, "B", {1.0f, 1.0f, 1.0f},
-                             suggested_cs);
+                             suggested_cs, fallback);
             return TypedOutput{
                 OutputRef{.node = mul, .socket = "Color"},
                 SocketType::color};
@@ -698,9 +728,9 @@ public:
             const auto mix = graph.add_node(node_type::mix_color, node.name);
             bind_float_input(node, {"mix"}, mix, "Factor", 0.5f);
             bind_color_input(node, {"bg"}, mix, "A", {0.0f, 0.0f, 0.0f},
-                             suggested_cs);
+                             suggested_cs, fallback);
             bind_color_input(node, {"fg"}, mix, "B", {1.0f, 1.0f, 1.0f},
-                             suggested_cs);
+                             suggested_cs, fallback);
             return TypedOutput{
                 OutputRef{.node = mix, .socket = "Color"},
                 SocketType::color};
@@ -708,7 +738,7 @@ public:
         if (sid == "ND_constant_color3") {
             const auto c = graph.add_node(node_type::constant_color, node.name);
             bind_color_input(node, {"value"}, c, "Color", {0.0f, 0.0f, 0.0f},
-                             suggested_cs);
+                             suggested_cs, fallback);
             return TypedOutput{
                 OutputRef{.node = c, .socket = "Color"},
                 SocketType::color};
@@ -720,14 +750,14 @@ public:
                 OutputRef{.node = f, .socket = "Value"},
                 SocketType::floating};
         }
-        if (sid == "PxrPtexture" || sid == "HwPtexTexture_1") {
-            return lower_pxr_ptexture(node, out_name, suggested_cs);
+        if (is_ptex_shader(sid)) {
+            return lower_pxr_ptexture(node, out_name, fallback);
         }
         if (sid == "PxrColorCorrect") {
-            return lower_pxr_color_correct(node, out_name, suggested_cs);
+            return lower_pxr_color_correct(node, out_name, suggested_cs, fallback);
         }
         if (sid == "PxrBlend") {
-            return lower_pxr_blend(node, out_name, suggested_cs);
+            return lower_pxr_blend(node, out_name, suggested_cs, fallback);
         }
         if (sid == "PxrToFloat3") {
             return lower_pxr_to_float3(node, out_name);
@@ -822,16 +852,20 @@ public:
         return std::nullopt;
     }
 
+    [[nodiscard]] static std::string color_channel(std::string_view out_name) {
+        const auto lo = to_lower(out_name);
+        if (lo == "resultr" || lo == "r") return "R";
+        if (lo == "resultg" || lo == "g") return "G";
+        if (lo == "resultb" || lo == "b") return "B";
+        return {};
+    }
+
     [[nodiscard]] TypedOutput extract_channel_output(
         NodeId src_node,
         std::string_view src_socket,
         std::string_view cache_key,
         std::string_view out_name) {
-        const auto lo = to_lower(out_name);
-        std::string comp;
-        if (lo == "resultr" || lo == "r") comp = "R";
-        else if (lo == "resultg" || lo == "g") comp = "G";
-        else if (lo == "resultb" || lo == "b") comp = "B";
+        const auto comp = color_channel(out_name);
         if (!comp.empty()) {
             const std::string sep_key = std::string{cache_key} + "_chan";
             NodeId sep{};
@@ -858,42 +892,19 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_ptexture(
         const UsdShaderNode &node,
         std::string_view out_name,
-        ImageColorSpace suggested_cs) {
-        (void)suggested_cs;
+        PtexFallback fallback) {
         const Vec3f missing =
             resolved_constant_vec3(node, {"missingColor"})
                 .value_or(Vec3f{0.5f, 0.5f, 0.5f});
 
         if (!options.enable_ptex_textures) {
-            Vec3f fallback_col = missing;
-            if (!resolved_constant_vec3(node, {"missingColor"})) {
-                const auto lo_name = to_lower(node.name);
-                const auto lo_out = to_lower(out_name);
-                const bool is_utility =
-                    lo_out == "resultr" || lo_out == "r" ||
-                    lo_name.find("disp") != std::string::npos ||
-                    lo_name.find("bump") != std::string::npos ||
-                    lo_name.find("normal") != std::string::npos ||
-                    lo_name.find("mask") != std::string::npos ||
-                    lo_name.find("mulch") != std::string::npos;
-                if (!is_utility) {
-                    if (const auto *bc_in = find_material_input("baseColor");
-                        bc_in != nullptr && bc_in->value) {
-                        if (const auto bc = value_as_vec3(*bc_in->value)) {
-                            const bool is_disney_sentinel =
-                                bc->x > 0.99f && bc->y < 0.01f &&
-                                (bc->z < 0.01f || bc->z > 0.99f);
-                            if (!is_disney_sentinel) {
-                                fallback_col = *bc;
-                            }
-                        }
-                    }
-                }
-            }
+            const auto fallback_col = fallback == PtexFallback::base_color
+                                          ? ptex_base_color.value_or(missing)
+                                          : missing;
             const auto cid = graph.add_node(
                 node_type::constant_color, unique_name(node.name + "_ptex_fb"));
-            static_cast<void>(
-                graph.set_input(cid, "Color", SocketValue::color(fallback_col)));
+            bind_color_input(node, {"missingColor"}, cid, "Color", fallback_col,
+                             ImageColorSpace::data);
             return extract_channel_output(
                 cid, "Color", node.name + "_ptex_fb", out_name);
         }
@@ -969,7 +980,8 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_color_correct(
         const UsdShaderNode &node,
         std::string_view out_name,
-        ImageColorSpace suggested_cs) {
+        ImageColorSpace suggested_cs,
+        PtexFallback fallback) {
         const Vec3f gamma_vec =
             resolved_constant_vec3(node, {"gamma"})
                 .value_or(Vec3f{1.0f, 1.0f, 1.0f});
@@ -983,7 +995,7 @@ public:
             const auto *in = find_any_input(node, {"inputRGB", "input"});
             if (in != nullptr && in->connection) {
                 if (const auto out =
-                        lower_connection(*in->connection, suggested_cs)) {
+                        lower_connection(*in->connection, suggested_cs, fallback)) {
                     const auto col = convert_output(
                         graph, *out, SocketType::color, node.name);
                     return extract_channel_output(
@@ -993,7 +1005,7 @@ public:
             const auto cid = graph.add_node(
                 node_type::constant_color, unique_name(node.name + "_pass"));
             bind_color_input(node, {"inputRGB", "input"}, cid, "Color",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data, fallback);
             return extract_channel_output(cid, "Color", node.name, out_name);
         }
 
@@ -1002,7 +1014,7 @@ public:
             const auto gnode = graph.add_node(
                 node_type::gamma_color, unique_name(node.name));
             bind_color_input(node, {"inputRGB", "input"}, gnode, "Color",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data, fallback);
             static_cast<void>(graph.set_input(
                 gnode, "Gamma", SocketValue::floating(inv_gamma)));
             return extract_channel_output(gnode, "Color", node.name, out_name);
@@ -1011,7 +1023,7 @@ public:
         const auto sep = graph.add_node(
             node_type::separate_color, unique_name(node.name + "_sep"));
         bind_color_input(node, {"inputRGB", "input"}, sep, "Color",
-                         {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
+                         {0.5f, 0.5f, 0.5f}, ImageColorSpace::data, fallback);
         const auto comb = graph.add_node(
             node_type::combine_color, unique_name(node.name + "_comb"));
         const std::array<std::pair<std::string_view, float>, 3u> chans{{
@@ -1039,7 +1051,8 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower_pxr_blend(
         const UsdShaderNode &node,
         std::string_view out_name,
-        ImageColorSpace suggested_cs) {
+        ImageColorSpace suggested_cs,
+        PtexFallback fallback) {
         const std::int64_t op =
             resolved_constant_int(node, {"operation"}).value_or(19);
         std::string blend_mode = "MIX";
@@ -1065,9 +1078,9 @@ public:
             graph.set_property(mix, "ClampResult", SocketValue::boolean(false)));
         bind_float_input(node, {"topA"}, mix, "Factor", 1.0f);
         bind_color_input(node, {"bottomRGB"}, mix, "A",
-                         {0.0f, 0.0f, 0.0f}, suggested_cs);
+                         {0.0f, 0.0f, 0.0f}, suggested_cs, fallback);
         bind_color_input(node, {"topRGB"}, mix, "B",
-                         {0.0f, 0.0f, 0.0f}, suggested_cs);
+                         {0.0f, 0.0f, 0.0f}, suggested_cs, fallback);
         return extract_channel_output(mix, "Color", node.name, out_name);
     }
 

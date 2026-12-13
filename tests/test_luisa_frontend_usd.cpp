@@ -4,6 +4,7 @@
 #include <psycles/frontend_usd/usd_scene_loader.h>
 #include <psycles/frontend_usd/usd_space.h>
 #include <psycles/io/image.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include <luisa/runtime/context.h>
+#include <luisa/runtime/rtx/accel.h>
 
 #if defined(PSYCLES_HAS_PTEX)
 #include <Ptexture.h>
@@ -481,6 +483,145 @@ def Xform "World" {
 }
 #endif
 
+#ifdef PSYCLES_HAS_OPENUSD
+void check_dome_visibility(const std::filesystem::path &dir) {
+    for (const bool hidden : {false, true}) {
+        for (const bool excluded : {false, true}) {
+            const auto path = dir / ("dome_" + std::to_string(hidden) +
+                                     std::to_string(excluded) + ".usda");
+            std::ofstream file(path);
+            file << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def DomeLight "Sky" (prepend apiSchemas = ["CollectionAPI:lightLink"]) {
+        float inputs:intensity = 3
+        asset inputs:texture:file = @./sky_env.ppm@
+)";
+            if (hidden) { file << "        int primvars:ri:attributes:visibility:camera = 0\n"; }
+            if (excluded) { file << "        rel collection:lightLink:excludes = </Stage>\n"; }
+            file << "    }\n}\n";
+            file.close();
+            expect(file.good(), "failed to write dome visibility fixture");
+            UsdSceneSession session;
+            expect(session.load_usd_file(path).ok, "single dome fixture failed to load");
+            const auto &scene = session.snapshot();
+            expect(scene.environment.has_value() == !excluded,
+                   "lighting preview must follow the root light link");
+            const auto &world = scene.materials.at(scene.world_shader.value()).shader;
+            float lighting = -1.0f, camera = -1.0f;
+            for (const auto &node : world.nodes()) {
+                if (node.type != psycles::compiler::node_type::background) { continue; }
+                const float strength = std::get<float>(node.inputs.at("Strength").value.value().value);
+                if (node.label == "Background" || node.label == "Env_Background") {
+                    lighting = strength;
+                }
+                if (node.label == "Background" || node.label == "Cam_Background") {
+                    camera = strength;
+                }
+            }
+            expect(lighting == (excluded ? 0.0f : 3.0f) && camera == (hidden ? 0.0f : 3.0f),
+                   "single dome leaked into or was lost from a world branch");
+        }
+    }
+}
+
+void check_stage_selection(const std::filesystem::path &dir) {
+    const auto path = dir / "selection.usda";
+    {
+        std::ofstream file(path);
+        file << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Material "Paint" {
+    float inputs:finish = 0.125
+    token outputs:ri:surface.connect = </Paint/Surface.outputs:bxdf_out>
+    def Shader "Texture" {
+        uniform token info:id = "PxrPtexture"
+        color3f outputs:resultRGB
+    }
+    def Shader "Surface" {
+        uniform token info:id = "PxrDisneyBsdf"
+        color3f inputs:baseColor.connect = </Paint/Texture.outputs:resultRGB>
+        float inputs:roughness.connect = </Paint.inputs:finish>
+        token outputs:bxdf_out
+    }
+}
+class Mesh "_Panel" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    rel material:binding = </Paint>
+}
+def Xform "Stage" {
+    def Xform "Rig" {
+        def Camera "Eye" {}
+        def RectLight "Key" {}
+        def DomeLight "Environment" {}
+        def DomeLight "Camera" {
+            int primvars:ri:attributes:visibility:camera = 0
+            asset inputs:texture:file = @./sky_env.ppm@
+        }
+    }
+    def Xform "lights" {
+        def Mesh "Unselected" (prepend inherits = </_Panel>) {}
+    }
+    def Xform "Container" {
+        def Xform "Subset" {
+            def Mesh "Original" (prepend inherits = </_Panel>) {
+                float primvars:finish = 0.125
+            }
+            def Mesh "Leaf" (prepend inherits = </_Panel>) {
+                float primvars:finish = 0.125
+                color3f primvars:baseColor = (0.1, 0.3, 0.6)
+            }
+            def Mesh "Third" (prepend inherits = </_Panel>) {
+                # Distinct from 0.125 but identical at six significant digits.
+                float primvars:finish = 0.1250001
+            }
+        }
+    }
+}
+)";
+        expect(file.good(), "failed to write selection fixture");
+    }
+    UsdLoadOptions opts{.merge_static_meshes = false, .element_filter = "Subset",
+                        .pi_spatial_batch = false,
+                        .reconcile_json_path = (dir / "selection.json").string()};
+    UsdSceneSession session;
+    const auto result = session.load_usd_file(path, opts);
+    expect(result.ok && result.stats.logical_meshes == 3u &&
+               !session.find_instance("/Stage/lights/Unselected"),
+           "element filtering must select nested geometry independent of ancestor names");
+    expect(session.find_camera("/Stage/Rig/Eye") && session.find_light("/Stage/Rig/Key"),
+           "element filtering lost camera or light in an arbitrary branch");
+    const auto &snap = session.snapshot();
+    expect(snap.environment && snap.environment->name == "Camera",
+           "authored camera visibility must override dome names and stage order");
+    const auto material = [](const UsdSceneSession &stage, const std::string &name) {
+        const auto iid = stage.find_instance("/Stage/Container/Subset/" + name);
+        expect(iid.has_value(), "missing selected mesh " + name);
+        const auto &s = stage.snapshot();
+        return s.geometries.at(s.instances.at(*iid).geometry).material_slots.at(0);
+    };
+    expect(material(session, "Leaf") == material(session, "Original") &&
+               material(session, "Third") != material(session, "Original"),
+           "only declared material inputs should receive mesh primvar overrides");
+    std::string error;
+    const bool reconciled = verify_usd_reconciliation(path, opts.reconcile_json_path, opts, &error);
+    expect(reconciled, "filtered stage did not reconcile: " + error);
+
+    opts.reconcile_json_path.clear();
+    opts.debug_material_color = psycles::Vec3f{1.0f, 0.25f, 0.0f};
+    UsdSceneSession debug;
+    expect(!debug.load_usd_file(path, opts).ok, "debug color requires an explicit match");
+    opts.debug_material_match = "tHiRd";
+    expect(debug.load_usd_file(path, opts).ok, "debug material selection failed");
+    expect(debug.snapshot().materials.at(material(debug, "Third")).name == "UsdDebugMaterial" &&
+               debug.snapshot().materials.at(material(debug, "Leaf")).name != "UsdDebugMaterial",
+           "debug override must match only the selected path");
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -499,7 +640,8 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     LuisaPathTracerOptions options;
-    options.scheduler = (backend == "fallback" || backend == "simd")
+    const auto execution = psycles::luisa_backend::detail::execution_policy(device);
+    options.scheduler = execution.is_cpu()
                             ? LuisaPathScheduler::megakernel
                             : LuisaPathScheduler::wavefront_staged;
     options.wavefront_frame_capacity = 4096u;
@@ -687,6 +829,9 @@ class Xform "ProtoModel"
                 }
             }
         }
+
+        check_stage_selection(tmp_dir);
+        check_dome_visibility(tmp_dir);
 
         const fs::path main_path = tmp_dir / "stage.usda";
         {
@@ -1974,7 +2119,7 @@ def Xform "World"
                        std::to_string(right_b) + ")");
 
             const auto *vdb_path = std::getenv("PSYCLES_TEST_MOANA_VDB");
-            if (backend == "fallback" && vdb_path && *vdb_path) {
+            if (execution.is_scalar_cpu() && vdb_path && *vdb_path) {
                 const auto moana_vdb_file = fs::absolute(vdb_path);
                 expect(fs::is_regular_file(moana_vdb_file), "Invalid PSYCLES_TEST_MOANA_VDB path");
                 const fs::path ovdb_usda = tmp_dir / "test_moana_vdb_wrap.usda";
@@ -2388,8 +2533,11 @@ class Xform "CurveAsset"
         // DirectLightTaskQueue off-frustum shadow, VolumeDirectLight off-frustum shadow,
         // Texture Coordinate (Object), Object Info (Location & Random).
         const auto *portable = std::getenv("PSYCLES_TEST_PORTABLE_PARTITIONS");
-        const bool test_partitions = backend == "vk" ||
-            ((backend == "hip" || backend == "dx") && portable && std::string_view{portable} == "1");
+        const bool has_static_tlas =
+            execution.is_gpu() && luisa::compute::Accel::query_static_sizes(device, 1u).host_bytes != 0u;
+        const bool test_partitions = execution.is_gpu() &&
+            (has_static_tlas || (portable && std::string_view{portable} == "1") ||
+             luisa::compute::Accel::query_dynamic_sizes(device, 1u, false, false, false).storage_bytes != 0u);
         if (test_partitions) {
             const fs::path part_usda = tmp_dir / "test_ooc_partition_parity.usda";
             {
@@ -2568,9 +2716,9 @@ def Xform "World"
             part_opts.pi_partition_max_insts_per_cell = 4u;
 
             const auto unp_res = unpart_usd.load_usd_file(part_usda, base_part_opts);
-            // Also reconcile the coarse control independently on DX and HIP.
+            // Reconcile the coarse control independently of the page layout.
             const auto coarse_manifest = tmp_dir / "coarse_reconcile.json";
-            if (backend != "vk") part_opts.reconcile_json_path = coarse_manifest.string();
+            part_opts.reconcile_json_path = coarse_manifest.string();
             const auto prt_res = part_usd.load_usd_file(part_usda, part_opts);
             expect(unp_res.ok && prt_res.ok, "Test I load failed");
             expect(unp_res.stats.emitted_pi_instances == 24ull &&
@@ -2579,7 +2727,7 @@ def Xform "World"
                    "Test I partition setup mismatch: cells=" +
                        std::to_string(prt_res.stats.partitioned_cells));
 
-            if (backend != "vk") {
+            {
                 std::string diagnostic;
                 const bool reconciled = verify_usd_reconciliation(part_usda, coarse_manifest, part_opts, &diagnostic);
                 expect(reconciled, "Coarse occurrence reconciliation failed: " + diagnostic);
@@ -3096,7 +3244,7 @@ def Xform "World"
                 const auto *host_mode = std::getenv("PSYCLES_OOC_PART_HOST_AS");
                 const auto *host_limit = std::getenv("PSYCLES_OOC_PART_HOST_LIMIT_MIB");
                 const bool force_fallback = host_limit && std::string_view{host_limit} == "0";
-                const bool mapped_as = host_mode && std::string_view{host_mode} == "1" && !force_fallback;
+                const bool mapped_as = has_static_tlas && host_mode && std::string_view{host_mode} == "1" && !force_fallback;
                 auto run_subpages = [&](LuisaPathTracerBackend &rt, const SceneSnapshot &snapshot,
                                         std::uint32_t expected_banks = 1u) {
                     auto compiled = rt.compile_scene(snapshot);

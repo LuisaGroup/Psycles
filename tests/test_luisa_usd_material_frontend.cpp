@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -241,9 +242,49 @@ struct ImageStats {
     return render_and_stats(renderer, db.snapshot(), spectrum_kind, 8u);
 }
 
+// A color and a scalar deliberately share the same output through an
+// identity color correction. The two consumers need different defaults.
+void check_disabled_ptex(const std::string &name, Vec3f base,
+                         std::optional<Vec3f> missing = std::nullopt) {
+    UsdShaderNetwork net;
+    net.material_name = "SharedTexture";
+    net.material_inputs["baseColor"].value = base;
+    auto &tex = net.add_node(name, "PxrPtexture");
+    if (missing) { tex.inputs["missingColor"].value = *missing; }
+    auto &cc = net.add_node("Correction", "PxrColorCorrect");
+    cc.inputs["inputRGB"].connection = UsdShaderConnection{name, "resultRGB"};
+    auto &bsdf = net.add_node("Surface", "PxrDisneyBsdf");
+    bsdf.inputs["baseColor"].connection = UsdShaderConnection{"Correction", "resultRGB"};
+    bsdf.inputs["roughness"].connection = bsdf.inputs["baseColor"].connection;
+    net.surface_output = UsdShaderConnection{"Surface", "bxdf_out"};
+
+    const auto result = UsdMaterialFrontend{}.lower(net);
+    expect(result.ok(), "disabled shared Ptex lowering failed");
+    const auto &graph = result.material->shader;
+    const auto *root = graph.find(graph.root(ShaderDomain::surface).value().node);
+    expect(root && root->type == node_type::principled_bsdf, "missing Ptex test BSDF");
+    const auto check_color = [&](const char *socket, Vec3f expected) {
+        const auto *node = graph.find(root->inputs.at(socket).source.value().node);
+        if (node && node->type == node_type::color_to_scalar) {
+            node = graph.find(node->inputs.at("Color").source.value().node);
+        }
+        expect(node && node->type == node_type::constant_color, "expected Ptex fallback color");
+        const auto c = std::get<Vec3f>(node->inputs.at("Color").value.value().value);
+        expect(c.x == expected.x && c.y == expected.y && c.z == expected.z,
+               "wrong disabled Ptex fallback for " + name + " on " + socket);
+    };
+    check_color("BaseColor", missing.value_or(base));
+    check_color("Roughness", missing.value_or(Vec3f{0.5f, 0.5f, 0.5f}));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    check_disabled_ptex("mask", {0.125f, 0.25f, 0.75f});
+    check_disabled_ptex("Texture", {1.0f, 0.0f, 0.0f});
+    check_disabled_ptex("Renamed", {1.0f, 0.0f, 1.0f});
+    check_disabled_ptex("Other", {0.0f, 1.0f, 0.0f}, Vec3f{0.25f, 0.5f, 1.0f});
+
     const std::string backend = argc > 1 ? argv[1] : "fallback";
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);

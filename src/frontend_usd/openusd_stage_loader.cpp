@@ -1054,6 +1054,10 @@ struct PartitionRecordTiming {
 
 [[nodiscard]] std::string signature_of_value(const UsdShaderValue &val) {
     std::ostringstream os;
+    // Mesh override cache keys must distinguish adjacent authored values.
+    os.precision(std::holds_alternative<double>(val)
+                     ? std::numeric_limits<double>::max_digits10
+                     : std::numeric_limits<float>::max_digits10);
     std::visit(
         [&](const auto &v) {
             using T = std::decay_t<decltype(v)>;
@@ -1071,21 +1075,6 @@ struct PartitionRecordTiming {
         },
         val);
     return os.str();
-}
-
-[[nodiscard]] bool is_known_moana_primvar_override(std::string_view name) noexcept {
-    return name == "alpha" || name == "anisotropic" || name == "baseColor" ||
-           name == "clearcoat" || name == "clearcoatGloss" ||
-           name == "diffuseGain" || name == "diffuseTransmission" ||
-           name == "diffuseTransmitColor" || name == "diffuseTransmitGain" ||
-           name == "displacementMap" || name == "dispOffset" ||
-           name == "dispRemapMode" || name == "dispScale" ||
-           name == "glassRoughness" || name == "ior" || name == "metallic" ||
-           name == "reflectionGain" || name == "refractionGain" ||
-           name == "roughness" || name == "sheen" || name == "sheenTint" ||
-           name == "specularTint" || name == "specularTransmission" ||
-           name == "surfaceMap" || name == "thinSurface" ||
-           name == "transmittanceColor" || name == "transmittanceDistance";
 }
 
 struct LoadedEnvPreview {
@@ -1383,19 +1372,23 @@ struct LoadedEnvPreview {
     return false;
 }
 
-[[nodiscard]] bool is_foliage_debug_match(std::string_view text) noexcept {
-    if (text.empty()) {
-        return false;
+[[nodiscard]] bool selected_stage_prim(
+    const std::vector<std::string> &filter_tokens,
+    pxr::UsdPrimRange::iterator &it) {
+    if (filter_tokens.empty()) {
+        return true;
     }
-    const std::string lo = to_lower_ascii(text);
-    constexpr std::array<std::string_view, 15u> kKeywords{{
-        "foliage", "leaf", "leaves", "frond", "needle", "grass",
-        "fern", "pine", "bonsai_leaf", "shrub", "branch_leaf",
-        "xgbonsai", "xgfrond", "xglowgrowth", "xgfoliage"}};
-    for (const auto kw : kKeywords) {
-        if (lo.find(kw) != std::string::npos) {
-            return true;
-        }
+    const pxr::UsdPrim prim = *it;
+    if (element_tokens_allow_prim(filter_tokens, prim) ||
+        prim.IsA<pxr::UsdGeomCamera>() || prim.IsA<pxr::UsdLuxDomeLight>() ||
+        prim.IsA<pxr::UsdLuxRectLight>() || prim.IsA<pxr::UsdLuxDiskLight>() ||
+        prim.IsA<pxr::UsdLuxSphereLight>() || prim.IsA<pxr::UsdLuxDistantLight>()) {
+        return true;
+    }
+    // Ancestors of selected elements, cameras or lights can have arbitrary names.
+    // Only skip subtrees whose prototypes or fields belong to the excluded prim.
+    if (prim.IsA<pxr::UsdGeomPointInstancer>() || prim.IsA<pxr::UsdVolVolume>()) {
+        it.PruneChildren();
     }
     return false;
 }
@@ -1461,6 +1454,10 @@ struct DomeLightRecord {
     Vec3f rotation_rad{0.0f, 0.0f, 0.0f};
     std::optional<int> cam_vis;
     bool excludes_root{false};
+
+    [[nodiscard]] bool camera_visible() const noexcept {
+        return cam_vis.value_or(1) != 0;
+    }
 };
 
 struct MeshBucket {
@@ -1692,8 +1689,8 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
     return sig;
 }
 
-// Moana encodes mesh-specific material inputs as primvars. Both load modes
-// use the same primvar selection, value resolution and sorted signature.
+// Only declared material inputs can be overridden by mesh primvars.
+// Both extraction paths use the same value resolution and sorted signature.
 template<class Apply>
 void read_mesh_overrides(
     const pxr::UsdPrim &mesh_prim,
@@ -1708,8 +1705,7 @@ void read_mesh_overrides(
     for (const auto &pv : pv_api.GetPrimvars()) {
         if (!pv || !pv.HasAuthoredValue()) { continue; }
         const std::string base = pv.GetPrimvarName().GetString();
-        if (!net.material_inputs.contains(base) &&
-            !is_known_moana_primvar_override(base)) {
+        if (!net.material_inputs.contains(base)) {
             continue;
         }
         pxr::VtValue val;
@@ -1717,7 +1713,8 @@ void read_mesh_overrides(
             continue;
         }
         if (auto sv = vt_to_usd_shader_value(val, stage_dir)) {
-            sig_parts.emplace_back(base, signature_of_value(*sv));
+            sig_parts.emplace_back(
+                base, std::to_string(sv->index()) + ":" + signature_of_value(*sv));
             UsdShaderInput ov;
             ov.value = std::move(sv);
             apply(base, std::move(ov));
@@ -1729,6 +1726,8 @@ void read_mesh_overrides(
         override_sig.push_back('|');
         override_sig.append(k);
         override_sig.push_back('=');
+        override_sig.append(std::to_string(v.size()));
+        override_sig.push_back(':');
         override_sig.append(v);
     }
 }
@@ -1809,8 +1808,7 @@ void read_mesh_overrides(
                                              std::move(uin));
     }
 
-    // Apply mesh-level primvar overrides (Moana encodes per-mesh look overrides
-    // as `primvars:*` matching Material interface inputs).
+    // Match authored mesh primvars to the material interface.
     if (mesh_prim != nullptr) {
         read_mesh_overrides(*mesh_prim, stage_dir, net, override_sig, profile,
             [&](const std::string &base, UsdShaderInput ov) {
@@ -2048,6 +2046,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     const auto t_start = std::chrono::steady_clock::now();
     UsdLoadProfile profile{t_start};
 
+    if (options.debug_material_color.has_value() != !options.debug_material_match.empty()) {
+        out.diagnostics.push_back(
+            "Debug material override requires both a color and a prim or material path substring");
+        return out;
+    }
     if (is_apple_double(usd_path)) {
         out.diagnostics.push_back(
             "Refusing AppleDouble metadata file '" + usd_path.string() + "'");
@@ -2104,20 +2107,6 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     }
     const std::string root_path_str =
         root_prim ? root_prim.GetPath().GetString() : std::string{};
-    bool filter_matches_root = false;
-    if (!filter_tokens.empty() && !root_path_str.empty()) {
-        const std::string rname = root_prim.GetName().GetString();
-        for (const auto &tok : filter_tokens) {
-            if (tok == rname) {
-                filter_matches_root = true;
-                break;
-            }
-        }
-    }
-
-    auto element_allows_prim = [&](const pxr::UsdPrim &prim) -> bool {
-        return element_tokens_allow_prim(filter_tokens, prim);
-    };
     const auto no_shadow_tokens = split_filter_tokens(options.no_shadow_elements);
     const auto caster_tokens = split_filter_tokens(options.caustics_casters);
     const auto receiver_tokens = split_filter_tokens(options.caustics_receivers);
@@ -2474,18 +2463,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         delta.emplace<contract::UpsertMaterial>(
             default_mat_id, std::move(default_mat));
     }
-    std::optional<contract::MaterialId> foliage_debug_mat_id;
-    if (options.debug_foliage_color) {
+    const auto debug_material_match = to_lower_ascii(options.debug_material_match);
+    std::optional<contract::MaterialId> debug_mat_id;
+    if (options.debug_material_color) {
         const contract::MaterialId dmid{_next_id++};
         PbrMaterialParams dbg_pbr;
-        dbg_pbr.name = "UsdDebugFoliage";
-        dbg_pbr.base_color = *options.debug_foliage_color;
+        dbg_pbr.name = "UsdDebugMaterial";
+        dbg_pbr.base_color = *options.debug_material_color;
         dbg_pbr.roughness = 0.8f;
         auto dbg_mat = dmb.build_pbr(dbg_pbr);
         material_partition_eligible[dmid.value] =
             is_material_partition_eligible(dbg_mat);
         delta.emplace<contract::UpsertMaterial>(dmid, std::move(dbg_mat));
-        foliage_debug_mat_id = dmid;
+        debug_mat_id = dmid;
     }
 
     std::unordered_map<std::string, contract::ImageId> resolved_images;
@@ -2661,12 +2651,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                       MaterialRead *prepared = nullptr) -> ResolvedBoundMaterial {
         const auto material_timer = profile.measure(profile.material);
         const auto bound = prepared ? prepared->bound : bind_material(prim);
-        if (foliage_debug_mat_id) {
+        if (debug_mat_id) {
             const std::string ppath = prim.GetPath().GetString();
             const std::string mpath =
                 bound ? bound.GetPrim().GetPath().GetString() : std::string{};
-            if (is_foliage_debug_match(ppath) || is_foliage_debug_match(mpath)) {
-                return {*foliage_debug_mat_id, {}};
+            if (to_lower_ascii(ppath).find(debug_material_match) != std::string::npos ||
+                to_lower_ascii(mpath).find(debug_material_match) != std::string::npos) {
+                return {*debug_mat_id, {}};
             }
         }
         if (!bound) {
@@ -3977,31 +3968,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
 
-        // Apply --element filter to geometry branches (never prune cameras/lights/root).
-        if (!filter_tokens.empty()) {
-            const pxr::SdfPath path = prim.GetPath();
-            const std::string pstr = path.GetString();
-            const std::string name = prim.GetName().GetString();
-            const bool is_root =
-                (!filter_matches_root && !root_path_str.empty() && pstr == root_path_str);
-            const bool is_cam_or_light_branch =
-                (name == "cam" || name == "cameras" || name == "lights") ||
-                pstr.find("/cam/") != std::string::npos ||
-                pstr.find("/cameras/") != std::string::npos ||
-                pstr.find("/lights/") != std::string::npos ||
-                prim.IsA<pxr::UsdGeomCamera>() ||
-                prim.IsA<pxr::UsdLuxDomeLight>() ||
-                prim.IsA<pxr::UsdLuxRectLight>() ||
-                prim.IsA<pxr::UsdLuxDiskLight>() ||
-                prim.IsA<pxr::UsdLuxSphereLight>() ||
-                prim.IsA<pxr::UsdLuxDistantLight>();
-            if (!is_root && !is_cam_or_light_branch &&
-                !element_allows_prim(prim)) {
-                it.PruneChildren();
-                return false;
-            }
-        }
-        return true;
+        return selected_stage_prim(filter_tokens, it);
     };
 
     // Cache only the visible positions in this same immutable range. Stop
@@ -4039,7 +4006,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                    ? &reads[read_index++] : nullptr;
     };
     for (auto it = range.begin(); it != range.end(); ++it) {
-        if (profile.fast_materials && !foliage_debug_mat_id) {
+        if (profile.fast_materials && !debug_mat_id) {
             if (!next_material_prim(it, range, visible_prim)) { break; }
         } else if (!visible_prim(it)) {
             continue;
@@ -5090,7 +5057,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     // Expand PointInstancers (F3) with prototype caching, nested PI recursion (max depth 4),
     // optional APPROX camera-frustum culling, and hard TLAS instance limit enforcement.
     if (!pending_instancers.empty()) {
-        const bool parallel_proto_materials = profile.fast_materials && !foliage_debug_mat_id &&
+        const bool parallel_proto_materials = profile.fast_materials && !debug_mat_id &&
             UsdLoadProfile::enabled("PSYCLES_USD_PROTO_MATERIALS");
         struct ProtoCurveRec {
             std::vector<contract::GeometryId> chunk_gids;
@@ -7340,63 +7307,52 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     if (!domes.empty()) {
         const DomeLightRecord *env_dome = nullptr;
         const DomeLightRecord *cam_dome = nullptr;
+        // Camera visibility and root light linking are independent. Reserve
+        // each restricted dome's allowed role before using shared domes.
         for (const auto &d : domes) {
-            const bool looks_cam =
-                (d.cam_vis && *d.cam_vis == 1) || d.excludes_root ||
-                to_lower_ascii(d.name).find("cam") != std::string::npos;
-            const bool looks_env =
-                (d.cam_vis && *d.cam_vis == 0) ||
-                to_lower_ascii(d.name).find("env") != std::string::npos;
-            if (looks_cam && !looks_env && cam_dome == nullptr) {
-                cam_dome = &d;
-            } else if (env_dome == nullptr) {
-                env_dome = &d;
-            } else if (cam_dome == nullptr) {
+            if (!d.camera_visible()) {
+                if (!d.excludes_root && !env_dome) { env_dome = &d; }
+            } else if (d.excludes_root) {
+                if (!cam_dome || !cam_dome->excludes_root) { cam_dome = &d; }
+            } else if (d.cam_vis && !cam_dome) {
                 cam_dome = &d;
             }
         }
-        const contract::MaterialId wid{_next_id++};
-        if (env_dome != nullptr && cam_dome != nullptr) {
-            delta.emplace<contract::UpsertMaterial>(
-                wid,
-                dmb.build_dual_background(
-                    {.name = env_dome->name,
-                     .color = env_dome->color,
-                     .strength = env_dome->strength,
-                     .environment_image = env_dome->image,
-                     .environment_is_srgb = env_dome->is_srgb,
-                     .environment_rotation_rad = env_dome->rotation_rad},
-                    {.name = cam_dome->name,
-                     .color = cam_dome->color,
-                     .strength = cam_dome->strength,
-                     .environment_image = cam_dome->image,
-                     .environment_is_srgb = cam_dome->is_srgb,
-                     .environment_rotation_rad = cam_dome->rotation_rad}));
-        } else {
-            const DomeLightRecord &d =
-                (env_dome != nullptr) ? *env_dome : domes.front();
-            delta.emplace<contract::UpsertMaterial>(
-                wid,
-                dmb.build_background(
-                    {.name = d.name,
-                     .color = d.color,
-                     .strength = d.strength,
-                     .environment_image = d.image,
-                     .environment_is_srgb = d.is_srgb,
-                     .environment_rotation_rad = d.rotation_rad}));
+        for (const auto &d : domes) {
+            if (!d.camera_visible() || d.excludes_root || &d == cam_dome) { continue; }
+            if (!env_dome) {
+                env_dome = &d;
+            } else if (!cam_dome) {
+                cam_dome = &d;
+            }
         }
+        if (!cam_dome && env_dome && env_dome->camera_visible()) { cam_dome = env_dome; }
+        if (!env_dome && cam_dome && !cam_dome->excludes_root) { env_dome = cam_dome; }
+
+        const auto background = [](const DomeLightRecord *d) -> BackgroundMaterialParams {
+            if (!d) { return {.color = {}, .strength = 0.0f}; }
+            return {.name = d->name,
+                    .color = d->color,
+                    .strength = d->strength,
+                    .environment_image = d->image,
+                    .environment_is_srgb = d->is_srgb,
+                    .environment_rotation_rad = d->rotation_rad};
+        };
+        const contract::MaterialId wid{_next_id++};
+        const auto env = background(env_dome);
+        delta.emplace<contract::UpsertMaterial>(
+            wid, env_dome == cam_dome ? dmb.build_background(env)
+                                      : dmb.build_dual_background(env, background(cam_dome)));
         delta.emplace<contract::SetWorldShader>(wid);
-        const DomeLightRecord *env_src =
-            (env_dome != nullptr) ? env_dome : &domes.front();
-        if (env_src->image) {
-            if (const auto pit = env_previews.find(env_src->image->value);
+        if (env_dome && env_dome->image) {
+            if (const auto pit = env_previews.find(env_dome->image->value);
                 pit != env_previews.end() && !pit->second.pixels.empty()) {
                 contract::EnvironmentDesc ed;
-                ed.name = env_src->name;
+                ed.name = env_dome->name;
                 ed.width = pit->second.width;
                 ed.height = pit->second.height;
                 ed.pixels = pit->second.pixels;
-                const Vec3f c = env_src->color;
+                const Vec3f c = env_dome->color;
                 if (c.x != 1.0f || c.y != 1.0f || c.z != 1.0f) {
                     for (auto &px : ed.pixels) {
                         px.x *= std::max(c.x, 0.0f);
@@ -7636,16 +7592,6 @@ bool inspect_usd_prims(
     const std::string root_path_str =
         root_prim ? root_prim.GetPath().GetString() : std::string{};
     const auto filter_tokens = split_filter_tokens(element_filter);
-    bool filter_matches_root = false;
-    if (!filter_tokens.empty() && root_prim) {
-        const std::string rname = root_prim.GetName().GetString();
-        for (const auto &tok : filter_tokens) {
-            if (tok == rname) {
-                filter_matches_root = true;
-                break;
-            }
-        }
-    }
 
     out << "USD Stage Inspect: " << usd_path.string()
         << " upAxis=" << up_axis.GetString()
@@ -7795,14 +7741,8 @@ bool inspect_usd_prims(
                 continue;
             }
         }
-        if (!filter_tokens.empty()) {
-            const std::string pstr = prim.GetPath().GetString();
-            const bool is_root =
-                (!filter_matches_root && !root_path_str.empty() && pstr == root_path_str);
-            if (!is_root && !element_tokens_allow_prim(filter_tokens, prim)) {
-                it.PruneChildren();
-                continue;
-            }
+        if (!selected_stage_prim(filter_tokens, it)) {
+            continue;
         }
 
         const std::string elem = element_bucket_for_path(prim.GetPath().GetString());
@@ -8487,25 +8427,6 @@ bool verify_usd_reconciliation(
         manifest.opt_element_filter.empty()
             ? std::string_view{options.element_filter}
             : std::string_view{manifest.opt_element_filter});
-    auto root_prim = stage->GetDefaultPrim();
-    if (!root_prim) {
-        for (const auto &child : stage->GetPseudoRoot().GetChildren()) {
-            root_prim = child;
-            break;
-        }
-    }
-    const std::string root_path_str =
-        root_prim ? root_prim.GetPath().GetString() : std::string{};
-    bool filter_matches_root = false;
-    if (!filter_tokens.empty() && root_prim) {
-        const std::string rname = root_prim.GetName().GetString();
-        for (const auto &tok : filter_tokens) {
-            if (tok == rname) {
-                filter_matches_root = true;
-                break;
-            }
-        }
-    }
 
     auto has_valid_mesh = [](const pxr::UsdGeomMesh &mesh_prim) -> bool {
         pxr::VtArray<pxr::GfVec3f> points;
@@ -8642,27 +8563,8 @@ bool verify_usd_reconciliation(
                 continue;
             }
         }
-        if (!filter_tokens.empty()) {
-            const std::string pstr = prim.GetPath().GetString();
-            const bool is_root =
-                (!filter_matches_root && !root_path_str.empty() && pstr == root_path_str);
-            const std::string name = prim.GetName().GetString();
-            const bool is_cam_or_light =
-                (name == "cam" || name == "cameras" || name == "lights") ||
-                pstr.find("/cam/") != std::string::npos ||
-                pstr.find("/cameras/") != std::string::npos ||
-                pstr.find("/lights/") != std::string::npos ||
-                prim.IsA<pxr::UsdGeomCamera>() ||
-                prim.IsA<pxr::UsdLuxDomeLight>() ||
-                prim.IsA<pxr::UsdLuxRectLight>() ||
-                prim.IsA<pxr::UsdLuxDiskLight>() ||
-                prim.IsA<pxr::UsdLuxSphereLight>() ||
-                prim.IsA<pxr::UsdLuxDistantLight>();
-            if (!is_root && !is_cam_or_light &&
-                !element_tokens_allow_prim(filter_tokens, prim)) {
-                it.PruneChildren();
-                continue;
-            }
+        if (!selected_stage_prim(filter_tokens, it)) {
+            continue;
         }
         if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
             if (manifest.opt_include_pi) {

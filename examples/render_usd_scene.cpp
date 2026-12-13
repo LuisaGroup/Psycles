@@ -639,7 +639,8 @@ struct CliArgs {
     std::string disable_lights;
     CausticsMethod caustics_method{CausticsMethod::mnee};
     bool save_light_aovs{false};
-    std::optional<Vec3f> debug_foliage_color;
+    std::optional<Vec3f> debug_material_color;
+    std::string debug_material_match;
     std::optional<CropRect> crop;
     float exposure_stops{0.0f};
     bool apply_tonemap{false};
@@ -678,7 +679,7 @@ void print_usage(const char *argv0) {
         << "  --pi-cull-frustum-margin-deg <deg> (APPROX PointInstancer frustum culling)\n"
         << "  --no-pi-spatial-batch --pi-bake-max-tris <n> --pi-patch-target-tris <n> --pi-nested-bake-max-tris <n> --pi-nested-fit-budget --pi-max-instances-per-pi <n>\n"
         << "  --subdiv-level <auto|0|1|2|3> --flat-cage --enable-displacement\n"
-        << "  --debug-foliage-color <r,g,b> --inspect-prims\n"
+        << "  --debug-material-match <prim-or-material-substring> --debug-material-color <r,g,b> --inspect-prims\n"
         << "  --no-merge --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
@@ -936,7 +937,11 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.inspect_ptex_path = *v;
-        } else if (a == "--debug-foliage-color") {
+        } else if (a == "--debug-material-match") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.debug_material_match = *v;
+        } else if (a == "--debug-material-color" || a == "--debug-foliage-color") {
             const auto v = next_val(a);
             if (!v) return false;
             std::array<float, 3u> rgb{};
@@ -947,10 +952,10 @@ void print_usage(const char *argv0) {
                 rgb[idx++] = std::stof(tok);
             }
             if (idx != 3u) {
-                std::cerr << "Invalid --debug-foliage-color (expected r,g,b): " << *v << '\n';
+                std::cerr << "Invalid " << a << " (expected r,g,b): " << *v << '\n';
                 return false;
             }
-            args.debug_foliage_color = Vec3f{rgb[0], rgb[1], rgb[2]};
+            args.debug_material_color = Vec3f{rgb[0], rgb[1], rgb[2]};
         } else if (a == "--crop") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1051,6 +1056,11 @@ void print_usage(const char *argv0) {
     }
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
+    if (args.debug_material_color.has_value() != !args.debug_material_match.empty()) {
+        std::cerr << "Specify --debug-material-match <prim-or-material-substring> together with "
+                     "--debug-material-color <r,g,b> (formerly --debug-foliage-color).\n";
+        return false;
+    }
     if (args.usd_path.empty() && args.inspect_ptex_path.empty()) {
         print_usage(argv[0]);
         return false;
@@ -2410,7 +2420,8 @@ int main(int argc, char **argv) {
     load_opts.caustics_receivers = args.caustics_receivers;
     load_opts.caustics_lights = args.caustics_lights;
     load_opts.disable_lights = args.disable_lights;
-    load_opts.debug_foliage_color = args.debug_foliage_color;
+    load_opts.debug_material_color = args.debug_material_color;
+    load_opts.debug_material_match = args.debug_material_match;
     load_opts.albedo_only_override = args.albedo_only;
     load_opts.raw_ptex_only_override = args.raw_ptex_only;
     load_opts.reconcile_json_path = args.reconcile_json.string();

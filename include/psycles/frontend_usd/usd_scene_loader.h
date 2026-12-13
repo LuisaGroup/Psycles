@@ -47,7 +47,8 @@ struct UsdLoadOptions {
     std::string caustics_receivers;
     std::string caustics_lights;
     std::string disable_lights;
-    std::optional<Vec3f> debug_foliage_color;
+    std::optional<Vec3f> debug_material_color;
+    std::string debug_material_match;
     bool albedo_only_override{false};
     bool raw_ptex_only_override{false};
     std::string reconcile_json_path;
