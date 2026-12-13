@@ -2,6 +2,7 @@
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include <algorithm>
@@ -17,14 +18,12 @@ namespace {
 
 [[nodiscard]] psycles::luisa_backend::LuisaPathScheduler parse_scheduler(
     std::string_view name,
-    std::string_view backend) noexcept {
+    const luisa::compute::Device &device) noexcept {
     using psycles::luisa_backend::LuisaPathScheduler;
-    if (name == "megakernel") return LuisaPathScheduler::megakernel;
-    if (name == "wavefront") return LuisaPathScheduler::wavefront;
-    if (name == "wavefront-staged") return LuisaPathScheduler::wavefront_staged;
-    if (name == "wavefront-graph") return LuisaPathScheduler::wavefront_graph;
-    if (name == "persistent") return LuisaPathScheduler::persistent;
-    return (backend == "fallback" || backend == "simd")
+    if (const auto scheduler = psycles::luisa_backend::parse_luisa_path_scheduler(name)) {
+        return *scheduler;
+    }
+    return psycles::luisa_backend::detail::execution_policy(device).is_cpu()
                ? LuisaPathScheduler::megakernel
                : LuisaPathScheduler::wavefront_staged;
 }
@@ -145,7 +144,7 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     psycles::luisa_backend::LuisaPathTracerOptions options;
-    options.scheduler = parse_scheduler(scheduler_name, backend);
+    options.scheduler = parse_scheduler(scheduler_name, device);
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
         std::move(device), options};
 

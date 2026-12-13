@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_tracer_cycles_svm_volume.h"
+#include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "cycles_svm_internal.h"
 
@@ -81,9 +82,7 @@ Bool evaluate_cycles_svm_volume_entry(
           object_to_world, world_to_object};
       const auto usage = scene->cycles_svm->compilation.table.usage_for(
           abi::SHADER_TYPE_VOLUME);
-      const auto backend_name = scene->device.backend_name();
-      const bool cpu_backend =
-          backend_name == "fallback" || backend_name == "simd";
+      const auto strategy = svm_compilation_policy(scene->device).strategy;
       svm::translate_svm_nodes_assume_valid(
           with_cycles_svm_tuning(
               *scene,
@@ -101,8 +100,7 @@ Bool evaluate_cycles_svm_volume_entry(
                   .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
                   .noise_usage = usage.noise_usage,
                   .max_groups_per_outlined_chunk = std::size_t{0u}}),
-          cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                      : svm::SvmBackendStrategy::auto_select);
+          strategy);
     };
   };
   return valid;

@@ -1,9 +1,9 @@
 #include "psycles_blender_internal.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/device_execution.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -11,6 +11,16 @@
 
 namespace psycles::blender_bridge::detail {
 namespace {
+
+[[nodiscard]] unsigned backend_priority(std::string_view name) noexcept {
+    using Model = luisa::compute::DeviceExecutionInfo::Model;
+    switch (luisa::compute::Context::backend_execution_model(name)) {
+        case Model::GPU: return 0u;
+        case Model::VECTOR_CPU: return 1u;
+        case Model::SCALAR_CPU: return 2u;
+        default: return 3u;
+    }
+}
 
 void set_env_var(const char *name, const char *value) noexcept {
 #ifdef _WIN32
@@ -20,13 +30,24 @@ void set_env_var(const char *name, const char *value) noexcept {
 #endif
 }
 
-[[nodiscard]] bool is_cpu_backend(std::string_view name) noexcept {
-    return name == "fallback" || name == "simd" || name == "cpu";
+// These process settings are read by the respective plugin at startup,
+// before a device is available for capability queries.
+void configure_plugin_environment(std::string_view plugin,
+                                  const PsyclesEngineConfig *cfg) {
+    if (!cfg) return;
+    if (cfg->vulkan_require_native_xir != PSYCLES_VULKAN_NATIVE_XIR_INHERIT &&
+        plugin == "vk") {
+        set_env_var("LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV",
+                    cfg->vulkan_require_native_xir != 0u ? "1" : "0");
+    } else if (cfg->hip_visible_device >= 0 && plugin == "hip") {
+        const auto index = std::to_string(cfg->hip_visible_device);
+        set_env_var("HIP_VISIBLE_DEVICES", index.c_str());
+    }
 }
 
 [[nodiscard]] psycles::luisa_backend::LuisaPathScheduler resolve_scheduler(
     std::uint32_t raw_scheduler,
-    std::string_view backend_name) noexcept {
+    const luisa::compute::Device &device) noexcept {
     using S = psycles::luisa_backend::LuisaPathScheduler;
     switch (raw_scheduler) {
         case PSYCLES_SCHEDULER_MEGAKERNEL:
@@ -43,8 +64,9 @@ void set_env_var(const char *name, const char *value) noexcept {
             return S::persistent;
         case PSYCLES_SCHEDULER_AUTO:
         default:
-            return is_cpu_backend(backend_name) ? S::megakernel
-                                                : S::wavefront_staged;
+            return psycles::luisa_backend::detail::execution_policy(device).is_cpu()
+                       ? S::megakernel
+                       : S::wavefront_staged;
     }
 }
 
@@ -504,50 +526,18 @@ std::uint32_t psycles_probe_backends(
         return 0u;
     }
     try {
-        const auto dir = utf8_path(runtime_dir);
-        if (!std::filesystem::is_directory(dir)) {
-            write_cstr(out_csv, out_cap, "");
-            return 0u;
-        }
-#if defined(_WIN32)
-        constexpr std::string_view prefix = "luisa-backend-";
-        constexpr std::array<std::string_view, 1> exts{".dll"};
-        constexpr std::array<std::string_view, 7> priority{
-            "vk", "dx", "hip", "metal", "metal4", "fallback", "simd"};
-#elif defined(__APPLE__)
-        constexpr std::string_view prefix = "libluisa-backend-";
-        constexpr std::array<std::string_view, 2> exts{".so", ".dylib"};
-        constexpr std::array<std::string_view, 7> priority{
-            "metal", "metal4", "vk", "dx", "hip", "fallback", "simd"};
-#else
-        constexpr std::string_view prefix = "libluisa-backend-";
-        constexpr std::array<std::string_view, 1> exts{".so"};
-        constexpr std::array<std::string_view, 7> priority{
-            "vk", "hip", "dx", "metal", "metal4", "fallback", "simd"};
-#endif
+        auto installed = luisa::compute::Context::discover_backends(utf8_path(runtime_dir));
+        std::stable_sort(installed.begin(), installed.end(),
+                         [](const auto &a, const auto &b) {
+                             return backend_priority(a) < backend_priority(b);
+                         });
         std::string csv;
-        std::uint32_t count = 0u;
-        for (const auto name : priority) {
-            bool found = false;
-            for (const auto ext : exts) {
-                const auto filename =
-                    std::string{prefix} + std::string{name} + std::string{ext};
-                std::error_code ec;
-                if (std::filesystem::is_regular_file(dir / filename, ec)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (found) {
-                if (!csv.empty()) {
-                    csv.push_back(',');
-                }
-                csv.append(name);
-                ++count;
-            }
+        for (const auto &name : installed) {
+            if (!csv.empty()) csv.push_back(',');
+            csv.append(name.data(), name.size());
         }
         write_cstr(out_csv, out_cap, csv);
-        return count;
+        return static_cast<std::uint32_t>(installed.size());
     } catch (...) {
         write_cstr(out_csv, out_cap, "");
         return 0u;
@@ -585,18 +575,6 @@ PsyclesEngine *psycles_engine_create(
         }
 
         const std::string backend{backend_name};
-        if (backend == "vk" || backend == "vulkan") {
-            const bool require_xir =
-                cfg == nullptr || cfg->vulkan_require_native_xir != 0u;
-            set_env_var("LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV",
-                        require_xir ? "1" : "0");
-        }
-        if ((backend == "hip") && cfg != nullptr &&
-            cfg->hip_visible_device >= 0) {
-            const auto dev_str = std::to_string(cfg->hip_visible_device);
-            set_env_var("HIP_VISIBLE_DEVICES", dev_str.c_str());
-        }
-
         auto engine = std::make_shared<EngineImpl>();
         engine->backend_name = backend;
         engine->context = std::make_unique<luisa::compute::Context>(
@@ -620,12 +598,13 @@ PsyclesEngine *psycles_engine_create(
             return nullptr;
         }
 
+        configure_plugin_environment(backend, cfg);
         auto device = engine->context->create_device(backend);
         psycles::luisa_backend::LuisaPathTracerOptions options;
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_SCHEDULER_AUTO,
-            backend);
+            device);
         if (cfg != nullptr) {
             options.enable_fast_math = cfg->enable_fast_math != 0u;
             options.staged_surface_sorting = cfg->staged_surface_sorting != 0u;

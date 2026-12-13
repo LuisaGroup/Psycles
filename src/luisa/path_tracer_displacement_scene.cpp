@@ -1,4 +1,5 @@
 #include "path_tracer_displacement_scene.h"
+#include "detail/svm_compilation_policy.h"
 
 #include "cycles_svm_internal.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
@@ -336,9 +337,7 @@ MeshDisplacementSceneComponent::build(
         const auto camera_setup = compiler::make_cycles_camera_projection(
             scene->camera, 1u, 1u);
         const auto camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc);
-        const auto &backend_name = scene->device.backend_name();
-        const bool cpu_backend =
-            backend_name == "fallback" || backend_name == "simd";
+        const auto strategy = svm_compilation_policy(scene->device).strategy;
 
         std::vector<std::uint32_t> displacement_shader_indices;
         if (scene->virtual_texture_cache) {
@@ -404,7 +403,7 @@ MeshDisplacementSceneComponent::build(
                  camera_transform,
                  camera_inverse_transform,
                  camera_world_to_ndc,
-                 cpu_backend](
+                 strategy](
                     luisa::compute::BufferVar<luisa::uint4> records,
                     luisa::compute::BufferVar<luisa::float3> output_values,
                     UInt cycles_object_index,
@@ -520,8 +519,7 @@ MeshDisplacementSceneComponent::build(
                                 std::max<std::size_t>(1u, usage.peak_stack_usage),
                             .noise_usage = usage.noise_usage,
                             .active_shader_mask = active_shader_mask},
-                        cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                                    : svm::SvmBackendStrategy::auto_select);
+                        strategy);
 
                     const Float3 world_displacement = sd.P - initial_P;
                     const Float3 object_displacement =

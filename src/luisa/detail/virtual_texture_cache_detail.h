@@ -683,6 +683,7 @@ struct VirtualTextureCache::Impl final {
   bool _eager_fallback_uploaded{false};
   VirtualTextureCacheStats _stats{};
   std::unique_ptr<VtProfileRecorder> _profiler;
+  bool _timeline_active{false};
   mutable bool _timeline_labels_registered{false};
 
   std::mutex _bg_mutex;
@@ -844,7 +845,7 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::CommandList *wavefront_cmd = nullptr,
       const ServiceProfileContext *prof_ctx = nullptr) noexcept;
   void register_timeline_labels_if_active() const noexcept;
-  [[nodiscard]] std::uint64_t query_vk_timeline_submit_seq() const noexcept;
+  [[nodiscard]] std::uint64_t query_timeline_submit_seq() const noexcept;
   struct SourceMipView {
     const std::uint8_t *unorm8_pixels{nullptr};
     const float *float_pixels{nullptr};

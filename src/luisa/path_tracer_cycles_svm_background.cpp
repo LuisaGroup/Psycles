@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_tracer_cycles_svm_background.h"
+#include "detail/svm_compilation_policy.h"
 
 #include "cycles_svm_internal.h"
 #include "path_tracer_cycles_svm_emission.h"
@@ -119,9 +120,7 @@ Float3 evaluate_cycles_svm_background_emission(
         *scene, PathCyclesSvmShaderDomain::background);
     const auto active_mask = cycles_svm_domain_shader_mask(
         *scene, PathCyclesSvmShaderDomain::background);
-    const auto backend_name = scene->device.backend_name();
-    const bool cpu_backend =
-        backend_name == "fallback" || backend_name == "simd";
+    const auto strategy = svm_compilation_policy(scene->device).strategy;
     svm::translate_svm_nodes_assume_valid(
         with_cycles_svm_tuning(
             *scene,
@@ -140,8 +139,7 @@ Float3 evaluate_cycles_svm_background_emission(
                 .noise_usage = usage.noise_usage,
                 .active_shader_mask = active_mask,
                 .max_groups_per_outlined_chunk = std::size_t{0u}}),
-        cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                    : svm::SvmBackendStrategy::auto_select);
+        strategy);
     $if((sd.flag & svm::shader_data_emission) != 0u) {
       emission = sd.closure_emission_background;
     };
@@ -210,9 +208,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
         *scene, PathCyclesSvmShaderDomain::background);
     const auto active_mask = cycles_svm_domain_shader_mask(
         *scene, PathCyclesSvmShaderDomain::background);
-    const auto backend_name = scene->device.backend_name();
-    const bool cpu_backend =
-        backend_name == "fallback" || backend_name == "simd";
+    const auto strategy = svm_compilation_policy(scene->device).strategy;
     svm::translate_svm_nodes_assume_valid(
         with_cycles_svm_tuning(
             *scene,
@@ -231,8 +227,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
                 .noise_usage = usage.noise_usage,
                 .active_shader_mask = active_mask,
                 .max_groups_per_outlined_chunk = std::size_t{0u}}),
-        cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                    : svm::SvmBackendStrategy::auto_select);
+        strategy);
     $if((sd.flag & svm::shader_data_emission) != 0u) {
       if (spectrum.is_spectral()) {
         emission = *sd.spectral_emission_background;

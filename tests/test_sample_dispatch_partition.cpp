@@ -181,20 +181,10 @@ int main() {
   static_assert(full_capacity &&
                 full_capacity->effective_capacity == (1u << 20u));
 
-  require(
-      backend_watchdog_max_pixel_samples("metal") ==
-              watchdog_max_pixel_samples_per_dispatch &&
-          backend_watchdog_max_pixel_samples("vk") ==
-              watchdog_max_pixel_samples_per_dispatch,
-      "a watchdog-managed backend lost its megakernel dispatch bound");
-  require(
-      backend_watchdog_max_pixel_samples("fallback") ==
-              std::numeric_limits<std::uint32_t>::max() &&
-          backend_watchdog_max_pixel_samples("hip") ==
-              std::numeric_limits<std::uint32_t>::max() &&
-          backend_watchdog_max_pixel_samples("dx") ==
-              std::numeric_limits<std::uint32_t>::max(),
-      "a backend without the watchdog policy was unexpectedly bounded");
+  require(backend_watchdog_max_pixel_samples(true) == watchdog_max_pixel_samples_per_dispatch,
+          "a GPU dispatch lost its megakernel watchdog bound");
+  require(backend_watchdog_max_pixel_samples(false) == std::numeric_limits<std::uint32_t>::max(),
+          "a CPU dispatch was unexpectedly bounded");
 
   require(SchedulerTilePlan::make_megakernel(0u, 1u, 0u, 1u, 1u).empty(),
           "zero-width tile plan was accepted");

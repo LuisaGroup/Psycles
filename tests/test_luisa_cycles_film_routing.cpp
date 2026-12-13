@@ -1,5 +1,6 @@
 #include "cycles_film_routing_test_support.h"
 #include "film_atomic_order_diagnostic.h"
+#include "detail/optional_light_passes.h"
 
 #include <cmath>
 #include <fstream>
@@ -36,6 +37,26 @@ bool run(const char *program, const char *backend) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   auto film = device.create_buffer<luisa::float4>(f::film_lanes / 4);
+  if (d::optional_light_passes()) {
+    // Query the logical view, not the allocation or the backend's padding.
+    // The sentinel must stay untouched. The same kernel must write real AOVs.
+    Kernel1D check = [](BufferFloat4 lanes) {
+      d::with_light_storage(lanes, [&] { lanes.write(0u, make_float4(1.f)); });
+    };
+    auto shader = device.compile(check);
+    const auto zero = luisa::make_float4(0.f);
+    luisa::float4 sentinel{}, present{};
+    auto first = film.view(0u, 1u);
+    stream << first.copy_from(&zero)
+           << shader(first).dispatch(1u) << first.copy_to(&sentinel)
+           << shader(film).dispatch(1u) << first.copy_to(&present)
+           << synchronize();
+    if (sentinel.x != 0.f || present.x != 1.f) {
+      std::cerr << "Incorrect light pass storage detection on " << backend << '\n';
+      return false;
+    }
+    std::cout << "[PASS] Optional light pass sentinel and full storage on " << backend << '\n';
+  }
   auto weights = device.create_buffer<luisa::float4>(2);
   auto state = device.create_buffer<unsigned>(3);
   auto unused = device.create_buffer<float>(1);

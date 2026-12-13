@@ -1,4 +1,5 @@
 #include "path_tracer_cycles_svm_light.h"
+#include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_background.h"
 #include "path_tracer_cycles_svm_shader_data.h"
 #include "virtual_texture_cache.h"
@@ -240,16 +241,13 @@ public:
                      const SampledWavelengths *swl,
                      Float3 &out_rgb, SampledSpectrum &out_spec,
                      UInt *vt_miss_page) const noexcept {
-    const auto backend_name = _scene->device.backend_name();
-    const bool is_simd = backend_name == "simd";
-    const bool is_simd_wide = is_simd && _scene->device.compute_warp_size() > 1u;
-    const bool cpu_backend = backend_name == "fallback" || is_simd;
+    const auto svm_policy = svm_compilation_policy(_scene->device);
     const bool use_spectral =
         spectrum != nullptr && spectrum->is_spectral() && swl != nullptr;
     UInt local_vt_miss = vt_invalid_page;
     UInt *local_vt_ptr = vt_miss_page != nullptr ? &local_vt_miss : nullptr;
     $outline_when_with_name(
-        is_simd_wide,
+        svm_policy.outline_evaluation,
         use_spectral ? "simd_eval_light_nee_spectral" : "simd_eval_light_nee") {
       const PathCyclesSvmKernelGlobals kg{
           _scene, parameters, _camera_projection, Bool{_reflective_caustics},
@@ -297,16 +295,10 @@ public:
                   .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
                   .noise_usage = usage.noise_usage,
                   .active_shader_mask = active_mask,
-                  .max_groups_per_outlined_chunk =
-                      is_simd_wide
-                          ? std::size_t{2u}
-                          : (backend_name == "fallback" ? std::size_t{16u}
-                                                        : std::size_t{0u}),
-                  .max_chunk_jit_weight =
-                      is_simd_wide ? std::size_t{180u} : std::size_t{900u},
-                  .outline_chunk_dispatcher = !is_simd_wide}),
-          cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                      : svm::SvmBackendStrategy::auto_select);
+                  .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+                  .max_chunk_jit_weight = svm_policy.chunk_weight,
+                  .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
+          svm_policy.strategy);
       $if((sd.flag & static_cast<unsigned>(abi::SD_EMISSION)) != 0u) {
         const auto evaluable = background | (abs(dot(sd.Ng, sd.wi)) > 0.0f);
         if (use_spectral) {

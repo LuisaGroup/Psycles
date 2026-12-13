@@ -8,6 +8,7 @@
 #include "path_kernel_transitions.h"
 #include "cycles_surface_sort.h"
 #include "path_tracer_backend_policy.h"
+#include <psycles/luisa/device_execution.h>
 #include "scheduler_tiling.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
@@ -840,7 +841,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         trace_vram(device, "post_ensure_all_resident_eager", nullptr);
     }
     const auto watchdog_limit =
-        backend_watchdog_max_pixel_samples(device.backend_name());
+        backend_watchdog_max_pixel_samples(!execution_policy(device).is_cpu());
     switch (config.scheduler) {
         case LuisaPathScheduler::megakernel: {
             std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer;
@@ -1042,7 +1043,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         can_stage_direct_light_queue(config.staged_direct_light_queue,
                                      path.path_trace_enabled, stage_plan);
     const auto pso_t0 = VtProfileRecorder::steady_ns();
-    const auto backend_name = device.backend_name();
+    const auto execution = execution_policy(device);
     auto effective_execution_block_size = config.wavefront_execution_block_size;
     if (config.tuning.wavefront_execution_block_size_override.has_value() &&
         valid_luisa_execution_block_size(
@@ -1082,8 +1083,10 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 coroutine.frame().frame_type()->size(),
                 config.wavefront_frame_capacity);
     bool has_surface_block_override = false;
-    auto shade_surface_block_size =
-        (backend_name == "vk") ? 32u : 64u;
+    // Use one native wave for register-heavy surfaces, and two short
+    // waves for simpler closures. Explicit tuning continues to win.
+    const bool short_wave = execution.is_gpu() && execution.width > 1u && execution.width <= 32u;
+    auto shade_surface_block_size = short_wave ? 32u : 64u;
     if (config.tuning.shade_surface_block_size.has_value() &&
         valid_luisa_execution_block_size(
             *config.tuning.shade_surface_block_size)) {
@@ -1112,7 +1115,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         std::uint32_t block_size = shade_surface_block_size;
         if (b == 0u && has_bucket0_block_override) {
           block_size = bucket0_block_size;
-        } else if (!has_surface_block_override && backend_name == "vk") {
+        } else if (!has_surface_block_override && short_wave) {
           const auto &spec = surface_buckets.buckets[b];
           block_size =
               (spec.max_surface_closures <= 4u && !spec.may_have_bssrdf) ? 64u

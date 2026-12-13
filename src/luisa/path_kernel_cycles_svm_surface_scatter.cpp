@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_kernel_cycles_svm_surface_scatter.h"
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_caustics_manifold.h"
 #include "cycles_svm_surface_integrator.h"
 #include "cycles_svm_surface_shader.h"
@@ -19,8 +20,7 @@ namespace {
 
 [[nodiscard]] bool should_outline_simd_bsdf(const PathKernelConfig &config) noexcept {
   if (!config.scene || !static_cast<bool>(config.scene->device) ||
-      config.scene->device.backend_name() != "simd" ||
-      config.scene->device.compute_warp_size() <= 1u) {
+      !execution_policy(config.scene->device).is_wide_cpu()) {
     return false;
   }
   return config.tuning.simd_outline_bsdf;

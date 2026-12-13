@@ -1214,13 +1214,13 @@ void VirtualTextureCache::Impl::service_misses_impl(
       prof_on ? std::chrono::steady_clock::now()
               : std::chrono::steady_clock::time_point{};
   const std::uint64_t prof_seq_before_s1 =
-      prof_on ? query_vk_timeline_submit_seq() : 0ull;
+      prof_on ? query_timeline_submit_seq() : 0ull;
   stream << cmd.commit() << synchronize();
   const auto prof_sync_end_t =
       prof_on ? std::chrono::steady_clock::now()
               : std::chrono::steady_clock::time_point{};
   const std::uint64_t prof_seq_after_s1 =
-      prof_on ? query_vk_timeline_submit_seq() : 0ull;
+      prof_on ? query_timeline_submit_seq() : 0ull;
   const auto cur_stream_h = static_cast<std::uint64_t>(stream.handle());
   for (auto &pr : _pools) {
     for (std::size_t i = 0u; i < pr.staging.size(); ++i) {
@@ -1576,7 +1576,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
         }
         ++prof_chunks_submitted;
         if (prof_on) {
-          prof_chunk_submit_seqs.push_back(query_vk_timeline_submit_seq());
+          prof_chunk_submit_seqs.push_back(query_timeline_submit_seq());
         }
       } else if (fuse_last_chunk) {
         prof_fused_final = true;
@@ -1635,7 +1635,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
         }
         ++prof_chunks_submitted;
         if (prof_on) {
-          prof_chunk_submit_seqs.push_back(query_vk_timeline_submit_seq());
+          prof_chunk_submit_seqs.push_back(query_timeline_submit_seq());
         }
       }
       _stats.gpu_upload_bytes += atlas_bytes;
@@ -1846,7 +1846,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
           .submit_seq_before_s1 = prof_seq_before_s1,
           .submit_seq_after_s1 = prof_seq_after_s1,
           .chunk_submit_seqs = std::move(prof_chunk_submit_seqs),
-          .submit_seq_after_service = query_vk_timeline_submit_seq(),
+          .submit_seq_after_service = query_timeline_submit_seq(),
           .snapshot = snap});
     } else {
       _profiler->record_empty_check();

@@ -1,4 +1,5 @@
 #include "path_tracer_cycles_svm_kernel_globals.h"
+#include <psycles/luisa/device_execution.h>
 
 #include "cycles_svm_image_sampling.h"
 #include "cycles_svm_internal.h"
@@ -856,8 +857,7 @@ PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
 }
 
 bool PathCyclesSvmKernelGlobals::prefers_outlined_loops() const noexcept {
-  return _scene->device.backend_name() == "simd" &&
-         _scene->device.compute_warp_size() > 1u;
+  return execution_policy(_scene->device).is_wide_cpu();
 }
 
 Float PathCyclesSvmKernelGlobals::attribute_float(

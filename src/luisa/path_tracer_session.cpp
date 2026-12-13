@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "curve_ribbon_component.h"
@@ -788,12 +789,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   const bool tl_active =
       _scene && _scene->device &&
-      _scene->device.backend_name() == "vk" &&
-      (_scene->device.impl()->query("vk_timeline_active") == "1");
+      (execution_policy(_scene->device).properties.timeline_active);
   const auto integration_begin = std::chrono::steady_clock::now();
   if (tl_active) {
     static_cast<void>(
-        _scene->device.impl()->query("vk_timeline_mark:integration_begin"));
+        _scene->device.impl()->query("timeline_mark:integration_begin"));
   }
   if (_scene && _scene->revision != _synced_scene_revision) {
     _camera = _scene->camera;
@@ -816,7 +816,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   if (tl_active) {
     static_cast<void>(
-        _scene->device.impl()->query("vk_timeline_mark:sobol_ready"));
+        _scene->device.impl()->query("timeline_mark:sobol_ready"));
   }
   LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
   const auto batches = _integrator->plan_sample_batches(
@@ -937,8 +937,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   const auto integration_end = std::chrono::steady_clock::now();
   if (tl_active) {
     static_cast<void>(
-        _scene->device.impl()->query("vk_timeline_mark:integration_end"));
-    static_cast<void>(_scene->device.impl()->query("vk_timeline_flush"));
+        _scene->device.impl()->query("timeline_mark:integration_end"));
+    static_cast<void>(_scene->device.impl()->query("timeline_flush"));
   }
   if (_scene && _scene->volume_shadow_guard_hits) {
     luisa::uint guard_hits = 0u;

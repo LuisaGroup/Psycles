@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from typing import Any
+from unittest.mock import patch
 import weakref
 
 import addon_utils
@@ -63,6 +64,22 @@ def _find_panel(name: str) -> Any | None:
                 return child
             stack.append(child)
     return None
+
+
+def test_backend_selection(mod: Any) -> None:
+    bridge = mod.bridge
+    assert bridge.resolve_backend("AUTO") == bridge.probe_backends()[0]
+    with patch.object(bridge, "probe_backends", return_value=["new_gpu", "fallback"]):
+        assert bridge.resolve_backend("AUTO") == "new_gpu"
+        assert bridge.resolve_backend("fallback") == "fallback"
+        assert bridge.resolve_backend("new_gpu") == "new_gpu"
+    with patch.object(bridge, "probe_backends", return_value=[]):
+        try:
+            bridge.resolve_backend("AUTO")
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("AUTO requires at least one installed plugin")
 
 
 def test_ui_and_pass_registration(mod: Any) -> None:
@@ -798,6 +815,7 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     mod = _enable_extension()
     try:
+        test_backend_selection(mod)
         if args.suite in ("all", "a"):
             test_ui_and_pass_registration(mod)
             test_viewport_camera_projection(mod)

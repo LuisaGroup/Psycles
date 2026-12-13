@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_tracer_cycles_svm_emission.h"
+#include "detail/svm_compilation_policy.h"
 
 #include "cycles_svm_internal.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
@@ -38,14 +39,11 @@ Float3 evaluate_cycles_svm_lamp_emission(
     UInt *vt_miss_page) noexcept {
   Float3 emission = make_float3(0.0f);
   const auto constant = cycles_svm_constant_emission(*scene, shader, emission);
-  const auto backend_name = scene->device.backend_name();
-  const bool is_simd = backend_name == "simd";
-  const bool is_simd_wide = is_simd && scene->device.compute_warp_size() > 1u;
-  const bool cpu_backend = backend_name == "fallback" || is_simd;
+  const auto svm_policy = svm_compilation_policy(scene->device);
   $if(!constant) {
     UInt local_vt_miss = vt_invalid_page;
     UInt *local_vt_ptr = vt_miss_page != nullptr ? &local_vt_miss : nullptr;
-    $outline_when_with_name(is_simd_wide, "simd_eval_lamp_emission") {
+    $outline_when_with_name(svm_policy.outline_evaluation, "simd_eval_lamp_emission") {
       // light_sample_shader_eval_forward uses visibility NONE and EMISSION.
       // Caustic suppression therefore cannot be active in this domain.
       const PathCyclesSvmKernelGlobals kg{
@@ -99,16 +97,10 @@ Float3 evaluate_cycles_svm_lamp_emission(
                   .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
                   .noise_usage = usage.noise_usage,
                   .active_shader_mask = active_mask,
-                  .max_groups_per_outlined_chunk =
-                      is_simd_wide
-                          ? std::size_t{2u}
-                          : (backend_name == "fallback" ? std::size_t{16u}
-                                                        : std::size_t{0u}),
-                  .max_chunk_jit_weight =
-                      is_simd_wide ? std::size_t{180u} : std::size_t{900u},
-                  .outline_chunk_dispatcher = !is_simd_wide}),
-          cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                      : svm::SvmBackendStrategy::auto_select);
+                  .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+                  .max_chunk_jit_weight = svm_policy.chunk_weight,
+                  .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
+          svm_policy.strategy);
       $if(((sd.flag & svm::shader_data_emission) != 0u) &
           (abs(dot(sd.Ng, sd.wi)) > 0.0f)) {
         emission = sd.closure_emission_background;
@@ -134,17 +126,14 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
   const auto constant =
       cycles_svm_constant_emission(*scene, shader, constant_rgb);
   auto emission = spectrum.zero();
-  const auto backend_name = scene->device.backend_name();
-  const bool is_simd = backend_name == "simd";
-  const bool is_simd_wide = is_simd && scene->device.compute_warp_size() > 1u;
-  const bool cpu_backend = backend_name == "fallback" || is_simd;
+  const auto svm_policy = svm_compilation_policy(scene->device);
   $if(constant) {
     emission = spectrum.decode_illuminant_eval(constant_rgb, swl);
   }
   $else {
     UInt local_vt_miss = vt_invalid_page;
     UInt *local_vt_ptr = vt_miss_page != nullptr ? &local_vt_miss : nullptr;
-    $outline_when_with_name(is_simd_wide, "simd_eval_lamp_emission_spectral") {
+    $outline_when_with_name(svm_policy.outline_evaluation, "simd_eval_lamp_emission_spectral") {
       const PathCyclesSvmKernelGlobals kg{
           scene, parameters, scene->camera.projection, true, true,
           PathCyclesSvmShaderDomain::light_emission, {}, false, local_vt_ptr,
@@ -202,16 +191,10 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
                   .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
                   .noise_usage = usage.noise_usage,
                   .active_shader_mask = active_mask,
-                  .max_groups_per_outlined_chunk =
-                      is_simd_wide
-                          ? std::size_t{2u}
-                          : (backend_name == "fallback" ? std::size_t{16u}
-                                                        : std::size_t{0u}),
-                  .max_chunk_jit_weight =
-                      is_simd_wide ? std::size_t{180u} : std::size_t{900u},
-                  .outline_chunk_dispatcher = !is_simd_wide}),
-          cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                      : svm::SvmBackendStrategy::auto_select);
+                  .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+                  .max_chunk_jit_weight = svm_policy.chunk_weight,
+                  .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
+          svm_policy.strategy);
       $if(((sd.flag & svm::shader_data_emission) != 0u) &
           (abs(dot(sd.Ng, sd.wi)) > 0.0f)) {
         if (spectrum.is_spectral()) {

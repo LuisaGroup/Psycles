@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_surface_buckets.h"
 
 #include "path_kernel_surface_queue.h"
@@ -319,10 +320,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       scene, PathCyclesSvmShaderDomain::surface_only);
 
   const auto mode = configured_bucket_mode(scene);
-  const auto backend_name =
-      static_cast<bool>(scene.device)
-          ? std::string_view{scene.device.backend_name()}
-          : std::string_view{};
+  const auto execution = execution_policy(scene.device);
   std::size_t domain_active_nonempty = 0u;
   std::size_t domain_unique_jit_weight = 0u;
   const auto host_words = std::span<const std::uint32_t>{compilation.table.words};
@@ -441,8 +439,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       std::max<std::size_t>(scene.tuning.svm_jit_max_weight, 1u);
   const bool explicit_weight_env = scene.tuning.svm_jit_max_weight_explicit;
   std::size_t bucket_weight_cap = jit_weight_cap;
-  if (!explicit_weight_env &&
-      (backend_name == "hip" || backend_name == "dx" || backend_name == "vk")) {
+  if (!explicit_weight_env && execution.is_gpu()) {
     bucket_weight_cap = std::min<std::size_t>(jit_weight_cap, 9000u);
   }
   const SurfaceBucketMode effective_mode = [&]() noexcept {
@@ -452,14 +449,9 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     if (force_large_bucket_split) {
       return SurfaceBucketMode::large_only;
     }
-    // Multi-bucket splitting reduces shader I-cache/register pressure on
-    // CUDA and Metal, while on DX and Vulkan single-bucket dispatch avoids
-    // extra per-bucket surface-sort wave launches when active surface
-    // shaders fit within DirectJitTranslator's 80-shader budget. Beyond 80
-    // shaders (e.g. Barbershop), falling back to a single BytecodeVM bucket
-    // severely degrades DX/VK throughput, so split into <=80-shader buckets.
-    if (!has_subsurface &&
-        (backend_name == "dx" || backend_name == "vk") &&
+    // Avoid extra dispatches when every active material fits a single
+    // compiled GPU bucket. Keep distinct subsurface paths separate.
+    if (!has_subsurface && execution.is_gpu() &&
         groups.size() <= scene.tuning.svm_jit_max_shaders &&
         domain_unique_jit_weight <= bucket_weight_cap) {
       return SurfaceBucketMode::off;

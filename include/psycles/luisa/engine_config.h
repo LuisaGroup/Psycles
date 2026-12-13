@@ -81,6 +81,7 @@ struct RenderTuningConfig {
 
   // Backend, scene compilation, math, spectral, and delta policy.
   bool disable_shader_cache{false};
+  // Historical public field name. Applies to any driver exposing pipeline optimization.
   std::optional<bool> vulkan_enable_driver_optimization;
   bool native_sfu_fast_math{true};
   bool apply_static_mesh_bvh{true};

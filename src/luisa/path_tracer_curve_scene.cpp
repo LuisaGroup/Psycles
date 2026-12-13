@@ -1,4 +1,5 @@
 #include "path_tracer_curve_scene.h"
+#include <psycles/luisa/device_execution.h>
 
 #include "curve_ribbon_component.h"
 #include "detail/curve_blas_stats.h"
@@ -265,7 +266,10 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   std::uint64_t max_build_bytes{}, max_scratch_bytes{};
   std::optional<luisa::compute::Stream> batch_stream;
   std::vector<std::size_t> batch_resource_indices;
-  const bool release_vk_curve_bounds = (data->device.backend_name() == "vk");
+  // A synchronized immutable build can discard its inputs only when
+  // traversal no longer references the original procedural bounds.
+  const bool release_bounds =
+      execution_policy(data->device).can_release_procedural_bounds();
   auto flush_batch_stream = [&]() {
     if (batch_stream) {
       const auto sync_begin = Clock::now();
@@ -277,11 +281,11 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         ++batches;
         max_bounds_bytes = std::max<std::uint64_t>(max_bounds_bytes, queued_segments * sizeof(luisa::compute::AABB));
         max_copy_bytes = std::max(max_copy_bytes, queued_copy_bytes);
-        std::vector<std::uint64_t> handles;
+        CurveBlasStats batch{};
         for (const auto idx : batch_resource_indices) {
-          handles.push_back(data->curve_geometries[idx].primitive.handle());
+          batch.observe(data->device, data->curve_geometries[idx].primitive);
         }
-        const auto batch = curve_blas_stats(data->device, handles);
+        blas.estimated += batch.estimated;
         blas.count += batch.count;
         blas.compacted += batch.compacted;
         blas.buffer_bytes += batch.buffer_bytes;
@@ -291,7 +295,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         profile_ms += elapsed_ms(stats_begin);
       }
     }
-    if (release_vk_curve_bounds) {
+    if (release_bounds) {
       for (const auto idx : batch_resource_indices) {
         data->curve_geometries[idx].bounds = {};
       }
@@ -490,7 +494,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   }
   if (profile && total_curve_geoms) {
     // Host submit and waits overlap other CPU/GPU work. Scratch and initial
-    // BLAS buffer sizes are queried sums per batch, not physical heap peaks.
+    // BLAS sizes are per-batch prebuild estimates, separate from live storage.
     LUISA_INFO("[CURVE] bounds={} geoms={} curves={} keys={} segments={} bspline_segments={} "
                "aabb_surface_sum={:.12g} bspline_surface_sum={:.12g} batches={} "
                "upload_build_wall_ms={:.3f} prepare_cpu_ms={:.3f} submit_cpu_ms={:.3f} "
@@ -500,10 +504,10 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
                total_curve_geoms, total_curves,
                total_keys, total_segments, bspline_segments, total_area, bspline_area, batches,
                elapsed_ms(phase_begin), prepare_ms, submit_ms, sync_ms, profile_ms);
-    LUISA_INFO("[CURVE] vk_blas_measured={} compacted={} live_buffer_bytes={} "
+    LUISA_INFO("[CURVE] blas_measured={} compacted={} live_buffer_bytes={} prebuild_estimates={} "
                "queried_build_buffer_bytes={} max_batch_build_buffer_bytes={} "
                "max_batch_scratch_requested_bytes={} max_batch_aabb_bytes={} max_batch_copy_bytes={}",
-               blas.count, blas.compacted, blas.buffer_bytes, blas.build_buffer_bytes,
+               blas.count, blas.compacted, blas.buffer_bytes, blas.estimated, blas.build_buffer_bytes,
                max_build_bytes, max_scratch_bytes, max_bounds_bytes, max_copy_bytes);
   }
   if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");

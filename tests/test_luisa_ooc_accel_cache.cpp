@@ -7,6 +7,7 @@
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include "detail/partition_heat.h"
@@ -40,6 +41,45 @@ using namespace luisa::compute;
 void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error{std::string{msg}};
+  }
+}
+
+void test_device_queries() {
+  using Execution = luisa::compute::DeviceExecutionInfo;
+  using Model = Execution::Model;
+  using Memory = luisa::compute::DeviceMemoryInfo;
+  constexpr Execution properties{.model = Model::GPU,
+                                 .independent_procedural_bounds = true,
+                                 .instance_update_stride = 64u,
+                                 .driver_pipeline_optimization = true,
+                                 .timeline_active = true,
+                                 .batch_copy_cmd = true};
+  const auto decoded = Execution::decode(properties.encode());
+  require(decoded && decoded->encode() == properties.encode(), "Execution properties must round-trip");
+  const auto forward = Execution::decode("future=18446744073709551615 model=2");
+  require(forward && forward->model == Model::VECTOR_CPU && !forward->independent_procedural_bounds &&
+              !forward->timeline_active && !forward->batch_copy_cmd && !forward->instance_update_stride,
+          "Absent capabilities must default to unsupported");
+  for (auto invalid : {"", "instance_update_stride=1", "model=2 model=1", "model=4", "model=-1",
+                       "model=3 timeline_active=0 timeline_active=1", "model=3 independent_procedural_bounds=2",
+                       "model=0 instance_update_stride=4294967296", "model=3 batch_copy_cmd="}) {
+    require(!Execution::decode(invalid), "Invalid execution reply accepted");
+  }
+  constexpr b::detail::ExecutionPolicy scalar{{.model = Model::SCALAR_CPU}, 1u};
+  constexpr b::detail::ExecutionPolicy narrow{{.model = Model::VECTOR_CPU}, 1u};
+  constexpr b::detail::ExecutionPolicy wide{{.model = Model::VECTOR_CPU}, 8u};
+  constexpr b::detail::ExecutionPolicy gpu{properties, 32u};
+  static_assert(scalar.is_cpu() && !scalar.is_wide_cpu() && !narrow.is_wide_cpu() && wide.is_wide_cpu());
+  static_assert(!gpu.is_cpu() && gpu.is_gpu() && gpu.can_release_procedural_bounds());
+  static_assert(!b::detail::ExecutionPolicy{}.can_release_procedural_bounds());
+  const auto memory = Memory::decode("total_bytes=4294967296 free_bytes=0 future=1");
+  const auto roundtrip = memory ? Memory::decode(memory->encode()) : std::nullopt;
+  require(roundtrip && roundtrip->free_bytes == 0u && !roundtrip->local_budget_bytes &&
+              roundtrip->total_bytes == 4294967296ull,
+          "Memory protocol must preserve missing fields, zero and 64-bit byte counts");
+  for (auto invalid : {"", "free_bytes=0 free_bytes=1", "total_bytes=18446744073709551616",
+                       "free_bytes=1 total_bytes=0", "blas_allocation_alignment_bytes=3"}) {
+    require(!Memory::decode(invalid), "Invalid memory reply accepted");
   }
 }
 
@@ -586,6 +626,15 @@ int main(int argc, char **argv) {
                   ooc_blas_charge(UINT64_MAX, 1) == UINT64_MAX &&
                   !ooc_blas_charge(UINT64_MAX, placement) &&
                   !ooc_blas_charge(1, 0) && !ooc_blas_charge(1, 3));
+    using b::detail::partition_local_headroom;
+    constexpr PartitionPageBudget plan{.coarse_bytes = 100u, .reserved_bytes = 20u};
+    constexpr auto available = b::detail::partition_memory_margin + 65u;
+    static_assert(partition_local_headroom(plan, available, 10u, 15u) == 20u);
+    static_assert(partition_local_headroom(plan, available + 100u, 10u, 15u) == 70u);
+    static_assert(partition_local_headroom(plan, available - 20u, 10u, 15u) == 0u);
+    static_assert(!partition_local_headroom(plan, available - 21u, 10u, 15u));
+    static_assert(!partition_local_headroom(plan, UINT64_MAX, 81u, 0u));
+    test_device_queries();
     test_partition_heat();
     if (argc == 2 && std::string_view{argv[1]} == "--partition-heat-only") {
       std::cout << "Partition heat CPU tests passed\n";
@@ -622,6 +671,11 @@ int main(int argc, char **argv) {
         (backend_name == "fallback" || backend_name == "simd");
     Context context{argv[0]};
     Device device = context.create_device(backend_name);
+    const auto execution = b::detail::execution_policy(device);
+    require(execution.is_gpu() || execution.is_cpu(), "Device execution model not reported");
+    require(execution.width == device.compute_warp_size(), "Execution width mismatch");
+    require(!Accel::query_static_sizes(device, 1u << 24u).host_bytes,
+            "Storage query must reject counts outside the static build range");
 
     const auto cache_root =
         std::filesystem::temp_directory_path() /

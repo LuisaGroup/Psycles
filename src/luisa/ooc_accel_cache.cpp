@@ -422,7 +422,6 @@ struct OocAccelCache::Impl {
   std::filesystem::path pack_path;
   std::filesystem::path pack_index_path;
   std::string pack_path_str;
-  luisa::string backend_name;
   std::string compat_tag_hex;
   bool env_stamp_matches{false};
   bool supported{false};
@@ -461,8 +460,7 @@ struct OocAccelCache::Impl {
   std::uint64_t peak_os_budget_bytes{0ull};
 
   Impl(luisa::compute::Device dev, const LuisaOocAccelCacheOptions &opts)
-      : device{std::move(dev)}, options{opts},
-        backend_name{device.backend_name()} {
+      : device{std::move(dev)}, options{opts} {
     stats.gpu_budget_bytes = options.gpu_budget_bytes;
     ext = device.extension<luisa::compute::AccelArchiveExt>();
     if (ext != nullptr) {

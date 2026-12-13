@@ -1,4 +1,5 @@
 #include "path_tracer_cycles_svm_surface.h"
+#include "detail/svm_compilation_policy.h"
 
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_kernel_caustics_manifold.h"
@@ -490,8 +491,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                         abi::ClosureUsage::fresnel_f82_tint |
                         abi::ClosureUsage::fresnel_generalized_schlick),
                     .outline_transparent_merge =
-                        _scene->device.backend_name() == "simd" &&
-                        _scene->device.compute_warp_size() > 1u,
+                        execution_policy(_scene->device).is_wide_cpu(),
                     .spectral_dim =
                         (context.spectrum != nullptr &&
                          context.spectrum->is_spectral() &&
@@ -662,16 +662,11 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             bucket.active_shader_mask.empty()
                 ? std::span<const std::uint8_t>{default_mask}
                 : std::span<const std::uint8_t>{bucket.active_shader_mask};
-        const auto backend_name = _scene->device.backend_name();
-        const bool is_simd = backend_name == "simd";
-        const bool is_simd_wide =
-            is_simd && _scene->device.compute_warp_size() > 1u;
-        const bool cpu_backend = backend_name == "fallback" || is_simd;
-        const bool outline_svm_chunks = backend_name == "fallback" || is_simd_wide;
+        const auto svm_policy = svm_compilation_policy(
+            _scene->device, _scene->tuning.simd_svm_chunk_groups,
+            _scene->tuning.simd_svm_chunk_weight);
         svm_detail::surface_shader_initialize_closures(
             *_closures, path_state.visibility, path_state.flag);
-        const auto simd_chunk_groups = _scene->tuning.simd_svm_chunk_groups;
-        const auto simd_chunk_weight = _scene->tuning.simd_svm_chunk_weight;
         svm::translate_svm_nodes_assume_valid(
             with_cycles_svm_tuning(
                 *_scene,
@@ -690,15 +685,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                         std::max<std::size_t>(1u, usage.peak_stack_usage),
                     .noise_usage = usage.noise_usage,
                     .active_shader_mask = active_mask,
-                    .max_groups_per_outlined_chunk =
-                        (cpu_backend && outline_svm_chunks)
-                            ? (is_simd_wide ? simd_chunk_groups : std::size_t{16u})
-                            : std::size_t{0u},
-                    .max_chunk_jit_weight =
-                        is_simd_wide ? simd_chunk_weight : std::size_t{900u},
+                    .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+                    .max_chunk_jit_weight = svm_policy.chunk_weight,
                     .outline_chunk_dispatcher = true}),
-            cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                        : svm::SvmBackendStrategy::auto_select);
+            svm_policy.strategy);
       };
       if (context.record_sms_eligibility) {
         _has_sms_eligible_closure.emplace(Bool{false});
@@ -818,8 +808,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         Expr<luisa::float3> outgoing,
         const SurfaceLightQuery &query) const noexcept override {
       const bool outline_bsdf =
-          _scene->device.backend_name() == "simd" &&
-          _scene->device.compute_warp_size() > 1u &&
+          execution_policy(_scene->device).is_wide_cpu() &&
           _scene->tuning.simd_outline_bsdf;
       Float3 eval_sum = make_float3(0.0f);
       Float3 eval_diffuse = make_float3(0.0f);

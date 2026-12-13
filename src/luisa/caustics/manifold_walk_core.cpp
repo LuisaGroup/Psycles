@@ -1,4 +1,5 @@
 #include "manifold_walk_core.h"
+#include "../detail/svm_compilation_policy.h"
 
 #include "../cycles_svm_microfacet_fresnel.h"
 #include "../cycles_svm_surface_shader.h"
@@ -525,10 +526,7 @@ void evaluate_masked_svm(
                          ? cycles_svm_domain_entry_usage(
                                *scene, PathCyclesSvmShaderDomain::surface_only)
                          : cycles_svm_masked_entry_usage(*scene, shader_mask);
-  const auto backend_name = scene->device.backend_name();
-  const bool is_simd = backend_name == "simd";
-  const bool is_simd_wide = is_simd && scene->device.compute_warp_size() > 1u;
-  const bool cpu_backend = backend_name == "fallback" || is_simd;
+  const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
     svm_detail::surface_shader_initialize_closures(
         *sd.closure, path_state.visibility, path_state.flag);
@@ -550,15 +548,10 @@ void evaluate_masked_svm(
               .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
               .noise_usage = usage.noise_usage,
               .active_shader_mask = shader_mask,
-              .max_groups_per_outlined_chunk =
-                  is_simd_wide ? std::size_t{2u}
-                               : (backend_name == "fallback" ? std::size_t{16u}
-                                                             : std::size_t{0u}),
-              .max_chunk_jit_weight = is_simd_wide ? std::size_t{180u}
-                                                   : std::size_t{900u},
-              .outline_chunk_dispatcher = !is_simd_wide}),
-      cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                  : svm::SvmBackendStrategy::auto_select);
+              .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+              .max_chunk_jit_weight = svm_policy.chunk_weight,
+              .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
+      svm_policy.strategy);
 }
 
 void evaluate_caster_surface_svm(

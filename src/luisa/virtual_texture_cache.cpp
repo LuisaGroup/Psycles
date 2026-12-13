@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "virtual_texture_cache.h"
 #include "detail/cache_queue_trace.h"
 #include "detail/virtual_texture_cache_detail.h"
@@ -1645,13 +1646,14 @@ VirtualTextureCache::Impl::Impl(
   const bool parallel_probe = init_enabled("PSYCLES_PARALLEL_COMPILE");
   const bool profile_init = parallel_probe || init_enabled("PSYCLES_VRAM_TRACE");
   double probe_ms = 0.0, layout_ms = 0.0;
-  const bool supports_batch_copy =
-      _device.backend_name() == "vk" && _device.impl()->query("vk_batch_copy_cmd") == "1";
+  const auto capabilities = execution_policy(_device).properties;
+  _timeline_active = capabilities.timeline_active;
+  const bool supports_batch_copy = capabilities.batch_copy_cmd;
   _compression_mode = _options.compression_mode;
   if (_compression_mode != LuisaVirtualTextureCompressionMode::off &&
       !supports_batch_copy) {
     LUISA_WARNING(
-        "VT compression={} requires vk_batch_copy_cmd; falling back to off.",
+        "VT compression={} requires batch_copy_cmd; falling back to off.",
         luisa_virtual_texture_compression_mode_name(_compression_mode));
     _compression_mode = LuisaVirtualTextureCompressionMode::off;
   }
@@ -2345,7 +2347,7 @@ VirtualTextureCache::Impl::Impl(
     case LuisaVirtualTextureCopyQueueMode::direct:
       if (!supports_batch_copy) {
         LUISA_WARNING(
-            "VT copy_queue_mode=direct requires vk_batch_copy_cmd; falling back to off.");
+            "VT copy_queue_mode=direct requires batch_copy_cmd; falling back to off.");
         _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
       }
       break;
@@ -2356,7 +2358,7 @@ VirtualTextureCache::Impl::Impl(
         _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
       } else if (!supports_batch_copy) {
         LUISA_WARNING(
-            "VT copy_queue_mode=staged requires vk_batch_copy_cmd; falling back to staged_shader.");
+            "VT copy_queue_mode=staged requires batch_copy_cmd; falling back to staged_shader.");
         _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::staged_shader;
       }
       break;
@@ -3150,11 +3152,11 @@ void VirtualTextureCache::Impl::dump_profile_if_enabled() const noexcept {
   }
 }
 
-std::uint64_t VirtualTextureCache::Impl::query_vk_timeline_submit_seq() const noexcept {
-  if (!_device) {
+std::uint64_t VirtualTextureCache::Impl::query_timeline_submit_seq() const noexcept {
+  if (!_timeline_active || !_device) {
     return 0ull;
   }
-  const auto res = _device.impl()->query("vk_timeline_submit_seq");
+  const auto res = _device.impl()->query("timeline_submit_seq");
   if (res.empty()) {
     return 0ull;
   }
@@ -3165,8 +3167,7 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
   if (_timeline_labels_registered || !_device) {
     return;
   }
-  if (_device.backend_name() != "vk" ||
-      _device.impl()->query("vk_timeline_active") != "1") {
+  if (!_timeline_active) {
     return;
   }
   _timeline_labels_registered = true;
@@ -3175,7 +3176,7 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
       return;
     }
     char qbuf[192];
-    std::snprintf(qbuf, sizeof(qbuf), "vk_timeline_label:%s:%llu:%s", kind,
+    std::snprintf(qbuf, sizeof(qbuf), "timeline_label:%s:%llu:%s", kind,
                   static_cast<unsigned long long>(handle), name);
     static_cast<void>(_device.impl()->query(qbuf));
   };
@@ -3458,14 +3459,13 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
               ctx.device.compile(filter_ready, ctx.shader_option)});
       cached_ptr = &emplaced.shader;
       cached_filter_ptr = &emplaced.filter_shader;
-      if (ctx.device.backend_name() == "vk" &&
-          ctx.device.impl()->query("vk_timeline_active") == "1") {
+      if (execution_policy(ctx.device).properties.timeline_active) {
         char qbuf[192];
-        std::snprintf(qbuf, sizeof(qbuf), "vk_timeline_label:shader:%llu:vt_collect",
+        std::snprintf(qbuf, sizeof(qbuf), "timeline_label:shader:%llu:vt_collect",
                       static_cast<unsigned long long>(emplaced.shader.handle()));
         static_cast<void>(ctx.device.impl()->query(qbuf));
         std::snprintf(
-            qbuf, sizeof(qbuf), "vk_timeline_label:shader:%llu:vt_filter_ready",
+            qbuf, sizeof(qbuf), "timeline_label:shader:%llu:vt_filter_ready",
             static_cast<unsigned long long>(emplaced.filter_shader.handle()));
         static_cast<void>(ctx.device.impl()->query(qbuf));
       }

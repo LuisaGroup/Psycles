@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "cycles_filter_glossy.h"
 #include "curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
@@ -38,16 +39,16 @@ namespace {
     const luisa::compute::Device &device,
     LuisaPathScheduler scheduler,
     const RenderTuningConfig &tuning) noexcept {
-    if (device.backend_name() != "vk") {
+    if (!execution_policy(device).properties.driver_pipeline_optimization) {
         return true;
     }
     if (tuning.vulkan_enable_driver_optimization.has_value()) {
         return *tuning.vulkan_enable_driver_optimization;
     }
     // The monolithic megakernel retains a runtime-indexed Cycles closure array
-    // whose full RADV optimization can consume unbounded host memory on a cold
+    // whose full driver optimization can consume unbounded host memory on a cold
     // compile. Wavefront schedulers decompose shading into bounded per-stage
-    // kernels and benefit directly from full Vulkan driver optimization.
+    // kernels and benefit directly from full driver optimization.
     return scheduler == LuisaPathScheduler::wavefront ||
            scheduler == LuisaPathScheduler::wavefront_staged ||
            scheduler == LuisaPathScheduler::wavefront_graph;
@@ -107,7 +108,7 @@ void LuisaRenderSession::prepare_film_buffers(
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     const bool omit_light = optional_light_passes() &&
         _options.scheduler == LuisaPathScheduler::wavefront_staged &&
-        _scene->device.backend_name() == "vk" && !settings.passes.empty() &&
+        !settings.passes.empty() &&
         std::all_of(settings.passes.begin(), settings.passes.end(), [](const PassRequest &p) {
             return p.kind == PassKind::combined || p.kind == PassKind::normal ||
                    p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
@@ -451,8 +452,7 @@ void LuisaRenderSession::initialize_executor(
     }
     const bool tl_active =
         _scene && _scene->device &&
-        _scene->device.backend_name() == "vk" &&
-        _scene->device.impl()->query("vk_timeline_active") == "1";
+        execution_policy(_scene->device).properties.timeline_active;
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
     auto light_distribution_sample_callable =
@@ -592,7 +592,7 @@ void LuisaRenderSession::initialize_executor(
     if (run_preflight) {
         if (tl_active) {
             static_cast<void>(
-                _scene->device.impl()->query("vk_timeline_mark:preflight_begin"));
+                _scene->device.impl()->query("timeline_mark:preflight_begin"));
         }
         preflight_handle = start_vt_preflight(
             _scene, signature, _pixel_filter_table, _kernel_parameters,
@@ -638,7 +638,7 @@ void LuisaRenderSession::initialize_executor(
     }
     if (tl_active) {
         static_cast<void>(
-            _scene->device.impl()->query("vk_timeline_mark:pso_compile_end"));
+            _scene->device.impl()->query("timeline_mark:pso_compile_end"));
     }
     if (_scene && _scene->virtual_texture_cache) {
         const double pso_ms =
@@ -665,11 +665,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                                     const CameraDesc *camera_override) {
     const bool tl_active =
         _scene && _scene->device &&
-        _scene->device.backend_name() == "vk" &&
-        _scene->device.impl()->query("vk_timeline_active") == "1";
+        execution_policy(_scene->device).properties.timeline_active;
     if (tl_active) {
         static_cast<void>(
-            _scene->device.impl()->query("vk_timeline_mark:session_init_begin"));
+            _scene->device.impl()->query("timeline_mark:session_init_begin"));
     }
     if (_scene) {
         _camera = camera_override ? *camera_override : _scene->camera;

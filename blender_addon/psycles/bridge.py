@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 PSYCLES_CAPI_VERSION = 3
+PSYCLES_VULKAN_NATIVE_XIR_INHERIT = 0xFF
 
 PSYCLES_SCHEDULER_AUTO = 0xFFFFFFFF
 PSYCLES_SCHEDULER_MEGAKERNEL = 0
@@ -291,7 +292,6 @@ _LIB_LOCK = threading.RLock()
 _LOADED_LIBS: dict[pathlib.Path, ctypes.CDLL] = {}
 _DLL_DIR_HANDLES: dict[pathlib.Path, Any] = {}
 _ENGINE_CACHE: dict[tuple[Any, ...], "PsyclesEngine"] = {}
-_AUTO_BACKEND_ORDER = ("vk", "dx", "hip", "metal4", "metal", "simd", "fallback")
 
 
 def _load_library(runtime_dir: pathlib.Path) -> ctypes.CDLL:
@@ -526,12 +526,9 @@ def resolve_backend(requested: str, prefs_dir: str = "") -> str:
                 f"Requested backend {requested!r} is unavailable. Available: {available}"
             )
         return requested
-    for candidate in _AUTO_BACKEND_ORDER:
-        if candidate in available:
-            return candidate
-    if available:
-        return available[0]
-    return "fallback"
+    if not available:
+        raise RuntimeError("No LuisaCompute plugins detected. Check the runtime library directory.")
+    return available[0]
 
 
 @dataclass(frozen=True)
@@ -1108,7 +1105,7 @@ def get_or_create_engine(
             enable_fast_math=1 if enable_fast_math else 0,
             staged_surface_sorting=1 if staged_surface_sorting else 0,
             staged_direct_light_queue=1 if staged_direct_light_queue else 0,
-            vulkan_require_native_xir=1,
+            vulkan_require_native_xir=PSYCLES_VULKAN_NATIVE_XIR_INHERIT,
             hip_visible_device=int(hip_visible_device),
         )
         engine = PsyclesEngine(runtime_dir, resolved_backend, cfg)

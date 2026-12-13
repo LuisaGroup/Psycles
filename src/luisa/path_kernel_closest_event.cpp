@@ -1,4 +1,5 @@
 #include "path_kernel_builder.h"
+#include <psycles/luisa/device_execution.h>
 #include "cycles_shader_identity.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_triangle_primitive.h"
@@ -90,8 +91,7 @@ class ClosestEventStageImpl final
             scene->intersectable_light_count > 0u) {
             const bool outline_lights =
                 static_cast<bool>(scene->device) &&
-                scene->device.backend_name() == "simd" &&
-                scene->device.compute_warp_size() > 1u;
+                execution_policy(scene->device).is_wide_cpu();
             const Float3 ray_origin = ray->origin();
             const Float3 ray_direction = ray->direction();
             const Float ray_t_min = ray->t_min();

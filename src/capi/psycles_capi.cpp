@@ -3,9 +3,9 @@
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/device_execution.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -236,7 +236,7 @@ namespace {
 
 [[nodiscard]] psycles::luisa_backend::LuisaPathScheduler resolve_scheduler(
     std::uint32_t value,
-    std::string_view backend) noexcept {
+    const luisa::compute::Device &device) noexcept {
     using psycles::luisa_backend::LuisaPathScheduler;
     switch (value) {
         case PSYCLES_CORE_SCHEDULER_MEGAKERNEL:
@@ -253,7 +253,7 @@ namespace {
             return LuisaPathScheduler::persistent;
         case PSYCLES_CORE_SCHEDULER_AUTO:
         default:
-            return (backend == "fallback" || backend == "simd")
+            return psycles::luisa_backend::detail::execution_policy(device).is_cpu()
                        ? LuisaPathScheduler::megakernel
                        : LuisaPathScheduler::wavefront_staged;
     }
@@ -327,48 +327,14 @@ uint32_t psycles_core_probe_backends(
         return 0u;
     }
     try {
-        const auto dir = utf8_path(runtime_dir);
-        if (!std::filesystem::is_directory(dir)) {
-            write_cstr(out_csv, out_cap, "");
-            return 0u;
-        }
-#if defined(_WIN32)
-        constexpr std::string_view prefix = "luisa-backend-";
-        constexpr std::array<std::string_view, 1> exts{".dll"};
-        constexpr std::array<std::string_view, 7> priority{
-            "vk", "dx", "hip", "metal", "metal4", "fallback", "simd"};
-#elif defined(__APPLE__)
-        constexpr std::string_view prefix = "libluisa-backend-";
-        constexpr std::array<std::string_view, 2> exts{".so", ".dylib"};
-        constexpr std::array<std::string_view, 7> priority{
-            "metal", "metal4", "vk", "dx", "hip", "fallback", "simd"};
-#else
-        constexpr std::string_view prefix = "libluisa-backend-";
-        constexpr std::array<std::string_view, 1> exts{".so"};
-        constexpr std::array<std::string_view, 7> priority{
-            "vk", "hip", "dx", "metal", "metal4", "fallback", "simd"};
-#endif
+        const auto installed = luisa::compute::Context::discover_backends(utf8_path(runtime_dir));
         std::string csv;
-        uint32_t count = 0u;
-        for (const auto name : priority) {
-            bool found = false;
-            for (const auto ext : exts) {
-                const auto filename =
-                    std::string{prefix} + std::string{name} + std::string{ext};
-                std::error_code ec;
-                if (std::filesystem::is_regular_file(dir / filename, ec)) {
-                    found = true;
-                    break;
-                }
-            }
-            if (found) {
-                if (!csv.empty()) csv.push_back(',');
-                csv.append(name);
-                ++count;
-            }
+        for (const auto &name : installed) {
+            if (!csv.empty()) csv.push_back(',');
+            csv.append(name.data(), name.size());
         }
         write_cstr(out_csv, out_cap, csv);
-        return count;
+        return static_cast<std::uint32_t>(installed.size());
     } catch (...) {
         write_cstr(out_csv, out_cap, "");
         return 0u;
@@ -410,7 +376,7 @@ PsyclesCoreEngine *psycles_core_engine_create(
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_CORE_SCHEDULER_AUTO,
-            engine->backend_name);
+            device);
         if (cfg != nullptr) {
             options.enable_fast_math = cfg->enable_fast_math != 0u;
             options.staged_surface_sorting =

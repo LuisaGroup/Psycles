@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_scene_traversal.h"
 
 #include "curve_ribbon_component.h"
@@ -903,14 +904,7 @@ private:
     if (!scene || !static_cast<bool>(scene->device)) {
       return false;
     }
-    const auto name = scene->device.backend_name();
-    return name == "fallback" || name == "simd";
-  }
-
-  [[nodiscard]] static bool is_fallback_scene(
-      const std::shared_ptr<LuisaSceneData> &scene) noexcept {
-    return scene && static_cast<bool>(scene->device) &&
-           scene->device.backend_name() == "fallback";
+    return execution_policy(scene->device).is_cpu();
   }
 
   [[nodiscard]] bool can_use_fast_triangle_shadow(
@@ -2005,24 +1999,28 @@ public:
       const UInt cap = storage_capacity;
       UInt packed_state = 0u;
       const bool cpu_occluded_shadow = is_cpu_scene(scene);
-      // Every triangle in this traversal is non-opaque. The callback can
-      // report a blocker directly, without consuming the final committed hit.
-      // This keeps HIP on its synchronous multi-hit path: the resumable
-      // post-state path drops transparent candidates in layered shadows.
-      const bool explicit_block = has_ooc_proxies || scene->device.backend_name() == "hip";
+      // All candidates here are non-opaque. Record the blocking decision
+      // in the same state as the transparent count, so the result never
+      // depends on reading a terminated query's committed hit.
       const auto commit_and_terminate_summary =
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
-            if (explicit_block) {
-              packed_state |= (1u << 5u);
-              if (cpu_occluded_shadow) {
-                candidate.commit();
-              }
-              candidate.terminate();
-            } else {
-              candidate.commit();
-              candidate.terminate();
-            }
+            packed_state |= (1u << 5u);
+            if (cpu_occluded_shadow) { candidate.commit(); }
+            candidate.terminate();
           };
+      const auto collect = [&](const auto &handle) noexcept {
+        static_cast<void>(
+            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
+                .on_surface_candidate(handle)
+                .on_procedural_candidate(handle_ooc_proxy)
+                .trace());
+        Var<ShadowIntersectionSummaryCall> result;
+        result->count = packed_state & 7u;
+        result->total = packed_state >> 6u;
+        result->blocked = (packed_state >> 5u) & 1u;
+        apply_ooc_miss(result);
+        return result;
+      };
       const auto opacity_words =
           Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
       if (bounded_by_capacity) {
@@ -2090,40 +2088,15 @@ public:
                         candidate_rec->distance = hit->committed_ray_t;
                         candidate_rec->barycentric = hit->bary;
                         storage.write(inv, cur_count, candidate_rec, cap);
-                        if (explicit_block) {
-                          packed_state = (packed_state & 0x38u) |
-                                         (cur_count + 1u) | (next_total << 6u);
-                        } else {
-                          packed_state = (cur_count + 1u) | (next_total << 6u);
-                        }
+                        packed_state = (packed_state & 0x38u) |
+                                       (cur_count + 1u) | (next_total << 6u);
                       };
                     };
                   };
                 };
               };
             };
-        Var<ShadowIntersectionSummaryCall> result;
-        if (explicit_block) {
-          const auto ignored =
-              scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                  .on_surface_candidate(handle_bounded_summary)
-                  .on_procedural_candidate(handle_ooc_proxy)
-                  .trace();
-          static_cast<void>(ignored);
-          result->count = packed_state & 7u;
-          result->total = packed_state >> 6u;
-          result->blocked = (packed_state >> 5u) & 1u;
-        } else {
-          const auto blocker_hit =
-              scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                  .on_surface_candidate(handle_bounded_summary)
-                  .trace();
-          result->count = packed_state & 7u;
-          result->total = packed_state >> 6u;
-          result->blocked = select(0u, 1u, !blocker_hit->miss());
-        }
-        apply_ooc_miss(result);
-        return result;
+        return collect(handle_bounded_summary);
       }
 
       Float max_dist = ray->t_max();
@@ -2229,28 +2202,7 @@ public:
               };
             };
           };
-      Var<ShadowIntersectionSummaryCall> result;
-      if (explicit_block) {
-        const auto ignored =
-            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                  .on_surface_candidate(handle_transparent_summary)
-                  .on_procedural_candidate(handle_ooc_proxy)
-                  .trace();
-        static_cast<void>(ignored);
-        result->count = packed_state & 7u;
-        result->total = packed_state >> 6u;
-        result->blocked = (packed_state >> 5u) & 1u;
-      } else {
-        const auto blocker_hit =
-            scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
-                  .on_surface_candidate(handle_transparent_summary)
-                  .trace();
-        result->count = packed_state & 7u;
-        result->total = packed_state >> 6u;
-        result->blocked = select(0u, 1u, !blocker_hit->miss());
-      }
-      apply_ooc_miss(result);
-      return result;
+      return collect(handle_transparent_summary);
     }
     SoAShadowHitStorage hits{&storage, storage_invocation, storage_capacity};
     return reduce_shadow_candidates(scene, ray, visibility_mask, source, light,

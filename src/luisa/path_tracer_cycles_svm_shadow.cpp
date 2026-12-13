@@ -1,4 +1,5 @@
 #include "path_tracer_cycles_svm_shadow.h"
+#include "detail/svm_compilation_policy.h"
 
 #include "cycles_svm_internal.h"
 #include "path_tracer_cycles_svm_curve.h"
@@ -189,13 +190,10 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                             Float ray_dP, Float ray_dD,
                             Var<ShadowShaderContextCall> context,
                             Var<RenderKernelParameters> parameters) noexcept {
-    const auto backend_name = scene->device.backend_name();
-    const bool is_simd = backend_name == "simd";
-    const bool is_simd_wide = is_simd && scene->device.compute_warp_size() > 1u;
-    const bool cpu_backend = backend_name == "fallback" || is_simd;
+    const auto svm_policy = svm_compilation_policy(scene->device);
     Var<ShadowSurfaceEvaluationCall> surface;
     surface.vt_miss_page = vt_invalid_page;
-    $outline_when_with_name(is_simd_wide, "simd_eval_shadow_surface") {
+    $outline_when_with_name(svm_policy.outline_evaluation, "simd_eval_shadow_surface") {
       // Caustic suppression is conditioned on diffuse visibility in Cycles.
       // SURFACE_SHADOW has no diffuse visibility bit, so both configurations
       // have the same effective behavior here.
@@ -249,17 +247,11 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                     .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
                     .noise_usage = usage.noise_usage,
                     .active_shader_mask = active_mask,
-                    .max_groups_per_outlined_chunk =
-                        is_simd_wide
-                            ? std::size_t{2u}
-                            : (backend_name == "fallback" ? std::size_t{16u}
-                                                          : std::size_t{0u}),
-                    .max_chunk_jit_weight =
-                        is_simd_wide ? std::size_t{180u} : std::size_t{900u},
-                    .outline_chunk_dispatcher = !is_simd_wide,
+                    .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+                    .max_chunk_jit_weight = svm_policy.chunk_weight,
+                    .outline_chunk_dispatcher = !svm_policy.outline_evaluation,
                     .shadow_eval_only = true}),
-            cpu_backend ? svm::SvmBackendStrategy::direct_jit
-                        : svm::SvmBackendStrategy::auto_select);
+            svm_policy.strategy);
       };
       // surface_shader_transparency and the explicit ray-portal shadow veto.
       // Transparency is a spectrum; Cycles does not clamp it to [0, 1].

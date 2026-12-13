@@ -839,12 +839,12 @@ bool VirtualTextureCache::Impl::submit_async_wavefront_collect(
   });
 
   rb_slot.submit_seq_before_s1 =
-      _profiler ? query_vk_timeline_submit_seq() : 0ull;
+      _profiler ? query_timeline_submit_seq() : 0ull;
   rb_slot.collect_record_ms = elapsed_ms_since(enter_t0);
   ctx.stream << active_cmd->commit();
   rb_slot.submit_end_ns = _profiler ? VtProfileRecorder::steady_ns() : 0ull;
   rb_slot.submit_seq_after_s1 =
-      _profiler ? query_vk_timeline_submit_seq() : 0ull;
+      _profiler ? query_timeline_submit_seq() : 0ull;
   return true;
 }
 
@@ -1369,7 +1369,7 @@ void VirtualTextureCache::Impl::publish_prepared_batch(
           .submit_seq_before_s1 = slot_seq_before_s1,
           .submit_seq_after_s1 = slot_seq_after_s1,
           .chunk_submit_seqs = {},
-          .submit_seq_after_service = query_vk_timeline_submit_seq(),
+          .submit_seq_after_service = query_timeline_submit_seq(),
           .snapshot = slot_snapshot});
       _profiler->record_worker_events(bid, std::move(batch.worker_events));
     }

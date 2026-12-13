@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "virtual_texture_preflight.h"
 
 #include "path_kernel_scene_geometry_plan.h"
@@ -705,12 +706,11 @@ struct VtPreflightCacheEntry {
   };
 
   auto shader = scene->device.compile<2>(std::move(kernel), shader_option);
-  if (scene->device.backend_name() == "vk" &&
-      scene->device.impl()->query("vk_timeline_active") == "1" &&
+  if (execution_policy(scene->device).properties.timeline_active &&
       shader.handle() != luisa::compute::invalid_resource_handle) {
     char qbuf[192];
     std::snprintf(qbuf, sizeof(qbuf),
-                  "vk_timeline_label:shader:%llu:vt_preflight",
+                  "timeline_label:shader:%llu:vt_preflight",
                   static_cast<unsigned long long>(shader.handle()));
     static_cast<void>(scene->device.impl()->query(qbuf));
   }

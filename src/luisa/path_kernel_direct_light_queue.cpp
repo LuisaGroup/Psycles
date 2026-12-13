@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_direct_light_queue.h"
 
 #include "cycles_wavefront_policy.h"
@@ -1314,14 +1315,13 @@ public:
       _consumers[stage].set_name(
           luisa::string{"aux_shadow_stage_"} + luisa::string{stage_name(stage)});
     }
-    if (device.backend_name() == "vk" &&
-        device.impl()->query("vk_timeline_active") == "1") {
+    if (execution_policy(device).properties.timeline_active) {
       auto lbl = [&](const char *name, std::uint64_t handle) noexcept {
         if (handle == 0ull || handle == luisa::compute::invalid_resource_handle) {
           return;
         }
         char qbuf[192];
-        std::snprintf(qbuf, sizeof(qbuf), "vk_timeline_label:shader:%llu:%s",
+        std::snprintf(qbuf, sizeof(qbuf), "timeline_label:shader:%llu:%s",
                       static_cast<unsigned long long>(handle), name);
         static_cast<void>(device.impl()->query(qbuf));
       };

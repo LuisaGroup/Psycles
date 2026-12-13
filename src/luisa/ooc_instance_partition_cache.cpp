@@ -1,9 +1,5 @@
 #include "ooc_instance_partition_cache.h"
-#ifdef PSYCLES_PARTITION_VK_SIZES
-#include <luisa/core/dynamic_module.h>
-#include "ooc_instance_partition_vk_direct.h"
-#include <vk/blas.h>
-#endif
+#include <psycles/luisa/device_execution.h>
 #include "detail/partition_heat.h"
 #include "ooc_accel_cache.h"
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
@@ -12,7 +8,6 @@
 #include <charconv>
 #include <cstring>
 #include "detail/cache_queue_trace.h"
-#include "detail/curve_blas_stats.h"
 #include "detail/partition_page_budget.h"
 #include "detail/partition_page_lifetimes.h"
 #include "detail/partition_sample_milestones.h"
@@ -251,63 +246,6 @@ public:
 
 } // namespace
 
-CurveBlasStats curve_blas_stats(luisa::compute::Device &device,
-                                std::span<const std::uint64_t> handles) {
-  CurveBlasStats result{};
-#ifdef PSYCLES_PARTITION_VK_SIZES
-  if (device.backend_name() != "vk" || !device.native_handle()) { return result; }
-  auto *pin = device.extension<luisa::compute::PinnedMemoryExt>();
-  if (!pin || pin->device() != device.impl()) { return result; }
-#if defined(_WIN32)
-  const auto loader = luisa::DynamicModule::load_exact("vulkan-1.dll");
-#elif defined(__APPLE__)
-  const auto loader = luisa::DynamicModule::load_exact("libvulkan.1.dylib");
-#else
-  const auto loader = luisa::DynamicModule::load_exact("libvulkan.so.1");
-#endif
-  if (!loader) { return result; }
-  const auto vk_device = static_cast<VkDevice>(device.native_handle());
-  const auto proc = reinterpret_cast<PFN_vkGetDeviceProcAddr>(loader.address("vkGetDeviceProcAddr"));
-  if (!proc) { return result; }
-  const auto sizes = reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(
-      proc(vk_device, "vkGetAccelerationStructureBuildSizesKHR"));
-  if (!sizes) { return result; }
-  // Mirror the pinned vk/blas.cpp procedural build. The live buffer is
-  // measured after synchronization, potentially following compaction.
-  VkAccelerationStructureGeometryKHR geometry{};
-  geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-  geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
-  geometry.geometry.aabbs.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
-  geometry.geometry.aabbs.stride = sizeof(luisa::compute::AABB);
-  VkAccelerationStructureBuildGeometryInfoKHR info{};
-  info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-  info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-  info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-  info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-               VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
-  info.geometryCount = 1;
-  info.pGeometries = &geometry;
-  for (auto handle : handles) {
-    const auto *blas = reinterpret_cast<const lc::vk::Blas *>(handle);
-    if (!blas || !blas->accel_buffer() ||
-        static_cast<void *>(blas->device()) != static_cast<void *>(device.impl())) { continue; }
-    const auto count = blas->last_primitive_count();
-    VkAccelerationStructureBuildSizesInfoKHR bytes{};
-    bytes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-    sizes(vk_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &count, &bytes);
-    ++result.count;
-    result.compacted += blas->is_compacted();
-    result.buffer_bytes += blas->accel_buffer()->byte_size();
-    result.build_buffer_bytes += (bytes.accelerationStructureSize + 65535ull) & ~65535ull;
-    result.scratch_bytes += ((bytes.buildScratchSize + 255ull) & ~255ull) + 256ull;
-  }
-#else
-  (void)device;
-  (void)handles;
-#endif
-  return result;
-}
-
 std::string OocInstancePartitionStats::stats_json() const {
   std::ostringstream os;
   os << "{\"cells\":" << cells
@@ -346,7 +284,6 @@ struct OocInstancePartitionCache::Impl {
     std::uint64_t admitted_pages{}, imports_other_cohort_only{}, imports_outside_selected_boundary{};
     std::uint64_t imports_with_other_demand{}, other_demand_frames_at_import{}, retained_with_other_demand{};
     std::uint64_t loads{}, evictions{}, records{}, builds{}, descriptors{}, identities{};
-    std::uint64_t direct_builds{}, direct_descriptors{};
     std::uint64_t touched_slots{}, resident_slots_observed{}, mapping_upload_bytes{};
     double demand_read_reset_wait_ms{}, encode_ms{}, submit_ms{}, sync_ms{}, service_ms{};
     std::uint64_t timed_gpu_batches{}, gpu_command_buffer_ns{};
@@ -428,6 +365,23 @@ struct OocInstancePartitionCache::Impl {
   static constexpr unsigned bank_counters = 2u;
   std::optional<DispatchMetrics> telemetry;
   std::optional<PartitionSampleMilestones> milestones;
+  std::uint64_t instance_update_stride{};
+
+  void append_update_metrics(std::ostream &out, std::uint64_t descriptors) const {
+    out << ",\"rhi_modifications\":" << descriptors
+        << ",\"instance_update_upload_bytes\":";
+    if (instance_update_stride) {
+      const auto bytes = descriptors * instance_update_stride;
+      // Deprecated aliases for existing Vulkan profiling receipts. The
+      // native input stride comes from the device, never the RHI layout.
+      out << bytes << ",\"vk_instance_update_upload_bytes\":" << bytes
+          << ",\"vk_rhi_instance_update_upload_bytes\":" << bytes
+          << ",\"vk_direct_builds\":0,\"vk_direct_descriptors\":0"
+          << ",\"vk_direct_descriptor_upload_bytes\":0";
+    } else {
+      out << "null,\"vk_instance_update_upload_bytes\":0";
+    }
+  }
 
   void observe_sample_mask(std::chrono::steady_clock::time_point read_begin, bool final) {
     if (!milestones) { return; }
@@ -444,18 +398,10 @@ struct OocInstancePartitionCache::Impl {
         << ",\"aux_imports\":" << aux.loads << ",\"evictions\":" << main.evictions + aux.evictions
         << ",\"authored_records\":" << main.records + aux.records
         << ",\"sub_tlas_builds\":" << main.builds + aux.builds
-        << ",\"rhi_modifications\":" << descriptors - main.direct_descriptors - aux.direct_descriptors
-        << ",\"vk_direct_builds\":" << main.direct_builds + aux.direct_builds
-        << ",\"vk_direct_descriptors\":" << main.direct_descriptors + aux.direct_descriptors
         << ",\"transform_payload_bytes\":" << descriptors * 48ull
         << ",\"identity_upload_bytes\":" << (main.identities + aux.identities) * sizeof(luisa::uint2)
         << ",\"mapping_upload_bytes\":" << main.mapping_upload_bytes + aux.mapping_upload_bytes;
-      if (device.backend_name() == "vk") {
-        const auto direct = main.direct_descriptors + aux.direct_descriptors;
-        j << ",\"vk_rhi_instance_update_upload_bytes\":" << (descriptors - direct) * 64ull
-          << ",\"vk_direct_descriptor_upload_bytes\":" << direct * 64ull
-          << ",\"vk_instance_update_upload_bytes\":" << descriptors * 64ull;
-      }
+      append_update_metrics(j, descriptors);
       j << ",\"demand_read_reset_and_sync_ms\":" << main.demand_read_reset_wait_ms + aux.demand_read_reset_wait_ms
         << ",\"build_encode_ms\":" << main.encode_ms + aux.encode_ms
         << ",\"build_submit_ms\":" << main.submit_ms + aux.submit_ms
@@ -500,14 +446,12 @@ struct OocInstancePartitionCache::Impl {
     };
   }
 
-  void record_sub_tlas_build(std::uint64_t modified_records, std::uint64_t identity_records,
-                             bool direct = false) {
+  void record_sub_tlas_build(std::uint64_t modified_records, std::uint64_t identity_records) {
     if (telemetry && telemetry->active && telemetry->source < 2u) {
       auto &d = telemetry->by[telemetry->source];
       ++d.builds;
       d.descriptors += modified_records;
       d.identities += identity_records;
-      if (direct) { ++d.direct_builds; d.direct_descriptors += modified_records; }
     }
   }
   struct SlotState {
@@ -540,9 +484,6 @@ struct OocInstancePartitionCache::Impl {
   std::vector<std::uint32_t> previous_cells;
   std::vector<bool> bank_built;
   bool paged() const noexcept { return partition_set->coarse_cell_count != 0u; }
-#ifdef PSYCLES_PARTITION_VK_SIZES
-  std::unique_ptr<PartitionVkDirect> direct_pages;
-#endif
 
   luisa::vector<luisa::compute::AABB> cell_aabbs_host;
   luisa::compute::Buffer<luisa::compute::AABB> cell_aabbs_gpu;
@@ -597,6 +538,7 @@ struct OocInstancePartitionCache::Impl {
     if (const char *trace = std::getenv("PSYCLES_OOC_PART_TELEMETRY");
         trace && std::string_view{trace} == "1") {
       telemetry.emplace();
+      instance_update_stride = execution_policy(device).instance_update_stride();
       if (const char *mode = std::getenv("PSYCLES_OOC_SPP_MILESTONES");
           mode && std::string_view{mode} == "1") {
         milestones.emplace(device);
@@ -651,19 +593,18 @@ struct OocInstancePartitionCache::Impl {
         return v && std::string_view{v} == "1";
       };
       physical_banks = std::min(physical_banks, partition_set->coarse_cell_count);
-      const auto plan = [&](std::uint64_t host_records) {
+      const auto plan = [&](bool request_host) {
         return plan_partition_pages(device, partition_set->coarse_cell_count,
             partition_set->coarse_max_records, physical_banks, cell_count, max_cell_records,
-            measure_page_lifetimes, host_records);
+            measure_page_lifetimes, request_host, [&](const PartitionPageBudget &candidate) {
+              return plan_host_banks(candidate.banks) &&
+                     host_plan_fits(host_bank_starts, candidate, &host_footprint);
+            });
       };
       if (allow_static && enabled("PSYCLES_OOC_PART_HOST_AS")) {
         if (!enabled("PSYCLES_OOC_PART_MERGED_DEMAND")) {
-          const auto candidate = plan(partition_set->records.size());
-          if (candidate.banks && plan_host_banks(candidate.banks) &&
-              host_plan_fits(host_bank_starts, candidate, &host_footprint)) {
-            mapped_banks = true;
-            page_budget = candidate;
-          }
+          page_budget = plan(true);
+          mapped_banks = page_budget.banks != 0u;
         }
         if (!mapped_banks) {
           host_bank_starts.clear();
@@ -672,7 +613,7 @@ struct OocInstancePartitionCache::Impl {
         }
       }
       if (!mapped_banks) {
-        page_budget = plan(0u);
+        page_budget = plan(false);
         portable_pages = page_budget.banks == 0u;
         if (portable_pages) { page_budget.banks = page_budget.slots = physical_banks; }
       }
@@ -759,14 +700,9 @@ struct OocInstancePartitionCache::Impl {
     for (std::uint32_t b = 0u; b < physical_banks; ++b) {
       auto &st = slots[b];
       const auto records = mapped_banks ? 1u : ((active_slots - 1u - b) / physical_banks + 1u) * max_cell_records;
-      if (mapped_banks) {
-        using Storage = luisa::compute::AccelOption::Storage;
-        const auto n = host_bank_starts[b + 1u] - host_bank_starts[b];
-        slot_opt.storage = b == 0u && hot_local_cap &&
-                                   luisa::compute::Accel::query_static_sizes(device, n).host_bytes <= hot_local_cap ?
-                               Storage::PREFER_DEVICE : Storage::HOST;
-      }
-      st.accel = device.create_accel(slot_opt);
+      // Choose immutable storage only after the proxy has been built and
+      // both heaps have been checked again at preload.
+      if (!mapped_banks) { st.accel = device.create_accel(slot_opt); }
       st.instance_meta_gpu = device.create_buffer<luisa::uint2>(records);
       st.scratch_instance_meta.resize(records);
     }
@@ -914,24 +850,18 @@ struct OocInstancePartitionCache::Impl {
       mod.set_user_id(0u);
       slot.scratch_instance_meta[0] = luisa::make_uint2(0u, 0u);
     } else {
-      std::span<const contract::PartitionedInstanceRecord> previous;
-      if (device.backend_name() == "vk") {
-        // Vulkan preserves the common prefix of its instance buffer on resize.
-        // Pinned templates keep their mesh handles, visibility and user IDs.
-        previous = records_for_cell(slot.loaded_cell);
-      }
+      // This slot may be resized on every swap. Publish complete rows so
+      // builds do not depend on preservation of a previous native buffer.
       for (std::uint32_t i = 0u; i < count; ++i) {
         const auto &rec = records[i];
         const auto &tpl = templates[rec.template_index];
         auto &mod = modifications.emplace_back(i);
         mod.set_transform_data(rec.transform_3x4.data());
-        if (i >= previous.size() || previous[i].template_index != rec.template_index) {
-          mod.set_primitive(tpl.mesh_handle);
-          mod.set_visibility(tpl.ray_visibility);
-          // Non-opaque candidates run the exact global primitive self-exclusion test.
-          mod.set_opaque(false);
-          mod.set_user_id(tpl.template_object_index);
-        }
+        mod.set_primitive(tpl.mesh_handle);
+        mod.set_visibility(tpl.ray_visibility);
+        // Non-opaque candidates run the exact global primitive self-exclusion test.
+        mod.set_opaque(false);
+        mod.set_user_id(tpl.template_object_index);
         slot.scratch_instance_meta[i] = luisa::make_uint2(rec.global_id, tpl.cycles_primitive_offset);
       }
     }
@@ -947,33 +877,6 @@ struct OocInstancePartitionCache::Impl {
   // without changing the build geometry. Never expose neighboring ranges.
   void flush_page_banks(luisa::compute::CommandList &cmds) {
     using luisa::compute::AccelBuildCommand;
-#ifdef PSYCLES_PARTITION_VK_SIZES
-    if (direct_pages) {
-      const auto page = [&](std::uint32_t index) {
-        if (index == ooc_part_invalid_id) { return contract::InstancedPartitionCell{}; }
-        LUISA_ASSERT(index < cell_count, "Invalid direct partition page.");
-        return partition_set->cells[index];
-      };
-      for (std::uint32_t b = 0; b < physical_banks; ++b) {
-        std::uint64_t dirty = 0, identities = 0;
-        for (auto s = b; s < active_slots; s += physical_banks) {
-          const auto cell = slots[s].loaded_cell;
-          if (previous_cells[s] == cell) { continue; }
-          const auto current = page(cell);
-          const auto previous = page(previous_cells[s]);
-          direct_pages->upload(cmds, s, current, previous, slots[b].instance_meta_gpu);
-          dirty += std::max(current.record_count, previous.record_count);
-          identities += current.record_count;
-          previous_cells[s] = cell;
-        }
-        if (dirty) {
-          record_sub_tlas_build(dirty, identities, true);
-          direct_pages->rebuild(cmds, b);
-        }
-      }
-      return;
-    }
-#endif
     for (std::uint32_t b = 0; b < physical_banks; ++b) {
       auto &bank = slots[b];
       const bool first = !bank_built[b];
@@ -1082,10 +985,7 @@ struct OocInstancePartitionCache::Impl {
         stats.peak_slot_instances, count);
   }
 
-  void upload_tables_locked(luisa::compute::CommandList &cmds, [[maybe_unused]] luisa::compute::Stream &stream) {
-#ifdef PSYCLES_PARTITION_VK_SIZES
-    if (direct_pages) { direct_pages->validate(stream, {templates.data(), templates.size()}); }
-#endif
+  void upload_tables_locked(luisa::compute::CommandList &cmds) {
     if (paged() && !portable_pages && !mapped_banks) { flush_page_banks(cmds); }
     cmds << cell_to_slot_gpu.copy_from(cell_to_slot_host.data())
          << resident_flags_gpu.copy_from(resident_flags_host.data());
@@ -1223,7 +1123,8 @@ struct OocInstancePartitionCache::Impl {
   // One whole-bank build at a time. Estimates come from the bound device,
   // so the reservation includes its largest temporary working set only once.
   bool host_plan_fits(std::span<const std::uint32_t> starts,
-                      const PartitionPageBudget &plan, std::uint64_t *footprint = nullptr) {
+                      const PartitionPageBudget &plan, std::uint64_t *footprint = nullptr,
+                      std::uint64_t *promotion_limit = nullptr) {
     if (starts.size() != plan.banks + 1u) { return false; }
     auto *pinned = device.extension<luisa::compute::PinnedMemoryExt>();
     GeometryMemoryBudget live{};
@@ -1236,6 +1137,7 @@ struct OocInstancePartitionCache::Impl {
       if (!n || n > (1u << 22u)) { return false; }
       const auto sizes = luisa::compute::Accel::query_static_sizes(device, n);
       if (!sizes.host_bytes || sizes.host_bytes > (1ull << 30u) ||
+          sizes.temporary_local_bytes > (1ull << 30u) ||
           sizes.local_bytes > plan.coarse_bytes - std::min(plan.coarse_bytes, local) ||
           sizes.input_bytes > UINT64_MAX - sizes.scratch_bytes) { return false; }
       host += sizes.host_bytes;
@@ -1259,19 +1161,15 @@ struct OocInstancePartitionCache::Impl {
       if (r.ec != std::errc{} || r.ptr != end || mib > (UINT64_MAX >> 20u) ||
           total > (mib << 20u)) { return false; }
     }
-    // Account for unrelated allocations and rounding.
-    constexpr std::uint64_t margin = 512ull << 20u;
-    const auto fits = [](std::uint64_t available, std::uint64_t bytes) {
-      return available >= margin && bytes <= available - margin;
-    };
-    if (local > plan.coarse_bytes - plan.reserved_bytes ||
-        !fits(live.host_available, total) || !fits(live.local_available, plan.reserved_bytes + local) ||
-        !fits(live.local_available - plan.reserved_bytes - local, transient_local)) {
+    const auto headroom = partition_local_headroom(plan, live.local_available, local, transient_local);
+    if (!headroom || live.host_available < partition_memory_margin ||
+        total > live.host_available - partition_memory_margin) {
       LUISA_WARNING("Static TLAS budget insufficient: host={} available={}, local={} transient={} available={}.",
                     total, live.host_available, local, transient_local, live.local_available);
       return false;
     }
     if (footprint) { *footprint = host; }
+    if (promotion_limit) { *promotion_limit = std::min(*promotion_limit, *headroom); }
     LUISA_INFO("Static TLAS preflight: {} banks, {} host AS, {} hit, {} temporary host, "
                "{} local, {} temporary local bytes.", plan.banks, host, hits, temporary, local, transient_local);
     return true;
@@ -1281,7 +1179,8 @@ struct OocInstancePartitionCache::Impl {
     if (host_built) { return true; }
     const auto &set = *partition_set;
     const auto &starts = host_bank_starts;
-    if (active_slots != cell_count || !host_plan_fits(starts, page_budget)) { return false; }
+    if (active_slots != cell_count ||
+        !host_plan_fits(starts, page_budget, nullptr, &hot_local_cap)) { return false; }
     auto *pinned = device.extension<luisa::compute::PinnedMemoryExt>();
     std::uint64_t before{}, after{}, os_budget{}, local_bytes{}, temporary_local{};
     query_os_local_vram(device, before, os_budget);
@@ -1289,6 +1188,13 @@ struct OocInstancePartitionCache::Impl {
       const auto count = starts[b + 1u] - starts[b];
       const auto sizes = luisa::compute::Accel::query_static_sizes(device, count);
       if (!sizes.host_bytes) { return false; }
+      using Storage = luisa::compute::AccelOption::Storage;
+      if (b == 0u && sizes.host_bytes > hot_local_cap) { hot_local_cap = 0u; }
+      const auto promote = b == 0u ? hot_local_cap : 0ull;
+      auto slot_opt = partition_sub_tlas_accel_option();
+      slot_opt.storage = promote ? Storage::PREFER_DEVICE : Storage::HOST;
+      auto &accel = slots[b].accel;
+      accel = device.create_accel(slot_opt);
       temporary_local = std::max(temporary_local, sizes.temporary_local_bytes);
       stats.host_as_input_bytes = std::max(stats.host_as_input_bytes, sizes.input_bytes);
       stats.host_as_scratch_bytes = std::max(stats.host_as_scratch_bytes, sizes.scratch_bytes);
@@ -1296,9 +1202,9 @@ struct OocInstancePartitionCache::Impl {
       hits = pinned->allocate_pinned_memory<luisa::uint4>(
           count * 4u, {.write_combined = true, .prefer_host = true});
       static_assert(sizeof(luisa::uint4) == 16u);
+      if (!hits) { return false; }
       auto *out = static_cast<luisa::uint4 *>(hits.native_handle());
       if (!out || hits.size_bytes() != count * 64ull) { return false; }
-      auto &accel = slots[b].accel;
       // Generate the two arrays together. Traversal indices always refer
       // to the same identity and original transform used in shading.
       for_each_bank_record(set, host_page_order, starts[b], count, [&](std::uint32_t i, const auto &rec) {
@@ -1320,7 +1226,6 @@ struct OocInstancePartitionCache::Impl {
       std::atomic_thread_fence(std::memory_order_seq_cst);
       pinned->flush_range(hits.handle(), 0, hits.size_bytes());
       stats.host_hit_record_bytes += hits.size_bytes();
-      const auto promote = b == 0u ? hot_local_cap : 0ull;
       stream << accel.build() << luisa::compute::synchronize();
       const auto built = accel.storage_info();
       if (accel.size() != count || (!built.host_bytes && !built.local_bytes) ||
@@ -1345,9 +1250,8 @@ struct OocInstancePartitionCache::Impl {
     // process-wide delta as another persistent TLAS allocation.
     const auto growth = after - std::min(before, after);
     GeometryMemoryBudget live{};
-    constexpr auto margin = 512ull << 20u;
-    if (!query_geometry_budget(device, live) || live.host_available < margin ||
-        live.local_available < margin + page_budget.reserved_bytes) {
+    if (!query_geometry_budget(device, live) || live.host_available < partition_memory_margin ||
+        live.local_available < partition_memory_margin + page_budget.reserved_bytes) {
       LUISA_WARNING("Static TLAS post-build budget insufficient: host={} local={} reserved={}.",
                     live.host_available, live.local_available, page_budget.reserved_bytes);
       return false;
@@ -1372,51 +1276,11 @@ struct OocInstancePartitionCache::Impl {
     return true;
   }
 
-
-
   bool submit_preload_locked(luisa::compute::Stream &stream, luisa::compute::CommandList &cmds) {
-    const auto *request = std::getenv("PSYCLES_OOC_PART_VK_DIRECT");
-    if (!mapped_banks && paged() && !portable_pages && device.backend_name() == "vk" &&
-        request && std::string_view{request} == "1") {
-#ifdef PSYCLES_PARTITION_VK_SIZES
-      if (!direct_pages) {
-        // The Vulkan stream keeps its scratch arena even after synchronize().
-        // Release the RHI startup arena before reserving the one shared direct
-        // scratch buffer. Both submissions are serialized on the same queue.
-        auto fence = device.create_event();
-        // synchronize() drains pending BLAS compaction before the signal.
-        stream << luisa::compute::synchronize() << fence.signal();
-        fence.synchronize();
-        {
-          auto initial = device.create_stream(stream.stream_tag());
-          LUISA_ASSERT(initial.native_handle() == stream.native_handle(),
-                       "Partition preload must stay on the original Vulkan queue.");
-          initial << fence.wait() << cmds.commit() << luisa::compute::synchronize() << fence.signal();
-          fence.synchronize();
-        }
-        stream << fence.wait();
-        std::vector<std::uint64_t> handles;
-        for (std::uint32_t b = 0; b < physical_banks; ++b) {
-          LUISA_ASSERT(bank_built[b], "Uninitialized direct partition bank.");
-          handles.push_back(slots[b].accel.handle());
-        }
-        direct_pages = std::make_unique<PartitionVkDirect>(
-            device, stream, page_budget, max_cell_records, *partition_set,
-            std::span{templates.data(), templates.size()}, std::span{handles});
-        std::uint64_t checked_identities = 0;
-        for (std::uint32_t b = 0; b < physical_banks; ++b) {
-          checked_identities += direct_pages->verify_preload(
-              stream, b, partition_set->cells, previous_cells, slots[b].instance_meta_gpu);
-        }
-        direct_pages->prepare_transfer_sources(device);
-        LUISA_INFO("Verified native Vulkan partition preload against {} RHI banks: "
-                   "{} descriptors including padding, {} active identity pairs.",
-                   physical_banks, std::uint64_t{active_slots} * max_cell_records, checked_identities);
-        return true;
+    for (auto flag : {"PSYCLES_OOC_PART_VK_DIRECT", "PSYCLES_OOC_PART_PINNED_COPY"}) {
+      if (const auto *request = std::getenv(flag); request && std::string_view{request} == "1") {
+        LUISA_WARNING("{} has been retired. Using standard acceleration structure builds.", flag);
       }
-#else
-      LUISA_ERROR("Direct partition builds require the pinned native Vulkan backend.");
-#endif
     }
     stream << cmds.commit() << luisa::compute::synchronize();
     return !mapped_banks || build_host_banks(stream);
@@ -1611,7 +1475,7 @@ struct OocInstancePartitionCache::Impl {
       loaded_any = true;
     }
     if (loaded_any) {
-      upload_tables_locked(cmds, stream);
+      upload_tables_locked(cmds);
       if (trace) {
         auto &d = trace->by[source];
         ++d.load_batches;
@@ -1627,17 +1491,16 @@ struct OocInstancePartitionCache::Impl {
             if (acquired) { static_cast<void>(device.impl()->query(disable)); }
           }
         } timing{device, {}};
-        const auto query = device.backend_name() == "vk"
-            ? luisa::format("vk_stream_timing_read:{}", stream.handle()) : luisa::string{};
-        if (!query.empty()) {
-          timing.disable = luisa::format("vk_stream_timing_disable:{}", stream.handle());
-          timing.acquired = device.impl()->query(
-              luisa::format("vk_stream_timing_enable:{}", stream.handle())) == "1";
+        timing.acquired = device.impl()->query(
+            luisa::format("stream_timing_enable:{}", stream.handle())) == "1";
+        if (timing.acquired) {
+          timing.disable = luisa::format("stream_timing_disable:{}", stream.handle());
         }
         const auto gpu_clock = [&]() {
           std::array<std::uint64_t, 3> v{};
-          if (!query.empty()) {
-            const auto answer = device.impl()->query(query);
+          if (timing.acquired) {
+            const auto answer = device.impl()->query(
+                luisa::format("stream_timing_read:{}", stream.handle()));
             std::istringstream reader{answer.c_str()};
             reader >> v[0] >> v[1] >> v[2];
           }
@@ -1827,21 +1690,10 @@ std::string OocInstancePartitionCache::end_dispatch_telemetry_json(luisa::comput
       << ",\"resident_page_retentions_with_other_demand\":" << d.retained_with_other_demand
       << ",\"imports\":" << d.loads << ",\"evictions\":" << d.evictions
       << ",\"authored_records_imported\":" << d.records << ",\"sub_tlas_builds\":" << d.builds
-      << ",\"rhi_modifications\":" << d.descriptors - d.direct_descriptors
-      << ",\"vk_direct_builds\":" << d.direct_builds
-      << ",\"vk_direct_descriptors\":" << d.direct_descriptors
       << ",\"transform_payload_bytes\":" << d.descriptors * 12ull * sizeof(float)
       << ",\"identity_metadata_upload_bytes\":" << d.identities * sizeof(luisa::uint2)
       << ",\"mapping_upload_bytes\":" << d.mapping_upload_bytes;
-    // Each static Vulkan update uploads a 64-byte VulkanAccelUpdateInput or
-    // VkAccelerationStructureInstanceKHR, including the 48-byte affine above.
-    if (_impl->device.backend_name() == "vk") {
-      // Keep the total stable for the profile reader. The next two terms
-      // partition it by transport and are never added to the total again.
-      j << ",\"vk_instance_update_upload_bytes\":" << d.descriptors * 64ull
-        << ",\"vk_rhi_instance_update_upload_bytes\":" << (d.descriptors - d.direct_descriptors) * 64ull
-        << ",\"vk_direct_descriptor_upload_bytes\":" << d.direct_descriptors * 64ull;
-    }
+    _impl->append_update_metrics(j, d.descriptors);
     j << ",\"touched_slot_intervals_across_domains\":" << d.touched_slots
       << ",\"resident_slot_intervals\":" << d.resident_slots_observed
       << ",\"service_wall_ms\":" << d.service_ms
@@ -1892,7 +1744,7 @@ void OocInstancePartitionCache::preload_initial(
     }
   }
   _impl->ensure_device_initialized_locked(cmds);
-  _impl->upload_tables_locked(cmds, stream);
+  _impl->upload_tables_locked(cmds);
   if (!_impl->submit_preload_locked(stream, cmds)) {
     // Preload is synchronous and precedes scene publication. Release every
     // partial bank before retrying, so no kernel binds a mixed layout.
@@ -1915,7 +1767,7 @@ void OocInstancePartitionCache::upload_device_tables(
   std::lock_guard lock{_impl->mutex};
   luisa::compute::CommandList cmds;
   _impl->ensure_device_initialized_locked(cmds);
-  _impl->upload_tables_locked(cmds, stream);
+  _impl->upload_tables_locked(cmds);
   stream << cmds.commit() << luisa::compute::synchronize();
 }
 

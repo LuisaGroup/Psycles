@@ -70,7 +70,7 @@ class PsyclesSceneSettings(bpy.types.PropertyGroup):
         name="Backend",
         description="LuisaCompute execution backend",
         items=[
-            ("AUTO", "Automatic", "Select fastest available GPU or CPU backend (vk > dx > hip > metal > simd > fallback)"),
+            ("AUTO", "Automatic", "Prefer installed GPU plugins, then vector and scalar CPU plugins"),
             ("vk", "Vulkan", "Vulkan SPIR-V GPU backend"),
             ("dx", "DirectX 12", "DirectX 12 SM 6.6+ GPU backend"),
             ("hip", "ROCm HIP", "AMD ROCm HIP / HIPRT GPU backend"),

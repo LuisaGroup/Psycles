@@ -6,6 +6,7 @@
 #include <luisa/runtime/device.h>
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 
 #include <luisa/runtime/rtx/accel.h>
 #include <luisa/runtime/rtx/aabb.h>
@@ -17,6 +18,23 @@ struct PartitionPageBudget {
   bool allow_update{};
   std::uint64_t coarse_bytes{}, reserved_bytes{}, fixed_bytes{}, scratch_bytes{}, upload_bytes{};
 };
+
+inline constexpr std::uint64_t partition_memory_margin = 512ull << 20u;
+
+// The mandatory local bindings remain live while each bank is built. A
+// zero allowance still permits host placement. No value means the required
+// allocations alone would exceed the original budget or live local memory.
+[[nodiscard]] constexpr std::optional<std::uint64_t> partition_local_headroom(
+    const PartitionPageBudget &plan, std::uint64_t available,
+    std::uint64_t persistent, std::uint64_t temporary) noexcept {
+  if (plan.reserved_bytes > plan.coarse_bytes ||
+      persistent > plan.coarse_bytes - plan.reserved_bytes) { return {}; }
+  for (auto cost : {partition_memory_margin, plan.reserved_bytes, persistent, temporary}) {
+    if (cost > available) { return {}; }
+    available -= cost;
+  }
+  return std::min(available, plan.coarse_bytes - plan.reserved_bytes - persistent);
+}
 
 // Each extra bank adds another traversal target. Try every count in order
 // because the per-bank size limit and the aggregate budget pull in opposite directions.
@@ -36,10 +54,10 @@ struct PartitionPageBudget {
 [[nodiscard]] inline PartitionPageBudget plan_partition_pages(
     const luisa::compute::Device &device, std::uint32_t coarse_cells,
     std::uint32_t coarse_records, std::uint32_t banks,
-    std::uint32_t cells, std::uint32_t page_records, bool measure_page_lifetimes = false,
-    std::uint64_t host_records = 0) {
+    std::uint32_t cells, std::uint32_t page_records, bool measure_page_lifetimes,
+    bool request_host, auto &&admit_host) {
   const bool known = luisa::compute::Accel::query_dynamic_sizes(device, 1u, false, false, false).storage_bytes != 0u;
-  if (!known && !host_records) { return {}; }
+  if (!known && !request_host) { return {}; }
   const auto align = [](std::uint64_t n, std::uint64_t a) { return (n + a - 1) / a * a; };
   const auto footprint = [&](std::uint32_t page_count, std::uint32_t records,
                              std::uint32_t physical, std::uint32_t logical, bool update,
@@ -91,20 +109,15 @@ struct PartitionPageBudget {
   const auto max_slots = static_cast<std::uint32_t>(std::min<std::uint64_t>(
       cells, std::uint64_t{banks} * coarse_records / page_records));
   PartitionPageBudget best{};
-  if (host_records) {
-    // Limit individual nonlocal structures and hit tables. Additional
-    // banks change only the storage grouping, never the page directory.
+  if (request_host) {
+    // Test the actual page boundaries and native sizes for each layout.
+    // An oversized bank or transient can fit after adding another bank.
     return first_fitting_host_plan(banks, cells, [&](std::uint32_t n) -> PartitionPageBudget {
-      const auto largest = (host_records + n - 1u) / n + page_records;
-      if (largest > (1ull << 22u)) { return {}; }
-      const auto bytes = luisa::compute::Accel::query_static_sizes(device, static_cast<std::uint32_t>(largest));
-      if (!bytes.host_bytes || bytes.host_bytes > (2ull << 30u) ||
-          bytes.temporary_local_bytes > (1ull << 30u)) { return {}; }
       auto p = footprint(cells, page_records, n, cells, false, true);
       if (p.reserved_bytes <= baseline.reserved_bytes && p.fixed_bytes <= baseline.fixed_bytes &&
           p.scratch_bytes <= baseline.scratch_bytes && p.upload_bytes <= baseline.upload_bytes) {
         p.coarse_bytes = baseline.reserved_bytes;
-        return p;
+        if (admit_host(p)) { return p; }
       }
       return {};
     });

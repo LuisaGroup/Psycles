@@ -50,20 +50,6 @@ template<typename T>
     return result;
 }
 
-void enforce_vulkan_native_xir_spirv(std::string_view backend_name) {
-    if (backend_name != "vk" && backend_name != "vulkan") {
-        return;
-    }
-    if (std::getenv("LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV") != nullptr) {
-        return;
-    }
-#ifdef _WIN32
-    _putenv_s("LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV", "1");
-#else
-  setenv("LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV", "1", 1);
-#endif
-}
-
 class MemoryPathTraceSink final
     : public psycles::luisa_backend::LuisaPathTraceSink {
 
@@ -1054,7 +1040,6 @@ int main(int argc, char **argv) {
         devices.set_backend(argv[3]) == Parse::invalid) return EXIT_FAILURE;
     if (devices.backend.empty()) devices.backend = "fallback";
     const auto backend_name = std::string_view{devices.backend};
-    enforce_vulkan_native_xir_spirv(backend_name);
     if (!devices.prepare(argv[0])) return EXIT_FAILURE;
     if (devices.list_devices) return EXIT_SUCCESS;
     const auto bundle = std::filesystem::path{argv[1]};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_scene_geometry_plan.h"
 #include "path_kernel_stage_policy.h"
@@ -321,7 +322,7 @@ enum class PathFilmAccumulation : std::uint8_t {
     if (!config.scene || !static_cast<bool>(config.scene->device)) {
         return false;
     }
-    if (config.scene->device.backend_name() != "simd" ||
+    if (!execution_policy(config.scene->device).is_vector_cpu() ||
         config.scene->device.compute_warp_size() != 8u ||
         config.path_trace_enabled ||
         config.direct_light_task_sink != nullptr) {

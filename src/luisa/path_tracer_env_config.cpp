@@ -418,8 +418,9 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
       raw != nullptr && std::string_view{raw} == "1") {
     t.disable_shader_cache = true;
   }
-  if (const auto v =
-          parse_env_bool("PSYCLES_VULKAN_ENABLE_DRIVER_OPTIMIZATION")) {
+  if (const auto v = parse_env_bool("PSYCLES_ENABLE_DRIVER_OPTIMIZATION")) {
+    t.vulkan_enable_driver_optimization = *v;
+  } else if (const auto v = parse_env_bool("PSYCLES_VULKAN_ENABLE_DRIVER_OPTIMIZATION")) {
     t.vulkan_enable_driver_optimization = *v;
   }
   if (const char *raw = std::getenv("PSYCLES_NATIVE_FAST_MATH");

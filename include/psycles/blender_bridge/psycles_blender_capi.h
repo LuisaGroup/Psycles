@@ -21,6 +21,9 @@ extern "C" {
 
 constexpr std::uint32_t PSYCLES_CAPI_VERSION = 3u;
 
+// Leave the plugin's compilation mode and the process environment unchanged.
+constexpr std::uint8_t PSYCLES_VULKAN_NATIVE_XIR_INHERIT = 0xFFu;
+
 constexpr std::uint32_t PSYCLES_SCHEDULER_AUTO = 0xFFFFFFFFu;
 constexpr std::uint32_t PSYCLES_SCHEDULER_MEGAKERNEL = 0u;
 constexpr std::uint32_t PSYCLES_SCHEDULER_MEGAKERNEL_PER_SAMPLE = 1u;
@@ -93,7 +96,7 @@ struct PsyclesEngineConfig {
     std::uint8_t enable_fast_math;
     std::uint8_t staged_surface_sorting;
     std::uint8_t staged_direct_light_queue;
-    std::uint8_t vulkan_require_native_xir;
+    std::uint8_t vulkan_require_native_xir; // 0, 1, or PSYCLES_VULKAN_NATIVE_XIR_INHERIT
     std::int32_t hip_visible_device;
 };
 

@@ -1,3 +1,4 @@
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_builder.h"
 #include "path_kernel_caustics_manifold.h"
 #include "path_kernel_coro_transitions.h"
@@ -155,12 +156,8 @@ void emit_serial_path_program(
     state->current_stage = MegakernelStageProfileState::stage_setup_and_film;
     invocation.stage_profile = std::move(state);
   }
-  const auto backend_name =
-      (config.scene && static_cast<bool>(config.scene->device))
-          ? std::string_view{config.scene->device.backend_name()}
-          : std::string_view{};
   const bool persistent_simd_samples =
-      !sample_parallel && backend_name == "simd" &&
+      !sample_parallel && config.scene && execution_policy(config.scene->device).is_vector_cpu() &&
       config.tuning.simd_persistent_samples;
   if (sample_parallel) {
     UInt sub_spp_index = luisa::compute::dispatch_x() & 7u;
@@ -326,9 +323,9 @@ void emit_per_sample_path_program(
 }
 
 [[nodiscard]] luisa::uint3 resolve_megakernel_block_size(
-    const PathKernelConfig &config, std::string_view backend_name = {}) noexcept {
+    const PathKernelConfig &config, bool vector_cpu = false) noexcept {
   const auto default_block =
-      backend_name == "simd" ? luisa::make_uint3(4u, 8u, 1u)
+      vector_cpu ? luisa::make_uint3(4u, 8u, 1u)
                              : luisa::make_uint3(8u, 8u, 1u);
   if (config.tuning.megakernel_block_size.has_value()) {
     const auto &b = *config.tuning.megakernel_block_size;
@@ -1026,13 +1023,7 @@ void PathKernelPipeline::emit(
           config.tuning.post_closure_order.value_or(true) &&
           !config.path_trace_enabled && !has_portal &&
           config.surfaces.population != nullptr;
-      const auto pipeline_backend_name =
-          static_cast<bool>(scene->device)
-              ? std::string_view{scene->device.backend_name()}
-              : std::string_view{};
-      const bool cpu_post_closure_bssrdf =
-          pipeline_backend_name == "fallback" ||
-          pipeline_backend_name == "simd";
+      const bool cpu_post_closure_bssrdf = execution_policy(scene->device).is_cpu();
       const bool force_post_closure_on_bssrdf =
           config.tuning.post_closure_order.value_or(cpu_post_closure_bssrdf);
       const bool use_multi_bucket =
@@ -1514,9 +1505,7 @@ void PathKernelPipeline::emit(
           }
           const bool outline_subsurface =
               !use_multi_bucket && scene != nullptr &&
-              static_cast<bool>(scene->device) &&
-              scene->device.backend_name() == "simd" &&
-              scene->device.compute_warp_size() > 1u;
+              execution_policy(scene->device).is_wide_cpu();
           emit_scatter_and_subsurface_exit(scatter, subsurface_preparation,
                                            spec.may_have_bssrdf,
                                            outline_subsurface, ctrl);
@@ -1616,11 +1605,8 @@ void PathKernelPipeline::emit(
 
 RenderSerialKernel
 build_path_serial_kernel(const PathKernelConfig &config) noexcept {
-  const auto backend_name =
-      (config.scene && static_cast<bool>(config.scene->device))
-          ? std::string_view{config.scene->device.backend_name()}
-          : std::string_view{};
-  const auto block_size = resolve_megakernel_block_size(config, backend_name);
+  const auto block_size = resolve_megakernel_block_size(
+      config, config.scene && execution_policy(config.scene->device).is_vector_cpu());
   RenderSerialKernel kernel =
       [&config, block_size](
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,

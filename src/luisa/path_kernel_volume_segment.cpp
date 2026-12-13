@@ -1,4 +1,5 @@
 #include "path_kernel_builder.h"
+#include <psycles/luisa/device_execution.h>
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_direct_light.h"
 #include "path_tracer_cycles_svm_volume.h"
@@ -247,8 +248,7 @@ class PathVolumeSegmentStageImpl final
         }
         const auto outline_volume =
             _scene && static_cast<bool>(_scene->device) &&
-            _scene->device.backend_name() == "simd" &&
-            _scene->device.compute_warp_size() > 1u &&
+            execution_policy(_scene->device).is_wide_cpu() &&
             _scene->tuning.simd_outline_volume && !sample.part_wait_resident &&
             !sample.ooc_wait_resident && !sample.vt_wait_resident;
         std::unique_ptr<

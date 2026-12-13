@@ -15,6 +15,7 @@
 #endif
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,30 @@
 #include <vector>
 
 namespace {
+
+bool test_backend_discovery() {
+    // Empty files cannot be loaded as plugins. Discovery must only inspect
+    // their names, rank built-in models ahead of unknowns, and deduplicate.
+    const auto dir = std::filesystem::temp_directory_path() /
+        ("psycles-discovery-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto path = dir.string();
+    char csv[128] = "stale";
+    if (psycles_probe_backends(path.c_str(), csv, sizeof(csv)) != 0u ||
+        csv[0] != '\0' || !std::filesystem::create_directory(dir)) {
+        return false;
+    }
+    constexpr std::array names{
+        "luisa-backend-AAA.dll", "libluisa-backend-aaa.so",
+        "luisa-backend-fallback.dylib", "luisa-backend-ignored.txt"};
+    for (const auto *name : names) {
+        std::ofstream plugin{dir / name};
+    }
+    const auto count = psycles_probe_backends(path.c_str(), csv, sizeof(csv));
+    for (const auto *name : names) std::filesystem::remove(dir / name);
+    std::filesystem::remove(dir);
+    return count == 2u && std::string{csv} == "fallback,aaa";
+}
 
 void append_bytes(std::vector<std::byte> &dst, const void *src, std::size_t n) {
     const auto *p = static_cast<const std::byte *>(src);
@@ -45,6 +70,10 @@ int main(int, char **argv) {
     if (psycles_capi_version() != PSYCLES_CAPI_VERSION ||
         psycles_capi_version() != 3u) {
         std::cerr << "unexpected C API version\n";
+        return 1;
+    }
+    if (!test_backend_discovery()) {
+        std::cerr << "unexpected plugin discovery results\n";
         return 1;
     }
     const auto exe_dir = std::filesystem::path{argv[0]}.parent_path();
