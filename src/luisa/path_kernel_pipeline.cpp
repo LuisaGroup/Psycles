@@ -870,6 +870,11 @@ void PathKernelPipeline::emit(
             *pipeline_config.scene->ooc_instance_partition_cache;
         bounce.partition_hit->global_part_id = ooc_part_invalid_id;
         $if(!bounce.subsurface_exit) {
+          // Preserve the primary candidate across the cut, but keep bank
+          // traversal state and query callbacks local to the next kernel.
+          maybe_suspend(is_coro && cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
+                            part_cache.split_partition_trace(),
+                        path_transition::intersect_partitions);
           Float best_t = select(next.effective_tmax.value_or(sample.ray->t_max()),
                                 bounce.hit->committed_ray_t,
                                 !bounce.hit->miss());

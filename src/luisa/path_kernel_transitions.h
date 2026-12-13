@@ -7,6 +7,7 @@ namespace psycles::luisa_backend::detail::path_transition {
 // emitted by PathKernelPipeline without introducing a device-side enum.
 inline constexpr char path_bounce[] = "path_bounce";
 inline constexpr char intersect_closest[] = "intersect_closest";
+inline constexpr char intersect_partitions[] = "intersect_partitions";
 inline constexpr char shade_volume[] = "shade_volume";
 inline constexpr char shade_light_forward[] = "shade_light_forward";
 inline constexpr char shade_background[] = "shade_background";

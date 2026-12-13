@@ -307,6 +307,7 @@ void validate_cycles_stage_partition_abi(
     bool has_volume,
     bool has_subsurface,
     bool has_split_shadow_path,
+    bool has_partition_trace,
     bool has_shade_background) noexcept {
     const auto require = [&](luisa::string_view name,
                              bool reachable) noexcept {
@@ -326,6 +327,7 @@ void validate_cycles_stage_partition_abi(
     };
     const bool has_surfaces = !plan.traversal.primitives.empty();
     require(path_transition::intersect_closest, true);
+    require(path_transition::intersect_partitions, has_partition_trace);
     require(path_transition::shade_volume, has_volume);
     require(path_transition::shade_light_forward,
             plan.analytic_light_endpoints);
@@ -378,6 +380,8 @@ void validate_cycles_stage_partition_abi(
           !path.path_trace_enabled &&
               path.direct_light_task_sink == nullptr &&
               stage_plan.direct_lighting.transport_stage_count() != 0u,
+          path.scene->ooc_instance_partition_cache &&
+              path.scene->ooc_instance_partition_cache->split_partition_trace(),
           !path.inline_constant_background());
     }
     return coroutine;

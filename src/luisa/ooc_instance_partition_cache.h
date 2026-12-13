@@ -181,6 +181,8 @@ public:
   [[nodiscard]] bool uses_merged_demand() const noexcept;
   void record_main_wait(luisa::compute::Expr<luisa::uint> cell, bool waiting) const noexcept;
   void begin_aux_intersections(luisa::compute::CommandList &commands) const noexcept;
+  // A separate closest-hit continuation is optional for resident banks.
+  [[nodiscard]] bool split_partition_trace() const noexcept;
   [[nodiscard]] bool all_cells_resident_eager() const noexcept;
   [[nodiscard]] const OocInstancePartitionStats &stats() const noexcept;
   [[nodiscard]] std::string stats_json() const;

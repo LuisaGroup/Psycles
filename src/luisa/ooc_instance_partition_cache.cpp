@@ -496,6 +496,7 @@ struct OocInstancePartitionCache::Impl {
   bool use_bank_mask{};
   bool export_heat{};
   bool use_single_pass{};
+  bool split_trace{};
   luisa::vector<luisa::uint4> page_ranges;
   luisa::compute::Buffer<luisa::uint4> page_ranges_gpu;
   bool host_built{};
@@ -1259,6 +1260,12 @@ struct OocInstancePartitionCache::Impl {
     LUISA_INFO("Static TLAS local growth={} persistent={} temporary={} allowance={} "
                "remaining_local={} remaining_host={} bytes.",
                growth, local_bytes, temporary_local, allowance, live.local_available, live.host_available);
+    // Only split the static bank path. Faultable traversal keeps its
+    // original suspend points and per-ray tested-cell state.
+    if (const auto *v = std::getenv("PSYCLES_SPLIT_PARTITION_TRACE");
+        use_bank_mask && v && std::string_view{v} == "1") {
+      split_trace = true;
+    }
     if (const auto *v = std::getenv("PSYCLES_OOC_PART_SINGLE_PASS");
         use_bank_mask && v && std::string_view{v} == "1") {
       use_single_pass = true;
@@ -1572,6 +1579,10 @@ std::uint32_t OocInstancePartitionCache::active_slots() const noexcept {
   return _impl->active_slots;
 }
 
+bool OocInstancePartitionCache::split_partition_trace() const noexcept {
+  return _impl->split_trace;
+}
+
 bool OocInstancePartitionCache::all_cells_resident_eager() const noexcept {
   return _impl->cell_count <= _impl->active_slots;
 }
@@ -1670,6 +1681,7 @@ std::string OocInstancePartitionCache::end_dispatch_telemetry_json(luisa::comput
     j << ",\"bank_mask\":true,\"page_test_kind\":\"intersected_proxy_pages\""
       << ",\"closest_bank_tests\":" << rays[4]
       << ",\"shadow_bank_tests\":" << rays[5];
+    if (_impl->split_trace) { j << ",\"split_trace_requested\":true"; }
     if (_impl->use_single_pass) { j << ",\"single_pass_closest\":true"; }
   }
   for (unsigned source = 0; source < t.by.size(); ++source) {
