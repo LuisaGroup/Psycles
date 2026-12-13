@@ -562,24 +562,6 @@ public:
   std::uint64_t storage_bytes{}, scratch_bytes{}, input_bytes{}, host_allocated_bytes{};
   std::uint64_t local_allocated_bytes{};
 
-  static bool query_budget(luisa::compute::Device &device, std::uint64_t &local_available,
-                           std::uint64_t &nonlocal_available) {
-    PartitionVkHostAs probe;
-    if (!probe.attach(device) || !probe.read_budget()) { return false; }
-    for (std::uint32_t i = 0; i < probe.memory.memoryTypeCount; ++i) {
-      const auto &type = probe.memory.memoryTypes[i];
-      const auto flags = type.propertyFlags;
-      if (flags & (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)) { continue; }
-      const auto bytes = probe.available[type.heapIndex];
-      if (probe.memory.memoryHeaps[type.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
-        if (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { local_available = std::max(local_available, bytes); }
-      } else if ((flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
-        nonlocal_available = std::max(nonlocal_available, bytes);
-      }
-    }
-    return local_available && nonlocal_available;
-  }
-
   static bool preflight(luisa::compute::Device &device, std::span<const std::uint32_t> starts,
                         std::uint64_t *footprint = nullptr) {
     PartitionVkHostAs probe;

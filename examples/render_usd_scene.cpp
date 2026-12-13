@@ -8,8 +8,8 @@
 #include <psycles/io/post_process.h>
 #include <psycles/luisa/path_tracer.h>
 
-#include <luisa/runtime/context.h>
-#include <luisa/runtime/device.h>
+#include "render_device_cli.h"
+#include <luisa/runtime/rhi/device_memory_info.h>
 
 #ifdef PSYCLES_USD_HAS_OIIO
 #if defined(__clang__)
@@ -33,7 +33,6 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#include <dxgi1_4.h>
 #endif
 
 #include <algorithm>
@@ -78,7 +77,7 @@ struct TelemetryMem {
     double working_set_mib{};
     double vram_usage_mib{};
     double vram_budget_mib{};
-    bool has_dxgi{false};
+    bool has_vram{false};
 };
 
 // CPU time includes all process threads. Divide by the matching wall interval
@@ -105,66 +104,6 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
     }
 }
 
-#ifdef _WIN32
-[[nodiscard]] IDXGIAdapter3 *open_best_dxgi_adapter() noexcept {
-    IDXGIFactory4 *factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(
-            __uuidof(IDXGIFactory4),
-            reinterpret_cast<void **>(&factory))) ||
-        factory == nullptr) {
-        return nullptr;
-    }
-    IDXGIAdapter1 *best_adapter = nullptr;
-    std::size_t best_dedicated = 0u;
-    for (UINT idx = 0u;; ++idx) {
-        IDXGIAdapter1 *adp = nullptr;
-        if (factory->EnumAdapters1(idx, &adp) == DXGI_ERROR_NOT_FOUND) {
-            break;
-        }
-        DXGI_ADAPTER_DESC1 desc{};
-        if (SUCCEEDED(adp->GetDesc1(&desc)) &&
-            (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u &&
-            desc.DedicatedVideoMemory >= best_dedicated) {
-            if (best_adapter != nullptr) {
-                best_adapter->Release();
-            }
-            best_adapter = adp;
-            best_dedicated = desc.DedicatedVideoMemory;
-        } else {
-            adp->Release();
-        }
-    }
-    IDXGIAdapter3 *adp3 = nullptr;
-    if (best_adapter != nullptr) {
-        if (FAILED(best_adapter->QueryInterface(
-                __uuidof(IDXGIAdapter3),
-                reinterpret_cast<void **>(&adp3)))) {
-            adp3 = nullptr;
-        }
-        best_adapter->Release();
-    }
-    factory->Release();
-    return adp3;
-}
-
-[[nodiscard]] bool query_dxgi_local_vram_bytes(
-    IDXGIAdapter3 *adp3,
-    std::uint64_t &usage_bytes,
-    std::uint64_t &budget_bytes) noexcept {
-    if (adp3 == nullptr) {
-        return false;
-    }
-    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-    if (FAILED(adp3->QueryVideoMemoryInfo(
-            0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
-        return false;
-    }
-    usage_bytes = static_cast<std::uint64_t>(info.CurrentUsage);
-    budget_bytes = static_cast<std::uint64_t>(info.Budget);
-    return true;
-}
-#endif
-
 [[nodiscard]] TelemetryMem query_memory_telemetry() {
     TelemetryMem mem{};
 #ifdef _WIN32
@@ -178,17 +117,6 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
         mem.working_set_mib = static_cast<double>(pmc.WorkingSetSize) / kMiB;
     }
 
-    if (IDXGIAdapter3 *adp3 = open_best_dxgi_adapter(); adp3 != nullptr) {
-        std::uint64_t usage_bytes = 0u;
-        std::uint64_t budget_bytes = 0u;
-        if (query_dxgi_local_vram_bytes(adp3, usage_bytes, budget_bytes)) {
-            constexpr double kMiB = 1024.0 * 1024.0;
-            mem.vram_usage_mib = static_cast<double>(usage_bytes) / kMiB;
-            mem.vram_budget_mib = static_cast<double>(budget_bytes) / kMiB;
-            mem.has_dxgi = true;
-        }
-        adp3->Release();
-    }
 #endif
     return mem;
 }
@@ -200,7 +128,17 @@ private:
     std::atomic<std::uint64_t> _peak_vram_bytes{0u};
     std::atomic<std::uint64_t> _budget_bytes{0u};
     std::atomic<std::uint64_t> _last_vram_bytes{0u};
+    const luisa::compute::Device &_device;
     std::thread _worker;
+
+    [[nodiscard]] bool sample_device(std::uint64_t &usage, std::uint64_t &budget) noexcept {
+        const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>();
+        if (!memory || !memory->local_usage_bytes || !memory->local_budget_bytes) return false;
+        usage = *memory->local_usage_bytes;
+        budget = *memory->local_budget_bytes;
+        record_bytes(usage, budget);
+        return true;
+    }
 
     void record_bytes(std::uint64_t usage_bytes, std::uint64_t budget_bytes) noexcept {
         _last_vram_bytes.store(usage_bytes, std::memory_order_relaxed);
@@ -213,8 +151,12 @@ private:
     }
 
 public:
-    explicit VramPeakMonitor(const std::filesystem::path &exr_path) {
-#ifdef _WIN32
+    VramPeakMonitor(const luisa::compute::Device &device, const std::filesystem::path &exr_path)
+        : _device{device} {
+        // Start only after device selection. A process-wide adapter heuristic
+        // can silently attribute another GPU's usage to this render.
+        std::uint64_t usage{}, budget{};
+        if (!sample_device(usage, budget)) return;
         std::filesystem::path sample_path;
         const char *profile = std::getenv("PSYCLES_OOC_PART_TELEMETRY");
         if (!exr_path.empty() && profile && std::string_view{profile} == "1") {
@@ -227,12 +169,10 @@ public:
                 samples.open(sample_path);
                 samples << "steady_us,local_usage_bytes,local_budget_bytes\n";
             }
-            IDXGIAdapter3 *adp3 = open_best_dxgi_adapter();
             while (!_stop.load(std::memory_order_relaxed)) {
                 std::uint64_t usage_bytes = 0u;
                 std::uint64_t budget_bytes = 0u;
-                if (query_dxgi_local_vram_bytes(adp3, usage_bytes, budget_bytes)) {
-                    record_bytes(usage_bytes, budget_bytes);
+                if (sample_device(usage_bytes, budget_bytes)) {
                     if (samples.is_open()) {
                         const auto now = std::chrono::steady_clock::now().time_since_epoch();
                         samples << std::chrono::duration_cast<std::chrono::microseconds>(now).count()
@@ -241,11 +181,7 @@ public:
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
-            if (adp3 != nullptr) {
-                adp3->Release();
-            }
         });
-#endif
     }
 
     ~VramPeakMonitor() noexcept { stop_and_join(); }
@@ -261,11 +197,12 @@ public:
     }
 
     TelemetryMem sample_now() noexcept {
-        const TelemetryMem mem = query_memory_telemetry();
-        if (mem.has_dxgi) {
-            record_bytes(
-                static_cast<std::uint64_t>(std::max(0.0, mem.vram_usage_mib) * kMiB),
-                static_cast<std::uint64_t>(std::max(0.0, mem.vram_budget_mib) * kMiB));
+        auto mem = query_memory_telemetry();
+        std::uint64_t usage{}, budget{};
+        mem.has_vram = sample_device(usage, budget);
+        if (mem.has_vram) {
+            mem.vram_usage_mib = static_cast<double>(usage) / kMiB;
+            mem.vram_budget_mib = static_cast<double>(budget) / kMiB;
         }
         return mem;
     }
@@ -629,7 +566,7 @@ struct CliArgs {
         std::filesystem::path directory;
     };
     std::filesystem::path usd_path;
-    std::string backend{"vk"};
+    psycles::examples::RenderDeviceOptions devices;
     std::string scheduler{"wavefront-staged"};
     std::string camera;
     std::vector<AdditionalView> additional_views;
@@ -717,6 +654,7 @@ void print_usage(const char *argv0) {
     std::cout
         << "Usage: " << argv0 << " --usd <file.usd|usda|usdc> [options]\n"
         << "  --backend <vk|dx|hip|fallback|simd>   (default: vk)\n"
+        << psycles::examples::device_help
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
         << "  --next-camera <name_or_path> <new_output_dir> (repeatable, reuses the compiled scene)\n"
@@ -751,8 +689,12 @@ void print_usage(const char *argv0) {
 }
 
 [[nodiscard]] bool parse_cli(int argc, char **argv, CliArgs &args) {
+    using Parse = psycles::examples::RenderDeviceOptions::Parse;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a{argv[i]};
+        const auto device_arg = args.devices.parse(i, argc, argv);
+        if (device_arg == Parse::invalid) return false;
+        if (device_arg == Parse::handled) continue;
         auto next_val = [&](std::string_view flag) -> std::optional<std::string> {
             if (i + 1 >= argc) {
                 std::cerr << "Missing value for " << flag << '\n';
@@ -767,10 +709,6 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.usd_path = *v;
-        } else if (a == "--backend") {
-            const auto v = next_val(a);
-            if (!v) return false;
-            args.backend = *v;
         } else if (a == "--scheduler") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1111,6 +1049,8 @@ void print_usage(const char *argv0) {
             return false;
         }
     }
+    if (args.devices.backend.empty()) args.devices.backend = "vk";
+    if (args.devices.list_devices) return true;
     if (args.usd_path.empty() && args.inspect_ptex_path.empty()) {
         print_usage(argv[0]);
         return false;
@@ -2411,6 +2351,8 @@ int main(int argc, char **argv) {
     if (!parse_cli(argc, argv, args)) {
         return EXIT_FAILURE;
     }
+    if (!args.devices.prepare(argv[0])) return EXIT_FAILURE;
+    if (args.devices.list_devices) return EXIT_SUCCESS;
 
     if (!args.inspect_ptex_path.empty()) {
         std::string err;
@@ -2439,7 +2381,6 @@ int main(int argc, char **argv) {
     }
 
     const auto t_wall0 = std::chrono::steady_clock::now();
-    VramPeakMonitor vram_monitor{args.out_exr};
 
     UsdLoadOptions load_opts{};
     load_opts.include_point_instancers = args.include_pi;
@@ -2501,11 +2442,11 @@ int main(int argc, char **argv) {
         const auto t_load1 = std::chrono::steady_clock::now();
         const double load_ms =
             std::chrono::duration<double, std::milli>(t_load1 - t_load0).count();
-        const TelemetryMem s1_mem = vram_monitor.sample_now();
+        const TelemetryMem s1_mem = query_memory_telemetry();
         std::cout << "[Stage 1/5] Scene Load: load_ms=" << load_ms
                   << " parse_ms=" << loaded.stats.parse_ms
                   << " vram_mib=" << s1_mem.vram_usage_mib
-                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_vram_mib=" << s1_mem.vram_usage_mib
                   << " peak_rss_mib=" << s1_mem.peak_rss_mib << '\n'
                   << std::flush;
         std::cerr << "ERROR: Failed to load USD stage '"
@@ -2519,11 +2460,11 @@ int main(int argc, char **argv) {
         std::chrono::duration<double, std::milli>(t_load1 - t_load0).count();
     report_cpu("load", cpu_load0, load_ms);
     {
-        const TelemetryMem s1_mem = vram_monitor.sample_now();
+        const TelemetryMem s1_mem = query_memory_telemetry();
         std::cout << "[Stage 1/5] Scene Load: load_ms=" << load_ms
                   << " parse_ms=" << loaded.stats.parse_ms
                   << " vram_mib=" << s1_mem.vram_usage_mib
-                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_vram_mib=" << s1_mem.vram_usage_mib
                   << " peak_rss_mib=" << s1_mem.peak_rss_mib << '\n'
                   << std::flush;
     }
@@ -2646,9 +2587,9 @@ int main(int argc, char **argv) {
     apply_psycles_env_overrides(backend_opts);
 
     const auto t_dev0 = std::chrono::steady_clock::now();
-    luisa::compute::Context context{argv[0]};
-    auto device = context.create_device(args.backend);
-    LuisaPathTracerBackend backend{std::move(device), backend_opts};
+    auto device = args.devices.create_device(argv[0]);
+    VramPeakMonitor vram_monitor{device, args.out_exr};
+    LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, backend_opts};
     const auto t_dev1 = std::chrono::steady_clock::now();
     const double device_init_ms =
         std::chrono::duration<double, std::milli>(t_dev1 - t_dev0).count();
@@ -2915,7 +2856,7 @@ int ViewRenderer::render(const CliArgs &args, bool last_view) {
             static_cast<std::size_t>(combined->extent.width) *
                 static_cast<std::size_t>(combined->extent.height)));
 
-    std::cout << "Render Complete: backend=" << args.backend
+    std::cout << "Render Complete: backend=" << args.devices.backend
               << " scheduler=" << args.scheduler
               << " extent=" << combined->extent.width << "x" << combined->extent.height
               << " full_extent=" << args.width << "x" << args.height
@@ -3000,7 +2941,7 @@ int ViewRenderer::render(const CliArgs &args, bool last_view) {
     const double wall_ms =
         std::chrono::duration<double, std::milli>(t_wall1 - t_wall0).count();
     const double eff_budget_mib =
-        final_mem.has_dxgi ? final_mem.vram_budget_mib : vram_monitor.budget_mib();
+        final_mem.has_vram ? final_mem.vram_budget_mib : vram_monitor.budget_mib();
     std::cout << "[Stage 5/5] Complete: io_ms=" << io_ms
               << " wall_ms=" << wall_ms
               << " peak_vram_mib=" << vram_monitor.peak_vram_mib()

@@ -27,6 +27,8 @@
 #include <luisa/luisa-compute.h>
 #include <yyjson.h>
 
+#include "render_device_cli.h"
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -247,6 +249,9 @@ int main(int argc, char **argv) {
     std::optional<psycles::contract::CausticsMethod> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
+    psycles::examples::RenderDeviceOptions devices;
+    using Parse = psycles::examples::RenderDeviceOptions::Parse;
+    bool show_help = false;
     std::vector<char *> positional_argv;
     positional_argv.reserve(static_cast<std::size_t>(argc));
     if (argc > 0) {
@@ -254,6 +259,13 @@ int main(int argc, char **argv) {
     }
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg{argv[i]};
+        const auto device_arg = devices.parse(i, argc, argv);
+        if (device_arg == Parse::invalid) return EXIT_FAILURE;
+        if (device_arg == Parse::handled) continue;
+        if (arg == "-h" || arg == "--help") {
+            show_help = true;
+            continue;
+        }
         if (arg == "--virtual-texture-cache") {
             vt_options.enabled = true;
             continue;
@@ -968,6 +980,10 @@ int main(int argc, char **argv) {
         }
         positional_argv.push_back(argv[i]);
     }
+    // Keep the legacy positional layout for the remaining render options.
+    if (!devices.backend.empty() && !devices.list_devices && positional_argv.size() >= 3u) {
+        positional_argv.insert(positional_argv.begin() + 3, devices.backend.data());
+    }
     argc = static_cast<int>(positional_argv.size());
     argv = positional_argv.data();
     const auto program_begin = std::chrono::steady_clock::now();
@@ -1003,8 +1019,8 @@ int main(int argc, char **argv) {
         std::cout << '\n' << std::flush;
         std::fflush(stdout);
     };
-    if (argc < 3 || argc > 33) {
-      std::cerr << "usage: psycles_render_blender_scene "
+    if (show_help || (!devices.list_devices && (argc < 3 || argc > 33))) {
+      (show_help ? std::cout : std::cerr) << "usage: psycles_render_blender_scene "
                    "<export-directory> <output.ppm> "
                    "[backend=fallback] [width] [height] [samples] "
                    "[host-progressive-chunk=0] "
@@ -1029,12 +1045,20 @@ int main(int argc, char **argv) {
                    "[wavefront-graph-refill-threshold=0] "
                    "[fast-math=1] "
                    "[wavefront-frame-capacity=1048576] "
-                   "[surface-closure-count-histogram.json|-]\n";
-      return EXIT_FAILURE;
+                   "[surface-closure-count-histogram.json|-]\n"
+                   "  --backend <name>          Alternative to the positional backend.\n"
+                << psycles::examples::device_help;
+      return show_help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
+    if (devices.backend.empty() && argc > 3 &&
+        devices.set_backend(argv[3]) == Parse::invalid) return EXIT_FAILURE;
+    if (devices.backend.empty()) devices.backend = "fallback";
+    const auto backend_name = std::string_view{devices.backend};
+    enforce_vulkan_native_xir_spirv(backend_name);
+    if (!devices.prepare(argv[0])) return EXIT_FAILURE;
+    if (devices.list_devices) return EXIT_SUCCESS;
     const auto bundle = std::filesystem::path{argv[1]};
     const auto output = std::filesystem::path{argv[2]};
-  const auto backend_name = std::string_view{argc > 3 ? argv[3] : "fallback"};
 
     emit_phase("start", "backend=" + std::string{backend_name});
     const auto load_begin = std::chrono::steady_clock::now();
@@ -1424,10 +1448,8 @@ int main(int argc, char **argv) {
             .sink = surface_closure_count_histogram_sink};
   }
 
-    enforce_vulkan_native_xir_spirv(backend_name);
     const auto device_begin = std::chrono::steady_clock::now();
-    luisa::compute::Context context{argv[0]};
-    auto device = context.create_device(backend_name);
+    auto device = devices.create_device(argv[0]);
     const auto device_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       device_begin)

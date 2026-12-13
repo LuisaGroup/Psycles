@@ -54,8 +54,19 @@ struct OocImportCapacity {
 };
 
 [[nodiscard]] OocImportCapacity ooc_import_capacity(
-    std::uint64_t peak_budget, std::uint64_t current_budget,
+    std::uint64_t peak_budget, std::optional<std::uint64_t> current_budget,
     std::uint64_t current_usage, std::uint64_t cache_budget) noexcept;
+
+// Archive metadata describes the native deserialized AS. The backend allocates
+// a separate resource per mesh, so round each one before summing the charges.
+[[nodiscard]] constexpr std::optional<std::uint64_t> ooc_blas_charge(
+    std::uint64_t unpacked, std::uint64_t alignment) noexcept {
+  if (!alignment || (alignment & (alignment - 1u)) ||
+      unpacked > UINT64_MAX - (alignment - 1u)) {
+    return std::nullopt;
+  }
+  return (unpacked + (alignment - 1u)) & ~(alignment - 1u);
+}
 
 struct OocAccelCacheStats {
   std::uint64_t total_geometries{0ull};
@@ -78,6 +89,9 @@ struct OocAccelCacheStats {
   std::uint64_t tlas_rebuilds{0ull};
   std::uint64_t total_archive_bytes_on_disk{0ull};
   std::uint64_t total_unpacked_blas_bytes{0ull};
+  std::uint64_t blas_allocation_alignment{1ull};
+  std::uint64_t total_charged_blas_bytes{0ull};
+  // Current and peak residency use the same per-resource charge as admission.
   std::uint64_t resident_blas_bytes{0ull};
   std::uint64_t peak_resident_blas_bytes{0ull};
   std::uint64_t gpu_budget_bytes{0ull};
@@ -100,12 +114,18 @@ struct OocAccelCacheStats {
   [[nodiscard]] std::string stats_json() const;
 };
 
-void query_os_local_vram(std::uint64_t &out_usage_bytes,
-                         std::uint64_t &out_budget_bytes) noexcept;
-[[nodiscard]] bool query_vulkan_render_budget(luisa::compute::Device &device,
-                                              std::uint64_t &local_available,
-                                              std::uint64_t &nonlocal_available);
-void trace_vram(std::string_view phase,
+bool query_os_local_vram(const luisa::compute::Device &device, std::uint64_t &usage,
+                         std::uint64_t &budget) noexcept;
+struct GeometryMemoryBudget {
+  std::uint64_t adapter_luid{};
+  std::uint64_t local_usage{};
+  std::uint64_t local_budget{};
+  std::uint64_t local_available{};
+  std::uint64_t host_available{};
+};
+[[nodiscard]] bool query_geometry_budget(
+    const luisa::compute::Device &device, GeometryMemoryBudget &out) noexcept;
+void trace_vram(const luisa::compute::Device &device, std::string_view phase,
                 luisa::compute::Stream *stream = nullptr);
 
 class OocAccelCache final : public std::enable_shared_from_this<OocAccelCache> {

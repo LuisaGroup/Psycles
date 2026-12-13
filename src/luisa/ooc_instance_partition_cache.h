@@ -58,6 +58,7 @@ struct OocInstancePartitionStats {
   std::uint64_t demand_batches{0ull};
   std::uint64_t aux_miss_batches{0ull};
   std::uint64_t instances_uploaded{0ull};
+  std::uint64_t portable_record_capacity{}; // One real page per slot without a native size query.
   std::uint32_t peak_slot_instances{0u};
   double tlas_build_ms{0.0};
 

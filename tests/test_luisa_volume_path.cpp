@@ -852,7 +852,7 @@ render_direct_fixture(
         if (stats.total_geometries != 7u || stats.required_resident_geometries != 1u ||
             stats.initial_resident_geometries != 1u || stats.demand_service_passes < 6u ||
             stats.evictions == 0u || stats.blas_imports < 7u ||
-            stats.peak_resident_blas_bytes * 2u >= stats.total_unpacked_blas_bytes) {
+            stats.peak_resident_blas_bytes * 2u >= stats.total_charged_blas_bytes) {
             std::cerr << label << " did not exercise bounded inline shadow paging\n";
             return false;
         }

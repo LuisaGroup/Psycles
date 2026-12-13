@@ -2005,9 +2005,14 @@ public:
       const UInt cap = storage_capacity;
       UInt packed_state = 0u;
       const bool cpu_occluded_shadow = is_cpu_scene(scene);
+      // Every triangle in this traversal is non-opaque. The callback can
+      // report a blocker directly, without consuming the final committed hit.
+      // This keeps HIP on its synchronous multi-hit path: the resumable
+      // post-state path drops transparent candidates in layered shadows.
+      const bool explicit_block = has_ooc_proxies || scene->device.backend_name() == "hip";
       const auto commit_and_terminate_summary =
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
-            if (has_ooc_proxies) {
+            if (explicit_block) {
               packed_state |= (1u << 5u);
               if (cpu_occluded_shadow) {
                 candidate.commit();
@@ -2085,7 +2090,7 @@ public:
                         candidate_rec->distance = hit->committed_ray_t;
                         candidate_rec->barycentric = hit->bary;
                         storage.write(inv, cur_count, candidate_rec, cap);
-                        if (has_ooc_proxies) {
+                        if (explicit_block) {
                           packed_state = (packed_state & 0x38u) |
                                          (cur_count + 1u) | (next_total << 6u);
                         } else {
@@ -2098,7 +2103,7 @@ public:
               };
             };
         Var<ShadowIntersectionSummaryCall> result;
-        if (has_ooc_proxies) {
+        if (explicit_block) {
           const auto ignored =
               scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
                   .on_surface_candidate(handle_bounded_summary)
@@ -2225,7 +2230,7 @@ public:
             };
           };
       Var<ShadowIntersectionSummaryCall> result;
-      if (has_ooc_proxies) {
+      if (explicit_block) {
         const auto ignored =
             scene->accel->traverse(ray, {.visibility_mask = visibility_mask})
                   .on_surface_candidate(handle_transparent_summary)

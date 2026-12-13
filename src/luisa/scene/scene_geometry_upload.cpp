@@ -37,7 +37,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
         state.stream.emplace(data->device.create_stream());
     };
-    trace_vram("geom_upload_start", state.stream ? &(*state.stream) : nullptr);
+    trace_vram(data->device, "geom_upload_start", state.stream ? &(*state.stream) : nullptr);
     const bool apply_static_mesh_bvh =
         state.delta_state->apply_static_mesh_bvh;
 
@@ -668,7 +668,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         return false;
     }
     reset_upload_stream();
-    trace_vram("mesh_attrs_uploaded", nullptr);
+    trace_vram(data->device, "mesh_attrs_uploaded", nullptr);
 
     auto run_ooc_build_and_archive = [&]() {
         if (!ooc_cache || data->geometries.empty()) {
@@ -716,9 +716,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                         up.triangles.empty() ? nullptr : up.triangles.data()};
             });
         ooc_cache->build_and_archive_all(*data, *state.stream, inits);
-        trace_vram("ooc_build_and_archive_done", nullptr);
+        trace_vram(data->device, "ooc_build_and_archive_done", nullptr);
         reset_upload_stream();
-        trace_vram("ooc_after_stream_reset", nullptr);
+        trace_vram(data->device, "ooc_after_stream_reset", nullptr);
         if (defer_ooc_mesh_buffers) {
             std::uint64_t fallback_copy_bytes = 0u;
             for (std::size_t entry_idx = 0u; entry_idx < mesh_entries.size();
@@ -764,7 +764,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             if (fallback_copy_bytes > 0u) {
                 reset_upload_stream();
             }
-            trace_vram("ooc_released_redundant_mesh_buffers", nullptr);
+            trace_vram(data->device, "ooc_released_redundant_mesh_buffers", nullptr);
         } else if (can_release_redundant_mesh_buffers) {
             for (std::size_t entry_idx = 0u; entry_idx < mesh_entries.size();
                  ++entry_idx) {
@@ -789,7 +789,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 res.triangle_smooth = {};
                 res.cycles_intersection_positions.reset();
             }
-            trace_vram("ooc_released_redundant_mesh_buffers", nullptr);
+            trace_vram(data->device, "ooc_released_redundant_mesh_buffers", nullptr);
         }
     };
 
@@ -811,7 +811,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         return false;
     }
     reset_upload_stream();
-    trace_vram("curves_uploaded", nullptr);
+    trace_vram(data->device, "curves_uploaded", nullptr);
 
     if (!defer_ooc_mesh_buffers) {
         const auto displacement = MeshDisplacementSceneComponent{}.build(
@@ -834,7 +834,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         // release build scratch buffers prior to TLAS allocation.
         *state.stream << synchronize();
     }
-    trace_vram("geom_upload_post_sync", nullptr);
+    trace_vram(data->device, "geom_upload_post_sync", nullptr);
     data->blas_build_count = 1u;
 
     std::string cycles_svm_geometry_diagnostic;
@@ -850,10 +850,10 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         diagnose(state.diagnostics, std::move(cycles_svm_geometry_diagnostic));
         return false;
     }
-    trace_vram("svm_buffers_created", state.stream ? &(*state.stream) : nullptr);
+    trace_vram(data->device, "svm_buffers_created", state.stream ? &(*state.stream) : nullptr);
     upload_cycles_svm_scene_runtime(*state.stream, *data->cycles_svm);
     reset_upload_stream();
-    trace_vram("svm_scene_uploaded", nullptr);
+    trace_vram(data->device, "svm_scene_uploaded", nullptr);
     data->has_dispersive_materials =
         data->cycles_svm && data->cycles_svm->has_dispersive_materials;
     initialize_caustics_shader_masks(*data);

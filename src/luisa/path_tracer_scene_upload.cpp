@@ -843,7 +843,7 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
         scene->ooc_instance_partition_cache->upload_device_tables(stream);
     }
     stream << scene->texture_heap.update() << scene->heap.update();
-    trace_vram("tables_uploaded_pre_tlas", &stream);
+    trace_vram(scene->device, "tables_uploaded_pre_tlas", &stream);
     stream << scene->accel.build();
     if (scene->subsurface_accel) {
         stream << scene->subsurface_accel->build();
@@ -855,7 +855,7 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
         stream << scene->volume_boundary_accel->build();
     }
     stream << synchronize();
-    trace_vram("tlas_build_done", nullptr);
+    trace_vram(scene->device, "tlas_build_done", nullptr);
     return {};
 }
 

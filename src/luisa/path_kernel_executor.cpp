@@ -835,9 +835,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
     }
     if (!ooc_active && path.scene && path.scene->ooc_accel_cache &&
         path.scene->ooc_accel_cache->has_ooc_geometries()) {
-        trace_vram("pre_ensure_all_resident_eager", nullptr);
+        trace_vram(device, "pre_ensure_all_resident_eager", nullptr);
         path.scene->ooc_accel_cache->ensure_all_resident_eager(*path.scene);
-        trace_vram("post_ensure_all_resident_eager", nullptr);
+        trace_vram(device, "post_ensure_all_resident_eager", nullptr);
     }
     const auto watchdog_limit =
         backend_watchdog_max_pixel_samples(device.backend_name());

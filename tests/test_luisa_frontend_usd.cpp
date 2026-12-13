@@ -2568,8 +2568,7 @@ def Xform "World"
             part_opts.pi_partition_max_insts_per_cell = 4u;
 
             const auto unp_res = unpart_usd.load_usd_file(part_usda, base_part_opts);
-            // On backends without the Vulkan subpage fixture, reconcile the
-            // authored placements against the same coarse scene we render.
+            // Also reconcile the coarse control independently on DX and HIP.
             const auto coarse_manifest = tmp_dir / "coarse_reconcile.json";
             if (backend != "vk") part_opts.reconcile_json_path = coarse_manifest.string();
             const auto prt_res = part_usd.load_usd_file(part_usda, part_opts);
@@ -3033,8 +3032,8 @@ def Xform "World"
                    "Test I Parity B expected >=4 distinct ObjectInfo.Random levels across instances, got " +
                        std::to_string(distinct_r.size()));
 
-            // The subpage planner queries native Vulkan TLAS sizes.
-            if (backend == "vk") {
+            // Exercise the same page cursor with both native and portable residency.
+            {
                 // Place the coarse split between the visible left and right clusters.
                 // Page identifiers can be permuted independently of record ranges.
                 const auto expanded_path = tmp_dir / "test_partition_subpages.usda";
@@ -3097,7 +3096,7 @@ def Xform "World"
                 const auto *host_mode = std::getenv("PSYCLES_OOC_PART_HOST_AS");
                 const auto *host_limit = std::getenv("PSYCLES_OOC_PART_HOST_LIMIT_MIB");
                 const bool force_fallback = host_limit && std::string_view{host_limit} == "0";
-                const bool mapped_as = host_mode && std::string_view{host_mode} == "1" && !force_fallback;
+                const bool mapped_as = backend == "vk" && host_mode && std::string_view{host_mode} == "1" && !force_fallback;
                 auto run_subpages = [&](LuisaPathTracerBackend &rt, const SceneSnapshot &snapshot,
                                         std::uint32_t expected_banks = 1u) {
                     auto compiled = rt.compile_scene(snapshot);
@@ -3123,10 +3122,20 @@ def Xform "World"
                                    parse_json_u64_field(*stats, "evictions") > 0u,
                                    "Subpage fixture did not use dynamic paging with forced evictions");
                         }
+                        expect(parse_json_u64_field(*stats, "physical_banks") == expected_banks,
+                               "Unexpected number of subpage banks");
                         const auto reserved = parse_json_u64_field(*stats, "reserved_bytes");
-                        expect(parse_json_u64_field(*stats, "physical_banks") == expected_banks && reserved > 0u &&
-                                   reserved <= parse_json_u64_field(*stats, "coarse_budget_bytes"),
-                               "Subpage fixture exceeded its original bank budget");
+                        if (backend == "vk") {
+                            expect(reserved > 0u && reserved <= parse_json_u64_field(*stats, "coarse_budget_bytes"),
+                                   "Subpage fixture exceeded its original bank budget");
+                        } else {
+                            const auto capacity = parse_json_u64_field(*stats, "portable_record_capacity");
+                            expect(reserved == 0u && capacity > 0u && capacity <= 128ull * expected_banks &&
+                                   parse_json_u64_field(*stats, "active_slots") == expected_banks &&
+                                   parse_json_u64_field(*stats, "peak_slot_instances") <= 128u &&
+                                   parse_json_u64_field(*stats, "loads") > expected_banks,
+                                   "Portable subpages must stay within the requested slot and record limits");
+                        }
                     }
                     return pixels;
                 };

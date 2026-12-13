@@ -218,17 +218,6 @@ public:
 
 } // namespace
 
-bool query_vulkan_render_budget(luisa::compute::Device &device, std::uint64_t &local_available,
-                                std::uint64_t &nonlocal_available) {
-  local_available = nonlocal_available = 0;
-#ifdef PSYCLES_PARTITION_VK_SIZES
-  return PartitionVkHostAs::query_budget(device, local_available, nonlocal_available);
-#else
-  (void)device;
-  return false;
-#endif
-}
-
 CurveBlasStats curve_blas_stats(luisa::compute::Device &device,
                                 std::span<const std::uint64_t> handles) {
   CurveBlasStats result{};
@@ -294,6 +283,7 @@ std::string OocInstancePartitionStats::stats_json() const {
      << ",\"active_slots\":" << active_slots
      << ",\"physical_banks\":" << physical_banks
      << ",\"page_max_records\":" << page_max_records
+     << ",\"portable_record_capacity\":" << portable_record_capacity
      << ",\"coarse_budget_bytes\":" << coarse_budget_bytes
      << ",\"reserved_bytes\":" << reserved_bytes
      << ",\"fixed_bytes\":" << fixed_bytes
@@ -527,6 +517,7 @@ struct OocInstancePartitionCache::Impl {
   luisa::compute::Accel proxy_accel;
 
   luisa::vector<SlotState> slots;
+  bool portable_pages{};
   bool mapped_banks{};
   bool use_bank_mask{};
   bool export_heat{};
@@ -613,6 +604,19 @@ struct OocInstancePartitionCache::Impl {
       dst.packed_max[2] = bmax.z;
     }
 
+    // DXR descriptors and HIPRT hardware traversal expose 24-bit indices.
+    // Reject unrepresentable input before submitting any truncated identity.
+    if (device.backend_name() == "dx" || device.backend_name() == "hip") {
+      LUISA_ASSERT(max_cell_records <= (1u << 24u),
+                   "Partition exceeds the 24-bit instance range. Use smaller partition pages.");
+      if (device.backend_name() == "dx") {
+        for (const auto &tpl : templates) {
+          LUISA_ASSERT(tpl.template_object_index < (1u << 24u),
+                       "Partition template index {} exceeds the DXR instance ID range.", tpl.template_object_index);
+        }
+      }
+    }
+
     const auto *use_lives = std::getenv("PSYCLES_OOC_PART_PAGE_LIFETIMES");
     const bool measure_page_lifetimes = telemetry && use_lives && std::string_view{use_lives} == "1";
     physical_banks = active_slots;
@@ -622,12 +626,20 @@ struct OocInstancePartitionCache::Impl {
         return v && std::string_view{v} == "1";
       };
       physical_banks = std::min(physical_banks, partition_set->coarse_cell_count);
+#ifdef PSYCLES_PARTITION_VK_SIZES
+      portable_pages = device.backend_name() != "vk";
+#else
+      portable_pages = true;
+#endif
       const auto plan = [&](std::uint64_t host_records) {
         return plan_partition_pages(device, partition_set->coarse_cell_count,
             partition_set->coarse_max_records, physical_banks, cell_count, max_cell_records,
             measure_page_lifetimes, host_records);
       };
-      if (enabled("PSYCLES_OOC_PART_HOST_AS")) {
+      if (portable_pages && (enabled("PSYCLES_OOC_PART_HOST_AS") || enabled("PSYCLES_OOC_PART_VK_DIRECT"))) {
+        LUISA_WARNING("Native Vulkan partition builds unavailable on this device. Using dynamic page builds.");
+      }
+      if (!portable_pages && enabled("PSYCLES_OOC_PART_HOST_AS")) {
 #ifdef PSYCLES_PARTITION_VK_SIZES
         if (enabled("PSYCLES_OOC_PART_VK_DIRECT") || enabled("PSYCLES_OOC_PART_MERGED_DEMAND")) {
           LUISA_WARNING("Host partition TLAS incompatible with direct updates or merged demand.");
@@ -648,7 +660,13 @@ struct OocInstancePartitionCache::Impl {
 #endif
         if (!mapped_banks) { LUISA_WARNING("Host partition TLAS unavailable, using dynamic partition paging."); }
       }
-      if (!mapped_banks) { page_budget = plan(0u); }
+      if (portable_pages) {
+        // Bound each slot by a single real page, retaining proxy traversal
+        // and the exact page cursor even without native TLAS size queries.
+        page_budget.banks = page_budget.slots = physical_banks;
+      } else if (!mapped_banks) {
+        page_budget = plan(0u);
+      }
       physical_banks = page_budget.banks;
       active_slots = page_budget.slots;
       if (enabled("PSYCLES_OOC_PART_BANK_MASK")) {
@@ -672,17 +690,24 @@ struct OocInstancePartitionCache::Impl {
           LUISA_WARNING("Bank mask requires immutable mapped residency, 1-32 banks and space for telemetry. Using page traversal.");
         }
       }
-      previous_cells.resize(active_slots, ooc_part_invalid_id);
-      bank_built.resize(physical_banks, false);
-      stats.coarse_budget_bytes = page_budget.coarse_bytes;
-      stats.reserved_bytes = page_budget.reserved_bytes;
-      stats.fixed_bytes = page_budget.fixed_bytes;
-      stats.build_scratch_bytes = page_budget.scratch_bytes;
-      stats.upload_reserve_bytes = page_budget.upload_bytes;
-      LUISA_INFO("Exact partition subpages: {} pages of at most {} records, {} resident in {} banks, "
-                 "reserved {}/{} bytes including build scratch and uploads, updates {}.",
-                 cell_count, max_cell_records, active_slots, physical_banks, page_budget.reserved_bytes,
-                 page_budget.coarse_bytes, page_budget.allow_update);
+      if (portable_pages) {
+        stats.portable_record_capacity = std::uint64_t{active_slots} * max_cell_records;
+        LUISA_INFO("Exact partition subpages: {} pages of at most {} records, {} resident slots, "
+                   "capacity {} records (native TLAS byte budget unavailable).",
+                   cell_count, max_cell_records, active_slots, stats.portable_record_capacity);
+      } else {
+        previous_cells.resize(active_slots, ooc_part_invalid_id);
+        bank_built.resize(physical_banks, false);
+        stats.coarse_budget_bytes = page_budget.coarse_bytes;
+        stats.reserved_bytes = page_budget.reserved_bytes;
+        stats.fixed_bytes = page_budget.fixed_bytes;
+        stats.build_scratch_bytes = page_budget.scratch_bytes;
+        stats.upload_reserve_bytes = page_budget.upload_bytes;
+        LUISA_INFO("Exact partition subpages: {} pages of at most {} records, {} resident in {} banks, "
+                   "reserved {}/{} bytes including build scratch and uploads, updates {}.",
+                   cell_count, max_cell_records, active_slots, physical_banks, page_budget.reserved_bytes,
+                   page_budget.coarse_bytes, page_budget.allow_update);
+      }
     }
 
     if (telemetry) {
@@ -1007,7 +1032,7 @@ struct OocInstancePartitionCache::Impl {
       for (std::uint32_t b = 0; b < physical_banks; ++b) {
         encode_slot_build(slots[b], ooc_part_invalid_id, cmds);
       }
-    } else if (paged()) {
+    } else if (paged() && !portable_pages) {
       flush_page_banks(cmds);
     } else {
       for (auto &slot : slots) {
@@ -1033,7 +1058,7 @@ struct OocInstancePartitionCache::Impl {
       ++stats.evictions;
     }
 
-    if (!paged()) { encode_slot_build(st, cell_idx, cmds); }
+    if (!paged() || portable_pages) { encode_slot_build(st, cell_idx, cmds); }
     const auto count = partition_set->cells[cell_idx].record_count;
 
     st.loaded_cell = cell_idx;
@@ -1051,7 +1076,7 @@ struct OocInstancePartitionCache::Impl {
 #ifdef PSYCLES_PARTITION_VK_SIZES
     if (direct_pages) { direct_pages->validate(stream, {templates.data(), templates.size()}); }
 #endif
-    if (paged() && !mapped_banks) { flush_page_banks(cmds); }
+    if (paged() && !portable_pages && !mapped_banks) { flush_page_banks(cmds); }
     cmds << cell_to_slot_gpu.copy_from(cell_to_slot_host.data())
          << resident_flags_gpu.copy_from(resident_flags_host.data());
   }
@@ -1196,7 +1221,7 @@ struct OocInstancePartitionCache::Impl {
     LUISA_ASSERT(pinned && pinned->device() == device.impl() && active_slots == cell_count &&
                  starts.size() == physical_banks + 1u, "Invalid Vulkan mapped partition configuration.");
     std::uint64_t local_before{}, local_after{}, os_budget{};
-    query_os_local_vram(local_before, os_budget);
+    query_os_local_vram(device, local_before, os_budget);
     for (std::uint32_t b = 0; b < physical_banks; ++b) {
       handles.push_back(slots[b].accel.handle());
       const auto count = starts[b + 1u] - starts[b];
@@ -1240,7 +1265,7 @@ struct OocInstancePartitionCache::Impl {
                host_as->local_allocated_bytes, stats.host_as_bytes, hot_local_cap);
     stats.host_as_scratch_bytes = host_as->scratch_bytes;
     stats.host_as_input_bytes = host_as->input_bytes;
-    query_os_local_vram(local_after, os_budget);
+    query_os_local_vram(device, local_after, os_budget);
     if (local_before && local_after) {
       const auto growth = local_after - std::min(local_after, local_before);
       LUISA_INFO("Host TLAS observed local heap growth={} bytes, unused partition allowance={} bytes.",
@@ -1257,7 +1282,7 @@ struct OocInstancePartitionCache::Impl {
 
   void submit_preload_locked(luisa::compute::Stream &stream, luisa::compute::CommandList &cmds) {
     const auto *request = std::getenv("PSYCLES_OOC_PART_VK_DIRECT");
-    if (paged() && request && std::string_view{request} == "1") {
+    if (paged() && !portable_pages && request && std::string_view{request} == "1") {
 #ifdef PSYCLES_PARTITION_VK_SIZES
       if (!direct_pages) {
         // The Vulkan stream keeps its scratch arena even after synchronize().

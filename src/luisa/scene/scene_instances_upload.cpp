@@ -90,7 +90,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         *state.stream << synchronize();
         state.stream.reset();
         state.stream.emplace(data->device.create_stream());
-        trace_vram("ooc_prepare_initial_residency", nullptr);
+        trace_vram(data->device, "ooc_prepare_initial_residency", nullptr);
     }
     using Clock = std::chrono::steady_clock;
     const auto elapsed_ms = [](Clock::time_point start, Clock::time_point end) {
@@ -590,7 +590,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 elapsed_ms(templates_done, cache_ready), elapsed_ms(cache_ready, done),
                 elapsed_ms(instance_start, done));
         }
-        trace_vram("ooc_part_preload_initial", nullptr);
+        trace_vram(data->device, "ooc_part_preload_initial", nullptr);
     }
 
     upload_caustics_caster_buffers(state);
@@ -628,7 +628,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             false,
             0u);
     }
-    trace_vram("instances_emplaced", nullptr);
+    trace_vram(data->device, "instances_emplaced", nullptr);
     return true;
 }
 

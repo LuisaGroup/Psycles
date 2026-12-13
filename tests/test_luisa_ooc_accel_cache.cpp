@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <luisa/runtime/rhi/device_memory_info.h>
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
@@ -564,6 +565,14 @@ void verify_parity(std::string_view label, const RenderOutcome &ref,
 
 int main(int argc, char **argv) {
   try {
+    using b::detail::ooc_blas_charge;
+    constexpr std::uint64_t placement = 64ull << 10u;
+    static_assert(ooc_blas_charge(1, placement) == placement &&
+                  ooc_blas_charge(placement, placement) == placement &&
+                  ooc_blas_charge(placement + 1, placement) == 2 * placement &&
+                  ooc_blas_charge(UINT64_MAX, 1) == UINT64_MAX &&
+                  !ooc_blas_charge(UINT64_MAX, placement) &&
+                  !ooc_blas_charge(1, 0) && !ooc_blas_charge(1, 3));
     test_partition_heat();
     if (argc == 2 && std::string_view{argv[1]} == "--partition-heat-only") {
       std::cout << "Partition heat CPU tests passed\n";
@@ -585,7 +594,13 @@ int main(int argc, char **argv) {
           15419u * mib, 384u * mib, 375u * mib, 1024u * mib);
       require(low.os_hard_cap == 0ull && low.step_import_cap == 0ull,
               "low WDDM budget wrapped its available capacity");
-      const auto unknown = b::detail::ooc_import_capacity(0u, 0u, 0u, 64u * mib);
+      for (const auto peak : {0u, 8192u}) {
+        const auto zero = b::detail::ooc_import_capacity(
+            peak * mib, 0u, 1024u * mib, 64u * mib);
+        require(zero.os_hard_cap == 0ull && zero.step_import_cap == 0ull,
+                "explicit zero WDDM budget treated as missing");
+      }
+      const auto unknown = b::detail::ooc_import_capacity(0u, std::nullopt, 0u, 64u * mib);
       require(!unknown.os_hard_cap && unknown.step_import_cap == 64u * mib,
               "unknown WDDM budget ignored the configured cache budget");
     }
@@ -608,6 +623,20 @@ int main(int argc, char **argv) {
     const auto ref_multi = run_render(
         device, multi_scene, b::LuisaPathScheduler::wavefront_staged, {});
 
+    const auto alignment = backend_name == "dx" ? placement : 1ull;
+    if (backend_name == "dx" || backend_name == "hip" || backend_name == "vk") {
+      const auto memory = device.query<luisa::compute::DeviceMemoryInfo>();
+      if (memory) { std::cout << "  [Device memory] " << memory->encode().c_str() << '\n'; }
+      if (backend_name == "dx") {
+        require(memory && memory->blas_allocation_alignment_bytes == placement,
+                "DX archive allocation alignment query must match resource placement");
+      } else if (backend_name == "hip") {
+        require(memory && memory->total_bytes && memory->free_bytes &&
+                    *memory->total_bytes > 0u && *memory->free_bytes <= *memory->total_bytes,
+                "HIP memory query must return valid runtime byte counts");
+      }
+    }
+    std::uint64_t cold_unpacked{}, cold_charged{};
     // Test 1: Bounded-VRAM disk streaming parity on wavefront-staged.
     {
       b::LuisaOocAccelCacheOptions opts{};
@@ -634,6 +663,16 @@ int main(int argc, char **argv) {
               "Test 1: expected cold builds + exports == 10");
       require(ooc.stats.blas_imports > 0ull && ooc.stats.evictions > 0ull,
               "Test 1: expected dynamic imports and evictions under tiny budget");
+      cold_unpacked = ooc.stats.total_unpacked_blas_bytes;
+      cold_charged = ooc.stats.total_charged_blas_bytes;
+      require(ooc.stats.blas_allocation_alignment == alignment && cold_unpacked > 0u &&
+                  cold_charged >= cold_unpacked &&
+                  cold_charged - cold_unpacked <= ooc.stats.total_geometries * (alignment - 1u) &&
+                  cold_charged % alignment == 0u &&
+                  ooc.stats.resident_blas_bytes % alignment == 0u &&
+                  ooc.stats.peak_resident_blas_bytes % alignment == 0u &&
+                  ooc.stats.peak_resident_blas_bytes <= cold_charged,
+              "Test 1: BLAS charge inconsistent with per-resource alignment");
       verify_parity("Test 1 Disk Cold", ref_multi, ooc, is_cpu_embree);
     }
 
@@ -659,6 +698,9 @@ int main(int argc, char **argv) {
               "Test 2: expected 10 disk archive cache hits with 0 builds");
       require(warm.stats.blas_imports > 0ull && warm.stats.evictions > 0ull,
               "Test 2: expected imports and evictions on warm start");
+      require(warm.stats.total_unpacked_blas_bytes == cold_unpacked &&
+                  warm.stats.total_charged_blas_bytes == cold_charged,
+              "Test 2: BLAS raw size or residency charge changed on archive reload");
       verify_parity("Test 2 Disk Warm", ref_multi, warm, is_cpu_embree);
     }
 
@@ -803,7 +845,9 @@ int main(int argc, char **argv) {
       verify_parity("Test 6 Megakernel Warm", ref_multi, mega, is_cpu_embree);
     }
 
-    if (backend_name == "vk") {
+    const bool test_partition_traversal =
+        backend_name == "vk" || backend_name == "dx" || backend_name == "hip";
+    if (test_partition_traversal) {
       // The center tile lives only in a partition Sub-TLAS. Its raw BLAS handle
       // must remain valid even with auxiliary pins disabled and cache eviction.
       auto scene = multi_scene;
@@ -828,7 +872,7 @@ int main(int argc, char **argv) {
       verify_parity("Test 7 Required Partition Template", ref_multi, result, false);
     }
 
-    if (backend_name == "vk") {
+    if (test_partition_traversal) {
       // A single wave tests a working set larger than the cache. This keeps
       // repeat requests from separate admissions out of the footprint proof.
       constexpr auto scheduler = b::LuisaPathScheduler::wavefront_staged;
@@ -837,21 +881,25 @@ int main(int argc, char **argv) {
       std::erase_if(clear.instances, [](const auto &entry) { return entry.first != c::InstanceId{1u}; });
       const auto lit = run_render(device, clear, scheduler, {}, 32u, 1u, 1u, 0u, 1024u);
       const auto eager = run_render(device, scene, scheduler, {}, 32u, 1u, 1u, 0u, 1024u);
-      std::array<std::size_t, 4u> regions{};
-      for (std::size_t p = 0u; p < eager.pixels.size(); p += 4u) {
-        if (lit.pixels[p] < 1e-3f) continue;
-        // Linear green transmittance through one sheet is 0.8. Six hits
-        // necessarily span two Cycles four-hit shadow batches.
-        const float ratio = eager.pixels[p + 1u] / lit.pixels[p + 1u];
-        if (ratio < 0.001f) ++regions[0];
-        if (std::abs(ratio - 1.0f) < 0.01f) ++regions[1];
-        if (std::abs(ratio - std::pow(0.8f, 3)) < 0.01f) ++regions[2];
-        if (std::abs(ratio - std::pow(0.8f, 6)) < 0.01f) ++regions[3];
-      }
-      std::cout << "  [Test 8 shadow regions] blocked=" << regions[0] << " holes=" << regions[1]
-                << " three=" << regions[2] << " six=" << regions[3] << std::endl;
-      require(*std::min_element(regions.begin(), regions.end()) >= 24u,
-              "Test 8: eager render did not distinguish opaque, clear, three- and six-hit regions");
+      // With centered first samples, the 32x32 orthographic grid has
+      // 18 blocked columns, 8 clear columns and a 6-column tinted strip.
+      // Its top 12 rows cross three sheets and its remaining 20 cross six.
+      const auto check_regions = [&](const RenderOutcome &image, const char *label) {
+        std::array<std::size_t, 4u> regions{};
+        for (std::size_t p = 0u; p < image.pixels.size(); p += 4u) {
+          require(lit.pixels[p + 1u] > 1e-3f, "Test 8: unlit control pixel");
+          const float ratio = image.pixels[p + 1u] / lit.pixels[p + 1u];
+          if (ratio < 0.001f) ++regions[0];
+          if (std::abs(ratio - 1.0f) < 0.01f) ++regions[1];
+          if (std::abs(ratio - std::pow(0.8f, 3)) < 0.01f) ++regions[2];
+          if (std::abs(ratio - std::pow(0.8f, 6)) < 0.01f) ++regions[3];
+        }
+        std::cout << "  [Test 8 shadow regions] " << label << " blocked=" << regions[0]
+                  << " holes=" << regions[1] << " three=" << regions[2] << " six=" << regions[3] << std::endl;
+        require(regions == std::array<std::size_t, 4u>{576u, 256u, 72u, 120u},
+                "Test 8: expected exact opaque, clear, three- and six-hit regions");
+      };
+      check_regions(eager, "eager");
 
       // The opaque slab is now reachable only through the partition Sub-TLAS.
       auto &blocker = scene.instances.at(c::InstanceId{8u});
@@ -875,8 +923,9 @@ int main(int argc, char **argv) {
       std::cout << "  [Test 8 queued shadow paging] " << paged.stats.stats_json() << std::endl;
       require(paged.stats.required_resident_geometries == 1u && paged.stats.initial_resident_geometries == 1u &&
                   paged.stats.aux_service_passes >= 6u && paged.stats.evictions > 0u &&
-                  paged.stats.peak_resident_blas_bytes * 2u < paged.stats.total_unpacked_blas_bytes,
+                  paged.stats.peak_resident_blas_bytes * 2u < paged.stats.total_charged_blas_bytes,
               "Test 8: queued shadow failed to page and evict the sheets under a bounded working set");
+      check_regions(paged, "paged");
       verify_parity("Test 8 queued transparent shadow", eager, paged, false);
     }
 

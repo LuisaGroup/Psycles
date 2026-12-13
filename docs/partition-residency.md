@@ -9,9 +9,23 @@ to disable camera culling, per-instancer caps and nested prototype baking. Keep 
 
 The dynamic path supports at most 256 coarse cells. Each ray tracks completed cells and can resume after a miss. A slot count smaller than the number of cells exercises eviction. Set the cell size and count for the input before tuning the number of slots. The cache can exceed its requested mesh working set for required dependencies, so record actual peaks.
 
-## Vulkan subpages
+## Selecting a device
 
-Set a positive `--pi-partition-page-records` to split coarse cells into spatial pages. This option requires Vulkan geometry size queries. A page cursor replaces the fixed coarse cell mask. Other backends use the coarse path with the option omitted.
+Run either renderer with `--list-devices hip` or `--list-devices dx` to list the devices visible to that backend without loading a scene. Supply `--backend hip` or `--backend dx` to render. The Blender renderer also accepts its original positional backend name. Use only one form per invocation.
+
+Both renderers accept `--device-index N` for an explicit zero-based choice from the list. A HIP visibility mask changes those indices. With the index omitted, HIP prefers a processor supported by LLVM with a compiled HIPRT traversal wrapper, then a discrete GPU and more memory. Specify `HIPRT_GPU_ARCHS` at configure time if you need to limit the HIP build. Include each deployment processor in that list. DX selects a usable DXR 1.1 adapter with the most dedicated memory when available. Hardware ray tracing requires a compatible driver and backend build.
+
+## Instance subpages
+
+Set a positive `--pi-partition-page-records` to split coarse cells into spatial pages. A page cursor replaces the fixed coarse cell mask. Omitting the option keeps the coarse path.
+
+HIP and DX use one dynamic page per requested `--pi-partition-slots` slot, capped by the coarse cell count. Only the actual records of that page enter its TLAS. `portable_record_capacity` bounds the number of resident placement records. The native TLAS and scratch byte estimates are unavailable and reported as zero. Use measured device peaks for memory comparisons. Vulkan-only host banks, direct updates and bank masks fall back to ordinary dynamic builds on these backends.
+
+On Windows x64, `PSYCLES_OOC_HOST_GEOMETRY=1` also enables optional host placement of read-only geometry on HIP and DX. This requires a discrete adapter with a matching DXGI identity, mapped memory support and sufficient local and shared headroom. `PSYCLES_OOC_LOCAL_CURVE_KEYS=1` prioritizes local storage of frequently accessed control points. If the budget cannot be verified, the renderer keeps ordinary mesh paging. Compare `total_charged_blas_bytes` with `resident_blas_bytes` when checking residency. DX charges each imported BLAS at its allocation alignment. `total_unpacked_blas_bytes` still describes the archive contents.
+
+### Vulkan residency
+
+The Vulkan planner queries native acceleration structure sizes and can fit multiple page ranges into a bank within its coarse byte allowance.
 
 With `PSYCLES_OOC_PART_HOST_AS=1`, the renderer can keep all logical pages in immutable hardware TLASes on a nonlocal heap. It checks the full host footprint, including hit records and build scratch. Unsupported configurations retain the dynamic path. `PSYCLES_OOC_PART_BANK_MASK=1` combines intersected pages by hardware TLAS before traversal. This requires all pages to be resident and at most 32 banks. Logical IDs remain independent of the physical layout.
 
@@ -26,4 +40,4 @@ The hint can only change page order. A directory signature, dimensions and count
 
 ## Verification
 
-Run `psycles_luisa_frontend_usd_tests` with the backend name. Set `PSYCLES_TEST_PORTABLE_PARTITIONS=1` to include the coarse partition, off-camera shadow and Ptex offset tests on DX and HIP. Vulkan includes these tests and subpage eviction. For the optional external volume fixture, set `PSYCLES_TEST_MOANA_VDB` to a local copy of the original deep-water VDB. Run `psycles_luisa_ooc_accel_cache_tests --partition-heat-only` for the CPU planning tests.
+Run `psycles_luisa_frontend_usd_tests` with the backend name. Set `PSYCLES_TEST_PORTABLE_PARTITIONS=1` to include coarse and subpage eviction, off-camera shadow, stable placement and Ptex offset tests on DX and HIP. Vulkan includes these tests by default. For the optional external volume fixture, set `PSYCLES_TEST_MOANA_VDB` to a local copy of the original deep-water VDB. Run `psycles_luisa_ooc_accel_cache_tests --partition-heat-only` for the CPU planning tests.

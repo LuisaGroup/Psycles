@@ -704,7 +704,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             diagnose(state.diagnostics, std::move(msg));
         }
     }
-    trace_vram("vt_or_direct_ptex_initialized", &stream);
+    trace_vram(data->device, "vt_or_direct_ptex_initialized", &stream);
 
     const auto &nishita_bindings = data->cycles_svm->nishita_images;
     std::vector<luisa::vector<luisa::float4>> nishita_uploads(
@@ -857,7 +857,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     // explicit branches above: BYTE4 for decoded UNORM8 and FLOAT4 for wider
     // or generated data.
     data->may_have_packed_textures = false;
-    trace_vram("images_upload_done", &stream);
+    trace_vram(data->device, "images_upload_done", &stream);
     return true;
 }
 

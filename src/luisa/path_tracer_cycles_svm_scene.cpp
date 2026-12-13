@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -556,10 +557,16 @@ bool finalize_cycles_svm_scene_runtime(
 
   const auto &attributes = geometry_image.attributes;
   const char *tier = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
-  auto *pinned = scene->ooc_accel_cache && scene->device.backend_name() == "vk" &&
-                         tier && std::strcmp(tier, "1") == 0
+  const auto backend = scene->device.backend_name();
+  const bool requested = scene->ooc_accel_cache && tier && std::strcmp(tier, "1") == 0;
+  auto *pinned = requested
                      ? scene->device.extension<luisa::compute::PinnedMemoryExt>()
                      : nullptr;
+  if (pinned && pinned->device() != scene->device.impl()) { pinned = nullptr; }
+  if (requested && !pinned) {
+    LUISA_WARNING("Cycles host geometry: backend={} missing matching pinned memory extension", backend);
+  }
+  GeometryMemoryBudget device_budget{};
   std::uint64_t host_backed_bytes = 0ull;
   GeometryResidencyPlan placement{};
   bool local_keys = false;
@@ -567,26 +574,40 @@ bool finalize_cycles_svm_scene_runtime(
   const bool prefer_keys = key_policy && std::strcmp(key_policy, "1") == 0;
   const char *keep_local = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY");
   const bool retain_local = keep_local && std::strcmp(keep_local, "1") == 0;
-  if (pinned && pinned->device() == scene->device.impl()) {
+  if (pinned) {
     const auto &stats = scene->ooc_accel_cache->stats();
-    const auto blas = stats.total_unpacked_blas_bytes;
+    const auto blas = stats.total_charged_blas_bytes;
     const auto deficit = blas - std::min(blas, stats.gpu_budget_bytes);
     std::uint64_t local{}, host{}, usage{}, budget{};
     // Nothing to reclaim for a scene already within its mesh cache budget.
     // Require an actual host heap on this renderer's device, in addition
     // to the OS accounting used to admit the BLAS set.
     // The final pinned/eligible counts are computed only after SVM upload.
-    if (deficit && query_vulkan_render_budget(scene->device, local, host)) {
-      query_os_local_vram(usage, budget);
+    if (deficit) {
+      if (query_geometry_budget(scene->device, device_budget)) {
+        usage = device_budget.local_usage;
+        budget = device_budget.local_budget;
+        local = device_budget.local_available;
+        host = device_budget.host_available;
+        LUISA_INFO("Cycles host geometry: backend={} adapter_luid={:#x} local_usage={} "
+                   "local_budget={} local_available={} host_available={}",
+                   backend, device_budget.adapter_luid, usage, budget, local, host);
+      } else {
+        LUISA_WARNING("Cycles host geometry: backend={} could not verify device and both "
+                      "memory budgets, using standard residency", backend);
+      }
       if (usage && budget) {
         const auto incoming = blas - std::min(blas, stats.resident_blas_bytes);
         const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
                              .os_hard_cap.value_or(0);
         local = std::min(local, cap - std::min(usage, cap));
+        const bool fits_blas = local >= incoming &&
+                               local - incoming >= scene->ooc_post_geometry_reserve;
         local -= std::min(local, incoming);
         // Reserve space for remaining object tables, TLAS, VT staging and
         // wavefront queues before using local memory for smaller arrays.
         local -= std::min(local, scene->ooc_post_geometry_reserve);
+        const auto physical_allowance = local;
         // Application cap on optional local retention. Never let it enlarge
         // the device/OS allowance or relax the BLAS credit requirement.
         if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB")) {
@@ -618,8 +639,12 @@ bool finalize_cycles_svm_scene_runtime(
             geometry_bytes(geometry_image.volume_voxel_data)},
             geometry_bytes(attributes.curve_keys), deficit, local, host,
             retain_local, prefer_keys);
-        placement = access.placement;
-        local_keys = access.keep_candidate_local;
+        // The all-large-arrays plan can still leave small local arrays.
+        // Require actual capacity for those as well as the incoming BLAS.
+        if (fits_blas && access.placement.local_bytes <= physical_allowance) {
+          placement = access.placement;
+          local_keys = access.keep_candidate_local;
+        }
       }
     }
     LUISA_INFO("Cycles geometry placement: retain_local={} threshold={} mapped_bytes={} "
@@ -628,6 +653,9 @@ bool finalize_cycles_svm_scene_runtime(
                placement.local_bytes, deficit, local, host);
   }
   std::uint64_t host_backing_credit = 0;
+  const auto query_usage = [&](std::uint64_t &usage, std::uint64_t &budget) {
+    query_os_local_vram(scene->device, usage, budget);
+  };
   const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source,
                                                   bool keep_device = false) {
     if (keep_device || !pinned || !use_mapped_geometry(source, placement.host_threshold)) {
@@ -636,7 +664,9 @@ bool finalize_cycles_svm_scene_runtime(
     // These buffers are read-only for the lifetime of this scene image.
     // Initialize once before publication and preserve the exact typed layout.
     std::uint64_t before{}, before_budget{}, after{}, after_budget{};
-    query_os_local_vram(before, before_budget);
+    query_usage(before, before_budget);
+    // DX requires a write-combined UPLOAD resource (not a READBACK heap);
+    // HIP allocates mapped host memory in the rendering context.
     auto buffer = pinned->allocate_pinned_memory<T>(
         source.size(), {.write_combined = true, .prefer_host = true});
     const auto bytes = source.size() * sizeof(T);
@@ -644,11 +674,12 @@ bool finalize_cycles_svm_scene_runtime(
       throw std::runtime_error{"Invalid mapped Cycles geometry buffer"};
     }
     std::memcpy(buffer.native_handle(), source.data(), bytes);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
     pinned->flush_range(buffer.handle(), 0ull, bytes);
     host_backed_bytes += bytes;
     // PREFER_HOST is a preference. Debit measured local growth for this
     // allocation only. Local arrays never contribute any residency credit.
-    query_os_local_vram(after, after_budget);
+    query_usage(after, after_budget);
     if (before && after && before_budget && after_budget) {
       const auto growth = after - std::min(before, after);
       host_backing_credit += bytes - std::min<std::uint64_t>(bytes, growth);
@@ -674,11 +705,11 @@ bool finalize_cycles_svm_scene_runtime(
   const auto before_keys = host_backed_bytes;
   std::uint64_t before_key_usage{}, after_key_usage{}, key_budget{};
   const bool trace_keys = pinned && !attributes.curve_keys.empty();
-  if (trace_keys) { query_os_local_vram(before_key_usage, key_budget); }
+  if (trace_keys) { query_usage(before_key_usage, key_budget); }
   auto curve_key_buffer = allocate_geometry(attributes.curve_keys, local_keys);
   const bool keys_mapped = host_backed_bytes != before_keys;
   if (trace_keys) {
-    query_os_local_vram(after_key_usage, key_budget);
+    query_usage(after_key_usage, key_budget);
     LUISA_INFO("Cycles curve keys: count={} bytes={} mapped={} prefer_local={} "
                "promoted={} local_before={} local_after={} budget={}",
                attributes.curve_keys.size(), curve_key_buffer.size_bytes(),

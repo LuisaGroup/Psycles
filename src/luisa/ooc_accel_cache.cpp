@@ -15,13 +15,7 @@
 #include <luisa/runtime/command_list.h>
 #include <luisa/runtime/rtx/aabb.h>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <dxgi1_4.h>
-#endif
+#include <luisa/runtime/rhi/device_memory_info.h>
 
 #include <algorithm>
 #include <bit>
@@ -35,6 +29,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -229,7 +224,7 @@ struct CollectShaderKey {
 } // namespace
 
 OocImportCapacity ooc_import_capacity(
-    std::uint64_t peak_budget, std::uint64_t current_budget,
+    std::uint64_t peak_budget, std::optional<std::uint64_t> current_budget,
     std::uint64_t current_usage, std::uint64_t cache_budget) noexcept {
   constexpr std::uint64_t max_batch = 128ull << 20u;
   constexpr std::uint64_t peak_reserve = 2048ull << 20u;
@@ -238,16 +233,18 @@ OocImportCapacity ooc_import_capacity(
       .os_hard_cap = std::nullopt,
       .step_import_cap = cache_budget ? std::min(cache_budget, max_batch)
                                       : max_batch};
-  peak_budget = std::max(peak_budget, current_budget);
-  if (peak_budget == 0u) {
+  // A reported zero limits imports even when the previous budget was large.
+  // Only a missing report can fall back to the last known peak.
+  peak_budget = std::max(peak_budget, current_budget.value_or(0u));
+  if (!current_budget && peak_budget == 0u) {
     return capacity;
   }
   // WDDM can reduce the live budget under pressure. Keep the full allowance
   // against the peak, and separately reserve space for import/TLAS transients
   // against the live budget.
   auto cap = peak_budget - std::min(peak_budget, peak_reserve);
-  if (current_budget != 0u) {
-    cap = std::min(cap, current_budget - std::min(current_budget, live_reserve));
+  if (current_budget) {
+    cap = std::min(cap, *current_budget - std::min(*current_budget, live_reserve));
   }
   capacity.os_hard_cap = cap;
   const auto headroom = cap - std::min(cap, current_usage);
@@ -255,62 +252,44 @@ OocImportCapacity ooc_import_capacity(
   return capacity;
 }
 
-void query_os_local_vram(std::uint64_t &out_usage_bytes,
-                         std::uint64_t &out_budget_bytes) noexcept {
-#if defined(_WIN32)
-  out_usage_bytes = 0ull;
-  out_budget_bytes = 0ull;
-  HMODULE dxgi_mod = LoadLibraryW(L"dxgi.dll");
-  if (dxgi_mod == nullptr) {
-    return;
+bool query_os_local_vram(const luisa::compute::Device &device,
+                         std::uint64_t &usage, std::uint64_t &budget) noexcept {
+  usage = budget = 0;
+  if (auto info = device.query<luisa::compute::DeviceMemoryInfo>();
+      info && info->local_usage_bytes && info->local_budget_bytes) {
+    usage = *info->local_usage_bytes;
+    budget = *info->local_budget_bytes;
+    return true;
   }
-  using CreateDXGIFactory1Fn = HRESULT(WINAPI *)(REFIID, void **);
-  auto *create_factory = reinterpret_cast<CreateDXGIFactory1Fn>(
-      GetProcAddress(dxgi_mod, "CreateDXGIFactory1"));
-  if (create_factory != nullptr) {
-    IDXGIFactory4 *factory = nullptr;
-    if (SUCCEEDED(create_factory(__uuidof(IDXGIFactory4),
-                                 reinterpret_cast<void **>(&factory))) &&
-        factory != nullptr) {
-      for (UINT idx = 0u;; ++idx) {
-        IDXGIAdapter1 *adapter1 = nullptr;
-        if (factory->EnumAdapters1(idx, &adapter1) == DXGI_ERROR_NOT_FOUND) {
-          break;
-        }
-        if (adapter1 != nullptr) {
-          DXGI_ADAPTER_DESC1 desc{};
-          if (SUCCEEDED(adapter1->GetDesc1(&desc)) &&
-              (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u) {
-            IDXGIAdapter3 *adapter3 = nullptr;
-            if (SUCCEEDED(adapter1->QueryInterface(
-                    __uuidof(IDXGIAdapter3),
-                    reinterpret_cast<void **>(&adapter3))) &&
-                adapter3 != nullptr) {
-              DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-              if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(
-                      0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
-                if (info.CurrentUsage > out_usage_bytes) {
-                  out_usage_bytes = info.CurrentUsage;
-                  out_budget_bytes = info.Budget;
-                }
-              }
-              adapter3->Release();
-            }
-          }
-          adapter1->Release();
-        }
-      }
-      factory->Release();
-    }
-  }
-  FreeLibrary(dxgi_mod);
-#else
-  out_usage_bytes = 0ull;
-  out_budget_bytes = 0ull;
-#endif
+  return false;
 }
 
-void trace_vram(std::string_view phase, luisa::compute::Stream *stream) {
+bool query_geometry_budget(const luisa::compute::Device &device, GeometryMemoryBudget &out) noexcept {
+  out = {};
+  const auto info = device.query<luisa::compute::DeviceMemoryInfo>();
+  if (!info || !info->discrete_host_mapping.value_or(0u) ||
+      !info->local_budget_bytes || !info->local_usage_bytes ||
+      !info->nonlocal_budget_bytes || !info->nonlocal_usage_bytes) {
+    return false;
+  }
+  // Runtime availability and per-process headroom are independent ceilings.
+  // An explicitly reported zero must never fall back to the other ceiling.
+  const auto headroom = [](std::uint64_t budget, std::uint64_t usage) noexcept {
+    return budget - std::min(budget, usage);
+  };
+  out.adapter_luid = info->adapter_luid.value_or(0u);
+  out.local_usage = *info->local_usage_bytes;
+  out.local_budget = std::min(*info->local_budget_bytes, info->total_bytes.value_or(UINT64_MAX));
+  out.local_available = std::min(info->free_bytes.value_or(UINT64_MAX),
+                                 headroom(out.local_budget, out.local_usage));
+  out.host_available = std::min({headroom(*info->nonlocal_budget_bytes, *info->nonlocal_usage_bytes),
+                                 info->nonlocal_free_bytes.value_or(UINT64_MAX),
+                                 info->system_available_bytes.value_or(UINT64_MAX)});
+  return out.local_budget && out.host_available;
+}
+
+void trace_vram(const luisa::compute::Device &device, std::string_view phase,
+                luisa::compute::Stream *stream) {
   static const bool enabled = []() noexcept {
     const char *v = std::getenv("PSYCLES_VRAM_TRACE");
     return v != nullptr && std::string_view{v} == "1";
@@ -323,7 +302,7 @@ void trace_vram(std::string_view phase, luisa::compute::Stream *stream) {
   }
   std::uint64_t usage_bytes = 0ull;
   std::uint64_t budget_bytes = 0ull;
-  query_os_local_vram(usage_bytes, budget_bytes);
+  query_os_local_vram(device, usage_bytes, budget_bytes);
   constexpr double kMiB = 1024.0 * 1024.0;
   LUISA_INFO("[VRAM] {} usage_mib={:.1f} budget_mib={:.1f}", phase,
              static_cast<double>(usage_bytes) / kMiB,
@@ -331,11 +310,6 @@ void trace_vram(std::string_view phase, luisa::compute::Stream *stream) {
 }
 
 std::string OocAccelCacheStats::stats_json() const {
-  std::uint64_t live_vram = os_vram_usage_bytes;
-  std::uint64_t live_budget = os_vram_budget_bytes;
-  if (live_vram == 0ull) {
-    query_os_local_vram(live_vram, live_budget);
-  }
   std::ostringstream os;
   os << "{"
      << "\"supported\":" << (supported ? "true" : "false")
@@ -363,12 +337,14 @@ std::string OocAccelCacheStats::stats_json() const {
      << ",\"tlas_rebuilds\":" << tlas_rebuilds
      << ",\"total_archive_bytes_on_disk\":" << total_archive_bytes_on_disk
      << ",\"total_unpacked_blas_bytes\":" << total_unpacked_blas_bytes
+     << ",\"blas_allocation_alignment\":" << blas_allocation_alignment
+     << ",\"total_charged_blas_bytes\":" << total_charged_blas_bytes
      << ",\"resident_blas_bytes\":" << resident_blas_bytes
      << ",\"peak_resident_blas_bytes\":" << peak_resident_blas_bytes
      << ",\"gpu_budget_bytes\":" << gpu_budget_bytes
      << ",\"bytes_imported\":" << bytes_imported
-     << ",\"os_vram_usage_bytes\":" << live_vram
-     << ",\"os_vram_budget_bytes\":" << live_budget
+     << ",\"os_vram_usage_bytes\":" << os_vram_usage_bytes
+     << ",\"os_vram_budget_bytes\":" << os_vram_budget_bytes
      << ",\"compile_build_ms\":" << compile_build_ms
      << ",\"compile_export_ms\":" << compile_export_ms
      << ",\"compile_validate_ms\":" << compile_validate_ms
@@ -404,6 +380,7 @@ struct OocAccelCache::Impl {
     bool archive_ready{false};
     std::uint64_t serialized_bytes{0ull};
     std::uint64_t unpacked_as_size{0ull};
+    std::uint64_t charged_as_size{0ull};
     std::uint64_t pack_file_offset{0ull};
     std::uint64_t pack_file_size{0ull};
     std::uint64_t known_payload_offset{0ull};
@@ -492,6 +469,15 @@ struct OocAccelCache::Impl {
       caps = ext->capabilities();
     }
     supported = ext != nullptr && caps.supported && caps.static_triangle_blas;
+    if (supported) {
+      if (auto memory = device.query<luisa::compute::DeviceMemoryInfo>()) {
+        peak_os_budget_bytes = memory->local_budget_bytes.value_or(0u);
+        if (auto alignment = memory->blas_allocation_alignment_bytes) {
+          LUISA_ASSERT(std::has_single_bit(*alignment), "Invalid archive BLAS placement alignment");
+          stats.blas_allocation_alignment = *alignment;
+        }
+      }
+    }
     stats.supported = supported;
     stats.backend_supports_direct_file = caps.supports_direct_file_import;
     stats.backend_supports_pinned_staging = caps.supports_pinned_staging;
@@ -542,10 +528,6 @@ struct OocAccelCache::Impl {
         }
       }
     }
-    std::uint64_t init_os_usage = 0ull;
-    std::uint64_t init_os_budget = 0ull;
-    query_os_local_vram(init_os_usage, init_os_budget);
-    peak_os_budget_bytes = init_os_budget;
   }
 
   ~Impl() noexcept {
@@ -787,6 +769,7 @@ struct OocAccelCache::Impl {
     stats.total_geometries = static_cast<std::uint64_t>(inits.size());
     stats.total_archive_bytes_on_disk = 0ull;
     stats.total_unpacked_blas_bytes = 0ull;
+    stats.total_charged_blas_bytes = 0ull;
 
     load_pack_index_locked();
     std::ifstream pack_verify_ifs;
@@ -896,7 +879,6 @@ struct OocAccelCache::Impl {
         if (pack_hit) {
           ++stats.archive_cache_hits;
           stats.total_archive_bytes_on_disk += entry.serialized_bytes;
-          stats.total_unpacked_blas_bytes += entry.unpacked_as_size;
           continue;
         }
 
@@ -917,7 +899,6 @@ struct OocAccelCache::Impl {
                         static_cast<std::uint64_t>(entry.triangle_count) * 64ull);
           ++stats.archive_cache_hits;
           stats.total_archive_bytes_on_disk += serialized;
-          stats.total_unpacked_blas_bytes += entry.unpacked_as_size;
           continue;
         }
       }
@@ -930,7 +911,7 @@ struct OocAccelCache::Impl {
     if (!proxy_cmds.empty()) {
       stream << proxy_cmds.commit() << luisa::compute::synchronize();
     }
-    trace_vram("ooc_proxies_built", nullptr);
+    trace_vram(device, "ooc_proxies_built", nullptr);
 
     std::ofstream pack_ofs;
     std::uint64_t pack_write_pos = pack_file_committed_bytes;
@@ -1018,7 +999,7 @@ struct OocAccelCache::Impl {
       if (!build_cmds.empty()) {
         stream << build_cmds.commit() << luisa::compute::synchronize();
       }
-      trace_vram("ooc_batch" + std::to_string(batch_idx) + "_built tris=" +
+      trace_vram(device, "ooc_batch" + std::to_string(batch_idx) + "_built tris=" +
                      std::to_string(batch_tris),
                  nullptr);
       stats.compile_build_ms += steady_ms_since(t_build0);
@@ -1109,7 +1090,6 @@ struct OocAccelCache::Impl {
               "OocAccelCache: export_mesh_archive failed for geometry {}: {}",
               g, exp_res.message);
         }
-        stats.total_unpacked_blas_bytes += entry.unpacked_as_size;
         // Release temporary build BLAS & compaction memory before the next batch.
         res.mesh = luisa::compute::Mesh{};
       }
@@ -1118,7 +1098,7 @@ struct OocAccelCache::Impl {
         stream << luisa::compute::synchronize();
         batch_temps.clear();
       }
-      trace_vram("ooc_batch" + std::to_string(batch_idx) + "_exported_released",
+      trace_vram(device, "ooc_batch" + std::to_string(batch_idx) + "_exported_released",
                  &stream);
       ++batch_idx;
       offset = end;
@@ -1136,7 +1116,23 @@ struct OocAccelCache::Impl {
     }
 
     stream << luisa::compute::synchronize();
-    trace_vram("ooc_all_done", nullptr);
+    // Pack hits, single-file hits and new exports share the same accounting.
+    // Preserve unpacked_as_size for the on-disk index and native validation.
+    for (auto &entry : geometries) {
+      const auto charge = ooc_blas_charge(entry.unpacked_as_size, stats.blas_allocation_alignment);
+      if (!charge || *charge > UINT64_MAX - stats.total_charged_blas_bytes) {
+        throw std::overflow_error{"OOC BLAS allocation size overflow"};
+      }
+      entry.charged_as_size = *charge;
+      stats.total_unpacked_blas_bytes += entry.unpacked_as_size;
+      stats.total_charged_blas_bytes += entry.charged_as_size;
+    }
+    if (stats.blas_allocation_alignment > 1u) {
+      LUISA_INFO("OocAccelCache: blas_allocation_alignment={} total_unpacked_blas_bytes={} "
+                 "total_charged_blas_bytes={}", stats.blas_allocation_alignment,
+                 stats.total_unpacked_blas_bytes, stats.total_charged_blas_bytes);
+    }
+    trace_vram(device, "ooc_all_done", nullptr);
   }
 
   void ensure_dummy_mesh_buffers() noexcept {
@@ -1363,7 +1359,7 @@ struct OocAccelCache::Impl {
       if (g < resident_flags_host.size()) {
         resident_flags_host[g] = 1u;
       }
-      stats.resident_blas_bytes += entry.unpacked_as_size;
+      stats.resident_blas_bytes += entry.charged_as_size;
       stats.peak_resident_blas_bytes =
           std::max(stats.peak_resident_blas_bytes, stats.resident_blas_bytes);
     }
@@ -1384,7 +1380,7 @@ struct OocAccelCache::Impl {
       while (end < geom_indices.size()) {
         const auto g = geom_indices[end];
         const std::uint64_t sz =
-            (g < geometries.size()) ? geometries[g].unpacked_as_size : 0ull;
+            (g < geometries.size()) ? geometries[g].charged_as_size : 0ull;
         if (end > pos && chunk_bytes + sz > kMaxImportChunkBytes) {
           break;
         }
@@ -1503,7 +1499,7 @@ struct OocAccelCache::Impl {
     if (entry.geometry_index < resident_flags_host.size()) {
       resident_flags_host[entry.geometry_index] = 1u;
     }
-    stats.resident_blas_bytes += entry.unpacked_as_size;
+    stats.resident_blas_bytes += entry.charged_as_size;
     stats.peak_resident_blas_bytes =
         std::max(stats.peak_resident_blas_bytes, stats.resident_blas_bytes);
     stats.import_ms += steady_ms_since(t0);
@@ -1580,19 +1576,19 @@ struct OocAccelCache::Impl {
 
     // Charge the complete set, including required pins, to the configured
     // BLAS budget plus only the SVM bytes actually moved out of local memory.
-    const auto total = stats.total_unpacked_blas_bytes;
+    const auto total = stats.total_charged_blas_bytes;
     const auto credit_needed = total - std::min(total, options.gpu_budget_bytes);
     const auto incoming = total - std::min(total, stats.resident_blas_bytes);
-    std::uint64_t usage = 0u, budget = 0u;
-    query_os_local_vram(usage, budget);
-    const auto cap = ooc_import_capacity(peak_os_budget_bytes, budget, usage,
-                                         options.gpu_budget_bytes)
-                         .os_hard_cap.value_or(0ull);
-    std::uint64_t device_local{}, host{};
-    if (!query_vulkan_render_budget(target_scene.device, device_local, host)) {
+    GeometryMemoryBudget live{};
+    if (!query_geometry_budget(target_scene.device, live)) {
+      LUISA_WARNING("OocAccelCache: cannot revalidate geometry budget, retaining mesh paging");
       return false;
     }
-    const auto headroom = std::min(device_local, cap - std::min(cap, usage));
+    const auto usage = live.local_usage;
+    const auto budget = live.local_budget;
+    const auto cap = ooc_import_capacity(peak_os_budget_bytes, budget, usage, options.gpu_budget_bytes)
+                         .os_hard_cap.value_or(0ull);
+    const auto headroom = std::min(live.local_available, cap - std::min(cap, usage));
     // At this point the instance pages, main TLAS and wavefront queues have
     // yet to be allocated. Reserve space for them on top of the OS guard.
     const auto scene_reserve = target_scene.ooc_post_geometry_reserve;
@@ -1629,7 +1625,7 @@ struct OocAccelCache::Impl {
         ++pinned_count;
         init_indices.push_back(entry.geometry_index);
         planned[entry.geometry_index] = true;
-        planned_bytes += entry.unpacked_as_size;
+        planned_bytes += entry.charged_as_size;
       }
     }
     stats.pinned_geometries = pinned_count;
@@ -1650,11 +1646,11 @@ struct OocAccelCache::Impl {
         continue;
       }
       if (admit_all ||
-          stats.resident_blas_bytes + planned_bytes + entry.unpacked_as_size <=
+          stats.resident_blas_bytes + planned_bytes + entry.charged_as_size <=
               options.gpu_budget_bytes) {
         init_indices.push_back(entry.geometry_index);
         planned[entry.geometry_index] = true;
-        planned_bytes += entry.unpacked_as_size;
+        planned_bytes += entry.charged_as_size;
         ++warmed_ooc;
       }
     }
@@ -1665,7 +1661,7 @@ struct OocAccelCache::Impl {
           "ooc_init_residency_plan pinned=%llu total_init=%zu planned_mib=%.1f",
           static_cast<unsigned long long>(pinned_count), init_indices.size(),
           static_cast<double>(planned_bytes) / (1024.0 * 1024.0));
-      trace_vram(plan_buf, nullptr);
+      trace_vram(device, plan_buf, nullptr);
     }
     if (!init_indices.empty()) {
       import_geometries_batch_unlocked(init_indices, stream);
@@ -1677,7 +1673,7 @@ struct OocAccelCache::Impl {
     // to non-paging shaders. No demand service can evict a mesh in this mode.
     stats.host_geometry_full_residency =
         admit_all && stats.initial_resident_geometries == stats.total_geometries &&
-        stats.resident_blas_bytes == stats.total_unpacked_blas_bytes &&
+        stats.resident_blas_bytes == stats.total_charged_blas_bytes &&
         std::all_of(geometries.begin(), geometries.end(), [&](const auto &entry) {
           const auto g = entry.geometry_index;
           return entry.resident && g < resident_flags_host.size() &&
@@ -1794,10 +1790,10 @@ struct OocAccelCache::Impl {
     std::sort(missing.begin(), missing.end(), [&](std::uint32_t a, std::uint32_t b) {
       const double da =
           static_cast<double>(weights[a]) /
-          static_cast<double>(std::max<std::uint64_t>(geometries[a].unpacked_as_size, 65536ull));
+          static_cast<double>(std::max<std::uint64_t>(geometries[a].charged_as_size, 65536ull));
       const double db =
           static_cast<double>(weights[b]) /
-          static_cast<double>(std::max<std::uint64_t>(geometries[b].unpacked_as_size, 65536ull));
+          static_cast<double>(std::max<std::uint64_t>(geometries[b].charged_as_size, 65536ull));
       if (da != db) {
         return da > db;
       }
@@ -1811,12 +1807,11 @@ struct OocAccelCache::Impl {
 
     std::uint64_t os_usage_bytes = 0ull;
     std::uint64_t os_budget_bytes = 0ull;
-    query_os_local_vram(os_usage_bytes, os_budget_bytes);
-    if (os_budget_bytes > peak_os_budget_bytes) {
-      peak_os_budget_bytes = os_budget_bytes;
-    }
-    const auto capacity = ooc_import_capacity(peak_os_budget_bytes, os_budget_bytes,
-                                              os_usage_bytes, options.gpu_budget_bytes);
+    const auto measured = query_os_local_vram(device, os_usage_bytes, os_budget_bytes);
+    peak_os_budget_bytes = std::max(peak_os_budget_bytes, os_budget_bytes);
+    const auto capacity = ooc_import_capacity(
+        peak_os_budget_bytes, measured ? std::optional{os_budget_bytes} : std::nullopt,
+        os_usage_bytes, options.gpu_budget_bytes);
     const auto os_hard_cap = capacity.os_hard_cap.value_or(0ull);
     const auto step_import_cap = capacity.step_import_cap;
 
@@ -1827,10 +1822,10 @@ struct OocAccelCache::Impl {
     }
     // Admit one indivisible geometry even when it exceeds the batch limit.
     if (missing.size() > 1u) {
-      std::uint64_t cumulative = geometries[missing[0]].unpacked_as_size;
+      std::uint64_t cumulative = geometries[missing[0]].charged_as_size;
       std::size_t keep = 1u;
       while (keep < missing.size()) {
-        const std::uint64_t next_sz = geometries[missing[keep]].unpacked_as_size;
+        const std::uint64_t next_sz = geometries[missing[keep]].charged_as_size;
         if (cumulative + next_sz > step_import_cap) {
           break;
         }
@@ -1872,7 +1867,7 @@ struct OocAccelCache::Impl {
 
     std::uint64_t incoming_bytes = 0ull;
     for (const auto g : missing) {
-      incoming_bytes += geometries[g].unpacked_as_size;
+      incoming_bytes += geometries[g].charged_as_size;
     }
 
     const std::uint64_t hard_cap_bytes =
@@ -1910,7 +1905,7 @@ struct OocAccelCache::Impl {
         const double age = static_cast<double>(
             service_step >= cand.last_used_step ? (service_step - cand.last_used_step) : 0ull);
         const double size_units =
-            static_cast<double>(std::max<std::uint64_t>(cand.unpacked_as_size, 65536ull)) /
+            static_cast<double>(std::max<std::uint64_t>(cand.charged_as_size, 65536ull)) /
             65536.0;
         const double freq_weight =
             1.0 + static_cast<double>(cand.recent_use_hits) +
@@ -1941,7 +1936,7 @@ struct OocAccelCache::Impl {
       const auto vg = static_cast<std::uint32_t>(v);
       chosen_victim[vg] = true;
       victims.push_back(vg);
-      planned_free_bytes += geometries[vg].unpacked_as_size;
+      planned_free_bytes += geometries[vg].charged_as_size;
     }
 
     // Hard VRAM cap guard: never let thrash-pinning expand resident BLASes past
@@ -1982,7 +1977,7 @@ struct OocAccelCache::Impl {
         // The remaining handles must stay resident. Retry lower-priority
         // demands on later passes rather than importing the entire batch.
         while (missing.size() > 1u && over_hard_ceiling()) {
-          incoming_bytes -= geometries[missing.back()].unpacked_as_size;
+          incoming_bytes -= geometries[missing.back()].charged_as_size;
           missing.pop_back();
         }
         break;
@@ -1990,7 +1985,7 @@ struct OocAccelCache::Impl {
       const auto vg = static_cast<std::uint32_t>(v);
       chosen_victim[vg] = true;
       victims.push_back(vg);
-      planned_free_bytes += geometries[vg].unpacked_as_size;
+      planned_free_bytes += geometries[vg].charged_as_size;
     }
 
     // Single-phase Eviction + Batched Import + Single TLAS Rebuild:
@@ -2030,7 +2025,7 @@ struct OocAccelCache::Impl {
         v.last_evicted_step = service_step;
         resident_flags_host[vg] = 0u;
         stats.resident_blas_bytes -=
-            std::min<std::uint64_t>(stats.resident_blas_bytes, v.unpacked_as_size);
+            std::min<std::uint64_t>(stats.resident_blas_bytes, v.charged_as_size);
         ++stats.evictions;
       }
       if (ext != nullptr && !victim_handles.empty()) {
@@ -2382,7 +2377,9 @@ const OocAccelCacheStats &OocAccelCache::stats() const noexcept {
 
 std::string OocAccelCache::stats_json() const {
   std::lock_guard lock{_impl->mutex};
-  return _impl->stats.stats_json();
+  auto snapshot = _impl->stats;
+  query_os_local_vram(_impl->device, snapshot.os_vram_usage_bytes, snapshot.os_vram_budget_bytes);
+  return snapshot.stats_json();
 }
 
 void OocAccelCache::encode_wavefront_filter_ready(
