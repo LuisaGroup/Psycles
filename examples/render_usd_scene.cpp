@@ -1099,15 +1099,12 @@ struct ParityBvhNode {
 
 [[nodiscard]] bool run_ptex_parity_verification(
     const SceneSnapshot &snap,
+    const CameraDesc &cam,
     const CliArgs &args,
     const PassImage *combined_pass,
     const PassImage *ng_pass) {
     if (combined_pass == nullptr || ng_pass == nullptr) {
         std::cerr << "ERROR: --verify-ptex-parity requires Combined and GeometricNormal passes.\n";
-        return false;
-    }
-    if (!snap.active_camera || !snap.cameras.contains(*snap.active_camera)) {
-        std::cerr << "ERROR: Missing active camera for --verify-ptex-parity.\n";
         return false;
     }
     const std::uint32_t full_w = args.width;
@@ -1309,7 +1306,6 @@ struct ParityBvhNode {
     std::mutex ptex_err_mutex;
     std::string ptex_err_msg;
 
-    const auto &cam = snap.cameras.at(*snap.active_camera);
     const auto proj = psycles::compiler::make_cycles_camera_projection(cam, full_w, full_h);
     Mat4f c2w = cam.transform;
     for (int i = 0; i < 4; ++i) c2w.elements[8 + i] = -c2w.elements[8 + i];
@@ -2341,14 +2337,14 @@ struct ParityBvhNode {
 struct ViewRenderer {
     RenderSession &session;
     const SceneCompilation &compilation;
-    const SceneSnapshot &snap;
+    const SceneSnapshot *parity_source;
     const std::optional<LuisaTextureLodTelemetry> &captured_lod;
     VramPeakMonitor &vram_monitor;
     std::chrono::steady_clock::time_point t_wall0;
     double compile_ms;
     double session_compile_ms;
 
-    [[nodiscard]] int render(const CliArgs &args, bool last_view);
+    [[nodiscard]] int render(const CliArgs &args, const CameraDesc &camera, bool last_view);
 };
 
 }// namespace
@@ -2465,7 +2461,19 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    SceneSnapshot snap = usd_session.snapshot();
+    // Borrow the USD mesh and curve arrays until the scene is compiled.
+    // Only auto-framing needs a writable snapshot to insert a camera.
+    const auto &authored = usd_session.snapshot();
+    std::optional<SceneSnapshot> auto_framed;
+    if (args.additional_views.empty() &&
+        (!authored.active_camera || !authored.cameras.contains(*authored.active_camera))) {
+        auto_framed.emplace(authored);
+        const CameraId cid{9000001u};
+        auto_framed->cameras.emplace(cid, make_auto_framed_camera(authored));
+        auto_framed->active_camera = cid;
+        std::cout << "NOTE: No active camera in USD; using auto-framed camera.\n";
+    }
+    const auto &snap = auto_framed ? *auto_framed : authored;
     const auto t_load1 = std::chrono::steady_clock::now();
     const double load_ms =
         std::chrono::duration<double, std::milli>(t_load1 - t_load0).count();
@@ -2499,13 +2507,6 @@ int main(int argc, char **argv) {
             }
             camera_ids.push_back(*id);
         }
-    }
-    if (!snap.active_camera ||
-        !snap.cameras.contains(*snap.active_camera)) {
-        const CameraId cid{9000001u};
-        snap.cameras.emplace(cid, make_auto_framed_camera(snap));
-        snap.active_camera = cid;
-        std::cout << "NOTE: No active camera in USD; using auto-framed camera.\n";
     }
 
     std::cout << "USD Loaded: " << args.usd_path.string()
@@ -2629,6 +2630,18 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    // Compiled scenes own their render inputs. Retain authoring data only
+    // for the optional reference Ptex pass, which traces the source meshes.
+    const auto cameras = snap.cameras;
+    const auto initial_camera = *snap.active_camera;
+    const SceneSnapshot *parity_source = nullptr;
+    if (!args.verify_ptex_parity_dir.empty()) {
+        parity_source = &snap;
+    } else {
+        usd_session = UsdSceneSession{};
+        auto_framed.reset();
+    }
+
     RenderSettings rset{};
     rset.full_extent = {.width = args.width, .height = args.height};
     rset.window = args.crop
@@ -2733,16 +2746,18 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    ViewRenderer renderer{*session, compilation, snap, captured_lod, vram_monitor,
+    ViewRenderer renderer{*session, compilation, parity_source, captured_lod, vram_monitor,
                           t_wall0, compile_ms, session_compile_ms};
-    if (camera_ids.empty()) return renderer.render(args, true);
+    if (camera_ids.empty()) {
+        return renderer.render(args, cameras.at(initial_camera), true);
+    }
 
     // Film, guiding and the sample range restart per view. Scene caches and the
     // process-wide peak monitor are shared. Stage 5 wall time is cumulative.
     CliArgs view = args;
     for (std::size_t i = 0; i < camera_ids.size(); ++i) {
         const auto id = camera_ids[i];
-        const auto &camera = snap.cameras.at(id);
+        const auto &camera = cameras.at(id);
         double update_ms = 0.0;
         if (i != 0u) {
             const auto &next = args.additional_views[i - 1u];
@@ -2760,7 +2775,6 @@ int main(int argc, char **argv) {
             if (!args.dump_lod_dir.empty()) view.dump_lod_dir = next.directory / "lod";
             if (!args.verify_ptex_parity_dir.empty()) view.verify_ptex_parity_dir = next.directory / "parity";
             captured_lod.reset();
-            snap.active_camera = id;
             const auto start = std::chrono::steady_clock::now();
             if (!session->update_camera(camera, rset)) {
                 std::cerr << "ERROR: Cannot switch to camera: " << view.camera << '\n';
@@ -2777,7 +2791,7 @@ int main(int argc, char **argv) {
                << " transform=";
         for (auto v : camera.transform.elements) marker << ' ' << v;
         std::cout << marker.str() << '\n';
-        const int status = renderer.render(view, i + 1u == camera_ids.size());
+        const int status = renderer.render(view, camera, i + 1u == camera_ids.size());
         if (status != EXIT_SUCCESS) return status;
         std::cout << "PSYCLES_VIEW_END index=" << i
                   << " executor_builds=" << session->executor_build_count() << '\n';
@@ -2785,7 +2799,7 @@ int main(int argc, char **argv) {
     return EXIT_SUCCESS;
 }
 
-int ViewRenderer::render(const CliArgs &args, bool last_view) {
+int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool last_view) {
     MemoryOutputSink sink;
     const auto t_ren0 = std::chrono::steady_clock::now();
     const bool ok = session.render_samples(
@@ -2991,7 +3005,8 @@ int ViewRenderer::render(const CliArgs &args, bool last_view) {
                 ng_pass = &img;
             }
         }
-        if (!run_ptex_parity_verification(snap, args, combined, ng_pass)) {
+        if (!parity_source ||
+            !run_ptex_parity_verification(*parity_source, camera, args, combined, ng_pass)) {
             return EXIT_FAILURE;
         }
 #else

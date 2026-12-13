@@ -23,8 +23,10 @@ struct SvmCompilationPolicy {
   const auto execution = execution_policy(device);
   const bool wide = execution.is_wide_cpu();
   return {
-      .strategy = execution.is_cpu() ? cycles_svm::SvmBackendStrategy::direct_jit
-                                     : cycles_svm::SvmBackendStrategy::auto_select,
+      // Apply the translator's group and instruction budgets even when
+      // evaluation is outlined. Chunking limits the size of each function,
+      // but cannot bound the cost of generating all material variants.
+      .strategy = cycles_svm::SvmBackendStrategy::auto_select,
       .outline_evaluation = wide,
       .chunk_groups = wide ? wide_groups : (execution.is_scalar_cpu() ? 16u : 0u),
       .chunk_weight = wide ? wide_weight : 900u};
