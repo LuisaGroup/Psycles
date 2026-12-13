@@ -56,6 +56,15 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         ):
             self.runner._backend_list("fallback,metal,metal")
 
+    def test_backend_names_are_safe_and_open_to_plugins(self) -> None:
+        self.assertEqual(
+            self.runner._backend_list(" vk , Custom_RT-3"),
+            ("vk", "custom_rt-3"),
+        )
+        for name in ("../vk", r"x\y", "a/b", "--flag", ".", "vk,VK", " "):
+            with self.subTest(name=name), self.assertRaises(self.runner.argparse.ArgumentTypeError):
+                self.runner._backend_list(name)
+
     def test_experimental_simd_backend_is_accepted(self) -> None:
         self.assertEqual(
             self.runner._backend_list("metal,simd"),

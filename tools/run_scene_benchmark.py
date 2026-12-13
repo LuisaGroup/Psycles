@@ -42,17 +42,6 @@ import render_pass_contract  # noqa: E402
 
 
 _LUISA_BACKENDS = ("fallback", "hip", "vk")
-_KNOWN_LUISA_BACKENDS = {
-    "cuda",
-    "dx",
-    "fallback",
-    "hip",
-    "metal",
-    "metal4",
-    "remote",
-    "simd",
-    "vk",
-}
 _KNOWN_PSYCLES_SCHEDULERS = (
     "megakernel",
     "megakernel-per-sample",
@@ -114,11 +103,10 @@ def _backend_list(value: str) -> tuple[str, ...]:
         raise argparse.ArgumentTypeError(
             "at least one Psycles backend is required"
         )
-    unknown = sorted(set(result) - _KNOWN_LUISA_BACKENDS)
-    if unknown:
-        raise argparse.ArgumentTypeError(
-            "unknown Psycles backend(s): " + ", ".join(unknown)
-        )
+    # The runtime discovers plugins. Here we only need a safe output name.
+    for name in result:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+            raise argparse.ArgumentTypeError(f"invalid Psycles backend name {name!r}")
     if len(set(result)) != len(result):
         raise argparse.ArgumentTypeError(
             "Psycles backends must not be repeated"
@@ -1204,11 +1192,6 @@ def _main() -> int:
         compiler_tmp.mkdir(parents=True, exist_ok=True)
         environment["TMPDIR"] = str(compiler_tmp)
         manifest["compiler_tmp"] = str(compiler_tmp)
-    if "vk" in arguments.psycles_backends:
-        environment.setdefault(
-            "LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV",
-            "1",
-        )
 
     try:
         cycles_outputs: dict[str, pathlib.Path] = {}
