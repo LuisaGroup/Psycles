@@ -667,6 +667,17 @@ VolumeMajorantSceneComponent::build(
                 built.diagnostic;
             return result;
         }
+        if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+            trace && std::string_view{trace} == "1") {
+            std::size_t positive = 0u;
+            float maximum = 0.0f;
+            for (std::size_t i = 0; i < root_extrema_count; ++i) {
+                positive += readback[i].y > 0.0f;
+                maximum = std::max(maximum, readback[i].y);
+            }
+            LUISA_INFO("Volume density bake: resolution={} cells={} positive={} maximum={} nodes={}",
+                       resolution, root_extrema_count, positive, maximum, built.hierarchy.nodes.size());
+        }
         hierarchies.emplace_back(
             std::move(built.hierarchy));
     }
