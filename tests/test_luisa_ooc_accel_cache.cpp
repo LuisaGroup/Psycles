@@ -13,10 +13,12 @@
 #include "detail/partition_heat.h"
 #include "detail/partition_page_budget.h"
 #include "ooc_accel_cache.h"
+#include "ooc_partition_proxy_bvh.h"
 #include "path_tracer_internal.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -81,6 +83,50 @@ void test_device_queries() {
                        "free_bytes=1 total_bytes=0", "blas_allocation_alignment_bytes=3"}) {
     require(!Memory::decode(invalid), "Invalid memory reply accepted");
   }
+}
+
+void test_partition_proxy_bvh() {
+  using b::detail::build_partition_proxy_bvh;
+  constexpr auto invalid = std::numeric_limits<std::uint32_t>::max();
+  require(build_partition_proxy_bvh({}).empty(), "empty proxy");
+  std::vector<AABB> boxes{{{-1, -2, 0}, {1, 2, 0}}};
+  require(build_partition_proxy_bvh(boxes).size() == 2u, "singleton proxy");
+  boxes.push_back(boxes.front());
+  for (auto k = 0; k < 36; ++k) {
+    const float x = std::ldexp(1.f, k);
+    boxes.push_back({{x, -1, -1}, {x + 1, 1, 1}});
+  }
+  const auto rows = build_partition_proxy_bvh(boxes);
+  require(rows.size() == 4u * boxes.size() - 2u, "incomplete proxy");
+  const auto read = [](luisa::uint4 a) {
+    return std::array{std::bit_cast<float>(a.x), std::bit_cast<float>(a.y),
+                      std::bit_cast<float>(a.z)};
+  };
+  for (const auto y : {0.f, 1.f, -2.f, 2.00001f}) {
+    // A ray from (-2,y,0) parallel to and tangent to multiple box faces.
+    std::vector<unsigned> hits(boxes.size());
+    for (auto i = 0u; i < rows.size() / 2u;) {
+      const auto lo = read(rows[i * 2u]), hi = read(rows[i * 2u + 1u]);
+      const auto escape = rows[i * 2u].w, page = rows[i * 2u + 1u].w;
+      require(i < escape && escape <= rows.size() / 2u, "bad proxy escape");
+      if (y < lo[1] || y > hi[1]) {
+        i = escape;
+        continue;
+      }
+      if (page != invalid) {
+        require(escape == i + 1u && page < boxes.size() && lo == boxes[page].packed_min &&
+                    hi == boxes[page].packed_max, "invalid proxy leaf");
+        ++hits[page];
+      }
+      ++i;
+    }
+    for (std::size_t p = 0; p < boxes.size(); ++p) {
+      require(hits[p] == (boxes[p].packed_min[1] <= y && y <= boxes[p].packed_max[1]),
+              "proxy changed page coverage");
+    }
+  }
+  boxes.front().packed_min[0] = 3.f;
+  require(build_partition_proxy_bvh(boxes).empty(), "inverted bounds must fall back");
 }
 
 void test_partition_heat() {
@@ -636,6 +682,7 @@ int main(int argc, char **argv) {
     static_assert(!partition_local_headroom(plan, UINT64_MAX, 81u, 0u));
     test_device_queries();
     test_partition_heat();
+    test_partition_proxy_bvh();
     if (argc == 2 && std::string_view{argv[1]} == "--partition-heat-only") {
       std::cout << "Partition heat CPU tests passed\n";
       return EXIT_SUCCESS;

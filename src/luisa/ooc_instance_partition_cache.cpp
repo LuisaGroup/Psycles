@@ -2,6 +2,7 @@
 #include "ooc_instance_partition_cache.h"
 #include <psycles/luisa/device_execution.h>
 #include "detail/partition_heat.h"
+#include "ooc_partition_proxy_bvh.h"
 #include "ooc_accel_cache.h"
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rtx/accel.h>
@@ -490,6 +491,8 @@ struct OocInstancePartitionCache::Impl {
   luisa::compute::Buffer<luisa::compute::AABB> cell_aabbs_gpu;
   luisa::compute::ProceduralPrimitive proxy_primitive;
   luisa::compute::Accel proxy_accel;
+  std::vector<luisa::uint4> proxy_rows;
+  luisa::compute::Buffer<luisa::uint4> proxy_nodes;
 
   luisa::vector<SlotState> slots;
   bool portable_pages{};
@@ -595,6 +598,7 @@ struct OocInstancePartitionCache::Impl {
         return v && std::string_view{v} == "1";
       };
       physical_banks = std::min(physical_banks, partition_set->coarse_cell_count);
+      const auto coarse_banks = physical_banks;
       const auto plan = [&](bool request_host) {
         return plan_partition_pages(device, partition_set->coarse_cell_count,
             partition_set->coarse_max_records, physical_banks, cell_count, max_cell_records,
@@ -622,17 +626,32 @@ struct OocInstancePartitionCache::Impl {
       physical_banks = page_budget.banks;
       active_slots = page_budget.slots;
       if (enabled("PSYCLES_OOC_PART_BANK_MASK")) {
-        const auto extra_bytes = telemetry ? sizeof(luisa::uint) * bank_counters * ray_shards : 0u;
+        auto extra_bytes = telemetry ? sizeof(luisa::uint) * bank_counters * ray_shards : 0u;
         use_bank_mask = mapped_banks && active_slots == cell_count &&
                         physical_banks > 0u && physical_banks <= 32u &&
                         page_budget.reserved_bytes + 2u * extra_bytes <= page_budget.coarse_bytes;
         if (use_bank_mask) {
+          // Preserve the native traversal on unsupported or tight budgets.
+          // Charge both persistent and staging storage conservatively.
+          if (enabled("PSYCLES_OOC_PART_PROXY_BVH") && cell_count <= 0x40000000u) {
+            const auto bytes = (4ull * cell_count - 2ull) * sizeof(luisa::uint4);
+            if (page_budget.coarse_bytes - page_budget.reserved_bytes >= 2u * (extra_bytes + bytes)) {
+              proxy_rows = build_partition_proxy_bvh(cell_aabbs_host);
+              if (!proxy_rows.empty()) {
+                proxy_nodes = device.create_buffer<luisa::uint4>(proxy_rows.size());
+                extra_bytes += proxy_rows.size() * sizeof(luisa::uint4);
+                LUISA_INFO("Threaded partition proxy: {} nodes, {} bytes.",
+                           proxy_rows.size() / 2u, bytes);
+              }
+            }
+          }
           page_budget.fixed_bytes += extra_bytes;
           page_budget.upload_bytes += extra_bytes;
           page_budget.reserved_bytes += 2u * extra_bytes;
           export_heat = measure_page_lifetimes && enabled("PSYCLES_OOC_PART_HEAT_OUT");
           if (const auto *path = std::getenv("PSYCLES_OOC_PART_HEAT_IN");
-              path && !apply_heat_layout(path, enabled("PSYCLES_OOC_PART_HOT_LOCAL"))) {
+              path && !apply_heat_layout(path, enabled("PSYCLES_OOC_PART_HOT_LOCAL"),
+                                         coarse_banks, measure_page_lifetimes, extra_bytes)) {
             LUISA_WARNING("Partition heat hint incompatible or over budget. Keeping the original banks.");
           }
           LUISA_INFO("Mapped partition bank mask enabled: {} banks, {} pages.", physical_banks, cell_count);
@@ -672,13 +691,15 @@ struct OocInstancePartitionCache::Impl {
       ray_zeros.resize(words, 0u);
       ray_metrics_gpu = device.create_buffer<luisa::uint>(words);
     }
-    cell_aabbs_gpu = device.create_buffer<luisa::compute::AABB>(cell_count);
-    proxy_primitive = device.create_procedural_primitive(
-        cell_aabbs_gpu.view(), static_scene_accel_option());
-    proxy_accel = device.create_accel(static_scene_accel_option());
-    proxy_accel.emplace_back_handle(
-        proxy_primitive.handle(), luisa::make_float4x4(1.0f),
-        std::uint8_t{0xffu}, false, 0u);
+    if (proxy_rows.empty()) {
+      cell_aabbs_gpu = device.create_buffer<luisa::compute::AABB>(cell_count);
+      proxy_primitive = device.create_procedural_primitive(
+          cell_aabbs_gpu.view(), static_scene_accel_option());
+      proxy_accel = device.create_accel(static_scene_accel_option());
+      proxy_accel.emplace_back_handle(
+          proxy_primitive.handle(), luisa::make_float4x4(1.0f),
+          std::uint8_t{0xffu}, false, 0u);
+    }
 
     cell_to_slot_host.assign(cell_count, ooc_part_invalid_id);
     resident_flags_host.assign(cell_count, 0u);
@@ -760,40 +781,65 @@ struct OocInstancePartitionCache::Impl {
       const auto bits = as<luisa::uint3>(direction);
       lifetime_lane = (bits.x ^ bits.y ^ bits.z) & (page_lifetimes->shards - 1u);
     }
-    static_cast<void>(proxy_accel->traverse(ray, {.visibility_mask = 0xffu})
-        .on_procedural_candidate([&](ProceduralCandidate &cand) noexcept {
-          const auto cell = cand.hit()->prim;
-          $if(cell < cell_count) {
-            const auto aabb = cell_aabbs_gpu->read(cell);
-            Float t0 = ray->t_min();
-            Float t1 = limit;
-            Bool inside = true;
-            const auto clip = [&](Expr<float> o, Expr<float> d, Expr<float> lo, Expr<float> hi) {
-              $if(d == 0.0f) {
-                inside &= (o >= lo) & (o <= hi);
-              } $else {
-                const Float a = (lo - o) / d;
-                const Float b = (hi - o) / d;
-                t0 = max(t0, min(a, b));
-                t1 = min(t1, max(a, b));
-              };
+    const auto visit_box = [&](Expr<luisa::float3> lo, Expr<luisa::float3> hi,
+                               const auto &on_hit) {
+      Float t0 = ray->t_min();
+      Float t1 = limit;
+      Bool inside = true;
+      const auto clip = [&](Expr<float> o, Expr<float> d, Expr<float> lo, Expr<float> hi) {
+        $if(d == 0.0f) {
+          inside &= (o >= lo) & (o <= hi);
+        } $else {
+          const Float a = (lo - o) / d;
+          const Float b = (hi - o) / d;
+          t0 = max(t0, min(a, b));
+          t1 = min(t1, max(a, b));
+        };
+      };
+      clip(origin.x, direction.x, lo.x, hi.x);
+      clip(origin.y, direction.y, lo.y, hi.y);
+      clip(origin.z, direction.z, lo.z, hi.z);
+      $if(inside & (t0 <= t1) & (t0 < limit)) {
+        on_hit(t0);
+      };
+    };
+    const auto visit_cell = [&](Expr<luisa::uint> cell, Expr<float> t0) {
+      const auto bit = 1u << page_ranges_gpu->read(cell).x;
+      mask |= bit;
+      $if(t0 < first_t) {
+        first_bit = bit;
+        first_t = t0;
+      };
+      // The immutable preload maps each page to its own slot.
+      if (page_lifetimes) { record_page_lifetime(event, cell, lifetime_lane); }
+      else if (telemetry) { pages += 1u; }
+    };
+    if (!proxy_rows.empty()) {
+      // Each subtree is a contiguous preorder interval. Descend on hit
+      // and skip the complete subtree on miss. A leaf escapes to i+1.
+      UInt cursor = 0u;
+      $while(cursor < static_cast<luisa::uint>(proxy_rows.size() / 2u)) {
+        const UInt node = cursor;
+        const auto a = proxy_nodes->read(node * 2u);
+        const auto b = proxy_nodes->read(node * 2u + 1u);
+        cursor = a.w;
+        visit_box(as<luisa::float3>(a.xyz()), as<luisa::float3>(b.xyz()), [&](Expr<float> t) {
+          cursor = node + 1u;
+          $if(b.w < cell_count) { visit_cell(b.w, t); };
+        });
+      };
+    } else {
+      static_cast<void>(proxy_accel->traverse(ray, {.visibility_mask = 0xffu})
+          .on_procedural_candidate([&](ProceduralCandidate &cand) noexcept {
+            const auto cell = cand.hit()->prim;
+            $if(cell < cell_count) {
+              const auto aabb = cell_aabbs_gpu->read(cell);
+              visit_box(make_float3(aabb.packed_min[0], aabb.packed_min[1], aabb.packed_min[2]),
+                        make_float3(aabb.packed_max[0], aabb.packed_max[1], aabb.packed_max[2]),
+                        [&](Expr<float> t) { visit_cell(cell, t); });
             };
-            clip(origin.x, direction.x, aabb.packed_min[0], aabb.packed_max[0]);
-            clip(origin.y, direction.y, aabb.packed_min[1], aabb.packed_max[1]);
-            clip(origin.z, direction.z, aabb.packed_min[2], aabb.packed_max[2]);
-            $if(inside & (t0 <= t1) & (t0 < limit)) {
-              const auto bit = 1u << page_ranges_gpu->read(cell).x;
-              mask |= bit;
-              $if(t0 < first_t) {
-                first_bit = bit;
-                first_t = t0;
-              };
-              // The immutable preload maps each page to its own slot.
-              if (page_lifetimes) { record_page_lifetime(event, cell, lifetime_lane); }
-              else if (telemetry) { pages += 1u; }
-            };
-          };
-        }).trace());
+          }).trace());
+    }
     if (telemetry && !page_lifetimes) {
       $if(pages != 0u) { record_ray_event(event, pages); };
     }
@@ -940,10 +986,14 @@ struct OocInstancePartitionCache::Impl {
     if (initialized_on_device) {
       return;
     }
-    cmds << cell_aabbs_gpu.copy_from(cell_aabbs_host.data())
-         << proxy_primitive.build()
-         << proxy_accel.build(luisa::compute::Accel::BuildRequest::FORCE_BUILD)
-         << demand_counts_gpu.copy_from(zero_cells_host.data())
+    if (proxy_rows.empty()) {
+      cmds << cell_aabbs_gpu.copy_from(cell_aabbs_host.data())
+           << proxy_primitive.build()
+           << proxy_accel.build(luisa::compute::Accel::BuildRequest::FORCE_BUILD);
+    } else {
+      cmds << proxy_nodes.copy_from(proxy_rows.data());
+    }
+    cmds << demand_counts_gpu.copy_from(zero_cells_host.data())
          << aux_miss_counts_gpu.copy_from(zero_cells_host.data())
          << slot_touched_gpu.copy_from(zero_slots_host.data());
     if (live_main_demand_gpu) cmds << live_main_demand_gpu.copy_from(zero_cells_host.data());
@@ -1026,7 +1076,8 @@ struct OocInstancePartitionCache::Impl {
     LUISA_INFO("PSYCLES_PART_HEAT_JSON={}", j.str());
   }
 
-  bool apply_heat_layout(const char *path, bool request_local) {
+  bool apply_heat_layout(const char *path, bool request_local, std::uint32_t coarse_banks,
+                         bool measure_page_lifetimes, std::uint64_t extra_bytes) {
     if (!host_footprint || !physical_banks || !use_bank_mask) { return false; }
     const auto &set = *partition_set;
     std::ifstream in(path);
@@ -1046,15 +1097,32 @@ struct OocInstancePartitionCache::Impl {
     }
     if (!(in >> std::ws).eof() || in.bad()) { return false; }
 
-    // Leave half of the unused original allowance for transient growth.
-    // Estimate density from this driver's *actual* native allocation sizes.
-    // Recheck exact per-bank requirements and both heaps before publishing.
-    const auto target = (page_budget.coarse_bytes - page_budget.reserved_bytes) / 2u;
-    const auto limit = target >= host_footprint ? records :
-        static_cast<std::uint64_t>(records * (static_cast<double>(target) / host_footprint) * 0.95);
+    // Reserving a small hot bank can put the other banks over a native
+    // build limit. Try larger bank counts within the original coarse budget
+    // before falling back to the already validated, unpermuted layout.
     std::vector<std::uint32_t> order, starts;
-    if (!plan_partition_heat(set, physical_banks, limit, queries, order, starts) ||
-        !host_plan_fits(starts, page_budget)) { return false; }
+    std::uint64_t target{};
+    const auto heat_plan = plan_partition_pages(
+        device, set.coarse_cell_count, set.coarse_max_records, coarse_banks,
+        cell_count, max_cell_records, measure_page_lifetimes, true,
+        [&](PartitionPageBudget candidate) {
+          if (candidate.banks < physical_banks ||
+              candidate.reserved_bytes + 2u * extra_bytes > candidate.coarse_bytes) {
+            return false;
+          }
+          candidate.reserved_bytes += 2u * extra_bytes;
+          target = (candidate.coarse_bytes - candidate.reserved_bytes) / 2u;
+          const auto limit = target >= host_footprint ? records :
+              static_cast<std::uint64_t>(records * (static_cast<double>(target) / host_footprint) * 0.95);
+          return plan_partition_heat(set, candidate.banks, limit, queries, order, starts) &&
+                 host_plan_fits(starts, candidate);
+        });
+    if (!heat_plan.banks) { return false; }
+    physical_banks = heat_plan.banks;
+    page_budget = heat_plan;
+    page_budget.fixed_bytes += extra_bytes;
+    page_budget.upload_bytes += extra_bytes;
+    page_budget.reserved_bytes += 2u * extra_bytes;
     std::uint32_t bank = 0, dest = 0, hot_pages = 0;
     std::uint64_t hot_queries = 0;
     for (const auto page : order) {
@@ -1264,8 +1332,8 @@ struct OocInstancePartitionCache::Impl {
     // Only split the static bank path. Faultable traversal keeps its
     // original suspend points and per-ray tested-cell state.
     if (const auto *v = std::getenv("PSYCLES_SPLIT_PARTITION_TRACE");
-        use_bank_mask && v && std::string_view{v} == "1") {
-      split_trace = true;
+        use_bank_mask && v) {
+      split_trace = std::string_view{v} == "1";
     }
     if (const auto *v = std::getenv("PSYCLES_OOC_PART_SINGLE_PASS");
         use_bank_mask && v && std::string_view{v} == "1") {
@@ -1693,6 +1761,7 @@ std::string OocInstancePartitionCache::end_dispatch_telemetry_json(luisa::comput
     j << ",\"bank_mask\":true,\"page_test_kind\":\"intersected_proxy_pages\""
       << ",\"closest_bank_tests\":" << rays[4]
       << ",\"shadow_bank_tests\":" << rays[5];
+    if (!_impl->proxy_rows.empty()) { j << ",\"proxy_nodes\":" << (_impl->proxy_rows.size() / 2u); }
     if (_impl->split_trace) { j << ",\"split_trace_requested\":true"; }
     if (_impl->use_single_pass) { j << ",\"single_pass_closest\":true"; }
   }
