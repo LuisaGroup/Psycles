@@ -15,6 +15,54 @@ namespace svm = psycles::luisa_backend::cycles_svm;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr unsigned float_count = 32u + 9u + 16u * 8u + 8u * 8u;
 
+bool check_volume_scratch_sizes() {
+  abi::ShaderTableImage table;
+  table.valid = table.ir.valid = true;
+  table.shader_count = 1u;
+  table.ir.shaders.resize(1u);
+  auto &ops = table.ir.shaders.front().routines[abi::SHADER_TYPE_VOLUME];
+  table.words = {abi::NODE_SHADER_JUMP, 4u, 5u, 4u, abi::NODE_END, abi::NODE_END};
+  const auto append_principled = [&] {
+    constexpr std::uint32_t words = sizeof(abi::SVMNodePrincipledVolume) / sizeof(std::uint32_t);
+    const auto offset = static_cast<std::uint32_t>(table.words.size());
+    table.words.back() = abi::NODE_PRINCIPLED_VOLUME;
+    table.words.resize(offset + words);
+    table.words.push_back(abi::NODE_END);
+    ops.push_back({.instruction = {.opcode = abi::NODE_PRINCIPLED_VOLUME,
+                                  .payload_offset = offset, .payload_word_count = words}});
+  };
+  const auto plan = [&](unsigned stack = 3u, unsigned budget = 32u, const char *mode = nullptr) {
+    return narrow_volume_scratch_sizes(table, budget, stack, mode);
+  };
+  if (plan()) { return false; }
+  append_principled();
+  const auto pair = plan();
+  const auto deep = plan(maximum_volume_stack_size);
+  const auto limited = plan(3u, 1u);
+  if (!pair || pair->closures != 2u || pair->phases != 2u ||
+      !deep || deep->closures != maximum_volume_stack_size - 1u ||
+      deep->phases != maximum_volume_phase_closures ||
+      !limited || limited->closures != 1u || limited->phases != 1u ||
+      plan(1u) || plan(maximum_volume_stack_size + 1u) || plan(3u, 0u) ||
+      plan(3u, 32u, "0") || !plan(3u, 32u, "1")) { return false; }
+  table.ir.valid = false;
+  if (plan()) { return false; }
+  table.ir.valid = true;
+  ops.front().is_conditional = true;
+  if (plan()) { return false; }
+  ops.front().is_conditional = false;
+  for (const auto op : {abi::NODE_CLOSURE_VOLUME, abi::NODE_VOLUME_COEFFICIENTS}) {
+    table.words[5u] = op;
+    if (plan()) { return false; } // The VM and IR disagree.
+    ops.front().instruction.opcode = op;
+    if (plan(3u, 32u, "1")) { return false; } // Either can produce two Mie phases.
+    ops.front().instruction.opcode = abi::NODE_PRINCIPLED_VOLUME;
+  }
+  table.words[5u] = abi::NODE_PRINCIPLED_VOLUME;
+  append_principled();
+  return !plan();
+}
+
 template<typename T> auto upload(Device &d, Stream &s, const T &values) {
   auto b = d.create_buffer<typename T::value_type>(values.size());
   s << b.copy_from(values.data()) << synchronize();
@@ -173,5 +221,9 @@ bool run(const char *program, const char *backend) {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (!check_volume_scratch_sizes()) {
+    std::cerr << "Unexpected volume scratch capacity or unsafe specialization.\n";
+    return 1;
+  }
   return run(argv[0], argc > 1 ? argv[1] : "hip") ? 0 : 1;
 }

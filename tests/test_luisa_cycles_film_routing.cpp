@@ -1,10 +1,16 @@
 #include "cycles_film_routing_test_support.h"
 #include "film_atomic_order_diagnostic.h"
 #include "detail/optional_light_passes.h"
+#include "path_tracer_internal.h"
 
+#include <psycles/luisa/volume_guiding.h>
+
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <utility>
 
 namespace {
 using namespace luisa::compute;
@@ -17,6 +23,113 @@ struct Oracle {
   std::array<unsigned, f::film_lanes> writes{};
 };
 bool is_near(float a, float b) { return std::isfinite(a) && std::abs(a - b) <= 2e-6f; }
+
+bool check_pixel_pass_storage(Device &device, Stream &stream) {
+  using psycles::contract::PassKind;
+  using psycles::contract::PassRequest;
+  constexpr unsigned pixels = 3u;
+  const std::array combined_pass{PassRequest{.kind = PassKind::combined}};
+  if (d::normal_albedo_slots(pixels, true, combined_pass) != 1u ||
+      d::normal_albedo_slots(pixels, false, combined_pass) != pixels ||
+      d::normal_albedo_slots(pixels, true, {}) != pixels) {
+    return false;
+  }
+  for (const auto kind : {PassKind::normal, PassKind::albedo,
+                          PassKind::denoising_normal, PassKind::denoising_albedo,
+                          PassKind::diffuse_direct, PassKind::diffuse_indirect,
+                          PassKind::geometric_normal, PassKind::object_id}) {
+    const std::array passes{combined_pass.front(), PassRequest{.kind = kind}};
+    if (d::normal_albedo_slots(pixels, true, passes) != pixels) { return false; }
+  }
+  if (!d::optional_light_passes()) { return true; }
+
+  // Use the production clear, accumulation and resolve paths. A one-element
+  // view into a larger allocation lets us check both the sentinel and its tail.
+  std::shared_ptr<const d::FilmPassAccessorGpu> cache;
+  const auto accessor = d::get_or_compile_film_pass_accessor(device, cache);
+  auto config = psycles::test_support::surface_emission::config(false, false);
+  config.diagnostic_aovs_enabled = true;
+  Kernel1D accumulate = [&](BufferFloat4 combined, BufferFloat4 normal,
+                            BufferFloat4 albedo, BufferFloat4 diagnostic,
+                            BufferUInt counts, BufferFloat unused) {
+    UInt first = 0u;
+    Var<d::RenderKernelParameters> parameters;
+    d::PathKernelInvocation invocation{
+        .config = config, .film_accumulation = d::PathFilmAccumulation::atomic,
+        .combined = combined, .normal = normal, .albedo = albedo,
+        .light_passes = combined, .sample_count = counts,
+        .volume_guiding_raw = combined, .volume_guiding_denoised = counts,
+        .path_trace = combined, .diagnostic_aovs = diagnostic,
+        .sample_first = first, .filter_table = unused, .parameters = parameters};
+    invocation.pixel = dispatch_x();
+    d::PathSampleContext sample{.invocation = invocation};
+    sample.accumulate_normal_pass(make_float3(2.f));
+    sample.accumulate_albedo_pass(make_float3(3.f));
+    sample.accumulate_diagnostic_aovs(make_float3(4.f), make_float4(5.f));
+    combined.write(dispatch_x(), make_float4(1.f));
+    counts.write(dispatch_x(), 1u);
+  };
+  auto shader = device.compile(accumulate);
+  auto combined = device.create_buffer<luisa::float4>(pixels);
+  auto normal = device.create_buffer<luisa::float4>(pixels);
+  auto albedo = device.create_buffer<luisa::float4>(pixels);
+  auto diagnostic = device.create_buffer<luisa::float4>(pixels * 2u);
+  auto counts = device.create_buffer<unsigned>(pixels);
+  auto light = device.create_buffer<luisa::float4>(1u);
+  auto trace = device.create_buffer<luisa::float4>(1u);
+  auto raw = device.create_buffer<luisa::float4>(pixels * d::volume_guiding::raw_pixel_stride);
+  const auto denoised_slots = pixels * d::volume_guiding::denoised_pixel_stride;
+  auto denoised = device.create_buffer<unsigned>(denoised_slots);
+  auto intermediate = device.create_buffer<unsigned>(denoised_slots);
+  auto resolved = device.create_buffer<float>(4u);
+  std::array<luisa::float4, pixels> guard;
+  guard.fill(luisa::make_float4(-1.f));
+  for (const auto &[count, slots] : {std::pair{pixels, 1u}, std::pair{pixels, pixels},
+                                     std::pair{1u, 1u}}) {
+    const auto image = combined.view(0u, count);
+    const auto n = normal.view(0u, slots);
+    const auto a = albedo.view(0u, slots);
+    // clear_film clears one diagnostic slot per thread. Both slots per
+    // pixel must be cleared before each new window reuses the allocation.
+    const auto diagnostic_slots = 2u * count;
+    std::array<luisa::float4, pixels> normals{}, albedos{};
+    stream << normal.copy_from(guard.data()) << albedo.copy_from(guard.data())
+           << accessor->clear_film(image, n, a, light, counts, raw, denoised,
+                                   intermediate, trace, diagnostic, count, 1u, diagnostic_slots)
+                  .dispatch(diagnostic_slots)
+           << shader(image, n, a, diagnostic, counts, resolved).dispatch(count)
+           << normal.copy_to(normals.data()) << albedo.copy_to(albedos.data())
+           << synchronize();
+    for (unsigned i = 0; i < pixels; ++i) {
+      const bool written = count == slots && i < count;
+      if (normals[i].x != (written ? 2.f : -1.f) ||
+          albedos[i].x != (written ? 3.f : -1.f)) {
+        std::cerr << "Film storage pixels=" << count << " slots=" << slots
+                  << " pixel=" << i << " normal=" << normals[i].x
+                  << " albedo=" << albedos[i].x << " expected_write=" << written << '\n';
+        return false;
+      }
+    }
+    const auto check = [&](PassKind kind, float expected) {
+      std::array<float, 4> result{};
+      stream << accessor->resolve_pass(image, n, a, light, diagnostic, counts, resolved,
+                                       count - 1u, 1u, static_cast<unsigned>(kind), 4u, 1.f)
+                    .dispatch(1u)
+             << resolved.copy_to(result.data()) << synchronize();
+      if (result.front() == expected) { return true; }
+      std::cerr << "Film resolve pixels=" << count << " slots=" << slots
+                << " pass=" << static_cast<unsigned>(kind)
+                << " actual=" << result.front() << " expected=" << expected << '\n';
+      return false;
+    };
+    if (!check(PassKind::combined, 1.f) ||
+        !check(PassKind::geometric_normal, 4.f) || !check(PassKind::object_id, 5.f) ||
+        (count == slots && (!check(PassKind::normal, 2.f) || !check(PassKind::albedo, 3.f)))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 bool run(const char *program, const char *backend) {
   std::array<Oracle, f::cases> oracle{};
@@ -36,6 +149,10 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
+  if (!check_pixel_pass_storage(device, stream)) {
+    std::cerr << "Incorrect normal or albedo storage on " << backend << '\n';
+    return false;
+  }
   auto film = device.create_buffer<luisa::float4>(f::film_lanes / 4);
   if (d::optional_light_passes()) {
     // Query the logical view, not the allocation or the backend's padding.

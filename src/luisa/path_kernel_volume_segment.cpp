@@ -28,15 +28,27 @@ namespace {
 [[nodiscard]] bool single_phase_per_entry(
     const compiler::cycles_svm::ShaderTableImage &table) noexcept {
     using namespace compiler::cycles_svm;
-    if (!table.valid || !table.ir.valid || table.ir.shaders.size() != table.shader_count) {
+    constexpr auto jump_words = 1u + sizeof(SVMNodeShaderJump) / sizeof(std::uint32_t);
+    if (!table.valid || !table.ir.valid || table.ir.shaders.size() != table.shader_count ||
+        table.shader_count > table.words.size() / jump_words) {
         return false;
     }
     bool found = false;
-    for (const auto &shader : table.ir.shaders) {
+    for (std::size_t i = 0; i < table.shader_count; ++i) {
+        // The VM can execute the linked word image instead of the IR.
+        const auto base = i * jump_words;
+        if (table.words[base] != NODE_SHADER_JUMP) { return false; }
+        std::size_t cursor = table.words[base + 2u];
         bool allocated = false;
-        for (const auto &op : shader.routine_for(SHADER_TYPE_VOLUME)) {
-            if (op.is_conditional || !op.children.empty()) { return false; }
-            switch (op.instruction.opcode) {
+        for (const auto &op : table.ir.shaders[i].routine_for(SHADER_TYPE_VOLUME)) {
+            const auto &inst = op.instruction;
+            if (op.is_conditional || !op.children.empty() || cursor >= table.words.size() ||
+                table.words[cursor] != inst.opcode || inst.payload_offset != cursor + 1u ||
+                inst.payload_word_count > table.words.size() - cursor - 1u) {
+                return false;
+            }
+            cursor += 1u + static_cast<std::size_t>(inst.payload_word_count);
+            switch (inst.opcode) {
                 case NODE_PRINCIPLED_VOLUME:
                     if (allocated) { return false; }
                     allocated = true;
@@ -47,37 +59,44 @@ namespace {
                 case NODE_VALUE_F:
                 case NODE_VALUE_V:
                 case NODE_GAMMA:
-                case NODE_CONVERT:
-                case NODE_END: break;
+                case NODE_CONVERT: break;
                 default: return false;
             }
         }
+        if (cursor >= table.words.size() || table.words[cursor] != NODE_END) { return false; }
     }
     return found;
 }
 
-struct VolumeScratchSizes {
-    std::uint32_t closures{cycles_svm::maximum_closure_capacity};
-    std::size_t phases{maximum_volume_phase_closures};
-};
+} // namespace
 
-[[nodiscard]] VolumeScratchSizes volume_scratch_sizes(const PathKernelConfig &config) noexcept {
-    const auto *mode = std::getenv("PSYCLES_VOLUME_NARROW");
-    if (!mode || std::string_view{mode} != "1" || !config.scene || !config.scene->cycles_svm) {
-        return {};
+std::optional<VolumeScratchSizes> narrow_volume_scratch_sizes(
+    const compiler::cycles_svm::ShaderTableImage &table,
+    std::uint32_t max_closures, std::uint32_t stack_size,
+    const char *mode) noexcept {
+    if ((mode && std::string_view{mode} != "1") || max_closures == 0u ||
+        stack_size <= 1u || stack_size > maximum_volume_stack_size ||
+        !single_phase_per_entry(table)) {
+        return std::nullopt;
     }
-    const auto &compiled = config.scene->cycles_svm->compilation;
-    VolumeScratchSizes sizes{compiled.max_closures};
     // One sentinel slot is reserved. Evaluation resets the pool for every
     // candidate, merging only removes records, and phases copy from this pool.
-    const bool proven = config.volume_stack_size > 1u && single_phase_per_entry(compiled.table);
-    if (proven) {
-        sizes.closures = std::min(sizes.closures, config.volume_stack_size - 1u);
-        sizes.phases = std::min<std::size_t>(sizes.phases, sizes.closures);
-    }
-    LUISA_INFO("[Volume] narrow=1 proven={} stack_size={} global_closures={} closures={} phases={}",
-               proven, config.volume_stack_size, compiled.max_closures, sizes.closures, sizes.phases);
-    return sizes;
+    const auto closures = std::min(max_closures, stack_size - 1u);
+    return VolumeScratchSizes{closures, std::min(maximum_volume_phase_closures, closures)};
+}
+
+namespace {
+
+[[nodiscard]] VolumeScratchSizes volume_scratch_sizes(const PathKernelConfig &config) noexcept {
+    if (!config.scene || !config.scene->cycles_svm) { return {}; }
+    const auto &compiled = config.scene->cycles_svm->compilation;
+    const auto sizes = narrow_volume_scratch_sizes(
+        compiled.table, compiled.max_closures, config.volume_stack_size,
+        std::getenv("PSYCLES_VOLUME_NARROW"));
+    if (!sizes) { return {}; }
+    LUISA_INFO("[Volume] narrow=1 proven=true stack_size={} global_closures={} closures={} phases={}",
+               config.volume_stack_size, compiled.max_closures, sizes->closures, sizes->phases);
+    return *sizes;
 }
 
 class PathVolumeSegmentStageImpl final

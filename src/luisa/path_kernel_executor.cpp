@@ -213,8 +213,12 @@ bind_path_program(Program &program,
   const auto px_off = static_cast<std::size_t>(tile.first_pixel);
   const auto px_cnt = static_cast<std::size_t>(tile.pixel_count);
   tiled.combined = base.combined.subview(px_off, px_cnt);
-  tiled.normal = base.normal.subview(px_off, px_cnt);
-  tiled.albedo = base.albedo.subview(px_off, px_cnt);
+  if (base.normal.size() == base.combined.size()) {
+    tiled.normal = base.normal.subview(px_off, px_cnt);
+  }
+  if (base.albedo.size() == base.combined.size()) {
+    tiled.albedo = base.albedo.subview(px_off, px_cnt);
+  }
   const auto light_off = px_off * light_pass_buffer_count;
   const auto light_cnt = px_cnt * light_pass_buffer_count;
   if (base.light_passes.size() >= light_off + light_cnt) {

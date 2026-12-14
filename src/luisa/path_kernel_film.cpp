@@ -209,7 +209,9 @@ void PathSampleContext::accumulate_light_pass(LightPassBuffer pass,
 void PathSampleContext::accumulate_normal_pass(Float3 contribution) noexcept {
     auto &invocation = this->invocation;
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
-    atomic_accumulate_float3(invocation.normal, invocation.pixel, contribution);
+    with_pixel_pass_storage(invocation.normal, invocation.combined, [&] {
+      atomic_accumulate_float3(invocation.normal, invocation.pixel, contribution);
+    });
         return;
     }
     sample_normal += contribution;
@@ -218,7 +220,9 @@ void PathSampleContext::accumulate_normal_pass(Float3 contribution) noexcept {
 void PathSampleContext::accumulate_albedo_pass(Float3 contribution) noexcept {
     auto &invocation = this->invocation;
   if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
-    atomic_accumulate_float3(invocation.albedo, invocation.pixel, contribution);
+    with_pixel_pass_storage(invocation.albedo, invocation.combined, [&] {
+      atomic_accumulate_float3(invocation.albedo, invocation.pixel, contribution);
+    });
         return;
     }
     sample_albedo += contribution;

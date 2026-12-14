@@ -370,8 +370,8 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         const auto zero4 = make_float4(0.0f);
         $if (i < pixel_count) {
           combined.write(i, zero4);
-          normal.write(i, zero4);
-          albedo.write(i, zero4);
+          with_pixel_pass_storage(normal, combined, [&] { normal.write(i, zero4); });
+          with_pixel_pass_storage(albedo, combined, [&] { albedo.write(i, zero4); });
           sample_count.write(i, 0u);
           const auto light_base = i * light_pass_buffer_count;
           with_light_storage(light_passes, [&] {
@@ -683,6 +683,12 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
     return false;
   }
+  // The resolve kernel may read albedo for diffuse passes. A compact film may
+  // only dispatch its Combined branch, including after a session reset.
+  const auto required_slots = normal_albedo_slots(count, true, _settings.passes);
+  if (_normal.size() < required_slots || _albedo.size() < required_slots) {
+    return false;
+  }
   const auto &accessor = _scene->film_pass_accessor;
   LUISA_ASSERT(accessor != nullptr,
                "Film pass accessor must be initialized before write_passes.");
@@ -868,8 +874,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _stream,
         PathKernelDispatch{
             .combined = _combined.view(0u, total_pixels),
-            .normal = _normal.view(0u, total_pixels),
-            .albedo = _albedo.view(0u, total_pixels),
+            .normal = _normal.view(),
+            .albedo = _albedo.view(),
             .light_passes = _light_passes.view(0u, light_count),
             .sample_count = _sample_count.view(0u, total_pixels),
             .volume_guiding_raw =

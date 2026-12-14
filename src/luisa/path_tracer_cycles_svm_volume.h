@@ -13,6 +13,16 @@
 
 namespace psycles::luisa_backend::detail {
 
+struct VolumeScratchSizes {
+  std::uint32_t closures{cycles_svm::maximum_closure_capacity};
+  std::size_t phases{maximum_volume_phase_closures};
+};
+
+[[nodiscard]] std::optional<VolumeScratchSizes> narrow_volume_scratch_sizes(
+    const compiler::cycles_svm::ShaderTableImage &table,
+    std::uint32_t max_closures, std::uint32_t stack_size,
+    const char *mode) noexcept;
+
 [[nodiscard]] cycles_svm::ShaderData setup_cycles_svm_volume_shader_data(
     Float3 origin, Float3 direction, Float minimum, Float time,
     UInt object = cycles_svm::object_none,

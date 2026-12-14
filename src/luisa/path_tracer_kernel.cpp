@@ -106,22 +106,29 @@ void LuisaRenderSession::prepare_film_buffers(
     const RenderSettings &settings,
     bool clear_now) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
-    const bool omit_light = optional_light_passes() &&
-        _options.scheduler == LuisaPathScheduler::wavefront_staged &&
-        !settings.passes.empty() &&
+    const bool optional_staged = optional_light_passes() &&
+        _options.scheduler == LuisaPathScheduler::wavefront_staged;
+    const bool omit_light = optional_staged && !settings.passes.empty() &&
         std::all_of(settings.passes.begin(), settings.passes.end(), [](const PassRequest &p) {
             return p.kind == PassKind::combined || p.kind == PassKind::normal ||
                    p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
                    p.kind == PassKind::object_id;
         });
     const auto light_slots = omit_light ? 1u : count * light_pass_buffer_count;
+    const auto attribute_slots = normal_albedo_slots(count, optional_staged, settings.passes);
     if (count != _allocated_pixel_count ||
-        !_combined || !_normal || !_albedo || !_light_passes || _light_passes.size() != light_slots ||
+        !_combined || !_normal || _normal.size() != attribute_slots ||
+        !_albedo || _albedo.size() != attribute_slots ||
+        !_light_passes || _light_passes.size() != light_slots ||
         !_sample_count || !_volume_guiding_raw ||
         !_volume_guiding_denoised || !_volume_guiding_intermediate) {
         _combined = _scene->device.create_buffer<luisa::float4>(count);
-        _normal = _scene->device.create_buffer<luisa::float4>(count);
-        _albedo = _scene->device.create_buffer<luisa::float4>(count);
+        _normal = _scene->device.create_buffer<luisa::float4>(attribute_slots);
+        _albedo = _scene->device.create_buffer<luisa::float4>(attribute_slots);
+        if (attribute_slots < count) {
+            LUISA_INFO("Omitting unrequested normal and albedo storage: pixels={} saved_bytes={}",
+                       count, 2u * (count - attribute_slots) * sizeof(luisa::float4));
+        }
         _light_passes = _scene->device.create_buffer<luisa::float4>(light_slots);
         if (omit_light) {
             LUISA_INFO("Omitting unrequested light pass storage: pixels={} saved_bytes={}",
