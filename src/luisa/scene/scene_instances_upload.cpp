@@ -570,7 +570,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         data->ooc_instance_partition_cache =
             std::make_shared<OocInstancePartitionCache>(
                 data->device, state.options.ooc_instance_partition,
-                snapshot.partitioned_instances, std::move(part_templates));
+                snapshot.partitioned_instances, std::move(part_templates), data->triangle_self_map);
         const auto cache_ready = Clock::now();
         data->ooc_instance_partition_cache->preload_initial(*state.stream);
         if (profile) {

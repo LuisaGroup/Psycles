@@ -1,5 +1,7 @@
 #include "curve_ribbon_component.h"
 #include "cycles_shader_identity.h"
+#include "detail/triangle_self_aliases.h"
+#include "detail/triangle_self_map.h"
 #include "path_kernel_curve_geometry.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_scene_traversal.h"
@@ -39,9 +41,154 @@ using psycles::luisa_backend::surface_ray::invalid_primitive;
 
 inline constexpr std::size_t record_count = 23u;
 
+[[nodiscard]] bool check_triangle_self_aliases() {
+  const std::array<luisa::float3, 10> points{{
+      {0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f},
+      {-0.f, 0.f, 0.f}, {1.f, -0.f, 0.f}, {0.f, 1.f, -0.f},
+      {std::nextafter(1.f, 2.f), 0.f, 0.f},
+      {std::numeric_limits<float>::denorm_min(), 0.f, 0.f},
+      {std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f},
+      {std::numeric_limits<float>::infinity(), 0.f, 0.f}}};
+  constexpr std::array<Triangle, 16> faces{{
+      {0, 1, 2}, {1, 2, 0}, {2, 0, 1}, // Both rotations of primitive 0.
+      {0, 2, 1}, {4, 3, 5},            // Reverse winding shares its hash.
+      {0, 1, 2}, {5, 3, 4}, {3, 4, 5}, // Two materials with independent representatives.
+      {0, 6, 2}, {7, 1, 2},            // One ULP or a subnormal apart.
+      {8, 1, 2}, {8, 1, 2}, {9, 1, 2}, {9, 1, 2},
+      {0, 0, 1}, {0, 1, 0}}};
+  constexpr std::array<luisa::uint, 16> slots{0, 0, 0, 0, 0, 1, 0, 1};
+  const std::vector<TriangleSelfAlias> expected{
+      {1, 0}, {2, 0}, {4, 3}, {6, 0}, {7, 5}, {15, 14}};
+  const std::vector<TriangleSelfAlias> single_material{
+      {1, 0}, {2, 0}, {4, 3}, {5, 0}, {6, 0}, {7, 0}, {15, 14}};
+  return build_triangle_self_aliases(points, faces, slots) == expected &&
+         build_triangle_self_aliases(points, faces, {}) == single_material &&
+         build_triangle_self_aliases(points, faces, std::span{slots}.first(1u)).empty() &&
+         build_triangle_self_aliases(points, {}, {}).empty();
+}
+
 [[nodiscard]] bool is_near(float actual, float expected,
                         float tolerance = 2.0e-6f) noexcept {
   return std::abs(actual - expected) <= tolerance;
+}
+
+[[nodiscard]] bool check_triangle_self_traversal(Device &device, Stream &stream) {
+  constexpr float gap = 0x1p-16f;
+  constexpr std::array<luisa::float3, 9> points{{
+      {-1, -1, 1}, {1, -1, 1}, {0, 1, 1},
+      {-1, -1, 1}, {1, -1, 1}, {0, 1, 1},
+      {-1, -1, 1 + gap}, {1, -1, 1 + gap}, {0, 1, 1 + gap}}};
+  constexpr std::array faces{Triangle{0, 1, 2}, Triangle{4, 5, 3}, Triangle{6, 7, 8}};
+  // Place the duplicate in the next page. The reference mesh contains just
+  // the first face. The two other instances share the full three-face BLAS.
+  constexpr auto base = TriangleSelfMap::page_size - 1u;
+  auto aliases = build_triangle_self_aliases(points, faces, {});
+  for (auto &a : aliases) {
+    a.primitive += base;
+    a.canonical += base;
+  }
+  auto map = std::make_shared<TriangleSelfMap>();
+  const auto words = pack_triangle_self_map(aliases, map->page_count);
+  if (words.empty()) { return false; }
+  const auto upload = [&]<typename T>(const T &values) {
+    auto buffer = device.create_buffer<typename T::value_type>(values.size());
+    stream << buffer.copy_from(values.data());
+    return buffer;
+  };
+  map->geometry_offsets = {base};
+  map->deltas = upload(words);
+  auto vertices = upload(points);
+  auto triangles = upload(faces);
+  auto single = device.create_mesh(vertices, triangles.view(0u, 1u));
+  auto duplicated = device.create_mesh(vertices, triangles);
+  auto scene = std::make_shared<LuisaSceneData>(device);
+  scene->geometries.resize(2u);
+  scene->triangle_self_map = map;
+  scene->has_transparent_shadow_materials = false;
+  scene->has_mixed_shadow_opacity_instances = false;
+  const std::array instances{
+      SceneTraversalInstanceGpu{.cycles_object_index = 3u, .cycles_primitive_offset = 17u},
+      SceneTraversalInstanceGpu{.cycles_object_index = 5u, .cycles_primitive_offset = base},
+      SceneTraversalInstanceGpu{.cycles_object_index = 7u, .cycles_primitive_offset = base}};
+  std::array<luisa::uint2, 8> inverse{};
+  inverse.fill(luisa::make_uint2(~0u));
+  for (unsigned i = 0; i < instances.size(); ++i) {
+    inverse[instances[i].cycles_object_index] = luisa::make_uint2(i, instances[i].cycles_primitive_offset);
+  }
+  constexpr std::array<luisa::uint, 3> opaque{};
+  scene->traversal_instance_buffer = upload(instances);
+  scene->traversal_shadow_opacity_buffer.emplace(upload(opaque));
+  scene->accel = device.create_accel();
+  const auto identity = luisa::make_float4x4(1.f);
+  scene->accel.emplace_back(single, identity, 1u, false, 0u);
+  scene->accel.emplace_back(duplicated, identity, 2u, false, 1u);
+  scene->accel.emplace_back(duplicated, identity, 4u, false, 2u);
+  stream << single.build() << duplicated.build() << scene->accel.build();
+
+  enum Expected { miss, reference, front, nearby, sibling };
+  struct Probe {
+    luisa::uint4 ray; // Visibility, source ID, light ID, extend past the nearby blocker.
+    Expected closest, shadow;
+  };
+  constexpr auto none = invalid_primitive;
+  constexpr Probe probes[]{
+      {{1, none, none, 0}, reference, reference}, {{1, 17, none, 0}, miss, miss},
+      {{2, none, none, 0}, front, front},
+      {{2, base, none, 0}, miss, miss}, {{2, base + 1, none, 0}, miss, miss},
+      {{2, none, base, 0}, front, miss}, {{2, none, base + 1, 0}, front, miss},
+      {{2, base, none, 1}, nearby, nearby}, {{2, base + 1, none, 1}, nearby, nearby},
+      {{6, base, none, 0}, sibling, sibling}, {{6, base + 1, none, 0}, sibling, sibling}};
+  std::array<luisa::uint4, std::size(probes)> rays{};
+  for (unsigned i = 0; i < rays.size(); ++i) { rays[i] = probes[i].ray; }
+  auto inputs = upload(rays);
+  std::array<luisa::float4, 2 * std::size(probes)> results{};
+  auto output = device.create_buffer<luisa::float4>(results.size());
+  const auto traversal = make_scene_traversal_component({.primitives = {.triangles = true}});
+  for (const bool fast : {false, true}) {
+    if (fast) {
+      scene->traversal_object_instance_count = static_cast<unsigned>(inverse.size());
+      scene->traversal_object_instance_buffer.emplace(upload(inverse));
+    }
+    Kernel1D trace = [scene, traversal](BufferUInt4 input, BufferFloat4 out) noexcept {
+      const auto i = dispatch_x();
+      const auto p = input.read(i);
+      const auto ray = make_ray(make_float3(0.f), make_float3(0.f, 0.f, 1.f), 0.f,
+                                select(1.f + gap * .5f, 2.f, p.w != 0u));
+      const ScenePrimitiveIdentity src{select(5u, 3u, p.x == 1u), p.y};
+      const ScenePrimitiveIdentity dst{5u, p.z};
+      const auto main_hit = traversal->closest(scene, ray, p.x, src);
+      const auto shadow_hit = traversal->closest_shadow(scene, ray, p.x, src, dst);
+      const auto batch = traversal->collect_shadow(scene, ray, p.x, src, dst,
+                                                    luisa::make_uint2(~0u), 8u);
+      const auto record = [](const auto &hit, UInt blocked) {
+        return make_float4(select(cast<float>(hit->inst), -1.f, hit->miss()),
+                           cast<float>(hit->prim), hit->committed_ray_t, cast<float>(blocked));
+      };
+      out.write(i * 2u, record(main_hit, 0u));
+      out.write(i * 2u + 1u, record(shadow_hit, batch->blocked));
+    };
+    auto shader = device.compile(trace);
+    stream << shader(inputs, output).dispatch(static_cast<unsigned>(rays.size()))
+           << output.copy_to(luisa::span{results}) << synchronize();
+    for (unsigned i = 0; i < results.size(); ++i) {
+      const auto &p = probes[i / 2u];
+      const bool shadow = (i & 1u) != 0u;
+      const auto expected = shadow ? p.shadow : p.closest;
+      const auto v = results[i];
+      const auto inst = expected == miss ? -1 : expected == reference ? 0 : expected == sibling ? 2 : 1;
+      // Either native primitive may win the exact-distance tie.
+      const auto prim_ok = expected == nearby ? v.y == 2.f :
+                           v.y == 0.f || (expected != reference && v.y == 1.f);
+      if (v.x != float(inst) || v.w != float(shadow && expected != miss) ||
+          (expected != miss && (!prim_ok || !is_near(v.z, expected == nearby ? 1.f + gap : 1.f)))) {
+        std::cerr << "Triangle exclusion probe=" << i / 2u << " fast=" << fast
+                  << " shadow=" << shadow << " inst=" << v.x << " prim=" << v.y
+                  << " t=" << v.z << " blocked=" << v.w << " expected_inst=" << inst << '\n';
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 [[nodiscard]] bool equal_record(luisa::float4 actual,
@@ -386,12 +533,17 @@ traversal_xir_shape(const std::shared_ptr<LuisaSceneData> &scene,
 } // namespace
 
 int main(int argc, char **argv) {
+  if (!check_triangle_self_aliases()) {
+    std::cerr << "Incorrect exact triangle self-alias mapping.\n";
+    return EXIT_FAILURE;
+  }
   const auto backend = std::string_view{argc > 1 ? argv[1] : "fallback"};
   const auto local_shadow_hits =
       argc > 2 && std::string_view{argv[2]} == "local";
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
+  if (!check_triangle_self_traversal(device, stream)) { return EXIT_FAILURE; }
   if (backend == "vk" && !local_shadow_hits &&
       (!check_bspline_shadows(device, stream, "bezier") ||
        !check_bspline_shadows(device, stream, "guarded"))) {

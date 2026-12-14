@@ -2,6 +2,7 @@
 #include "path_kernel_scene_traversal.h"
 
 #include "curve_ribbon_component.h"
+#include "detail/triangle_self_map.h"
 #include "ooc_accel_cache.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_shadow_storage.h"
@@ -294,7 +295,23 @@ struct TraversalCurveMetadata {
 struct ResolvedTriangleIdentity {
   UInt inst;
   UInt prim;
+  const TriangleSelfMap *map;
+  Expr<luisa::uint> global_prim;
+
+  [[nodiscard]] Bool matches(Expr<luisa::uint> instance,
+                             Expr<luisa::uint> primitive) const noexcept {
+    if (!map) { return (instance == inst) & (primitive == prim); }
+    return matches_triangle_endpoint(map, instance == inst, global_prim,
+                                     global_prim - prim + primitive);
+  }
 };
+
+[[nodiscard]] Bool matches_surface(const LuisaSceneData &scene,
+                                   const ScenePrimitiveIdentity &identity,
+                                   Expr<luisa::uint> object, Expr<luisa::uint> primitive) noexcept {
+  return matches_triangle_endpoint(scene.triangle_self_map.get(), identity.object == object,
+                                   identity.primitive, primitive);
+}
 
 [[nodiscard]] ResolvedTriangleIdentity resolve_excluded_triangle_identity(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -311,7 +328,8 @@ struct ResolvedTriangleIdentity {
     prim = select(surface_ray::invalid_primitive, identity.primitive - entry.y,
                   valid);
   };
-  return {.inst = std::move(inst), .prim = std::move(prim)};
+  return {.inst = std::move(inst), .prim = std::move(prim),
+          .map = scene->triangle_self_map.get(), .global_prim = identity.primitive};
 }
 
 class UnifiedSceneTraversalComponent final : public SceneTraversalComponent {
@@ -511,7 +529,7 @@ private:
         const auto handle_excluded_src =
             [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
               const auto hit = candidate.hit();
-              $if(!((hit->inst == src.inst) & (hit->prim == src.prim))) {
+              $if(!src.matches(hit->inst, hit->prim)) {
                 candidate.commit();
               };
             };
@@ -548,8 +566,8 @@ private:
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
-                ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim));
+                src.matches(hit->inst, hit->prim) |
+                dst.matches(hit->inst, hit->prim);
             $if(!excluded) { candidate.commit(); };
           };
       if (has_procedural) {
@@ -581,9 +599,9 @@ private:
                 metadata.instance.cycles_primitive_offset + hit->prim;
             const auto excluded =
                 has_light_exclusion
-                    ? (source.matches(object, primitive) |
-                       light.matches(object, primitive))
-                    : source.matches(object, primitive);
+                    ? (matches_surface(*scene, source, object, primitive) |
+                       matches_surface(*scene, light, object, primitive))
+                    : matches_surface(*scene, source, object, primitive);
             $if(!excluded) { candidate.commit(); };
           };
         };
@@ -637,8 +655,8 @@ private:
             [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
               const auto hit = candidate.hit();
               const auto excluded =
-                  ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                  ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                  src.matches(hit->inst, hit->prim) |
+                  dst.matches(hit->inst, hit->prim) |
                   matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
               $if(!excluded) {
                 candidate.commit();
@@ -662,8 +680,8 @@ private:
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
-                ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                src.matches(hit->inst, hit->prim) |
+                dst.matches(hit->inst, hit->prim) |
                 matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               const auto code = opacity_words.read(hit->inst);
@@ -712,15 +730,15 @@ private:
           std::optional<TraversalPrimitiveMetadata> fallback_metadata;
           if (fast_surface_identity) {
             excluded =
-                ((hit->inst == fast_src->inst) & (hit->prim == fast_src->prim)) |
-                ((hit->inst == fast_dst->inst) & (hit->prim == fast_dst->prim));
+                fast_src->matches(hit->inst, hit->prim) |
+                fast_dst->matches(hit->inst, hit->prim);
           } else {
             fallback_metadata.emplace(emit_primitive_metadata(scene, hit->inst));
             const auto object = fallback_metadata->instance.cycles_object_index;
             const auto primitive =
                 fallback_metadata->instance.cycles_primitive_offset + hit->prim;
-            excluded = source.matches(object, primitive) |
-                       light.matches(object, primitive);
+            excluded = matches_surface(*scene, source, object, primitive) |
+                       matches_surface(*scene, light, object, primitive);
           }
           excluded |= matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
           $if(!excluded) {
@@ -989,8 +1007,8 @@ private:
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
-                ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                src.matches(hit->inst, hit->prim) |
+                dst.matches(hit->inst, hit->prim) |
                 matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);
@@ -1150,8 +1168,8 @@ private:
         [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
           const auto hit = candidate.hit();
           const auto excluded =
-              ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-              ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+              src.matches(hit->inst, hit->prim) |
+              dst.matches(hit->inst, hit->prim) |
               matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
           $if(!excluded) {
             if (_plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr) {
@@ -1265,8 +1283,8 @@ private:
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
-                ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                src.matches(hit->inst, hit->prim) |
+                dst.matches(hit->inst, hit->prim) |
                 matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);
@@ -1337,7 +1355,7 @@ private:
                     (*scene->ambient_occlusion_local_accel)
                         ->instance_user_id(hit->inst);
                 const auto accepted =
-                    (primary_instance == src.inst) & (hit->prim != src.prim);
+                    (primary_instance == src.inst) & !src.matches(primary_instance, hit->prim);
                 $if(accepted) {
                   candidate.commit();
                   candidate.terminate();
@@ -1355,7 +1373,7 @@ private:
         const auto handle_global_ao =
             [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
               const auto hit = candidate.hit();
-              $if(!((hit->inst == src.inst) & (hit->prim == src.prim))) {
+              $if(!src.matches(hit->inst, hit->prim)) {
                 candidate.commit();
                 candidate.terminate();
               };
@@ -1365,7 +1383,7 @@ private:
           const auto handle_global_ao_ooc_surface =
               [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
                 const auto hit = candidate.hit();
-                $if(!((hit->inst == src.inst) & (hit->prim == src.prim))) {
+                $if(!src.matches(hit->inst, hit->prim)) {
                   occluded = true;
                   if (is_cpu_scene(scene)) {
                     candidate.commit();
@@ -1429,12 +1447,9 @@ private:
           const auto hit = candidate.hit();
           Bool accepted = false;
           if (fast_ao_surface_identity) {
-            accepted = select(
-                !((primary_instance == fast_ao_src->inst) &
-                  (hit->prim == fast_ao_src->prim)),
-                (primary_instance == fast_ao_src->inst) &
-                    (hit->prim != fast_ao_src->prim),
-                restrict_to_source_object);
+            const auto excluded = fast_ao_src->matches(primary_instance, hit->prim);
+            accepted = (!excluded) & ((!restrict_to_source_object) |
+                                      (primary_instance == fast_ao_src->inst));
           } else {
             const auto metadata =
                 emit_primitive_metadata(scene, primary_instance);
@@ -1442,7 +1457,7 @@ private:
             const auto primitive =
                 metadata.instance.cycles_primitive_offset + hit->prim;
             accepted =
-                (!source.matches(object, primitive)) &
+                (!matches_surface(*scene, source, object, primitive)) &
                 ((!restrict_to_source_object) |
                  (object == source.object));
           }
@@ -2028,8 +2043,8 @@ public:
             [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
               const auto hit = candidate.hit();
               const auto excluded =
-                  ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                  ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                  src.matches(hit->inst, hit->prim) |
+                  dst.matches(hit->inst, hit->prim) |
                   matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
               $if(!excluded) {
                 record_resident_hit(hit->inst);
@@ -2104,8 +2119,8 @@ public:
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
-                ((hit->inst == src.inst) & (hit->prim == src.prim)) |
-                ((hit->inst == dst.inst) & (hit->prim == dst.prim)) |
+                src.matches(hit->inst, hit->prim) |
+                dst.matches(hit->inst, hit->prim) |
                 matches_consumed_triangle(previous_triangle, hit->inst, hit->prim);
             $if(!excluded) {
               record_resident_hit(hit->inst);

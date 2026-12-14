@@ -1,3 +1,4 @@
+#include "detail/triangle_self_map.h"
 #include "ooc_instance_partition_cache.h"
 #include <psycles/luisa/device_execution.h>
 #include "detail/partition_heat.h"
@@ -1542,10 +1543,21 @@ OocInstancePartitionCache::OocInstancePartitionCache(
     luisa::compute::Device device,
     const LuisaOocInstancePartitionOptions &options,
     std::shared_ptr<const contract::InstancedPartitionSet> partition_set,
-    luisa::vector<OocInstancePartitionTemplateInit> templates)
+    luisa::vector<OocInstancePartitionTemplateInit> templates,
+    std::shared_ptr<const TriangleSelfMap> triangle_self_map)
     : _impl{std::make_unique<Impl>(std::move(device), options,
                                   std::move(partition_set),
-                                  std::move(templates))} {}
+                                  std::move(templates))} {
+  if (triangle_self_map) {
+    const auto &offsets = triangle_self_map->geometry_offsets;
+    for (const auto &tpl : _impl->templates) {
+      if (std::find(offsets.begin(), offsets.end(), tpl.cycles_primitive_offset) != offsets.end()) {
+        _triangle_self_map = std::move(triangle_self_map);
+        break;
+      }
+    }
+  }
+}
 
 OocInstancePartitionCache::~OocInstancePartitionCache() noexcept = default;
 
@@ -1869,7 +1881,8 @@ void OocInstancePartitionCache::emit_trace_closest_step(
               Bool visible = true;
               $if(is_part_src) {
                 const auto meta = _impl->identity(k, ch->inst);
-                visible = (meta.x != src_gid) | ((meta.y + ch->prim) != source_primitive);
+                visible = !matches_triangle_endpoint(_triangle_self_map.get(),
+                    meta.x == src_gid, source_primitive, meta.y + ch->prim);
               };
               $if(visible) { visit(ch); };
             };
@@ -2142,8 +2155,8 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
                           } $else {
                             const auto meta =
                                 _impl->identity(k, ch->inst);
-                            $if((meta.x != src_gid) |
-                                ((meta.y + ch->prim) != source_primitive)) {
+                            $if(!matches_triangle_endpoint(_triangle_self_map.get(),
+                                    meta.x == src_gid, source_primitive, meta.y + ch->prim)) {
                               cand.commit();
                               cand.terminate();
                             };

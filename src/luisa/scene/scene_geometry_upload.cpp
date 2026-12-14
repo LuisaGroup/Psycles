@@ -1,4 +1,6 @@
 #include "scene_geometry_upload.h"
+#include "../detail/triangle_self_aliases.h"
+#include "../detail/triangle_self_map.h"
 
 #include "scene_caustics_upload.h"
 #include "../ooc_accel_cache.h"
@@ -837,6 +839,38 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     trace_vram(data->device, "geom_upload_post_sync", nullptr);
     data->blas_build_count = 1u;
 
+    // Match displaced object-space coordinates. Baking a large translation
+    // into a float BLAS can round distinct, very close surfaces together.
+    // Leave every triangle in all acceleration and shading resources.
+    std::vector<std::vector<TriangleSelfAlias>> aliases(mesh_entries.size());
+    psycles::parallel_for(mesh_entries.size(), [&](std::size_t i) {
+        const auto &mesh = state.uploads[i];
+        aliases[i] = build_triangle_self_aliases(mesh.positions, mesh.triangles,
+                                                  mesh.triangle_material_slots);
+    });
+    std::vector<luisa::uint> alias_words;
+    if (std::any_of(aliases.begin(), aliases.end(), [](const auto &v) { return !v.empty(); })) {
+        auto map = std::make_shared<TriangleSelfMap>();
+        std::vector<TriangleSelfAlias> global;
+        for (std::size_t i = 0u; i < aliases.size(); ++i) {
+            if (aliases[i].empty()) { continue; }
+            const auto base = mesh_entries[i].primitive_offset;
+            map->geometry_offsets.emplace_back(base);
+            for (const auto &[primitive, canonical] : aliases[i]) {
+                global.push_back({base + primitive, base + canonical});
+            }
+        }
+        alias_words = pack_triangle_self_map(global, map->page_count);
+        if (alias_words.empty()) {
+            diagnose(state.diagnostics, "Triangle exclusion table exceeds device index range.");
+            return false;
+        }
+        LUISA_INFO("Coincident triangle self-exclusion: meshes={} aliases={} bytes={}",
+                   map->geometry_offsets.size(), global.size(), alias_words.size() * sizeof(luisa::uint));
+        map->deltas = data->device.create_buffer<luisa::uint>(alias_words.size());
+        data->triangle_self_map = std::move(map);
+    }
+
     std::string cycles_svm_geometry_diagnostic;
     if (!finalize_cycles_svm_scene_runtime(
             data,
@@ -851,6 +885,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         return false;
     }
     trace_vram(data->device, "svm_buffers_created", state.stream ? &(*state.stream) : nullptr);
+    if (data->triangle_self_map) {
+        *state.stream << data->triangle_self_map->deltas.copy_from(alias_words.data());
+    }
     upload_cycles_svm_scene_runtime(*state.stream, *data->cycles_svm);
     reset_upload_stream();
     trace_vram(data->device, "svm_scene_uploaded", nullptr);

@@ -494,6 +494,7 @@ struct LuisaSceneData {
     // candidate callbacks; full material bindings remain the shading source.
     Buffer<SceneTraversalInstanceGpu> traversal_instance_buffer;
     Buffer<luisa::uint> traversal_material_flags_buffer;
+    std::shared_ptr<const struct TriangleSelfMap> triangle_self_map;
     std::optional<Buffer<luisa::uint2>> traversal_object_instance_buffer;
     std::uint32_t traversal_object_instance_count{};
     std::optional<Buffer<luisa::uint>> traversal_shadow_opacity_buffer;

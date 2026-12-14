@@ -172,7 +172,8 @@ public:
       luisa::compute::Device device,
       const LuisaOocInstancePartitionOptions &options,
       std::shared_ptr<const contract::InstancedPartitionSet> partition_set,
-      luisa::vector<OocInstancePartitionTemplateInit> templates);
+      luisa::vector<OocInstancePartitionTemplateInit> templates,
+      std::shared_ptr<const struct TriangleSelfMap> triangle_self_map = {});
   ~OocInstancePartitionCache() noexcept;
 
   [[nodiscard]] std::uint32_t cell_count() const noexcept;
@@ -255,6 +256,7 @@ public:
 private:
   struct Impl;
   std::unique_ptr<Impl> _impl;
+  std::shared_ptr<const TriangleSelfMap> _triangle_self_map;
 };
 
 } // namespace psycles::luisa_backend::detail
