@@ -229,6 +229,37 @@ SvmBackendStrategy resolve_svm_backend_strategy(
       unique_groups.emplace_back(make_shader_group(sid, pruned));
     }
   }
+  // A separate dispatcher and bounded shader chunks limit per-function
+  // optimizer work. Only relax the default aggregate cap for programs that
+  // actually split. Count repeated groups too, as chunk-local deduplication
+  // can emit a globally shared group more than once.
+  const bool over_budget = unique_groups.size() > request.direct_jit_max_shaders ||
+                           unique_jit_weight > request.direct_jit_max_weight;
+  const auto chunk_weight = request.max_chunk_jit_weight != 0u
+                                ? request.max_chunk_jit_weight : 900u;
+  if (over_budget && request.allow_larger_outlined_programs &&
+      request.outline_chunk_dispatcher &&
+      request.max_groups_per_outlined_chunk > 0u &&
+      !request.outline_chunk_groups_override &&
+      !request.outline_chunk_weight_override &&
+      (unique_groups.size() > request.max_groups_per_outlined_chunk ||
+       (unique_groups.size() > 1u && unique_jit_weight > chunk_weight))) {
+    constexpr std::size_t scale = 4u;
+    std::size_t remaining_groups = scale * default_auto_direct_jit_max_shaders;
+    std::size_t remaining_weight = scale * default_auto_direct_jit_max_weight;
+    for (const auto &routine : pruned_routines) {
+      if (routine.empty()) { continue; }
+      const auto weight = svm_block_jit_weight_impl(
+          routine, request.node_feature_mask, request.shadow_eval_only, host_words);
+      if (remaining_groups == 0u || weight > request.direct_jit_max_weight ||
+          weight > remaining_weight) {
+        return SvmBackendStrategy::bytecode_vm;
+      }
+      --remaining_groups;
+      remaining_weight -= weight;
+    }
+    return SvmBackendStrategy::direct_jit;
+  }
   if (unique_groups.size() > request.direct_jit_max_shaders) {
     return SvmBackendStrategy::bytecode_vm;
   }

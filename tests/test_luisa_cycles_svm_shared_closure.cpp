@@ -1,6 +1,7 @@
 #include "cycles_svm_shared_closure_test_support.h"
 #include "cycles_svm_test_ast_shape.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
+#include "path_tracer_cycles_svm_kernel_globals.h"
 
 #include <psycles/compiler/cycles_svm_scene.h>
 #include <psycles/luisa/cycles_svm_translator.h>
@@ -73,9 +74,7 @@ void test_auto_direct_jit_weight_fallback() {
   table.ir.shaders.push_back(make_heavy_shader(half_ops));
   table.ir.shaders.push_back(make_heavy_shader(half_ops + 1u));
 
-  const auto check_strategy = [&](std::span<const std::uint8_t> mask,
-                                  svm::SvmBackendStrategy preferred) {
-    svm::SvmBackendStrategy actual = svm::SvmBackendStrategy::auto_select;
+  const auto with_request = [&](std::span<const std::uint8_t> mask, auto &&visit) {
     const Kernel1D<Buffer<unsigned>> ast_only = [&](BufferUInt words) {
       const auto identity = make_float4x4(1.0f);
       const auto normal = make_float3(0.0f, 0.0f, 1.0f);
@@ -90,8 +89,7 @@ void test_auto_direct_jit_weight_fallback() {
       const svm::TransformState transforms{identity, identity, identity,
                                            identity};
       const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
-      actual = svm::resolve_svm_backend_strategy(
-          svm::SvmTranslationRequest{
+      visit(svm::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table,
               .words = words,
@@ -103,10 +101,16 @@ void test_auto_direct_jit_weight_fallback() {
               .shader_data = sd,
               .path_state = path,
               .stack_size = 1u,
-              .active_shader_mask = mask},
-          preferred);
+              .active_shader_mask = mask});
     };
     (void)ast_only;
+  };
+  const auto check_strategy = [&](std::span<const std::uint8_t> mask,
+                                  svm::SvmBackendStrategy preferred) {
+    auto actual = svm::SvmBackendStrategy::auto_select;
+    with_request(mask, [&](const auto &request) {
+      actual = svm::resolve_svm_backend_strategy(request, preferred);
+    });
     return actual;
   };
 
@@ -125,6 +129,56 @@ void test_auto_direct_jit_weight_fallback() {
   require(check_strategy(distinct_pair, svm::SvmBackendStrategy::direct_jit) ==
               svm::SvmBackendStrategy::direct_jit,
           "explicit direct_jit preference was overridden by auto weight limit");
+
+  with_request(distinct_pair, [&](svm::SvmTranslationRequest request) {
+    namespace detail = psycles::luisa_backend::detail;
+    using enum svm::SvmBackendStrategy;
+    const auto strategy = [](const auto &r) { return svm::resolve_svm_backend_strategy(r); };
+    request.max_groups_per_outlined_chunk = 1u;
+    require(!request.allow_larger_outlined_programs && strategy(request) == bytecode_vm,
+            "untuned requests must preserve the direct JIT limit");
+    auto scene = std::make_shared<detail::LuisaSceneData>();
+    const auto tuned = [&] { return detail::with_cycles_svm_tuning(*scene, request); };
+    auto outlined = tuned();
+    require(outlined.allow_larger_outlined_programs && strategy(outlined) == direct_jit,
+            "default outlined budget rejected two individually affordable shaders");
+    using Tuning = psycles::luisa_backend::RenderTuningConfig;
+    for (auto flag : {&Tuning::svm_jit_max_weight_explicit, &Tuning::svm_jit_max_shaders_explicit}) {
+      scene->tuning.*flag = true;
+      const auto limited = tuned();
+      require(!limited.allow_larger_outlined_programs && strategy(limited) == bytecode_vm,
+              "explicit JIT budget equal to its default was ignored");
+      scene->tuning.*flag = false;
+    }
+    auto blocked = outlined;
+    blocked.outline_chunk_dispatcher = false;
+    require(strategy(blocked) == bytecode_vm, "unoutlined dispatcher raised the budget");
+    blocked.outline_chunk_dispatcher = true;
+    blocked.max_groups_per_outlined_chunk = 0u;
+    require(strategy(blocked) == bytecode_vm, "disabled chunking raised the budget");
+    blocked.max_groups_per_outlined_chunk = 2u;
+    blocked.max_chunk_jit_weight = 2u * svm::direct_jit_max_weight();
+    require(strategy(blocked) == bytecode_vm, "single chunk raised the budget");
+    blocked.outline_chunk_groups_override = 1u;
+    require(strategy(blocked) == bytecode_vm, "explicit chunk override raised the budget");
+    blocked.outline_chunk_groups_override.reset();
+    blocked.max_groups_per_outlined_chunk = 1u;
+    blocked.outline_chunk_weight_override = 900u;
+    require(strategy(blocked) == bytecode_vm, "explicit chunk weight raised the budget");
+
+    // Keep unique work fixed while increasing the non-deduplicated input.
+    outlined.active_shader_mask = {};
+    table.ir.shaders[0] = make_heavy_shader(2u * half_ops);
+    require(strategy(outlined) == bytecode_vm, "oversized single routine escaped its limit");
+    table.ir.shaders[0] = make_heavy_shader(half_ops);
+    table.shader_count = 8u;
+    table.ir.shaders.resize(table.shader_count, make_heavy_shader(half_ops));
+    require(strategy(outlined) == bytecode_vm, "pre-deduplication weight limit was ignored");
+    table.ir.shaders.resize(3u);
+    table.shader_count = static_cast<std::uint32_t>(4u * svm::direct_jit_max_shaders() + 1u);
+    table.ir.shaders.resize(table.shader_count, make_heavy_shader(1u));
+    require(strategy(outlined) == bytecode_vm, "pre-deduplication shader limit was ignored");
+  });
 }
 } // namespace
 

@@ -268,6 +268,7 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
           parse_env_uint<std::size_t>("PSYCLES_SVM_JIT_MAX_SHADERS")) {
     if (*n > 0u) {
       t.svm_jit_max_shaders = *n;
+      t.svm_jit_max_shaders_explicit = true;
     }
   }
   if (const auto w =

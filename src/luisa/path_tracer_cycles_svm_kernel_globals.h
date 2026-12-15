@@ -311,6 +311,10 @@ with_cycles_svm_tuning(const LuisaSceneData &scene,
   request.structural_dedup = t.svm_structural_dedup;
   request.direct_jit_max_shaders = t.svm_jit_max_shaders;
   request.direct_jit_max_weight = t.svm_jit_max_weight;
+  request.allow_larger_outlined_programs =
+      !t.svm_jit_max_shaders_explicit && !t.svm_jit_max_weight_explicit &&
+      t.svm_jit_max_shaders == cycles_svm::direct_jit_max_shaders() &&
+      t.svm_jit_max_weight == cycles_svm::direct_jit_max_weight();
   switch (t.svm_backend) {
     case LuisaSvmBackendMode::bytecode_vm:
       request.backend_override = cycles_svm::SvmBackendStrategy::bytecode_vm;

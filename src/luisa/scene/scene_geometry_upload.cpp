@@ -844,6 +844,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     // Leave every triangle in all acceleration and shading resources.
     std::vector<std::vector<TriangleSelfAlias>> aliases(mesh_entries.size());
     psycles::parallel_for(mesh_entries.size(), [&](std::size_t i) {
+        // Explicit primitive intervals preserve the source renderer's per-face
+        // identity. Coincident layers may shade and shadow each other.
+        if (contract::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
         const auto &mesh = state.uploads[i];
         aliases[i] = build_triangle_self_aliases(mesh.positions, mesh.triangles,
                                                   mesh.triangle_material_slots);

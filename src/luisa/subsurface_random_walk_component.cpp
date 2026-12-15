@@ -473,19 +473,15 @@ template<typename ScenePtr, typename AccelT>
         walk_throughput * alpha4 / minimum_alpha,
         low_alpha);
     alpha4 = select(alpha4, make_float4(minimum_alpha), low_alpha);
-    const Float4 original_sigma_t = sigma_t4;
-    const Float4 original_sigma_s = sigma_t4 * alpha4;
+    Float4 sigma_t = sigma_t4;
+    Float4 sigma_s = sigma_t4 * alpha4;
     const auto guide_normal = state.normal;
     const auto start_position = path.ray->origin();
     Float3 walk_position = start_position;
     Float3 walk_direction = path.ray->direction();
-    const auto original_anisotropy = anisotropy;
-    const auto original_guided_fraction =
-        1.0f - max(0.5f, pow(abs(original_anisotropy), 0.125f));
-    const Float4 reduced_sigma_s =
-        original_sigma_s * (1.0f - original_anisotropy);
-    const Float4 reduced_sigma_t =
-        original_sigma_t - original_sigma_s + reduced_sigma_s;
+    Float step_anisotropy = anisotropy;
+    Float guided_fraction =
+        1.0f - max(0.5f, pow(abs(step_anisotropy), 0.125f));
     const auto guide_length = diffusion_length(
         cycles_spectrum::max_active(alpha4, sec_term));
     const auto phase_log = log(
@@ -523,18 +519,22 @@ template<typename ScenePtr, typename AccelT>
         walk_active &= (entry_local_instance != surface_ray::invalid_primitive);
     }
 
-    $if(walk_active) {
-        $for(bounce, maximum_bounces) {
+    // The entry ray probes the opposite interface and excludes the source
+    // primitive. Emit it separately so the inner loop only needs the regular
+    // scattering query, with the same sample dimensions and bounce limit.
+    const auto walk = [&](bool entering) noexcept {
+        $for(index, entering ? 1u : maximum_bounces - 1u) {
+            const UInt bounce = entering ? UInt{0u} : UInt{index + 1u};
             local_rng_offset += cycles_path_state::bounce_dimension_count;
-            const auto use_original = bounce <= similarity_level;
-            const auto step_anisotropy = select(
-                0.0f, original_anisotropy, use_original);
-            const auto guided_fraction = select(
-                0.75f, original_guided_fraction, use_original);
-            const auto sigma_t = select(
-                reduced_sigma_t, original_sigma_t, use_original);
-            const auto sigma_s = select(
-                reduced_sigma_s, original_sigma_s, use_original);
+            // The similarity transition happens once. Carry only the current
+            // coefficients across the ray query and the next bounce.
+            $if(bounce == similarity_level + 1u) {
+                const Float4 reduced_sigma_s = sigma_s * (1.0f - step_anisotropy);
+                sigma_t = sigma_t - sigma_s + reduced_sigma_s;
+                sigma_s = reduced_sigma_s;
+                step_anisotropy = 0.0f;
+                guided_fraction = 0.75f;
+            };
 
             const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
@@ -701,14 +701,18 @@ template<typename ScenePtr, typename AccelT>
                 exit_hit.hit_type = step.candidate_hit->hit_type;
                 exit_hit.committed_ray_t =
                     step.candidate_hit->committed_ray_t;
+                if (entering) { walk_active = false; }
                 $break;
             };
             $if(cycles_spectrum::max_abs_active(walk_throughput, sec_term) <
                 throughput_epsilon) {
+                if (entering) { walk_active = false; }
                 $break;
             };
         };
     };
+    $if(walk_active) { walk(true); };
+    $if(walk_active) { walk(false); };
 
     $if(hit) {
         throughput = path.spectrum_canon_from_chunk0(walk_throughput);
@@ -909,15 +913,10 @@ Bool SubsurfaceRandomWalkComponent::transport(
     Float3 walk_position = start_position;
     Float3 walk_direction = path.ray->direction();
     Float3 walk_throughput = mapped.throughput;
-    const auto original_sigma_t = mapped.sigma_t;
-    const auto original_sigma_s = mapped.sigma_s;
-    const auto original_anisotropy = anisotropy;
-    const auto original_guided_fraction =
-        1.0f - max(0.5f, pow(abs(original_anisotropy), 0.125f));
-    const auto reduced_sigma_s =
-        original_sigma_s * (1.0f - original_anisotropy);
-    const auto reduced_sigma_t = original_sigma_t - original_sigma_s +
-                                 reduced_sigma_s;
+    Float3 sigma_t = mapped.sigma_t;
+    Float3 sigma_s = mapped.sigma_s;
+    Float guided_fraction =
+        1.0f - max(0.5f, pow(abs(anisotropy), 0.125f));
     const auto guide_length = diffusion_length(
         max(mapped.alpha.x, max(mapped.alpha.y, mapped.alpha.z)));
     const auto phase_log = log(
@@ -955,18 +954,22 @@ Bool SubsurfaceRandomWalkComponent::transport(
         walk_active &= (entry_local_instance != surface_ray::invalid_primitive);
     }
 
-    $if(walk_active) {
-        $for(bounce, maximum_bounces) {
+    // The entry ray probes the opposite interface and excludes the source
+    // primitive. Emit it separately so the inner loop only needs the regular
+    // scattering query, with the same sample dimensions and bounce limit.
+    const auto walk = [&](bool entering) noexcept {
+        $for(index, entering ? 1u : maximum_bounces - 1u) {
+            const UInt bounce = entering ? UInt{0u} : UInt{index + 1u};
             local_rng_offset += cycles_path_state::bounce_dimension_count;
-            const auto use_original = bounce <= similarity_level;
-            const auto anisotropy = select(
-                0.0f, original_anisotropy, use_original);
-            const auto guided_fraction = select(
-                0.75f, original_guided_fraction, use_original);
-            const auto sigma_t = select(
-                reduced_sigma_t, original_sigma_t, use_original);
-            const auto sigma_s = select(
-                reduced_sigma_s, original_sigma_s, use_original);
+            // The similarity transition happens once. Carry only the current
+            // coefficients across the ray query and the next bounce.
+            $if(bounce == similarity_level + 1u) {
+                const Float3 reduced_sigma_s = sigma_s * (1.0f - anisotropy);
+                sigma_t = sigma_t - sigma_s + reduced_sigma_s;
+                sigma_s = reduced_sigma_s;
+                anisotropy = 0.0f;
+                guided_fraction = 0.75f;
+            };
 
             const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
@@ -1134,15 +1137,19 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 exit_hit.hit_type = candidate_hit->hit_type;
                 exit_hit.committed_ray_t =
                     candidate_hit->committed_ray_t;
+                if (entering) { walk_active = false; }
                 $break;
             };
             $if(max(walk_throughput.x,
                     max(walk_throughput.y, walk_throughput.z)) <
                 throughput_epsilon) {
+                if (entering) { walk_active = false; }
                 $break;
             };
         };
     };
+    $if(walk_active) { walk(true); };
+    $if(walk_active) { walk(false); };
 
     $if(hit) {
         if (path.is_spectral()) {

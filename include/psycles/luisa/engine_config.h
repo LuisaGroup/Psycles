@@ -100,6 +100,7 @@ struct RenderTuningConfig {
   bool dump_coroutine_frame{false};
   bool megakernel_stage_profile{false};
   bool print_render_utilization{false};
+  bool svm_jit_max_shaders_explicit{false};
 };
 
 } // namespace psycles::luisa_backend

@@ -1,3 +1,4 @@
+#include "detail/triangle_self_map.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_surfaces.h"
 
@@ -61,6 +62,26 @@ SceneSnapshot object_index_scene() {
   snapshot.world_sampling = WorldSampling::none;
   return snapshot;
 }
+void test_primitive_identity(LuisaPathTracerBackend &renderer) {
+  auto snapshot = object_index_scene();
+  auto &mesh = snapshot.geometries.at(GeometryId{2u});
+  mesh.triangles.push_back({1u, 2u, 0u});
+  mesh.triangle_material_slots.push_back(0u);
+  mesh.triangle_smooth.push_back(1u);
+  // Both meshes have compatibility metadata. Only the first has an authored
+  // interval, and zero is an explicit offset, not a missing one.
+  ensure_cycles_compat(mesh).primitive_offset = 0u;
+  auto &other = snapshot.geometries.emplace(GeometryId{5u}, mesh).first->second;
+  other.cycles_compat->primitive_offset.reset();
+  snapshot.instances.emplace(InstanceId{6u}, InstanceDesc{.geometry = GeometryId{5u}});
+  const auto result = renderer.compile_scene(snapshot);
+  require(result.ok(), "could not compile coincident face fixture");
+  const auto *compiled = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
+  require(compiled != nullptr, "missing compiled coincident face fixture");
+  const auto &map = compiled->data()->triangle_self_map;
+  require(map && map->geometry_offsets == std::vector<std::uint32_t>{2u},
+          "only the mesh without a source primitive interval should alias coincident faces");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -84,6 +105,7 @@ int main(int argc, char **argv) {
     const auto consumers = make_surface_callables(compiled->data());
     require(consumers.population != nullptr,
             "native scene failed to construct surface population component");
+    test_primitive_identity(renderer);
     std::cout << "Native scene admission passed on " << backend << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {

@@ -1601,6 +1601,17 @@ if(PSYCLES_ENABLE_LUISA)
                             vk)
                 endif()
 
+                foreach(_backend IN ITEMS hip vk dx)
+                    if(TARGET luisa-compute-backend-${_backend})
+                        add_dependencies(psycles_luisa_volume_path_tests luisa-compute-backend-${_backend})
+                        add_test(
+                            NAME psycles.luisa_volume_resume_${_backend}
+                            COMMAND psycles_luisa_volume_path_tests ${_backend} volume_resume)
+                        set_tests_properties(psycles.luisa_volume_resume_${_backend}
+                            PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+                    endif()
+                endforeach()
+
                 add_executable(
                     psycles_luisa_volume_shadow_guard_tests
                     tests/test_luisa_volume_shadow_guard.cpp)

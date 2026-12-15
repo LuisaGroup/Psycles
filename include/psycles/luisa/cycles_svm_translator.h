@@ -64,6 +64,7 @@ struct SvmTranslationRequest {
   SvmBackendStrategy backend_override{SvmBackendStrategy::auto_select};
   std::optional<std::size_t> outline_chunk_groups_override;
   std::optional<std::size_t> outline_chunk_weight_override;
+  bool allow_larger_outlined_programs{false};
 };
 
 // Re-targetable SVM backend translator interface. Concrete translators lower

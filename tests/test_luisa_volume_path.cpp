@@ -1014,6 +1014,82 @@ struct TileComparisonError {
     [[nodiscard]] double mean() const { return count ? sum / count : 0.0; }
 };
 
+// A volume-only boundary must resume closest-hit traversal at both its entry
+// and its exit, even when no volume scattering bounces are available.
+[[nodiscard]] bool test_volume_resume(luisa::compute::Device &device) {
+    namespace b = psycles::luisa_backend;
+    auto scene = make_scene();
+    auto &camera = scene.cameras.at(CameraId{5u});
+    camera.name = "Orthographic camera outside volume";
+    camera.transform = translated(0.0f, 0.0f, 4.0f);
+
+    auto &material = scene.materials.at(MaterialId{1u});
+    material.name = "Camera-visible volume emission";
+    ShaderGraph graph;
+    const auto path = graph.add_node(node_type::light_path, "Light Path");
+    const auto scale = graph.add_node(node_type::multiply_float, "Camera strength");
+    const auto emit = graph.add_node(node_type::volume_emission, "Emission");
+    if (!graph.connect({.node = path, .socket = "IsCameraRay"}, scale, "A") ||
+        !graph.set_input(scale, "B", SocketValue::floating(0.25f)) ||
+        !graph.connect({.node = scale, .socket = "Value"}, emit, "Strength") ||
+        !graph.set_input(emit, "Color", SocketValue::color({0.25f, 0.5f, 1.0f}))) {
+        std::cerr << "could not construct camera-dependent volume shader\n";
+        return false;
+    }
+    graph.set_root(ShaderDomain::volume, OutputRef{.node = emit, .socket = "Volume"});
+    material.shader = std::move(graph);
+
+    b::LuisaPathTracerOptions options{
+        .next_event_estimation = true,
+        .scheduler = b::LuisaPathScheduler::wavefront_staged,
+        .wavefront_frame_capacity = 64u};
+    options.virtual_texture_cache.enabled = false;
+    b::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}, options};
+    const auto compilation = renderer.compile_scene(scene);
+    if (!compilation.ok()) {
+        for (const auto &diagnostic : compilation.diagnostics) std::cerr << diagnostic.message << '\n';
+        return false;
+    }
+    auto settings = make_direct_settings();
+    settings.full_extent = {.width = 4u, .height = 2u};
+    settings.integrator.volume_bounces = 0u;
+    settings.passes.push_back({.kind = PassKind::emission, .name = "Emission", .channels = 3u});
+    auto session = renderer.create_session(*compilation.scene, settings);
+    io::MemoryOutputSink sink;
+    if (!session || !session->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, sink)) {
+        std::cerr << "staged volume resume render failed\n";
+        return false;
+    }
+    const auto *combined = sink.find(PassKind::combined);
+    const auto *emission = sink.find(PassKind::emission);
+    const auto *world = sink.find(PassKind::environment);
+    constexpr auto pixels = 4u * 2u;
+    if (!combined || !emission || !world ||
+        combined->channels != 4u || combined->pixels.size() != pixels * 4u ||
+        emission->channels != 3u || emission->pixels.size() != pixels * 3u ||
+        world->channels != 3u || world->pixels.size() != pixels * 3u) {
+        std::cerr << "missing or malformed staged volume resume passes\n";
+        return false;
+    }
+    // Each ray traverses four units of non-absorbing medium at strength 1/4,
+    // then reaches the unit white world. Skipping the medium or the exit fails.
+    constexpr std::array expected{0.25f, 0.5f, 1.0f};
+    for (auto p = 0u; p < pixels; ++p) {
+        for (auto c = 0u; c < 3u; ++c) {
+            const float e = emission->pixels[3u * p + c];
+            const float w = world->pixels[3u * p + c];
+            const float result = combined->pixels[4u * p + c];
+            if (!approximately_equal(e, expected[c]) || !approximately_equal(w, 1.0f) ||
+                !approximately_equal(result, 1.0f + expected[c])) {
+                std::cerr << "staged volume resume pixel " << p << " channel " << c
+                          << " emission=" << e << " environment=" << w << " combined=" << result << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] bool test_camera_update(luisa::compute::Device &device) {
     using namespace psycles::luisa_backend;
     using Guide = detail::TileGuidingTestAccess;
@@ -1324,6 +1400,9 @@ int main(int argc, char **argv) {
             argc > 1 ? argv[1] : "fallback"};
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
+    if (argc > 2 && std::string_view{argv[2]} == "volume_resume") {
+        return test_volume_resume(device) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc > 2 && std::string_view{argv[2]} == "camera_update") {
         return test_camera_update(device) ? EXIT_SUCCESS : EXIT_FAILURE;
     }

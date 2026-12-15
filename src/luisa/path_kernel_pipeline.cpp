@@ -928,7 +928,9 @@ void PathKernelPipeline::emit(
           maybe_suspend(is_coro, path_transition::shade_volume);
           auto volume_random_state = _impl->bounce_random->emit(sample);
           bounce.random_state = &volume_random_state;
-          if (sample.part_wait_resident || sample.ooc_wait_resident || sample.vt_wait_resident) {
+          // Keep the volume state in the continuation that owns it. Outlining
+          // a suspended segment can leave the next closest-hit resume stalled.
+          if (is_coro) {
             volume = _impl->volume_segment->emit(event);
           } else {
             $outline_with_name("path_volume_segment") {

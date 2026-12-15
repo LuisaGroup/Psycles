@@ -241,12 +241,20 @@ public:
               const Var<ShadowIntersectionCall> &intersection,
               Expr<bool> has_transparent_shadow,
               Expr<std::uint32_t> transparent_maximum) noexcept {
+    const auto terminate_blocker = [&]() noexcept {
+      if constexpr (std::is_same_v<Candidate, luisa::compute::ProceduralCandidate>) {
+        query_candidate.commit(intersection->distance);
+      } else {
+        query_candidate.commit();
+      }
+      query_candidate.terminate();
+    };
     // Stored candidates in _hits[0.._count) are exclusively transparent-shadow
     // primitives, so an opaque candidate can never be a duplicate of any
     // retained hit. Terminate immediately without probing storage.
     $if(!has_transparent_shadow) {
       _blocked = 1u;
-      query_candidate.terminate();
+      terminate_blocker();
     }
     $else {
       const auto duplicate = contains(intersection);
@@ -254,7 +262,7 @@ public:
         _total += 1u;
         $if(_total > transparent_maximum) {
           _blocked = 1u;
-          query_candidate.terminate();
+          terminate_blocker();
         }
         $else { insert(intersection); };
       };
@@ -2013,14 +2021,12 @@ public:
       const UInt inv = storage_invocation;
       const UInt cap = storage_capacity;
       UInt packed_state = 0u;
-      const bool cpu_occluded_shadow = is_cpu_scene(scene);
-      // All candidates here are non-opaque. Record the blocking decision
-      // in the same state as the transparent count, so the result never
-      // depends on reading a terminated query's committed hit.
+      // Commit only confirmed blockers before terminating traversal. Retain
+      // the decision separately: a terminated query need not expose its hit.
       const auto commit_and_terminate_summary =
           [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
             packed_state |= (1u << 5u);
-            if (cpu_occluded_shadow) { candidate.commit(); }
+            candidate.commit();
             candidate.terminate();
           };
       const auto collect = [&](const auto &handle) noexcept {
