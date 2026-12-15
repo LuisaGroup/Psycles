@@ -253,9 +253,9 @@ void emit_per_sample_path_program(
   } else if (order.mode == WavefrontPixelOrder::tile_spp ||
              (order.mode == WavefrontPixelOrder::current &&
               cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
-              (config.enable_virtual_texture_cache || config.enable_ooc_accel_cache) &&
               !config.path_trace_enabled)) {
-    // Keep one dispatch for the entire epoch. Only permute the entries, so
+    // Keep neighboring lanes on neighboring pixels for each sample, even when
+    // the whole scene fits in memory. Keep one dispatch for the entire epoch. Only permute the entries, so
     // live paths can overlap tile boundaries without draining the queues.
     unsigned edge = 128u;
     if (const auto *value = std::getenv("PSYCLES_WAVEFRONT_SOFT_TILE")) {

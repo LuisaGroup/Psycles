@@ -231,10 +231,11 @@ int main(int argc, char **argv) {
     auto compiled = compiler.compile_scene(make_tiling_scene());
     require(compiled.ok(), "scene compile failed");
 
-    constexpr std::uint32_t kW = 24u;
-    constexpr std::uint32_t kH = 24u;
+    // Cross both default screen tile boundaries, including the reversed band.
+    constexpr std::uint32_t kW = 139u;
+    constexpr std::uint32_t kH = 137u;
     constexpr std::uint32_t kSpp = 8u;
-    const c::PixelWindow region{.x = 6u, .y = 6u, .width = 12u, .height = 12u};
+    const c::PixelWindow region{.x = 119u, .y = 120u, .width = 18u, .height = 16u};
 
     for (const auto sched : {b::LuisaPathScheduler::megakernel,
                              b::LuisaPathScheduler::wavefront_staged}) {
