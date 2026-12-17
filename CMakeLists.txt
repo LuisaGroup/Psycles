@@ -729,6 +729,12 @@ if(PSYCLES_ENABLE_LUISA)
                         vk)
             endif()
 
+            psycles_add_luisa_backend_test(
+                TARGET psycles_luisa_volume_phase_mis_tests
+                SOURCE tests/test_luisa_volume_phase_mis.cpp
+                TEST_STEM luisa_volume_phase_mis
+                LIBRARIES Psycles::luisa)
+
             add_executable(
                 psycles_luisa_volume_stack_tests
                 tests/test_luisa_volume_stack.cpp)

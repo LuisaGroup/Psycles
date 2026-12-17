@@ -165,42 +165,40 @@ void VolumePhaseSet::truncate(
 VolumePhaseSetEvaluation VolumePhaseSet::evaluate(
     Float3 axis,
     Float3 outgoing) const noexcept {
-    Float weighted_value = 0.0f;
+    return evaluate_mixture(dot(axis, outgoing));
+}
+
+VolumePhaseSetEvaluation VolumePhaseSet::evaluate_mixture(
+    Float cosine, const SampledComponent *sampled) const noexcept {
+    // HG inversion and the direction dot product can round past either pole.
+    // Keep the other lobes' denominators in their physical domain.
+    const Float cos_theta = clamp(cosine, -1.0f, 1.0f);
     Float weighted_pdf = 0.0f;
     Float total_sample_weight = 0.0f;
-    UInt index = 0u;
-    const auto cosine = dot(axis, outgoing);
-    $while(index < _count) {
-        const auto type = _types.read(index);
-        const auto parameters =
-            _parameters.read(index).xyz();
-        const auto sample_weight =
-            _weights.read(index).w;
-        const auto pdf =
-            cycles_volume_phase::evaluate(
-                type,
-                parameters,
-                cosine);
-        $if(pdf != 0.0f) {
-            weighted_value += pdf * sample_weight;
-            weighted_pdf += pdf * sample_weight;
-        };
+    // Preserve the sampled component's original cosine precision (Cycles #161678).
+    // Only the other components need evaluation at the outgoing direction.
+    if (sampled) {
+        total_sample_weight = _weights.read(sampled->index).w;
+        weighted_pdf = sampled->pdf * total_sample_weight;
+    }
+    $for(index, _count) {
+        if (sampled) {
+            $if(index == sampled->index) { $continue; };
+        }
+        const auto sample_weight = _weights.read(index).w;
+        const auto pdf = cycles_volume_phase::evaluate(
+            _types.read(index), _parameters.read(index).xyz(), cos_theta);
+        weighted_pdf += pdf * sample_weight;
         total_sample_weight += sample_weight;
-        index += 1u;
     };
-    const auto valid =
-        total_sample_weight > 0.0f;
-    Float inverse_weight = 0.0f;
-    $if(valid) {
-        inverse_weight =
-            1.0f / total_sample_weight;
-    };
+    const auto valid = total_sample_weight > 0.0f;
+    Float mixture_pdf = 0.0f;
+    $if(valid) { mixture_pdf = weighted_pdf / total_sample_weight; };
+    // All supported phase functions sample their normalized value directly.
     return {
-        .value =
-            weighted_value * inverse_weight,
-        .pdf = weighted_pdf * inverse_weight,
-        .sample_weight =
-            total_sample_weight,
+        .value = mixture_pdf,
+        .pdf = mixture_pdf,
+        .sample_weight = total_sample_weight,
         .valid = valid};
 }
 
@@ -246,13 +244,19 @@ VolumePhaseSetSample VolumePhaseSet::sample(
     const auto valid =
         has_closure &
         (phase_sample.pdf > 0.0f);
+    Float pdf = select(0.0f, phase_sample.pdf, valid);
+    if (_capacity > 1u) {
+        $if(valid & (_count > 1u)) {
+            const SampledComponent sampled{selected, phase_sample.pdf};
+            pdf = evaluate_mixture(dot(axis, phase_sample.direction), &sampled).pdf;
+        };
+    }
     return {
         .direction = select(
             axis,
             phase_sample.direction,
             valid),
-        .pdf =
-            select(0.0f, phase_sample.pdf, valid),
+        .pdf = pdf,
         .sampled_roughness = select(
             1.0f,
             cycles_volume_phase::sampled_roughness(
