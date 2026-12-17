@@ -111,6 +111,7 @@ bool run(const char *program, const char *backend) {
                                     .volume_guiding_raw = output,
                                     .volume_guiding_denoised = counts,
                                     .path_trace = output,
+                                    .diagnostic_aovs = output,
                                     .sample_first = first,
                                     .filter_table = dummy,
                                     .parameters = parameters};

@@ -29,6 +29,8 @@ ctest --test-dir build --output-on-failure -j1
 
 Psycles pins `third_party/LuisaCompute` (`next@d260a3eaa`) as a CMake subdirectory. Useful CMake switches:
 
+- `-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute` to use an external LuisaCompute checkout or symlink (auto-detects `./LuisaCompute` when `third_party/LuisaCompute` is absent)
+
 - `-DPSYCLES_ENABLE_LUISA_SIMD=ON` to build the packet-vectorized CPU SIMD backend alongside `fallback`
 - `-DPSYCLES_ENABLE_USD=ON` *(default `ON`)* to build `psycles_frontend_usd` (`Psycles::frontend_usd`, plus the optional Hydra `HdPsyclesRenderDelegate` when `pxr` is found)
 - `-DPSYCLES_BUILD_BLENDER_PLUGIN=ON` *(default `ON`)* to build `psycles_blender` for the Blender extension

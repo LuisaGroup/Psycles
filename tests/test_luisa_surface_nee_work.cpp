@@ -43,8 +43,8 @@ bool run(const char *program, const char *backend) {
   bool passed = true;
   for (const bool use_light_tree : {false, true}) {
     PathKernelConfig config{
-        .sampler = sampler,
         .use_light_tree = use_light_tree,
+        .sampler = sampler,
         .light_transport = {unbound<SafeNormalizeCallable>(),
                             unbound<ForwardLightWeightCallable>(),
                             unbound<NeeLightWeightCallable>(),
@@ -79,7 +79,8 @@ bool run(const char *program, const char *backend) {
           .combined = sobol_table, .normal = sobol_table, .albedo = sobol_table,
           .light_passes = sobol_table, .sample_count = output,
           .volume_guiding_raw = sobol_table, .volume_guiding_denoised = output,
-          .path_trace = sobol_table, .sample_first = first,
+          .path_trace = sobol_table, .diagnostic_aovs = sobol_table,
+          .sample_first = first,
           .filter_table = dummy,
           .parameters = parameters};
       PathSampleContext sample{.invocation = invocation};

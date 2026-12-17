@@ -516,10 +516,12 @@ struct CropRect {
         if (!write_rgb8_png(w, h, mask_rgb, dir / "hit_mask.png", error)) return false;
     }
     if (const auto *alb = find_pass(PassKind::albedo)) {
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
         if (!write_multilayer_exr(
                 std::vector<PassImage>{*alb}, dir / "albedo.exr", "ViewLayer", error)) {
             return false;
         }
+#endif
         if (!write_tonemapped_png(*alb, dir / "albedo.png",
                                   DisplayTransformOptions{
                                       .exposure_stops = 0.0f,
@@ -540,12 +542,14 @@ struct CropRect {
         {PassKind::transmission_color, "transmission_color"}}};
     for (const auto &[pk, stem] : light_passes) {
         if (const auto *img = find_pass(pk)) {
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
             if (!write_multilayer_exr(
                     std::vector<PassImage>{*img},
                     dir / (std::string{stem} + ".exr"),
                     "ViewLayer", error)) {
                 return false;
             }
+#endif
             if (!write_tonemapped_png(
                     *img, dir / (std::string{stem} + ".png"),
                     DisplayTransformOptions{
@@ -2172,6 +2176,7 @@ struct ParityBvhNode {
 
     std::filesystem::create_directories(dir);
     std::string io_err;
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
     if (!write_multilayer_exr(
             std::vector<PassImage>{make_pass("LodPrimary", pri_lod)},
             dir / "lod_primary.exr", "ViewLayer", &io_err) ||
@@ -2184,6 +2189,7 @@ struct ParityBvhNode {
         std::cerr << "ERROR writing LOD EXRs in '" << dir.string() << "': " << io_err << '\n';
         return false;
     }
+#endif
 
     auto colormap_turbo = [](float t) noexcept -> std::array<std::uint8_t, 3> {
         const float x = std::clamp(t, 0.0f, 1.0f);
@@ -2902,6 +2908,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
 
     const auto t_io0 = std::chrono::steady_clock::now();
     std::string io_err;
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
     if (!args.out_exr.empty()) {
         if (!args.out_exr.parent_path().empty()) {
             std::filesystem::create_directories(args.out_exr.parent_path());
@@ -2913,6 +2920,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
             return EXIT_FAILURE;
         }
     }
+#endif
 
     const DisplayTransformOptions d_opts{
         .exposure_stops = args.exposure_stops,

@@ -1,6 +1,6 @@
 # Building & Running Psycles
 
-Psycles embeds `third_party/LuisaCompute` (`next@d260a3eaa`) as a CMake subdirectory so standard builds configure, compile, and test in one pass.
+Psycles embeds `third_party/LuisaCompute` (`next@d260a3eaa`) as a CMake subdirectory so standard builds configure, compile, and test in one pass. Alternatively, pass `-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute` or place a `LuisaCompute` checkout/symlink in the repository root when `third_party/LuisaCompute` is absent.
 
 ---
 
@@ -57,6 +57,14 @@ If cloned without submodules:
 git submodule update --init --recursive
 ```
 
+To use an external LuisaCompute checkout (or a symlink, e.g. `./LuisaCompute` -> another drive):
+
+```bash
+cmake -S . -B build -G Ninja -DPSYCLES_LUISA_DIR=/path/to/LuisaCompute
+# Or, with a root ./LuisaCompute symlink and no third_party/LuisaCompute:
+cmake -S . -B build -G Ninja
+```
+
 ### CMake Options
 
 | Option | Default | Purpose |
@@ -75,7 +83,8 @@ git submodule update --init --recursive
 | `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
 | `PSYCLES_BUILD_EXAMPLES` | `ON` | Build `psycles_luisa_render_demo`, `psycles_render_blender_scene`, `psycles_probe_nishita`, `psycles_render_core_minimal` |
-| `PSYCLES_FETCH_LUISA_NEXT` | `OFF` | Fetch Luisa `next` only when `third_party/LuisaCompute` is absent |
+| `PSYCLES_LUISA_DIR` | *(empty)* | Explicit path to a LuisaCompute source tree; when empty, CMake checks `third_party/LuisaCompute`, then `./LuisaCompute` |
+| `PSYCLES_FETCH_LUISA_NEXT` | `OFF` | Fetch Luisa `next` only when neither `third_party/LuisaCompute` nor `./LuisaCompute` is available |
 
 CMake enforces strict backend postconditions: if an enabled `PSYCLES_ENABLE_LUISA_*` backend target cannot be created by LuisaCompute, configuration fails explicitly rather than silently dropping the backend.
 
