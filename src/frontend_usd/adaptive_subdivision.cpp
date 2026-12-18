@@ -1,5 +1,7 @@
 #include "adaptive_subdivision.h"
 
+#include <psycles/core/parallel.h>
+
 #include <opensubdiv/bfr/refinerSurfaceFactory.h>
 #include <opensubdiv/bfr/surface.h>
 #include <opensubdiv/bfr/tessellation.h>
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 #include <numeric>
 #include <unordered_map>
 
@@ -209,7 +212,7 @@ struct Topology {
 
 struct Edge {
     int rate{1};
-    bool measured{};
+    int owner{-1};
     std::size_t start{};
 };
 
@@ -265,12 +268,13 @@ int edge_rate(const AdaptiveSubdivision &settings, const Patches &patches,
     }
 }
 
-bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
-                  Bfr::RefinerSurfaceFactory<> &factory, const Far::TopologyLevel &base,
-                  std::vector<Edge> &edges, std::vector<int> &interior) {
+bool measure_faces(const AdaptiveSubdivision &settings, const Topology &topology,
+                   Bfr::RefinerSurfaceFactory<> &factory, const Far::TopologyLevel &base,
+                   std::vector<Edge> &edges, std::vector<int> &interior,
+                   int first, int end, bool preassigned) {
     Patches patches;
     std::vector<Vec3f> corners;
-    for (int f = 0; f < base.GetNumFaces(); ++f) {
+    for (int f = first; f < end; ++f) {
         if (base.IsFaceHole(f)) { continue; }
         if (!factory.InitVertexSurface(f, &patches.position)) { return false; }
         patches.prepare(topology.vertices);
@@ -286,17 +290,16 @@ bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
             corners[static_cast<std::size_t>(j)] = patches.evaluate(uv);
         }
         float inner = 0.f;
-        int boundary_rate = 1;
         for (int j = 0; j < n; ++j) {
             const auto a = corners[static_cast<std::size_t>(j)];
             const auto b = corners[static_cast<std::size_t>((j+1) % n)];
             auto &edge = edges[static_cast<std::size_t>(face_edges[j])];
-            if (!edge.measured) {
+            const bool responsible = preassigned ? (edge.owner == f && edge.rate == 0) : edge.owner < 0;
+            if (responsible) {
+                if (!preassigned) { edge.owner = f; }
                 edge.rate = edge_rate(settings, patches, map, j, a, b);
                 if (!edge.rate) { return false; }
-                edge.measured = true;
             }
-            boundary_rate = std::max(boundary_rate, edge.rate);
             const auto c = corners[static_cast<std::size_t>((j+2) % n)];
             const auto normal = unit(cross(diff(b, a), diff(c, a)));
             const auto height = dot(diff(center, a), normal);
@@ -304,9 +307,53 @@ bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
         }
         const auto wanted = rate(inner, settings.pixel_error);
         if (!wanted) { return false; }
-        interior[static_cast<std::size_t>(f)] = std::max({n == 4 ? 1 : 2, boundary_rate, wanted});
+        interior[static_cast<std::size_t>(f)] = std::max(n == 4 ? 1 : 2, wanted);
     }
     return true;
+}
+
+bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
+                  const Far::TopologyRefiner &refiner, Bfr::RefinerSurfaceFactory<> &factory,
+                  std::vector<Edge> &edges, std::vector<int> &interior) {
+    const auto &base = refiner.GetLevel(0);
+    const int total = base.GetNumFaces();
+    constexpr int grain = 4096;
+    constexpr int max_ranges = 32;
+    if (!settings.parallel_faces || total < grain * 2) {
+        return measure_faces(settings, topology, factory, base, edges, interior, 0, total, false);
+    }
+
+    // The first non-hole face in authored order chooses the edge's rate,
+    // including its direction and parameterization. No adjacent face reads
+    // that rate until all workers join. Hole-only edges keep rate one.
+    for (int f = 0; f < total; ++f) {
+        if (base.IsFaceHole(f)) { continue; }
+        const auto ids = base.GetFaceEdges(f);
+        for (int j = 0; j < ids.size(); ++j) {
+            auto &edge = edges[static_cast<std::size_t>(ids[j])];
+            if (edge.owner < 0) {
+                edge.owner = f;
+                edge.rate = 0;
+            }
+        }
+    }
+    const int ranges = std::min(max_ranges, total / grain);
+    std::array<bool, max_ranges> valid{};
+    try {
+        psycles::parallel_for(static_cast<std::size_t>(ranges), [&](std::size_t i) {
+            // The default Bfr surface cache is mutable. Share just the refiner.
+            Bfr::RefinerSurfaceFactory<> local{refiner};
+            const auto offset = [=](std::size_t r) {
+                return static_cast<int>(static_cast<std::uint64_t>(total) * r / static_cast<unsigned>(ranges));
+            };
+            valid[i] = measure_faces(settings, topology, local, base, edges, interior,
+                                     offset(i), offset(i + 1u), true);
+        });
+    } catch (const std::bad_alloc &) {
+        std::fill(edges.begin(), edges.end(), Edge{});
+        return measure_faces(settings, topology, factory, base, edges, interior, 0, total, false);
+    }
+    return std::all_of(valid.begin(), valid.begin() + ranges, [](bool ok) { return ok; });
 }
 
 struct FaceSamples {
@@ -316,6 +363,11 @@ struct FaceSamples {
     std::vector<Vec3f> normals;
     std::vector<Vec2f> uv;
     std::vector<Index> points;
+    std::vector<Vec3f> positions;
+    std::size_t boundary_count{};
+    bool different{};
+    bool defer{};
+    const char *error{};
 };
 
 } // namespace
@@ -344,7 +396,7 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     Bfr::RefinerSurfaceFactory<> factory{*refiner};
     std::vector<Edge> edges(static_cast<std::size_t>(base.GetNumEdges()));
     std::vector<int> interior(mesh.face_vertex_counts.size());
-    if (!choose_rates(settings, topology, factory, base, edges, interior)) {
+    if (!choose_rates(settings, topology, *refiner, factory, edges, interior)) {
         return failed("could not evaluate the base faces or represent their tessellation rates");
     }
     // One global index per cage vertex and per shared edge sample. The two
@@ -358,25 +410,24 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     }
     if (count >= unassigned) { return failed("boundary vertex index overflow"); }
     std::vector<Index> boundary(count, unassigned);
-    Patches patches;
-    FaceSamples face;
     const bool textured = !topology.texcoords.empty();
     const bool varying = settings.uv_domain == AdaptiveSubdivision::UV::varying;
     const bool fvar = settings.uv_domain == AdaptiveSubdivision::UV::face_varying;
     std::uint64_t differing = 0;
-    for (int f = 0; f < base.GetNumFaces(); ++f) {
-        const int inner = interior[static_cast<std::size_t>(f)];
-        if (!inner) { continue; }
-        if (!factory.InitVertexSurface(f, &patches.position)) {
-            return failed("position patch evaluation failed");
+    using SurfaceFactory = Bfr::RefinerSurfaceFactory<>;
+    const auto evaluate = [&](int f, SurfaceFactory &surfaces, Patches &patches,
+                              FaceSamples &face, bool buffered) -> const char * {
+        int inner = interior[static_cast<std::size_t>(f)];
+        if (!surfaces.InitVertexSurface(f, &patches.position)) {
+            return "position patch evaluation failed";
         }
         patches.prepare(topology.vertices);
         const Surface *uv_surface = &patches.position;
         if (textured) {
             if (fvar || varying) {
-                const bool valid = fvar ? factory.InitFaceVaryingSurface(f, &patches.uv, 0)
-                                        : factory.InitVaryingSurface(f, &patches.uv);
-                if (!valid) { return failed("texture coordinate patch evaluation failed"); }
+                const bool valid = fvar ? surfaces.InitFaceVaryingSurface(f, &patches.uv, 0)
+                                        : surfaces.InitVaryingSurface(f, &patches.uv);
+                if (!valid) { return "texture coordinate patch evaluation failed"; }
                 uv_surface = &patches.uv;
             }
             patches.values.resize(2u * static_cast<std::size_t>(uv_surface->GetNumPatchPoints()));
@@ -385,51 +436,73 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
         const auto map = patches.position.GetParameterization();
         const int n = map.GetFaceSize();
         const auto face_edges = base.GetFaceEdges(f);
-        const auto vertices = base.GetFaceVertices(f);
         face.rates.clear();
         for (int j = 0; j < n; ++j) {
-            face.rates.push_back(edges[static_cast<std::size_t>(face_edges[j])].rate);
+            const int boundary_rate = edges[static_cast<std::size_t>(face_edges[j])].rate;
+            face.rates.push_back(boundary_rate);
+            inner = std::max(inner, boundary_rate);
         }
-        if (std::any_of(face.rates.begin(), face.rates.end(), [&](int r) { return r != inner; })) {
-            ++differing;
-        }
+        face.different = std::any_of(face.rates.begin(), face.rates.end(), [&](int r) { return r != inner; });
         face.rates.push_back(inner);
         Bfr::Tessellation tess{map, static_cast<int>(face.rates.size()), face.rates.data()};
-        if (!tess.IsValid()) { return failed("invalid tessellation pattern"); }
+        if (!tess.IsValid()) { return "invalid tessellation pattern"; }
         const auto ncoords = static_cast<std::size_t>(tess.GetNumCoords());
         const auto facets = static_cast<std::size_t>(tess.GetNumFacets());
-        if (ncoords + out.positions.size() >= unassigned ||
-            facets + out.face_vertex_counts.size() > INT_MAX) { return failed("triangle index overflow"); }
+        // Bound the extra per-face scratch, including for extreme rates.
+        // Oversize faces take the unbounded serial route at publication.
+        face.defer = buffered && (ncoords > 64u || facets > 128u);
+        if (face.defer) { return nullptr; }
+        if (ncoords >= unassigned - out.positions.size() ||
+            facets > INT_MAX - out.face_vertex_counts.size()) { return "triangle index overflow"; }
         face.coords.resize(2u * ncoords);
         face.facets.resize(3u * facets);
         if (tess.GetCoords(face.coords.data()) != tess.GetNumCoords() ||
             tess.GetFacets(face.facets.data()) != tess.GetNumFacets()) {
-            return failed("incomplete tessellation pattern");
+            return "incomplete tessellation pattern";
         }
-        face.points.resize(ncoords);
+        face.boundary_count = static_cast<std::size_t>(tess.GetNumBoundaryCoords());
+        face.positions.resize(ncoords);
         face.normals.resize(ncoords);
         if (textured) { face.uv.resize(ncoords); }
-        // The boundary is emitted in face order, one vertex followed by
-        // the interior samples of its outgoing edge.
-        std::size_t index = 0u;
-        const auto sample = [&](Index *shared) {
+        for (std::size_t index = 0; index < ncoords; ++index) {
             const auto st = face.coords.data() + 2u * index;
             Point p, du, dv;
             patches.position.Evaluate(st, patches.points.data(), 3, p.data(), du.data(), dv.data());
-            if (!shared || *shared == unassigned) {
-                const auto id = static_cast<Index>(out.positions.size());
-                out.positions.push_back(xyz(p));
-                if (shared) { *shared = id; }
-                face.points[index] = id;
-            } else {
-                face.points[index] = *shared;
-            }
+            face.positions[index] = xyz(p);
             auto normal = unit(cross(xyz(du), xyz(dv)));
             face.normals[index] = mesh.is_left_handed ? scaled(normal, -1.f) : normal;
             if (textured) {
                 Coord uv;
                 uv_surface->Evaluate(st, patches.values.data(), 2, uv.data());
                 face.uv[index] = {uv[0], uv[1]};
+            }
+        }
+        return nullptr;
+    };
+
+    // Consume in face order so the same side of each seam supplies the
+    // position, while the two corner normals and UVs remain independent.
+    const auto append = [&](int f, FaceSamples &face) {
+        const auto face_edges = base.GetFaceEdges(f);
+        const auto vertices = base.GetFaceVertices(f);
+        const int n = face_edges.size();
+        const auto ncoords = face.positions.size();
+        const auto facets = face.facets.size() / 3u;
+        if (ncoords + out.positions.size() >= unassigned ||
+            facets + out.face_vertex_counts.size() > INT_MAX) { return failed("triangle index overflow"); }
+        differing += face.different;
+        face.points.resize(ncoords);
+        // The boundary is emitted in face order, one vertex followed by
+        // the interior samples of its outgoing edge.
+        std::size_t index = 0u;
+        const auto sample = [&](Index *shared) {
+            if (!shared || *shared == unassigned) {
+                const auto id = static_cast<Index>(out.positions.size());
+                out.positions.push_back(face.positions[index]);
+                if (shared) { *shared = id; }
+                face.points[index] = id;
+            } else {
+                face.points[index] = *shared;
             }
             ++index;
         };
@@ -445,7 +518,7 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
                 sample(&boundary[edge.start + static_cast<std::size_t>(offset)]);
             }
         }
-        if (index != static_cast<std::size_t>(tess.GetNumBoundaryCoords())) {
+        if (index != face.boundary_count) {
             return failed("inconsistent boundary rate");
         }
         while (index < ncoords) { sample(nullptr); }
@@ -473,6 +546,56 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
                 if (textured) { out.corner_uvs.push_back(face.uv[corner]); }
             }
         }
+        return true;
+    };
+
+    Patches patches;
+    FaceSamples serial;
+    const auto single = [&](int f) {
+        if (const auto *message = evaluate(f, factory, patches, serial, false)) { return failed(message); }
+        return append(f, serial);
+    };
+    // Bound peak staging independently of mesh size. A single face can
+    // exceed the staging allowance but is never split or approximated.
+    constexpr int window = 4096;
+    const int total = base.GetNumFaces();
+    int first = 0;
+    if (settings.parallel_faces && total >= 2 * window) {
+        constexpr int grains = 16;
+        std::array<std::unique_ptr<SurfaceFactory>, grains> caches;
+        std::array<Patches, grains> work;
+        std::vector<FaceSamples> results;
+        while (total - first >= window) {
+            try {
+                results.resize(window);
+                psycles::parallel_for(grains, [&](std::size_t block) {
+                    auto &cache = caches[block];
+                    if (!cache) { cache = std::make_unique<SurfaceFactory>(*refiner); }
+                    constexpr int stride = window / grains;
+                    const int start = static_cast<int>(block) * stride;
+                    for (int i = start; i < start + stride; ++i) {
+                        const int f = first + i;
+                        if (!interior[static_cast<std::size_t>(f)]) { continue; }
+                        auto &face = results[static_cast<std::size_t>(i)];
+                        face.error = evaluate(f, *cache, work[block], face, true);
+                    }
+                });
+            } catch (const std::bad_alloc &) {
+                // Nothing from this window has been published.
+                break;
+            }
+            for (int i = 0; i < window; ++i) {
+                const int f = first + i;
+                if (!interior[static_cast<std::size_t>(f)]) { continue; }
+                auto &face = results[static_cast<std::size_t>(i)];
+                if (face.error) { return failed(face.error); }
+                if (!(face.defer ? single(f) : append(f, face))) { return false; }
+            }
+            first += window;
+        }
+    }
+    for (int f = first; f < total; ++f) {
+        if (interior[static_cast<std::size_t>(f)] && !single(f)) { return false; }
     }
     ++stats.meshes;
     stats.faces += mesh.face_vertex_counts.size();

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -132,6 +133,101 @@ void invalid(const std::string &extra, const std::string &message) {
         [&](const auto &s) { return s.find(message) != std::string::npos; }), "missing error for " + message);
 }
 
+#ifdef PSYCLES_TEST_ADAPTIVE
+void verify_proxy_batches(UsdLoadOptions options) {
+    // Cross a batch boundary. B and C share a material variant. A uses
+    // a second variant that collapses both effective bindings to red.
+    std::string layer = "class \"Proto\" {\n";
+    for (int i = 0; i < 19; ++i) {
+        auto part = mesh(R"usd(
+    texCoord2f[] primvars:st = [(0,0), (1,0), (1,1), (0,1), (1,0), (2,0), (2,1), (1,1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    double3 xformOp:translate = ()usd" + std::to_string(i * 3) + ",0,0)");
+        part.replace(part.find("\"M\""), 3, "\"M" + std::to_string(i) + "\"");
+        layer += part;
+    }
+    layer += R"usd(
+}
+def Xform "A" (
+    instanceable = true
+    prepend inherits = </Proto>
+    prepend apiSchemas = ["MaterialBindingAPI"]
+) {
+    rel material:binding:full = </Red> (bindMaterialAs = "strongerThanDescendants")
+}
+def Xform "B" (
+    instanceable = true
+    prepend inherits = </Proto>
+) {
+    double3 xformOp:scale = (1,2,1)
+    uniform token[] xformOpOrder = ["xformOp:scale"]
+}
+def Xform "C" (
+    instanceable = true
+    prepend inherits = </Proto>
+) {
+    double3 xformOp:translate = (0,3,0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+)usd";
+    options.merge_static_meshes = true;
+    options.adaptive_subdivision = true;
+    options.material_purpose = UsdMaterialPurpose::full;
+    options.time_code = 2.;
+    File stage(layer);
+    UsdSceneSession serial, parallel;
+#ifdef _WIN32
+    _putenv_s("PSYCLES_USD_FAST_LOAD", "1");
+    _putenv_s("PSYCLES_USD_PARALLEL_MESHES", "0");
+#else
+    setenv("PSYCLES_USD_FAST_LOAD", "1", 1);
+    setenv("PSYCLES_USD_PARALLEL_MESHES", "0", 1);
+#endif
+    const auto a = serial.load_usd_file(stage.path, options);
+#ifdef _WIN32
+    _putenv_s("PSYCLES_USD_PARALLEL_MESHES", "1");
+#else
+    setenv("PSYCLES_USD_PARALLEL_MESHES", "1", 1);
+#endif
+    const auto b = parallel.load_usd_file(stage.path, options);
+    require(a.ok && b.ok && a.stats.logical_meshes == 57u && b.stats.logical_meshes == 57u,
+            "lost a proxy or an instance");
+    const auto &x = serial.snapshot(), &y = parallel.snapshot();
+    require(x.geometries.size() == 2 && x.geometries.size() == y.geometries.size() &&
+            x.instances.size() == 3 && x.instances.size() == y.instances.size(),
+            "proxy batching changed geometry sharing");
+    for (const auto &[id, m] : x.geometries) {
+        const auto &n = y.geometries.at(id);
+        require(!m.triangles.empty() && m.positions == n.positions && m.triangles == n.triangles &&
+                !m.normals.values.empty() && m.normals.values == n.normals.values &&
+                !m.uv.values.empty() && m.uv.values == n.uv.values &&
+                m.triangle_material_slots == n.triangle_material_slots &&
+                m.material_slots == n.material_slots && m.triangle_smooth == n.triangle_smooth &&
+                m.triangle_ptex_face_data == n.triangle_ptex_face_data &&
+                m.triangle_ptex_face_id == n.triangle_ptex_face_id && m.ptex_uv.values == n.ptex_uv.values,
+                "proxy mesh buffers changed");
+    }
+    for (const auto &[id, i] : x.instances) {
+        const auto &j = y.instances.at(id);
+        require(i.geometry == j.geometry && i.transform == j.transform &&
+                i.visibility_mask == j.visibility_mask && i.material_overrides == j.material_overrides,
+                "instance slots, transforms or visibility changed");
+    }
+    verify(layer, options, 0, 57, 19);
+
+    const auto index = layer.find("1: [1], 2: [0]");
+    layer.replace(index, std::string("1: [1], 2: [0]").size(), "1: [1], 2: [2]");
+    File invalid_layer(layer);
+    UsdSceneSession invalid_session;
+    const auto bad = invalid_session.load_usd_file(invalid_layer.path, options);
+    require(!bad.ok && std::any_of(bad.diagnostics.begin(), bad.diagnostics.end(), [](const auto &line) {
+        return line.find("out-of-range face index") != std::string::npos;
+    }), "worker lost a subset error");
+}
+#endif
+
 void run() {
     UsdLoadOptions opt;
     opt.camera_name = "Camera";
@@ -190,6 +286,9 @@ def Xform "B" (
         uniform token familyName = "materialBind"
         int[] indices = [)usd" + std::to_string(face) + "]\n    }\n", "overlapping or out-of-range face index");
     }
+#ifdef PSYCLES_TEST_ADAPTIVE
+    verify_proxy_batches(opt);
+#endif
 }
 
 } // namespace

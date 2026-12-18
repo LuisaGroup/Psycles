@@ -137,8 +137,74 @@ void test_inflected_edge() {
     }
 }
 
+void test_parallel_windows() {
+    // Multiple windows plus a partial tail. Vary the rate across shared
+    // edges and exercise a large face next to a window boundary.
+    constexpr int width = 97, height = 89;
+    std::vector<Vec3f> points;
+    std::vector<int> counts(width * height, 4), ids, uv_ids;
+    std::vector<unsigned> faces;
+    std::vector<Vec2f> uv;
+    for (int y = 0; y <= height; ++y) {
+        for (int x = 0; x <= width; ++x) {
+            const int f = x + width * y;
+            const float z = (f == 4095 || f == 8192) ? 2.f : 0.f;
+            points.push_back({(x - width / 2) * .08f, (y - height / 2) * .08f, z});
+        }
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int f = y * width + x, i = y * (width + 1) + x;
+            faces.push_back(static_cast<unsigned>(100 + f));
+            ids.insert(ids.end(), {i, i+1, i+width+2, i+width+1});
+            for (int k = 0; k < 4; ++k) {
+                uv_ids.push_back(4*f + k);
+                uv.push_back({static_cast<float>(f % 3 + (k == 1 || k == 2)), k > 1 ? 1.f : 0.f});
+            }
+        }
+    }
+    CatmullClarkInput mesh;
+    mesh.positions = points;
+    mesh.face_vertex_counts = counts;
+    mesh.face_vertex_indices = ids;
+    mesh.face_ptex_ids = faces;
+    mesh.corner_uvs = uv;
+    mesh.is_left_handed = true;
+    const std::array holes{2, 4097, width * height - 2};
+    Mat4f transform;
+    transform.elements[0] = 1.7f;
+    transform.elements[14] = -5.f;
+    AdaptiveSubdivision settings;
+    settings.view = {Mat4f{}, 1100.f, .001f, .7f};
+    settings.pixel_error = .1f;
+    settings.holes = holes;
+    settings.placements = std::span{&transform, 1u};
+    settings.uv_indices = uv_ids;
+    settings.face_varying_linear = "all";
+    CatmullClarkOutput a, b;
+    AdaptiveSubdivisionStats x, y;
+    std::string error;
+    check(tessellate_catmull_clark(mesh, settings, a, x, error), "serial mesh failed");
+    settings.parallel_faces = true;
+    check(tessellate_catmull_clark(mesh, settings, b, y, error), "parallel mesh failed");
+    check(x.max_edge_rate > 8 && x.varying_rate_faces && x.faces == faces.size() &&
+          x.meshes == y.meshes && x.faces == y.faces && x.triangles == y.triangles &&
+          x.max_edge_rate == y.max_edge_rate && x.varying_rate_faces == y.varying_rate_faces,
+          "lost adaptive edge rates");
+    for (const auto hole : holes) {
+        check(std::find(b.face_source_indices.begin(), b.face_source_indices.end(),
+                        static_cast<unsigned>(hole)) == b.face_source_indices.end(), "hole filled");
+    }
+    check(a.positions == b.positions && a.face_vertex_counts == b.face_vertex_counts &&
+          a.face_vertex_indices == b.face_vertex_indices && a.face_ptex_ids == b.face_ptex_ids &&
+          a.face_source_indices == b.face_source_indices && a.face_smooth == b.face_smooth &&
+          a.corner_parameters == b.corner_parameters && a.corner_normals == b.corner_normals &&
+          a.corner_uvs == b.corner_uvs, "parallel mesh changed ordered output");
+}
+
 void test() {
     test_inflected_edge();
+    test_parallel_windows();
     Cage cage;
     auto mesh = cage.mesh();
     Mat4f near_xf, far_xf;
