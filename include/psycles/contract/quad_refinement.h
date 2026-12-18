@@ -28,6 +28,13 @@ public:
     virtual ~QuadRefinement() noexcept = default;
     [[nodiscard]] virtual std::uint64_t quad_count() const noexcept = 0;
     [[nodiscard]] virtual RefinedQuadMesh evaluate(std::span<const Vec3f> cage_positions) const = 0;
+
+    // Nonzero opts into concurrent, repeatable evaluation of immutable cages.
+    // Include temporary topology, attributes and the returned mesh. Providers
+    // with shared mutable state or unknown memory needs stay on the caller.
+    [[nodiscard]] virtual std::uint64_t parallel_working_bytes(std::uint64_t) const noexcept {
+        return 0u;
+    }
 };
 
 } // namespace psycles::contract

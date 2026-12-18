@@ -195,6 +195,18 @@ public:
         return std::uint64_t{_indices.size()} << (2u * (_cage.level - 1u));
     }
 
+    std::uint64_t parallel_working_bytes(std::uint64_t points) const noexcept override {
+        // Budget for topology and primvars, face-varying indices, welded frames,
+        // seam expansion and spatial ordering. Include isolated cage points
+        // separately since they need not contribute any quads.
+        constexpr std::uint64_t per_face = 384u, per_point = 96u, overhead = 64u << 10u;
+        if (points > (UINT64_MAX - overhead) / per_point) { return 0u; }
+        const auto base = overhead + per_point * points;
+        const auto faces = quad_count();
+        if (faces > (UINT64_MAX - base) / per_face) { return 0u; }
+        return base + per_face * faces;
+    }
+
     RefinedQuadMesh evaluate(std::span<const Vec3f> points) const override {
         contract::TriangleMeshDesc mesh;
         mesh.name = _label;
