@@ -4,6 +4,14 @@ Psycles is a Cycles-compatible, DCC-agnostic renderer built on LuisaCompute's mu
 
 All material and scene evaluation domains — **surface, background, light emission, volume, and true/bump displacement** — compile and execute natively through Cycles SVM (`DirectJitTranslator` + bytecode VM fallback) with no legacy `SurfaceProgram` or separate CPU reference renderer, feeding Blender (`psycles_blender` C API v2), OpenUSD/Hydra (`Psycles::frontend_usd`), standalone C++/Python (`Psycles::capi` / `python/psycles_core.py`), or CLI workflows.
 
+## Out-of-core rendering on one GPU
+
+[![Moana Island Scene](docs/images/moana-island-scene-preview.jpg)](docs/images/moana-island-scene.jpg)
+
+Psycles renders the full [Moana Island Scene](https://www.disneyanimation.com/resources/moana-island-scene/) with subdivision surfaces, Ptex textures, 6.9 million curves, and the underwater volume. Out-of-core geometry and a 1 GiB texture cache keep all 39.4 million partitioned instances available to rays, including those outside the camera view.
+
+**4K at 1,024 spp in under half an hour.** In a Vulkan benchmark on a single 16 GB Radeon RX 9070 XT, Psycles rendered `shotCam` at 4096 × 1716 in **29 min 2 s** from launch to exit, including scene loading and compilation. Sampling took 26 min 9 s.
+
 ## Documentation Map
 
 - **Usage & Build:** [BUILD.md](BUILD.md) — prerequisites, CMake options, render CLIs, C API & USD frontends, shader caching, test suites, troubleshooting
