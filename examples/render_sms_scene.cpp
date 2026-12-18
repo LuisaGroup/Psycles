@@ -82,7 +82,7 @@ Options parse(int argc, char **argv) {
                          "  [--depth-pass] [--aovs]  Include camera Z, or Z and extra lighting passes in the EXR\n"
                          "  [--vt-source-blocks auto|decode]  Use compatible authored blocks directly\n"
                          "  [--scheduler NAME] [--ooc-mib N] [--vt-mib N]\n"
-                         "  [--ooc-disk-dir DIR] [--queue-size N] [--mip-mode mip0|isotropic|anisotropic]\n"
+                         "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic]\n"
                          "  [--meters-per-unit SCALE] [--hide-object EXACT_PATH] ...\n"
                       << examples::device_help;
             std::exit(0);
@@ -120,7 +120,10 @@ Options parse(int argc, char **argv) {
         else if (key == "--vt-mib") { o.vt_mib = number<unsigned>(arg()); }
         else if (key == "--ooc-mib") { o.ooc_mib = number<unsigned>(arg()); }
         else if (key == "--ooc-disk-dir") { o.ooc_dir = arg(); }
-        else if (key == "--queue-size") { o.queue_size = number<unsigned>(arg()); }
+        else if (key == "--queue-size") {
+            const auto size = arg();
+            o.queue_size = std::string_view{size} == "auto" ? 0u : number<unsigned>(size);
+        }
         else if (key == "--vt-source-blocks") {
             const std::string_view mode{arg()};
             if (mode == "auto") { o.copy_source_blocks = true; }
@@ -298,6 +301,7 @@ int main(int argc, char **argv) try {
             config.ooc_accel_cache.disk_dir = o.ooc_dir;
         }
     }
+    config.adaptive_wavefront_capacity = config.ooc_accel_cache.enabled && !o.queue_size;
     apply_psycles_env_overrides(config);
     RenderSettings settings{};
     settings.full_extent = {o.width, o.height};

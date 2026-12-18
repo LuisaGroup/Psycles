@@ -667,31 +667,41 @@ bool finalize_cycles_svm_scene_runtime(
         const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
                              .os_hard_cap.value_or(0);
         local = std::min(local, cap - std::min(usage, cap));
-        // Leave room for the TLAS, queues and mandatory device-side tables.
-        local -= std::min(local, scene->ooc_post_geometry_reserve);
+        // The atlas and existing geometry are already included in usage.
         local -= std::min(local, geometry_bytes(object_image.objects));
         local -= std::min(local, geometry_bytes(object_image.object_flags));
-        const bool fits_blas = local >= incoming;
         const auto cache_remaining = stats.gpu_budget_bytes -
             std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
-        const auto reserve = fits_blas ? incoming : std::min(incoming, cache_remaining);
-        local -= std::min(local, reserve);
-        // Application cap on optional local retention. Never let it enlarge
-        // the device/OS allowance or relax the BLAS credit requirement.
+        std::uint64_t local_limit = UINT64_MAX;
         if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB")) {
           std::uint64_t mib{};
           const auto end = limit + std::strlen(limit);
           const auto result = std::from_chars(limit, end, mib);
           if (result.ec == std::errc{} && result.ptr == end && mib <= (UINT64_MAX >> 20u)) {
-            local = std::min(local, mib << 20u);
+            local_limit = mib << 20u;
           } else {
             LUISA_WARNING("Invalid local geometry limit, disabling optional retention");
-            local = 0u;
+            local_limit = 0u;
           }
         }
         host -= std::min(host, std::max(host / 8u, std::uint64_t{512} << 20u));
-        const auto access = plan_scene_access(post_hit, candidate, fits_blas ? deficit : 0u,
-                                              local, host, retain_local, prefer_keys);
+        const auto memory = plan_scene_memory(
+            post_hit, candidate,
+            SceneMemoryBudget{.available = local, .host = host, .incoming_blas = incoming,
+                              .cache_remaining = cache_remaining, .blas_deficit = deficit,
+                              .local_limit = local_limit, .scene_reserve = scene->ooc_post_geometry_reserve,
+                              .adaptive_frames = scene->ooc_wavefront_capacity},
+            retain_local, prefer_keys);
+        if (scene->ooc_wavefront_capacity) {
+          LUISA_INFO("OOC wavefront memory: requested={} capacity={} available={} "
+                     "incoming_blas={} cache_remaining={} reserve={} local_allowance={}",
+                     scene->ooc_wavefront_capacity, memory.frames, local, incoming,
+                     cache_remaining, memory.scene_reserve, memory.local_allowance);
+          scene->ooc_wavefront_capacity = memory.frames;
+          scene->ooc_post_geometry_reserve = memory.scene_reserve;
+        }
+        local = memory.local_allowance;
+        const auto &access = memory.access;
         placement = access.placement;
         mapped_tables = access.mapped_tables(post_hit, candidate);
         local_keys = access.keep_candidate_local;

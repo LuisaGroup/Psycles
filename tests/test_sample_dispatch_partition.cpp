@@ -127,6 +127,62 @@ static_assert(check_film_reserve());
 static_assert(psycles::luisa_backend::detail::post_geometry_reserve(1u << 20u) >
               psycles::luisa_backend::detail::post_geometry_reserve(1u << 19u));
 
+constexpr bool check_wavefront_residency() {
+  using namespace psycles::luisa_backend::detail;
+  constexpr auto m = std::uint64_t{1u} << 20u;
+  constexpr auto frames = 1u << 20u;
+  constexpr auto ceiling = post_geometry_reserve(frames);
+  constexpr std::array<std::uint64_t, 2> post{640*m, 384*m};
+  constexpr auto keys = 128*m;
+  // Keep the ordinary mapping decision at the exact capacity requested.
+  SceneMemoryBudget b{.available = 4700*m, .host = 1536*m,
+                      .incoming_blas = 1024*m, .cache_remaining = 512*m,
+                      .blas_deficit = 512*m, .scene_reserve = ceiling};
+  const auto manual = plan_scene_memory(post, keys, b, true, true);
+  if (manual.frames || manual.scene_reserve != ceiling || manual.local_allowance) {
+    return false;
+  }
+  b.adaptive_frames = frames;
+  const auto half = plan_scene_memory(post, keys, b, true, true);
+  if (half.frames != frames / 2u || half.scene_reserve != post_geometry_reserve(half.frames) ||
+      half.access.placement.mapped_bytes != 640*m || half.local_allowance != 604*m) {
+    return false;
+  }
+  // A local geometry cap must not remove the budget for queued samples.
+  b.local_limit = 64*m;
+  const auto capped = plan_scene_memory(post, keys, b, true, true);
+  if (capped.frames != half.frames || capped.local_allowance != 64*m ||
+      capped.access.placement.local_bytes != 0u) { return false; }
+  b.local_limit = UINT64_MAX;
+  b.available = 8192*m;
+  if (plan_scene_memory(post, keys, b, true, true).frames != frames) { return false; }
+  // Insufficient host credit. Use the ordinary BLAS cache and pay for
+  // the unmapped shading data before sizing the queue.
+  b.host = 0u;
+  b.available = 6272*m;
+  if (plan_scene_memory(post, keys, b, true, true).frames != frames) { return false; }
+  --b.available;
+  if (plan_scene_memory(post, keys, b, true, true).frames != frames / 2u) { return false; }
+  b.available = 0u;
+  if (plan_scene_memory(post, keys, b, true, true).frames != (1u << 15u)) { return false; }
+  // One large cold table plus a small post-hit table covers the credit.
+  // Neither the 64 MiB threshold alone nor reducing concurrency can do so.
+  constexpr std::array<std::uint64_t, 2> cold{512*m, 32*m};
+  b.host = 544*m;
+  b.available = 8192*m;
+  b.blas_deficit = 536*m;
+  b.cache_remaining = b.incoming_blas - b.blas_deficit;
+  const auto complete = plan_scene_memory(cold, keys, b, true, true);
+  if (complete.frames != frames || complete.access.placement.mapped_bytes != 544*m ||
+      complete.access.mapped_tables(cold, keys) != 3u) { return false; }
+  b.available = 0u;
+  b.adaptive_frames = 373u;
+  b.scene_reserve = post_geometry_reserve(373u, UINT64_MAX);
+  const auto small = plan_scene_memory(post, keys, b, true, true);
+  return small.frames == 373u && small.scene_reserve == UINT64_MAX;
+}
+static_assert(check_wavefront_residency());
+
 using psycles::luisa_backend::detail::PixelSampleDispatchPlan;
 using psycles::luisa_backend::detail::SchedulerTilePlan;
 using psycles::luisa_backend::detail::VspgSampleMilestone;

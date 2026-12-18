@@ -542,6 +542,10 @@ struct LuisaPathTracerOptions {
   std::optional<LuisaTextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};
+  // Opt into a live memory limit for OOC wavefront rendering. The requested
+  // capacity remains the ceiling. Fixed queues and non-OOC sessions keep
+  // their configured capacity, as do devices without verified budgets.
+  bool adaptive_wavefront_capacity{false};
 };
 
 using LuisaEngineConfig = LuisaPathTracerOptions;

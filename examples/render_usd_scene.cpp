@@ -599,7 +599,7 @@ void print_usage(const char *argv0) {
         << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
         << "  --load-only  Import and report geometry before device creation\n"
         << "  --reconcile-json <path> --verify-reconcile <path>\n"
-        << "  --wavefront-frame-capacity <n>\n"
+        << "  --wavefront-frame-capacity <auto|n>\n"
         << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
         << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
@@ -922,6 +922,10 @@ void print_usage(const char *argv0) {
         } else if (a == "--wavefront-frame-capacity") {
             const auto v = next_val(a);
             if (!v) return false;
+            if (*v == "auto") {
+                args.wavefront_frame_capacity = 0u;
+                continue;
+            }
             const auto cap = std::stoull(*v);
             if (cap == 0u || cap > std::numeric_limits<std::uint32_t>::max()) {
                 std::cerr << "Invalid --wavefront-frame-capacity: " << *v << '\n';
@@ -2743,6 +2747,8 @@ int main(int argc, char **argv) {
     if (args.wavefront_frame_capacity > 0u) {
         backend_opts.wavefront_frame_capacity = args.wavefront_frame_capacity;
     }
+    backend_opts.adaptive_wavefront_capacity =
+        backend_opts.ooc_accel_cache.enabled && !args.wavefront_frame_capacity;
     apply_psycles_env_overrides(backend_opts);
 
     const auto t_dev0 = std::chrono::steady_clock::now();
