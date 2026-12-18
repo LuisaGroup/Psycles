@@ -580,6 +580,118 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
   std::cout << "[PASS] VT auxiliary readback, overflow recovery, exact fit and empty batch\n";
 }
 
+// A page can occupy a different atlas slot after a cache miss. Moving it
+// must not change a material's transparency threshold. Exercise both axes
+// around interpolation boundaries using two distinct images with the same
+// texels in the sampled footprint.
+void test_linear_slot_invariance(Device &device, Stream &stream) {
+  using namespace compiler::cycles_svm;
+  constexpr std::uint32_t size = 128u;
+  std::vector<float> pixels(size * size * 4u);
+  for (std::uint32_t y = 0; y < size; ++y) {
+    for (std::uint32_t x = 0; x < size; ++x) {
+      const auto p = (y * size + x) * 4u;
+      pixels[p] = static_cast<float>(x & 1u);
+      pixels[p + 1u] = static_cast<float>(y & 1u);
+      pixels[p + 3u] = 1.0f;
+    }
+  }
+  const auto a = encode_exr_rgba32f(size, size, pixels);
+  pixels[(size * (size / 2u) + 3u) * 4u + 2u] = 1.0f;
+  const auto b = encode_exr_rgba32f(size, size, pixels);
+  const auto info = probe_scene_image_info(a, "first.exr");
+  require(info.has_value(), "Slot test failed to probe EXR");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "first.exr", .encoded_data = a,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info},
+      {.id = ImageId{2u}, .name = "second.exr", .encoded_data = b,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
+      {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
+  std::vector<CyclesSvmImageBindingGpu> bindings;
+  for (std::uint32_t i = 0; i < 2u; ++i) {
+    bindings.push_back(make_cycles_svm_image_binding(i, handles[i].interpolation, handles[i].extension));
+  }
+  LuisaVirtualTextureCacheOptions options{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u};
+  auto vt = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
+  // Independent reference: an ordinary unpaged copy of the first image.
+  const auto decoded = decode_scene_image(a, "first.exr");
+  require(decoded.has_value(), "Slot test failed to decode EXR");
+  auto reference = device.create_image<float>(PixelStorage::FLOAT4, size, size);
+  auto direct_heap = device.create_bindless_array(8u);
+  direct_heap.emplace_on_update(0u, reference, Sampler::linear_point_repeat());
+  stream << reference.copy_from(decoded->float_pixels.data()) << direct_heap.update();
+  // Include exponent transitions caused by a border translation and
+  // footprints on both sides of the logical page boundaries.
+  constexpr std::array starts{0u, 4u, 8u, 12u, 14u, 28u, 30u, 54u, 56u, 62u, 110u, 126u};
+  constexpr std::uint32_t n = 256u * 32u * starts.size();
+  std::vector<luisa::float2> uv;
+  uv.reserve(n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const auto x = static_cast<float>(starts[i / (256u * 32u)]);
+    const auto t = (static_cast<float>(i / 32u % 256u) + 0.5f) / 256.0f +
+                   (static_cast<float>(i % 32u) - 16.0f) * 0x1p-20f;
+    uv.push_back(luisa::make_float2((x + 0.5f + t) / size, (x + 0.5f + t) / size));
+  }
+  auto coords = device.create_buffer<luisa::float2>(n);
+  auto results = device.create_buffer<luisa::float4>(2u * n);
+  auto misses = device.create_buffer<luisa::uint>(1u);
+  auto sample = device.compile<1>(
+      [&](BufferVar<luisa::float2> uvs, BufferVar<luisa::float4> values,
+          BufferVar<luisa::uint> count) noexcept {
+        const auto i = dispatch_x();
+        const auto pos = uvs.read(i);
+        UInt ma = vt_invalid_page;
+        UInt mb = vt_invalid_page;
+        const auto ca = vt->sample_2d_const(0, pos, &ma);
+        const auto cb = vt->sample_2d_const(1, pos, &mb);
+        $if((ma != vt_invalid_page) | (mb != vt_invalid_page)) {
+          count.atomic(0u).fetch_add(1u);
+        };
+        const auto actual = sample_cycles_texture_2d(
+            direct_heap, 0u, pos, cycles_svm_image_sampling_family(handles[0].interpolation),
+            cycles_svm_image_sampling_extension(handles[0].extension));
+        values.write(i, make_float4(ca.x, ca.y, cb.x, cb.y));
+        values.write(i + n, actual);
+      });
+  stream << coords.copy_from(luisa::span{uv});
+  std::uint32_t pending = n;
+  const std::uint32_t zero = 0u;
+  for (unsigned attempt = 0; attempt < 4u && pending; ++attempt) {
+    stream << misses.copy_from(&zero) << sample(coords, results, misses).dispatch(n)
+           << misses.copy_to(&pending) << synchronize();
+    if (pending) { vt->service_bitset_misses(stream); }
+  }
+  require(!pending && vt->stats().tiles_loaded >= 2u, "Slot test needs two resident pages");
+  std::vector<luisa::float4> samples(2u * n);
+  stream << results.copy_to(luisa::span{samples}) << synchronize();
+  std::size_t changed = 0u, crossed = 0u;
+  bool low = false, high = false;
+  std::size_t disagree = 0u, flips = 0u;
+  float peak = 0.f;
+  for (std::size_t i = 0u; i < n; ++i) {
+    const auto v = samples[i];
+    const auto ref = samples[n + i];
+    const auto diff = std::max(std::abs(v.x - ref.x), std::abs(v.y - ref.y));
+    disagree += diff > 2.e-6f;
+    flips += (v.x < 0.5f) != (ref.x < 0.5f) || (v.y < 0.5f) != (ref.y < 0.5f);
+    peak = std::max(peak, diff);
+    changed += v.x != v.z || v.y != v.w;
+    crossed += (v.x < 0.5f) != (v.z < 0.5f) || (v.y < 0.5f) != (v.w < 0.5f);
+    low |= v.x < 0.25f;
+    high |= v.x > 0.75f;
+  }
+  std::cout << "VT slot changes=" << changed << " threshold crossings=" << crossed << '\n';
+  std::cout << "VT direct mismatches=" << disagree << " threshold crossings=" << flips
+            << " max=" << peak << " samples=" << n << '\n';
+  require(low && high && changed == 0u, "Linear VT sampling depends on atlas placement");
+  require(disagree == 0u && flips == 0u, "Linear VT weights differ from the direct sampler");
+}
+
 void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
   std::cout << "[VT Test 1] BYTE4 0-ULP + FLOAT4 HDR parity...\n";
   constexpr std::uint32_t w = 131u;
@@ -4190,6 +4302,10 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running Psycles VT tests on backend: " << backend << '\n';
 
+    if (filter == "test_slot") {
+      test_linear_slot_invariance(device, stream);
+      return EXIT_SUCCESS;
+    }
     if (filter == "test_aux") {
       test_auxiliary_demand_overflow(device, stream);
       return EXIT_SUCCESS;
@@ -4233,6 +4349,7 @@ int main(int argc, char **argv) {
       if (!test5_only) {
         test_prepacked_pages_byte_for_byte();
         test_byte4_and_float4_roundtrip(device, stream);
+        test_linear_slot_invariance(device, stream);
         test_npot_wrap_filter_matrix(device, stream);
         test_lazy_decode_proof(device);
         test_tiny_budget_eviction_stress(device);
