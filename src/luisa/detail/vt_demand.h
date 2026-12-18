@@ -88,11 +88,17 @@ inline void vt_visit_demand_ids(std::span<const std::uint32_t> ordered,
 
 // An auxiliary task can retry across multiple dispatches. Its exact counter
 // therefore stays in the original histogram until service completes. Pack
-// nonzero (page, count) pairs only when requested, reusing wavefront scratch.
+// nonzero (page, count) pairs into the existing wavefront scratch.
 // One word records the total even when it exceeds the payload capacity.
 [[nodiscard]] inline std::uint32_t vt_aux_pair_words(
     std::uint32_t pages, const char *setting) noexcept {
-  if (pages < 3u || !setting || std::string_view{setting} != "1") { return 0u; }
+  // Avoid an extra dispatch for small histograms. Once a dense copy
+  // costs at least 4 MiB, reserve one pair per 64 pages (about 1/32
+  // of the transfer). A crowded batch is retried from the intact source.
+  constexpr std::uint32_t large = (4u << 20u) / sizeof(std::uint32_t);
+  const std::string_view value{setting ? setting : ""};
+  const bool automatic = value.empty() || value == "auto";
+  if (pages < 3u || !(automatic ? pages >= large : value == "1")) { return 0u; }
   return 1u + 2u * std::max(1u, pages / 64u);
 }
 

@@ -210,6 +210,14 @@ void test_auxiliary_demand_pairs() {
               vt_aux_pair_words(4096u, "0") == 0u &&
               vt_aux_pair_words(4096u, "1") == 129u,
           "Auxiliary demand scratch must fit the original allocation");
+  constexpr auto large = 1u << 20u;
+  require(vt_aux_pair_words(large - 1u, nullptr) == 0u &&
+              vt_aux_pair_words(large, nullptr) == 32769u &&
+              vt_aux_pair_words(large, "auto") == vt_aux_pair_words(large, "1") &&
+              vt_aux_pair_words(large, "0") == 0u &&
+              vt_aux_pair_words(large, "invalid") == 0u &&
+              vt_aux_pair_words(UINT32_MAX, nullptr) < UINT32_MAX / 16u,
+          "Auxiliary demand automatic readback threshold or override changed");
   VtAuxPairs scratch;
   using Entry = std::pair<std::uint32_t, std::uint32_t>;
   // GPU appends can arrive in any order. Include a secondary-only miss
