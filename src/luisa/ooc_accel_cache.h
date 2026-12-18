@@ -76,6 +76,7 @@ struct OocAccelCacheStats {
   std::uint64_t pinned_geometries{0ull};
   std::uint64_t required_resident_geometries{0ull};
   std::uint64_t initial_resident_geometries{0ull};
+  std::uint64_t paging_proxies_built{0ull};
   std::uint64_t archive_cache_hits{0ull};
   std::uint64_t archive_cache_builds{0ull};
   std::uint64_t archive_exports{0ull};
@@ -112,6 +113,7 @@ struct OocAccelCacheStats {
   bool backend_requires_geometry_rebind{false};
   LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::memory};
   bool host_geometry_full_residency{false};
+  bool full_residency{false};
 
   [[nodiscard]] std::string stats_json() const;
 };
@@ -152,17 +154,22 @@ public:
   [[nodiscard]] const LuisaOocAccelCacheOptions &options() const noexcept;
 
   // Builds/validates/exports archives for all static triangle geometries in
-  // compile_batch-sized groups and allocates single-AABB proxy primitives.
+  // compile_batch-sized groups. Automatic placement defers paging proxies.
   void build_and_archive_all(
       LuisaSceneData &scene, luisa::compute::Stream &stream,
       std::span<const OocAccelGeometryInit> inits);
+
+  // On a projected paging scene, build the proxies before retaining
+  // optional local geometry. True means the caller must query memory again.
+  [[nodiscard]] bool prepare_paging_proxies();
 
   // Required consumers retain raw BLAS handles and cannot be rebound to proxies.
   void pin_geometry(std::uint32_t geometry_index, OocGeometryPin pin) noexcept;
   [[nodiscard]] bool has_archive(std::uint32_t geometry_index) const noexcept;
 
   // Loads pins and warms up to initial_resident_limit meshes before TLAS
-  // emplacement. Opt-in host geometry can instead fund the complete BLAS set.
+  // emplacement. The cache alone, or the cache plus measured host-backed
+  // geometry credit, may fund complete residency after a live budget check.
   void prepare_initial_residency(LuisaSceneData &scene,
                                  luisa::compute::Stream &stream);
 

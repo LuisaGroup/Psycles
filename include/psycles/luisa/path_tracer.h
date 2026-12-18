@@ -447,7 +447,10 @@ struct LuisaOocAccelCacheOptions {
   std::uint64_t host_archive_budget_bytes{0ull};
   std::uint32_t build_batch_size{8u};
   std::uint32_t max_imports_per_step{64u};
-  std::uint32_t initial_resident_limit{0u};
+  // With no explicit limit, bypass paging only if the complete BLAS set
+  // fits the charged cache and live device budgets. A value (including zero)
+  // requests normal demand paging after warming at most that many meshes.
+  std::optional<std::uint32_t> initial_resident_limit{};
   std::uint32_t lru_pin_steps{4u};
   bool prefer_direct_storage{true};
   bool use_pinned_staging{true};

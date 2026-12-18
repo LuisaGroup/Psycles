@@ -650,7 +650,15 @@ bool finalize_cycles_svm_scene_runtime(
     std::uint64_t local{}, host{}, usage{}, budget{};
     // Account for shading buffers even when the archive cache itself fits.
     if (blas) {
-      if (query_geometry_budget(scene->device, device_budget)) {
+      const auto incoming = blas - std::min(blas, stats.resident_blas_bytes);
+      const auto cache_remaining = stats.gpu_budget_bytes -
+          std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
+      const auto estimate = [&]() -> std::optional<SceneMemoryPlan> {
+        if (!query_geometry_budget(scene->device, device_budget)) {
+          LUISA_WARNING("Cycles host geometry: backend={} could not verify device and both "
+                        "memory budgets, using standard residency", backend);
+          return std::nullopt;
+        }
         usage = device_budget.local_usage;
         budget = device_budget.local_budget;
         local = device_budget.local_available;
@@ -658,20 +666,13 @@ bool finalize_cycles_svm_scene_runtime(
         LUISA_INFO("Cycles host geometry: backend={} adapter_luid={:#x} local_usage={} "
                    "local_budget={} local_available={} host_available={}",
                    backend, device_budget.adapter_luid, usage, budget, local, host);
-      } else {
-        LUISA_WARNING("Cycles host geometry: backend={} could not verify device and both "
-                      "memory budgets, using standard residency", backend);
-      }
-      if (usage && budget) {
-        const auto incoming = blas - std::min(blas, stats.resident_blas_bytes);
+        if (!usage || !budget) { return std::nullopt; }
         const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
                              .os_hard_cap.value_or(0);
         local = std::min(local, cap - std::min(usage, cap));
         // The atlas and existing geometry are already included in usage.
         local -= std::min(local, geometry_bytes(object_image.objects));
         local -= std::min(local, geometry_bytes(object_image.object_flags));
-        const auto cache_remaining = stats.gpu_budget_bytes -
-            std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
         std::uint64_t local_limit = UINT64_MAX;
         if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB")) {
           std::uint64_t mib{};
@@ -685,13 +686,29 @@ bool finalize_cycles_svm_scene_runtime(
           }
         }
         host -= std::min(host, std::max(host / 8u, std::uint64_t{512} << 20u));
-        const auto memory = plan_scene_memory(
+        return plan_scene_memory(
             post_hit, candidate,
             SceneMemoryBudget{.available = local, .host = host, .incoming_blas = incoming,
                               .cache_remaining = cache_remaining, .blas_deficit = deficit,
                               .local_limit = local_limit, .scene_reserve = scene->ooc_post_geometry_reserve,
                               .adaptive_frames = scene->ooc_wavefront_capacity},
             retain_local, prefer_keys);
+      };
+      auto estimate_now = estimate();
+      if (estimate_now) {
+        const auto &tables = estimate_now->access.placement;
+        const auto room = local - std::min(local, tables.local_bytes);
+        // A partial plan can spend optional VRAM only after the paging
+        // structures are charged. On a full plan, wait for the independent
+        // live check after upload before committing to proxy-free traversal.
+        if (!fits_resident_blas(deficit, tables.mapped_bytes, incoming,
+                                room, estimate_now->scene_reserve) &&
+            scene->ooc_accel_cache->prepare_paging_proxies()) {
+          estimate_now = estimate();
+        }
+      }
+      if (estimate_now) {
+        const auto &memory = *estimate_now;
         if (scene->ooc_wavefront_capacity) {
           LUISA_INFO("OOC wavefront memory: requested={} capacity={} available={} "
                      "incoming_blas={} cache_remaining={} reserve={} local_allowance={}",
