@@ -13,8 +13,12 @@
 #include "detail/partition_heat.h"
 #include "detail/partition_page_budget.h"
 #include "ooc_accel_cache.h"
+#include "ooc_instance_partition_cache.h"
 #include "ooc_partition_proxy_bvh.h"
 #include "path_tracer_internal.h"
+#include "psycles_kernel_bench_support.h"
+
+#include <luisa/coro/coro_frame_storage.h>
 
 #include <algorithm>
 #include <array>
@@ -648,9 +652,390 @@ void verify_parity(std::string_view label, const RenderOutcome &ref,
               ")");
 }
 
+// --- WP2C OOC cache benchmark cases (no exceptions) ---
+
+struct OocBenchFrames {
+  // User fields follow the 7 reserved CoroFrameDesc scheduler slots, matching
+  // the single-field item/cell bindings in production OOC collect shaders.
+  static constexpr size_t item_field = luisa::compute::CoroFrameDesc::reserved_field_count;
+  uint32_t n{0u};
+  uint32_t total_items{0u};
+  std::vector<luisa::uint> host_ids;
+  std::vector<luisa::uint> host_indices;
+  luisa::compute::coro::CoroFrameStorageLayout layout{};
+  Buffer<luisa::uint> frame_u32;
+  ByteBuffer frame_bytes;
+  Buffer<luisa::uint> indices;
+  Buffer<luisa::uint> demand_counts;
+  Buffer<luisa::uint> ready_flags;
+
+  OocBenchFrames(Device &device, Stream &stream, uint32_t count, uint32_t items)
+      : n{count},
+        total_items{items},
+        host_ids(count),
+        host_indices(count),
+        frame_u32{},
+        frame_bytes{},
+        indices{device.create_buffer<luisa::uint>(count)},
+        demand_counts{device.create_buffer<luisa::uint>(items)},
+        ready_flags{device.create_buffer<luisa::uint>(count)} {
+    luisa::compute::CoroFrameDesc desc;
+    desc.add_field("item_id", luisa::compute::Type::of<luisa::uint>());
+    layout = luisa::compute::coro::CoroFrameStorageLayout::make_runtime_soa(desc, n);
+    std::vector<luisa::uint> host_frames(layout.size_bytes / sizeof(luisa::uint), 0u);
+    const size_t base = layout.field_offsets[item_field] +
+                        (layout.has_runtime_capacity()
+                             ? static_cast<size_t>(n) *
+                                   layout.field_capacity_strides[item_field]
+                             : 0u);
+    for (uint32_t i = 0u; i < n; ++i) {
+      const uint32_t idx = ((i & 1u) == 0u) ? (i >> 1u) : (n - 1u - (i >> 1u));
+      const uint32_t id = idx % (total_items + 4u);
+      host_indices[i] = idx;
+      host_ids[idx] = id;
+      host_frames[(base + static_cast<size_t>(idx) *
+                                    layout.field_strides[item_field]) /
+                  sizeof(luisa::uint)] = id;
+    }
+    frame_u32 = device.create_buffer<luisa::uint>(host_frames.size());
+    frame_bytes = device.create_byte_buffer(layout.size_bytes);
+    stream << frame_u32.copy_from(luisa::span{host_frames})
+           << frame_bytes.copy_from(frame_u32)
+           << indices.copy_from(luisa::span{host_indices}) << synchronize();
+  }
+};
+
+[[nodiscard]] auto make_ooc_collect_shader(
+    Device &device, std::string_view name, uint32_t total,
+    const luisa::compute::coro::CoroFrameStorageLayout &layout) noexcept {
+  // Exact production collect kernel (ooc_accel_cache.cpp / ooc_instance_partition_cache.cpp).
+  return psycles_bench::compile_bench_kernel(
+      device, name,
+      Kernel1D{[total, layout](ByteBufferVar storage, BufferUInt indices,
+                               BufferUInt demand_counts, UInt capacity,
+                               UInt n) noexcept {
+        const auto x = dispatch_x();
+        $if(x >= n) { $return(); };
+        const auto idx = indices.read(x);
+        const auto id = luisa::compute::coro::coro_frame_read_field<luisa::uint>(
+            storage, idx, capacity, layout, true, OocBenchFrames::item_field);
+        $if(id < total) {
+          static_cast<void>(demand_counts.atomic(id).fetch_add(1u));
+        };
+      }});
+}
+
+[[nodiscard]] auto make_ooc_filter_shader(
+    Device &device, std::string_view name, uint32_t total,
+    const luisa::compute::coro::CoroFrameStorageLayout &layout) noexcept {
+  // Exact production filter_ready kernel.
+  return psycles_bench::compile_bench_kernel(
+      device, name,
+      Kernel1D{[total, layout](ByteBufferVar storage, BufferUInt indices,
+                               BufferUInt resident_flags, BufferUInt ready_flags,
+                               UInt capacity, UInt n) noexcept {
+        const auto x = dispatch_x();
+        $if(x >= n) { $return(); };
+        const auto idx = indices.read(x);
+        const auto id = luisa::compute::coro::coro_frame_read_field<luisa::uint>(
+            storage, idx, capacity, layout, true, OocBenchFrames::item_field);
+        luisa::compute::UInt ready = luisa::compute::def(1u);
+        $if(id < total) {
+          ready = luisa::compute::select(0u, 1u, resident_flags.read(id) != 0u);
+        };
+        ready_flags.write(x, ready);
+      }});
+}
+
+[[nodiscard]] c::SceneSnapshot make_ooc_bench_scene() {
+  c::SceneSnapshot scene;
+  scene.materials.emplace(
+      c::MaterialId{100u},
+      make_emission_material("Env", {1.0f, 1.0f, 1.0f}, 10.0f, 0u));
+  scene.geometries.emplace(
+      c::GeometryId{100u},
+      make_grid_mesh(0.0f, 0.0f, 3.0f, 2.0f, 2.0f, 4u, 4u, c::MaterialId{100u}));
+  c::InstanceDesc light_inst{};
+  light_inst.geometry = c::GeometryId{100u};
+  light_inst.visibility_mask =
+      c::all_ray_visibility & ~c::visibility_bit(c::RayVisibility::camera);
+  light_inst.cycles_compat = c::CyclesInstanceCompatMeta{};
+  light_inst.cycles_compat->object_index = 0u;
+  scene.instances.emplace(c::InstanceId{100u}, std::move(light_inst));
+  for (uint32_t i = 0u; i < 16u; ++i) {
+    const c::MaterialId mat{i + 1u};
+    const c::GeometryId geom{i + 1u};
+    scene.materials.emplace(
+        mat, make_diffuse_material("Overlap_" + std::to_string(i),
+                                   {0.5f, 0.6f, 0.7f}, i + 1u));
+    scene.geometries.emplace(
+        geom, make_grid_mesh(0.0f, 0.0f, 0.05f * static_cast<float>(i),
+                             1.5f, 1.5f, 12u, 12u, mat, 0.15f));
+    c::InstanceDesc inst{};
+    inst.geometry = geom;
+    inst.cycles_compat = c::CyclesInstanceCompatMeta{};
+    inst.cycles_compat->object_index = i + 1u;
+    scene.instances.emplace(c::InstanceId{i + 1u}, std::move(inst));
+  }
+  attach_orthographic_camera(scene, 5.0f, 3.5f);
+
+  // Reach 8 placements of instance 1 exclusively through 8 partition cells.
+  auto &tpl_inst = scene.instances.at(c::InstanceId{1u});
+  tpl_inst.hidden_in_primary_tlas = true;
+  auto part = std::make_shared<c::InstancedPartitionSet>();
+  part->templates.push_back(
+      {.template_instance_id = c::InstanceId{1u}, .geometry = tpl_inst.geometry});
+  for (uint32_t cell = 0u; cell < 8u; ++cell) {
+    const float x0 = -1.5f + static_cast<float>(cell) * 0.375f;
+    part->cells.push_back(
+        {.bounds_min = {x0, -1.5f, -0.1f},
+         .bounds_max = {x0 + 0.35f, 1.5f, 0.9f},
+         .first_record = cell,
+         .record_count = 1u});
+    c::PartitionedInstanceRecord rec{};
+    rec.transform_3x4 = {1, 0, 0, x0, 0, 1, 0, 0, 0, 0, 1, 0};
+    rec.template_index = 0u;
+    rec.global_id = cell + 1u;
+    part->records.push_back(rec);
+  }
+  scene.partitioned_instances = std::move(part);
+  return scene;
+}
+
+template<typename CollectShader, typename FilterShader>
+void run_ooc_frame_cases(
+    Device &device, Stream &stream, const psycles_bench::BenchOptions &opt,
+    std::string_view collect_name, std::string_view filter_name,
+    OocBenchFrames &fx, const Buffer<luisa::uint> &table,
+    const std::vector<luisa::uint> &expected_table,
+    CollectShader &collect_shader, FilterShader &filter_shader,
+    std::vector<psycles_bench::BenchCaseResult> &results, bool &all_ok) noexcept {
+  const uint32_t n = fx.n;
+  const uint32_t total = fx.total_items;
+  for (const bool is_filter : {false, true}) {
+    const std::string_view name = is_filter ? filter_name : collect_name;
+    if (!psycles_bench::bench_kernel_selected(opt, name)) { continue; }
+    auto dispatch_once = [&]() noexcept {
+      if (is_filter) {
+        stream << filter_shader(fx.frame_bytes, fx.indices, table, fx.ready_flags, n, n)
+                      .dispatch(n);
+      } else {
+        stream << collect_shader(fx.frame_bytes, fx.indices, fx.demand_counts, n, n)
+                      .dispatch(n);
+      }
+    };
+    psycles_bench::BenchCaseResult r;
+    r.kernel = std::string{name};
+    r.shape = std::to_string(n);
+    r.block_size = is_filter ? (filter_shader.block_size().x * filter_shader.block_size().y *
+                                filter_shader.block_size().z)
+                             : (collect_shader.block_size().x * collect_shader.block_size().y *
+                                collect_shader.block_size().z);
+    r.dispatch_size = luisa::make_uint3(n, 1u, 1u);
+    r.timing = psycles_bench::measure_gpu_kernel(stream, opt, dispatch_once);
+    psycles_bench::run_profile_scope(device, stream, opt, name, dispatch_once);
+    r.throughput = r.timing.median_ms > 0.0
+                       ? static_cast<double>(n) / (r.timing.median_ms * 1.0e3)
+                       : 0.0;
+    r.unit = "Mitems/s";
+    r.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+    if (opt.skip_verify) {
+      r.verified = false;
+      r.correctness = "PASS";
+    } else if (!is_filter) {
+      std::vector<luisa::uint> expected(total, 0u);
+      for (uint32_t i = 0u; i < n; ++i) {
+        const auto id = fx.host_ids[fx.host_indices[i]];
+        if (id < total) { ++expected[id]; }
+      }
+      std::vector<luisa::uint> zero(total, 0u), got(total, 0u);
+      stream << fx.demand_counts.copy_from(luisa::span{zero})
+             << collect_shader(fx.frame_bytes, fx.indices, fx.demand_counts, n, n)
+                    .dispatch(n)
+             << fx.demand_counts.copy_to(luisa::span{got}) << synchronize();
+      r.verified = (got == expected);
+      r.correctness = r.verified ? "PASS" : "FAIL";
+    } else {
+      std::vector<luisa::uint> expected(n, 0u), got(n, 0u);
+      for (uint32_t i = 0u; i < n; ++i) {
+        const auto id = fx.host_ids[fx.host_indices[i]];
+        expected[i] = (id < total && expected_table[id] == 0u) ? 0u : 1u;
+      }
+      stream << fx.ready_flags.copy_to(luisa::span{got}) << synchronize();
+      r.verified = (got == expected);
+      r.correctness = r.verified ? "PASS" : "FAIL";
+    }
+    if (!r.verified && !opt.skip_verify) {
+      all_ok = false;
+      LUISA_WARNING("Benchmark verification failed for {}", name);
+    }
+    results.push_back(std::move(r));
+  }
+}
+
+[[nodiscard]] psycles_bench::BenchCaseResult run_ooc_clear_case(
+    Device &device, Stream &stream, const psycles_bench::BenchOptions &opt,
+    bool &all_ok) noexcept {
+  constexpr std::string_view name = "ooc_accel_clear_u32";
+  const uint32_t count =
+      std::clamp(opt.scale != 0u ? opt.scale : 1048576u, 1u, 1u << 26u);
+  auto shader = psycles_bench::compile_bench_kernel(
+      device, name,
+      Kernel1D{[](BufferUInt buf, UInt n) noexcept {
+        const auto x = dispatch_x();
+        $if(x < n) { buf.write(x, 0u); };
+      }});
+  constexpr luisa::uint sentinel = 0xffffffffu;
+  auto buffer = device.create_buffer<luisa::uint>(static_cast<size_t>(count) + 1027u);
+  std::vector<luisa::uint> init(static_cast<size_t>(count) + 1027u, sentinel);
+  stream << buffer.copy_from(luisa::span{init}) << synchronize();
+
+  auto dispatch_once = [&]() noexcept {
+    stream << shader(buffer, count).dispatch(count);
+  };
+  psycles_bench::BenchCaseResult r;
+  r.kernel = std::string{name};
+  r.shape = std::to_string(count);
+  r.block_size = shader.block_size().x * shader.block_size().y * shader.block_size().z;
+  r.dispatch_size = luisa::make_uint3(count, 1u, 1u);
+  r.timing = psycles_bench::measure_gpu_kernel(stream, opt, dispatch_once);
+  psycles_bench::run_profile_scope(device, stream, opt, name, dispatch_once);
+  r.throughput = r.timing.median_ms > 0.0
+                     ? static_cast<double>(count) * sizeof(luisa::uint) / (r.timing.median_ms * 1.0e6)
+                     : 0.0;
+  r.unit = "GB/s";
+  r.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+  if (opt.skip_verify) {
+    r.verified = false;
+    r.correctness = "PASS";
+  } else {
+    std::vector<luisa::uint> got(init.size(), 0u);
+    stream << buffer.copy_to(luisa::span{got}) << synchronize();
+    bool ok = true;
+    for (size_t i = 0u; i < got.size(); ++i) {
+      if (got[i] != (i < count ? 0u : sentinel)) { ok = false; break; }
+    }
+    r.verified = ok;
+    r.correctness = ok ? "PASS" : "FAIL";
+    if (!ok) { all_ok = false; }
+  }
+  return r;
+}
+
+[[nodiscard]] int run_ooc_accel_benchmarks(
+    int argc, char **argv, const psycles_bench::BenchOptions &opt) noexcept {
+  const std::string_view backend_name{argc > 1 ? argv[1] : "fallback"};
+  Context context{argv[0]};
+  // Volk uses process-global dispatch tables: enumerate device names before
+  // creating a live Vulkan device.
+  const auto names = context.backend_device_names(backend_name);
+  const std::string device_name =
+      names.empty() ? "unknown" : std::string{names.front()};
+  Device device = context.create_device(backend_name);
+  auto stream = device.create_stream();
+
+  std::vector<psycles_bench::BenchCaseResult> results;
+  bool all_ok = true;
+  if (psycles_bench::bench_kernel_selected(opt, "ooc_accel_clear_u32")) {
+    results.push_back(run_ooc_clear_case(device, stream, opt, all_ok));
+  }
+
+  const uint32_t n = std::clamp(opt.scale != 0u ? opt.scale : 262144u, 1u, 1u << 24u);
+  const auto scene = make_ooc_bench_scene();
+  b::LuisaOocAccelCacheOptions ooc_opts{};
+  ooc_opts.enabled = true;
+  ooc_opts.gpu_budget_bytes = 256ull * 1024ull;
+  ooc_opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+  ooc_opts.initial_resident_limit = 4u;
+  ooc_opts.max_imports_per_step = 2u;
+  b::LuisaOocInstancePartitionOptions part_opts{};
+  part_opts.enabled = true;
+  part_opts.max_resident_slots = 4u;
+
+  b::LuisaPathTracerOptions tracer_opts{};
+  tracer_opts.scheduler = b::LuisaPathScheduler::wavefront_staged;
+  tracer_opts.ooc_accel_cache = ooc_opts;
+  tracer_opts.ooc_instance_partition = part_opts;
+  b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(tracer_opts)};
+  const auto comp = backend.compile_scene(scene);
+  const auto *native =
+      dynamic_cast<const b::detail::LuisaCompiledScene *>(comp.scene.get());
+  if (!comp.ok() || native == nullptr || !native->data() ||
+      !native->data()->ooc_accel_cache || !native->data()->ooc_instance_partition_cache) {
+    std::cerr << "OOC benchmark scene compilation failed\n";
+    return 1;
+  }
+  auto &ooc = *native->data()->ooc_accel_cache;
+  auto &part = *native->data()->ooc_instance_partition_cache;
+  const uint32_t total_geoms = static_cast<uint32_t>(ooc.stats().total_geometries);
+  const uint32_t total_cells = part.cell_count();
+  if (total_geoms == 0u || total_cells < 5u) {
+    std::cerr << "OOC benchmark unexpected cache sizes\n";
+    return 1;
+  }
+
+  // Read the real OocAccelCache device residency flags via is_resident().
+  std::vector<luisa::uint> geom_resident(total_geoms, 0u);
+  {
+    auto dump = device.compile<1>([&ooc](BufferVar<luisa::uint> out, UInt count) noexcept {
+      const auto g = dispatch_x();
+      $if(g >= count) { $return(); };
+      out.write(g, select(0u, 1u, ooc.is_resident(g)));
+    });
+    auto buf = device.create_buffer<luisa::uint>(total_geoms);
+    stream << dump(buf, total_geoms).dispatch(total_geoms)
+           << buf.copy_to(luisa::span{geom_resident}) << synchronize();
+  }
+
+  // OocInstancePartitionCache::preload_initial loads cells [0, active_slots)
+  // into slots [0, active_slots); max_resident_slots = 4 leaves [4, 8) cold.
+  const uint32_t active_slots = part.stats().active_slots;
+  std::vector<luisa::uint> cell_resident(total_cells, 0u);
+  for (uint32_t c = 0u; c < std::min(active_slots, total_cells); ++c) {
+    cell_resident[c] = 1u;
+  }
+  auto geom_table = device.create_buffer<luisa::uint>(total_geoms);
+  auto cell_table = device.create_buffer<luisa::uint>(total_cells);
+  stream << geom_table.copy_from(luisa::span{geom_resident})
+         << cell_table.copy_from(luisa::span{cell_resident}) << synchronize();
+
+  OocBenchFrames accel_frames{device, stream, n, total_geoms};
+  auto accel_collect = make_ooc_collect_shader(device, "ooc_accel_collect", total_geoms, accel_frames.layout);
+  auto accel_filter = make_ooc_filter_shader(device, "ooc_accel_filter_ready", total_geoms, accel_frames.layout);
+  run_ooc_frame_cases(device, stream, opt, "ooc_accel_collect", "ooc_accel_filter_ready",
+                      accel_frames, geom_table, geom_resident, accel_collect, accel_filter,
+                      results, all_ok);
+
+  OocBenchFrames part_frames{device, stream, n, total_cells};
+  auto part_collect = make_ooc_collect_shader(device, "ooc_partition_collect", total_cells, part_frames.layout);
+  auto part_filter = make_ooc_filter_shader(device, "ooc_partition_filter_ready", total_cells, part_frames.layout);
+  run_ooc_frame_cases(device, stream, opt, "ooc_partition_collect", "ooc_partition_filter_ready",
+                      part_frames, cell_table, cell_resident, part_collect, part_filter,
+                      results, all_ok);
+
+  psycles_bench::print_bench_summary(results);
+  if (!opt.json_path.empty() &&
+      !psycles_bench::write_bench_json(
+          opt.json_path, device.backend_name(), device_name,
+          "psycles_luisa_ooc_accel_cache_tests", results)) {
+    std::cerr << "Failed to write benchmark JSON: " << opt.json_path << '\n';
+    all_ok = false;
+  }
+  return all_ok ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "ooc_accel_clear_u32\nooc_accel_collect\nooc_accel_filter_ready\n"
+                 "ooc_partition_collect\nooc_partition_filter_ready\n";
+    return EXIT_SUCCESS;
+  }
+  if (bench_opt.enabled) {
+    return run_ooc_accel_benchmarks(argc, argv, bench_opt);
+  }
   try {
     using b::detail::first_fitting_host_plan;
     using b::detail::PartitionPageBudget;

@@ -3,6 +3,7 @@
 
 #include "cycles_svm_internal.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <iomanip>
 #include <iostream>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -740,13 +742,188 @@ constexpr std::array normalized_fbm_oracle{
               << ", " << actual.z << "}, status=" << status << '\n';
     return false;
   }
+    return true;
+  }
+
+inline constexpr std::uint32_t bench_block_size = 256u;
+inline constexpr std::uint32_t bench_default_scale = 1048576u;
+
+[[nodiscard]] auto noise_bench_kernel() {
+  const auto oracle_words =
+      std::bit_cast<std::array<std::uint32_t, noise_word_count>>(
+          payload(3u, NODE_NOISE_FBM, true,
+                  static_cast<SVMStackOffset>(value_offset),
+                  static_cast<SVMStackOffset>(color_offset)));
+  // Cycles spells FBM's loop bound as `i <= int(detail)`: detail = 7.0f
+  // executes exactly 8 octaves.
+  const auto fbm8_words =
+      std::bit_cast<std::array<std::uint32_t, noise_word_count>>(
+          payload(3u, NODE_NOISE_FBM, true,
+                  static_cast<SVMStackOffset>(value_offset),
+                  static_cast<SVMStackOffset>(color_offset), 7.0f, 0.55f));
+  const auto usage =
+      singleton_noise_usage(3u, static_cast<std::uint32_t>(NODE_NOISE_FBM));
+  return Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>, std::uint32_t>{
+      [oracle_words, fbm8_words, usage](BufferUInt words, BufferFloat4 output,
+                                        UInt count) noexcept {
+        set_block_size(bench_block_size);
+        const UInt index = dispatch_x();
+        $if(index < count) {
+          const Bool is_reference = index == 0u;
+          const Float fi = Float(index);
+          const Float3 probe_position = select(
+              make_float3(0.173f, 0.0f, 1.375f),
+              make_float3(0.173f + 0.037f * fi, 0.113f * sin(fi * 0.017f),
+                          1.375f + 0.029f * cos(fi * 0.013f)),
+              !is_reference);
+
+          auto stack = svm_detail::Stack::direct_jit(SVM_STACK_SIZE);
+          svm_detail::stack_store_float3(stack, vector_offset,
+                                         probe_position);
+          svm_detail::Cursor oracle_cursor{words, oracle_words, 0u};
+          svm_detail::node_tex_noise(oracle_cursor, stack, usage);
+          const auto oracle_value =
+              svm_detail::stack_load_float(stack, value_offset);
+          const auto oracle_color =
+              svm_detail::stack_load_float3(stack, color_offset);
+
+          svm_detail::stack_store_float3(
+              stack, vector_offset,
+              probe_position + make_float3(3.17f, -1.91f, 0.73f));
+          svm_detail::Cursor fbm8_cursor{words, fbm8_words, 0u};
+          svm_detail::node_tex_noise(fbm8_cursor, stack, usage);
+          const auto fbm8_value =
+              svm_detail::stack_load_float(stack, value_offset);
+          const auto fbm8_color =
+              svm_detail::stack_load_float3(stack, color_offset);
+
+          output.write(index * 2u, make_float4(oracle_color, oracle_value));
+          output.write(index * 2u + 1u, make_float4(fbm8_color, fbm8_value));
+        };
+      }};
+}
+
+[[nodiscard]] bool verify_noise_bench(std::string_view backend,
+                                      std::uint32_t scale,
+                                      const std::vector<luisa::float4> &actual) {
+  // Lane 0 replays the Cycles 5.2.1 `Noise FBM 3D Normalized Color` probe.
+  const auto expected_color = normalized_fbm_oracle[2u];
+  const auto expected = luisa::float4{expected_color.x, expected_color.y,
+                                      expected_color.z, expected_color.x};
+  if (!is_near(actual[0u], expected)) {
+    std::cerr << "Cycles Noise benchmark reference lane mismatch on "
+              << backend << ": got {" << actual[0u].x << ", " << actual[0u].y
+              << ", " << actual[0u].z << ", " << actual[0u].w
+              << "}, expected {" << expected.x << ", " << expected.y << ", "
+              << expected.z << ", " << expected.w << "}\n";
+    return false;
+  }
+  for (std::uint32_t lane = 0u; lane < scale; ++lane) {
+    for (std::uint32_t probe = 0u; probe < 2u; ++probe) {
+      const auto &v = actual[static_cast<std::size_t>(lane) * 2u + probe];
+      if (!std::isfinite(v.x) || !std::isfinite(v.y) ||
+          !std::isfinite(v.z) || !std::isfinite(v.w) ||
+          v.x < -0.02f || v.x > 1.02f || v.y < -0.02f || v.y > 1.02f ||
+          v.z < -0.02f || v.z > 1.02f || v.w < -0.02f || v.w > 1.02f) {
+        std::cerr << "Cycles Noise benchmark bounds violation at lane "
+                  << lane << " probe " << probe << " on " << backend
+                  << ": {" << v.x << ", " << v.y << ", " << v.z << ", "
+                  << v.w << "}\n";
+        return false;
+      }
+    }
+  }
   return true;
+}
+
+[[nodiscard]] bool run_benchmark(
+    std::string_view backend, char **argv,
+    const psycles_bench::BenchOptions &bench_opt) {
+  constexpr std::string_view name = "svm_noise_3d_fbm";
+  if (!psycles_bench::bench_kernel_selected(bench_opt, name)) {
+    const std::vector<psycles_bench::BenchCaseResult> results{};
+    psycles_bench::print_bench_summary(results);
+    return bench_opt.json_path.empty() ||
+           psycles_bench::write_bench_json(
+               bench_opt.json_path, backend, "unknown",
+               "psycles_luisa_cycles_svm_noise_tests", results);
+  }
+  const std::uint32_t scale =
+      bench_opt.scale != 0u ? bench_opt.scale : bench_default_scale;
+  Context context{argv[0]};
+  const auto names = context.backend_device_names(backend);
+  auto device = context.create_device(backend);
+  auto stream = device.create_stream();
+  auto words =
+      device.create_buffer<std::uint32_t>(noise_word_count);
+  auto output =
+      device.create_buffer<luisa::float4>(static_cast<std::size_t>(scale) * 2u);
+  auto kernel = noise_bench_kernel();
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+  kernel.function()->set_name(name);
+#endif
+  auto shader = psycles_bench::compile_bench_kernel(device, name, kernel);
+  if (!shader.compile_ok()) {
+    std::cerr << "Failed to compile " << name << " on " << backend << '\n';
+    return false;
+  }
+
+  const auto dispatch = [&]() noexcept {
+    stream << shader(words, output, scale).dispatch(scale);
+  };
+  const auto timing =
+      psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch);
+  psycles_bench::run_profile_scope(device, stream, bench_opt, name, dispatch);
+
+  std::vector<luisa::float4> actual(static_cast<std::size_t>(scale) * 2u);
+  stream << output.copy_to(luisa::span{actual}) << synchronize();
+  const bool ok = verify_noise_bench(backend, scale, actual);
+  const bool pass = bench_opt.skip_verify || ok;
+
+  psycles_bench::BenchCaseResult result{};
+  result.kernel = std::string{name};
+  result.shape = std::to_string(scale);
+  result.block_size = bench_block_size;
+  result.dispatch_size = luisa::uint3{scale, 1u, 1u};
+  result.timing = timing;
+  result.throughput = timing.median_ms > 0.0
+                          ? static_cast<double>(scale) /
+                                (timing.median_ms * 1.0e3)
+                          : 0.0;
+  result.unit = "Mevals/s";
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = pass ? "PASS" : "FAIL";
+  result.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+
+  std::vector<psycles_bench::BenchCaseResult> results{std::move(result)};
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+    json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend,
+        names.empty() ? "unknown" : std::string{names.front()},
+        "psycles_luisa_cycles_svm_noise_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to "
+                << bench_opt.json_path << '\n';
+    }
+  }
+  return pass && json_ok;
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "svm_noise_3d_fbm\n";
+    return EXIT_SUCCESS;
+  }
   const auto backend = std::string_view{argc > 1 ? argv[1] : "hip"};
+  if (bench_opt.enabled) {
+    return run_benchmark(backend, argv, bench_opt) ? EXIT_SUCCESS
+                                                   : EXIT_FAILURE;
+  }
   const auto shape = module_shape(noise_kernel());
   if (std::getenv("PSYCLES_REPORT_SHADER_SHAPES") != nullptr) {
     std::cout << "Cycles SVM Noise XIR: instructions=" << shape.instructions

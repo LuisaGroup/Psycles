@@ -3,18 +3,23 @@
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <psycles/luisa/cycles_svm_translator.h>
 
+#include <luisa/coro/coro_frame_storage.h>
 #include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 using namespace luisa::compute;
@@ -576,9 +581,358 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// WP2B-1 benchmark mode: synthetic wavefront frames through the production
+// surface-sort extension handler at scale (default 262144) + 2048-item
+// single-block batch + 4-bucket/background wavefront dispatch.
+// ---------------------------------------------------------------------------
+
+namespace bench_detail {
+
+using namespace luisa::compute::coro;
+
+constexpr std::uint32_t kDefaultScale = 262144u;
+constexpr std::uint32_t kSmallBatch = 2048u;
+constexpr unsigned kShadersPerBucket = 16u;
+
+[[nodiscard]] bool verify_sorted_permutation(
+    Stream &stream, const BufferView<unsigned> &sorted, unsigned count,
+    unsigned shader_count, unsigned partition, bool expect_sorted) {
+  std::vector<unsigned> order(count, ~0u);
+  stream << sorted.copy_to(luisa::span{order}) << synchronize();
+  std::vector<bool> seen(count, false);
+  unsigned previous_key = 0u;
+  for (unsigned slot = 0u; slot < count; ++slot) {
+    const auto id = order[slot];
+    if (id >= count || seen[id]) {
+      std::cerr << "Surface sort permutation bijection failed at slot " << slot
+                << " (id=" << id << ")\n";
+      return false;
+    }
+    seen[id] = true;
+    const auto shader = (id * 11u + (id >> 3u)) % shader_count;
+    const auto key = shader + (id / partition) * shader_count;
+    if (expect_sorted && slot != 0u && key < previous_key) {
+      std::cerr << "Surface sort keys not monotonic at slot " << slot
+                << ": " << key << " < " << previous_key << '\n';
+      return false;
+    }
+    previous_key = key;
+  }
+  return true;
+}
+
+struct SortHandlerFixture {
+  std::unique_ptr<Coroutine<void(Buffer<unsigned>)>> coro;
+  std::unique_ptr<WavefrontCoroScheduler<Buffer<unsigned>>> scheduler;
+  WavefrontCoroSchedulerExtensionHandler *handler{nullptr};
+  WavefrontCoroExtensionStage stage{};
+  CoroFrameStorageLayout layout{};
+  const CoroFrameDesc *desc{nullptr};
+  bool soa{true};
+
+  [[nodiscard]] bool init(Device &device, Stream &stream, unsigned shader_count,
+                          unsigned thread_count) {
+    coro = std::make_unique<Coroutine<void(Buffer<unsigned>)>>(
+        [shader_count](BufferUInt out) {
+          const auto id = dispatch_x();
+          const auto shader = (id * 11u + (id >> 3u)) % shader_count;
+          $suspend(path_transition::shade_surface,
+                   make_surface_sort_annotation(shader, shader_count, true));
+          out.write(id, shader);
+        });
+    WavefrontCoroSchedulerConfig config;
+    config.thread_count = thread_count;
+    config.execution_block_size = 32u;
+    config.largest_continuation_first = true;
+    config.incremental_continuation_counts = true;
+    config.fused_continuation_counts = true;
+    scheduler = std::make_unique<WavefrontCoroScheduler<Buffer<unsigned>>>(
+        device, *coro, config);
+    scheduler->register_extension_handler(stream, [&](auto &ctx, auto &s) {
+      auto h = make_surface_sort_handler(ctx, s);
+      handler = h.get();
+      stage = s;
+      layout = ctx.frame_layout;
+      desc = &ctx.frame_desc;
+      soa = ctx.global_memory_soa;
+      return h;
+    });
+    return handler != nullptr;
+  }
+};
+
+[[nodiscard]] bool run_handler_sort_case(
+    Device &device, Stream &stream, const psycles_bench::BenchOptions &bench_opt,
+    std::string_view name, unsigned count, unsigned scan_count,
+    unsigned shader_count, bool ungathered_scan,
+    std::vector<psycles_bench::BenchCaseResult> &results) {
+  SortHandlerFixture fixture;
+  if (!fixture.init(device, stream, shader_count, std::max(count, scan_count))) {
+    std::cerr << "Failed to create surface-sort handler for " << name << '\n';
+    return false;
+  }
+  const auto capacity = std::max(count, scan_count);
+  const auto partition = cycles_surface_sort_partition_size(capacity, shader_count);
+  auto frames = device.create_byte_buffer(fixture.layout.size_bytes);
+  auto indices = device.create_buffer<unsigned>(capacity);
+  const auto layout = fixture.layout;
+  const auto *desc = fixture.desc;
+  const auto stage = fixture.stage;
+  const bool soa = fixture.soa;
+  const auto token = static_cast<unsigned>(stage.queue_index);
+  // The surface-sort annotation declares "shader" as a read-only binding, so
+  // CoroSlotAccess::write rejects it. Initialize the projected physical frame
+  // field directly, along with the reserved frame identity fields.
+  const auto &shader_binding = stage.binding("shader");
+  const auto fields = shader_binding.reconstruct_slots();
+  const auto &pieces = shader_binding.pieces();
+  if (pieces.size() != 1u ||
+      pieces.front().field_index < CoroFrameDesc::reserved_field_count ||
+      pieces.front().bit_offset.has_value() ||
+      pieces.front().logical_type != Type::of<luisa::uint>()) {
+    std::cerr << "Unexpected surface-sort shader binding projection\n";
+    return false;
+  }
+  const auto shader_field =
+      pieces.front().field_index - CoroFrameDesc::reserved_field_count;
+  Kernel1D populate = [layout, desc, soa, shader_field, fields](
+                          ByteBufferVar buf, BufferUInt idx, UInt n, UInt cap,
+                          UInt tok, UInt shaders) {
+    const auto id = dispatch_x();
+    $if(id < n) {
+      auto frame = CoroFrame::create(desc);
+      frame.coro_id = make_uint3(id, 0u, 0u);
+      frame.dispatch_size_x = n;
+      frame.dispatch_size_y = 1u;
+      frame.dispatch_size_z = 1u;
+      frame.target_token = tok;
+      const auto shader = (id * 11u + (id >> 3u)) % shaders;
+      auto shader_slot = frame.get<luisa::uint>(shader_field);
+      shader_slot = shader;
+      coro_frame_store(buf, id, cap, frame, layout, soa, fields, false, true);
+      idx.write(id, id);
+    };
+  };
+  auto populate_shader = device.compile(populate);
+  stream << populate_shader(frames, indices, count, capacity, token, shader_count)
+                .dispatch(count)
+         << synchronize();
+
+  auto *handler = fixture.handler;
+  const WavefrontCoroExtensionDispatchContext dctx{
+      .stream = stream,
+      .frame_buffer = frames.view(),
+      .frame_indices = indices.view(0u, count),
+      .frame_count = count,
+      .frame_capacity = capacity,
+      .logical_dispatch_size = luisa::uint3{count, 1u, 1u},
+      .stage = stage,
+      .command_list = nullptr,
+      .source_queue_token = token,
+      .scan_count = scan_count,
+      .ungathered_scan = ungathered_scan};
+  auto dispatch = [&]() noexcept { static_cast<void>(handler->dispatch_queue(dctx)); };
+  const auto timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch);
+  psycles_bench::run_profile_scope(device, stream, bench_opt, name, dispatch);
+
+  psycles_bench::BenchCaseResult result{};
+  result.kernel = std::string{name};
+  result.shape = std::to_string(count);
+  result.block_size = 256u;
+  result.dispatch_size = luisa::uint3{count, 1u, 1u};
+  result.timing = timing;
+  result.throughput = timing.median_ms > 0.0
+                          ? static_cast<double>(count) / (timing.median_ms * 1.0e3)
+                          : 0.0;
+  result.unit = "Mitems/s";
+  bool ok = true;
+  if (!bench_opt.skip_verify) {
+    const auto sorted = handler->dispatch_queue(dctx);
+    ok = verify_sorted_permutation(stream, sorted, count, shader_count, partition,
+                                   /*expect_sorted=*/true);
+  }
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = ok ? "PASS" : "FAIL";
+  result.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+  results.push_back(std::move(result));
+  return true;
+}
+
+[[nodiscard]] bool run_multi_bucket_wavefront_case(
+    Device &device, Stream &stream, const psycles_bench::BenchOptions &bench_opt,
+    unsigned count, std::vector<psycles_bench::BenchCaseResult> &results) {
+  Coroutine<void(Buffer<unsigned>)> coro{[](BufferUInt out) {
+    const auto id = dispatch_x();
+    const auto mode = (id * 7u + (id >> 4u)) % 5u;
+    $if(mode == 4u) {
+      $suspend(path_transition::shade_background);
+      out.write(id, 100u);
+    }
+    $elif(mode == 0u) {
+      $suspend(path_transition::shade_surface,
+               make_surface_sort_annotation(id % kShadersPerBucket, kShadersPerBucket, true));
+      out.write(id, 1u);
+    }
+    $elif(mode == 1u) {
+      $suspend(path_transition::shade_surface_1,
+               make_surface_sort_annotation(id % kShadersPerBucket, kShadersPerBucket, true));
+      out.write(id, 2u);
+    }
+    $elif(mode == 2u) {
+      $suspend(path_transition::shade_surface_2,
+               make_surface_sort_annotation(id % kShadersPerBucket, kShadersPerBucket, true));
+      out.write(id, 3u);
+    }
+    $else {
+      $suspend(path_transition::shade_surface_3,
+               make_surface_sort_annotation(id % kShadersPerBucket, kShadersPerBucket, true));
+      out.write(id, 4u);
+    };
+  }};
+  WavefrontCoroSchedulerConfig config;
+  config.thread_count = count;
+  config.execution_block_size = 32u;
+  config.largest_continuation_first = true;
+  config.incremental_continuation_counts = true;
+  config.fused_continuation_counts = true;
+  config.frame_buffer_compaction = true;
+  WavefrontCoroScheduler<Buffer<unsigned>> scheduler{device, coro, config};
+  scheduler.register_extension_handler(stream, make_surface_sort_handler_factory());
+  auto visited = device.create_buffer<unsigned>(count);
+  auto dispatch = [&]() noexcept {
+    stream << scheduler(visited).dispatch(count);
+  };
+  const auto timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch);
+  psycles_bench::run_profile_scope(device, stream, bench_opt,
+                                   "surface_sort_multi_bucket_wavefront", dispatch);
+
+  psycles_bench::BenchCaseResult result{};
+  result.kernel = "surface_sort_multi_bucket_wavefront";
+  result.shape = std::to_string(count);
+  result.block_size = 32u;
+  result.dispatch_size = luisa::uint3{count, 1u, 1u};
+  result.timing = timing;
+  result.throughput = timing.median_ms > 0.0
+                          ? static_cast<double>(count) / (timing.median_ms * 1.0e3)
+                          : 0.0;
+  result.unit = "Mitems/s";
+  bool ok = true;
+  if (!bench_opt.skip_verify) {
+    std::vector<unsigned> host(count, 0u);
+    stream << visited.copy_to(luisa::span{host}) << synchronize();
+    for (unsigned i = 0u; i < count; ++i) {
+      const auto m = (i * 7u + (i >> 4u)) % 5u;
+      const auto expected = m == 4u ? 100u : (m + 1u);
+      if (host[i] != expected) {
+        std::cerr << "Multi-bucket wavefront mismatch at " << i << '\n';
+        ok = false;
+        break;
+      }
+    }
+  }
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = ok ? "PASS" : "FAIL";
+  result.cost_model_path =
+      psycles_bench::bench_cost_model_path(device, "surface_sort_fused_bucket");
+  results.push_back(std::move(result));
+  return true;
+}
+
+[[nodiscard]] int run_benchmarks(Context &context, std::string_view backend,
+                                 const psycles_bench::BenchOptions &bench_opt) {
+  const auto selected = [&](std::string_view name) {
+    return psycles_bench::bench_kernel_selected(bench_opt, name);
+  };
+  const auto names = context.backend_device_names(backend);
+  auto device = context.create_device(backend);
+  auto stream = device.create_stream();
+  std::vector<psycles_bench::BenchCaseResult> results;
+  const auto scale = bench_opt.scale != 0u ? bench_opt.scale : kDefaultScale;
+  const auto small = std::min(kSmallBatch, scale);
+  bool setup_ok = true;
+
+  // 64 shaders over 262144 frames -> 4 Cycles partitions (256 composite keys),
+  // exercising the multi-partition fused bucket/prefix/scatter path.
+  constexpr unsigned kShaders = 64u;
+  for (const auto name : {std::string_view{"surface_sort_fused_bucket"},
+                          std::string_view{"surface_sort_fused_prefix"},
+                          std::string_view{"surface_sort_fused_scatter"}}) {
+    if (selected(name)) {
+      setup_ok = run_handler_sort_case(device, stream, bench_opt, name, scale, scale,
+                                       kShaders, true, results) && setup_ok;
+    }
+  }
+  if (selected("surface_sort_fused_single_block")) {
+    setup_ok = run_handler_sort_case(device, stream, bench_opt,
+                                     "surface_sort_fused_single_block", small, small,
+                                     kShaders, true, results) && setup_ok;
+  }
+  // Gathered selected-queue path (ungathered_scan=false) runs the production
+  // bucket clear/hist + prefix + scatter fallback sequence on the same frames.
+  for (const auto name : {std::string_view{"surface_sort_bucket_clear"},
+                          std::string_view{"surface_sort_bucket_hist"},
+                          std::string_view{"surface_sort_bucket_scatter"}}) {
+    if (selected(name)) {
+      setup_ok = run_handler_sort_case(device, stream, bench_opt, name, scale, scale,
+                                       kShaders, false, results) && setup_ok;
+    }
+  }
+  // >256 shaders disables the shared-memory fused handler and selects the
+  // native radix sort pipeline (surface_sort_radix_*).
+  constexpr unsigned kRadixShaders = 300u;
+  for (const auto name : {std::string_view{"surface_sort_radix"},
+                          std::string_view{"surface_sort_radix_psycles_surface_sort_histogram"},
+                          std::string_view{"surface_sort_radix_psycles_surface_sort_histogram_accumulate"},
+                          std::string_view{"surface_sort_radix_psycles_surface_sort_bucket_scatter"}}) {
+    if (selected(name)) {
+      setup_ok = run_handler_sort_case(device, stream, bench_opt, name, scale, scale,
+                                       kRadixShaders, false, results) && setup_ok;
+    }
+  }
+  if (selected("surface_sort_multi_bucket_wavefront")) {
+    setup_ok = run_multi_bucket_wavefront_case(device, stream, bench_opt, scale, results) && setup_ok;
+  }
+
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+ json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend,
+        names.empty() ? "unknown" : std::string{names.front()},
+        "psycles_luisa_cycles_surface_queue_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to " << bench_opt.json_path << '\n';
+    }
+  }
+  const bool all_passed = std::all_of(results.begin(), results.end(), [](const auto &r) {
+    return r.correctness == "PASS";
+  });
+  return setup_ok && all_passed && json_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+} // namespace bench_detail
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "surface_sort_fused_bucket\nsurface_sort_fused_prefix\n"
+                 "surface_sort_fused_scatter\nsurface_sort_fused_single_block\n"
+                 "surface_sort_bucket_clear\nsurface_sort_bucket_hist\n"
+                 "surface_sort_bucket_scatter\nsurface_sort_radix\n"
+                 "surface_sort_radix_psycles_surface_sort_histogram\n"
+                 "surface_sort_radix_psycles_surface_sort_histogram_accumulate\n"
+                 "surface_sort_radix_psycles_surface_sort_bucket_scatter\n"
+                 "surface_sort_multi_bucket_wavefront\n";
+    return EXIT_SUCCESS;
+  }
+  if (bench_opt.enabled) {
+    Context context{argv[0]};
+    return bench_detail::run_benchmarks(
+        context, argc > 1 ? argv[1] : "fallback", bench_opt);
+  }
   Oracle oracle;
   if (!read_oracle(oracle)) {
     std::cerr << "Invalid Cycles HIP surface-queue oracle\n";

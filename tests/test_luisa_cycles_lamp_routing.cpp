@@ -169,6 +169,7 @@ bool run(const char *program, const char *backend) {
                                     .volume_guiding_raw = floats,
                                     .volume_guiding_denoised = unused_counts,
                                     .path_trace = floats,
+                                    .diagnostic_aovs = floats,
                                     .sample_first = first,
                                     .filter_table = unused,
                                     .parameters = parameters};

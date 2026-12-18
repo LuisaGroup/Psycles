@@ -92,6 +92,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_vertex_color.cpp
     src/luisa/cycles_svm_wireframe.cpp
     src/luisa/cycles_thin_film_table_5_2_1.cpp
+    src/luisa/cost_model.cpp
     src/luisa/thin_film_fresnel.cpp
     src/luisa/microfacet_albedo.cpp
     src/luisa/surface_fresnel.cpp

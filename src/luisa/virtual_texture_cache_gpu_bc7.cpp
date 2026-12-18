@@ -1,8 +1,11 @@
 #include "virtual_texture_cache_gpu_bc.h"
 
+#include <psycles/luisa/cost_model.h>
+
 #include <array>
 #include <cstdint>
 
+#include <luisa/dsl/constant.h>
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
@@ -11,6 +14,40 @@ namespace {
 
 using namespace luisa;
 using namespace luisa::compute;
+
+inline constexpr luisa::uint kBc7BlockSize = 128u;
+
+void compute_block_origin_dsl(
+    UInt P,
+    UInt gid,
+    UInt &tile_base,
+    UInt &base_x,
+    UInt &base_y) noexcept {
+  // P is a power of two >= 4; exact shift/mask math replaces two udivs.
+  const UInt bx_count = P >> 2u;
+  const UInt bx_shift = ctz(bx_count);
+  const UInt bpt_shift = bx_shift << 1u;
+  const UInt tile_idx = gid >> bpt_shift;
+  const UInt local_blk = gid & ((1u << bpt_shift) - 1u);
+  const UInt blk_y = local_blk >> bx_shift;
+  const UInt blk_x = local_blk & (bx_count - 1u);
+  tile_base = (tile_idx * P) << ctz(P);
+  base_x = blk_x << 2u;
+  base_y = blk_y << 2u;
+}
+
+// Dynamic read from a register-resident array using only constant indices so
+// XIR SROA/mem2reg never has to demote the array to a local stack allocation.
+template <typename T, std::size_t N>
+[[nodiscard]] auto array_read_dynamic(
+    const Var<std::array<T, N>> &arr, UInt index) noexcept {
+  static_assert(N >= 1u);
+  auto result = arr[N - 1u];
+  for (std::size_t j = 0u; j + 1u < N; ++j) {
+    result = ite(index == static_cast<std::uint32_t>(j), arr[j], result);
+  }
+  return result;
+}
 
 inline constexpr std::array<int, 4u> kWeight2{0, 21, 43, 64};
 inline constexpr std::array<int, 8u> kWeight3{0, 9, 18, 27, 37, 46, 55, 64};
@@ -109,7 +146,7 @@ void pca_ls_rgb_subset(
     UInt mask,
     bool is_3sub,
     UInt target_sub,
-    const ArrayInt<8> &w_arr,
+    const Constant<int> &w_arr,
     int max_idx,
     int pca_iters,
     int ls_iters,
@@ -229,7 +266,7 @@ void pca_ls_rgba_subset(
     const ArrayFloat<16> &fa,
     UInt pmask,
     UInt target_sub,
-    const ArrayInt<4> &w2_arr,
+    const Constant<int> &w2_arr,
     int pca_iters,
     int ls_iters,
     Float4 &out_e0,
@@ -332,7 +369,7 @@ void screen_top_part2_dsl(
     const ArrayInt<16> &pb,
     const ArrayInt<16> &pa,
     Bool include_alpha,
-    const ArrayUInt<64> &part_masks,
+    const Constant<uint> &part_masks,
     UInt part_limit,
     ArrayUInt<4> &top_p) noexcept {
   ArrayUInt<4> top_s;
@@ -395,18 +432,12 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
   return device.compile<1>(
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt quality) noexcept {
+        set_block_size(kBc7BlockSize, 1u, 1u);
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
 
-        const UInt bx_count = P >> 2u;
-        const UInt blocks_per_tile = bx_count * bx_count;
-        const UInt tile_idx = gid / blocks_per_tile;
-        const UInt local_blk = gid - tile_idx * blocks_per_tile;
-        const UInt blk_y = local_blk / bx_count;
-        const UInt blk_x = local_blk - blk_y * bx_count;
-        const UInt tile_base = tile_idx * P * P;
-        const UInt base_x = blk_x * 4u;
-        const UInt base_y = blk_y * 4u;
+        UInt tile_base = 0u, base_x = 0u, base_y = 0u;
+        compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
 
         ArrayInt<16> pr, pg, pb, pa;
         Int min_r = 255, max_r = 0;
@@ -594,18 +625,11 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         Float4 e0 = clamp(mean4 + t_min * axis, 0.0f, 255.0f);
         Float4 e1 = clamp(mean4 + t_max * axis, 0.0f, 255.0f);
 
-        ArrayInt<16> w4_arr;
-        for (std::uint32_t k = 0u; k < 16u; ++k) {
-          w4_arr[k] = kWeight4[k];
-        }
-        ArrayInt<8> w3_arr;
-        for (std::uint32_t k = 0u; k < 8u; ++k) {
-          w3_arr[k] = kWeight3[k];
-        }
-        ArrayInt<4> w2_arr;
-        for (std::uint32_t k = 0u; k < 4u; ++k) {
-          w2_arr[k] = kWeight2[k];
-        }
+        // Constant lookup tables lower to UBO loads (VK) / register selects (DX)
+        // instead of dynamically indexed local stack arrays.
+        const Constant<int> w4_c{kWeight4};
+        const Constant<int> w3_c{kWeight3};
+        const Constant<int> w2_c{kWeight2};
 
         for (int it = 0; it < 2; ++it) {
           const Float4 diff = e1 - e0;
@@ -623,7 +647,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               Float best_d = 1e30f;
               for (int off = -1; off <= 1; ++off) {
                 const Int k = clamp(k_est + off, 0, 15);
-                const Float wf = cast<float>(w4_arr[k]) * (1.0f / 64.0f);
+                const Float wf = cast<float>(w4_c[k]) * (1.0f / 64.0f);
                 const Float4 dc = (e0 + wf * diff) - px;
                 const Float d2 = dot(dc, dc);
                 $if(d2 < best_d) {
@@ -631,7 +655,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                   best_k = k;
                 };
               }
-              const Float b = cast<float>(w4_arr[best_k]) * (1.0f / 64.0f);
+              const Float b = cast<float>(w4_c[best_k]) * (1.0f / 64.0f);
               const Float a = 1.0f - b;
               a2 += a * a; ab += a * b; b2 += b * b;
               rhs0 += a * px; rhs1 += b * px;
@@ -673,7 +697,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             };
             ArrayInt<16> pal_r, pal_g, pal_b, pal_a;
             $for(k, 16u) {
-              const Int w = w4_arr[k];
+              const Int w = w4_c[k];
               pal_r[k] = bc7_interp_dsl(qe0_arr[0], qe1_arr[0], w);
               pal_g[k] = bc7_interp_dsl(qe0_arr[1], qe1_arr[1], w);
               pal_b[k] = bc7_interp_dsl(qe0_arr[2], qe1_arr[2], w);
@@ -802,7 +826,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             };
 
             auto refine_3ch_ls = [&](Float3 &ce0, Float3 &ce1,
-                                     const ArrayInt<8> &wa, int max_i) {
+                                     const Constant<int> &wa, int max_i) {
               const Float3 cdiff = ce1 - ce0;
               const Float clen2 = dot(cdiff, cdiff);
               $if(clen2 > 1e-6f) {
@@ -837,7 +861,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                       cast<int>(round((find_arr[i] - cast<float>(a_min_r)) *
                                       inv_ds * 3.0f)),
                       0, 3);
-                  const Float b = cast<float>(w2_arr[k]) * (1.0f / 64.0f);
+                  const Float b = cast<float>(w2_c[k]) * (1.0f / 64.0f);
                   const Float a = 1.0f - b;
                   a2 += a * a; ab += a * b; b2 += b * b;
                   rhs0 += a * find_arr[i]; rhs1 += b * find_arr[i];
@@ -858,7 +882,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               Int qa0_i = clamp(cast<int>(round(ae0)), 0, 255);
               Int qa1_i = clamp(cast<int>(round(ae1)), 0, 255);
               ArrayInt<4> apal;
-              $for(k, 4u) { apal[k] = bc7_interp_dsl(qa0_i, qa1_i, w2_arr[k]); };
+              $for(k, 4u) { apal[k] = bc7_interp_dsl(qa0_i, qa1_i, w2_c[k]); };
               UInt a_sse = 0u;
               ArrayUInt<16> a_idx;
               $for(i, 16u) {
@@ -885,7 +909,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                     const Int k = clamp(
                         cast<int>(round(clamp(dot(px - m5_e0, cdiff) * inv_cl2, 0.0f, 1.0f) * 3.0f)),
                         0, 3);
-                    const Float b = cast<float>(w2_arr[k]) * (1.0f / 64.0f);
+                    const Float b = cast<float>(w2_c[k]) * (1.0f / 64.0f);
                     const Float a = 1.0f - b;
                     a2 += a * a; ab += a * b; b2 += b * b;
                     rhs0 += a * px; rhs1 += b * px;
@@ -914,7 +938,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               };
               ArrayInt<4> cpal_r, cpal_g, cpal_b;
               $for(k, 4u) {
-                const Int w = w2_arr[k];
+                const Int w = w2_c[k];
                 cpal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                 cpal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                 cpal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -973,7 +997,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               for (std::uint32_t idx_mode = 0u; idx_mode < 2u; ++idx_mode) {
                 Float3 ce0 = base_ce0, ce1 = base_ce1;
                 if (idx_mode == 1u) {
-                  refine_3ch_ls(ce0, ce1, w3_arr, 7);
+                  refine_3ch_ls(ce0, ce1, w3_c, 7);
                 } else {
                   const Float3 cdiff = ce1 - ce0;
                   const Float clen2 = dot(cdiff, cdiff);
@@ -986,7 +1010,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                       const Int k = clamp(
                           cast<int>(round(clamp(dot(px - ce0, cdiff) * inv_cl2, 0.0f, 1.0f) * 3.0f)),
                           0, 3);
-                      const Float b = cast<float>(w2_arr[k]) * (1.0f / 64.0f);
+                      const Float b = cast<float>(w2_c[k]) * (1.0f / 64.0f);
                       const Float a = 1.0f - b;
                       a2 += a * a; ab += a * b; b2 += b * b;
                       rhs0 += a * px; rhs1 += b * px;
@@ -1019,7 +1043,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
 
                 ArrayInt<8> cpal_r, cpal_g, cpal_b;
                 $for(k, c_levels) {
-                  const Int w = (idx_mode == 1u) ? w3_arr[k] : w2_arr[k];
+                  const Int w = (idx_mode == 1u) ? w3_c[k] : w2_c[k];
                   cpal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                   cpal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                   cpal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -1049,7 +1073,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                         cast<int>(round((find_arr[i] - cast<float>(a_min_r)) *
                                         inv_ds * a_maxf)),
                         0, static_cast<int>(a_levels - 1u));
-                    const Int w = (idx_mode == 0u) ? w3_arr[k] : w2_arr[k];
+                    const Int w = (idx_mode == 0u) ? w3_c[k] : w2_c[k];
                     const Float b = cast<float>(w) * (1.0f / 64.0f);
                     const Float a = 1.0f - b;
                     a2 += a * a; ab += a * b; b2 += b * b;
@@ -1068,7 +1092,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                 const Int qae1 = (cast<int>(qa1_6) << 2) | (cast<int>(qa1_6) >> 4);
                 ArrayInt<8> apal;
                 $for(k, a_levels) {
-                  const Int w = (idx_mode == 0u) ? w3_arr[k] : w2_arr[k];
+                  const Int w = (idx_mode == 0u) ? w3_c[k] : w2_c[k];
                   apal[k] = bc7_interp_dsl(qae0, qae1, w);
                 };
                 UInt a_sse = 0u;
@@ -1135,11 +1159,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         }
 
         // ---- 2-Subset Modes 1, 3, 7 with fast 16/64-partition screening ----
-        ArrayUInt<64> part2_masks, part2_anchors;
-        for (std::uint32_t p = 0u; p < 64u; ++p) {
-          part2_masks[p] = kPart2Masks[p];
-          part2_anchors[p] = kPart2Anchor[p];
-        }
+        const Constant<uint> part2_masks{kPart2Masks};
+        const Constant<uint> part2_anchors{kPart2Anchor};
         const UInt gate_2sub =
             ite(quality >= 2u, 64u, ite(quality == 1u, 256u, 1024u));
         const UInt part2_limit = ite(quality >= 1u, 64u, 16u);
@@ -1154,15 +1175,15 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           $if(all_opaque) {
             // Mode 1 (6.6.6+P, 3b idx) and Mode 3 (7.7.7+4P, 2b idx) on top-K.
             $for(ti, topk_2sub) {
-              const UInt part = top_p[ti];
+              const UInt part = array_read_dynamic(top_p, ti);
               const UInt pmask = part2_masks[part];
               const UInt anchor2 = part2_anchors[part];
 
               ArrayFloat<3> s0e0, s0e1, s1e0, s1e1;
               Float3 f0a = make_float3(0.0f), f0b = make_float3(0.0f);
               Float3 f1a = make_float3(0.0f), f1b = make_float3(0.0f);
-              pca_ls_rgb_subset(fr, fg, fb, pmask, false, 0u, w3_arr, 7, 2, 1, f0a, f0b);
-              pca_ls_rgb_subset(fr, fg, fb, pmask, false, 1u, w3_arr, 7, 2, 1, f1a, f1b);
+              pca_ls_rgb_subset(fr, fg, fb, pmask, false, 0u, w3_c, 7, 2, 1, f0a, f0b);
+              pca_ls_rgb_subset(fr, fg, fb, pmask, false, 1u, w3_c, 7, 2, 1, f1a, f1b);
               s0e0[0] = f0a.x; s0e0[1] = f0a.y; s0e0[2] = f0a.z;
               s0e1[0] = f0b.x; s0e1[1] = f0b.y; s0e1[2] = f0b.z;
               s1e0[0] = f1a.x; s1e0[1] = f1a.y; s1e0[2] = f1a.z;
@@ -1203,7 +1224,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                     };
                     ArrayInt<8> pal_r, pal_g, pal_b;
                     $for(k, 8u) {
-                      const Int w = w3_arr[k];
+                      const Int w = w3_c[k];
                       pal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                       pal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                       pal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -1232,7 +1253,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                       $for(i, 16u) { sub_idx[i] = tidx[i]; };
                     };
                   };
-                  $if(sub_idx[anc] >= 4u) {
+                  $if(array_read_dynamic(sub_idx, anc) >= 4u) {
                     $for(ch, 3u) {
                       const UInt t = sub_c0[ch]; sub_c0[ch] = sub_c1[ch]; sub_c1[ch] = t;
                     };
@@ -1305,7 +1326,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                       };
                       ArrayInt<4> pal_r, pal_g, pal_b;
                       $for(k, 4u) {
-                        const Int w = w2_arr[k];
+                        const Int w = w2_c[k];
                         pal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                         pal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                         pal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -1336,7 +1357,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                       };
                     };
                   };
-                  $if(sub_idx[anc] >= 2u) {
+                  $if(array_read_dynamic(sub_idx, anc) >= 2u) {
                     $for(ch, 3u) {
                       const UInt t = sub_c0[ch]; sub_c0[ch] = sub_c1[ch]; sub_c1[ch] = t;
                     };
@@ -1376,7 +1397,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           } $else {
             // Mode 7: 2-subset RGBA 5.5.5.5 + 4 P-bits, 2b indices.
             $for(ti, topk_2sub) {
-              const UInt part = top_p[ti];
+              const UInt part = array_read_dynamic(top_p, ti);
               const UInt pmask = part2_masks[part];
               const UInt anchor2 = part2_anchors[part];
               ArrayUInt<16> cur_ep;
@@ -1391,7 +1412,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                 const UInt sub_u = cast<uint>(sub);
                 const UInt anc = ite(sub_u == 0u, 0u, anchor2);
                 Float4 se0 = make_float4(0.0f), se1 = make_float4(0.0f);
-                pca_ls_rgba_subset(fr, fg, fb, fa, pmask, sub_u, w2_arr, 2, 1, se0, se1);
+                pca_ls_rgba_subset(fr, fg, fb, fa, pmask, sub_u, w2_c, 2, 1, se0, se1);
 
                 UInt sub_best = 0xffffffffu;
                 ArrayUInt<4> sub_c0, sub_c1;
@@ -1422,7 +1443,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                     };
                     ArrayInt<4> pal_r, pal_g, pal_b, pal_a;
                     $for(k, 4u) {
-                      const Int w = w2_arr[k];
+                      const Int w = w2_c[k];
                       pal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                       pal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                       pal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -1455,7 +1476,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                     };
                   };
                 };
-                $if(sub_idx[anc] >= 2u) {
+                $if(array_read_dynamic(sub_idx, anc) >= 2u) {
                   $for(ch, 4u) {
                     const UInt t = sub_c0[ch]; sub_c0[ch] = sub_c1[ch]; sub_c1[ch] = t;
                   };
@@ -1496,12 +1517,9 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
 
         // ---- 3-Subset Modes 0 & 2 (high quality only, opaque blocks) ----
         $if((quality >= 2u) & all_opaque & (best_sse > 256u)) {
-          ArrayUInt<64> p3_masks, p3_a1, p3_a2;
-          for (std::uint32_t p = 0u; p < 64u; ++p) {
-            p3_masks[p] = kPart3Masks[p];
-            p3_a1[p] = kPart3Anchor1[p];
-            p3_a2[p] = kPart3Anchor2[p];
-          }
+          const Constant<uint> p3_masks{kPart3Masks};
+          const Constant<uint> p3_a1{kPart3Anchor1};
+          const Constant<uint> p3_a2{kPart3Anchor2};
           // Screen 64 3-subset partitions for top-2 overall & track best 0..15 for Mode 0.
           ArrayUInt<2> top_m2, top_m0;
           ArrayUInt<2> top_m2_s, top_m0_s;
@@ -1554,7 +1572,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
 
           // Mode 2: 3-subset 5.5.5, 2b idx (top-2 of 64 partitions).
           $for(ti, 2u) {
-            const UInt part = top_m2[ti];
+            const UInt part = array_read_dynamic(top_m2, ti);
             const UInt pm3 = p3_masks[part];
             const UInt a1 = p3_a1[part], a2 = p3_a2[part];
             ArrayUInt<18> ep;
@@ -1567,7 +1585,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               const UInt sub_u = cast<uint>(sub);
               const UInt anc = ite(sub_u == 0u, 0u, ite(sub_u == 1u, a1, a2));
               Float3 se0 = make_float3(0.0f), se1 = make_float3(0.0f);
-              pca_ls_rgb_subset(fr, fg, fb, pm3, true, sub_u, w3_arr, 3, 2, 0, se0, se1);
+              pca_ls_rgb_subset(fr, fg, fb, pm3, true, sub_u, w3_c, 3, 2, 0, se0, se1);
               // Refine for 2b weights accurately:
               {
                 const Float3 sd = se1 - se0;
@@ -1580,7 +1598,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                     $if(((pm3 >> (cast<uint>(i) * 2u)) & 3u) == sub_u) {
                       const Float3 px = make_float3(fr[i], fg[i], fb[i]);
                       const Int k = clamp(cast<int>(round(clamp(dot(px - se0, sd) * il2, 0.0f, 1.0f) * 3.0f)), 0, 3);
-                      const Float b = cast<float>(w2_arr[k]) * (1.0f / 64.0f);
+                      const Float b = cast<float>(w2_c[k]) * (1.0f / 64.0f);
                       const Float a = 1.0f - b;
                       x2 += a * a; xy += a * b; y2 += b * b;
                       r0 += a * px; r1 += b * px;
@@ -1609,7 +1627,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               };
               ArrayInt<4> pal_r, pal_g, pal_b;
               $for(k, 4u) {
-                const Int w = w2_arr[k];
+                const Int w = w2_c[k];
                 pal_r[k] = bc7_interp_dsl(q0[0], q1[0], w);
                 pal_g[k] = bc7_interp_dsl(q0[1], q1[1], w);
                 pal_b[k] = bc7_interp_dsl(q0[2], q1[2], w);
@@ -1629,7 +1647,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                   sidx[i] = bk; ss += cast<uint>(be);
                 };
               };
-              $if(sidx[anc] >= 2u) {
+              $if(array_read_dynamic(sidx, anc) >= 2u) {
                 $for(ch, 3u) { const UInt t = c0[ch]; c0[ch] = c1[ch]; c1[ch] = t; };
                 $for(i, 16u) {
                   $if(((pm3 >> (cast<uint>(i) * 2u)) & 3u) == sub_u) {
@@ -1662,7 +1680,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
 
           // Mode 0: 3-subset 4.4.4 + 6 P-bits, 3b idx (top-2 of 0..15).
           $for(ti, 2u) {
-            const UInt part = top_m0[ti];
+            const UInt part = array_read_dynamic(top_m0, ti);
             const UInt pm3 = p3_masks[part];
             const UInt a1 = p3_a1[part], a2 = p3_a2[part];
             ArrayUInt<18> ep;
@@ -1677,7 +1695,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
               const UInt sub_u = cast<uint>(sub);
               const UInt anc = ite(sub_u == 0u, 0u, ite(sub_u == 1u, a1, a2));
               Float3 se0 = make_float3(0.0f), se1 = make_float3(0.0f);
-              pca_ls_rgb_subset(fr, fg, fb, pm3, true, sub_u, w3_arr, 7, 2, 1, se0, se1);
+              pca_ls_rgb_subset(fr, fg, fb, pm3, true, sub_u, w3_c, 7, 2, 1, se0, se1);
 
               UInt sub_best = 0xffffffffu;
               ArrayUInt<3> sub_c0, sub_c1;
@@ -1707,7 +1725,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                   };
                   ArrayInt<8> pal_r, pal_g, pal_b;
                   $for(k, 8u) {
-                    const Int w = w3_arr[k];
+                    const Int w = w3_c[k];
                     pal_r[k] = bc7_interp_dsl(qe0[0], qe1[0], w);
                     pal_g[k] = bc7_interp_dsl(qe0[1], qe1[1], w);
                     pal_b[k] = bc7_interp_dsl(qe0[2], qe1[2], w);
@@ -1734,7 +1752,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
                   };
                 };
               };
-              $if(sub_idx[anc] >= 4u) {
+              $if(array_read_dynamic(sub_idx, anc) >= 4u) {
                 $for(ch, 3u) { const UInt t = sub_c0[ch]; sub_c0[ch] = sub_c1[ch]; sub_c1[ch] = t; };
                 const UInt tp = sp0; sp0 = sp1; sp1 = tp;
                 $for(i, 16u) {
@@ -1774,7 +1792,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         out_blocks.write(gid * 4u + 1u, best_bits.w1);
         out_blocks.write(gid * 4u + 2u, best_bits.w2);
         out_blocks.write(gid * 4u + 3u, best_bits.w3);
-      });
+      },
+      make_cost_model_option(device, "vt_gpu_bc7"));
 }
 
 } // namespace psycles::luisa_backend::detail

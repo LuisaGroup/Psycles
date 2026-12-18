@@ -1,3 +1,4 @@
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>
 #include "virtual_texture_cache.h"
 #include "detail/cache_queue_trace.h"
@@ -2926,7 +2927,8 @@ VirtualTextureCache::Impl::Impl(
               cast<float>((packed >> 16u) & 0xffu) * inv255,
               cast<float>((packed >> 24u) & 0xffu) * inv255);
           atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        });
+        },
+        make_cost_model_option(_device, "vt_upload_byte4"));
   }
 
   if (need_f4_shader) {
@@ -2945,7 +2947,8 @@ VirtualTextureCache::Impl::Impl(
               staging.read(word_base + 2u).as<float>(),
               staging.read(word_base + 3u).as<float>());
           atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        });
+        },
+        make_cost_model_option(_device, "vt_upload_float4"));
   }
 
   _apply_page_table_updates_shader = _device.compile<1>(
@@ -2956,7 +2959,8 @@ VirtualTextureCache::Impl::Impl(
           const auto u = updates.read(x);
           page_table.write(u.x, u.y);
         };
-      });
+      },
+      make_cost_model_option(_device, "vt_apply_page_table_updates"));
 
   if (!_pages.empty()) {
     _sample_linear_repeat.emplace(record_linear_repeat_sampler(
@@ -3662,9 +3666,10 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
       };
       auto &emplaced = self->_impl->_collect_shader_cache.emplace_back(Impl::CollectShaderEntry{
           .key = key,
-          .shader = ctx.device.compile(collect, ctx.shader_option),
-          .filter_shader =
-              ctx.device.compile(filter_ready, ctx.shader_option)});
+          .shader = ctx.device.compile(
+              collect, with_cost_model_option(ctx.device, ctx.shader_option, "vt_collect")),
+          .filter_shader = ctx.device.compile(
+              filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "vt_filter_ready"))});
       cached_ptr = &emplaced.shader;
       cached_filter_ptr = &emplaced.filter_shader;
       if (execution_policy(ctx.device).properties.timeline_active) {
@@ -4216,7 +4221,8 @@ DirectPtexStore::Impl::Impl(
               cast<float>((packed >> 16u) & 0xffu) * inv255,
               cast<float>((packed >> 24u) & 0xffu) * inv255);
           atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        });
+        },
+        make_cost_model_option(_device, "vt_ptex_upload_byte4"));
     auto upload_float4 = _device.compile<3>(
         [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
            BufferVar<luisa::uint4> meta, UInt meta_offset,
@@ -4232,7 +4238,8 @@ DirectPtexStore::Impl::Impl(
               staging.read(word_base + 2u).as<float>(),
               staging.read(word_base + 3u).as<float>());
           atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        });
+        },
+        make_cost_model_option(_device, "vt_ptex_upload_float4"));
 
     constexpr std::uint32_t kSlabPages = 512u;
     std::uint32_t max_tile_u32s = 1u;

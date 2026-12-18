@@ -14,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 
 #include <luisa/dsl/sugar.h>
@@ -530,10 +531,16 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           const auto coat_tint = max(data.coat_tint(stack), make_float3(0.0f));
           $if(any(coat_tint != make_float3(1.0f))) {
             const auto cosine_incoming = dot(shader_data.wi, valid_coat_normal);
-            const auto cosine_transmitted =
-                sqrt(1.0f - square(1.0f / coat_ior) *
-                                (1.0f - square(cosine_incoming)));
-            const auto optical_depth = 1.0f / cosine_transmitted;
+            const auto cos2_t =
+                1.0f - (1.0f / square(coat_ior)) *
+                           (1.0f - square(cosine_incoming));
+            // coat_ior >= 1 keeps cos2_t >= 0; native rsqrt replaces the
+            // scalar 1 / sqrt normalization while preserving +inf at 0.
+            const Bool nonzero_cos2_t = cos2_t != 0.0f;
+            const auto optical_depth = select(
+                std::numeric_limits<float>::infinity(),
+                rsqrt(select(1.0f, cos2_t, nonzero_cos2_t)),
+                nonzero_cos2_t);
             weight *= lerp(make_float3(1.0f),
                            color_power(coat_tint, optical_depth), coat_weight);
           };
@@ -600,40 +607,60 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     };
     const auto principled_base = [&] {
       const auto base_color = max(data.base_color(stack), make_float3(0.0f));
-      const auto clamped_base_color =
-          min(base_color, make_float3(1.0f));
       const auto ior = max(data.ior(stack), 1.0e-5f);
       const auto roughness = clamp(data.roughness(stack), 0.0f, 1.0f);
+      const auto base_alpha = square(roughness);
       const Float3 specular_tint =
           has_specular_tint ? max(data.specular_tint(stack), make_float3(0.0f))
                             : make_float3(1.0f);
-      Float thin_film_thickness = 0.0f;
-      Float thin_film_ior = 0.0f;
-      if (has_thin_film) {
-        thin_film_thickness = data.thin_film_thickness(stack);
-        thin_film_ior =
-            select(0.0f, max(data.thin_film_ior(stack), 1.0e-5f),
-                   thin_film_thickness > THINFILM_THICKNESS_CUTOFF);
-      }
+      struct ThinFilmParams {
+        Expr<float> thickness;
+        Expr<float> ior;
+      };
+      const auto film = [&]() noexcept -> ThinFilmParams {
+        if (!has_thin_film) {
+          return {0.0f, 0.0f};
+        }
+        const Float thickness = data.thin_film_thickness(stack);
+        return {thickness,
+                select(0.0f, max(data.thin_film_ior(stack), 1.0e-5f),
+                       thickness > THINFILM_THICKNESS_CUTOFF)};
+      }();
+      const Expr<float> thin_film_thickness = film.thickness;
+      const Expr<float> thin_film_ior = film.ior;
 
-      Float alpha_x = square(roughness);
-      Float alpha_y = alpha_x;
-      Float3 tangent = make_float3(0.0f);
-      if (has_anisotropic) {
+      // Isotropic materials keep alpha/tangent in SSA registers instead of
+      // extending mutable Var live ranges across every BSDF lobe.
+      struct AnisotropicLobeParams {
+        Expr<float> alpha_x;
+        Expr<float> alpha_y;
+        Expr<float3> tangent;
+      };
+      const auto aniso = [&]() noexcept -> AnisotropicLobeParams {
+        if (!has_anisotropic) {
+          return {base_alpha, base_alpha, make_float3(0.0f)};
+        }
+        Float ax = base_alpha;
+        Float ay = base_alpha;
+        Float3 tan = make_float3(0.0f);
         const auto anisotropic = clamp(data.anisotropic(stack), 0.0f, 1.0f);
         const auto tangent_offset = normal_offsets.tangent;
         $if((anisotropic > 0.0f) &
             (tangent_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID))) {
-          tangent = stack_load_float3(stack, tangent_offset);
+          tan = stack_load_float3(stack, tangent_offset);
           const auto aspect = sqrt(1.0f - anisotropic * 0.9f);
-          alpha_x /= aspect;
-          alpha_y *= aspect;
+          ax /= aspect;
+          ay *= aspect;
           const auto rotation = data.anisotropic_rotation(stack);
           $if(rotation != 0.0f) {
-            tangent = rotate_around_axis(tangent, normal, rotation * two_pi);
+            tan = rotate_around_axis(tan, normal, rotation * two_pi);
           };
         };
-      }
+        return {ax, ay, tan};
+      }();
+      const Expr<float> alpha_x = aniso.alpha_x;
+      const Expr<float> alpha_y = aniso.alpha_y;
+      const Expr<float3> tangent = aniso.tangent;
 
       /* Metallic component. Cycles' closure allocation is conditional on
        * reflective caustics, but attenuation of all lower BSDF components is
@@ -672,11 +699,12 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       if (has_transmission) {
         $if(transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
           $if(reflective_caustics | refractive_caustics) {
+            const auto clamped_base_color = min(base_color, make_float3(1.0f));
             if (has_thin_wall && thin_wall_always_on) {
               principled_thin_wall_setup(
                   kernel_globals, shader_data, path_state,
                   transmission_weight * weight, valid_reflection_normal,
-                  square(roughness), ior, reflective_caustics,
+                  base_alpha, ior, reflective_caustics,
                   refractive_caustics, specular_tint, clamped_base_color,
                   thin_film_thickness, thin_film_ior);
             } else if (has_thin_wall && !thin_wall_always_off) {
@@ -684,7 +712,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 principled_thin_wall_setup(
                     kernel_globals, shader_data, path_state,
                     transmission_weight * weight, valid_reflection_normal,
-                    square(roughness), ior, reflective_caustics,
+                    base_alpha, ior, reflective_caustics,
                     refractive_caustics, specular_tint, clamped_base_color,
                     thin_film_thickness, thin_film_ior);
               }
@@ -708,37 +736,48 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         };
       }
 
-      Float eta = ior;
+      Float base_eta = ior;
       if (has_alpha_transmission) {
         $if((optical_transmission > 0.0f) &
             ((shader_data.flag & shader_data_backfacing) != 0u)) {
-          eta = 1.0f / ior;
+          base_eta = 1.0f / ior;
         };
       }
-      Float f0 = f0_from_ior(eta);
-      Float specular_ior_level = 0.5f;
-      if (has_nondefault_specular_ior) {
-        specular_ior_level = max(data.specular_ior_level(stack), 0.0f);
-        $if(specular_ior_level != 0.5f) {
-          f0 *= 2.0f * specular_ior_level;
-          eta = ior_from_f0(f0);
-          $if(ior < 1.0f) { eta = 1.0f / eta; };
+      struct SpecularIorParams {
+        Expr<float> eta;
+        Expr<float> level;
+      };
+      const auto specular_ior = [&]() noexcept -> SpecularIorParams {
+        if (!has_nondefault_specular_ior) {
+          return {base_eta, 0.5f};
+        }
+        const Float level = max(data.specular_ior_level(stack), 0.0f);
+        Float adjusted_eta = base_eta;
+        $if(level != 0.5f) {
+          const auto adjusted_f0 = f0_from_ior(base_eta) * (2.0f * level);
+          adjusted_eta = ior_from_f0(adjusted_f0);
+          $if(ior < 1.0f) { adjusted_eta = 1.0f / adjusted_eta; };
         };
-      }
+        return {adjusted_eta, level};
+      }();
+      const Expr<float> eta = specular_ior.eta;
+      const Expr<float> specular_ior_level = specular_ior.level;
 
       Bool rgb_f0 = false;
-      Bool specular_active = eta != 1.0f;
       if (has_rgb_f0) {
         rgb_f0 = (data.flags() & static_cast<std::uint32_t>(
             SVMNodePrincipledBsdfData::specular_rgb_f0)) != 0u;
-        specular_active |= rgb_f0;
+      }
+      const Bool specular_active =
+          has_thin_film
+              ? (reflective_caustics &
+                 ((eta != 1.0f) | rgb_f0 |
+                  (thin_film_thickness > THINFILM_THICKNESS_CUTOFF)))
+              : (reflective_caustics & ((eta != 1.0f) | rgb_f0));
+      $if(specular_active) {
+        // Defer F0's scalar division until the specular lobe is live.
         // SpecularTint carries the authored RGB F0 in this model.
-        f0 = select(f0, 1.0f, rgb_f0);
-      }
-      if (has_thin_film) {
-        specular_active |= thin_film_thickness > THINFILM_THICKNESS_CUTOFF;
-      }
-      $if(reflective_caustics & specular_active) {
+        const auto f0 = select(f0_from_ior(eta), 1.0f, rgb_f0);
         const auto layer_albedo = principled_specular_setup(
             kernel_globals, shader_data, weight, valid_reflection_normal,
             tangent, alpha_x, alpha_y, eta, f0, specular_tint,
@@ -765,6 +804,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         /* Diffuse/Subsurface component. Thin Wall emits ordinary surface
          * lobes; thick walls allocate and finalize the typed Bssrdf record. */
         $if(subsurface_weight > CLOSURE_WEIGHT_CUTOFF) {
+          const auto clamped_base_color = min(base_color, make_float3(1.0f));
           const auto subsurface_anisotropy = data.subsurface_anisotropy(stack);
           const auto closure_weight =
               clamped_base_color * subsurface_weight * weight;
@@ -792,7 +832,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                         data.subsurface_scale(stack),
                     make_float3(0.0f)),
                 clamped_base_color, valid_reflection_normal,
-                square(roughness), subsurface_ior, subsurface_anisotropy);
+                base_alpha, subsurface_ior, subsurface_anisotropy);
           };
           if (has_thin_wall && thin_wall_always_on) {
             emit_thin_subsurface();

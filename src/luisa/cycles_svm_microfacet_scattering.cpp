@@ -8,6 +8,7 @@
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/luisa/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -38,6 +39,13 @@ enum class MicrofacetDistribution : std::uint32_t {
   return select(0.0f, numerator / denominator, denominator != 0.0f);
 }
 
+// Native rsqrt counterpart of safe_divide(1.0f, sqrt(value)): returns 0 for
+// an exact zero length-squared and keeps rsqrt off the zero domain.
+[[nodiscard]] Float safe_inverse_sqrt(Expr<float> value) noexcept {
+  const Bool nonzero = value != 0.0f;
+  return select(0.0f, rsqrt(select(1.0f, value, nonzero)), nonzero);
+}
+
 [[nodiscard]] Bool roughness_is_almost_specular(
     const MicrofacetParam &microfacet) noexcept {
   return microfacet.alpha_x * microfacet.alpha_y <=
@@ -48,7 +56,10 @@ template<MicrofacetDistribution Distribution>
 [[nodiscard]] Float lambda_from_squared_alpha_tangent(
     Expr<float> squared_alpha_tangent) noexcept {
   if constexpr (Distribution == MicrofacetDistribution::ggx) {
-    return 0.5f * (sqrt(1.0f + squared_alpha_tangent) - 1.0f);
+    // 1 + x >= 1 is strictly positive, so x * rsqrt(x) uses the native SFU
+    // reciprocal square root instead of the IEEE sqrt sequence.
+    const auto one_plus = 1.0f + squared_alpha_tangent;
+    return 0.5f * (one_plus * rsqrt(one_plus) - 1.0f);
   } else {
     Float result;
     $if(squared_alpha_tangent < 0.39f) { result = 0.0f; }
@@ -123,9 +134,10 @@ template<MicrofacetDistribution Distribution>
 [[nodiscard]] Float microfacet_anisotropic_distribution(
     Expr<float> alpha_x, Expr<float> alpha_y,
     Expr<luisa::float3> half_vector) noexcept {
-  const auto stretched =
-      half_vector / make_float3(alpha_x, alpha_y, 1.0f);
-  const auto cosine_half_squared = square(stretched.z);
+  const auto stretched = make_float3(half_vector.x / alpha_x,
+                                     half_vector.y / alpha_y,
+                                     half_vector.z);
+  const auto cosine_half_squared = square(half_vector.z);
   const auto alpha_squared = alpha_x * alpha_y;
   if constexpr (Distribution == MicrofacetDistribution::beckmann) {
     return exp(-(square(stretched.x) + square(stretched.y)) /
@@ -169,10 +181,10 @@ template<MicrofacetDistribution Distribution, typename Closure>
                           (cosine_outgoing < 0.0f) |
                           roughness_is_almost_specular(microfacet);
     $if(!rejected) {
-      Float3 half_vector = wi + wo;
+      const auto raw_half = wi + wo;
       const auto inverse_half_length =
-          safe_divide(1.0f, sqrt(dot(half_vector, half_vector)));
-      half_vector *= inverse_half_length;
+          safe_inverse_sqrt(dot(raw_half, raw_half));
+      const auto half_vector = raw_half * inverse_half_length;
       const auto cosine_half_incoming = dot(half_vector, wi);
       const auto fresnel = microfacet_fresnel(
           kernel_globals, closure, cosine_half_incoming, false);
@@ -220,8 +232,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
         }
         const auto common = 0.25f * distribution / cosine_incoming;
         result.pdf = common / (1.0f + lambda_incoming);
-        result.value = fresnel.reflectance * common /
-                       (1.0f + lambda_outgoing + lambda_incoming);
+        result.value = fresnel.reflectance * common / (1.0f + lambda_outgoing + lambda_incoming);
       };
     };
     return result;
@@ -240,12 +251,12 @@ template<MicrofacetDistribution Distribution, typename Closure>
       ((!is_transmission) & (!has_reflection));
 
   $if(!rejected) {
-    Float3 half_vector = select(wi + wo,
-                                -(microfacet.ior * wo + wi),
-                                is_transmission);
+    const auto raw_half = select(wi + wo,
+                                 -(microfacet.ior * wo + wi),
+                                 is_transmission);
     const auto inverse_half_length =
-        safe_divide(1.0f, sqrt(dot(half_vector, half_vector)));
-    half_vector *= inverse_half_length;
+        safe_inverse_sqrt(dot(raw_half, raw_half));
+    const auto half_vector = raw_half * inverse_half_length;
     const auto cosine_half_incoming = dot(half_vector, wi);
     const auto fresnel = microfacet_fresnel(
         kernel_globals, closure, cosine_half_incoming);
@@ -297,11 +308,13 @@ template<MicrofacetDistribution Distribution, typename Closure>
         };
       }
 
-      const auto common = distribution / cosine_incoming *
-          select(0.25f,
-                 square(microfacet.ior * inverse_half_length) *
-                     abs(cosine_half_incoming * dot(half_vector, wo)),
-                 is_transmission);
+      Float jacobian = 0.25f;
+      $if(is_transmission) {
+        jacobian = square(microfacet.ior * inverse_half_length) *
+                   abs(cosine_half_incoming * dot(half_vector, wo));
+      };
+      const auto common =
+          distribution / cosine_incoming * jacobian;
       const auto reflection_probability =
           average(fresnel.reflectance) /
           average(fresnel.reflectance + fresnel.transmittance);
@@ -396,22 +409,21 @@ template<MicrofacetDistribution Distribution, typename Closure>
 
     if (!may_transmit) {
       $if(!all(fresnel.reflectance == make_float3(0.0f))) {
-        result.wo = 2.0f * cosine_half_incoming * half_vector - wi;
-        const auto cosine_outgoing = dot(normal, result.wo);
-        const auto cosine_geometric_outgoing =
-            dot(geometric_normal, result.wo);
+        const Float3 wo = 2.0f * cosine_half_incoming * half_vector - wi;
+        const auto cosine_outgoing = dot(normal, wo);
+        const auto cosine_geometric_outgoing = dot(geometric_normal, wo);
         $if((cosine_geometric_outgoing >= 0.0f) & (cosine_outgoing >= 0.0f)) {
-          result.value = fresnel.reflectance;
-          result.pdf = 1.0f;
+          Float pdf = 1.0f;
+          Float3 value = fresnel.reflectance;
           $if(singular) {
-            result.pdf = 1.0e6f;
-            result.value *= 1.0e6f;
+            pdf = 1.0e6f;
+            value *= 1.0e6f;
           }
           $else {
             Float distribution;
             Float lambda_incoming;
             Float lambda_outgoing;
-            const auto sample_isotropic = [&] {
+            const auto sample_isotropic = [&]() noexcept {
               const auto alpha_squared =
                   microfacet.alpha_x * microfacet.alpha_y;
               distribution = microfacet_distribution<Distribution>(
@@ -441,9 +453,12 @@ template<MicrofacetDistribution Distribution, typename Closure>
               };
             }
             const auto common = 0.25f * distribution / cosine_incoming;
-            result.pdf = common / (1.0f + lambda_incoming);
-            result.value *= common / (1.0f + lambda_incoming + lambda_outgoing);
+            pdf = common / (1.0f + lambda_incoming);
+            value *= common / (1.0f + lambda_incoming + lambda_outgoing);
           };
+          result.wo = wo;
+          result.pdf = pdf;
+          result.value = value;
           result.sampled_roughness =
               make_float2(microfacet.alpha_x, microfacet.alpha_y);
           result.eta = 1.0f;
@@ -465,44 +480,35 @@ template<MicrofacetDistribution Distribution, typename Closure>
           average(fresnel.reflectance) /
           average(fresnel.reflectance + fresnel.transmittance);
       const auto refract = random.z >= reflection_probability;
-      $if(refract) {
-        result.wo =
-            (inverse_eta * dot(half_vector, wi) +
-             fresnel.cosine_transmitted) *
-                half_vector -
-            inverse_eta * wi;
-      }
-      $else {
-        result.wo =
-            2.0f * cosine_half_incoming * half_vector - wi;
-      };
-
-      const auto cosine_outgoing = dot(normal, result.wo);
-      const auto cosine_geometric_outgoing =
-          dot(geometric_normal, result.wo);
+      const Float3 wo = select(
+          2.0f * cosine_half_incoming * half_vector - wi,
+          (inverse_eta * cosine_half_incoming +
+           fresnel.cosine_transmitted) *
+                  half_vector -
+              inverse_eta * wi,
+          refract);
+      const auto cosine_outgoing = dot(normal, wo);
+      const auto cosine_geometric_outgoing = dot(geometric_normal, wo);
       const auto wrong_hemisphere =
           ((cosine_geometric_outgoing < 0.0f) != refract) |
           ((cosine_outgoing < 0.0f) != refract);
       $if(!wrong_hemisphere) {
-        $if(refract) {
-          result.value = fresnel.transmittance;
-          result.pdf = 1.0f - reflection_probability;
-          singular |= abs(eta - 1.0f) < 1.0e-4f;
-        }
-        $else {
-          result.value = fresnel.reflectance;
-          result.pdf = reflection_probability;
-        };
+        const Bool lobe_singular =
+            singular | (refract & (abs(eta - 1.0f) < 1.0e-4f));
+        Float pdf =
+            select(reflection_probability, 1.0f - reflection_probability, refract);
+        Float3 value =
+            select(fresnel.reflectance, fresnel.transmittance, refract);
 
-        $if(singular) {
-          result.pdf *= 1.0e6f;
-          result.value *= 1.0e6f;
+        $if(lobe_singular) {
+          pdf *= 1.0e6f;
+          value *= 1.0e6f;
         }
         $else {
           Float distribution;
           Float lambda_incoming;
           Float lambda_outgoing;
-          const auto sample_isotropic = [&] {
+          const auto sample_isotropic = [&]() noexcept {
             const auto alpha_squared =
                 microfacet.alpha_x * microfacet.alpha_y;
             distribution = microfacet_distribution<Distribution>(
@@ -531,19 +537,22 @@ template<MicrofacetDistribution Distribution, typename Closure>
                   microfacet.alpha_x, microfacet.alpha_y, local_incoming);
             };
           }
-          const auto common = distribution / cosine_incoming *
-              select(0.25f,
-                     abs(cosine_half_incoming *
-                         fresnel.cosine_transmitted) /
-                         square(fresnel.cosine_transmitted +
-                                cosine_half_incoming * inverse_eta),
-                     refract);
-          result.pdf *= common / (1.0f + lambda_incoming);
-          result.value *=
-              common /
-              (1.0f + lambda_incoming + lambda_outgoing);
+          Float jacobian = 0.25f;
+          $if(refract) {
+            jacobian =
+                abs(cosine_half_incoming * fresnel.cosine_transmitted) /
+                square(fresnel.cosine_transmitted +
+                       cosine_half_incoming * inverse_eta);
+          };
+          const auto common =
+              distribution / cosine_incoming * jacobian;
+          pdf *= common / (1.0f + lambda_incoming);
+          value *= common / (1.0f + lambda_incoming + lambda_outgoing);
         };
 
+        result.wo = wo;
+        result.value = value;
+        result.pdf = pdf;
         result.sampled_roughness =
             make_float2(microfacet.alpha_x, microfacet.alpha_y);
         result.eta = select(1.0f, eta, refract);
@@ -551,7 +560,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
             select(closure_type::label_reflect,
                    closure_type::label_transmit, refract) |
             select(closure_type::label_glossy,
-                   closure_type::label_singular, singular);
+                   closure_type::label_singular, lobe_singular);
       };
     };
   };
@@ -719,10 +728,10 @@ template<MicrofacetDistribution Distribution>
                           (cosine_outgoing < 0.0f) |
                           roughness_is_almost_specular(microfacet);
     $if(!rejected) {
-      Float3 half_vector = wi + wo;
+      const auto raw_half = wi + wo;
       const auto inverse_half_length =
-          safe_divide(1.0f, sqrt(dot(half_vector, half_vector)));
-      half_vector *= inverse_half_length;
+          safe_inverse_sqrt(dot(raw_half, raw_half));
+      const auto half_vector = raw_half * inverse_half_length;
       const auto cosine_half_incoming = dot(half_vector, wi);
       const auto fresnel = microfacet_fresnel_spectral(
           kernel_globals, closure, cosine_half_incoming,
@@ -774,8 +783,7 @@ template<MicrofacetDistribution Distribution>
         if (result.lane_pdf.has_value()) {
           *result.lane_pdf = spectrum.constant(result.pdf);
         }
-        result.value = fresnel.reflectance * common /
-                       (1.0f + lambda_outgoing + lambda_incoming);
+        result.value = fresnel.reflectance * common / (1.0f + lambda_outgoing + lambda_incoming);
       };
     };
     return result;
@@ -901,8 +909,7 @@ template<MicrofacetDistribution Distribution>
                   select(refl_prob, 1.0f - refl_prob, is_transmission);
               result.pdf = common * lobe_probability / (1.0f + lambda_incoming);
               *result.lane_pdf = spectrum.constant(result.pdf);
-              result.value = active_lobe * common /
-                             (1.0f + lambda_outgoing + lambda_incoming);
+              result.value = active_lobe * common / (1.0f + lambda_outgoing + lambda_incoming);
             };
           };
         };
@@ -930,10 +937,11 @@ template<MicrofacetDistribution Distribution>
             ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
             : spectrum.constant(microfacet.ior);
     const Float eta_hero = eta_lambda.hero();
-    Float3 half_vector = select(wi + wo, -(eta_hero * wo + wi), is_transmission);
+    const auto raw_half =
+        select(wi + wo, -(eta_hero * wo + wi), is_transmission);
     const auto inverse_half_length =
-        safe_divide(1.0f, sqrt(dot(half_vector, half_vector)));
-    half_vector *= inverse_half_length;
+        safe_inverse_sqrt(dot(raw_half, raw_half));
+    const auto half_vector = raw_half * inverse_half_length;
     const auto cosine_half_incoming = dot(half_vector, wi);
     const auto fresnel = microfacet_fresnel_spectral(
         kernel_globals, closure, cosine_half_incoming, eta_lambda, spectrum,
@@ -988,11 +996,12 @@ template<MicrofacetDistribution Distribution>
         };
       }
 
-      const auto common = distribution / cosine_incoming *
-          select(0.25f,
-                 square(eta_hero * inverse_half_length) *
-                     abs(cosine_half_incoming * dot(half_vector, wo)),
-                 is_transmission);
+      Float jacobian = 0.25f;
+      $if(is_transmission) {
+        jacobian = square(eta_hero * inverse_half_length) *
+                   abs(cosine_half_incoming * dot(half_vector, wo));
+      };
+      const auto common = distribution / cosine_incoming * jacobian;
       const auto refl_mass =
           average(fresnel.reflectance, swl.secondary_terminated);
       const auto total_mass = average(
@@ -1279,11 +1288,13 @@ template<MicrofacetDistribution Distribution>
                     refract);
                 const auto lobe_fresnel = spec_select(
                     fresnel.reflectance, fresnel.transmittance, refract);
-                const auto common = distribution / cosine_incoming *
-                    select(0.25f,
-                           abs(cosine_half_incoming * cos_t) /
-                               square(cos_t + cosine_half_incoming * inverse_eta),
-                           refract);
+                Float jacobian = 0.25f;
+                $if(refract) {
+                  jacobian =
+                      abs(cosine_half_incoming * cos_t) /
+                      square(cos_t + cosine_half_incoming * inverse_eta);
+                };
+                const auto common = distribution / cosine_incoming * jacobian;
                 result.pdf = common * lobe_prob / (1.0f + lambda_incoming);
                 *result.lane_pdf = spectrum.constant(result.pdf);
                 result.value = lobe_fresnel * common /
@@ -1393,11 +1404,12 @@ template<MicrofacetDistribution Distribution>
                     microfacet.alpha_x, microfacet.alpha_y, local_incoming);
               };
             }
-            const auto common = distribution / cosine_incoming *
-                select(0.25f,
-                       abs(cosine_half_incoming * cos_t) /
-                           square(cos_t + cosine_half_incoming * inverse_eta),
-                       refract);
+            Float jacobian = 0.25f;
+            $if(refract) {
+              jacobian = abs(cosine_half_incoming * cos_t) /
+                         square(cos_t + cosine_half_incoming * inverse_eta);
+            };
+            const auto common = distribution / cosine_incoming * jacobian;
             result.pdf *= common / (1.0f + lambda_incoming);
             result.value *= common / (1.0f + lambda_incoming + lambda_outgoing);
           };

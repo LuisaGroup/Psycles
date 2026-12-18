@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/cost_model.h>
 
 #include <algorithm>
 #include <charconv>
@@ -574,6 +575,13 @@ void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept {
   apply_vt_and_mip_env(config);
   apply_ooc_accel_env(config);
   apply_tuning_env(config.tuning);
+  if (const char *raw = std::getenv("PSYCLES_COST_MODEL_DIR");
+      raw != nullptr && *raw != '\0') {
+    config.tuning.cost_model_dir = raw;
+  }
+  if (!config.tuning.cost_model_dir.empty()) {
+    set_cost_model_output_dir(config.tuning.cost_model_dir);
+  }
 }
 
 } // namespace psycles::luisa_backend

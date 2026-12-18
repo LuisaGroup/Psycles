@@ -11,6 +11,7 @@
 #include <luisa/core/logging.h>
 
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/volume_guiding.h>
 
 #include <algorithm>
@@ -188,6 +189,25 @@ void report_curve_profile(const std::vector<luisa::uint> &words,
     z = 0.5f * (x + y);
   };
   return make_float3(x, y, z);
+}
+
+// Grid-stride linear clear: consecutive lanes always write consecutive
+// elements (512 B per float4 warp store), independent of the host's 1D
+// dispatch extent. Clamping to the bound view keeps sentinel or aliased
+// buffers inside their allocation and makes over-dispatch safe.
+template<typename Buffer, typename T>
+void clear_linear_buffer(const Buffer &buffer,
+                         UInt total,
+                         UInt first,
+                         UInt stride,
+                         const T &zero) noexcept {
+  UInt index = first;
+  $while(index < total) {
+    buffer.write(index, zero);
+    // Compare the remaining distance before adding to avoid wraparound.
+    $if(total - index <= stride) { $break; };
+    index += stride;
+  };
 }
 
 [[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
@@ -381,50 +401,85 @@ compile_film_pass_accessor(luisa::compute::Device &device,
          UInt diagnostic_aov_slots) noexcept {
         set_block_size(256u);
         const auto i = dispatch_x();
+        const auto stride = luisa::compute::dispatch_size().x;
         const auto zero4 = make_float4(0.0f);
-        $if (i < pixel_count) {
-          combined.write(i, zero4);
-          with_pixel_pass_storage(normal, combined, [&] { normal.write(i, zero4); });
-          with_pixel_pass_storage(albedo, combined, [&] { albedo.write(i, zero4); });
-          sample_count.write(i, 0u);
-          const auto light_base = i * light_pass_buffer_count;
-          with_light_storage(light_passes, [&] {
-            for (std::uint32_t k = 0u; k < light_pass_buffer_count; ++k) {
-              light_passes.write(light_base + k, zero4);
-            }
-          });
-          with_optional_storage(volume_guiding_raw, [&] {
-            const auto raw_base = i * volume_guiding::raw_pixel_stride;
-            for (std::uint32_t k = 0u;
-                 k < volume_guiding::raw_pixel_stride; ++k) {
-              volume_guiding_raw.write(raw_base + k, zero4);
-            }
-            const auto denoised_base =
-                i * volume_guiding::denoised_pixel_stride;
-            for (std::uint32_t k = 0u;
-                 k < volume_guiding::denoised_pixel_stride; ++k) {
-              volume_guiding_denoised.write(denoised_base + k, 0u);
-              volume_guiding_intermediate.write(denoised_base + k, 0u);
-            }
-          });
-        };
-        $if (i < path_trace_count) {
-          path_trace.write(i, zero4);
-        };
-        $if (i < diagnostic_aov_slots) {
-          diagnostic_aovs.write(i, zero4);
-        };
+        clear_linear_buffer(
+            combined, luisa::compute::min(pixel_count, combined.size()),
+            i, stride, zero4);
+        with_pixel_pass_storage(normal, combined, [&] {
+          clear_linear_buffer(
+              normal, luisa::compute::min(pixel_count, normal.size()),
+              i, stride, zero4);
+        });
+        with_pixel_pass_storage(albedo, combined, [&] {
+          clear_linear_buffer(
+              albedo, luisa::compute::min(pixel_count, albedo.size()),
+              i, stride, zero4);
+        });
+        clear_linear_buffer(
+            sample_count, luisa::compute::min(pixel_count, sample_count.size()),
+            i, stride, 0u);
+
+        // Flatten multi-slot buffers so each warp store covers contiguous
+        // float4/uint elements instead of striding by 12/3/2 pixels across
+        // lanes. With the existing pixel_count-sized dispatch every lane
+        // still issues 512 B coalesced stores (and avoids the 65,535-group
+        // 1D dispatch limit that pixel_count * 12 threads would exceed).
+        with_light_storage(light_passes, [&] {
+          const auto total = luisa::compute::min(
+              pixel_count * light_pass_buffer_count, light_passes.size());
+          clear_linear_buffer(light_passes, total, i, stride, zero4);
+        });
+        with_optional_storage(volume_guiding_raw, [&] {
+          clear_linear_buffer(
+              volume_guiding_raw,
+              luisa::compute::min(pixel_count * volume_guiding::raw_pixel_stride,
+                                  volume_guiding_raw.size()),
+              i, stride, zero4);
+          clear_linear_buffer(
+              volume_guiding_denoised,
+              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+                                  volume_guiding_denoised.size()),
+              i, stride, 0u);
+          clear_linear_buffer(
+              volume_guiding_intermediate,
+              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+                                  volume_guiding_intermediate.size()),
+              i, stride, 0u);
+        });
+        clear_linear_buffer(
+            path_trace, luisa::compute::min(path_trace_count, path_trace.size()),
+            i, stride, zero4);
+        clear_linear_buffer(
+            diagnostic_aovs,
+            luisa::compute::min(diagnostic_aov_slots, diagnostic_aovs.size()),
+            i, stride, zero4);
       };
 
   const luisa::compute::ShaderOption option{.enable_cache = enable_cache};
+  if (verify_kernel.function()->name().empty()) {
+    verify_kernel.function()->set_name("film_verify_sample_count");
+  }
+  if (resolve_kernel.function()->name().empty()) {
+    resolve_kernel.function()->set_name("film_resolve_pass");
+  }
+  if (clear_film_kernel.function()->name().empty()) {
+    clear_film_kernel.function()->set_name("film_clear");
+  }
   auto accessor = std::make_shared<FilmPassAccessorGpu>();
   psycles::parallel_for(3u, [&](std::size_t stage) {
     if (stage == 0u) {
-      accessor->verify_sample_count = device.compile(verify_kernel, option);
+      accessor->verify_sample_count = device.compile(
+          verify_kernel,
+          with_cost_model_option(device, option, "film_verify_sample_count"));
     } else if (stage == 1u) {
-      accessor->resolve_pass = device.compile(resolve_kernel, option);
+      accessor->resolve_pass = device.compile(
+          resolve_kernel,
+          with_cost_model_option(device, option, "film_resolve_pass"));
     } else {
-      accessor->clear_film = device.compile(clear_film_kernel, option);
+      accessor->clear_film = device.compile(
+          clear_film_kernel,
+          with_cost_model_option(device, option, "film_clear"));
     }
   });
   return accessor;

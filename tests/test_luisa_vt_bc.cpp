@@ -17,6 +17,7 @@ void test_gpu_bc_compressor(
 void run_gpu_bc_benchmark(
     luisa::compute::Device &device,
     luisa::compute::Stream &stream);
+int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
 } // namespace psycles::vt_bc_test
 
 #include <psycles/contract/scene.h>
@@ -1491,6 +1492,11 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (const int bench_rc =
+          psycles::vt_bc_test::run_vt_bc_gpu_benchmarks(argc, argv);
+      bench_rc >= 0) {
+    return bench_rc;
+  }
   try {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     bool bench_mode = false;

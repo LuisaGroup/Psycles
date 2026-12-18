@@ -24,6 +24,8 @@ Usage:
 
 Options:
     --build-dir DIR     Build tree root (default: <repo>/build).
+    --luisa-dir DIR     LuisaCompute source tree (default: auto-detect
+                        third_party/LuisaCompute or <repo>/LuisaCompute).
     --config NAME       Build configuration (default: Release).
     --parallel N        Parallel jobs (default: number of CPUs).
     --generator NAME    "auto" (default), "Visual Studio 17 2022", or "Ninja".
@@ -291,6 +293,8 @@ def build_arguments(args: argparse.Namespace) -> list[str]:
         "-DLUISA_COMPUTE_ENABLE_DSL=ON",
         "-DLUISA_COMPUTE_ENABLE_GUI=OFF",
     ]
+    if args.luisa_dir:
+        arguments.append(f"-DPSYCLES_LUISA_DIR={args.luisa_dir.resolve()}")
     cuda_root = find_cuda_root()
     if cuda_root:
         log(f"CUDA toolkit: {cuda_root}")
@@ -314,6 +318,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--build-dir", type=Path, default=REPO_ROOT / "build",
         help="build tree root (default: <repo>/build)",
+    )
+    parser.add_argument(
+        "--luisa-dir", type=Path, default=None,
+        help="LuisaCompute source directory (default: auto-detect)",
     )
     parser.add_argument("--config", default="Release", help="build configuration")
     parser.add_argument(

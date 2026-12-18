@@ -101,6 +101,7 @@ struct RenderTuningConfig {
   bool megakernel_stage_profile{false};
   bool print_render_utilization{false};
   bool svm_jit_max_shaders_explicit{false};
+  std::string cost_model_dir{};
 };
 
 } // namespace psycles::luisa_backend

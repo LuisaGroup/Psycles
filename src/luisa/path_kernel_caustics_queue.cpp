@@ -1,5 +1,7 @@
 #include "path_kernel_caustics_queue.h"
 
+#include <psycles/luisa/cost_model.h>
+
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_builder.h"
@@ -113,12 +115,22 @@ public:
       _count->write(1u, 0u);
       _count->write(2u, 0u);
     }};
-    _clear_count = device.compile(clear_kernel, shader_option);
+    if (clear_kernel.function()->name().empty()) {
+      clear_kernel.function()->set_name("caustics_queue_clear_count");
+    }
+    _clear_count = device.compile(
+        clear_kernel, with_cost_model_option(device, shader_option,
+                                             "caustics_queue_clear_count"));
 
     Kernel1D clear_slot_kernel{[&](UInt slot) noexcept {
       _count->write(slot, 0u);
     }};
-    _clear_count_slot = device.compile(clear_slot_kernel, shader_option);
+    if (clear_slot_kernel.function()->name().empty()) {
+      clear_slot_kernel.function()->set_name("caustics_queue_clear_count_slot");
+    }
+    _clear_count_slot = device.compile(
+        clear_slot_kernel,
+        with_cost_model_option(device, shader_option, "caustics_queue_clear_count_slot"));
 
     Kernel1D consumer_kernel{
         [&](BufferFloat4 combined, BufferFloat4 light_passes,
@@ -177,7 +189,22 @@ public:
                 };
               }
               $if(need_retry) {
-                const auto out_idx = _count->atomic(2u).fetch_add(1u);
+                // All active lanes in this branch append to _count[2].
+                UInt out_idx = def(0u);
+                if (_warp_size > 1u) {
+                  const UInt active =
+                      luisa::compute::warp_active_count_bits(need_retry);
+                  const UInt prefix =
+                      luisa::compute::warp_prefix_count_bits(need_retry);
+                  UInt base = def(0u);
+                  $if(luisa::compute::warp_is_first_active_lane()) {
+                    base = _count->atomic(2u).fetch_add(active);
+                  };
+                  base = luisa::compute::warp_read_first_active_lane(base);
+                  out_idx = base + prefix;
+                } else {
+                  out_idx = _count->atomic(2u).fetch_add(1u);
+                }
                 idx_out.write(out_idx, slot);
               };
             }
@@ -186,9 +213,11 @@ public:
             }
           };
         }};
-    const auto consumer_option =
-        luisa::compute::coro::detail::coro_scheduler_shader_option(
-            shader_option, "wavefront_aux_caustics_manifold");
+    if (consumer_kernel.function()->name().empty()) {
+      consumer_kernel.function()->set_name("caustics_queue_consumer");
+    }
+    const auto consumer_option = with_cost_model_option(
+        device, shader_option, "caustics_queue_consumer");
     _consumer = device.compile(consumer_kernel, consumer_option);
   }
 
@@ -225,7 +254,14 @@ public:
       }
     }
     $else {
-      _count->atomic(1u).fetch_add(1u);
+      if (_warp_size > 1u) {
+        const auto overflowing = luisa::compute::warp_active_count_bits(true);
+        $if(luisa::compute::warp_is_first_active_lane()) {
+          _count->atomic(1u).fetch_add(overflowing);
+        };
+      } else {
+        _count->atomic(1u).fetch_add(1u);
+      }
     };
   }
 

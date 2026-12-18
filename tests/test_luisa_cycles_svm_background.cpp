@@ -3,13 +3,22 @@
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_light.h"
 #include "path_tracer_environment.h"
+#include "psycles_kernel_bench_support.h"
 
+#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/shader_program.h>
 #include <psycles/sampling/background_distribution.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
 using namespace luisa::compute;
@@ -260,8 +269,285 @@ bool run(const char *program, const char *backend) {
   }
   return passed;
 }
+
+// Strictly positive spatially varying world environment:
+// radiance(direction) = abs(direction) + (0.25, 0.5, 1.0).
+[[nodiscard]] psycles::contract::ShaderGraph make_bench_environment_graph() {
+  using namespace psycles::compiler;
+  using namespace psycles::contract;
+  ShaderGraph graph;
+  const auto geometry =
+      graph.add_node(node_type::geometry, "Environment direction");
+  const auto to_vector =
+      graph.add_node(node_type::point_to_vector, "Direction vector");
+  const auto absolute =
+      graph.add_node(node_type::vector_math, "Positive direction magnitude");
+  const auto add =
+      graph.add_node(node_type::vector_math, "Positive environment floor");
+  // Contract validation requires exact socket types on links: VectorMath
+  // outputs a VECTOR, whereas Background.Color is a COLOR. Cycles' ConvertNode
+  // lowers VECTOR -> COLOR as NODE_CONVERT_NONE (a zero-cost stack alias).
+  const auto to_color =
+      graph.add_node(node_type::vector_to_color, "Environment color");
+  const auto background =
+      graph.add_node(node_type::background, "Environment background");
+  static_cast<void>(
+      graph.set_property(absolute, "Operation", SocketValue::string("ABSOLUTE")));
+  static_cast<void>(
+      graph.set_property(add, "Operation", SocketValue::string("ADD")));
+  static_cast<void>(graph.set_input(
+      add, "B", SocketValue::vector({0.25f, 0.5f, 1.0f})));
+  static_cast<void>(
+      graph.set_input(background, "Strength", SocketValue::floating(1.0f)));
+  static_cast<void>(graph.connect({.node = geometry, .socket = "Position"},
+                                  to_vector, "Point"));
+  static_cast<void>(graph.connect(
+      {.node = to_vector, .socket = "Vector"}, absolute, "A"));
+  static_cast<void>(
+      graph.connect({.node = absolute, .socket = "Vector"}, add, "A"));
+  static_cast<void>(
+      graph.connect({.node = add, .socket = "Vector"}, to_color, "Vector"));
+  static_cast<void>(
+      graph.connect({.node = to_color, .socket = "Color"}, background, "Color"));
+  graph.set_root(ShaderDomain::surface,
+                 OutputRef{.node = background, .socket = "Closure"});
+  return graph;
+}
+
+// Matches the production importance-bake kernel in
+// src/luisa/path_tracer_environment.cpp.
+[[nodiscard]] auto make_bench_importance_eval(
+    const std::shared_ptr<LuisaSceneData> &scene, std::uint32_t width,
+    std::uint32_t height) {
+  return Kernel2D{
+      [scene, width, height](BufferFloat4 output,
+                             Var<RenderKernelParameters> parameters) noexcept {
+        set_block_size(8u, 8u, 1u);
+        const auto coordinate = dispatch_id().xy();
+        const auto u =
+            (cast<float>(coordinate.x) + 0.5f) / cast<float>(width);
+        const auto v =
+            (cast<float>(coordinate.y) + 0.5f) / cast<float>(height);
+        const auto value = evaluate_background_importance(scene, parameters, u, v);
+        output.write(coordinate.y * width + coordinate.x,
+                     make_float4(value, 1.0f));
+      }};
+}
+
+[[nodiscard]] luisa::float3 environment_oracle(float u, float v) noexcept {
+  constexpr float pi = 3.14159265358979323846f;
+  constexpr float two_pi = 6.28318530717958647692f;
+  const float phi = pi - two_pi * u;
+  const float theta = pi * (1.0f - v);
+  const float sine_theta = std::sin(theta);
+  return {std::abs(sine_theta * std::cos(phi)) + 0.25f,
+          std::abs(sine_theta * std::sin(phi)) + 0.5f,
+          std::abs(std::cos(theta)) + 1.0f};
+}
+
+[[nodiscard]] bool run_background_benchmark(
+    Device &device, Stream &stream, std::string_view backend,
+    std::string_view device_name,
+    const psycles_bench::BenchOptions &bench_opt) {
+  const auto target_pixels =
+      bench_opt.scale == 0u ? 1024u * 512u : bench_opt.scale;
+  // 2:1 equirectangular aspect with 8x8 block multiples.
+  const auto width =
+      bench_opt.scale == 0u
+          ? 1024u
+          : std::max(8u, (static_cast<std::uint32_t>(
+                             std::sqrt(static_cast<double>(target_pixels) * 2.0)) +
+                          7u) &
+                             ~7u);
+  const auto height =
+      bench_opt.scale == 0u
+          ? 512u
+          : std::max(8u, ((target_pixels + width - 1u) / width + 7u) & ~7u);
+  const auto pixel_count = static_cast<std::size_t>(width) * height;
+
+  psycles::compiler::ShaderCompiler compiler{
+      psycles::compiler::make_core_node_registry()};
+  const auto program = compiler.compile(make_bench_environment_graph());
+  if (!program.ok()) {
+    std::cerr << "Failed to compile benchmark environment graph on " << backend
+              << '\n';
+    for (const auto &diagnostic : program.diagnostics) {
+      std::cerr << "  " << diagnostic.message << '\n';
+    }
+    return false;
+  }
+  const std::array<abi::ShaderTableCompileUnit, 1u> units{
+      abi::ShaderTableCompileUnit{
+          .shader_index = 0u,
+          .shader = program.program.get(),
+          .context = {.background = true}}};
+  auto table = abi::compile_shader_table(units);
+  if (!table.table.valid) {
+    std::cerr << "Failed to compile benchmark environment SVM table on "
+              << backend << ": " << table.table.diagnostic << '\n';
+    return false;
+  }
+
+  auto scene = std::make_shared<LuisaSceneData>();
+  scene->device = Device{device.impl_shared()};
+  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
+  auto &r = *scene->cycles_svm;
+  r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  r.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  const auto dummy = [&]<typename T>(Buffer<T> &buffer) {
+    buffer = upload(device, stream, std::array<T, 16u>{});
+  };
+  dummy(r.objects->object_buffer);
+  dummy(r.objects->object_flag_buffer);
+  auto &g = *r.geometry;
+  dummy(g.attribute_map_buffer);
+  dummy(g.attribute_float_buffer);
+  dummy(g.attribute_float2_buffer);
+  dummy(g.attribute_float3_buffer);
+  dummy(g.attribute_float4_buffer);
+  dummy(g.attribute_uchar4_buffer);
+  dummy(g.attribute_normal_buffer);
+  dummy(g.triangle_vertex_buffer);
+  dummy(g.triangle_index_buffer);
+  dummy(g.triangle_shader_buffer);
+  dummy(g.curve_key_buffer);
+  dummy(g.curve_buffer);
+  dummy(g.point_buffer);
+  r.kernel_features = table.kernel_features | abi::kernel_feature_path_tracing;
+  r.word_buffer = upload(device, stream, table.table.words);
+  r.kernel_shader_buffer = upload(device, stream, table.kernel_shaders);
+  r.compilation = std::move(table);
+  scene->cycles_background_shader_id = background_shader;
+  scene->cycles_background_object_index = 13u;
+  scene->background_map_weight = 1.0f;
+  scene->background_map_width = width;
+  scene->background_map_height = height;
+
+  RenderKernelParameters params{};
+  params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
+
+  // Production distribution builder emits environment_importance_eval cost
+  // model and constructs the full conditional/marginal CDFs.
+  const auto distribution =
+      build_background_sampling_distribution(scene, stream, params);
+  if (!distribution) {
+    std::cerr << "Production background distribution build failed on "
+              << backend << '\n';
+    return false;
+  }
+  std::vector<luisa::float2> marginal(height + 1u);
+  stream << distribution->marginal.copy_to(luisa::span{marginal})
+         << synchronize();
+  bool cdf_valid = marginal[0u].y == 0.0f &&
+                   marginal[height].y == 1.0f &&
+                   marginal[height].x > 0.0f;
+  for (std::size_t i = 0u; i < marginal.size(); ++i) {
+    cdf_valid = cdf_valid && std::isfinite(marginal[i].x) &&
+                std::isfinite(marginal[i].y) &&
+                marginal[i].x >= 0.0f &&
+                (i == 0u || marginal[i].y >= marginal[i - 1u].y);
+  }
+  if (!cdf_valid) {
+    std::cerr << "Production background marginal CDF invalid on " << backend
+              << '\n';
+    return false;
+  }
+
+  auto radiance_buffer = device.create_buffer<luisa::float4>(pixel_count);
+  auto bench_kernel = make_bench_importance_eval(scene, width, height);
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+  bench_kernel.function()->set_name("environment_importance_eval");
+#endif
+  auto shader = psycles_bench::compile_bench_kernel(
+      device, "environment_importance_eval", std::move(bench_kernel));
+  auto dispatch_once = [&]() noexcept {
+    stream << shader(radiance_buffer, params).dispatch(width, height);
+  };
+
+  psycles_bench::BenchCaseResult result;
+  result.kernel = "environment_importance_eval";
+  result.shape = std::to_string(width) + "x" + std::to_string(height);
+  result.block_size = 64u;
+  result.dispatch_size = luisa::make_uint3(width, height, 1u);
+  result.timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+  psycles_bench::run_profile_scope(device, stream, bench_opt,
+                                   "environment_importance_eval", dispatch_once);
+
+  auto ok = true;
+  if (!bench_opt.skip_verify) {
+    std::vector<luisa::float4> pixels(pixel_count);
+    stream << radiance_buffer.copy_to(luisa::span{pixels}) << synchronize();
+    for (std::size_t i = 0u; i < pixels.size(); ++i) {
+      const auto &p = pixels[i];
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+          p.x < 0.25f - 1.0e-5f || p.y < 0.5f - 1.0e-5f ||
+          p.z < 1.0f - 1.0e-5f || p.x > 1.25f + 1.0e-4f ||
+          p.y > 1.5f + 1.0e-4f || p.z > 2.0f + 1.0e-4f || p.w != 1.0f) {
+        std::cerr << "environment_importance_eval non-positive/non-finite pixel "
+                  << i << " on " << backend << '\n';
+        ok = false;
+        break;
+      }
+    }
+    for (std::uint32_t y = 0u; ok && y < height; y += std::max(1u, height / 16u)) {
+      for (std::uint32_t x = 0u; x < width; x += std::max(1u, width / 16u)) {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+        const auto expected = environment_oracle(u, v);
+        const auto &actual = pixels[static_cast<std::size_t>(y) * width + x];
+        if (std::abs(actual.x - expected.x) > 2.0e-4f ||
+            std::abs(actual.y - expected.y) > 2.0e-4f ||
+            std::abs(actual.z - expected.z) > 2.0e-4f) {
+          std::cerr << "environment_importance_eval oracle mismatch on "
+                    << backend << " at (" << x << ", " << y << "): {"
+                    << actual.x << ", " << actual.y << ", " << actual.z
+                    << "} expected {" << expected.x << ", " << expected.y
+                    << ", " << expected.z << "}\n";
+          ok = false;
+          break;
+        }
+      }
+    }
+  }
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = ok ? "PASS" : "FAIL";
+  const double ms = std::max(result.timing.median_ms, 1.0e-9);
+  result.throughput = static_cast<double>(pixel_count) / (ms * 1.0e-3) / 1.0e6;
+  result.unit = "Mpx/s";
+  result.cost_model_path =
+      psycles_bench::bench_cost_model_path(device, "environment_importance_eval");
+
+  const std::vector<psycles_bench::BenchCaseResult> results{result};
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+    json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend, device_name,
+        "psycles_luisa_cycles_svm_background_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to " << bench_opt.json_path << '\n';
+    }
+  }
+  return ok && json_ok;
+}
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "environment_importance_eval\n";
+    return 0;
+  }
+  if (bench_opt.enabled) {
+    const auto backend = std::string_view{argc > 1 ? argv[1] : "hip"};
+    Context context{argv[0]};
+    const auto names = context.backend_device_names(backend);
+    auto device = context.create_device(backend);
+    auto stream = device.create_stream();
+    const auto device_name =
+        names.empty() ? std::string_view{"unknown"}
+                      : std::string_view{names.front().c_str(), names.front().size()};
+    return run_background_benchmark(device, stream, backend, device_name, bench_opt) ? 0 : 1;
+  }
   return run(argv[0], argc > 1 ? argv[1] : "hip") ? 0 : 1;
 }

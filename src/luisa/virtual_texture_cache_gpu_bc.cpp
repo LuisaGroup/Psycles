@@ -3,6 +3,7 @@
 #include "virtual_texture_cache_prepack.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/cost_model.h>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,9 @@ using namespace luisa::compute;
 
 inline constexpr std::uint32_t kMaxGpuBcBatchTiles = 256u;
 inline constexpr std::uint32_t kMaxExtStripHeight = 16384u;
+// Register-heavy BC1/3/5 kernels start at 128 threads/block (swept in Round 3).
+inline constexpr luisa::uint kBcLdrHeavyBlockSize = 128u;
+inline constexpr luisa::uint kBc4BlockSize = 128u;
 
 [[nodiscard]] std::uint32_t next_pow2_u32(std::uint32_t v) noexcept {
   std::uint32_t p = 1u;
@@ -46,15 +50,28 @@ void compute_block_origin_dsl(
     UInt &tile_base,
     UInt &base_x,
     UInt &base_y) noexcept {
+  // P is a power of two >= 4, so bx_count = P / 4 is a power of two >= 1.
+  // Exact shift/mask block-origin math replaces two 32-bit integer divisions.
   const UInt bx_count = P >> 2u;
-  const UInt blocks_per_tile = bx_count * bx_count;
-  const UInt tile_idx = gid / blocks_per_tile;
-  const UInt local_blk = gid - tile_idx * blocks_per_tile;
-  const UInt blk_y = local_blk / bx_count;
-  const UInt blk_x = local_blk - blk_y * bx_count;
-  tile_base = tile_idx * P * P;
-  base_x = blk_x * 4u;
-  base_y = blk_y * 4u;
+  const UInt bx_shift = ctz(bx_count);
+  const UInt bpt_shift = bx_shift << 1u;
+  const UInt tile_idx = gid >> bpt_shift;
+  const UInt local_blk = gid & ((1u << bpt_shift) - 1u);
+  const UInt blk_y = local_blk >> bx_shift;
+  const UInt blk_x = local_blk & (bx_count - 1u);
+  tile_base = (tile_idx * P) << ctz(P);
+  base_x = blk_x << 2u;
+  base_y = blk_y << 2u;
+}
+
+// Exact unsigned reciprocal multiplies for bounded non-negative dividends in
+// [0, 255] endpoint palettes; bit-identical to signed `/ 7`, `/ 5`, `/ 3`,
+// `/ 255` over their full input domains without emitting integer division.
+[[nodiscard]] UInt bc_div7_exact(UInt n) noexcept { return (n * 4682u) >> 15u; }
+[[nodiscard]] UInt bc_div5_exact(UInt n) noexcept { return (n * 1639u) >> 13u; }
+[[nodiscard]] UInt bc_div3_exact(UInt n) noexcept { return (n * 683u) >> 11u; }
+[[nodiscard]] UInt bc_div255_exact(UInt n) noexcept {
+  return (n * 32897u) >> 23u;
 }
 
 // Encodes 16 single-channel texels in [0, 255] as an 8-byte BC4 block (UInt2).
@@ -96,8 +113,10 @@ void compute_block_origin_dsl(
     ArrayInt<8> pal_a;
     pal_a[0] = best_a0;
     pal_a[1] = best_a1;
-    for (int i = 1; i <= 6; ++i) {
-      pal_a[i + 1] = ((7 - i) * best_a0 + i * best_a1 + 3) / 7;
+    for (std::uint32_t i = 1u; i <= 6u; ++i) {
+      const UInt n = (7u - i) * cast<uint>(best_a0) +
+                     i * cast<uint>(best_a1) + 3u;
+      pal_a[i + 1u] = cast<int>(bc_div7_exact(n));
     }
     ArrayUInt<16> best_idx;
     UInt best_sse = 0u;
@@ -134,8 +153,10 @@ void compute_block_origin_dsl(
         ArrayInt<8> pal_b;
         pal_b[0] = b0;
         pal_b[1] = b1;
-        for (int i = 1; i <= 4; ++i) {
-          pal_b[i + 1] = ((5 - i) * b0 + i * b1 + 2) / 5;
+        for (std::uint32_t i = 1u; i <= 4u; ++i) {
+          const UInt n = (5u - i) * cast<uint>(b0) +
+                         i * cast<uint>(b1) + 2u;
+          pal_b[i + 1u] = cast<int>(bc_div5_exact(n));
         }
         pal_b[6] = 0;
         pal_b[7] = 255;
@@ -199,9 +220,9 @@ void compute_block_origin_dsl(
   mean *= (1.0f / 16.0f);
 
   auto to_rgb565 = [](Int r, Int g, Int b) noexcept -> UInt {
-    const UInt r5 = cast<uint>(clamp((r * 31 + 127) / 255, 0, 31));
-    const UInt g6 = cast<uint>(clamp((g * 63 + 127) / 255, 0, 63));
-    const UInt b5 = cast<uint>(clamp((b * 31 + 127) / 255, 0, 31));
+    const UInt r5 = min(bc_div255_exact(cast<uint>(clamp(r, 0, 255)) * 31u + 127u), 31u);
+    const UInt g6 = min(bc_div255_exact(cast<uint>(clamp(g, 0, 255)) * 63u + 127u), 63u);
+    const UInt b5 = min(bc_div255_exact(cast<uint>(clamp(b, 0, 255)) * 31u + 127u), 31u);
     return (r5 << 11u) | (g6 << 5u) | b5;
   };
   auto unpack_rgb565_r = [](UInt c) noexcept -> Int {
@@ -263,17 +284,6 @@ void compute_block_origin_dsl(
     };
 
     // 2x 2-bit least-squares refinement matching BC1 4-color weights {0, 1/3, 2/3, 1}.
-    ArrayFloat<4> wf;
-    wf[0] = 0.0f;
-    wf[1] = 1.0f;
-    wf[2] = 1.0f / 3.0f;
-    wf[3] = 2.0f / 3.0f;
-    ArrayFloat<4> lin_w;
-    lin_w[0] = 0.0f;
-    lin_w[1] = 1.0f / 3.0f;
-    lin_w[2] = 2.0f / 3.0f;
-    lin_w[3] = 1.0f;
-
     for (int it = 0; it < 2; ++it) {
       const Float3 diff = e1 - e0;
       const Float len2 = dot(diff, diff);
@@ -286,7 +296,9 @@ void compute_block_origin_dsl(
           const Float3 px = make_float3(fr[i], fg[i], fb[i]);
           const Float t = clamp(dot(px - e0, diff) * inv_l2, 0.0f, 1.0f);
           const Int k = clamp(cast<int>(round(t * 3.0f)), 0, 3);
-          const Float b = lin_w[k];
+          const Float b = ite(k == 0, 0.0f,
+                              ite(k == 1, 1.0f / 3.0f,
+                                  ite(k == 2, 2.0f / 3.0f, 1.0f)));
           const Float a = 1.0f - b;
           a2 += a * a;
           ab += a * b;
@@ -322,12 +334,12 @@ void compute_block_origin_dsl(
       pal_r[1] = unpack_rgb565_r(c1);
       pal_g[1] = unpack_rgb565_g(c1);
       pal_b[1] = unpack_rgb565_b(c1);
-      pal_r[2] = (2 * pal_r[0] + pal_r[1] + 1) / 3;
-      pal_g[2] = (2 * pal_g[0] + pal_g[1] + 1) / 3;
-      pal_b[2] = (2 * pal_b[0] + pal_b[1] + 1) / 3;
-      pal_r[3] = (pal_r[0] + 2 * pal_r[1] + 1) / 3;
-      pal_g[3] = (pal_g[0] + 2 * pal_g[1] + 1) / 3;
-      pal_b[3] = (pal_b[0] + 2 * pal_b[1] + 1) / 3;
+      pal_r[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_r[0]) + cast<uint>(pal_r[1]) + 1u));
+      pal_g[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_g[0]) + cast<uint>(pal_g[1]) + 1u));
+      pal_b[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_b[0]) + cast<uint>(pal_b[1]) + 1u));
+      pal_r[3] = cast<int>(bc_div3_exact(cast<uint>(pal_r[0]) + 2u * cast<uint>(pal_r[1]) + 1u));
+      pal_g[3] = cast<int>(bc_div3_exact(cast<uint>(pal_g[0]) + 2u * cast<uint>(pal_g[1]) + 1u));
+      pal_b[3] = cast<int>(bc_div3_exact(cast<uint>(pal_b[0]) + 2u * cast<uint>(pal_b[1]) + 1u));
 
       UInt indices = 0u;
       $for(i, 16u) {
@@ -512,6 +524,7 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
   _bc1_shader = _device.compile<1>(
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
+        set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
@@ -530,7 +543,8 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
         const UInt2 blk = encode_bc1_rgb_dsl(pr, pg, pb);
         out_blocks.write(gid * 2u + 0u, blk.x);
         out_blocks.write(gid * 2u + 1u, blk.y);
-      });
+      },
+      make_cost_model_option(_device, "vt_gpu_bc1"));
   _has_bc1_shader = true;
 }
 
@@ -541,6 +555,7 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
   _bc3_shader = _device.compile<1>(
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
+        set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
@@ -563,7 +578,8 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
         out_blocks.write(gid * 4u + 1u, a_blk.y);
         out_blocks.write(gid * 4u + 2u, rgb_blk.x);
         out_blocks.write(gid * 4u + 3u, rgb_blk.y);
-      });
+      },
+      make_cost_model_option(_device, "vt_gpu_bc3"));
   _has_bc3_shader = true;
 }
 
@@ -574,6 +590,7 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
   _bc4_shader = _device.compile<1>(
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
+        set_block_size(kBc4BlockSize, 1u, 1u);
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
@@ -590,7 +607,8 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
         const UInt2 blk = encode_bc4_channel_dsl(pr);
         out_blocks.write(gid * 2u + 0u, blk.x);
         out_blocks.write(gid * 2u + 1u, blk.y);
-      });
+      },
+      make_cost_model_option(_device, "vt_gpu_bc4"));
   _has_bc4_shader = true;
 }
 
@@ -601,6 +619,7 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
   _bc5_shader = _device.compile<1>(
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
+        set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
@@ -623,7 +642,8 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
         out_blocks.write(gid * 4u + 1u, blk0.y);
         out_blocks.write(gid * 4u + 2u, blk1.x);
         out_blocks.write(gid * 4u + 3u, blk1.y);
-      });
+      },
+      make_cost_model_option(_device, "vt_gpu_bc5"));
   _has_bc5_shader = true;
 }
 
@@ -956,6 +976,8 @@ bool VtGpuBcCompressor::compress_batch(
     if (!supports_format(j.format) || j.dst == nullptr ||
         j.physical_tile_size < 4u || j.physical_tile_size > 128u ||
         (j.physical_tile_size % 4u) != 0u ||
+        // GPU block-origin math requires a power-of-two tile size (else CPU).
+        (j.physical_tile_size & (j.physical_tile_size - 1u)) != 0u ||
         j.width == 0u || j.height == 0u ||
         j.dst_bytes < vt_tile_format_bytes(j.physical_tile_size, j.format)) {
       return false;

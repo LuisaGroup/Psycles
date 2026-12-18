@@ -1,8 +1,12 @@
 #pragma once
 
+#include <psycles/luisa/cost_model.h>
+
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/device.h>
+
+#include <string_view>
 
 namespace psycles::luisa_backend::detail::vt_clear {
 
@@ -18,7 +22,8 @@ inline auto dispatch(Shader &shader, luisa::compute::Buffer<T> &buffer, luisa::u
 }
 
 template<typename T = luisa::uint>
-inline auto compile(luisa::compute::Device &device) {
+inline auto compile(luisa::compute::Device &device,
+                    std::string_view kernel_name = "vt_clear_buffer") {
   using namespace luisa::compute;
   return device.compile<1>(
       [](BufferVar<T> buf, UInt count) noexcept {
@@ -31,7 +36,8 @@ inline auto compile(luisa::compute::Device &device) {
           $if(count - x <= stride) { $break; };
           x += stride;
         };
-      });
+      },
+      make_cost_model_option(device, kernel_name));
 }
 
 }// namespace psycles::luisa_backend::detail::vt_clear

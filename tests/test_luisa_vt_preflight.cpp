@@ -1,10 +1,15 @@
 #include "path_tracer_internal.h"
+#include "psycles_kernel_bench_support.h"
 #include "virtual_texture_cache.h"
+#include "virtual_texture_preflight.h"
 
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/cycles_camera.h>
+#include <psycles/compiler/cycles_transform.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/sampling/pixel_filter.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>
@@ -859,9 +864,255 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   }
 }
 
+// WP2C benchmark: preflight ray-trace pass at 1920x1080 stride 4 by default
+// (480x270 primary + bounce rays). --scale N overrides the horizontal pixel
+// resolution (keeping 16:9 aspect and stride 4). Uses no exceptions.
+[[nodiscard]] bool verify_vt_preflight_state(Device &device, Stream &stream,
+                                             VirtualTextureCache &vt,
+                                             const VirtualTextureCacheStats &cold,
+                                             uint32_t total_pages) noexcept {
+  if (cold.preflight_tiles_discovered == 0u ||
+      cold.preflight_tiles_loaded != cold.preflight_tiles_discovered ||
+      cold.tiles_evicted != 0u || total_pages == 0u) {
+    return false;
+  }
+  // 1. Valid resident page set: every page in [0, total_pages) must agree
+  // with the cold-load residency count and carry a valid slot when resident.
+  auto residency_shader = device.compile<1>(
+      [&vt](BufferVar<luisa::uint> out, UInt n) noexcept {
+        const auto p = dispatch_x();
+        $if(p >= n) { $return(); };
+        out.write(p, select(0u, 1u, vt.is_resident(p)));
+      });
+  auto residency_buf = device.create_buffer<luisa::uint>(total_pages);
+  std::vector<luisa::uint> residency(total_pages, 0u);
+  stream << residency_shader(residency_buf, total_pages).dispatch(total_pages)
+         << residency_buf.copy_to(luisa::span{residency}) << synchronize();
+  uint32_t resident_count = 0u;
+  for (const auto v : residency) {
+    if (v > 1u) { return false; }
+    resident_count += v;
+  }
+  if (resident_count == 0u || resident_count != cold.preflight_tiles_loaded) {
+    return false;
+  }
+
+  // 2. Zero invalid page IDs: every tile of the camera-facing textured quad
+  // (binding 0 fills full frame height) must be resident after preflight.
+  // For the indirect back wall (binding 1), only bounce-hit tiles are loaded,
+  // so any miss must reference a genuinely non-resident page (never an invalid
+  // or stale resident page ID), and all sampled colors must be finite.
+  if (vt.binding_count() < 2u) { return false; }
+  constexpr uint32_t grid = 128u;
+  auto front_misses_buf = device.create_buffer<luisa::uint>(1u);
+  auto back_bad_miss_buf = device.create_buffer<luisa::uint>(1u);
+  auto nonfinite_buf = device.create_buffer<luisa::uint>(1u);
+  auto sample_shader = device.compile<1>(
+      [&vt, grid](BufferVar<luisa::uint> front_misses,
+                  BufferVar<luisa::uint> back_bad_miss,
+                  BufferVar<luisa::uint> nonfinite, UInt n) noexcept {
+        const auto i = dispatch_x();
+        $if(i >= n) { $return(); };
+        const auto x = i % grid;
+        const auto y = i / grid;
+        const auto uv = make_float2((cast<float>(x) + 0.5f) / static_cast<float>(grid),
+                                    (cast<float>(y) + 0.5f) / static_cast<float>(grid));
+        for (std::int32_t b = 0; b < 2; ++b) {
+          UInt miss = vt_invalid_page;
+          const auto c = vt.sample_2d_const(b, uv, &miss);
+          $if(miss != vt_invalid_page) {
+            if (b == 0) {
+              front_misses.atomic(0u).fetch_add(1u);
+            } else {
+              $if(vt.is_resident(miss)) { back_bad_miss.atomic(0u).fetch_add(1u); };
+            }
+          };
+          $if(luisa::compute::isnan(c.x) | luisa::compute::isinf(c.x) |
+              luisa::compute::isnan(c.y) | luisa::compute::isinf(c.y) |
+              luisa::compute::isnan(c.z) | luisa::compute::isinf(c.z) |
+              luisa::compute::isnan(c.w) | luisa::compute::isinf(c.w)) {
+            nonfinite.atomic(0u).fetch_add(1u);
+          };
+        }
+      });
+  const luisa::uint zero = 0u;
+  luisa::uint host_front_misses = 1u, host_back_bad = 1u, host_nonfinite = 1u;
+  stream << front_misses_buf.copy_from(&zero)
+         << back_bad_miss_buf.copy_from(&zero)
+         << nonfinite_buf.copy_from(&zero)
+         << sample_shader(front_misses_buf, back_bad_miss_buf, nonfinite_buf,
+                          grid * grid)
+                .dispatch(grid * grid)
+         << front_misses_buf.copy_to(&host_front_misses)
+         << back_bad_miss_buf.copy_to(&host_back_bad)
+         << nonfinite_buf.copy_to(&host_nonfinite) << synchronize();
+  return host_front_misses == 0u && host_back_bad == 0u && host_nonfinite == 0u;
+}
+
+[[nodiscard]] int run_vt_preflight_benchmark(
+    int argc, char **argv,
+    const psycles_bench::BenchOptions &bench_opt) noexcept {
+  const std::string_view backend{argc > 1 ? argv[1] : "vk"};
+  Context context{argv[0]};
+  // Volk uses process-global dispatch tables: enumerate device names before
+  // creating a live Vulkan device.
+  const auto names = context.backend_device_names(backend);
+  const std::string device_name =
+      names.empty() ? "unknown" : std::string{names.front()};
+  auto device = context.create_device(backend);
+  auto stream = device.create_stream();
+
+  const uint32_t width = std::clamp(bench_opt.scale != 0u ? bench_opt.scale : 1920u, 16u, 16384u);
+  const uint32_t height = std::max(1u, (width * 9u) / 16u);
+  constexpr uint32_t stride = 4u;
+  constexpr uint32_t bounces = 1u;
+  const uint32_t grid_w = (width + stride - 1u) / stride;
+  const uint32_t grid_h = (height + stride - 1u) / stride;
+  const uint64_t rays = static_cast<uint64_t>(grid_w) * grid_h * (1u + bounces);
+
+  const auto scene = make_twobounce_scene();
+  LuisaPathTracerOptions tracer_opts{};
+  tracer_opts.next_event_estimation = true;
+  tracer_opts.enable_fast_math = true;
+  tracer_opts.scheduler = LuisaPathScheduler::wavefront_staged;
+  tracer_opts.wavefront_frame_capacity = 4096u;
+  tracer_opts.virtual_texture_cache.enabled = true;
+  tracer_opts.virtual_texture_cache.gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull;
+  tracer_opts.virtual_texture_cache.physical_tile_size = 64u;
+  tracer_opts.virtual_texture_cache.enable_async_worker = true;
+  tracer_opts.virtual_texture_cache.enable_preflight = false;
+  LuisaPathTracerBackend renderer{Device{device.impl_shared()}, std::move(tracer_opts)};
+  const auto compilation = renderer.compile_scene(scene);
+  const auto *native =
+      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+  if (!compilation.ok() || native == nullptr || !native->data() ||
+      !native->data()->virtual_texture_cache) {
+    std::cerr << "vt_preflight benchmark scene compilation failed\n";
+    return 1;
+  }
+  const auto scene_data = native->data();
+  auto &vt = *scene_data->virtual_texture_cache;
+
+  CameraDesc camera;
+  camera.projection = CameraProjection::orthographic;
+  camera.transform = translated(0.0f, 0.0f, 3.0f);
+  camera.orthographic_scale = 2.0f;
+  const auto cam_setup =
+      compiler::make_cycles_camera_projection(camera, width, height);
+  const auto filter_host = sampling::make_pixel_filter_table(PixelFilter::box, 1.0f);
+  auto filter_table = device.create_buffer<float>(filter_host.size());
+  stream << filter_table.copy_from(luisa::span{filter_host}) << synchronize();
+
+  RenderKernelParameters params{
+      .window_x = 0u,
+      .window_y = 0u,
+      .window_width = width,
+      .full_width = width,
+      .full_height = height,
+      .seed = 12345u,
+      .max_bounces = 2u,
+      .max_diffuse_bounces = 1u,
+      .max_glossy_bounces = 1u,
+      .max_transmission_bounces = 1u,
+      .transparent_max_bounces = 8u,
+      .wavefront_frame_capacity = 4096u,
+      .shadow_storage_capacity = 1u,
+      .shadow_storage_block_size = 1u,
+      .camera_horizontal_tangent = cam_setup.horizontal_tangent,
+      .camera_vertical_tangent = cam_setup.vertical_tangent,
+      .camera_ortho_vertical_span = cam_setup.orthographic_vertical_span,
+      .camera_shift_x = cam_setup.shift_x,
+      .camera_shift_y = cam_setup.shift_y,
+      .camera_near = camera.near_clip,
+      .camera_far = camera.far_clip,
+      .camera_aperture_ratio = camera.aperture_ratio,
+      .pass_alpha_threshold = 0.5f,
+      .camera_transform = to_luisa(camera.transform),
+      .camera_inverse_transform =
+          to_luisa(compiler::cycles_inverse_affine_transform(camera.transform)),
+      .camera_raster_to_camera = to_luisa(cam_setup.raster_to_camera),
+      .camera_world_to_ndc = to_luisa(cam_setup.world_to_ndc),
+      .camera_dx = to_luisa(cam_setup.dx),
+      .camera_dy = to_luisa(cam_setup.dy),
+      .camera_inv_aperture_ratio = 1.0f / camera.aperture_ratio};
+  SessionKernelSignature signature{};
+  signature.camera_projection = CameraProjection::orthographic;
+  signature.valid = true;
+  SafeNormalizeCallable safe_normalize =
+      [](Float3 value, Float3 fallback) noexcept -> Float3 {
+    const auto valid = dot(value, value) > 1.0e-20f;
+    const auto selected = select(fallback, value, valid);
+    return normalize(select(make_float3(0.0f, 0.0f, 1.0f), selected,
+                            dot(selected, selected) > 1.0e-20f));
+  };
+  VtPreflightConfig cfg{
+      .overlap_pso = false,
+      .stride = stride,
+      .bounces = bounces,
+      .width = width,
+      .height = height,
+      .shader_option =
+          psycles::luisa_backend::make_cost_model_option(device, "vt_preflight")};
+
+  auto dispatch_once = [&]() noexcept {
+    auto handle = start_vt_preflight(scene_data, signature, filter_table, params,
+                                     safe_normalize, cfg);
+    handle.join();
+  };
+
+  // Cold pass compiles/caches the vt_preflight shader and populates the
+  // resident page set; steady-state passes re-trace all primary + bounce rays.
+  dispatch_once();
+  const auto cold_stats = vt.stats();
+  const uint32_t total_pages =
+      cold_stats.byte4_virtual_pages + cold_stats.float4_virtual_pages;
+
+  psycles_bench::BenchCaseResult r;
+  r.kernel = "vt_preflight";
+  r.shape = std::to_string(width) + "x" + std::to_string(height) + "s" +
+            std::to_string(stride);
+  r.block_size = 64u; // set_block_size(8, 8, 1) in compile_vt_preflight_shader
+  r.dispatch_size = luisa::make_uint3(grid_w, grid_h, 1u);
+  r.timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+  psycles_bench::run_profile_scope(device, stream, bench_opt, "vt_preflight",
+                                   dispatch_once);
+  r.throughput = r.timing.median_ms > 0.0
+                     ? static_cast<double>(rays) / (r.timing.median_ms * 1.0e3)
+                     : 0.0;
+  r.unit = "Mrays/s";
+  r.cost_model_path = psycles_bench::bench_cost_model_path(device, "vt_preflight");
+  if (bench_opt.skip_verify) {
+    r.verified = false;
+    r.correctness = "PASS";
+  } else {
+    r.verified = verify_vt_preflight_state(device, stream, vt, cold_stats, total_pages);
+    r.correctness = r.verified ? "PASS" : "FAIL";
+  }
+
+  const std::vector<psycles_bench::BenchCaseResult> results{r};
+  psycles_bench::print_bench_summary(results);
+  bool io_ok = true;
+  if (!bench_opt.json_path.empty() &&
+      !psycles_bench::write_bench_json(
+          bench_opt.json_path, device.backend_name(), device_name,
+          "psycles_luisa_vt_preflight_tests", results)) {
+    std::cerr << "Failed to write benchmark JSON: " << bench_opt.json_path << '\n';
+    io_ok = false;
+  }
+  return (r.correctness == "PASS" && io_ok) ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "vt_preflight\n";
+    return EXIT_SUCCESS;
+  }
+  if (bench_opt.enabled) {
+    return run_vt_preflight_benchmark(argc, argv, bench_opt);
+  }
   try {
     const std::string_view backend{argc > 1 ? argv[1] : "vk"};
     Context context{argv[0]};

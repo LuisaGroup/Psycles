@@ -2,6 +2,7 @@
 
 #include "ray_spatial_order.h"
 
+#include <psycles/luisa/cost_model.h>
 #include <luisa/coro/radix_sort.h>
 #include <luisa/dsl/sugar.h>
 #include <array>
@@ -109,7 +110,11 @@ public:
       _keys[0]->write(x, key);
       _slots[0]->write(x, slot);
     };
-    _prepare = device.compile(prepare, options);
+    if (prepare.function()->name().empty()) {
+      prepare.function()->set_name("shadow_spatial_sort_prepare");
+    }
+    _prepare = device.compile(
+        prepare, with_cost_model_option(device, options, "shadow_spatial_sort_prepare"));
     _prepare.set_name("psycles_shadow_spatial_ray_sort_prepare");
     if (_membership) {
       Kernel1D<unsigned, unsigned> check = [&](UInt upper, UInt kind) {
@@ -129,7 +134,11 @@ public:
           $if(bad) { counts->atomic(first_counter + verification_errors).fetch_add(1u); };
         };
       };
-      _verify = device.compile(check, options);
+      if (check.function()->name().empty()) {
+        check.function()->set_name("shadow_spatial_sort_verify");
+      }
+      _verify = device.compile(
+          check, with_cost_model_option(device, options, "shadow_spatial_sort_verify"));
       _verify.set_name("psycles_shadow_spatial_ray_sort_verify");
     }
     Callable<unsigned(unsigned, Buffer, Buffer)> key =
@@ -137,7 +146,8 @@ public:
     Callable<unsigned(unsigned, Buffer, Buffer)> slot =
         [](UInt x, BufferUInt, BufferUInt slots) { return slots.read(x); };
     _sort = NativeSort{device, capacity, _temporary, &key, &slot, &key, 0u, digits,
-                       0u, high_bit, "psycles_shadow_spatial_ray_sort", false};
+                       0u, high_bit, "psycles_shadow_spatial_ray_sort", false,
+                       with_cost_model_option(device, options, "shadow_spatial_sort_radix")};
     const auto bytes = _keys[0].size_bytes() * 4u + _temporary.bin_buffer.size_bytes() +
                        _temporary.launch_count.size_bytes() + _temporary.hist_buffer.size_bytes() +
                        counter_count * sizeof(unsigned) +

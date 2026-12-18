@@ -11,6 +11,7 @@
 
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/compiler/cycles_transform.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_svm_translator.h>
 
@@ -21,6 +22,8 @@
 #include <set>
 #include <utility>
 
+#include <luisa/core/stl/format.h>
+#include <luisa/core/stl/string.h>
 #include <luisa/dsl/sugar.h>
 #include <luisa/runtime/command_list.h>
 
@@ -538,7 +541,22 @@ MeshDisplacementSceneComponent::build(
             // finite-value contract, but no cross-backend last-bit contract;
             // do not serialize arithmetic merely to freeze an oracle hash.
             shader_options.enable_fast_math = true;
+#ifdef PSYCLES_COST_MODEL_ENABLE
+            // Each work item specializes the inlined SVM graph via its own
+            // active_shader_mask, so multi-mesh scenes need distinct names.
+            const auto cost_model_name =
+                work_items.size() == 1u
+                    ? luisa::string{"displacement_eval"}
+                    : luisa::format(
+                          "displacement_eval_{}", work.geometry_index);
+            evaluate.function()->set_name(cost_model_name);
+            auto shader = scene->device.compile(
+                evaluate,
+                with_cost_model_option(
+                    scene->device, shader_options, cost_model_name));
+#else
             auto shader = scene->device.compile(evaluate, shader_options);
+#endif
             stream
                 << evaluation_buffer.copy_from(luisa::span{evaluations})
                 << shader(

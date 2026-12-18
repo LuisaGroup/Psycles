@@ -17,6 +17,8 @@ option(PSYCLES_ENABLE_USD
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
 option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
+option(PSYCLES_COST_MODEL_ENABLE
+    "Enable LuisaCompute shader cost model JSON output to cost_model/" OFF)
 option(PSYCLES_ENABLE_LUISA_FALLBACK
     "Build LuisaCompute's fallback backend for machines without a GPU backend" ON)
 option(PSYCLES_ENABLE_LUISA_SIMD
@@ -68,6 +70,8 @@ option(PSYCLES_FETCH_LUISA_NEXT
     "Fetch LuisaCompute from its next branch when the bundled submodule is unavailable" OFF)
 set(PSYCLES_LUISA_SUBMODULE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/LuisaCompute")
+set(PSYCLES_LUISA_DIR "" CACHE PATH
+    "LuisaCompute source directory (empty: search third_party/LuisaCompute, then ./LuisaCompute)")
 
 if(PSYCLES_BUILD_TESTS)
     include(CTest)
@@ -350,10 +354,29 @@ if(PSYCLES_ENABLE_LUISA)
     set(LUISA_COMPUTE_USE_SYSTEM_STL ON CACHE BOOL
         "Use system STL for Psycles' LuisaCompute dependency" FORCE)
     set(_psycles_luisa_source_dir "")
-    if(EXISTS "${PSYCLES_LUISA_SUBMODULE_DIR}/CMakeLists.txt")
+    if(NOT "${PSYCLES_LUISA_DIR}" STREQUAL "")
+        get_filename_component(_psycles_luisa_source_dir
+            "${PSYCLES_LUISA_DIR}" ABSOLUTE)
+        if(NOT EXISTS "${_psycles_luisa_source_dir}/CMakeLists.txt")
+            message(FATAL_ERROR
+                "PSYCLES_LUISA_DIR='${PSYCLES_LUISA_DIR}' does not contain "
+                "a LuisaCompute CMakeLists.txt. Point PSYCLES_LUISA_DIR to "
+                "a valid LuisaCompute source tree or leave it empty to "
+                "auto-detect third_party/LuisaCompute or ./LuisaCompute.")
+        endif()
+        message(STATUS
+            "Using LuisaCompute from PSYCLES_LUISA_DIR: "
+            "${_psycles_luisa_source_dir}")
+    elseif(EXISTS "${PSYCLES_LUISA_SUBMODULE_DIR}/CMakeLists.txt")
         set(_psycles_luisa_source_dir "${PSYCLES_LUISA_SUBMODULE_DIR}")
         message(STATUS
             "Using bundled LuisaCompute submodule: "
+            "${_psycles_luisa_source_dir}")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute/CMakeLists.txt")
+        get_filename_component(_psycles_luisa_source_dir
+            "${CMAKE_CURRENT_SOURCE_DIR}/LuisaCompute" ABSOLUTE)
+        message(STATUS
+            "Using LuisaCompute from source-root LuisaCompute: "
             "${_psycles_luisa_source_dir}")
     endif()
 
@@ -437,9 +460,11 @@ if(PSYCLES_ENABLE_LUISA)
     elseif(NOT TARGET luisa::compute AND
            EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitmodules")
         message(FATAL_ERROR
-            "The bundled LuisaCompute submodule is not initialized. Run "
-            "'git submodule update --init --recursive', enable "
-            "PSYCLES_FETCH_LUISA_NEXT, or "
+            "LuisaCompute was not found. Run "
+            "'git submodule update --init --recursive', set "
+            "-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute (or place a "
+            "LuisaCompute checkout/symlink in third_party/LuisaCompute or "
+            "the source root), enable PSYCLES_FETCH_LUISA_NEXT, or "
             "configure with PSYCLES_ENABLE_LUISA=OFF for the contract core.")
     endif()
 
@@ -539,6 +564,10 @@ if(PSYCLES_ENABLE_LUISA)
             $<INSTALL_INTERFACE:include>)
         target_compile_features(psycles_luisa PUBLIC cxx_std_20)
         target_compile_definitions(psycles_luisa PUBLIC PSYCLES_WITH_LUISA=1)
+        if(PSYCLES_COST_MODEL_ENABLE)
+            target_compile_definitions(psycles_luisa PUBLIC PSYCLES_COST_MODEL_ENABLE=1)
+            message(STATUS "Psycles shader cost model output ENABLED (PSYCLES_COST_MODEL_ENABLE=1)")
+        endif()
         target_link_libraries(psycles_luisa PUBLIC
             Psycles::contract
             luisa::compute)

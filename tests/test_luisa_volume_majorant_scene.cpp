@@ -4,6 +4,7 @@
 #include "path_kernel_volume_majorant_provider.h"
 #include "path_tracer_generated_coordinates.h"
 #include "path_tracer_volume_majorant_scene.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/shader_program.h>
@@ -21,7 +22,6 @@
 #include <limits>
 #include <map>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +29,17 @@
 #include <vector>
 
 #include <luisa/luisa-compute.h>
+
+namespace psycles::luisa_backend::detail {
+[[nodiscard]] std::uint32_t volume_majorant_eval_block_size() noexcept;
+[[nodiscard]] VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const luisa::compute::Var<RenderKernelParameters> &parameters,
+    const VolumeStackEntry &entry,
+    const VolumeMajorantGrid &grid,
+    luisa::compute::UInt cell_index,
+    bool grid_in_object_space) noexcept;
+} // namespace psycles::luisa_backend::detail
 
 namespace {
 
@@ -43,7 +54,10 @@ void expect(
     bool condition,
     const std::string &message) {
     if (!condition) {
-        throw std::runtime_error{message};
+        std::cerr
+            << "Volume-majorant scene fixture failure: "
+            << message << '\n';
+        std::exit(EXIT_FAILURE);
     }
 }
 
@@ -1428,27 +1442,260 @@ void run_scene_build(
             std::string{backend});
 }
 
+// Matches the production density-bake kernel in
+// src/luisa/path_tracer_volume_majorant_scene.cpp so pure GPU dispatch
+// timing excludes the host octree reduction and readback inside build().
+[[nodiscard]] auto make_bench_majorant_eval(
+    const std::shared_ptr<LuisaSceneData> &scene) {
+    return Kernel1D{[scene](
+               BufferVar<luisa::float2> output,
+               Var<RenderKernelParameters> parameters,
+               UInt object,
+               UInt shader,
+               Float3 grid_minimum,
+               Float3 grid_maximum,
+               UInt grid_resolution) noexcept {
+        set_block_size(volume_majorant_eval_block_size(), 1u, 1u);
+        const VolumeStackEntry entry{
+            .object = object,
+            .shader = shader,
+            .surface_tag = ~0u,
+            .parameter_block = 0u,
+            .instance_id = ~0u,
+            .sample_method = volume_sample_distance,
+            .valid = true};
+        const VolumeMajorantGrid grid{
+            .minimum = grid_minimum,
+            .maximum = grid_maximum,
+            .object_to_world = make_float4x4(1.0f),
+            .resolution = grid_resolution};
+        const auto extrema = evaluate_volume_majorant_cell_fast(
+            scene, parameters, entry, grid, dispatch_x(), true);
+        output.write(
+            dispatch_x(),
+            make_float2(extrema.minimum, extrema.maximum));
+    }};
+}
+
+[[nodiscard]] bool run_volume_majorant_benchmark(
+    Device &device,
+    Stream &stream,
+    std::string_view backend,
+    std::string_view device_name,
+    const psycles_bench::BenchOptions &bench_opt) {
+    namespace abi = psycles::compiler::cycles_svm;
+    constexpr MaterialId spatial_material{61u};
+    constexpr GeometryId geometry_id{71u};
+    constexpr unsigned spatial_surface_tag = 0u;
+
+    const auto spatial_graph =
+        make_volume_graph(VolumeGraphKind::spatial);
+    ShaderCompiler compiler{make_core_node_registry()};
+    const auto spatial_program = compiler.compile(spatial_graph);
+    if (!spatial_program.ok()) {
+        std::cerr << "Failed to compile benchmark spatial volume graph on "
+                  << backend << '\n';
+        return false;
+    }
+
+    SceneSnapshot snapshot;
+    snapshot.geometries.emplace(
+        geometry_id,
+        TriangleMeshDesc{
+            .name = "scene-majorant benchmark volume",
+            .positions = {{-1.0f, -1.0f, -1.0f},
+                          {1.0f, -1.0f, -1.0f},
+                          {0.0f, 1.0f, 1.0f}},
+            .triangles = {{0u, 1u, 2u}},
+            .material_slots = {spatial_material}});
+    add_instance(
+        snapshot,
+        81u,
+        geometry_id,
+        transform({2.0f, -3.0f, 5.0f}, {0.5f, 0.5f, 0.5f}),
+        {},
+        91u);
+
+    auto scene = std::make_shared<LuisaSceneData>();
+    scene->device = Device{device.impl_shared()};
+    const std::array units{
+        abi::ShaderTableCompileUnit{
+            .shader_index = 37u,
+            .shader = spatial_program.program.get()}};
+    std::vector<abi::KernelObject> objects(92u);
+    objects[91].visibility = abi::PATH_RAY_VISIBILITY_ALL;
+    objects[91].volume_density = 1.0f;
+    objects[91].tfm = {{0.5f, 0, 0, 2}, {0, 0.5f, 0, -3}, {0, 0, 0.5f, 5}};
+    objects[91].itfm = {{2, 0, 0, -4}, {0, 2, 0, 6}, {0, 0, 2, -10}};
+    test_support::initialize_volume_fixture(
+        scene, stream, abi::compile_shader_table(units),
+        objects, std::vector<unsigned>(92u));
+    test_support::volume_generated_fixture(
+        scene, stream,
+        {{{0.5f, 0, 0, 0.5f},
+          {0, 0.5f, 0, 0.5f},
+          {0, 0, 0.5f, 0.5f}}});
+
+    const std::map<MaterialId, VolumeMajorantSceneMaterial> materials{
+        {spatial_material,
+         {.surface_tag = spatial_surface_tag,
+          .parameter_block = 0u,
+          .shader = 37u | cycles_shader_identity::cast_shadow,
+          .has_volume = true,
+          .heterogeneous = true}}};
+    const VolumeMajorantSceneComponent component;
+    const auto plan = component.plan(snapshot, materials);
+    if (!plan.ok() || plan.roots.size() != 1u) {
+        std::cerr << "Benchmark majorant plan failed on " << backend
+                  << ": " << plan.diagnostic << '\n';
+        return false;
+    }
+
+    // Production build emits volume_majorant_eval cost model and validates
+    // conservative hierarchy bounds end-to-end.
+    RenderKernelParameters parameters{};
+    parameters.camera_transform =
+        parameters.camera_inverse_transform = make_float4x4(1.0f);
+    const auto built =
+        component.build(scene, stream, plan, parameters);
+    if (!built.ok() || built.node_count == 0u) {
+        std::cerr << "Benchmark majorant build failed on " << backend
+                  << ": " << built.diagnostic << '\n';
+        return false;
+    }
+    std::vector<VolumeMajorantNodeGpu> nodes(built.node_count);
+    stream << built.runtime->node_buffer.copy_to(luisa::span{nodes})
+           << synchronize();
+    bool hierarchy_valid = nodes[0].sigma_maximum > 0.99f;
+    for (const auto &node : nodes) {
+        hierarchy_valid =
+            hierarchy_valid && std::isfinite(node.sigma_minimum) &&
+            std::isfinite(node.sigma_maximum) &&
+            node.sigma_minimum >= 0.0f &&
+            node.sigma_minimum <= node.sigma_maximum;
+    }
+    if (!hierarchy_valid) {
+        std::cerr << "Production majorant hierarchy extrema invalid on "
+                  << backend << '\n';
+        return false;
+    }
+
+    const auto resolution =
+        std::clamp(bench_opt.scale == 0u ? 64u : bench_opt.scale, 1u, 128u);
+    const auto cells =
+        static_cast<std::uint64_t>(resolution) * resolution * resolution;
+    if (cells > std::numeric_limits<std::uint32_t>::max()) {
+        std::cerr << "Benchmark majorant resolution too large: "
+                  << resolution << '\n';
+        return false;
+    }
+    const auto cell_count = static_cast<std::uint32_t>(cells);
+    auto extrema_buffer = device.create_buffer<luisa::float2>(cell_count);
+    auto bench_kernel = make_bench_majorant_eval(scene);
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+    bench_kernel.function()->set_name("volume_majorant_eval");
+#endif
+    auto shader = psycles_bench::compile_bench_kernel(
+        device, "volume_majorant_eval", std::move(bench_kernel));
+    const auto &root = plan.roots[0u];
+    auto dispatch_once = [&]() noexcept {
+        stream << shader(extrema_buffer,
+                         parameters,
+                         root.object,
+                         root.shader,
+                         root.bounds.minimum,
+                         root.bounds.maximum,
+                         resolution)
+                      .dispatch(cell_count);
+    };
+
+    psycles_bench::BenchCaseResult result;
+    result.kernel = "volume_majorant_eval";
+    result.shape = std::to_string(resolution) + "x" +
+                   std::to_string(resolution) + "x" +
+                   std::to_string(resolution);
+    result.block_size = volume_majorant_eval_block_size();
+    result.dispatch_size = luisa::make_uint3(cell_count, 1u, 1u);
+    result.timing =
+        psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+    psycles_bench::run_profile_scope(
+        device, stream, bench_opt, "volume_majorant_eval", dispatch_once);
+
+    auto ok = true;
+    if (!bench_opt.skip_verify) {
+        luisa::vector<luisa::float2> readback(cell_count);
+        stream << extrema_buffer.copy_to(luisa::span{readback})
+               << synchronize();
+        bool positive = false;
+        for (const auto &e : readback) {
+            if (!std::isfinite(e.x) || !std::isfinite(e.y) ||
+                e.x < 0.0f || e.x > e.y) {
+                ok = false;
+                break;
+            }
+            positive = positive || e.y > 0.0f;
+        }
+        ok = ok && positive;
+    }
+    result.verified = !bench_opt.skip_verify && ok;
+    result.correctness = ok ? "PASS" : "FAIL";
+    const double ms = std::max(result.timing.median_ms, 1.0e-9);
+    result.throughput = static_cast<double>(cell_count) / (ms * 1.0e-3) / 1.0e6;
+    result.unit = "Mcells/s";
+    result.cost_model_path =
+        psycles_bench::bench_cost_model_path(device, "volume_majorant_eval");
+    if (!ok) {
+        std::cerr << "volume_majorant_eval verification failed on "
+                  << backend << '\n';
+    }
+
+    const std::vector<psycles_bench::BenchCaseResult> results{result};
+    psycles_bench::print_bench_summary(results);
+    bool json_ok = true;
+    if (!bench_opt.json_path.empty()) {
+        json_ok = psycles_bench::write_bench_json(
+            bench_opt.json_path, backend, device_name,
+            "psycles_luisa_volume_majorant_scene_tests", results);
+        if (!json_ok) {
+            std::cerr << "Failed to write benchmark JSON to "
+                      << bench_opt.json_path << '\n';
+        }
+    }
+    return ok && json_ok;
+}
+
 }// namespace
 
 int main(int argc, char **argv) {
-    try {
-        const auto backend =
-            std::string_view{
-                argc > 1
-                    ? argv[1]
-                    : "fallback"};
-        test_scene_plan();
-        test_flatten_contract();
-        run_scene_build(backend, argv[0]);
-        std::cout
-            << "All current-Cycles volume-majorant "
-               "scene resource fixtures passed on "
-            << backend << ".\n";
+    const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+    if (bench_opt.list_only) {
+        std::cout << "volume_majorant_eval\n";
         return EXIT_SUCCESS;
-    } catch (const std::exception &error) {
-        std::cerr
-            << "Volume-majorant scene fixture failure: "
-            << error.what() << '\n';
-        return EXIT_FAILURE;
     }
+    const auto backend =
+        std::string_view{
+            argc > 1
+                ? argv[1]
+                : "fallback"};
+    if (bench_opt.enabled) {
+        Context context{argv[0]};
+        const auto names = context.backend_device_names(backend);
+        auto device = context.create_device(backend);
+        auto stream = device.create_stream();
+        const auto device_name =
+            names.empty() ? std::string_view{"unknown"}
+                          : std::string_view{names.front().c_str(), names.front().size()};
+        return run_volume_majorant_benchmark(
+                   device, stream, backend, device_name, bench_opt)
+                   ? EXIT_SUCCESS
+                   : EXIT_FAILURE;
+    }
+    test_scene_plan();
+    test_flatten_contract();
+    run_scene_build(backend, argv[0]);
+    std::cout
+        << "All current-Cycles volume-majorant "
+           "scene resource fixtures passed on "
+        << backend << ".\n";
+    return EXIT_SUCCESS;
 }

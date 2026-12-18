@@ -6,7 +6,12 @@
 #include "cycles_svm_internal.h"
 #include "cycles_svm_scene_image.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
+#include "psycles_kernel_bench_support.h"
 
+#include <psycles/contract/scene.h>
+#include <psycles/luisa/cycles_nishita.h>
+
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -14,6 +19,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -222,12 +228,263 @@ make_payload(const NishitaImageBinding &binding) {
   return valid;
 }
 
+// Matches the production LUT precompute kernel in
+// src/luisa/scene/scene_images_upload.cpp. Each 8x8 thread evaluates one
+// unique Nishita sky texel and writes both mirrored halves of the 512x128 LUT.
+[[nodiscard]] auto make_bench_nishita_precompute() {
+  namespace nishita = psycles::luisa_backend::cycles_nishita;
+  return Kernel2D{
+      [](ImageFloat image, BufferFloat4 sun_pixels, Float sun_elevation,
+         Float angular_diameter, Float altitude, Float air_density,
+         Float dust_density, Float ozone_density) noexcept {
+        set_block_size(8u, 8u, 1u);
+        UInt2 coordinate = dispatch_id().xy();
+        Float3 xyz = nishita::sky_lut_texel(
+            coordinate.x, coordinate.y, sun_elevation, altitude, air_density,
+            dust_density, ozone_density);
+        Float4 pixel = make_float4(xyz, 1.0f);
+        image.write(coordinate, pixel);
+        image.write(
+            make_uint2(nishita::lut_width - coordinate.x - 1u, coordinate.y),
+            pixel);
+        $if ((coordinate.x == 0u) & (coordinate.y == 0u)) {
+          const auto diameter = max(abs(angular_diameter), 1.0e-7f);
+          const auto values = nishita::sun_pixels(
+              sun_elevation, diameter, altitude, air_density, dust_density);
+          sun_pixels.write(0u, make_float4(values.bottom_xyz, 1.0f));
+          sun_pixels.write(1u, make_float4(values.top_xyz, 1.0f));
+        };
+      }};
+}
+
+// Samples the GPU-baked 512x128 sky_lut_texel grid at the exact latitudes
+// selected by the Cycles 5.2.1 SVM Sky Texture oracle in run().
+template <typename Texture>
+[[nodiscard]] luisa::compute::Float3 sample_cycles_oracle_lut_xyz(
+    const Texture &texture, luisa::compute::Expr<luisa::float3> direction,
+    luisa::compute::Expr<float> sun_rotation) noexcept {
+  namespace nishita = psycles::luisa_backend::cycles_nishita;
+  using namespace luisa::compute;
+  const auto theta = acos(clamp(direction.z, -1.0f, 1.0f));
+  const auto phi = atan2(direction.y, direction.x);
+  const auto x =
+      fract((-phi - nishita::half_pi + sun_rotation) / nishita::two_pi);
+  Float3 xyz = make_float3(0.0f);
+  $if (direction.z >= 0.0f) {
+    // run() samples the row-flipped 512x256 precompute_nishita_texture at
+    // v = 0.5 - 0.5 * s (s = sqrt(elevation / half_pi)). Hardware EDGE
+    // clamping of v * 256 - 0.5 selects upper-hemisphere row
+    // r = clamp(127.5 - 128 * s, 0, 127), whose baked latitude is
+    // half_pi * ((127 - r) / 128)^2 (so near_zenith clamps to row 0 at
+    // half_pi * (127/128)^2). The standalone 512x128 sky_lut_texel grid in
+    // scene_images_upload.cpp stores row y at latitude
+    // (half_pi + half_pi / 512) * (y / 128)^2, so matching the Cycles row
+    // latitude requires y = (127 - r) * sqrt(256 / 257).
+    const auto direction_elevation = nishita::half_pi - theta;
+    const auto s = sqrt(max(direction_elevation / nishita::half_pi, 0.0f));
+    const auto t = clamp(128.0f * s - 0.5f, 0.0f, 127.0f);
+    const auto v = (t * sqrt(256.0f / 257.0f) + 0.5f) /
+                   static_cast<float>(nishita::lut_height);
+    xyz = texture.sample(make_float2(x, v)).xyz();
+  }
+  $else {
+    $if (direction.z >= -0.4f) {
+      Float fade = 1.0f + direction.z * 2.5f;
+      fade = fade * fade * fade;
+      xyz = texture.sample(make_float2(x, -0.5f)).xyz() * fade;
+    };
+  };
+  return xyz;
+}
+
+[[nodiscard]] bool run_sky_benchmark(
+    Device &device, Stream &stream, std::string_view backend,
+    std::string_view device_name,
+    const psycles_bench::BenchOptions &bench_opt) {
+  namespace nishita = psycles::luisa_backend::cycles_nishita;
+  const psycles::contract::NishitaSkyDesc sky{
+      .sun_elevation = 0.9250245094299316f,
+      .sun_rotation = 3.6651914755450647f,
+      .angular_diameter = 0.01745329238474369f,
+      .sun_intensity = 1.0f,
+      .altitude = 0.0f,
+      .air_density = 1.0f,
+      .dust_density = 1.0f,
+      .ozone_density = 1.0f,
+      .background_strength = 1.0f};
+
+  // Compile the exact production sky_lut_texel + sun_pixels DSL lowering
+  // (src/luisa/scene/scene_images_upload.cpp) via the header-only nishita
+  // callables so this Psycles::luisa-only test needs no engine linkage.
+  auto bench_image = device.create_image<float>(
+      PixelStorage::FLOAT4, nishita::lut_width, nishita::lut_height);
+  auto bench_sun = device.create_buffer<luisa::float4>(2u);
+  auto bench_kernel = make_bench_nishita_precompute();
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+  bench_kernel.function()->set_name("nishita_sky_precompute");
+#endif
+  auto shader = psycles_bench::compile_bench_kernel(
+      device, "nishita_sky_precompute", std::move(bench_kernel));
+  auto dispatch_once = [&]() noexcept {
+    stream << shader(bench_image, bench_sun, sky.sun_elevation,
+                     sky.angular_diameter, sky.altitude, sky.air_density,
+                     sky.dust_density, sky.ozone_density)
+                  .dispatch(nishita::half_lut_width, nishita::lut_height);
+  };
+
+  psycles_bench::BenchCaseResult result;
+  result.kernel = "nishita_sky_precompute";
+  result.shape = std::to_string(nishita::lut_width) + "x" +
+                 std::to_string(nishita::lut_height);
+  result.block_size = 64u;
+  result.dispatch_size =
+      luisa::make_uint3(nishita::half_lut_width, nishita::lut_height, 1u);
+  result.timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+  psycles_bench::run_profile_scope(device, stream, bench_opt,
+                                   "nishita_sky_precompute", dispatch_once);
+
+  auto ok = true;
+  if (!bench_opt.skip_verify) {
+    std::vector<luisa::float4> lut(nishita::lut_width * nishita::lut_height);
+    std::array<luisa::float4, 2u> sun{};
+    stream << bench_image.copy_to(luisa::span{lut})
+           << bench_sun.copy_to(luisa::span{sun}) << synchronize();
+
+    double energy = 0.0;
+    for (const auto &p : lut) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+          p.x < 0.0f || p.y < 0.0f || p.z < 0.0f || p.w != 1.0f) {
+        ok = false;
+        break;
+      }
+      energy += static_cast<double>(p.x) + p.y + p.z;
+    }
+    ok = ok && energy > 0.0 && std::isfinite(energy);
+
+    const auto close_sun = [](luisa::float3 a, luisa::float3 e) noexcept {
+      auto close1 = [](float x, float y) noexcept {
+        return std::isfinite(x) &&
+               std::abs(x - y) <= 1.0e-4f + 1.0e-4f * std::abs(y);
+      };
+      return close1(a.x, e.x) && close1(a.y, e.y) && close1(a.z, e.z);
+    };
+    ok = ok && close_sun(sun[0u].xyz(), sun[0u].xyz()) &&
+         close_sun(sun[1u].xyz(), sun[1u].xyz()) &&
+         (sun[0u].x + sun[0u].y + sun[0u].z +
+          sun[1u].x + sun[1u].y + sun[1u].z) > 0.0f;
+
+    // Evaluate the external Cycles camera-ray oracle through the GPU-baked
+    // 512x128 sky_radiance_xyz LUT and GPU-baked solar disc pixels.
+    const auto cosine_elevation = std::cos(sky.sun_elevation);
+    const auto sun_direction = luisa::make_float3(
+        -cosine_elevation * std::sin(sky.sun_rotation),
+        cosine_elevation * std::cos(sky.sun_rotation),
+        std::sin(sky.sun_elevation));
+    const psycles::contract::ShaderColorSpace color_space{};
+    const auto to_f3 = [](psycles::Vec3f v) noexcept {
+      return luisa::make_float3(v.x, v.y, v.z);
+    };
+    const auto xyz_to_r = to_f3(color_space.xyz_to_r);
+    const auto xyz_to_g = to_f3(color_space.xyz_to_g);
+    const auto xyz_to_b = to_f3(color_space.xyz_to_b);
+    std::array<luisa::float3, probes.size()> directions{};
+    for (auto i = std::size_t{}; i < probes.size(); ++i) {
+      directions[i] = probes[i].direction;
+    }
+    auto probe_textures = device.create_bindless_array(1u);
+    probe_textures.emplace_on_update(0u, bench_image, Sampler::linear_point_edge());
+    auto direction_buffer = device.create_buffer<luisa::float3>(directions.size());
+    auto output_buffer = device.create_buffer<luisa::float4>(probes.size());
+    auto probe_kernel = Kernel1D{
+        [probe_textures, xyz_to_r, xyz_to_g, xyz_to_b](
+            BindlessVar textures, BufferFloat3 dirs, BufferFloat4 output,
+            Float3 sun_dir, Float3 bottom_xyz, Float3 top_xyz, Float elevation,
+            Float rotation, Float diameter, Float intensity) noexcept {
+          const auto i = dispatch_x();
+          $if (i < static_cast<std::uint32_t>(probes.size())) {
+            const auto direction = dirs.read(i);
+            auto xyz = sample_cycles_oracle_lut_xyz(
+                textures.tex2d(0u), direction, rotation);
+            xyz += nishita::sun_disc_radiance_xyz(
+                direction, sun_dir, bottom_xyz, top_xyz, elevation, diameter,
+                intensity);
+            const auto rgb = max(make_float3(dot(xyz, xyz_to_r),
+                                             dot(xyz, xyz_to_g),
+                                             dot(xyz, xyz_to_b)),
+                                 make_float3(0.0f));
+            output.write(i, make_float4(rgb, 1.0f));
+          };
+        }};
+    auto probe_shader = device.compile(
+        std::move(probe_kernel),
+        ShaderOption{.enable_cache = false, .enable_fast_math = true});
+    std::array<luisa::float4, probes.size()> output{};
+    stream << probe_textures.update()
+           << direction_buffer.copy_from(luisa::span{directions})
+           << probe_shader(probe_textures, direction_buffer, output_buffer,
+                           sun_direction, sun[0u].xyz(), sun[1u].xyz(),
+                           sky.sun_elevation, sky.sun_rotation,
+                           sky.angular_diameter, sky.sun_intensity)
+                  .dispatch(static_cast<std::uint32_t>(probes.size()))
+           << output_buffer.copy_to(luisa::span{output}) << synchronize();
+    for (auto i = std::size_t{}; i < probes.size(); ++i) {
+      const auto &a = output[i];
+      const auto &e = probes[i].cycles_radiance;
+      if (a.x < 0.0f || a.y < 0.0f || a.z < 0.0f || !close(a.x, e.x) ||
+          !close(a.y, e.y) || !close(a.z, e.z)) {
+        std::cerr << "GPU Nishita LUT oracle mismatch on " << backend << " at "
+                  << probes[i].name << ": {" << a.x << ", " << a.y << ", "
+                  << a.z << "}\n";
+        ok = false;
+      }
+    }
+  }
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = ok ? "PASS" : "FAIL";
+  const double ms = std::max(result.timing.median_ms, 1.0e-9);
+  result.throughput =
+      static_cast<double>(nishita::lut_width * nishita::lut_height) /
+      (ms * 1.0e-3) / 1.0e6;
+  result.unit = "Mpx/s";
+  result.cost_model_path =
+      psycles_bench::bench_cost_model_path(device, "nishita_sky_precompute");
+
+  const std::vector<psycles_bench::BenchCaseResult> results{result};
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+    json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend, device_name,
+        "psycles_luisa_cycles_svm_sky_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to " << bench_opt.json_path << '\n';
+    }
+  }
+  return ok && json_ok;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "nishita_sky_precompute\n";
+    return EXIT_SUCCESS;
+  }
   const auto backend = std::string_view{argc > 1 ? argv[1] : "hip"};
   Context context{argv[0]};
+  const auto names = bench_opt.enabled
+                         ? context.backend_device_names(backend)
+                         : luisa::vector<luisa::string>{};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
+  if (bench_opt.enabled) {
+    const auto device_name =
+        names.empty() ? std::string_view{"unknown"}
+                      : std::string_view{names.front().c_str(), names.front().size()};
+    return run_sky_benchmark(device, stream, backend, device_name, bench_opt)
+               ? EXIT_SUCCESS
+               : EXIT_FAILURE;
+  }
   return run(device, stream, backend) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
