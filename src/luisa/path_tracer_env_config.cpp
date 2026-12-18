@@ -47,6 +47,28 @@ template <typename T>
   return value;
 }
 
+// Tri-state feature toggle: `off`/`0` -> Off, `auto` -> Auto, `on`/`1` -> On.
+[[nodiscard]] std::optional<FeatureToggle>
+parse_env_feature_toggle(const char *name) noexcept {
+  const char *raw = std::getenv(name);
+  if (raw == nullptr || *raw == '\0') {
+    return std::nullopt;
+  }
+  const std::string_view v{raw};
+  if (v == "0" || v == "false" || v == "FALSE" || v == "off" || v == "OFF" ||
+      v == "no" || v == "NO") {
+    return FeatureToggle::Off;
+  }
+  if (v == "auto" || v == "AUTO" || v == "Auto") {
+    return FeatureToggle::Auto;
+  }
+  if (v == "1" || v == "true" || v == "TRUE" || v == "on" || v == "ON" ||
+      v == "yes" || v == "YES") {
+    return FeatureToggle::On;
+  }
+  return std::nullopt;
+}
+
 [[nodiscard]] std::optional<float> parse_env_float(const char *name) noexcept {
   const char *raw = std::getenv(name);
   if (raw == nullptr || *raw == '\0') {
@@ -482,6 +504,27 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   if (const auto v = parse_env_bool("PSYCLES_PRINT_RENDER_UTILIZATION")) {
     t.print_render_utilization = *v;
   }
+  // Plan 2A device-feature overrides. All toggles stay Off unless requested.
+  auto &features = t.device_features;
+  if (const auto v = parse_env_bool("PSYCLES_PRINT_DEVICE_FEATURES")) {
+    features.print_device_features = *v;
+  }
+  auto apply_feature_toggle = [&](const char *env_name,
+                                  FeatureToggle &dst) noexcept {
+    if (const auto toggle = parse_env_feature_toggle(env_name)) {
+      dst = *toggle;
+    }
+  };
+  apply_feature_toggle("PSYCLES_CUDA_SIN_2PI", features.shader_sin_2pi);
+  apply_feature_toggle("PSYCLES_CUDA_PREFETCH_L2", features.prefetch_l2);
+  // PSYCLES_CUDA_STREAM_MEM_OP drives the CUDA 13.5 atomic-reduction stream
+  // memory operations (`CU_STREAM_MEM_OP_ATOMIC_REDUCTION`).
+  apply_feature_toggle("PSYCLES_CUDA_STREAM_MEM_OP",
+                       features.stream_mem_op_atomic);
+  apply_feature_toggle("PSYCLES_CUDA_MEMCPY_ATTRS",
+                       features.memcpy_attributes);
+  apply_feature_toggle("PSYCLES_CUDA_GRAPH_RECAPTURE",
+                       features.graph_recapture);
 }
 
 void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {

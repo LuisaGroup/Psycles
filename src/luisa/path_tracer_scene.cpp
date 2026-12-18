@@ -73,6 +73,15 @@ CompiledSceneDataResult compile_scene_data(
     auto &data = state.data;
     data->device = luisa::compute::Device{device.impl_shared()};
     data->tuning = options.tuning;
+    // Probe once per scene compile; every host/JIT branch reads this resolved
+    // capability set instead of branching on the backend name.
+    data->device_features =
+        query_device_features(data->device, data->tuning.device_features);
+    if (data->tuning.device_features.print_device_features) {
+      LUISA_INFO("Psycles device features: {}",
+                 format_device_features(data->device_features,
+                                        data->device.backend_name()));
+    }
     const std::uint32_t eff_aniso =
         (options.virtual_texture_cache.enabled &&
          options.virtual_texture_cache.ptex_max_anisotropy != 8u)

@@ -1,0 +1,185 @@
+/* SPDX-FileCopyrightText: 2026 Psycles Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#if !defined(PSYCLES_WITH_LUISA)
+#error "Include <psycles/luisa/device_features.h> through the Psycles::luisa target."
+#endif
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+#include <luisa/runtime/device.h>
+#include <luisa/runtime/rhi/cuda_capabilities.h>
+#include <luisa/runtime/rhi/dstorage.h>
+
+#include <psycles/luisa/device_execution.h>
+
+namespace psycles::luisa_backend {
+
+// Tri-state user tuning override for A/B experiments. `Auto` enables a feature
+// whenever the runtime capability probe reports it; `Off` keeps the portable
+// fallback path even on capable hardware; `On` records the explicit request but
+// never overrides an unsupported hardware/backend probe: a high-tier path only
+// activates when it is both requested and probed supported
+// (psycles_plans/fallback_plan.md section 6.3 rule 2).
+enum class FeatureToggle : std::uint8_t {
+  Auto = 0,
+  Off = 1,
+  On = 2,
+};
+
+// Host-side tuning overrides for the Plan 2A CUDA-only host branches. All
+// toggles default to `Off` (opt-in until each feature passes its parity and
+// benchmark gates), so the default behavior is unchanged.
+struct DeviceFeatureOverrides {
+  FeatureToggle shader_sin_2pi{FeatureToggle::Off};
+  FeatureToggle prefetch_l2{FeatureToggle::Off};
+  FeatureToggle stream_mem_op_atomic{FeatureToggle::Off};
+  FeatureToggle memcpy_attributes{FeatureToggle::Off};
+  FeatureToggle graph_recapture{FeatureToggle::Off};
+  FeatureToggle cluster_launch{FeatureToggle::Off};
+  FeatureToggle cuda_tile{FeatureToggle::Off};
+  FeatureToggle green_context{FeatureToggle::Off};
+  // Diagnostics: log the resolved DeviceFeatureSet at scene/session init.
+  bool print_device_features{false};
+};
+
+// Pure host probe inputs. Separated from the live `Device` so synthetic tier
+// matrices (old driver / old arch / non-CUDA / upload-only DStorage) can be
+// unit-tested without hardware.
+struct DeviceFeatureProbeInputs {
+  luisa::optional<luisa::compute::CudaCapabilities> cuda_caps;
+  detail::ExecutionPolicy execution_policy{};
+  std::uint32_t warp_size{1u};
+  bool has_pdl_ext{false};
+  bool pdl_supported{false};
+  bool has_cuda_graph_ext{false};
+  bool graph_recapture_supported{false};
+  bool graph_node_params_supported{false};
+  bool graph_host_func_sync_mode_supported{false};
+  bool has_pinned_memory_ext{false};
+  bool has_tex_compress_ext{false};
+  luisa::compute::DStorageCapabilities dstorage_caps{};
+};
+
+// Resolved capability set computed once per scene/session and read by every
+// host/JIT branch. `probed_*` records what the runtime probes reported;
+// the unprefixed booleans are the active policy (`probed && enabled`).
+struct DeviceFeatureSet {
+  // Raw tier/probe telemetry.
+  std::uint32_t compute_capability{0u};
+  std::int32_t driver_version{0};
+  std::int32_t nvrtc_version{0};
+  std::uint32_t warp_size{1u};
+  std::uint32_t locality_domains{0u};
+  std::uint32_t max_oversized_shared_memory_per_block{0u};
+  bool is_gpu{false};
+  bool is_cpu{false};
+  bool is_vector_cpu{false};
+
+  // Probed capability bits.
+  bool probed_shader_sin_2pi{false};
+  bool probed_elect_sync{false};
+  bool probed_prefetch_l2{false};
+  bool probed_set_max_nreg{false};
+  bool probed_pdl{false};
+  bool probed_cluster_launch{false};
+  bool probed_portable_cluster_size_mode{false};
+  bool probed_shared_memory_mode{false};
+  bool probed_stream_mem_op{false};
+  bool probed_stream_mem_op_atomic{false};
+  bool probed_memcpy_attributes{false};
+  bool probed_graph_recapture{false};
+  bool probed_graph_node_params{false};
+  bool probed_graph_host_func_sync_mode{false};
+  bool probed_green_context{false};
+  bool probed_cig_d3d12{false};
+  bool probed_cig_vulkan{false};
+  bool probed_cuda_tile{false};
+  bool has_pinned_memory_ext{false};
+  bool has_tex_compress_ext{false};
+  bool has_cuda_graph_ext{false};
+
+  // Resolved active policy bits (`probed && enabled_by_policy`).
+  bool shader_sin_2pi{false};
+  bool elect_sync{false};
+  bool prefetch_l2{false};
+  bool set_max_nreg{false};
+  bool pdl{false};
+  bool cluster_launch{false};
+  bool portable_cluster_size_mode{false};
+  bool shared_memory_mode{false};
+  bool stream_mem_op{false};
+  bool stream_mem_op_atomic{false};
+  bool memcpy_attributes{false};
+  bool graph_recapture{false};
+  bool graph_node_params{false};
+  bool graph_host_func_sync_mode{false};
+  bool green_context{false};
+  bool cuda_tile{false};
+
+  // DirectStorage runtime capabilities (psycles_plans/dstorage.md section 5.1).
+  bool dstorage_upload{false};
+  bool dstorage_download{false};
+  bool dstorage_host_allocation{false};
+  bool dstorage_upload_host_staged_io{false};
+  bool dstorage_zero_copy_host_download{false};
+  bool dstorage_external_host_download{false};
+  bool dstorage_sparse_download{false};
+  bool dstorage_multi_subresource{false};
+  bool dstorage_multi_subresource_download{false};
+  std::uint32_t dstorage_preferred_texture_row_pitch{1u};
+  std::uint32_t dstorage_host_memory_alignment{1u};
+  std::uint32_t dstorage_upload_file_offset_alignment{1u};
+  std::uint32_t dstorage_download_device_offset_alignment{1u};
+};
+
+// Human-readable single-line capability dump for PSYCLES_PRINT_DEVICE_FEATURES
+// and test logs. `backend_label` is a diagnostic label only; callers must
+// never branch on it.
+[[nodiscard]] std::string
+format_device_features(const DeviceFeatureSet &features,
+                       std::string_view backend_label = {});
+
+// Pure host resolver: applies the probe results and tuning overrides to the
+// conservative fallback policy. Safe to call without any graphics device.
+[[nodiscard]] DeviceFeatureSet
+resolve_device_features(
+    const DeviceFeatureProbeInputs &inputs,
+    const DeviceFeatureOverrides &overrides = {}) noexcept;
+
+// Live device probe: collects CudaCapabilities, execution policy, warp size,
+// extension capabilities and DirectStorage capabilities from `device` and
+// resolves them. Branches only on capability probes, never on backend names.
+[[nodiscard]] DeviceFeatureSet
+query_device_features(luisa::compute::Device &device,
+                      const DeviceFeatureOverrides &overrides = {}) noexcept;
+
+// Thread-local active feature set installed while recording a kernel. Before
+// any guard is entered, the conservative default (every optional feature off)
+// is returned.
+[[nodiscard]] const DeviceFeatureSet &active_device_features() noexcept;
+
+class ScopedDeviceFeaturesGuard final {
+private:
+  const DeviceFeatureSet *_previous{nullptr};
+
+public:
+  explicit ScopedDeviceFeaturesGuard(const DeviceFeatureSet &features) noexcept;
+  ~ScopedDeviceFeaturesGuard() noexcept;
+  ScopedDeviceFeaturesGuard(const ScopedDeviceFeaturesGuard &) = delete;
+  ScopedDeviceFeaturesGuard &
+  operator=(const ScopedDeviceFeaturesGuard &) = delete;
+};
+
+// Double protection in front of Luisa's compile-time `unsupported(...)` stubs:
+// recording a CUDA-only operation while its feature flag is false fails
+// loudly instead of silently emitting a command another backend would reject.
+void assert_cuda_only_feature_allowed(bool feature_flag,
+                                      const char *feature_name) noexcept;
+
+} // namespace psycles::luisa_backend

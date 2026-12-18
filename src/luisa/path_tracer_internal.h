@@ -436,6 +436,8 @@ struct SceneDeltaHostState;
 struct LuisaSceneData {
     luisa::compute::Device device;
     RenderTuningConfig tuning{};
+    // Resolved once at scene compile; every host/JIT branch reads this object.
+    DeviceFeatureSet device_features{};
     std::uint64_t ooc_post_geometry_reserve{1536ull << 20u};
     std::uint64_t revision{};
     std::uint64_t blas_build_count{0u};

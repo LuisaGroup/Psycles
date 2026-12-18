@@ -800,6 +800,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelExecutorConfig &config) {
     const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         config.tuning.native_sfu_fast_math};
+    const ScopedDeviceFeaturesGuard device_features_guard{
+        path.device_features};
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =

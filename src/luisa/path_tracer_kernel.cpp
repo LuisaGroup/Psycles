@@ -577,7 +577,9 @@ void LuisaRenderSession::initialize_executor(
         .caustics_method = signature.caustics_method,
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
-        .transparent_background = signature.transparent_background};
+        .transparent_background = signature.transparent_background,
+        .device_features =
+            _scene ? _scene->device_features : DeviceFeatureSet{}};
 
     PathKernelExecutorConfig executor_config{
         .scheduler = _options.scheduler,

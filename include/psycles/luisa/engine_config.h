@@ -14,6 +14,8 @@
 #include <optional>
 #include <string>
 
+#include <psycles/luisa/device_features.h>
+
 namespace psycles::luisa_backend {
 
 enum class LuisaSvmBackendMode : std::uint8_t {
@@ -102,6 +104,10 @@ struct RenderTuningConfig {
   bool print_render_utilization{false};
   bool svm_jit_max_shaders_explicit{false};
   std::string cost_model_dir{};
+
+  // Plan 2A host-branch tuning overrides. Every toggle defaults to `Off`, so
+  // the portable fallback path is recorded unless explicitly requested.
+  DeviceFeatureOverrides device_features{};
 };
 
 } // namespace psycles::luisa_backend

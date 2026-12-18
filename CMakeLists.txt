@@ -550,6 +550,7 @@ if(PSYCLES_ENABLE_LUISA)
             psycles_luisa
             STATIC
             ${PSYCLES_LUISA_SOURCES})
+        target_sources(psycles_luisa PRIVATE src/luisa/device_features.cpp)
         # The Luisa DSL archive is linked exclusively into psycles_engine,
         # which is a shared library when BUILD_SHARED_LIBS is enabled. Keep
         # every object in the archive position-independent; in particular,
@@ -732,6 +733,16 @@ if(PSYCLES_ENABLE_LUISA)
                     luisa_multi_session_isolation
                 LIBRARIES
                     Psycles::engine)
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_device_features_tests
+                SOURCE
+                    tests/test_luisa_device_features.cpp
+                TEST_STEM
+                    luisa_device_features
+                LIBRARIES
+                    Psycles::luisa)
 
             psycles_add_luisa_backend_test(
                 TARGET

@@ -151,6 +151,9 @@ struct PathKernelConfig {
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     bool transparent_background{true};
+    // Resolved device capabilities for this recording. Host/JIT branches read
+    // only these booleans; kernel code never re-probes.
+    DeviceFeatureSet device_features{};
 
     [[nodiscard]] bool is_spectral() const noexcept {
         return spectrum && spectrum->is_spectral();
