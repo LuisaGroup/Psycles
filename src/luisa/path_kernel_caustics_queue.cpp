@@ -1,6 +1,7 @@
 #include "path_kernel_caustics_queue.h"
 
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/device_features.h>
 
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
@@ -43,6 +44,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_cache;
   std::shared_ptr<OocInstancePartitionCache> _partition_cache;
+  DeviceFeatureSet _device_features{};
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
   std::uint32_t _task_stride_bytes{};
@@ -88,11 +90,13 @@ public:
                     std::shared_ptr<OocInstancePartitionCache> partition_cache,
                     std::uint32_t capacity, std::uint32_t execution_block_size,
                     const ShaderOption &shader_option,
-                    std::span<const std::string_view> producer_continuations) noexcept
+                    std::span<const std::string_view> producer_continuations,
+                    const DeviceFeatureSet &device_features) noexcept
       : _evaluator{std::move(evaluator)},
         _vt_cache{std::move(vt_cache)},
         _ooc_cache{std::move(ooc_cache)},
         _partition_cache{std::move(partition_cache)},
+        _device_features{device_features},
         _capacity{capacity},
         _warp_size{device.compute_warp_size()},
         _task_stride_bytes{compute_task_stride(_evaluator)},
@@ -286,7 +290,13 @@ public:
 
   void encode_reset(Stream &, CommandList &commands) noexcept override {
     _host_count = 0u;
-    commands << _clear_count().dispatch(1u);
+    const CounterWriteSlot slots[3]{{_count.handle(), 0u, 0u},
+                                    {_count.handle(), sizeof(luisa::uint), 0u},
+                                    {_count.handle(), 2u * sizeof(luisa::uint), 0u}};
+    if (!try_append_cuda_write_u32_slots(commands, _device_features,
+                                         luisa::span{slots, 3u})) {
+      commands << _clear_count().dispatch(1u);
+    }
   }
 
   void enqueue_count_readback(Stream &stream) noexcept override {
@@ -363,8 +373,12 @@ public:
         auto *idx_in = &_retry_idx_a;
         auto *idx_out = &_retry_idx_b;
         std::uint32_t retry_count = 0u;
-        commands << _clear_count_slot(2u).dispatch(1u)
-                 << _consumer(combined, light_passes, volume_guiding_raw,
+        if (!try_append_cuda_write_u32_slot(commands, _device_features,
+                                            _count.handle(),
+                                            2u * sizeof(luisa::uint), 0u)) {
+          commands << _clear_count_slot(2u).dispatch(1u);
+        }
+        commands << _consumer(combined, light_passes, volume_guiding_raw,
                               parameters, active_count, *idx_in, *idx_out, 0u)
                         .dispatch(active_count)
                  << _count.view(2u, 1u).copy_to(&retry_count);
@@ -391,8 +405,12 @@ public:
           std::swap(idx_in, idx_out);
           const auto dispatch_count = retry_count;
           retry_count = 0u;
-          commands << _clear_count_slot(2u).dispatch(1u)
-                   << _consumer(combined, light_passes, volume_guiding_raw,
+          if (!try_append_cuda_write_u32_slot(commands, _device_features,
+                                              _count.handle(),
+                                              2u * sizeof(luisa::uint), 0u)) {
+            commands << _clear_count_slot(2u).dispatch(1u);
+          }
+          commands << _consumer(combined, light_passes, volume_guiding_raw,
                                 parameters, dispatch_count, *idx_in, *idx_out,
                                 1u)
                           .dispatch(dispatch_count)
@@ -477,7 +495,8 @@ CausticsTaskQueueBinding make_caustics_task_queue(
   auto queue = std::make_shared<CausticsTaskQueue>(
       device, std::move(evaluator), std::move(vt_cache), std::move(ooc_cache),
       config.scene ? config.scene->ooc_instance_partition_cache : nullptr,
-      capacity, execution_block_size, shader_option, producers);
+      capacity, execution_block_size, shader_option, producers,
+      config.device_features);
   LUISA_INFO("Psycles caustics manifold queue: method={} unbiased={} "
              "max_trials={} capacity={} payload_fields={} "
              "payload_aos_bytes={} stages=1 vt_replay={} ooc_replay={} "

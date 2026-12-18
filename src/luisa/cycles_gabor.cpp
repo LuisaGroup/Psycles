@@ -1,6 +1,7 @@
 #include <psycles/luisa/cycles_gabor.h>
 
 #include <psycles/compiler/cycles_svm_types.h>
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_noise.h>
 
 #include <luisa/dsl/func.h>
@@ -48,8 +49,10 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
     const auto gaussian_envelope = exp(-pi * distance_squared);
     const auto windowed_gaussian_envelope = gaussian_envelope * hann_window;
     const auto frequency_vector = polar_to_cartesian(frequency, orientation);
-    const auto angle = 2.0f * pi * dot(position, frequency_vector);
-    return polar_to_cartesian(windowed_gaussian_envelope, angle);
+    const auto angle = cycles_fast_math::sine_cosine_cycles(
+        dot(position, frequency_vector));
+    return make_float2(windowed_gaussian_envelope * angle.cosine,
+                       windowed_gaussian_envelope * angle.sine);
 }
 
 [[nodiscard]] Float compute_2d_gabor_standard_deviation() noexcept {
@@ -114,8 +117,10 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
     const auto gaussian_envelope = exp(-pi * distance_squared);
     const auto windowed_gaussian_envelope = gaussian_envelope * hann_window;
     const auto frequency_vector = frequency * orientation;
-    const auto angle = 2.0f * pi * dot(position, frequency_vector);
-    return polar_to_cartesian(windowed_gaussian_envelope, angle);
+    const auto angle = cycles_fast_math::sine_cosine_cycles(
+        dot(position, frequency_vector));
+    return make_float2(windowed_gaussian_envelope * angle.cosine,
+                       windowed_gaussian_envelope * angle.sine);
 }
 
 [[nodiscard]] Float compute_3d_gabor_standard_deviation() noexcept {

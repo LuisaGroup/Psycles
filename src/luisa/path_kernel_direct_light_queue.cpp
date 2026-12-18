@@ -1,5 +1,6 @@
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/device_features.h>
 #include "path_kernel_direct_light_queue.h"
 
 #include "cycles_wavefront_policy.h"
@@ -74,6 +75,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_accel_cache;
   std::shared_ptr<OocInstancePartitionCache> _ooc_instance_partition_cache;
+  DeviceFeatureSet _device_features{};
   std::uint32_t _capacity{};
   std::uint32_t _execution_block_size{};
   std::uint32_t _warp_size{};
@@ -95,7 +97,6 @@ private:
   std::unique_ptr<ShadowSpatialSort> _spatial_sort;
   DirectLightQueueCounts &_host_counts{_readback.counts};
   static constexpr unsigned spatial_chain_flag = 1u << 16u;
-
   [[nodiscard]] UInt source_count(unsigned stage, UInt kind, UInt upper) const noexcept {
     UInt live = upper;
     if (stage != 0u && _fuse_unoccluded_shadow) {
@@ -120,7 +121,6 @@ private:
     }
     return live;
   }
-
   [[nodiscard]] UInt source_slot(unsigned stage, UInt kind, UInt x) const noexcept {
     if (stage == 0u || !_fuse_unoccluded_shadow) { return _indices->read(x); }
     UInt slot = 0u;
@@ -134,7 +134,6 @@ private:
     };
     return slot;
   }
-
   // Called from a divergent event branch. Count its participating lanes once
   // per warp on backends that support warp votes.
   void record_trace_event(DirectLightQueueTraceCounter counter) const noexcept {
@@ -147,7 +146,6 @@ private:
       _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(1u);
     }
   }
-
   // Called from a divergent cache-miss branch. Slots 4..6 are host-observed
   // boolean pending-miss flags (!= 0), so elect one lane per warp to signal
   // instead of racing a non-atomic read against per-lane global atomics.
@@ -160,14 +158,19 @@ private:
       _count->atomic(slot).fetch_add(1u);
     }
   }
-
+  void clear_count_slot(luisa::compute::CommandList &commands, luisa::uint slot) noexcept {
+    if (!try_append_cuda_write_u32_slot(commands, _device_features,
+                                        _count.handle(),
+                                        slot * sizeof(luisa::uint), 0u)) {
+      commands << _clear_count_slot(slot).dispatch(1u);
+    }
+  }
   [[nodiscard]] bool is_spectral() const noexcept {
     return _spectrum && _spectrum->is_spectral();
   }
   [[nodiscard]] std::uint32_t extra_spectral_bytes() const noexcept {
     return is_spectral() ? _spectrum->extra_direct_light_queue_bytes() : 0u;
   }
-
   static constexpr std::uint32_t k_stride_ray_origin_tmin = 0u;
   static constexpr std::uint32_t k_stride_ray_dir_tmax = 16u;
   static constexpr std::uint32_t k_stride_ray_ids = 32u;
@@ -243,7 +246,8 @@ public:
       std::shared_ptr<VirtualTextureCache> vt_cache = {},
       std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
       std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
-      std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {}) noexcept
+      std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
+      const DeviceFeatureSet &device_features = {}) noexcept
       : _task_buffer{device.create_byte_buffer(
             static_cast<std::size_t>(
                 (evaluator.light_emission == nullptr ? 160u : 144u) + 16u +
@@ -293,6 +297,7 @@ public:
         _vt_cache{std::move(vt_cache)},
         _ooc_accel_cache{std::move(ooc_accel_cache)},
         _ooc_instance_partition_cache{std::move(ooc_instance_partition_cache)},
+        _device_features{device_features},
         _capacity{capacity}, _execution_block_size{execution_block_size},
         _warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
         _fuse_unoccluded_shadow{fuse_unoccluded_shadow},
@@ -1676,7 +1681,7 @@ public:
       }
       _vt_cache->service_aux_misses(stream);
       _host_counts[4u] = 0u;
-      commands << _clear_count_slot(4u).dispatch(1u);
+      clear_count_slot(commands, 4u);
     }
     if (_ooc_accel_cache && _host_counts[5u] != 0u &&
         (stage == 0u || stage == 1u)) {
@@ -1685,7 +1690,7 @@ public:
       }
       _ooc_accel_cache->service_aux_misses(stream);
       _host_counts[5u] = 0u;
-      commands << _clear_count_slot(5u).dispatch(1u);
+      clear_count_slot(commands, 5u);
     }
     if (_ooc_instance_partition_cache && _host_counts[6u] != 0u &&
         (stage == 0u || stage == 1u)) {
@@ -1694,7 +1699,7 @@ public:
       }
       _ooc_instance_partition_cache->service_aux_misses(stream);
       _host_counts[6u] = 0u;
-      commands << _clear_count_slot(6u).dispatch(1u);
+      clear_count_slot(commands, 6u);
     }
     const auto count = stage_host_count(stage);
     LUISA_ASSERT(parameters.wavefront_frame_capacity == _capacity,
@@ -1911,14 +1916,16 @@ make_direct_light_task_queue_impl(
     std::shared_ptr<VirtualTextureCache> vt_cache = {},
     std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
     std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
-    std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {}) noexcept {
+    std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
+    const DeviceFeatureSet &device_features = {}) noexcept {
   LUISA_ASSERT(capacity != 0u, "Direct-light task queue capacity must be positive.");
   auto queue = std::make_shared<DirectLightTaskQueue>(
       device, std::move(evaluator), capacity, execution_block_size,
       shader_option, fuse_unoccluded_shadow, std::move(shadow_storage),
       may_have_shade_shadow, may_continue_shadow, producer_continuations,
       std::move(vt_cache), shadow_chain_max_rounds,
-      std::move(ooc_accel_cache), std::move(ooc_instance_partition_cache));
+      std::move(ooc_accel_cache), std::move(ooc_instance_partition_cache),
+      device_features);
   LUISA_INFO("Psycles direct-light shadow queue: capacity={} "
              "payload_fields={} payload_aos_bytes={} task_soa_bytes={} "
              "traversal_soa_bytes={} queue_bytes={} stages={} fused_unoccluded={}.",
@@ -1987,7 +1994,7 @@ make_direct_light_task_queue(luisa::compute::Device &device,
       shader_option, true, std::move(shadow_storage), may_have_shade_shadow,
       may_continue_shadow, producers, std::move(vt_cache),
       config.tuning.shadow_chain_max_rounds, std::move(ooc_accel_cache),
-      std::move(ooc_instance_partition_cache));
+      std::move(ooc_instance_partition_cache), config.device_features);
 }
 
 } // namespace psycles::luisa_backend::detail

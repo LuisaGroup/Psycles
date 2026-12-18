@@ -3,6 +3,7 @@
 #include "path_tracer_cycles_svm_emission.h"
 
 #include <psycles/luisa/cycles_path_state.h>
+#include <psycles/luisa/device_feature_dsl.h>
 #include <psycles/luisa/native_vector_math.h>
 
 #include <utility>
@@ -80,6 +81,7 @@ class PathEmissiveTriangleComponent final
     _geometry(
         const std::shared_ptr<LuisaSceneData> &scene,
         UInt emitter_index) const noexcept {
+        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         Var<EmissiveTriangleGpu> emitter =
             scene->emissive_triangle_buffer
                 ->read(emitter_index);
@@ -173,7 +175,10 @@ class PathEmissiveTriangleComponent final
         UInt emitter_index,
         Float3 reference,
         Float2 random) const noexcept override {
+        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         if (scene->emissive_triangle_geometry_buffer.has_value()) {
+          maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
+              emitter_index);
             const auto geom =
                 (*scene->emissive_triangle_geometry_buffer)->read(emitter_index);
             const auto p0 = make_float3(
@@ -259,7 +264,10 @@ class PathEmissiveTriangleComponent final
         const bool warp_uniform_branch =
             static_cast<bool>(scene->device) &&
             scene->device.compute_warp_size() > 1u;
+        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         if (scene->emissive_triangle_geometry_buffer.has_value()) {
+          maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
+              emitter_index);
             const auto geom =
                 (*scene->emissive_triangle_geometry_buffer)->read(emitter_index);
             const auto p0 = make_float3(

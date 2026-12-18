@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/spherical_geometry.h>
 
@@ -43,11 +44,12 @@ read_cdf(const Cdf &cdf, Index index) noexcept {
 [[nodiscard]] inline luisa::compute::Float3
 equirectangular_to_direction(luisa::compute::Float u,
                              luisa::compute::Float v) noexcept {
-    const auto phi = pi - two_pi * u;
+    // phi = pi - 2*pi*u => cos(phi) = -cos(2*pi*u), sin(phi) = sin(2*pi*u).
+    const auto azimuth = cycles_fast_math::sine_cosine_cycles(u);
     const auto theta = pi * (1.0f - v);
     const auto sine_theta = sin(theta);
     return luisa::compute::make_float3(
-        sine_theta * cos(phi), sine_theta * sin(phi), cos(theta));
+        -sine_theta * azimuth.cosine, sine_theta * azimuth.sine, cos(theta));
 }
 
 struct MapCoordinates {
@@ -181,8 +183,9 @@ map_pdf(const Conditional &conditional,
 sample_uniform_sphere(luisa::compute::Float2 random) noexcept {
     const auto z = 1.0f - 2.0f * random.x;
     const auto radius = sqrt(max(1.0f - z * z, 0.0f));
-    const auto phi = two_pi * random.y;
-    return luisa::compute::make_float3(radius * cos(phi), radius * sin(phi), z);
+    const auto azimuth = cycles_fast_math::sine_cosine_cycles(random.y);
+    return luisa::compute::make_float3(
+        radius * azimuth.cosine, radius * azimuth.sine, z);
 }
 
 [[nodiscard]] inline BackgroundSample

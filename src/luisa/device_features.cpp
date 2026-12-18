@@ -8,12 +8,15 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <luisa/backends/ext/cuda/cuda_graph_ext.h>
 #include <luisa/backends/ext/cuda/cuda_pdl_ext.h>
+#include <luisa/backends/ext/cuda_stream_mem_op_cmd.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/backends/ext/tex_compress_ext.h>
 #include <luisa/core/logging.h>
+#include <luisa/runtime/command_list.h>
 
 namespace psycles::luisa_backend {
 namespace {
@@ -316,6 +319,79 @@ void assert_cuda_only_feature_allowed(
       "Psycles attempted to record CUDA-only feature '{}' while "
       "DeviceFeatureSet reports it disabled.",
       feature_name != nullptr ? feature_name : "<unnamed>");
+}
+
+bool try_append_cuda_write_u32_slots(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    luisa::span<const CounterWriteSlot> slots) noexcept {
+  if (!features.stream_mem_op_atomic || slots.empty()) {
+    return false;
+  }
+  assert_cuda_only_feature_allowed(features.probed_stream_mem_op,
+                                   "stream_mem_op");
+  using Op = luisa::compute::CUDAStreamMemOpCommand::Op;
+  using Entry = luisa::compute::CUDAStreamMemOpCommand::Entry;
+  luisa::vector<Entry> entries;
+  entries.reserve(slots.size());
+  for (const auto &slot : slots) {
+    entries.emplace_back(Entry{.op = Op::WRITE_VALUE_32,
+                               .buffer_handle = slot.buffer_handle,
+                               .byte_offset = slot.byte_offset,
+                               .value = static_cast<std::uint64_t>(slot.value),
+                               .flags = 0u});
+  }
+  cmdlist << luisa::make_unique<luisa::compute::CUDAStreamMemOpCommand>(
+      std::move(entries));
+  return true;
+}
+
+bool try_append_cuda_write_u32_slot(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    std::uint64_t buffer_handle,
+    std::size_t byte_offset,
+    std::uint32_t value) noexcept {
+  const CounterWriteSlot slot{buffer_handle, byte_offset, value};
+  return try_append_cuda_write_u32_slots(cmdlist, features,
+                                         luisa::span{&slot, 1u});
+}
+
+bool try_append_cuda_atomic_add_u32(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    luisa::span<const CounterWriteSlot> additions) noexcept {
+  if (!features.stream_mem_op_atomic || additions.empty()) {
+    return false;
+  }
+  assert_cuda_only_feature_allowed(features.probed_stream_mem_op_atomic,
+                                   "stream_mem_op_atomic");
+  using Op = luisa::compute::CUDAStreamMemOpCommand::Op;
+  using Entry = luisa::compute::CUDAStreamMemOpCommand::Entry;
+  luisa::vector<Entry> entries;
+  entries.reserve(additions.size());
+  for (const auto &addition : additions) {
+    entries.emplace_back(
+        Entry{.op = Op::ATOMIC_REDUCTION_ADD_32,
+              .buffer_handle = addition.buffer_handle,
+              .byte_offset = addition.byte_offset,
+              .value = static_cast<std::uint64_t>(addition.value),
+              .flags = 0u});
+  }
+  cmdlist << luisa::make_unique<luisa::compute::CUDAStreamMemOpCommand>(
+      std::move(entries));
+  return true;
+}
+
+bool try_append_cuda_atomic_add_u32(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    std::uint64_t buffer_handle,
+    std::size_t byte_offset,
+    std::uint32_t value) noexcept {
+  const CounterWriteSlot addition{buffer_handle, byte_offset, value};
+  return try_append_cuda_atomic_add_u32(cmdlist, features,
+                                        luisa::span{&addition, 1u});
 }
 
 } // namespace psycles::luisa_backend

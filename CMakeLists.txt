@@ -746,6 +746,19 @@ if(PSYCLES_ENABLE_LUISA)
 
             psycles_add_luisa_backend_test(
                 TARGET
+                    psycles_luisa_fallback_parity_tests
+                SOURCE
+                    tests/test_luisa_fallback_parity.cpp
+                TEST_STEM
+                    luisa_fallback_parity
+                LIBRARIES
+                    Psycles::luisa)
+            target_include_directories(
+                psycles_luisa_fallback_parity_tests
+                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+
+            psycles_add_luisa_backend_test(
+                TARGET
                     psycles_luisa_usd_material_frontend_tests
                 SOURCE
                     tests/test_luisa_usd_material_frontend.cpp

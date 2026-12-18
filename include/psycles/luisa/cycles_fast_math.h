@@ -10,6 +10,8 @@
 
 #include <luisa/dsl/sugar.h>
 
+#include <psycles/luisa/device_features.h>
+
 namespace psycles::luisa_backend::cycles_fast_math {
 
 inline constexpr float pi = 3.14159265358979323846f;
@@ -215,6 +217,51 @@ sine_cosine(luisa::compute::Float value) noexcept {
     return {
         .sine = clamp(sine_polynomial, -1.0f, 1.0f),
         .cosine = clamp(cosine_polynomial, -1.0f, 1.0f)};
+}
+
+// Cyclic trig helpers: arguments are turn counts (`1.0` == one full turn).
+// Recording-time host branch: the CUDA 13.5 `sin_2pi`/`cos_2pi`/`sincos_2pi`
+// intrinsics are recorded only when the active `DeviceFeatureSet` enables
+// `shader_sin_2pi` and native SFU fast math is on. Everywhere else (and by
+// default, since the toggle is opt-in) the portable `sin(2*pi*x)` form is
+// recorded through the existing `sine`/`cosine`/`sine_cosine` contract.
+
+[[nodiscard]] inline luisa::compute::Float
+sine_cycles(luisa::compute::Float turns) noexcept {
+    using namespace luisa::compute;
+    if (native_sfu_fast_math_enabled() &&
+        active_device_features().shader_sin_2pi) {
+        assert_cuda_only_feature_allowed(
+            active_device_features().probed_shader_sin_2pi, "sin_2pi");
+        return clamp(sin_2pi(turns), -1.0f, 1.0f);
+    }
+    return sine(turns * (2.0f * pi));
+}
+
+[[nodiscard]] inline luisa::compute::Float
+cosine_cycles(luisa::compute::Float turns) noexcept {
+    using namespace luisa::compute;
+    if (native_sfu_fast_math_enabled() &&
+        active_device_features().shader_sin_2pi) {
+        assert_cuda_only_feature_allowed(
+            active_device_features().probed_shader_sin_2pi, "cos_2pi");
+        return clamp(cos_2pi(turns), -1.0f, 1.0f);
+    }
+    return cosine(turns * (2.0f * pi));
+}
+
+[[nodiscard]] inline SineCosine
+sine_cosine_cycles(luisa::compute::Float turns) noexcept {
+    using namespace luisa::compute;
+    if (native_sfu_fast_math_enabled() &&
+        active_device_features().shader_sin_2pi) {
+        assert_cuda_only_feature_allowed(
+            active_device_features().probed_shader_sin_2pi, "sincos_2pi");
+        const auto sc = sincos_2pi(turns);
+        return {.sine = clamp(sc.x, -1.0f, 1.0f),
+                .cosine = clamp(sc.y, -1.0f, 1.0f)};
+    }
+    return sine_cosine(turns * (2.0f * pi));
 }
 
 [[nodiscard]] inline luisa::compute::Float

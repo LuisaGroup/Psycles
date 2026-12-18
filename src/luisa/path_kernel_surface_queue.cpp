@@ -326,7 +326,7 @@ public:
                     cached_keys[iter] = s_key;
                     $if(warp_active_all_equal(s_key)) {
                       const auto total = warp_active_count_bits(true);
-                      $if(warp_prefix_count_bits(true) == 0u) {
+                      $if(warp_is_first_active_lane()) {
                         hist.atomic(s_key).fetch_add(total);
                       };
                     }
@@ -439,7 +439,7 @@ public:
                                            shader_range - 1u);
                     $if(warp_active_all_equal(s_key)) {
                       const auto total = warp_active_count_bits(true);
-                      $if(warp_prefix_count_bits(true) == 0u) {
+                      $if(warp_is_first_active_lane()) {
                         local_hist.atomic(s_key).fetch_add(total);
                       };
                     }

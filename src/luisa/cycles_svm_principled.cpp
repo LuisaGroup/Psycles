@@ -9,6 +9,7 @@
 #include "cycles_svm_sheen.h"
 #include "cycles_svm_simple_closure.h"
 
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/native_vector_math.h>
 
 #include <bit>
@@ -26,7 +27,24 @@ using namespace compiler::cycles_svm;
 
 namespace {
 
-inline constexpr float two_pi = 6.28318530717958647692f;
+[[nodiscard]] Float3 rotate_around_axis_turns(
+    Expr<luisa::float3> point, Expr<luisa::float3> axis,
+    Expr<float> turns) noexcept {
+  const auto sc = cycles_fast_math::sine_cosine_cycles(turns);
+  const auto cosine = sc.cosine;
+  const auto sine = sc.sine;
+  const auto one_minus_cosine = 1.0f - cosine;
+  return make_float3(
+      ((cosine + one_minus_cosine * axis.x * axis.x) * point.x) +
+          ((one_minus_cosine * axis.x * axis.y - axis.z * sine) * point.y) +
+          ((one_minus_cosine * axis.x * axis.z + axis.y * sine) * point.z),
+      ((one_minus_cosine * axis.x * axis.y + axis.z * sine) * point.x) +
+          ((cosine + one_minus_cosine * axis.y * axis.y) * point.y) +
+          ((one_minus_cosine * axis.y * axis.z - axis.x * sine) * point.z),
+      ((one_minus_cosine * axis.x * axis.z - axis.y * sine) * point.x) +
+          ((one_minus_cosine * axis.y * axis.z + axis.x * sine) * point.y) +
+          ((cosine + one_minus_cosine * axis.z * axis.z) * point.z));
+}
 
 /* Named word indices are the formal projection of
  * SVMNodePrincipledBsdfData. They deliberately replace positional parsing
@@ -651,10 +669,10 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           const auto aspect = sqrt(1.0f - anisotropic * 0.9f);
           ax /= aspect;
           ay *= aspect;
-          const auto rotation = data.anisotropic_rotation(stack);
-          $if(rotation != 0.0f) {
-            tan = rotate_around_axis(tan, normal, rotation * two_pi);
-          };
+            const auto rotation = data.anisotropic_rotation(stack);
+            $if(rotation != 0.0f) {
+              tan = rotate_around_axis_turns(tan, normal, rotation);
+            };
         };
         return {ax, ay, tan};
       }();

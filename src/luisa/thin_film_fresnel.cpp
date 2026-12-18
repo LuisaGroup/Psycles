@@ -1,7 +1,7 @@
 #include "thin_film_fresnel.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>
-
+#include <psycles/luisa/cycles_fast_math.h>
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::luisa_backend::detail {
@@ -299,10 +299,10 @@ template <std::uint32_t Channel>
                                                    Float optical_path_difference,
                                                    Float wavelength_nm,
                                                    ComplexFloat phase) noexcept {
-  constexpr float two_pi = 6.28318530717958647692f;
-  const auto phi =
-      two_pi * optical_path_difference / max(wavelength_nm, 1.0f);
-  const auto c = phase.real * cos(phi) + phase.imaginary * sin(phi);
+  const auto turns =
+      optical_path_difference / max(wavelength_nm, 1.0f);
+  const auto sc = cycles_fast_math::sine_cosine_cycles(turns);
+  const auto c = phase.real * sc.cosine + phase.imaginary * sc.sine;
   const auto r123 = reflection_12 * reflection_23;
   const auto a123 = sqrt(max(r123, 0.0f));
   const auto cross_term = 2.0f * a123 * c;

@@ -8,15 +8,21 @@
 #error "Include <psycles/luisa/device_features.h> through the Psycles::luisa target."
 #endif
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
+#include <luisa/core/stl/memory.h>
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/rhi/cuda_capabilities.h>
 #include <luisa/runtime/rhi/dstorage.h>
 
 #include <psycles/luisa/device_execution.h>
+
+namespace luisa::compute {
+class CommandList;
+} // namespace luisa::compute
 
 namespace psycles::luisa_backend {
 
@@ -181,5 +187,47 @@ public:
 // loudly instead of silently emitting a command another backend would reject.
 void assert_cuda_only_feature_allowed(bool feature_flag,
                                       const char *feature_name) noexcept;
+
+// One 32-bit counter state transition for the CUDA 13.5 batched stream memory
+// operations (`CUDAStreamMemOpCommand`). `buffer_handle` is a recording-device
+// buffer handle and `byte_offset` is the byte offset inside that buffer.
+struct CounterWriteSlot {
+  std::uint64_t buffer_handle;
+  std::size_t byte_offset;
+  std::uint32_t value;
+};
+
+// Host-branch replacement for tiny 1-thread counter-clear kernels. When
+// `features.stream_mem_op_atomic` is enabled the batch of `WRITE_VALUE_32`
+// entries is appended to `cmdlist` and `true` is returned; otherwise nothing is
+// recorded and `false` is returned so the caller emits its existing tiny clear
+// kernel. Inactive features never append a CUDA-only command on any backend.
+[[nodiscard]] bool try_append_cuda_write_u32_slots(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    luisa::span<const CounterWriteSlot> slots) noexcept;
+
+// Single-slot convenience wrapper around `try_append_cuda_write_u32_slots`.
+[[nodiscard]] bool try_append_cuda_write_u32_slot(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    std::uint64_t buffer_handle,
+    std::size_t byte_offset,
+    std::uint32_t value) noexcept;
+
+// 32-bit atomic ADD stream memory reductions
+// (`CU_STREAM_MEM_OP_ATOMIC_REDUCTION`, CUDA 13.5). Requires the atomic
+// reduction device capability; falls back (`false`) without appending anything.
+[[nodiscard]] bool try_append_cuda_atomic_add_u32(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    luisa::span<const CounterWriteSlot> additions) noexcept;
+
+[[nodiscard]] bool try_append_cuda_atomic_add_u32(
+    luisa::compute::CommandList &cmdlist,
+    const DeviceFeatureSet &features,
+    std::uint64_t buffer_handle,
+    std::size_t byte_offset,
+    std::uint32_t value) noexcept;
 
 } // namespace psycles::luisa_backend

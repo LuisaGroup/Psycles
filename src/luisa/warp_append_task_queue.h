@@ -57,7 +57,7 @@ inline void warp_atomic_add_token_count(
   if (warp_size == 32u) {
     $if(luisa::compute::warp_active_all_equal(token)) {
       const auto total = luisa::compute::warp_active_count_bits(true);
-      const auto is_leader = luisa::compute::warp_prefix_count_bits(true) == 0u;
+      const auto is_leader = luisa::compute::warp_is_first_active_lane();
       if (guaranteed_nonzero) {
         $if(is_leader) {
           counters.atomic(token - 1u).fetch_add(total);
