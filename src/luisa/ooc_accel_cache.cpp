@@ -9,6 +9,8 @@
 #include "path_tracer_internal.h"
 
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/device_features.h>
+#include <psycles/luisa/dstorage_support.h>
 
 #include <luisa/backends/ext/accel_archive_ext.hpp>
 #include <luisa/core/logging.h>
@@ -418,6 +420,7 @@ struct OocAccelCache::Impl {
 
   luisa::compute::Device device;
   LuisaOocAccelCacheOptions options;
+  std::unique_ptr<DStorageRuntime> dstorage_runtime;
   luisa::compute::AccelArchiveExt *ext{nullptr};
   luisa::compute::AccelArchiveCapabilities caps{};
   LuisaOocAccelStorageMode effective_storage_mode{LuisaOocAccelStorageMode::memory};
@@ -466,6 +469,8 @@ struct OocAccelCache::Impl {
   Impl(luisa::compute::Device dev, const LuisaOocAccelCacheOptions &opts)
       : device{std::move(dev)}, options{opts} {
     stats.gpu_budget_bytes = options.gpu_budget_bytes;
+    dstorage_runtime = std::make_unique<DStorageRuntime>(
+        device, query_device_features(device));
     ext = device.extension<luisa::compute::AccelArchiveExt>();
     if (ext != nullptr) {
       caps = ext->capabilities();
@@ -533,6 +538,9 @@ struct OocAccelCache::Impl {
   }
 
   ~Impl() noexcept {
+    if (dstorage_runtime) {
+      dstorage_runtime->drain_and_evict_all();
+    }
     if (ext != nullptr && !pack_path_str.empty()) {
       ext->invalidate_cached_file(pack_path_str);
     }
@@ -930,6 +938,9 @@ struct OocAccelCache::Impl {
     bool pack_dirty = false;
     if (effective_storage_mode == LuisaOocAccelStorageMode::disk && !uncached.empty() &&
         !pack_path.empty()) {
+      if (dstorage_runtime) {
+        dstorage_runtime->drain_and_evict(pack_path);
+      }
       if (ext != nullptr && !pack_path_str.empty()) {
         ext->invalidate_cached_file(pack_path_str);
       }
@@ -1211,6 +1222,44 @@ struct OocAccelCache::Impl {
     batch_items.reserve(geom_indices.size());
     item_uses_direct_file.reserve(geom_indices.size());
 
+    // Plan 3 U1 (opt-in): batch-read pack slices via DStorageRuntime into
+    // CPU-readable pinned memory before falling back to ifstream/direct-file.
+    luisa::vector<luisa::vector<std::byte>> dstorage_pack_slices;
+    std::unordered_map<std::uint32_t, std::size_t> dstorage_slice_by_geom;
+    if (options.dstorage_upload &&
+        effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+        !pack_path.empty() && dstorage_runtime &&
+        dstorage_runtime->can_upload_file()) {
+      luisa::vector<DStorageFileSliceRequest> slice_reqs;
+      std::vector<std::uint32_t> slice_geoms;
+      for (const auto g : geom_indices) {
+        if (g >= geometries.size()) {
+          continue;
+        }
+        const auto &e = geometries[g];
+        if (e.resident || !e.has_disk_archive || !e.in_pack_file ||
+            e.pack_file_size == 0ull ||
+            (e.has_memory_archive && !e.memory_archive.empty())) {
+          continue;
+        }
+        slice_reqs.push_back(DStorageFileSliceRequest{
+            .offset_bytes = e.pack_file_offset,
+            .size_bytes = static_cast<std::size_t>(e.pack_file_size)});
+        slice_geoms.push_back(g);
+      }
+      if (!slice_reqs.empty() &&
+          dstorage_runtime->read_file_slices(
+              pack_path, luisa::span{slice_reqs}, options.bypass_os_file_cache,
+              dstorage_pack_slices) &&
+          dstorage_pack_slices.size() == slice_geoms.size()) {
+        for (std::size_t i = 0u; i < slice_geoms.size(); ++i) {
+          if (!dstorage_pack_slices[i].empty()) {
+            dstorage_slice_by_geom.emplace(slice_geoms[i], i);
+          }
+        }
+      }
+    }
+
     for (const auto g : geom_indices) {
       if (g >= geometries.size()) {
         continue;
@@ -1230,6 +1279,21 @@ struct OocAccelCache::Impl {
       const auto item_desc = make_desc(entry);
       const auto item_binding =
           luisa::compute::make_accel_archive_geometry_binding(res.mesh);
+
+      if (const auto ds_it = dstorage_slice_by_geom.find(g);
+          ds_it != dstorage_slice_by_geom.end()) {
+        temp_disk_buffers.push_back(
+            std::move(dstorage_pack_slices[ds_it->second]));
+        luisa::compute::AccelArchiveBatchImportItem item{};
+        item.mesh_handle = res.mesh.handle();
+        item.expected_desc = item_desc;
+        item.geometry_binding = item_binding;
+        item.archive_bytes = temp_disk_buffers.back();
+        batch_geom_indices.push_back(g);
+        batch_items.push_back(std::move(item));
+        item_uses_direct_file.push_back(false);
+        continue;
+      }
 
       if (effective_storage_mode == LuisaOocAccelStorageMode::disk &&
           entry.has_disk_archive && entry.in_pack_file &&

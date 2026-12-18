@@ -176,15 +176,23 @@ void upload_caustics_caster_buffers(SceneUploadBuildState &state) {
         data->caustics_caster_triangles.emplace(
             data->device.create_buffer<CausticsCasterTriangleGpu>(
                 state.caustics_caster_tris.size()));
-        stream << data->caustics_caster_triangles->copy_from(
-            luisa::span{state.caustics_caster_tris});
+        upload_buffer_span_maybe_dstorage(
+            data->dstorage_runtime.get(), stream,
+            *data->caustics_caster_triangles,
+            luisa::span{state.caustics_caster_tris},
+            data->tuning.scene_upload_dstorage,
+            data->tuning.scene_upload_dstorage_min_bytes);
         data->caustics_caster_object_count =
             static_cast<std::uint32_t>(state.caustics_caster_objs.size());
         data->caustics_caster_objects.emplace(
             data->device.create_buffer<CausticsCasterObjectGpu>(
                 state.caustics_caster_objs.size()));
-        stream << data->caustics_caster_objects->copy_from(
-            luisa::span{state.caustics_caster_objs});
+        upload_buffer_span_maybe_dstorage(
+            data->dstorage_runtime.get(), stream,
+            *data->caustics_caster_objects,
+            luisa::span{state.caustics_caster_objs},
+            data->tuning.scene_upload_dstorage,
+            data->tuning.scene_upload_dstorage_min_bytes);
     }
 }
 

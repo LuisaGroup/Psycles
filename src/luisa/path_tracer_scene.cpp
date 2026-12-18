@@ -77,6 +77,8 @@ CompiledSceneDataResult compile_scene_data(
     // capability set instead of branching on the backend name.
     data->device_features =
         query_device_features(data->device, data->tuning.device_features);
+    data->dstorage_runtime = std::make_shared<DStorageRuntime>(
+        data->device, data->device_features);
     if (data->tuning.device_features.print_device_features) {
       LUISA_INFO("Psycles device features: {}",
                  format_device_features(data->device_features,

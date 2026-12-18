@@ -525,6 +525,22 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
                        features.memcpy_attributes);
   apply_feature_toggle("PSYCLES_CUDA_GRAPH_RECAPTURE",
                        features.graph_recapture);
+
+  // Plan 3 DirectStorage transport switches (default Off; auto enables when
+  // runtime capability probe succeeds).
+  auto parse_dstorage_mode = [&](const char *env_name,
+                                 DStoragePathMode &dst) noexcept {
+    if (const auto toggle = parse_env_feature_toggle(env_name)) {
+      dst = (*toggle == FeatureToggle::Off) ? DStoragePathMode::Off
+                                            : DStoragePathMode::Auto;
+    }
+  };
+  parse_dstorage_mode("PSYCLES_FILM_DSTORAGE", t.film_download_dstorage);
+  parse_dstorage_mode("PSYCLES_SCENE_DSTORAGE", t.scene_upload_dstorage);
+  if (const auto min_bytes =
+          parse_env_uint<std::uint64_t>("PSYCLES_SCENE_DSTORAGE_MIN_BYTES")) {
+    t.scene_upload_dstorage_min_bytes = static_cast<std::size_t>(*min_bytes);
+  }
 }
 
 void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
@@ -584,6 +600,10 @@ void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
   }
   if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_DIRECT_STORAGE")) {
     ooc.prefer_direct_storage = *v;
+  }
+  if (const auto toggle =
+          parse_env_feature_toggle("PSYCLES_OOC_ACCEL_DSTORAGE")) {
+    ooc.dstorage_upload = (*toggle != FeatureToggle::Off);
   }
   if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_PINNED_STAGING")) {
     ooc.use_pinned_staging = *v;

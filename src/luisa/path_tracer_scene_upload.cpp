@@ -476,35 +476,35 @@ void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
                                Stream &stream,
                                const InputLike &input,
                                const IntersectableLightsAndGuide &guide) {
-    stream << scene->light_buffer.copy_from(luisa::span{input.lights})
-           << scene->intersectable_light_bounds.copy_from(
-                  luisa::span{guide.intersectable_light_bounds})
-           << scene->intersectable_light_indices.copy_from(
-                  luisa::span{guide.intersectable_light_indices})
-           << scene->emissive_triangle_buffer.copy_from(
-                  luisa::span{input.emissive_triangles})
-           << scene->emissive_triangle_geometry_buffer->copy_from(
-                  luisa::span{input.emissive_triangle_geometries})
-           << scene->light_distribution_buffer.copy_from(
-                  luisa::span{input.light_distribution})
-           << scene->light_distribution_payload_buffer->copy_from(
-                  luisa::span{guide.light_distribution_payload})
-           << scene->light_distribution_cdf_buffer.copy_from(
-                  luisa::span{guide.light_distribution_cdf})
-           << scene->light_distribution_cdf_guide_buffer.copy_from(
-                  luisa::span{guide.light_distribution_cdf_guide})
-           << scene->light_tree_node_buffer.copy_from(
-                  luisa::span{input.light_tree_nodes})
-           << scene->light_tree_emitter_buffer.copy_from(
-                  luisa::span{input.light_tree_emitters})
-           << scene->light_tree_emitter_mapping_buffer.copy_from(
-                  luisa::span{input.light_tree_emitter_mappings})
-           << scene->light_tree_triangle_emitter_mapping_buffer.copy_from(
-                  luisa::span{input.light_tree_triangle_emitter_mappings})
-           << scene->light_tree_mesh_triangle_buffer.copy_from(
-                  luisa::span{input.light_tree_mesh_triangles})
-           << scene->light_tree_triangle_lookup_buffer.copy_from(
-                  luisa::span{input.light_tree_triangle_lookup});
+    auto *dstorage = scene->dstorage_runtime.get();
+    const auto ds_mode = scene->tuning.scene_upload_dstorage;
+    const auto ds_min = scene->tuning.scene_upload_dstorage_min_bytes;
+    auto upload = [&](auto &dst, const auto &src) noexcept {
+        upload_buffer_span_maybe_dstorage(
+            dstorage, stream, dst, luisa::span{src}, ds_mode, ds_min);
+    };
+    upload(scene->light_buffer, input.lights);
+    upload(scene->intersectable_light_bounds, guide.intersectable_light_bounds);
+    upload(scene->intersectable_light_indices, guide.intersectable_light_indices);
+    upload(scene->emissive_triangle_buffer, input.emissive_triangles);
+    upload(*scene->emissive_triangle_geometry_buffer,
+           input.emissive_triangle_geometries);
+    upload(scene->light_distribution_buffer, input.light_distribution);
+    upload(*scene->light_distribution_payload_buffer,
+           guide.light_distribution_payload);
+    upload(scene->light_distribution_cdf_buffer, guide.light_distribution_cdf);
+    upload(scene->light_distribution_cdf_guide_buffer,
+           guide.light_distribution_cdf_guide);
+    upload(scene->light_tree_node_buffer, input.light_tree_nodes);
+    upload(scene->light_tree_emitter_buffer, input.light_tree_emitters);
+    upload(scene->light_tree_emitter_mapping_buffer,
+           input.light_tree_emitter_mappings);
+    upload(scene->light_tree_triangle_emitter_mapping_buffer,
+           input.light_tree_triangle_emitter_mappings);
+    upload(scene->light_tree_mesh_triangle_buffer,
+           input.light_tree_mesh_triangles);
+    upload(scene->light_tree_triangle_lookup_buffer,
+           input.light_tree_triangle_lookup);
 }
 
 }// namespace

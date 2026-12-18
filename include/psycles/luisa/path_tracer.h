@@ -450,6 +450,7 @@ struct LuisaOocAccelCacheOptions {
   std::uint32_t initial_resident_limit{0u};
   std::uint32_t lru_pin_steps{4u};
   bool prefer_direct_storage{true};
+  bool dstorage_upload{false};
   bool use_pinned_staging{true};
   bool verify_checksum{false};
   bool bypass_os_file_cache{false};

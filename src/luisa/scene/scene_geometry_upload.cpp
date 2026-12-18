@@ -574,18 +574,27 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 data->heap.emplace_on_update(
                     bindless_base + 9u, resource.positions);
             }
-            *state.stream << resource.positions.copy_from(
-                                luisa::span{upload.positions})
-                          << resource.triangles.copy_from(
-                                 luisa::span{upload.triangles})
-                          << resource.triangle_material_slots.copy_from(
-                                 luisa::span{upload.triangle_material_slots})
-                          << resource.triangle_smooth.copy_from(
-                                 luisa::span{upload.triangle_smooth});
+            auto *dstorage = data->dstorage_runtime.get();
+            const auto ds_mode = data->tuning.scene_upload_dstorage;
+            const auto ds_min = data->tuning.scene_upload_dstorage_min_bytes;
+            upload_buffer_span_maybe_dstorage(
+                dstorage, *state.stream, resource.positions,
+                luisa::span{upload.positions}, ds_mode, ds_min);
+            upload_buffer_span_maybe_dstorage(
+                dstorage, *state.stream, resource.triangles,
+                luisa::span{upload.triangles}, ds_mode, ds_min);
+            upload_buffer_span_maybe_dstorage(
+                dstorage, *state.stream, resource.triangle_material_slots,
+                luisa::span{upload.triangle_material_slots}, ds_mode, ds_min);
+            upload_buffer_span_maybe_dstorage(
+                dstorage, *state.stream, resource.triangle_smooth,
+                luisa::span{upload.triangle_smooth}, ds_mode, ds_min);
             if (resource.cycles_intersection_positions) {
-                *state.stream
-                    << resource.cycles_intersection_positions->copy_from(
-                           luisa::span{upload.cycles_intersection_positions});
+                upload_buffer_span_maybe_dstorage(
+                    dstorage, *state.stream,
+                    *resource.cycles_intersection_positions,
+                    luisa::span{upload.cycles_intersection_positions},
+                    ds_mode, ds_min);
             }
             queued_copy_bytes +=
                 static_cast<std::uint64_t>(upload.positions.size()) *

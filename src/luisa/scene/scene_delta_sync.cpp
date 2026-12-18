@@ -652,15 +652,22 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             std::move(new_svm->compilation.shader_metadata);
 
         Stream stream = _data->device.create_stream();
+        auto *dstorage = _data->dstorage_runtime.get();
+        const auto ds_mode = _data->tuning.scene_upload_dstorage;
+        const auto ds_min = _data->tuning.scene_upload_dstorage_min_bytes;
         if (_data->cycles_svm->word_buffer &&
             !_data->cycles_svm->compilation.table.words.empty()) {
-            stream << _data->cycles_svm->word_buffer->copy_from(
-                luisa::span{_data->cycles_svm->compilation.table.words});
+            upload_buffer_span_maybe_dstorage(
+                dstorage, stream, *_data->cycles_svm->word_buffer,
+                luisa::span{_data->cycles_svm->compilation.table.words},
+                ds_mode, ds_min);
         }
         if (_data->cycles_svm->kernel_shader_buffer &&
             !_data->cycles_svm->compilation.kernel_shaders.empty()) {
-            stream << _data->cycles_svm->kernel_shader_buffer->copy_from(
-                luisa::span{_data->cycles_svm->compilation.kernel_shaders});
+            upload_buffer_span_maybe_dstorage(
+                dstorage, stream, *_data->cycles_svm->kernel_shader_buffer,
+                luisa::span{_data->cycles_svm->compilation.kernel_shaders},
+                ds_mode, ds_min);
         }
         if (_data->cycles_svm->ies_buffer &&
             !new_svm->compilation.ies.empty() &&
@@ -668,8 +675,10 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
                 _data->cycles_svm->compilation.ies.size()) {
             _data->cycles_svm->compilation.ies =
                 std::move(new_svm->compilation.ies);
-            stream << _data->cycles_svm->ies_buffer->copy_from(
-                luisa::span{_data->cycles_svm->compilation.ies});
+            upload_buffer_span_maybe_dstorage(
+                dstorage, stream, *_data->cycles_svm->ies_buffer,
+                luisa::span{_data->cycles_svm->compilation.ies},
+                ds_mode, ds_min);
         }
         stream << luisa::compute::synchronize();
 

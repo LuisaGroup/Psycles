@@ -791,6 +791,10 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
 
   output.begin(_settings);
   const auto exposure = _settings.integrator.film_exposure;
+  const bool want_dstorage_download =
+      (_options.tuning.film_download_dstorage == DStoragePathMode::Auto ||
+       _scene->tuning.film_download_dstorage == DStoragePathMode::Auto) &&
+      _scene->dstorage_runtime && _scene->dstorage_runtime->can_download();
   for (const auto &pass : _settings.passes) {
     if (!supported_pass(pass.kind)) {
       continue;
@@ -803,26 +807,105 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       output.end(true);
       return false;
     }
-    for (std::size_t first = 0; first < count; first += chunk_pixels) {
-      const auto n = std::min<std::size_t>(chunk_pixels, count - first);
-      const auto floats = n * channels;
-      _stream << accessor->resolve_pass(
-                     _combined,
-                     _normal,
-                     _albedo,
-                     _light_passes,
-                     _diagnostic_aovs,
-                     _sample_count,
-                     _resolved_pass_staging,
-                     static_cast<std::uint32_t>(first),
-                     static_cast<std::uint32_t>(n),
-                     static_cast<std::uint32_t>(pass.kind),
-                     channels,
-                     exposure)
-                     .dispatch(n)
-              << _resolved_pass_staging.view(0u, floats)
-                     .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
-              << synchronize();
+    bool downloaded_via_dstorage = false;
+    if (want_dstorage_download && count > 0u) {
+      // Plan 3 D1 (opt-in): use double-buffered DStorage download ring across
+      // two disjoint 256-byte-aligned halves of `_resolved_pass_staging` when
+      // multiple chunks are needed, or a single DStorage download otherwise.
+      // Any recoverable error transparently falls back to `copy_to` below.
+      const std::size_t half_floats =
+          (_resolved_pass_staging.size() / 2u) & ~std::size_t{63u};
+      const std::size_t ring_chunk_pixels =
+          (count > chunk_pixels && half_floats >= channels)
+              ? (half_floats / channels)
+              : 0u;
+      if (ring_chunk_pixels > 0u) {
+        DStorageDownloadRing ring{*_scene->dstorage_runtime,
+                                  ring_chunk_pixels * channels * sizeof(float)};
+        if (ring.ready()) {
+          bool ok = true;
+          for (std::size_t first = 0u; first < count && ok;
+               first += ring_chunk_pixels) {
+            const auto n = std::min<std::size_t>(ring_chunk_pixels, count - first);
+            const auto floats = n * channels;
+            const std::size_t slot = ring.next_slot_index();
+            if (!ring.prepare_next_slot()) {
+              ok = false;
+              break;
+            }
+            const auto slot_view =
+                _resolved_pass_staging.view(slot * half_floats, floats);
+            _stream << accessor->resolve_pass(
+                           _combined,
+                           _normal,
+                           _albedo,
+                           _light_passes,
+                           _diagnostic_aovs,
+                           _sample_count,
+                           slot_view,
+                           static_cast<std::uint32_t>(first),
+                           static_cast<std::uint32_t>(n),
+                           static_cast<std::uint32_t>(pass.kind),
+                           channels,
+                           exposure)
+                           .dispatch(n);
+            if (!ring.enqueue_chunk(
+                    _stream, slot_view, floats,
+                    _resolved_pass_host.data() + first * channels)) {
+              ok = false;
+              break;
+            }
+          }
+          if (!ring.finish()) {
+            ok = false;
+          }
+          downloaded_via_dstorage = ok;
+        }
+      } else if (count <= chunk_pixels) {
+        const auto floats = count * channels;
+        const auto view = _resolved_pass_staging.view(0u, floats);
+        _stream << accessor->resolve_pass(
+                       _combined,
+                       _normal,
+                       _albedo,
+                       _light_passes,
+                       _diagnostic_aovs,
+                       _sample_count,
+                       view,
+                       0u,
+                       static_cast<std::uint32_t>(count),
+                       static_cast<std::uint32_t>(pass.kind),
+                       channels,
+                       exposure)
+                       .dispatch(count);
+        downloaded_via_dstorage =
+            _scene->dstorage_runtime->download_buffer_floats(
+                _stream, view, floats,
+                luisa::span{_resolved_pass_host.data(), floats});
+      }
+    }
+    if (!downloaded_via_dstorage) {
+      for (std::size_t first = 0; first < count; first += chunk_pixels) {
+        const auto n = std::min<std::size_t>(chunk_pixels, count - first);
+        const auto floats = n * channels;
+        _stream << accessor->resolve_pass(
+                       _combined,
+                       _normal,
+                       _albedo,
+                       _light_passes,
+                       _diagnostic_aovs,
+                       _sample_count,
+                       _resolved_pass_staging,
+                       static_cast<std::uint32_t>(first),
+                       static_cast<std::uint32_t>(n),
+                       static_cast<std::uint32_t>(pass.kind),
+                       channels,
+                       exposure)
+                       .dispatch(n)
+                << _resolved_pass_staging.view(0u, floats)
+                       .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
+                << synchronize();
+      }
     }
     output.write(
         PassTile{.pass = pass,

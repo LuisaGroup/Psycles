@@ -551,6 +551,7 @@ if(PSYCLES_ENABLE_LUISA)
             STATIC
             ${PSYCLES_LUISA_SOURCES})
         target_sources(psycles_luisa PRIVATE src/luisa/device_features.cpp)
+        target_sources(psycles_luisa PRIVATE src/luisa/dstorage_support.cpp)
         # The Luisa DSL archive is linked exclusively into psycles_engine,
         # which is a shared library when BUILD_SHARED_LIBS is enabled. Keep
         # every object in the archive position-independent; in particular,
@@ -751,6 +752,16 @@ if(PSYCLES_ENABLE_LUISA)
                     tests/test_luisa_fallback_parity.cpp
                 TEST_STEM
                     luisa_fallback_parity
+                LIBRARIES
+                    Psycles::luisa)
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_dstorage_support_tests
+                SOURCE
+                    tests/test_luisa_dstorage_support.cpp
+                TEST_STEM
+                    luisa_dstorage_support
                 LIBRARIES
                     Psycles::luisa)
             target_include_directories(
