@@ -12,6 +12,8 @@
 
 #include <luisa/dsl/sugar.h>
 
+#include <limits>
+
 namespace psycles::luisa_backend::cycles_svm::detail {
 
 using namespace luisa::compute;
@@ -56,10 +58,12 @@ template<MicrofacetDistribution Distribution>
 [[nodiscard]] Float lambda_from_squared_alpha_tangent(
     Expr<float> squared_alpha_tangent) noexcept {
   if constexpr (Distribution == MicrofacetDistribution::ggx) {
-    // 1 + x >= 1 is strictly positive, so x * rsqrt(x) uses the native SFU
-    // reciprocal square root instead of the IEEE sqrt sequence.
+    // At grazing incidence tan^2 can overflow. Bound only the rsqrt
+    // argument so its result stays positive. The product still tends to
+    // infinity (zero masking), and finite inputs keep the native path.
     const auto one_plus = 1.0f + squared_alpha_tangent;
-    return 0.5f * (one_plus * rsqrt(one_plus) - 1.0f);
+    const auto inverse_root = rsqrt(min(one_plus, std::numeric_limits<float>::max()));
+    return 0.5f * (one_plus * inverse_root - 1.0f);
   } else {
     Float result;
     $if(squared_alpha_tangent < 0.39f) { result = 0.0f; }
