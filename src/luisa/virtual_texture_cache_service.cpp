@@ -168,7 +168,9 @@ void VirtualTextureCache::Impl::scan_miss_candidates(
     std::vector<std::vector<MissCandidate>> &pool_misses,
     std::vector<std::vector<MissCandidate>> &pool_sec_misses,
     bool track_inflight_deps,
-    std::uint32_t *dep_slot_mask_out) const noexcept {
+    std::uint32_t *dep_slot_mask_out,
+    std::span<const std::uint32_t> ordered_ids,
+    const VtAuxPairs *aux_pairs) const noexcept {
   pool_misses.resize(_pools.size());
   for (auto &v : pool_misses) {
     v.clear();
@@ -206,45 +208,9 @@ void VirtualTextureCache::Impl::scan_miss_candidates(
       pool_misses[_pages[pk].pool_index].push_back(
           MissCandidate{.page = pk, .primary_demand = primary});
     };
-    std::uint32_t p = 0u;
-    for (; p + 4u <= num_pages; p += 4u) {
-      if ((aux_demand_hist_read[p] | aux_demand_hist_read[p + 1u] |
-           aux_demand_hist_read[p + 2u] | aux_demand_hist_read[p + 3u]) == 0u) {
-        continue;
-      }
-      for (std::uint32_t k = 0u; k < 4u; ++k) {
-        const auto pk = p + k;
-        const auto primary = aux_demand_hist_read[pk];
-        if (primary != 0u) {
-          handle_aux_page(pk, primary);
-        }
-      }
-    }
-    for (; p < num_pages; ++p) {
-      const auto primary = aux_demand_hist_read[p];
-      if (primary != 0u) {
-        handle_aux_page(p, primary);
-      }
-    }
-    if (any_miss_bit) {
-      for (std::uint32_t wi = 0u; wi < bitset_words; ++wi) {
-        std::uint32_t word = miss_bitset_read[wi];
-        if (word == 0u) {
-          continue;
-        }
-        const std::uint32_t base = wi * 32u;
-        while (word != 0u) {
-          const unsigned bit =
-              static_cast<unsigned>(std::countr_zero(word));
-          word &= (word - 1u);
-          const std::uint32_t pk = base + static_cast<std::uint32_t>(bit);
-          if (pk >= num_pages || aux_demand_hist_read[pk] != 0u) {
-            continue;
-          }
-          handle_aux_page(pk, 1u);
-        }
-      }
-    }
+    vt_visit_aux_demand(num_pages, aux_demand_hist_read, aux_pairs,
+                        {miss_bitset_read, any_miss_bit ? bitset_words : 0u},
+                        handle_aux_page);
   } else {
     auto handle_wf_page = [&](std::uint32_t pk, std::uint32_t primary,
                               bool bit_set) noexcept {
@@ -276,29 +242,35 @@ void VirtualTextureCache::Impl::scan_miss_candidates(
             MissCandidate{.page = pk, .primary_demand = 0u});
       }
     };
-    const std::uint32_t num_words = (num_pages + 31u) >> 5u;
-    for (std::uint32_t wi = 0u; wi < num_words; ++wi) {
-      const std::uint32_t bits =
-          (any_miss_bit && wi < bitset_words) ? miss_bitset_read[wi] : 0u;
-      const std::uint32_t word_begin = wi << 5u;
-      const std::uint32_t word_end = std::min(num_pages, word_begin + 32u);
-      std::uint32_t p = word_begin;
-      for (; p + 4u <= word_end; p += 4u) {
-        const std::uint32_t quad_bits = (bits >> (p & 31u)) & 0xFu;
-        if (quad_bits == 0u &&
-            (demand_hist_read[p] | demand_hist_read[p + 1u] |
-             demand_hist_read[p + 2u] | demand_hist_read[p + 3u]) == 0u) {
-          continue;
+    if (!ordered_ids.empty()) {
+      vt_visit_demand_ids(ordered_ids, num_pages,
+                          {miss_bitset_read, any_miss_bit ? bitset_words : 0u},
+                          handle_wf_page);
+    } else {
+      const std::uint32_t num_words = (num_pages + 31u) >> 5u;
+      for (std::uint32_t wi = 0u; wi < num_words; ++wi) {
+        const std::uint32_t bits =
+            (any_miss_bit && wi < bitset_words) ? miss_bitset_read[wi] : 0u;
+        const std::uint32_t word_begin = wi << 5u;
+        const std::uint32_t word_end = std::min(num_pages, word_begin + 32u);
+        std::uint32_t p = word_begin;
+        for (; p + 4u <= word_end; p += 4u) {
+          const std::uint32_t quad_bits = (bits >> (p & 31u)) & 0xFu;
+          if (quad_bits == 0u &&
+              (demand_hist_read[p] | demand_hist_read[p + 1u] |
+               demand_hist_read[p + 2u] | demand_hist_read[p + 3u]) == 0u) {
+            continue;
+          }
+          for (std::uint32_t k = 0u; k < 4u; ++k) {
+            const std::uint32_t pk = p + k;
+            handle_wf_page(pk, demand_hist_read[pk],
+                           ((quad_bits >> k) & 1u) != 0u);
+          }
         }
-        for (std::uint32_t k = 0u; k < 4u; ++k) {
-          const std::uint32_t pk = p + k;
-          handle_wf_page(pk, demand_hist_read[pk],
-                         ((quad_bits >> k) & 1u) != 0u);
+        for (; p < word_end; ++p) {
+          handle_wf_page(p, demand_hist_read[p],
+                         ((bits >> (p & 31u)) & 1u) != 0u);
         }
-      }
-      for (; p < word_end; ++p) {
-        handle_wf_page(p, demand_hist_read[p],
-                       ((bits >> (p & 31u)) & 1u) != 0u);
       }
     }
   }
@@ -421,7 +393,7 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
     return;
   }
   auto propagate_partners = [&](std::uint32_t src_idx) {
-    if (src_idx >= _source_partners.size()) {
+    if (src_partner_hit.empty() || src_idx >= _source_partners.size()) {
       return;
     }
     for (const auto partner : _source_partners[src_idx]) {
@@ -553,15 +525,28 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
       }
     }
 
-    auto &unpinned_candidates = scratch.unpinned_candidates;
-    unpinned_candidates.clear();
-    unpinned_candidates.reserve(cap);
-    auto &new_hotness = scratch.new_hotness;
-    new_hotness.resize(cap);
-    auto &new_last_hit_wf = scratch.new_last_hit_wf;
-    new_last_hit_wf.resize(cap);
-    std::uint32_t unpinned_safe_count = 0u;
-    std::uint32_t unpinned_total_count = 0u;
+    // The final list can only shrink during admission. If its upper
+    // bound fits the next free run, ranking victims would be wasted.
+    const auto can_append = [&](std::size_t count) noexcept {
+      if (count > free_slots) { return false; }
+      if (pin_ctx != nullptr) {
+        const auto owners = pin_ctx->slot_inflight_owner;
+        for (std::size_t k = 0u; k < count; ++k) {
+          const auto s = used_slots + k;
+          if (s < owners.size() && owners[s] != PoolRuntime::kInvalidAsyncSlot) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+    const auto upper = std::min<std::size_t>(
+        misses.size() + sec_misses.size(), std::max(1u, max_batch_tiles));
+    const bool rank_slots = !can_append(upper);
+    auto &victims = scratch.victims;
+    victims.begin_batch(rank_slots ? upper : 0u);
+    auto &updates = scratch.updates;
+    updates.clear();
     const bool bypass_soft_pin =
         pin_ctx != nullptr && pin_ctx->is_oldest && pin_ctx->force_oldest_progress;
     for (std::uint32_t s = 0u; s < cap; ++s) {
@@ -583,15 +568,11 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
           (pin_ctx != nullptr && pin_ctx->has_readback_epoch &&
            s < pin_ctx->slot_publish_epoch.size() &&
            pin_ctx->slot_publish_epoch[s] > pin_ctx->readback_publish_epoch);
-      VictimSlot v{};
+      VtVictimSelection::Slot v{};
       v.slot = s;
       if (host_slots[s] == vt_invalid_page) {
         v.tier = 0u;
-        if (!pinned) {
-          ++unpinned_safe_count;
-          ++unpinned_total_count;
-          unpinned_candidates.push_back(v);
-        }
+        if (!pinned) { victims.add(v); }
       } else {
         const auto &meta = slot_meta[s];
         std::uint32_t updated_hot = meta.hotness;
@@ -617,9 +598,6 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
               v.tier = 2u;
             } else {
               v.tier = 1u;
-              if (!pinned) {
-                ++unpinned_safe_count;
-              }
             }
           } else {
             if (hit_in_window) {
@@ -641,64 +619,23 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
                 updated_hot = meta.hotness >> 1u;
               }
               v.tier = 1u;
-              if (!pinned) {
-                ++unpinned_safe_count;
-              }
             }
           }
         }
-        new_hotness[s] = updated_hot;
-        new_last_hit_wf[s] = updated_hit_wf;
+        if (updated_hot != meta.hotness || updated_hit_wf != meta.last_hit_wf) {
+          updates.push_back({s, updated_hot, updated_hit_wf});
+        }
         v.hotness = updated_hot;
         v.initial_demand = meta.initial_demand;
         v.last_hit_wf = updated_hit_wf;
         v.load_seq = meta.load_seq;
-        if (!pinned) {
-          ++unpinned_total_count;
-          unpinned_candidates.push_back(v);
-        }
+        if (!pinned) { victims.add(v); }
       }
     }
 
-    if (!is_aux) {
-      const std::uint32_t hot_pin_cap = cap / 4u;
-      if (hot_pin_cap > 0u) {
-        auto &hot_slots = scratch.hot_slots;
-        hot_slots.clear();
-        hot_slots.reserve(unpinned_candidates.size());
-        for (std::size_t idx = 0u; idx < unpinned_candidates.size(); ++idx) {
-          const auto s = unpinned_candidates[idx].slot;
-          if (host_slots[s] != vt_invalid_page &&
-              unpinned_candidates[idx].tier >= 2u &&
-              unpinned_candidates[idx].hotness >= 3u &&
-              unpinned_candidates[idx].last_hit_wf > 0ull &&
-              next_wf <= unpinned_candidates[idx].last_hit_wf + 2ull) {
-            hot_slots.push_back(static_cast<std::uint32_t>(idx));
-          }
-        }
-        if (hot_slots.size() > hot_pin_cap) {
-          std::nth_element(
-              hot_slots.begin(), hot_slots.begin() + hot_pin_cap,
-              hot_slots.end(), [&](std::uint32_t ia, std::uint32_t ib) {
-                const auto &ca = unpinned_candidates[ia];
-                const auto &cb = unpinned_candidates[ib];
-                return std::tie(ca.hotness, ca.last_hit_wf, ca.initial_demand,
-                                ca.load_seq, ca.slot) >
-                       std::tie(cb.hotness, cb.last_hit_wf, cb.initial_demand,
-                                cb.load_seq, cb.slot);
-              });
-          hot_slots.resize(hot_pin_cap);
-        }
-        for (const std::uint32_t idx : hot_slots) {
-          unpinned_candidates[idx].tier = 4u;
-        }
-      }
-    }
-
-    const std::uint32_t min_progress =
-        pool.is_high_precision
-            ? std::max<std::uint32_t>(1u, cap / 4u)
-            : std::max<std::uint32_t>(1u, cap / 6u);
+    const auto unpinned_safe_count = victims.safe_count();
+    const auto unpinned_total_count = victims.count();
+    const auto min_progress = vt_min_progress(cap, pool.is_high_precision);
     const bool is_speculative_non_oldest =
         (pin_ctx != nullptr && !pin_ctx->is_oldest);
     const std::uint32_t oldest_reserve =
@@ -774,11 +711,12 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
       out_plan.new_slot_epoch =
           (prev_host_epoch > 0u) ? (prev_host_epoch - 1u) : 0u;
     }
-    for (std::uint32_t s = 0u; s < cap; ++s) {
-      if (host_slots[s] != vt_invalid_page) {
-        slot_meta[s].hotness = new_hotness[s];
-        slot_meta[s].last_hit_wf = new_last_hit_wf[s];
-      }
+    // Defer updates until admission succeeds. This preserves the original
+    // state on a retry and avoids rewriting cold or auxiliary-only slots.
+    for (const auto &update : updates) {
+      auto &meta = slot_meta[update.slot];
+      meta.hotness = update.hotness;
+      meta.last_hit_wf = update.last_hit_wf;
     }
 
     const std::size_t raw_primary_misses = misses.size();
@@ -1019,85 +957,22 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
     }
 
     const std::size_t max_load = misses.size();
-    bool free_slots_unpinned = (max_load <= free_slots);
-    if (free_slots_unpinned && pin_ctx != nullptr) {
-      for (std::size_t k = 0u; k < max_load; ++k) {
-        const std::uint32_t s = used_slots + static_cast<std::uint32_t>(k);
-        if (s < pin_ctx->slot_inflight_owner.size() &&
-            pin_ctx->slot_inflight_owner[s] != PoolRuntime::kInvalidAsyncSlot) {
-          free_slots_unpinned = false;
-          break;
-        }
-      }
-    }
-    if (free_slots_unpinned) {
+    if (!rank_slots || can_append(max_load)) {
       out_plan.victim_slots.resize(max_load);
       for (std::size_t k = 0u; k < max_load; ++k) {
         out_plan.victim_slots[k] = used_slots++;
       }
     } else {
-      auto &buckets = scratch.tier_buckets;
-      for (auto &b : buckets) {
-        b.clear();
-      }
-      for (auto &v : unpinned_candidates) {
-        if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode) && !is_aux &&
-            v.tier == 3u) {
-          const std::uint32_t p = host_slots[v.slot];
-          if (p != vt_invalid_page) {
-            const std::uint32_t src_idx = _pages[p].source_index;
-            if (src_idx < src_admitted_now.size() &&
-                src_admitted_now[src_idx] != 0u) {
-              v.tier = 4u;
-            }
-          }
-        }
-        buckets[std::min<std::size_t>(v.tier, 4u)].push_back(v);
-      }
-      const std::size_t chosen =
-          std::min(max_load, unpinned_candidates.size());
-      out_plan.victim_slots.resize(chosen);
-      std::size_t out_pos = 0u;
-      auto tier_victim_less = [](std::size_t tier, const VictimSlot &a,
-                                 const VictimSlot &b) noexcept {
-        switch (tier) {
-          case 0u:
-            return a.slot < b.slot;
-          case 1u:
-            return std::tie(a.last_hit_wf, a.hotness, a.initial_demand,
-                            a.slot) <
-                   std::tie(b.last_hit_wf, b.hotness, b.initial_demand,
-                            b.slot);
-          case 2u:
-            return std::tie(a.hotness, a.last_hit_wf, a.load_seq,
-                            a.initial_demand, a.slot) <
-                   std::tie(b.hotness, b.last_hit_wf, b.load_seq,
-                            b.initial_demand, b.slot);
-          case 3u:
-            return std::tie(a.load_seq, a.hotness, a.initial_demand, a.slot) <
-                   std::tie(b.load_seq, b.hotness, b.initial_demand, b.slot);
-          default:
-            return std::tie(a.load_seq, a.slot) <
-                   std::tie(b.load_seq, b.slot);
-        }
-      };
-      for (std::size_t t = 0u; t < buckets.size() && out_pos < chosen; ++t) {
-        auto &b = buckets[t];
-        const std::size_t rem = chosen - out_pos;
-        if (b.size() > rem) {
-          std::nth_element(b.begin(), b.begin() + rem, b.end(),
-                           [&](const VictimSlot &va, const VictimSlot &vb) {
-                             return tier_victim_less(t, va, vb);
-                           });
-        }
-        const std::size_t take = std::min(b.size(), rem);
-        for (std::size_t k = 0u; k < take; ++k) {
-          out_plan.victim_slots[out_pos++] = b[k].slot;
-        }
-      }
-      if (chosen < max_load) {
-        misses.resize(chosen);
-      }
+      const bool protect_sources = !is_aux && luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+      victims.choose(out_plan.victim_slots, max_load, cap, next_wf, is_aux,
+                     [&](std::uint32_t slot) {
+                       if (!protect_sources) { return false; }
+                       const auto page = host_slots[slot];
+                       if (page == vt_invalid_page) { return false; }
+                       const auto source_index = _pages[page].source_index;
+                       return source_index < src_admitted_now.size() && src_admitted_now[source_index] != 0u;
+                     });
+      if (out_plan.victim_slots.size() < max_load) { misses.resize(out_plan.victim_slots.size()); }
       used_slots = cap;
     }
     if (!is_aux && !pool.is_high_precision && cap > 0u && cache_was_full &&
@@ -1140,7 +1015,8 @@ void VirtualTextureCache::Impl::service_misses_impl(
     Stream &stream,
     MissSource source,
     CommandList *wavefront_cmd,
-    const ServiceProfileContext *prof_ctx) noexcept {
+    const ServiceProfileContext *prof_ctx,
+    std::uint32_t demand_id_count) noexcept {
   if (_pages.empty()) {
     if (wavefront_cmd != nullptr && !wavefront_cmd->empty()) {
       stream << wavefront_cmd->commit() << synchronize();
@@ -1175,26 +1051,39 @@ void VirtualTextureCache::Impl::service_misses_impl(
 
   CommandList local_cmd;
   CommandList &cmd = (wavefront_cmd != nullptr) ? *wavefront_cmd : local_cmd;
+  const auto demand_words = demand_id_count ? demand_id_count : total_pages;
+  const auto aux_words = _aux_pair_words != 0u ? _aux_pair_words : total_pages;
   switch (source) {
     case MissSource::wavefront_demand:
       if (_use_pinned_readback) {
-        cmd << _demand_hist.view().copy_to(_readback_demand_hist.view())
+        cmd << _demand_hist.view(0u, demand_words).copy_to(
+                   _readback_demand_hist.view(0u, demand_words))
             << _miss_bitset.view().copy_to(_readback_miss_bitset.view());
       } else {
-        cmd << _demand_hist.copy_to(luisa::span{_host_demand_hist})
+        cmd << _demand_hist.view(0u, demand_words).copy_to(_host_demand_hist.data())
             << _miss_bitset.copy_to(luisa::span{_host_miss_bitset});
       }
       break;
-    case MissSource::aux_demand:
+    case MissSource::aux_demand: {
+      // service_aux_misses drains async work first. Wavefront collection
+      // always clears the histogram or overwrites the whole ID prefix.
+      // Borrow it only between those two operations.
+      if (_aux_pair_words != 0u) {
+        cmd << clear_u32(_demand_hist, 1u)
+            << _collect_aux_pairs_shader(_aux_demand_hist, _demand_hist,
+                                         (_aux_pair_words - 1u) / 2u)
+                   .dispatch(total_pages);
+      }
+      auto &src = _aux_pair_words != 0u ? _demand_hist : _aux_demand_hist;
       if (_use_pinned_readback) {
-        cmd << _aux_demand_hist.view().copy_to(
-                   _readback_aux_demand_hist.view())
+        cmd << src.view(0u, aux_words).copy_to(_readback_aux_demand_hist.view(0u, aux_words))
             << _miss_bitset.view().copy_to(_readback_miss_bitset.view());
       } else {
-        cmd << _aux_demand_hist.copy_to(luisa::span{_host_aux_demand_hist})
+        cmd << src.view(0u, aux_words).copy_to(_host_aux_demand_hist.data())
             << _miss_bitset.copy_to(luisa::span{_host_miss_bitset});
       }
       break;
+    }
     case MissSource::bitset_only:
       if (_use_pinned_readback) {
         cmd << _miss_bitset.view().copy_to(_readback_miss_bitset.view());
@@ -1247,7 +1136,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
       case MissSource::wavefront_demand:
         _pinned_ext->flush_range(
             _readback_demand_hist.handle(), 0ull,
-            static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
+            static_cast<std::uint64_t>(demand_words) * sizeof(luisa::uint));
         _pinned_ext->flush_range(
             _readback_miss_bitset.handle(), 0ull,
             static_cast<std::uint64_t>(bitset_words) * sizeof(luisa::uint));
@@ -1255,7 +1144,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
       case MissSource::aux_demand:
         _pinned_ext->flush_range(
             _readback_aux_demand_hist.handle(), 0ull,
-            static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
+            static_cast<std::uint64_t>(aux_words) * sizeof(luisa::uint));
         _pinned_ext->flush_range(
             _readback_miss_bitset.handle(), 0ull,
             static_cast<std::uint64_t>(bitset_words) * sizeof(luisa::uint));
@@ -1272,6 +1161,36 @@ void VirtualTextureCache::Impl::service_misses_impl(
           static_cast<std::uint64_t>(total_slots) * sizeof(luisa::uint));
     }
   }
+  const luisa::uint *aux_demand_hist_read =
+      _use_pinned_readback ? _pinned_aux_demand_hist_ptr
+                           : _host_aux_demand_hist.data();
+  bool packed_aux = false;
+  if (is_aux) {
+    ++_aux_collects;
+    _aux_dense_bytes += sizeof(luisa::uint) * total_pages;
+    _aux_demand_bytes += sizeof(luisa::uint) * aux_words;
+    if (_aux_pair_words != 0u) {
+      if (_aux_pairs.prepare({aux_demand_hist_read, aux_words})) {
+        packed_aux = true;
+        ++_aux_pair_collects;
+        _aux_pair_pages += aux_demand_hist_read[0];
+      } else {
+        ++_aux_pair_overflows;
+        _aux_demand_bytes += sizeof(luisa::uint) * total_pages;
+        // Nothing has cleared the source or changed the epoch since the
+        // compact copy. Recover all counts before choosing any victims.
+        if (_use_pinned_readback) {
+          stream << _aux_demand_hist.view().copy_to(_readback_aux_demand_hist.view())
+                 << synchronize();
+          _pinned_ext->flush_range(_readback_aux_demand_hist.handle(), 0ull,
+                                   sizeof(luisa::uint) * total_pages);
+        } else {
+          stream << _aux_demand_hist.copy_to(_host_aux_demand_hist.data())
+                 << synchronize();
+        }
+      }
+    }
+  }
   const auto collect_t1 = std::chrono::steady_clock::now();
   _stats.collect_sync_ms +=
       std::chrono::duration<double, std::milli>(collect_t1 - collect_t0)
@@ -1279,9 +1198,6 @@ void VirtualTextureCache::Impl::service_misses_impl(
 
   const luisa::uint *demand_hist_read =
       _use_pinned_readback ? _pinned_demand_hist_ptr : _host_demand_hist.data();
-  const luisa::uint *aux_demand_hist_read =
-      _use_pinned_readback ? _pinned_aux_demand_hist_ptr
-                           : _host_aux_demand_hist.data();
   const luisa::uint *miss_bitset_read =
       _use_pinned_readback ? _pinned_miss_bitset_ptr : _host_miss_bitset.data();
   const luisa::uint *slot_epoch_read =
@@ -1299,9 +1215,12 @@ void VirtualTextureCache::Impl::service_misses_impl(
 
   auto &pool_misses = _sync_planning_scratch.pool_misses;
   auto &pool_sec_misses = _sync_planning_scratch.pool_sec_misses;
+  const auto ordered_ids = _sync_planning_scratch.demand_ids.prepare(
+      demand_hist_read, demand_id_count);
   scan_miss_candidates(source, any_miss_bit, bitset_words, demand_hist_read,
                        aux_demand_hist_read, miss_bitset_read, pool_misses,
-                       pool_sec_misses);
+                       pool_sec_misses, false, nullptr, ordered_ids,
+                       packed_aux ? &_aux_pairs : nullptr);
 
   std::uint64_t batch_fault_frames = 0ull;
   bool any_candidates = false;
@@ -1346,10 +1265,33 @@ void VirtualTextureCache::Impl::service_misses_impl(
     return;
   }
 
+  const auto hint_start = std::chrono::steady_clock::now();
+  ++_sync_admissions;
   auto &src_hit_slots = _sync_planning_scratch.src_hit_slots;
   auto &src_partner_hit = _sync_planning_scratch.src_partner_hit;
-  compute_active_source_hints(is_aux, slot_epoch_read, src_hit_slots,
-                              src_partner_hit);
+  bool need_hints = false;
+  for (std::size_t p = 0u; p < _pools.size(); ++p) {
+    const auto &pool = _pools[p].config;
+    if (vt_sync_needs_source_hints(pool.eviction_possible, pool.capacity, pool.is_high_precision,
+                                   source == MissSource::bitset_only, pool_misses[p].size(),
+                                   pool_sec_misses[p].size())) {
+      need_hints = true;
+      break;
+    }
+  }
+  if (need_hints) {
+    compute_active_source_hints(is_aux, slot_epoch_read, src_hit_slots,
+                                src_partner_hit);
+    ++_sync_hint_scans;
+  } else {
+    src_hit_slots.clear();
+    src_partner_hit.clear();
+  }
+  const auto hint_ms = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - hint_start)
+                           .count();
+  _sync_hint_ms += hint_ms;
+  if (is_aux) { _sync_aux_hint_ms += hint_ms; }
 
   const auto prof_meta_acq_t0 =
       prof_on ? std::chrono::steady_clock::now()
@@ -1389,6 +1331,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
   bool any_epoch_wrapped = false;
   bool slot_epoch_host_seeded = !_use_pinned_readback;
 
+  const auto rank_start = std::chrono::steady_clock::now();
   auto &plans = _sync_planning_scratch.plans;
   plans.resize(_pools.size());
   std::size_t last_active_pool = _pools.size();
@@ -1404,6 +1347,11 @@ void VirtualTextureCache::Impl::service_misses_impl(
       last_active_pool = p;
     }
   }
+  const auto rank_ms = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - rank_start)
+                           .count();
+  _sync_rank_ms += rank_ms;
+  if (is_aux) { _sync_aux_rank_ms += rank_ms; }
 
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     const auto &plan = plans[p];

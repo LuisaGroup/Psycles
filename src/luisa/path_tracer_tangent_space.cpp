@@ -1,11 +1,14 @@
 #include "path_tracer_tangent_space.h"
 
+#include "path_tracer_attribute_residency.h"
 #include "path_tracer_internal.h"
+#include "path_tracer_scene_upload.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 // Blender's standalone headers normally inherit these branch-hint macros and
@@ -31,7 +34,8 @@ struct UvView {
         std::size_t corner,
         std::size_t vertex) const noexcept {
         const auto index =
-            domain == attribute_domain_corner ? corner : vertex;
+            domain == attribute_domain_corner ? corner :
+            domain == attribute_domain_face ? corner / 3u : vertex;
         if (!vectors.empty() && index < vectors.size()) {
             return vectors[index];
         }
@@ -239,6 +243,68 @@ void compute_tangents(
 }
 
 }// namespace
+
+void append_cycles_named_uv_layers(
+    GeometryUpload &upload,
+    const contract::TriangleMeshDesc &geometry,
+    const GeometryAttributeResidency &residency,
+    std::vector<std::string> &diagnostics) {
+    // Keep UV bindings first, in their original sort order. Derive only
+    // requested frames, preserving the pre-displacement/current split.
+    auto uv_index = upload.attributes.size();
+    for (const auto &[name, source] : geometry.uv_layers) {
+        const auto id = contract::uv_attribute_id(name);
+        if (!residency.contains(id)) {
+            continue;
+        }
+        auto &attribute = upload.attributes.emplace_back();
+        attribute.id = id;
+        attribute.domain = encode_attribute_domain(source.domain);
+        attribute.values.reserve(source.values.size());
+        for (const auto value : source.values) {
+            attribute.values.emplace_back(
+                luisa::make_float4(value.x, value.y, 0.0f, 0.0f));
+        }
+    }
+    for (const auto &[name, source] : geometry.uv_layers) {
+        const auto uv_resident = residency.contains(contract::uv_attribute_id(name));
+        const auto current = contract::uv_tangent_attribute_id(name);
+        const auto original = contract::uv_undisplaced_tangent_attribute_id(name);
+        if (residency.contains(current) || residency.contains(original)) {
+            if (!uv_resident || source.values.empty()) {
+                diagnostics.emplace_back(
+                    "Geometry '" + geometry.name +
+                    "' needs a tangent frame for missing UV layer '" + name + "'.");
+                return;
+            }
+            const auto append = [&](std::uint64_t id) -> std::optional<std::size_t> {
+                if (!residency.contains(id)) {
+                    return std::nullopt;
+                }
+                const auto index = upload.attributes.size();
+                auto &attribute = upload.attributes.emplace_back();
+                attribute.id = id;
+                attribute.domain = attribute_domain_corner;
+                return index;
+            };
+            upload.uv_tangent_layers.emplace_back(UvTangentLayerUpload{
+                .uv_attribute_index = uv_index,
+                .tangent_attribute_index = append(current),
+                .undisplaced_tangent_attribute_index = append(original)});
+        }
+        uv_index += uv_resident ? 1u : 0u;
+    }
+    for (const auto &[name, layer] : geometry.uv_tangent_layers) {
+        static_cast<void>(layer);
+        if (!geometry.uv_layers.contains(name) &&
+            (residency.contains(contract::uv_tangent_attribute_id(name)) ||
+             residency.contains(contract::uv_undisplaced_tangent_attribute_id(name)))) {
+            diagnostics.emplace_back("Geometry '" + geometry.name +
+                                     "' has a named tangent layer without its UV layer.");
+            return;
+        }
+    }
+}
 
 void recompute_cycles_tangent_space(GeometryUpload &upload) {
     compute_tangents(

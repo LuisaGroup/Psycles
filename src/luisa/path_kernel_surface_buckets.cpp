@@ -333,7 +333,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
       -> std::optional<svm::DirectImageSlotInfo> {
-    if (image_id < 0 ||
+    if (scene.cycles_svm->udim.needs_lookup(image_id) || image_id < 0 ||
         static_cast<std::size_t>(image_id) >= img_bindings.size()) {
       return std::nullopt;
     }

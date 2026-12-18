@@ -556,15 +556,42 @@ int main(int argc, char **argv) {
                                     all_contract_visibility))),
                     cast<float>(cycles_path_state::
                         from_contract_shader_visibility(0u))));
+
+            // Two glass shells, a diffuse and two glossy reflections. An
+            // alpha cutout advances neither independent surface counter.
+            const cycles_path_state::Limits split{
+                .maximum = 64u, .maximum_diffuse = 8u, .maximum_glossy = 8u,
+                .maximum_transmission = 5u, .maximum_transparent = 8u,
+                .surface_reflection_limit = 3u};
+            const auto advance = [&](const auto &state, unsigned label) {
+                return cycles_path_state::next_surface(state, label, true, false, split);
+            };
+            const auto stopped = [](const auto &state) {
+                return cast<float>((state.flag &
+                    cycles_path_state::flag_terminate_after_transparent) != 0u);
+            };
+            const auto refract = cycles_closure::label_transmit | cycles_closure::label_glossy;
+            const auto mirror = cycles_closure::label_reflect | cycles_closure::label_glossy;
+            const auto glass = advance(advance(advance(advance(initial, refract), refract),
+                                               refract), refract);
+            const auto matte = advance(advance(glass, cycles_closure::label_transparent),
+                cycles_closure::label_reflect | cycles_closure::label_diffuse);
+            const auto mixed = advance(matte, mirror);
+            output.write(42u, make_float4(stopped(glass), stopped(advance(glass, refract)),
+                                          stopped(mixed), stopped(advance(mixed, mirror))));
+            output.write(43u, make_float4(cast<float>(mixed.bounce),
+                                          cast<float>(mixed.transmission_bounce),
+                                          cast<float>(mixed.transparent_bounce),
+                                          cast<float>(mixed.glossy_bounce)));
         };
 
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     auto output =
-        device.create_buffer<luisa::float4>(42u);
+        device.create_buffer<luisa::float4>(44u);
     auto kernel = device.compile(evaluate);
-    std::array<luisa::float4, 42u> actual{};
+    std::array<luisa::float4, 44u> actual{};
     stream << kernel(output).dispatch(1u)
            << output.copy_to(luisa::span{actual})
            << synchronize();
@@ -720,7 +747,9 @@ int main(int argc, char **argv) {
         luisa::float4{16.0f, 96.0f, 127.0f, 16.0f},
         // Either Cycles shadow bit folds back to contract shadow, and the
         // complete contract mask round-trips without losing a category.
-        luisa::float4{16.0f, 16.0f, 63.0f, 0.0f}};
+        luisa::float4{16.0f, 16.0f, 63.0f, 0.0f},
+        luisa::float4{0.0f, 1.0f, 0.0f, 1.0f},
+        luisa::float4{6.0f, 4.0f, 1.0f, 1.0f}};
     for (std::size_t index = 0u;
          index < expected.size();
          ++index) {

@@ -12,6 +12,19 @@
 
 namespace {
 
+constexpr bool check_geometry_credit() {
+  using namespace psycles::luisa_backend::detail;
+  return host_geometry_enabled(nullptr) && host_geometry_enabled("1") &&
+         !host_geometry_enabled("0") && !host_geometry_enabled("") &&
+         !host_geometry_enabled("10") &&
+         fits_resident_blas(23, 23, 64, 80, 16) &&
+         !fits_resident_blas(23, 22, 64, 80, 16) &&
+         !fits_resident_blas(23, 23, 64, 79, 16) &&
+         !fits_resident_blas(0, 0, 0, 0, 1) &&
+         !fits_resident_blas(0, 0, UINT64_MAX, UINT64_MAX, 1);
+}
+static_assert(check_geometry_credit());
+
 // Placement is independent of array order. Preserve equal-size groups,
 // account for local tables, and decline activation on insufficient memory.
 constexpr bool check_geometry_residency_plan() {
@@ -46,6 +59,71 @@ constexpr bool check_intersection_residency() {
          !plan_geometry_access(tables, 96*m, 0, 100*m, 256*m, true, true).placement.host_threshold;
 }
 static_assert(check_intersection_residency());
+constexpr bool check_small_table_fallback() {
+  using psycles::luisa_backend::detail::plan_scene_access;
+  constexpr std::uint64_t m = 1u << 20;
+  constexpr std::array tables{192*m, 12*m, 12*m, 2*m, std::uint64_t{0}};
+  const auto all = plan_scene_access(tables, 96*m, 180*m, 0, 314*m, true, true);
+  const auto tight = plan_scene_access(tables, 96*m, 180*m, 10*m, 312*m, true, true);
+  const auto limited = plan_scene_access(tables, 96*m, 180*m, 10*m, 311*m, true, true);
+  const auto fits = plan_scene_access(tables, 96*m, 0, 314*m, 400*m, true, true);
+  return all.placement.local_bytes == 0 && all.placement.mapped_bytes == 314*m &&
+         all.placement.host_threshold == 2*m && !all.keep_candidate_local &&
+         tight.placement.host_threshold == 12*m && tight.placement.local_bytes == 2*m &&
+         !limited.placement.host_threshold && !fits.placement.host_threshold;
+}
+static_assert(check_small_table_fallback());
+constexpr bool check_split_table_placement() {
+  using psycles::luisa_backend::detail::plan_scene_access;
+  constexpr std::uint64_t m = 1u << 20;
+  const std::array mixed{500*m, 400*m, 200*m};
+  const auto smaller = plan_scene_access(mixed, 0, 0, 700*m, 400*m, true, true);
+  const std::array ties{80*m, 80*m};
+  const auto split = plan_scene_access(ties, 80*m, 0, 160*m, 80*m, true, true);
+  const auto impossible = plan_scene_access(ties, 80*m, 0, 160*m, 80*m-1, true, true);
+  const std::array compact{400*m, 72*m, 64*m};
+  const auto credit = plan_scene_access(compact, 96*m, 136*m, 562*m, 145*m, true, true);
+  // Preserve the fast path and its explicit exception for intersection data.
+  const std::array typical{96*m, 4*m};
+  const auto fast = plan_scene_access(typical, 96*m, 96*m, 100*m, 256*m, true, true);
+  return smaller.placement.mapped_bytes == 400*m && smaller.placement.local_bytes == 700*m &&
+         smaller.mapped_tables(mixed, 0) == 2u && split.mapped_tables(ties, 80*m) == 1u &&
+         split.keep_candidate_local && impossible.mapped_tables(ties, 80*m) == 0u &&
+         credit.placement.mapped_bytes == 136*m && credit.mapped_tables(compact, 96*m) == 6u &&
+         fast.placement.host_threshold && fast.mapped_tables(typical, 96*m) == 1u;
+}
+static_assert(check_split_table_placement());
+constexpr bool check_intersection_table_pressure() {
+  using psycles::luisa_backend::detail::plan_scene_access;
+  constexpr std::uint64_t m = 1u << 20;
+  constexpr std::array post{320*m, 16*m, 4*m};
+  constexpr auto keys = 96*m;
+  const auto choose = [&](std::uint64_t debt, std::uint64_t local, bool prefer = true) {
+    return plan_scene_access(post, keys, debt, local, 416*m, true, prefer);
+  };
+  const auto exact = choose(320*m, 100*m);
+  const auto credit = choose(400*m, 100*m);
+  const auto disabled = choose(320*m, 100*m, false);
+  const auto too_small = choose(0, keys - 1);
+  constexpr std::array small{24*m, 2*m};
+  const auto tiny = plan_scene_access(small, 32*m, 0, 34*m, 50*m, true, true);
+  return exact.keep_candidate_local && exact.mapped_tables(post, keys) == 3u &&
+         exact.placement.local_bytes == 100*m && exact.placement.mapped_bytes == 336*m &&
+         credit.mapped_tables(post, keys) == 9u && credit.placement.mapped_bytes == 416*m &&
+         disabled.mapped_tables(post, keys) == 9u &&
+         (too_small.mapped_tables(post, keys) & 8u) &&
+         tiny.mapped_tables(small, 32*m) == 1u && tiny.placement.local_bytes == 34*m;
+}
+static_assert(check_intersection_table_pressure());
+constexpr bool check_film_reserve() {
+  using psycles::luisa_backend::detail::post_geometry_reserve;
+  constexpr std::uint64_t mib = 1u << 20;
+  constexpr auto frames = 1u << 16;
+  return post_geometry_reserve(frames, 10 * mib) == post_geometry_reserve(frames) &&
+         post_geometry_reserve(frames, 3072 * mib) == 3072 * mib + frames * 3072u &&
+         post_geometry_reserve(frames, UINT64_MAX) == UINT64_MAX;
+}
+static_assert(check_film_reserve());
 static_assert(psycles::luisa_backend::detail::post_geometry_reserve(1u << 20u) >
               psycles::luisa_backend::detail::post_geometry_reserve(1u << 19u));
 
@@ -65,6 +143,42 @@ void require(bool condition, std::string_view message) {
   if (!condition) {
     std::cerr << "FAILED: " << message << '\n';
     std::exit(EXIT_FAILURE);
+  }
+}
+
+// Check feasibility against independent whole-array enumeration. Include
+// tied sizes and both sides of the standard mapping threshold.
+void check_table_budgets() {
+  using psycles::luisa_backend::detail::plan_scene_access;
+  constexpr std::uint64_t mib = 1ull << 20;
+  constexpr std::array<std::uint64_t, 5> arrays{0, 12*mib, 64*mib, 96*mib, 160*mib};
+  constexpr auto keys = 96*mib;
+  const auto sum = [&](std::uint64_t mask) {
+    auto n = (mask & (1u << arrays.size())) ? keys : 0ull;
+    for (std::size_t i = 0; i < arrays.size(); ++i) {
+      if (mask & (1u << i)) { n += arrays[i]; }
+    }
+    return n;
+  };
+  constexpr auto count = 1u << (arrays.size() + 1u);
+  const auto total = sum(count - 1u);
+  for (std::uint64_t local = 0; local <= total + 8*mib; local += 8*mib) {
+    for (std::uint64_t host = 0; host <= total + 8*mib; host += 8*mib) {
+      bool possible = false;
+      for (auto bits = 0u; bits < count; ++bits) {
+        const auto n = sum(bits);
+        possible |= n <= host && total - n <= local;
+      }
+      for (auto debt : {0*mib, 128*mib, 512*mib}) {
+        const auto plan = plan_scene_access(arrays, keys, debt, local, host, true, true);
+        const auto charged = sum(plan.mapped_tables(arrays, keys));
+        require(charged <= host && charged == plan.placement.mapped_bytes &&
+                    total - charged == plan.placement.local_bytes,
+                "selected tables do not match the charged allocations");
+        require((total - charged <= local) == possible,
+                "missed a feasible whole-array placement");
+      }
+    }
   }
 }
 
@@ -150,9 +264,54 @@ void require_screen_tile_order(std::uint32_t width, std::uint32_t height,
   }
 }
 
+void require_bounded_dispatches() {
+  constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
+  constexpr auto pixels = 4096u * 2731u;
+  std::vector<VspgSampleMilestone> batches{{17u, 1024u, true}, {1041u, 4u, false}};
+  auto pending = std::span{batches};
+  std::uint64_t total = 0;
+  auto first = 17u;
+  for (const auto count : {383u, 383u, 258u, 4u}) {
+    const auto batch = PixelSampleDispatchPlan::take_batch(pending, pixels);
+    require(batch && batch->first == first && batch->count == count,
+            "Oversized dispatch lost samples or changed their origin");
+    const auto plan = PixelSampleDispatchPlan::make(pixels, batch->count);
+    require(plan.has_value(), "Sample slice still exceeds 32-bit work range");
+    total += plan->work_count;
+    first += batch->count;
+    require(batch->filter_volume_guiding == (first == 1041u),
+            "Sample split changed a volume guiding boundary");
+  }
+  require(pending.empty() && total == 1028ull * pixels,
+          "Incorrect total dispatch work");
+
+  batches = {{0u, 1u, true}, {limit - 2u, 2u, false}};
+  pending = std::span{batches};
+  const auto full = PixelSampleDispatchPlan::take_batch(pending, limit);
+  require(full && full->count == 1u && full->filter_volume_guiding,
+          "A full 32-bit dispatch must remain intact");
+  for (const auto sample : {limit - 2u, limit - 1u}) {
+    const auto batch = PixelSampleDispatchPlan::take_batch(pending, 1ull << 31u);
+    require(batch && batch->first == sample && batch->count == 1u,
+            "Split near the sample index limit wrapped");
+  }
+  require(pending.empty(), "Final sample did not consume the milestone");
+  batches = {{0u, 1u, false}};
+  pending = std::span{batches};
+  require(!PixelSampleDispatchPlan::take_batch(pending, 0u) &&
+              !PixelSampleDispatchPlan::take_batch(pending, limit + 1ull) &&
+              pending.size() == 1u,
+          "Invalid film dimensions accepted");
+  batches.front() = {limit, 1u, false};
+  require(!PixelSampleDispatchPlan::take_batch(pending, 1u),
+          "Invalid half-open sample range accepted");
+}
+
 } // namespace
 
 int main() {
+  check_table_budgets();
+  require_bounded_dispatches();
   require(WavefrontPixelOrder::parse("")->mode == WavefrontPixelOrder::current &&
           WavefrontPixelOrder::parse("plane")->mode == WavefrontPixelOrder::plane &&
           WavefrontPixelOrder::parse("tile-spp")->mode == WavefrontPixelOrder::tile_spp &&

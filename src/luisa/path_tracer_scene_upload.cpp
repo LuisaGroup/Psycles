@@ -1,15 +1,65 @@
 #include "path_tracer_scene_upload.h"
 
+#include "cylinder_light_geometry.h"
 #include "cycles_shader_identity.h"
+#include "detail/geometry_residency_plan.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
+#include <luisa/backends/ext/pinned_memory_ext.hpp>
+#include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <tuple>
 
 namespace psycles::luisa_backend::detail {
+
+// The small, frequently probed traversal records stay local. Shading-only
+// instance records can live in mapped memory if both memory budgets permit it.
+[[nodiscard]] bool map_shading_instances(LuisaSceneData &scene, std::size_t count) {
+    if (!scene.ooc_accel_cache || !count) { return false; }
+    const auto *policy = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
+    if (!host_geometry_enabled(policy)) { return false; }
+    GeometryMemoryBudget budget{};
+    if (!query_geometry_budget(scene.device, budget)) { return false; }
+    auto allowance = budget.local_available -
+        std::min(budget.local_available, scene.ooc_post_geometry_reserve);
+    if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_INSTANCE_LIMIT_MIB")) {
+        const auto end = limit + std::strlen(limit);
+        std::uint64_t mib{};
+        const auto result = std::from_chars(limit, end, mib);
+        if (result.ec == std::errc{} && result.ptr == end && mib <= (UINT64_MAX >> 20u)) {
+            allowance = std::min(allowance, mib << 20u);
+        } else {
+            LUISA_WARNING("Invalid local instance limit, retaining device allowance.");
+        }
+    }
+    const auto bytes = count * sizeof(InstanceGpu);
+    if (bytes <= allowance) { return false; }
+    auto *pinned = scene.device.extension<luisa::compute::PinnedMemoryExt>();
+    const auto margin = std::max(budget.host_available / 8u, std::uint64_t{512u} << 20u);
+    if (!pinned || pinned->device() != scene.device.impl() ||
+        bytes > budget.host_available - std::min(budget.host_available, margin)) {
+        LUISA_WARNING("No mapped space for shading instances: bytes={} host_available={}",
+                      bytes, budget.host_available);
+        return false;
+    }
+    auto buffer = pinned->allocate_pinned_memory<InstanceGpu>(
+        count, {.write_combined = true, .prefer_host = true});
+    if (!buffer || !buffer.native_handle() || buffer.size_bytes() != bytes) {
+        LUISA_WARNING("Pinned allocation failed for {} shading instance bytes.", bytes);
+        return false;
+    }
+    scene.instance_buffer = std::move(buffer);
+    LUISA_INFO("Mapped shading instances: count={} bytes={} local_allowance={} host_available={}",
+               count, bytes, allowance, budget.host_available);
+    return true;
+}
+
 namespace {
 
 void provide_inert_storage(SceneTableUploadInput input) {
@@ -549,6 +599,9 @@ build_intersectable_lights_and_guide(
             } else {
                 bound_w = 1.0e38f;
             }
+        } else if (light.type == static_cast<std::uint32_t>(LightType::cylinder)) {
+            const double r = cylinder_light::bound_radius(light) * 1.01 + 1.0e-2;
+            bound_w = static_cast<float>(std::min(r * r, 1.0e38));
         } else if (light.type == point_type || light.type == spot_type) {
             if (!(light.radius > 0.0f)) {
                 continue;
@@ -672,10 +725,31 @@ bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
     return reused_all;
 }
 
+void write_shading_instances(LuisaSceneData &scene, Stream &stream,
+                             std::span<const InstanceGpu> records, bool mapped) {
+    auto &buffer = scene.instance_buffer;
+    LUISA_ASSERT(records.size() == buffer.size(), "Inconsistent shading instance table");
+    if (!mapped) {
+        stream << buffer.copy_from(records.data());
+        return;
+    }
+    auto *pinned = scene.device.extension<luisa::compute::PinnedMemoryExt>();
+    LUISA_ASSERT(pinned && pinned->device() == scene.device.impl() && buffer.native_handle(),
+                 "Mapped shading instance buffer lost its device extension");
+    std::memcpy(buffer.native_handle(), records.data(), records.size_bytes());
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    pinned->flush_range(buffer.handle(), 0u, records.size_bytes());
+}
+
 SceneTableUploadResult
 SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
                                   Stream &stream,
                                   SceneTableUploadInput input) const {
+    const auto mapped = input.instances_mapped;
+    if (mapped && (!scene->instance_buffer ||
+                   scene->instance_buffer.size() != input.instances.size())) {
+        return {.diagnostic = "Mapped instance count changed during scene upload."};
+    }
     provide_inert_storage(input);
     auto traversal_tables = build_scene_traversal_tables(
         {.geometries = std::span<const GeometryGpu>{
@@ -770,8 +844,10 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     }
     scene->geometry_buffer =
         scene->device.create_buffer<GeometryGpu>(input.geometries.size());
-    scene->instance_buffer =
-        scene->device.create_buffer<InstanceGpu>(input.instances.size());
+    if (!mapped) {
+        scene->instance_buffer =
+            scene->device.create_buffer<InstanceGpu>(input.instances.size());
+    }
     scene->ambient_occlusion_object_distance_buffer =
         scene->device.create_buffer<float>(
             input.ambient_occlusion_object_distances.size());
@@ -807,8 +883,8 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
         input.emissive_triangle_geometry_has_packed_meta;
     (void)prepare_all_light_buffers(scene, input, light_guide, true);
 
+    write_shading_instances(*scene, stream, {input.instances.data(), input.instances.size()}, mapped);
     stream << scene->geometry_buffer.copy_from(luisa::span{input.geometries})
-           << scene->instance_buffer.copy_from(luisa::span{input.instances})
            << scene->ambient_occlusion_object_distance_buffer.copy_from(
                   luisa::span{input.ambient_occlusion_object_distances})
            << scene->geometry_material_buffer.copy_from(
@@ -844,7 +920,7 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     }
     stream << scene->texture_heap.update() << scene->heap.update();
     trace_vram(scene->device, "tables_uploaded_pre_tlas", &stream);
-    stream << scene->accel.build();
+    scene->accel.build_all(stream, Accel::BuildRequest::PREFER_UPDATE);
     if (scene->subsurface_accel) {
         stream << scene->subsurface_accel->build();
     }

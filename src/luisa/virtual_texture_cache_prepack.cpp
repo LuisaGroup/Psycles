@@ -4,6 +4,7 @@
 #include "virtual_texture_cache_gpu_bc.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/io/image_path.h>
 
 #include <algorithm>
 #include <array>
@@ -64,20 +65,6 @@ static_assert(sizeof(VtPagesFileHeader) <=
   return vt_tile_format_bytes(
       img_key.physical_tile_size,
       vt_tile_format_from_disk_key(img_key.source.storage, img_key.compression));
-}
-
-void close_open_handle(VtPrepackedDiskStore::OpenFileHandle &h) noexcept {
-#ifdef _WIN32
-  if (h.os_handle != nullptr && h.os_handle != INVALID_HANDLE_VALUE) {
-    ::CloseHandle(static_cast<HANDLE>(h.os_handle));
-  }
-  h.os_handle = nullptr;
-#else
-  if (h.posix_fd >= 0) {
-    ::close(h.posix_fd);
-  }
-  h.posix_fd = -1;
-#endif
 }
 
 #ifdef _WIN32
@@ -142,7 +129,8 @@ VtSourceIdentityKey vt_make_source_identity_key(
     io::DecodedImageStorage storage,
     contract::ImageAlphaType alpha_type,
     contract::ImageColorSpace color_space,
-    std::string_view source_path) noexcept {
+    std::string_view source_path,
+    std::uint8_t native_mip_count) noexcept {
   VtSourceIdentityKey key{};
   key.encoded_byte_size = static_cast<std::uint64_t>(encoded_data.size());
   key.width = width;
@@ -156,7 +144,7 @@ VtSourceIdentityKey vt_make_source_identity_key(
     key.content_hash_hi = luisa::hash64(
         encoded_data.data(), encoded_data.size(), 0x13198a2e03707344ull);
   } else if (!source_path.empty()) {
-    const std::filesystem::path p{source_path};
+    const auto p = io::image_read_path(io::image_path_from_utf8(source_path));
     std::error_code ec;
     const auto fsize = std::filesystem::file_size(p, ec);
     const std::uint64_t file_bytes = ec ? 0ull : static_cast<std::uint64_t>(fsize);
@@ -190,6 +178,12 @@ VtSourceIdentityKey vt_make_source_identity_key(
         fallback.data(), sizeof(fallback), 0x243f6a8885a308d3ull);
     key.content_hash_hi = luisa::hash64(
         fallback.data(), sizeof(fallback), 0x13198a2e03707344ull);
+  }
+  // Old on-disk pages were generated from level zero. Keep their keys for
+  // every unchanged source and isolate the authored OpenEXR sampling path.
+  if (native_mip_count > 1u) {
+    constexpr std::uint64_t native_exr_v1 = 0x4558524d49500100ull;
+    key.content_hash_hi ^= native_exr_v1 | native_mip_count;
   }
   return key;
 }
@@ -794,26 +788,82 @@ VtPrepackedCacheStats VtPrepackedPageCache::stats() const noexcept {
       .entry_count = _entry_count};
 }
 
+VtPageInput::~VtPageInput() noexcept {
+#ifdef _WIN32
+  if (_handle) ::CloseHandle(static_cast<HANDLE>(_handle));
+#else
+  if (_fd >= 0) ::close(_fd);
+#endif
+}
+
+bool VtPageInput::open(const std::filesystem::path &path) noexcept {
+#ifdef _WIN32
+  if (_handle) return false;
+  const auto h = ::CreateFileW(
+      path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS,
+      nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  _handle = h;
+  return true;
+#else
+  if (_fd >= 0) return false;
+  _fd = ::open(path.c_str(), O_RDONLY);
+  return _fd >= 0;
+#endif
+}
+
+bool VtPageInput::read_at(std::uint64_t offset, std::span<std::uint8_t> dst) const noexcept {
+  if (dst.empty() || dst.size() > UINT32_MAX || offset > INT64_MAX - dst.size()) return false;
+#ifdef _WIN32
+  HANDLE ev = get_thread_io_event();
+  if (ev == nullptr || _handle == nullptr) {
+    return false;
+  }
+  if (!::ResetEvent(ev)) return false;
+  OVERLAPPED ov{};
+  ov.Offset = static_cast<DWORD>(offset & 0xffffffffull);
+  ov.OffsetHigh = static_cast<DWORD>(offset >> 32u);
+  ov.hEvent = ev;
+  DWORD bytes_read = 0u;
+  BOOL ok = ::ReadFile(static_cast<HANDLE>(_handle), dst.data(),
+                       static_cast<DWORD>(dst.size()), &bytes_read,
+                       &ov);
+  if (!ok) {
+    if (::GetLastError() != ERROR_IO_PENDING) {
+      return false;
+    }
+    if (!::GetOverlappedResult(static_cast<HANDLE>(_handle), &ov,
+                               &bytes_read, TRUE)) {
+      return false;
+    }
+  }
+  return bytes_read == dst.size();
+#else
+  if (_fd < 0) {
+    return false;
+  }
+  std::size_t total = 0u;
+  while (total < dst.size()) {
+    const ssize_t n = ::pread(
+        _fd, dst.data() + total, dst.size() - total,
+        static_cast<off_t>(offset + total));
+    if (n <= 0) {
+      return false;
+    }
+    total += static_cast<std::size_t>(n);
+  }
+  return true;
+#endif
+}
+
 VtPrepackedDiskStore::VtPrepackedDiskStore(std::filesystem::path dir) noexcept
     : _dir{std::move(dir)} {}
 
-VtPrepackedDiskStore::~VtPrepackedDiskStore() noexcept {
-  std::lock_guard lock{_mutex};
-  for (auto &[key, handle] : _open_files) {
-    if (handle) {
-      close_open_handle(*handle);
-    }
-  }
-  _open_files.clear();
-}
+VtPrepackedDiskStore::~VtPrepackedDiskStore() noexcept = default;
 
 void VtPrepackedDiskStore::set_directory(std::filesystem::path dir) noexcept {
   std::lock_guard lock{_mutex};
-  for (auto &[key, handle] : _open_files) {
-    if (handle) {
-      close_open_handle(*handle);
-    }
-  }
   _open_files.clear();
   _known_missing.clear();
   _dir = std::move(dir);
@@ -920,24 +970,10 @@ VtPrepackedDiskStore::try_open_existing_locked(
   handle->tiles_x = tiles_x;
   handle->tiles_y = tiles_y;
   handle->tile_bytes = expected_tile_bytes;
-#ifdef _WIN32
-  HANDLE h = ::CreateFileW(
-      path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS,
-      nullptr);
-  if (h == INVALID_HANDLE_VALUE) {
+  if (!handle->input.open(path)) {
     _known_missing.emplace(img_key, 1u);
     return nullptr;
   }
-  handle->os_handle = h;
-#else
-  int fd = ::open(path.c_str(), O_RDONLY);
-  if (fd < 0) {
-    _known_missing.emplace(img_key, 1u);
-    return nullptr;
-  }
-  handle->posix_fd = fd;
-#endif
   _open_files.emplace(img_key, handle);
   return handle;
 }
@@ -1121,46 +1157,7 @@ bool VtPrepackedDiskStore::read_single_page(
       static_cast<std::uint64_t>(kHeaderAlignedBytes) +
       linear_page * handle->tile_bytes;
 
-#ifdef _WIN32
-  HANDLE ev = get_thread_io_event();
-  if (ev == nullptr || handle->os_handle == nullptr) {
-    return false;
-  }
-  ::ResetEvent(ev);
-  OVERLAPPED ov{};
-  ov.Offset = static_cast<DWORD>(offset & 0xffffffffull);
-  ov.OffsetHigh = static_cast<DWORD>(offset >> 32u);
-  ov.hEvent = ev;
-  DWORD bytes_read = 0u;
-  BOOL ok = ::ReadFile(static_cast<HANDLE>(handle->os_handle), dst.data(),
-                       static_cast<DWORD>(handle->tile_bytes), &bytes_read,
-                       &ov);
-  if (!ok) {
-    if (::GetLastError() != ERROR_IO_PENDING) {
-      return false;
-    }
-    if (!::GetOverlappedResult(static_cast<HANDLE>(handle->os_handle), &ov,
-                               &bytes_read, TRUE)) {
-      return false;
-    }
-  }
-  return bytes_read == handle->tile_bytes;
-#else
-  if (handle->posix_fd < 0) {
-    return false;
-  }
-  std::size_t total = 0u;
-  while (total < handle->tile_bytes) {
-    const ssize_t n = ::pread(
-        handle->posix_fd, dst.data() + total, handle->tile_bytes - total,
-        static_cast<off_t>(offset + total));
-    if (n <= 0) {
-      return false;
-    }
-    total += static_cast<std::size_t>(n);
-  }
-  return true;
-#endif
+  return handle->input.read_at(offset, dst.first(handle->tile_bytes));
 }
 
 bool VtPrepackedDiskStore::lookup_page_location(

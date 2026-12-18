@@ -1,3 +1,4 @@
+#include "path_kernel_cylinder_light.h"
 #include "path_tracer_cycles_svm_light.h"
 #include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_background.h"
@@ -52,7 +53,7 @@ triangle_light_uv(Float3 ray_p, Float3 ray_d,
                      clamp(v * inverse, 0.0f, 1.0f));
 }
 
-void setup_triangle(const LuisaSceneData &scene, const svm::KernelGlobals &kg,
+void setup_triangle(const svm::KernelGlobals &kg,
                     const svm::TransformState &transforms,
                     const Var<DirectLightTaskCall> &task,
                     svm::ShaderData &sd) noexcept {
@@ -76,7 +77,7 @@ void setup_triangle(const LuisaSceneData &scene, const svm::KernelGlobals &kg,
       triangle_light_uv(task.ray_origin, task.ray_direction, world_vertices);
   sd.u = uv.x;
   sd.v = uv.y;
-  sd.shader = scene.cycles_svm->geometry->triangle_shader_buffer->read(sd.prim);
+  sd.shader = kg.triangle_shader(sd.prim);
   cycles_svm_triangle_shader_setup(kg, transforms, vertices, sd);
   cycles_svm_shader_setup_backfacing(sd);
   sd.dP = task.ray_dP + task.ray_maximum * task.ray_dD;
@@ -95,41 +96,54 @@ void setup_lamp(const LuisaSceneData &scene,
   Float2 uv = make_float2(0.0f);
   const auto transform = analytic_light_sampling::light_linear_transform(
       light.axis_x, light.axis_y, light.axis_z, light.axis_scale);
-  $if((light.type == static_cast<unsigned>(LightType::point)) |
-      (light.type == static_cast<unsigned>(LightType::spot))) {
-    $if(((light.flags & light_flag_sphere) != 0u) & (light.radius != 0.0f)) {
-      normal = sd_detail::normalize_cycles(sd.P - light.position);
-    };
-    $if(light.type == static_cast<unsigned>(LightType::spot)) {
-      auto local = sd_detail::safe_normalize_cycles(
-          analytic_light_sampling::world_to_light_direction(-task.ray_direction,
-                                                            transform));
-      local.z = -local.z;
-      uv = analytic_light_sampling::spot_light_uv(local, light.spot.half_cot_half_spot_angle);
-    }
-    $else { uv = analytic_light_sampling::point_light_uv(normal, transform); };
-  }
-  $elif(light.type == static_cast<unsigned>(LightType::area)) {
-    normal = -light.axis_z;
-    const auto inplane = sd.P - light.position;
-    const auto u =
-        clamp(dot(inplane, light.axis_x / light.size_u), -0.5f, 0.5f);
-    const auto v =
-        clamp(dot(inplane, light.axis_y / light.size_v), -0.5f, 0.5f);
-    uv = make_float2(v + 0.5f, -u - v);
-  }
-  $else {
-    // KernelSunLight uses co = -axis_z and angle = half the authored angle.
-    const auto half_inverse =
-        select(0.5f / sin(0.25f * light.angle), 0.0f, light.angle == 0.0f);
-    const auto factor =
-        half_inverse / length(task.ray_direction + light.axis_z);
-    const auto local = analytic_light_sampling::world_to_light_direction(
-        task.ray_direction, transform);
-    const auto u = local.x * factor;
-    const auto v = local.y * factor;
-    uv = make_float2(v + 0.5f, -u - v);
+  auto setup_other = [&]() {
+      $if((light.type == static_cast<unsigned>(LightType::point)) |
+          (light.type == static_cast<unsigned>(LightType::spot))) {
+        $if(((light.flags & light_flag_sphere) != 0u) & (light.radius != 0.0f)) {
+          normal = sd_detail::normalize_cycles(sd.P - light.position);
+        };
+        $if(light.type == static_cast<unsigned>(LightType::spot)) {
+          auto local = sd_detail::safe_normalize_cycles(
+              analytic_light_sampling::world_to_light_direction(-task.ray_direction,
+                                                                transform));
+          local.z = -local.z;
+          uv = analytic_light_sampling::spot_light_uv(local, light.spot.half_cot_half_spot_angle);
+        }
+        $else { uv = analytic_light_sampling::point_light_uv(normal, transform); };
+      }
+      $elif(light.type == static_cast<unsigned>(LightType::area)) {
+        normal = -light.axis_z;
+        const auto inplane = sd.P - light.position;
+        const auto u =
+            clamp(dot(inplane, light.axis_x / light.size_u), -0.5f, 0.5f);
+        const auto v =
+            clamp(dot(inplane, light.axis_y / light.size_v), -0.5f, 0.5f);
+        uv = make_float2(v + 0.5f, -u - v);
+      }
+      $else {
+        // KernelSunLight uses co = -axis_z and angle = half the authored angle.
+        const auto half_inverse =
+            select(0.5f / sin(0.25f * light.angle), 0.0f, light.angle == 0.0f);
+        const auto factor =
+            half_inverse / length(task.ray_direction + light.axis_z);
+        const auto local = analytic_light_sampling::world_to_light_direction(
+            task.ray_direction, transform);
+        const auto u = local.x * factor;
+        const auto v = local.y * factor;
+        uv = make_float2(v + 0.5f, -u - v);
+      };
   };
+  if ((scene.light_type_mask & cylinder_light::bit) != 0u) {
+      $if(light.type == cylinder_light::type) {
+          const auto f = cylinder_light::frame(light);
+          const auto local = f.map(sd.P - light.position);
+          normal = f.normal(local.yz());
+          uv = cylinder_light::uv(local);
+      }
+      $else { setup_other(); };
+  } else {
+      setup_other();
+  }
   sd.N = sd.Ng = normal;
   sd.u = uv.x;
   sd.v = uv.y;
@@ -179,7 +193,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
   Bool background = false;
   const auto setup_nonbackground = [&] {
     const auto object =
-        scene->cycles_svm->objects->object_buffer->read(task.light_object);
+        scene->cycles_svm->objects->read_object(task.light_object);
     sd.object_flag =
         scene->cycles_svm->objects->object_flag_buffer->read(task.light_object);
     sd.type = object.primitive_type.cast<unsigned>();
@@ -189,11 +203,11 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
       $if(sd.type == static_cast<unsigned>(abi::PRIMITIVE_LAMP)) {
         setup_lamp(*scene, task, sd);
       }
-      $else { setup_triangle(*scene, kg, transforms, task, sd); };
+      $else { setup_triangle(kg, transforms, task, sd); };
     } else if (scene->light_count != 0u) {
       setup_lamp(*scene, task, sd);
     } else if (scene->emissive_triangle_count != 0u) {
-      setup_triangle(*scene, kg, transforms, task, sd);
+      setup_triangle(kg, transforms, task, sd);
     } else {
       dsl::unreachable("non-background NEE without a scene emitter");
     }

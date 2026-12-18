@@ -1,4 +1,7 @@
 #include <psycles/luisa/device_execution.h>
+#include "path_light_links.h"
+#include "cycles_light_visibility.h"
+#include <psycles/luisa/cycles_sample_mapping.h>
 #include "path_kernel_builder.h"
 #include "path_kernel_caustics_manifold.h"
 #include "path_kernel_coro_transitions.h"
@@ -338,6 +341,68 @@ void emit_per_sample_path_program(
 
 } // namespace
 
+// Shadow-linked lamps need a BSDF connection with their own visibility
+// test. Unlinked lights retain the normal continuation and NEE paths.
+static void prepare_linked_direction(DirectLightingContext &lighting,
+                                     PathBounceRandomState &random,
+                                     Bool has_continuous_lobe) noexcept {
+  auto &sample = lighting.bounce.sample;
+  const auto &config = sample.invocation.config;
+  const auto &scene = *config.scene;
+  auto &linked = lighting.linked.emplace(
+      config.spectrum.get(), scene.has_dispersive_materials);
+  const auto &selected = random.selected_light;
+  using Emitter = sampling::LightDistributionEmitterKind;
+  if (scene.light_count != 0u) {
+    $if(selected.kind == static_cast<unsigned>(Emitter::analytic_light)) {
+      const Var<LightGpu> light = scene.light_buffer->read(selected.index);
+      const auto separate = uses_linked_shadows(scene, light.cycles_object_index);
+      linked.active = separate & ((light.flags & light_flag_use_mis) != 0u);
+      if (config.caustics_active()) {
+        linked.active &= (light.flags & light_flag_caustics) == 0u;
+      }
+    };
+  }
+  if (scene.has_shadow_links && scene.environment_in_light_distribution &&
+      (scene.cycles_background_shader_flags & cycles_svm::shader_use_mis) != 0u) {
+    $if(selected.kind == static_cast<unsigned>(Emitter::environment)) {
+      linked.active = uses_linked_shadows(scene, scene.cycles_background_object_index);
+    };
+  }
+  $if(linked.active) {
+    const auto xi = sample.surface_bsdf_sample();
+    const auto bs = lighting.shading.sample(
+        sample.invocation, lighting.surface.surface_tag,
+        lighting.surface.point, xi.z, xi.xy(),
+        lighting.surface.path_surface_query);
+    // A transparent skip does not start a new link. A subsurface event
+    // must exit the medium before it can connect to an emitter.
+    constexpr auto skip = static_cast<unsigned>(
+        contract::event_transparent | contract::event_subsurface);
+    linked.valid = bs.valid & (bs.evaluation.pdf > 0.0f) &
+                   ((bs.evaluation.events & skip) == 0u);
+    linked.scatter = bs.evaluation;
+    linked.direction = bs.wi;
+    // The two proposals will compete only if the sampled BSDF ray
+    // reaches this emitter. Remap an independent random variate first.
+    // Retain both proposals' support even for very sharp highlights.
+    $if(linked.valid) {
+      // Pure delta surfaces have no continuous lamp proposal.
+      linked.sample_bsdf = true;
+      $if(has_continuous_lobe) {
+        // Favor sharp lobes above the cosine hemisphere reference density.
+        // Keep at least 1/8 for the independently sampled light direction.
+        const Float u = random.light_sample.x;
+        const Float p = 0.5f + 0.375f *
+            (bs.evaluation.pdf / (bs.evaluation.pdf + cycles_sample_mapping::inverse_pi));
+        linked.sample_bsdf = u < p;
+        linked.candidate_probability = select(1.f - p, p, linked.sample_bsdf);
+        random.light_sample.x = select((u - p) / (1.f - p), u / p, linked.sample_bsdf);
+      };
+    };
+  };
+}
+
 DirectLightTransportState emit_direct_light_nee(
     DirectLightingContext &lighting, const PathBounceRandomStage &bounce_random,
     std::span<const std::unique_ptr<DirectLightingComponent>> direct_lighting,
@@ -358,8 +423,13 @@ DirectLightTransportState emit_direct_light_nee(
   const auto has_evaluable_bsdf =
       (lighting.shading.cycles_surface_runtime_flags &
        cycles_closure::runtime_bsdf_has_eval) != 0u;
+  Bool sample_lighting = has_evaluable_bsdf;
+  if (config.scene->has_shadow_links) {
+    sample_lighting |= (lighting.shading.cycles_surface_runtime_flags &
+                        cycles_closure::runtime_bsdf) != 0u;
+  }
   bounce_random.with_active_state(
-      sample, has_evaluable_bsdf, [&](PathBounceRandomState &random) {
+      sample, sample_lighting, [&](PathBounceRandomState &random) {
         bounce.random_state = &random;
         if (!config.path_trace_enabled && lighting.shading.populated_surface) {
           const auto guard =
@@ -374,6 +444,9 @@ DirectLightTransportState emit_direct_light_nee(
               (lighting.shading.cycles_surface_runtime_flags &
                cycles_closure::runtime_bsdf_has_transmission) != 0u);
         }
+        if (config.scene->has_shadow_links) {
+          prepare_linked_direction(lighting, random, has_evaluable_bsdf);
+        }
         auto direct_light = DirectLightSampleState::empty(config.spectrum.get());
         std::vector<std::unique_ptr<DirectLightProvider>> light_providers;
         light_providers.reserve(direct_lighting.size());
@@ -383,6 +456,22 @@ DirectLightTransportState emit_direct_light_nee(
         }
         for (const auto &provider : light_providers) {
           provider->sample();
+        }
+        // Keep the original proposal density. Sampling an unlinked receiver
+        // has zero contribution, even for the caustic path below.
+        if (config.scene->has_receiver_links) {
+          direct_light.valid &= !excludes_light_path(
+              *config.scene, direct_light.light_object,
+              lighting.surface.cycles_object_index, false);
+        }
+        if (lighting.linked) {
+          direct_light.valid &= has_evaluable_bsdf | lighting.linked->use_delta;
+        }
+        if (config.scene->has_shadow_links) {
+          // Shadow-only exclusions can expose a light the ordinary BSDF ray
+          // cannot reach. Use the linked NEE estimator for competing paths.
+          direct_light.apply_mis &= !uses_linked_shadows(
+              *config.scene, direct_light.light_object);
         }
 
         if (allow_caustics && config.caustics_active()) {
@@ -533,12 +622,58 @@ DirectLightTransportState emit_direct_light_nee(
           if (prof != nullptr) {
             prof->bump(MegakernelStageProfileState::count_nee_evals);
           }
-          evaluation = lighting.shading.evaluate_light(
-              sample.invocation, lighting.surface.surface_tag,
-              lighting.surface.point, direct_light.direction,
-              lighting.surface.path_surface_query, direct_light.shader_flags);
+          const auto evaluate_continuous = [&] {
+            evaluation = lighting.shading.evaluate_light(
+                sample.invocation, lighting.surface.surface_tag,
+                lighting.surface.point, direct_light.direction,
+                lighting.surface.path_surface_query, direct_light.shader_flags);
+          };
+          if (lighting.linked) {
+            $if(lighting.linked->use_delta) {
+              // Delta events have probability mass only in the sampled
+              // direction. A directional BSDF evaluation would return zero.
+              namespace path = cycles_path_state;
+              const auto &picked = lighting.linked->scatter;
+              const auto transmits =
+                  (picked.events & static_cast<unsigned>(contract::event_transmission)) != 0u;
+              const UInt visibility = path::visibility_glossy |
+                  select(0u, path::visibility_transmit, transmits);
+              const UInt flags = select(path::flag_reflect, 0u, transmits);
+              $if(cycles_light_shader_visible(direct_light.shader_flags, visibility, flags)) {
+                evaluation = picked;
+              };
+            }
+            $else { evaluate_continuous(); };
+          } else {
+            evaluate_continuous();
+          }
+          if (config.scene->light_contributions) {
+            const auto w = light_contribution_weights(*config.scene, direct_light.light_object);
+            evaluation.f += evaluation.diffuse_f * (w.x - 1.f) +
+                            evaluation.glossy_f * (w.y - 1.f);
+            evaluation.diffuse_f *= w.x;
+            evaluation.glossy_f *= w.y;
+            if (evaluation.spectral_f && evaluation.spectral_diffuse_f &&
+                evaluation.spectral_glossy_f) {
+              *evaluation.spectral_f += *evaluation.spectral_diffuse_f * (w.x - 1.f) +
+                                        *evaluation.spectral_glossy_f * (w.y - 1.f);
+              *evaluation.spectral_diffuse_f *= w.x;
+              *evaluation.spectral_glossy_f *= w.y;
+            }
+          }
         };
         $if(eval_active) {
+          if (lighting.linked) {
+            $if(lighting.linked->active) {
+              // Both densities are in solid angle conditional on the
+              // selected emitter. The light PDF already includes selection.
+              const auto delta = lighting.linked->use_delta;
+              const auto lamp_pdf = select(direct_light.pdf, 0.0f, delta);
+              const auto bsdf_pdf = select(evaluation.pdf, lighting.linked->scatter.pdf, delta);
+              direct_light.normalization_pdf = lighting.linked->keep_probability *
+                  (lamp_pdf + random.selected_light.selection_pdf * bsdf_pdf);
+            };
+          }
           const auto cycles_mis_weight =
               config.light_transport.nee_light_weight(
                   direct_light.pdf,

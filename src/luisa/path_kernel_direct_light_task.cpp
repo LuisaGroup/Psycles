@@ -132,7 +132,7 @@ void DirectLightTaskEvaluator::trace_shadow_loop(
             const auto pstep = ooc_part_cache->emit_trace_shadow_any_step(
                 shadow_ray, shadow_visibility,
                 task.source_object, task.source_primitive,
-                part_tested_lo, part_tested_hi);
+                part_tested_lo, part_tested_hi, task.light_object);
             $if(pstep.occluded) {
               part_occluded = true;
               $break;

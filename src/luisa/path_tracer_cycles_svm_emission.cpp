@@ -62,7 +62,7 @@ Float3 evaluate_cycles_svm_lamp_emission(
           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
           make_float3(0.0f), make_float3(0.0f), identity, identity};
       $if(object != svm::object_none) {
-        const auto record = scene->cycles_svm->objects->object_buffer->read(object);
+        const auto record = scene->cycles_svm->objects->read_object(object);
         const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
           return svm::detail::transform_from_rows(
               make_float4(value.x.x, value.x.y, value.x.z, value.x.w),
@@ -156,7 +156,7 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
         sd.spectral_emission_background.emplace(spectrum.zero());
       }
       $if(object != svm::object_none) {
-        const auto record = scene->cycles_svm->objects->object_buffer->read(object);
+        const auto record = scene->cycles_svm->objects->read_object(object);
         const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
           return svm::detail::transform_from_rows(
               make_float4(value.x.x, value.x.y, value.x.z, value.x.w),

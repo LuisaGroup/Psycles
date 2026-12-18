@@ -2,9 +2,8 @@
 
 #include "path_tracer_cycles_svm_emission.h"
 #include "virtual_texture_cache.h"
-#include "cycles_shader_identity.h"
 
-#include <array>
+#include <set>
 
 #include <psycles/luisa/background_sampling.h>
 #include <psycles/luisa/cycles_nishita.h>
@@ -238,18 +237,8 @@ std::shared_ptr<const BackgroundSamplingDistribution>
 build_background_sampling_distribution(
     const std::shared_ptr<LuisaSceneData> &data,
     Stream &stream, const RenderKernelParameters &parameters) {
-    std::set<contract::ImageId> env_image_ids;
-    if (data->virtual_texture_cache && data->world_surface &&
-        data->cycles_svm &&
-        data->world_surface->cycles_shader_index !=
-            cycles_shader_identity::invalid_index) {
-        const std::array<std::uint32_t, 1u> world_shaders{
-            data->world_surface->cycles_shader_index};
-        env_image_ids = collect_shader_routine_image_ids(
-            data->cycles_svm->compilation,
-            world_shaders,
-            compiler::cycles_svm::SHADER_TYPE_SURFACE);
-    }
+    const auto env_image_ids = data->virtual_texture_cache
+        ? world_surface_image_ids(*data) : std::set<contract::ImageId>{};
     TemporaryDirectTextureScope vt_temp_direct_textures{data, stream, env_image_ids};
     std::vector<Vec3f> radiance;
     if (data->background_map_weight > 0.0f) {

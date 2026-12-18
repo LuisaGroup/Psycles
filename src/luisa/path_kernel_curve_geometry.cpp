@@ -1,6 +1,6 @@
 #include "path_kernel_curve_geometry.h"
 
-#include "curve_ribbon_component.h"
+#include "curve_intersection.h"
 
 #include <cmath>
 #include <utility>
@@ -35,7 +35,7 @@ public:
         (world_to_object * make_float4(world_ray->direction(), 0.0f)).xyz();
     const auto object_ray = make_ray(object_origin, object_direction,
                                      world_ray->t_min(), world_ray->t_max());
-    auto intersection = _ribbon->intersect(
+    auto intersection = intersect_curve(*_ribbon, scene->curve_models,
         object_ray, primitive.curve.control_points,
         primitive.curve.metadata.geometry.curve_subdivision_level);
 
@@ -51,25 +51,22 @@ public:
                object_distance != 0.0f);
     const auto object_position =
         object_origin + unit_object_direction * object_distance;
-    const auto is_bspline =
-        (primitive.curve.metadata.geometry.curve_subdivision_level &
-         curve_basis_bspline_flag) != 0u;
-    const auto object_dpdu4 =
-        _ribbon->derivative(primitive.curve.control_points, intersection.u, is_bspline);
-    const auto object_dpdu = object_dpdu4.xyz();
-    const auto tangent = normalize(object_dpdu);
-    const auto bitangent = normalize(cross(tangent, -unit_object_direction));
-    const auto sine = intersection.v;
-    const auto cosine = sqrt(max(1.0f - sine * sine, 0.0f));
-    const auto object_shading_normal = normalize(
-        sine * bitangent - cosine * normalize(cross(tangent, bitangent)));
+    const auto tag = primitive.curve.metadata.geometry.curve_subdivision_level;
+    const auto frame = curve_frame(
+        *_ribbon, scene->curve_models, primitive.curve.control_points, tag,
+        intersection.u, intersection.v, object_position, unit_object_direction);
+    const auto object_dpdu = frame.dpdu;
+    const auto object_shading_normal = frame.normal;
     const auto position =
         (object_to_world * make_float4(object_position, 1.0f)).xyz();
-    const auto shading_normal = normalize(
+    const auto world_normal = normalize(
         (normal_to_world * make_float4(object_shading_normal, 0.0f)).xyz());
     const auto dpdu = (object_to_world * make_float4(object_dpdu, 0.0f)).xyz();
     const auto incoming = -world_ray->direction();
-    const auto geometric_normal = incoming;
+    const auto shading_normal =
+        curve_world_normal(scene->curve_models, tag, world_normal, dpdu, incoming);
+    const auto geometric_normal =
+        select(incoming, shading_normal, (tag & (curve_round_flag | curve_oriented_flag)) != 0u);
     const auto dpdv = cross(dpdu, geometric_normal);
 
     const auto curve_index =

@@ -62,6 +62,8 @@ struct CatmullClarkOutput {
     std::vector<std::uint8_t> face_smooth;
     std::vector<std::uint32_t> face_source_indices;
     std::vector<Vec2f> corner_uvs;
+    // Non-uniform facets do not span axis-aligned rectangles in parameter space.
+    std::vector<Vec2f> corner_parameters;
 };
 
 [[nodiscard]] bool subdivide_catmull_clark(

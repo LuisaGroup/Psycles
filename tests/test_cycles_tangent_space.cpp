@@ -1,3 +1,4 @@
+#include "../src/luisa/path_tracer_attribute_residency.h"
 #include "../src/luisa/path_tracer_internal.h"
 #include "../src/luisa/path_tracer_tangent_space.h"
 
@@ -131,6 +132,82 @@ void test_current_and_original_frames_are_distinct() {
     }
 }
 
+void test_uv_only_named_tangent_upload() {
+    using namespace psycles::contract;
+    using namespace psycles::luisa_backend::detail;
+    namespace abi = psycles::compiler::cycles_svm;
+
+    constexpr GeometryId geometry_id{4u};
+    constexpr MaterialId material_id{5u};
+    SceneSnapshot scene;
+    auto &mesh = scene.geometries[geometry_id];
+    mesh.material_slots = {material_id};
+    mesh.triangles = {{0u, 1u, 2u}};
+    // Active UV faces +X. The requested non-default UV reverses U on
+    // another UDIM tile. It has no precomputed tangent input.
+    mesh.uv_layers["active"].values = {{0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}};
+    mesh.uv_layers["ignored"].values = mesh.uv_layers.at("active").values;
+    auto &uv = mesh.uv_layers["normalUV"];
+    uv.domain = MeshAttributeDomain::corner;
+    uv.values = {{3.f, 1.f}, {2.f, 1.f}, {3.f, 2.f}};
+
+    abi::CompiledShaderTable shaders;
+    shaders.named_attributes = {
+        {"active", 100u}, {"normalUV.undisplaced_tangent", 101u},
+        {"normalUV.undisplaced_tangent_sign", 102u}, {"normalUV.tangent_sign", 103u}};
+    for (bool current_requested : {false, true}) {
+        shaders.shader_attribute_ids_used = {{100u, 101u, 102u}};
+        if (current_requested) {
+            shaders.shader_attribute_ids_used = {{100u, 101u, 102u, 103u}};
+        }
+        const auto plan = build_scene_attribute_residency_plan(
+            scene, shaders, {{material_id, 0u}});
+        const auto &residency = plan.geometry(geometry_id);
+        const auto outputs = current_requested ? 2u : 1u;
+        require(plan.resident_binding_count == 2u + outputs &&
+                    plan.source_binding_count == 3u + outputs &&
+                    plan.resident_device_bytes == (2u + outputs) * 3u * 16u,
+                "named frame residency does not match generated attributes");
+
+        auto upload = make_triangle();
+        upload.uv_tangent_layers.clear();
+        upload.attributes.clear();
+        std::vector<std::string> diagnostics;
+        append_cycles_named_uv_layers(upload, mesh, residency, diagnostics);
+        require(diagnostics.empty() && upload.uv_tangent_layers.size() == 1u &&
+                    upload.attributes.size() == 2u + outputs,
+                "UV-only upload did not retain exactly the requested frame");
+        const auto &layer = upload.uv_tangent_layers.front();
+        require(upload.attributes.at(layer.uv_attribute_index).id == uv_attribute_id("normalUV") &&
+                    layer.undisplaced_tangent_attribute_index.has_value() &&
+                    layer.tangent_attribute_index.has_value() == current_requested,
+                "tangent bindings selected a different UV or displacement basis");
+
+        recompute_cycles_tangent_space(upload);
+        initialize_cycles_undisplaced_tangent_space(upload);
+        const auto &original = upload.attributes.at(*layer.undisplaced_tangent_attribute_index);
+        require(original.id == uv_undisplaced_tangent_attribute_id("normalUV") &&
+                    original.domain == attribute_domain_corner && original.values.size() == 3u,
+                "original tangent has the wrong name, domain or size");
+        upload.positions[1u].z = 1.f;
+        recompute_cycles_tangent_space(upload);
+        for (std::size_t i = 0; i < 3u; ++i) {
+            const auto before = original.values[i];
+            require(near_equal(before.x, -1.f) && near_equal(before.y, 0.f) &&
+                        near_equal(before.z, 0.f) && near_equal(before.w, -1.f),
+                    "original tangent used default UV, lost handedness or changed after displacement");
+            if (current_requested) {
+                const auto &current = upload.attributes.at(*layer.tangent_attribute_index);
+                require(current.id == uv_tangent_attribute_id("normalUV") &&
+                            current.values.size() == 3u &&
+                            current.values[i].x < -0.6f && current.values[i].z < -0.6f &&
+                            near_equal(current.values[i].w, -1.f),
+                        "sign-only request did not use displaced geometry and named UV");
+            }
+        }
+    }
+}
+
 void test_original_only_named_tangent_has_no_current_dependency() {
     auto upload = make_triangle();
     upload.attributes.erase(upload.attributes.begin() + 1u);
@@ -159,6 +236,7 @@ void test_original_only_named_tangent_has_no_current_dependency() {
 
 int main() {
     test_current_and_original_frames_are_distinct();
+    test_uv_only_named_tangent_upload();
     test_original_only_named_tangent_has_no_current_dependency();
     return EXIT_SUCCESS;
 }

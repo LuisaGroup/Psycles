@@ -435,7 +435,7 @@ build_cycles_instance_intersection_plan(
         if (const auto geometry_iter = scene.geometries.find(instance.geometry);
             geometry_iter != scene.geometries.end()) {
             const auto &geometry = geometry_iter->second;
-            auto blocked = geometry.uses_adaptive_subdivision ||
+            auto blocked = geometry.uses_adaptive_subdivision || geometry.refinement ||
                            !instance.motion.empty() ||
                            instance.hidden_in_primary_tlas;
             for (const auto material : geometry.material_slots) {

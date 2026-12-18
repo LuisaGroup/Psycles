@@ -2,7 +2,7 @@
 
 Usage:
 
-    blender scene.blend --background --python export_psycles_scene.py -- out
+    blender scene.blend --background --python export_psycles_scene.py -- out [--binary-instances]
 
 The output directory contains:
 
@@ -31,6 +31,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import blender_scene_manifest as manifest  # noqa: E402
 import blender_build_identity  # noqa: E402
+from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
 from blender_mesh_attributes import (  # noqa: E402
     collect_required_geometry_attributes as _collect_required_geometry_attributes,
@@ -1414,6 +1415,8 @@ def _export_scene(
     output: pathlib.Path,
     depsgraph: Any,
     source_camera: Any | None,
+    *,
+    binary_instances: bool = False,
 ) -> None:
     scene = bpy.context.scene
     if depsgraph.mode != "RENDER":
@@ -1431,7 +1434,7 @@ def _export_scene(
     geometry_by_source: dict[tuple[Any, ...], int] = {}
     curve_geometries: list[dict[str, Any]] = []
     curve_geometry_by_source: dict[tuple[Any, ...], int] = {}
-    instances: list[dict[str, Any]] = []
+    instances: list[dict[str, Any]] | InstanceStream = []
     lights: list[dict[str, Any]] = []
     light_shader_indices, material_shader_indices = (
         _cycles_shader_indices(depsgraph)
@@ -1455,8 +1458,10 @@ def _export_scene(
         bpy.data.materials
     )
     with (output / "geometry.bin").open("wb") as stream:
-        stream.write(b"PSYGEO2\0")
-        stream.write(struct.pack("<II", 2, 0))
+        if binary_instances:
+            instances = InstanceStream(stream)
+        stream.write(b"PSYGEO3\0" if binary_instances else b"PSYGEO2\0")
+        stream.write(struct.pack("<II", 3 if binary_instances else 2, 0))
         for object_instance in depsgraph.object_instances:
             obj = object_instance.object
             original = obj.original if obj.original is not None else obj
@@ -1674,6 +1679,8 @@ def _export_scene(
                             particle_sources.capture(object_instance),
                         )
                     )
+
+        placements = instances.finish() if isinstance(instances, InstanceStream) else instances
 
     geometry_size = (output / "geometry.bin").stat().st_size
     for geometry in geometries:
@@ -1899,7 +1906,7 @@ def _export_scene(
     )
 
     payload = {
-        "schema": "psycles.blender-scene.v2",
+        "schema": "psycles.blender-scene.v3" if binary_instances else "psycles.blender-scene.v2",
         "cycles_sync": {
             "object_count": cycles_object_index + (
                 1 if scene.world is not None else 0
@@ -1983,7 +1990,7 @@ def _export_scene(
         },
         "geometries": geometries,
         "curve_geometries": curve_geometries,
-        "instances": instances,
+        "instances": placements,
         "materials": materials,
         "lights": lights,
         "world": (
@@ -2115,6 +2122,7 @@ def _export_scene(
 
 _EXPORT_OUTPUT: pathlib.Path | None = None
 _EXPORT_CAMERA: Any | None = None
+_EXPORT_BINARY_INSTANCES = False
 _EXPORT_COMPLETED = False
 _EXPORT_ERROR: BaseException | None = None
 
@@ -2135,6 +2143,7 @@ class _PsyclesExportRenderEngine(bpy.types.RenderEngine):
                 _EXPORT_OUTPUT,
                 depsgraph,
                 _EXPORT_CAMERA,
+                binary_instances=_EXPORT_BINARY_INSTANCES,
             )
             _EXPORT_COMPLETED = True
         except BaseException as error:
@@ -2145,11 +2154,13 @@ class _PsyclesExportRenderEngine(bpy.types.RenderEngine):
 
 def _main() -> None:
     global _EXPORT_OUTPUT, _EXPORT_CAMERA
+    global _EXPORT_BINARY_INSTANCES
     global _EXPORT_COMPLETED, _EXPORT_ERROR
 
     args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    if len(args) != 1:
-        raise SystemExit("expected one output directory after '--'")
+    if not args or args[1:] not in ([], ["--binary-instances"]):
+        raise SystemExit("expected output directory and optional --binary-instances after '--'")
+    _EXPORT_BINARY_INSTANCES = len(args) == 2
     output = pathlib.Path(args[0]).resolve()
     output.mkdir(parents=True, exist_ok=True)
 

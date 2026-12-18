@@ -46,6 +46,7 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
             return 1u;
         case LightType::background:
             return 2u;
+        case LightType::cylinder:
         case LightType::area:
             return 3u;
         case LightType::spot:

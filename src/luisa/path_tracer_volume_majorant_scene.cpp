@@ -222,7 +222,10 @@ VolumeMajorantSceneComponent::plan(
         &materials) const {
     const auto start = std::chrono::steady_clock::now();
     const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
-    const bool cache_bounds = fast && std::string_view{fast} == "1";
+    // Share local bounds only. The world transform, scale and material
+    // overrides below remain specific to each placement.
+    const bool cache_bounds = fast ? std::string_view{fast} == "1"
+                                   : snapshot.instances.size() > 1u;
     VolumeMajorantScenePlan result;
     const auto instance_count =
         snapshot.instances.size();
@@ -392,7 +395,7 @@ VolumeMajorantSceneComponent::plan(
             result.roots.size()) -
         world.offset;
     if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
-        cache_bounds || (trace && std::string_view{trace} == "1")) {
+        (fast && cache_bounds) || (trace && std::string_view{trace} == "1")) {
         const auto elapsed = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count();
         LUISA_INFO("[SVM] fast={} volume_majorants_ms={:.2f} cached_bounds={} "

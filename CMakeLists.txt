@@ -203,6 +203,55 @@ else()
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
+add_library(psycles_frontend_sms
+    src/frontend_sms/sms_scene_loader.cpp
+    src/frontend_sms/sms_geometry.cpp
+    src/frontend_sms/sms_subdivision.cpp
+    src/frontend_sms/sms_texture.cpp
+    src/frontend_sms/sms_material.cpp)
+add_library(Psycles::frontend_sms ALIAS psycles_frontend_sms)
+target_compile_features(psycles_frontend_sms PUBLIC cxx_std_20)
+target_link_libraries(psycles_frontend_sms PUBLIC Psycles::contract)
+if(NOT PSYCLES_ENABLE_LUISA)
+    find_package(yyjson CONFIG QUIET)
+    if(TARGET yyjson::yyjson)
+        target_link_libraries(psycles_frontend_sms PRIVATE yyjson::yyjson)
+        target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
+    endif()
+endif()
+# The reader can inspect ordinary polygon and curve scenes without OpenSubdiv.
+# Refined surfaces require the CPU evaluator. Do not silently load the cage.
+option(PSYCLES_SMS_OPENSUBDIV "Evaluate authored SMS subdivision with OpenSubdiv" ON)
+if(PSYCLES_SMS_OPENSUBDIV)
+    find_package(OpenSubdiv CONFIG QUIET)
+    foreach(_osd_cpu OpenSubdiv::osdCPU_static OpenSubdiv::osdCPU)
+        if(TARGET ${_osd_cpu})
+            # Some SDKs bundle a different OpenImageIO. Confine the SDK's
+            # header search path to the translation unit using the evaluator.
+            target_link_libraries(psycles_frontend_sms PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
+            set_property(SOURCE src/frontend_sms/sms_subdivision.cpp APPEND PROPERTY
+                INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
+            target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_WITH_OPENSUBDIV)
+            break()
+        endif()
+    endforeach()
+endif()
+if(TARGET OpenImageIO::OpenImageIO)
+    target_link_libraries(psycles_frontend_sms PRIVATE OpenImageIO::OpenImageIO)
+endif()
+if(WIN32)
+    set_target_properties(psycles_frontend_sms PROPERTIES
+        WINDOWS_EXPORT_ALL_SYMBOLS ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+if(PSYCLES_BUILD_TESTS)
+    add_executable(psycles_frontend_sms_tests tests/test_frontend_sms.cpp)
+    target_link_libraries(psycles_frontend_sms_tests PRIVATE Psycles::frontend_sms)
+    set_target_properties(psycles_frontend_sms_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME frontend_sms COMMAND psycles_frontend_sms_tests)
+endif()
+
 add_library(psycles_core INTERFACE)
 add_library(Psycles::core ALIAS psycles_core)
 target_link_libraries(psycles_core
@@ -243,12 +292,42 @@ if(PSYCLES_ENABLE_USD)
             target_link_libraries(psycles_frontend_usd PRIVATE hd)
         endif()
         target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)
+        if(PSYCLES_BUILD_TESTS)
+            add_executable(psycles_usd_face_bindings_tests tests/test_usd_face_bindings.cpp)
+            target_link_libraries(psycles_usd_face_bindings_tests PRIVATE Psycles::frontend_usd)
+            set_target_properties(psycles_usd_face_bindings_tests PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            add_test(NAME usd_face_bindings COMMAND psycles_usd_face_bindings_tests)
+        endif()
+        option(PSYCLES_USD_OPENSUBDIV "Use OpenSubdiv Bfr for adaptive USD tessellation" ON)
+        if(PSYCLES_USD_OPENSUBDIV)
+            find_package(OpenSubdiv 3.5 CONFIG QUIET)
+            foreach(_osd_cpu OpenSubdiv::osdCPU_static OpenSubdiv::osdCPU)
+                if(OpenSubdiv_FOUND AND TARGET ${_osd_cpu})
+                    # Keep the SDK include path local, as it may provide its own OIIO.
+                    target_sources(psycles_frontend_usd PRIVATE src/frontend_usd/adaptive_subdivision.cpp)
+                    target_link_libraries(psycles_frontend_usd PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
+                    set_property(SOURCE src/frontend_usd/adaptive_subdivision.cpp APPEND PROPERTY
+                        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
+                    target_compile_definitions(psycles_frontend_usd PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
+                    if(PSYCLES_BUILD_TESTS)
+                        target_compile_definitions(psycles_usd_face_bindings_tests PRIVATE PSYCLES_TEST_ADAPTIVE=1)
+                        add_executable(psycles_usd_adaptive_subdivision_tests tests/test_usd_adaptive_subdivision.cpp)
+                        target_link_libraries(psycles_usd_adaptive_subdivision_tests PRIVATE Psycles::frontend_usd)
+                        set_target_properties(psycles_usd_adaptive_subdivision_tests PROPERTIES
+                            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+                        add_test(NAME usd_adaptive_subdivision COMMAND psycles_usd_adaptive_subdivision_tests)
+                    endif()
+                    break()
+                endif()
+            endforeach()
+        endif()
         if(PXR_INCLUDE_DIRS)
             target_include_directories(psycles_frontend_usd SYSTEM PRIVATE
                 ${PXR_INCLUDE_DIRS})
         endif()
         target_link_libraries(psycles_frontend_usd PRIVATE
-            usd usdGeom usdShade usdLux usdVol sdf gf tf vt ar plug work)
+            usd usdGeom usdShade usdLux usdVol usdRender sdf gf tf vt ar plug work)
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             set_source_files_properties(
                 src/frontend_usd/openusd_stage_loader.cpp
@@ -439,6 +518,9 @@ if(PSYCLES_ENABLE_LUISA)
     if(TARGET luisa::compute)
         target_link_libraries(psycles_frontend_blender
             PRIVATE luisa::compute)
+        # Reuse the JSON reader already provided to the Blender frontend.
+        target_link_libraries(psycles_frontend_sms PRIVATE luisa-compute-core)
+        target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
         add_library(
             psycles_luisa
             STATIC
@@ -560,6 +642,21 @@ if(PSYCLES_ENABLE_LUISA)
         endforeach()
 
         if(PSYCLES_BUILD_TESTS)
+            add_executable(psycles_indexed_quad_packing_tests tests/test_indexed_quad_packing.cpp)
+            target_compile_features(psycles_indexed_quad_packing_tests PRIVATE cxx_std_20)
+            target_include_directories(psycles_indexed_quad_packing_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+            set_target_properties(psycles_indexed_quad_packing_tests PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            add_test(NAME psycles.indexed_quad_packing COMMAND psycles_indexed_quad_packing_tests)
+
+            add_executable(psycles_triangle_packing_tests tests/test_triangle_packing.cpp)
+            target_compile_features(psycles_triangle_packing_tests PRIVATE cxx_std_20)
+            target_include_directories(psycles_triangle_packing_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa" "${CMAKE_CURRENT_SOURCE_DIR}/include")
+            set_target_properties(psycles_triangle_packing_tests PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            add_test(NAME psycles.triangle_packing COMMAND psycles_triangle_packing_tests)
+
             add_executable(
                 psycles_luisa_path_scheduler_tests
                 tests/test_luisa_path_scheduler.cpp)
@@ -628,6 +725,10 @@ if(PSYCLES_ENABLE_LUISA)
                     LIBRARIES
                         Psycles::engine
                         Psycles::frontend_usd)
+                if(TARGET OpenImageIO::OpenImageIO)
+                    target_link_libraries(psycles_luisa_frontend_usd_tests
+                        PRIVATE OpenImageIO::OpenImageIO)
+                endif()
             endif()
 
             if(TARGET psycles_capi)
@@ -2515,6 +2616,19 @@ if(PSYCLES_ENABLE_LUISA)
                 endif()
             endforeach()
 
+            add_executable(psycles_render_sms_scene examples/render_sms_scene.cpp)
+            target_link_libraries(psycles_render_sms_scene PRIVATE
+                Psycles::luisa_runtime Psycles::frontend_sms)
+            set_target_properties(psycles_render_sms_scene PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            if(TARGET OpenImageIO::OpenImageIO)
+                target_link_libraries(psycles_render_sms_scene PRIVATE OpenImageIO::OpenImageIO)
+            endif()
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TARGET luisa-compute-backend-${_backend})
+                    add_dependencies(psycles_render_sms_scene luisa-compute-backend-${_backend})
+                endif()
+            endforeach()
             if(TARGET Psycles::frontend_usd)
                 add_executable(
                     psycles_render_usd_scene

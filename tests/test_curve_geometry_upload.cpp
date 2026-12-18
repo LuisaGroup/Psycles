@@ -103,6 +103,51 @@ void test_typed_segments_and_cycles_identity() {
   expect(upload.random[1u] == 0.0f, "missing Random was not zero");
 }
 
+void test_independent_bezier_spans() {
+  const CurveGeometryDesc geometry{
+      .name = "Two span Bezier",
+      .shape = CurveShape::thick,
+      .basis = psycles::contract::CurveBasis::bezier_spans,
+      .keys = {{1, 2, 1, .3f}, {0, 0, 1, 0}, {3, 0, 1, .1f}, {2, 2, 1, .4f},
+               {4, -1, 0, .02f}, {3, 0, 1, .1f}, {6, 2, 3, 0}, {5, -1, 2, .05f}},
+      .curve_first_key = {0u},
+      .material_slots = {MaterialId{10u}},
+      .curve_material_slots = {0u}};
+  const auto upload = build_curve_geometry_upload(geometry, 4u, 17u);
+  expect(upload.segments.size() == 2u && upload.keys.size() == 8u,
+         "two Bezier spans must not get a connecting segment");
+  expect_segment(upload.segments[0], 0, 1, 2, 3, 0, 4, 17);
+  expect_segment(upload.segments[1], 4, 5, 6, 7, 0, 4, 18);
+  for (unsigned span = 0; span < 2; ++span) {
+    const auto base = 4u * span;
+    const auto &box = upload.bounds[span];
+    for (unsigned j = 0; j <= 64; ++j) {
+      const double u = j / 64., v = 1. - u;
+      const std::array<double, 4> bernstein{3. * v * v * u, v * v * v, u * u * u, 3. * u * u * v};
+      const std::array<double, 4> cardinal{-.5 * u * v * v, 1. + .5 * u * u * (3. * u - 5.),
+                                           .5 * u * (1. + u * (4. - 3. * u)), -.5 * u * u * v};
+      std::array<double, 4> reference{}, decoded{};
+      for (unsigned k = 0; k < 4; ++k) {
+        const auto &p = geometry.keys[base + k];
+        const std::array<float, 4> values{p.x, p.y, p.z, p.w};
+        for (unsigned axis = 0; axis < 4; ++axis) {
+          reference[axis] += bernstein[k] * values[axis];
+          decoded[axis] += cardinal[k] * upload.keys[base + k][axis];
+        }
+      }
+      for (unsigned axis = 0; axis < 4; ++axis) {
+        expect(std::abs(reference[axis] - decoded[axis]) < 1.e-6,
+               "Bezier position or radius changed in the upload");
+        if (axis < 3) {
+          expect(box.packed_min[axis] <= reference[axis] - reference[3] &&
+                     box.packed_max[axis] >= reference[axis] + reference[3],
+                 "Bezier hull omitted a tangent point");
+        }
+      }
+    }
+  }
+}
+
 void test_bounds_match_cycles_segment_radius_rule() {
   const CurveGeometryDesc geometry{.name = "Analytic Extremum",
                                    .shape = CurveShape::ribbon,
@@ -244,6 +289,7 @@ int main() {
     test_typed_segments_and_cycles_identity();
     test_bounds_match_cycles_segment_radius_rule();
     test_bezier_bspline_envelopes();
+    test_independent_bezier_spans();
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {
     std::cerr << "curve geometry upload test failed: " << error.what() << '\n';

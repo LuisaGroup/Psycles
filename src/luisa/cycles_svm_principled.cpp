@@ -91,6 +91,9 @@ public:
   [[nodiscard]] Expr<std::uint32_t> distribution() const noexcept {
     return _cursor.word_at(distribution_word);
   }
+  [[nodiscard]] Expr<std::uint32_t> flags() const noexcept {
+    return _cursor.byte(_cursor.word_at(normal_offsets_word), 3u);
+  }
   [[nodiscard]] Float ior(Stack &stack) const noexcept {
     return input_float(stack, ior_word);
   }
@@ -224,6 +227,9 @@ public:
     if (!_cursor.is_static()) {
       return false;
     }
+    // A refractive surface can present the inverse IOR on its exit side.
+    const auto offsets = _cursor.static_word_at(normal_offsets_word);
+    if (offsets && (*offsets >> 24u) != 0u) { return false; }
     const auto read_const_float =
         [&](std::uint32_t word) noexcept -> std::optional<float> {
       const auto bits = try_const_uint(_cursor.word_at(word));
@@ -330,6 +336,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
   PrincipledDataView data{cursor};
   const auto usage = kernel_globals.closure_usage();
   const bool has_alpha = usage.has_principled(ClosureUsage::principled_alpha);
+  const bool has_alpha_transmission =
+      has_alpha && usage.has_principled(ClosureUsage::principled_alpha_transmission);
   const bool has_sheen = usage.has_principled(ClosureUsage::principled_sheen);
   const bool has_coat = usage.has_principled(ClosureUsage::principled_coat);
   const bool has_emission =
@@ -338,6 +346,10 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       usage.has_principled(ClosureUsage::principled_anisotropic);
   const bool has_metallic =
       usage.has_principled(ClosureUsage::principled_metallic);
+  const bool has_constant_metal =
+      usage.has_principled(ClosureUsage::principled_metal_constant_color);
+  const bool has_rgb_f0 =
+      usage.has_principled(ClosureUsage::principled_specular_rgb_f0);
   const bool has_transmission =
       usage.has_principled(ClosureUsage::principled_transmission);
   const bool has_thin_wall =
@@ -437,13 +449,28 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     normal =
         native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
-    /* Before any actual shader components, apply transparency. */
+    // Presence scales the entire stack. Optical transparency leaves
+    // emission, metal, clearcoat and dielectric reflection intact. A
+    // refractive boundary is traversed by the BSDF continuation. Also
+    // making it a transparent shadow would count that connection twice.
     Float3 weight = make_float3(mix_weight);
+    Float optical_transmission = 0.0f;
     if (has_alpha) {
       const auto alpha = clamp(data.alpha(stack), 0.0f, 1.0f);
-      $if(alpha < 1.0f) {
+      const auto coverage = [&] {
         transparent_setup(shader_data, path_state, weight * (1.0f - alpha));
         weight *= alpha;
+      };
+      $if(alpha < 1.0f) {
+        if (has_alpha_transmission) {
+          $if((data.flags() & static_cast<std::uint32_t>(
+                                 SVMNodePrincipledBsdfData::alpha_transmission)) != 0u) {
+            optical_transmission = 1.0f - alpha;
+          }
+          $else { coverage(); };
+        } else {
+          coverage();
+        }
       };
     }
 
@@ -554,7 +581,24 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       };
     }
 
-    if (evaluate_bsdf) {
+    const auto emit_opacity_transmission = [&](Expr<luisa::float3> remaining, Expr<float> ior) {
+      const auto allocated = bsdf_allocate_typed(
+          shader_data, remaining * optical_transmission,
+          static_cast<std::uint32_t>(CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID),
+          valid_reflection_normal);
+      $if(allocated.valid) {
+        const auto back = (shader_data.flag & shader_data_backfacing) != 0u;
+        shader_data.closure->set_microfacet_param(allocated.index, MicrofacetParam{
+            .alpha_x = 0.0f,
+            .alpha_y = 0.0f,
+            .ior = select(ior, 1.f / ior, back),
+            .energy_scale = 1.0f,
+            .fresnel_type = static_cast<std::uint32_t>(MicrofacetFresnel::none),
+            .T = make_float3(0.0f)});
+        shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_transmission;
+      };
+    };
+    const auto principled_base = [&] {
       const auto base_color = max(data.base_color(stack), make_float3(0.0f));
       const auto clamped_base_color =
           min(base_color, make_float3(1.0f));
@@ -597,10 +641,25 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       if (has_metallic) {
         $if(metallic > CLOSURE_WEIGHT_CUTOFF) {
           $if(reflective_caustics) {
+            Float3 metal_weight = metallic * weight;
+            Float3 metal_f0 = base_color;
+            Float3 metal_tint = specular_tint;
+            if (has_constant_metal) {
+              // A GGX mirror of unit Fresnel times the RGB reflectance
+              // keeps F0 == F90, including at grazing incidence. Match the
+              // diffuse branch for scene-linear albedos above one. The
+              // closure weight carries this gain, never the Fresnel fit.
+              const auto constant = (data.flags() & static_cast<std::uint32_t>(
+                  SVMNodePrincipledBsdfData::metal_constant_color)) != 0u;
+              metal_weight = select(metal_weight,
+                                    metal_weight * base_color, constant);
+              metal_f0 = select(metal_f0, make_float3(1.f), constant);
+              metal_tint = select(metal_tint, make_float3(1.f), constant);
+            }
             principled_metallic_setup(
-                kernel_globals, shader_data, metallic * weight,
-                valid_reflection_normal, tangent, alpha_x, alpha_y, base_color,
-                specular_tint, thin_film_thickness, thin_film_ior,
+                kernel_globals, shader_data, metal_weight,
+                valid_reflection_normal, tangent, alpha_x, alpha_y, metal_f0,
+                metal_tint, thin_film_thickness, thin_film_ior,
                 preserve_energy);
           };
           weight *= 1.0f - metallic;
@@ -650,6 +709,12 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       }
 
       Float eta = ior;
+      if (has_alpha_transmission) {
+        $if((optical_transmission > 0.0f) &
+            ((shader_data.flag & shader_data_backfacing) != 0u)) {
+          eta = 1.0f / ior;
+        };
+      }
       Float f0 = f0_from_ior(eta);
       Float specular_ior_level = 0.5f;
       if (has_nondefault_specular_ior) {
@@ -661,21 +726,39 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         };
       }
 
-      const Bool specular_active =
-          has_thin_film
-              ? (reflective_caustics &
-                 ((eta != 1.0f) |
-                  (thin_film_thickness > THINFILM_THICKNESS_CUTOFF)))
-              : (reflective_caustics & (eta != 1.0f));
-      $if(specular_active) {
+      Bool rgb_f0 = false;
+      Bool specular_active = eta != 1.0f;
+      if (has_rgb_f0) {
+        rgb_f0 = (data.flags() & static_cast<std::uint32_t>(
+            SVMNodePrincipledBsdfData::specular_rgb_f0)) != 0u;
+        specular_active |= rgb_f0;
+        // SpecularTint carries the authored RGB F0 in this model.
+        f0 = select(f0, 1.0f, rgb_f0);
+      }
+      if (has_thin_film) {
+        specular_active |= thin_film_thickness > THINFILM_THICKNESS_CUTOFF;
+      }
+      $if(reflective_caustics & specular_active) {
         const auto layer_albedo = principled_specular_setup(
             kernel_globals, shader_data, weight, valid_reflection_normal,
             tangent, alpha_x, alpha_y, eta, f0, specular_tint,
             thin_film_thickness, thin_film_ior, preserve_energy,
             cursor.is_static(), data.is_static_pure_dielectric_specular(),
-            specular_ior_level);
+            specular_ior_level, rgb_f0);
         weight = closure_layering_weight(layer_albedo, weight);
       };
+
+      // Split the energy remaining below reflection. A smooth, untinted
+      // refracted lobe sits alongside diffuse, independent of reflective
+      // roughness. The reflection layer has already accounted for Fresnel.
+      if (has_alpha_transmission && shader_data.closure != nullptr) {
+        $if(optical_transmission > 0.0f) {
+          $if(refractive_caustics) {
+            emit_opacity_transmission(weight, ior);
+          };
+          weight *= 1.f - optical_transmission;
+        };
+      }
 
       /* Direct projection of Cycles' __SUBSURFACE__ feature guard. */
       if (has_subsurface) {
@@ -736,6 +819,60 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         };
       } else {
         diffuse_setup(shader_data, normal, diffuse_weight);
+      }
+    };
+    if (evaluate_bsdf) {
+      if (has_constant_metal || has_rgb_f0) {
+        using Data = SVMNodePrincipledBsdfData;
+        const auto flags = data.flags();
+        const auto is_metal_workflow =
+            (flags & static_cast<std::uint32_t>(Data::metal_constant_color)) != 0u;
+        const auto is_spec_workflow =
+            (flags & static_cast<std::uint32_t>(Data::specular_rgb_f0)) != 0u;
+        // Only a transmitting dielectric uses the coupled interface. In a
+        // metallic mixture the base reflection still has a single GGX alpha.
+        const auto mixed_metal = is_metal_workflow & (metallic > 0.0f);
+        $if ((is_metal_workflow | is_spec_workflow) &
+             ((optical_transmission == 0.0f) | mixed_metal) & (transmission_weight == 0.0f)) {
+          // Preview Surface adds one reflective GGX lobe to the diffuse
+          // substrate. Layer attenuation from coat has already been applied.
+          const auto base = max(data.base_color(stack), make_float3(0.0f));
+          $if (reflective_caustics) {
+            const auto metal = min(base, make_float3(1.0f));
+            const auto dielectric = make_float3(f0_from_ior(
+                max(data.ior(stack), 0.0f)));
+            Float3 f0 = lerp(dielectric, metal, metallic);
+            if (has_rgb_f0) {
+              const auto spec = clamp(data.specular_tint(stack),
+                                      make_float3(0.0f), make_float3(1.0f));
+              f0 = select(f0, spec, is_spec_workflow);
+            }
+            const auto f90 = lerp(make_float3(1.0f), metal, metallic);
+            preview_specular_setup(kernel_globals, shader_data, weight,
+                                   valid_reflection_normal, data.roughness(stack),
+                                   f0, f90);
+          };
+          const auto substrate = weight * (1.0f - metallic);
+          if (has_alpha_transmission && shader_data.closure != nullptr) {
+            $if ((optical_transmission > 0.0f) & (metallic < 1.0f) & refractive_caustics) {
+              const auto ior = max(data.ior(stack), 1.0e-5f);
+              Float3 remaining = substrate;
+              $if (reflective_caustics & (ior != 1.0f)) {
+                const auto back = (shader_data.flag & shader_data_backfacing) != 0u;
+                const auto eta = select(ior, 1.0f / ior, back);
+                const auto albedo = dielectric_interface_albedo(
+                    kernel_globals, shader_data.wi, valid_reflection_normal, eta,
+                    clamp(data.roughness(stack), 0.0f, 1.0f), preserve_energy);
+                remaining = closure_layering_weight(substrate * albedo, substrate);
+              };
+              emit_opacity_transmission(remaining, ior);
+            };
+          }
+          diffuse_setup(shader_data, normal, substrate * (1.0f - optical_transmission) * base);
+        }
+        $else { principled_base(); };
+      } else {
+        principled_base();
       }
     }
   }

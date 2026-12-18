@@ -24,6 +24,7 @@ build_curve_geometry_bounds(const contract::CurveGeometryDesc &geometry);
 
 struct CurveGeometryUpload {
   luisa::vector<luisa::float4> keys;
+  luisa::vector<luisa::float4> orientation;
   luisa::vector<CurveSegmentGpu> segments;
   luisa::vector<luisa::compute::AABB> bounds;
   luisa::vector<luisa::uint> material_slots;

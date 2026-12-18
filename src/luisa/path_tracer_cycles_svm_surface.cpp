@@ -487,9 +487,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     .may_have_positive_exponent = cu.has_fresnel(
                         abi::ClosureUsage::fresnel_positive_exponent),
                     .may_have_extra_fresnel = cu.has_fresnel(
-                        abi::ClosureUsage::fresnel_conductor |
-                        abi::ClosureUsage::fresnel_f82_tint |
-                        abi::ClosureUsage::fresnel_generalized_schlick),
+                        abi::ClosureUsage::fresnel_extra),
                     .outline_transparent_merge =
                         execution_policy(_scene->device).is_wide_cpu(),
                     .spectral_dim =
@@ -592,14 +590,12 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           context.parameters.camera_inverse_transform,
           [scene_ref, obj_idx, unpack_tfm]() noexcept {
             return unpack_tfm(
-                scene_ref->cycles_svm->objects->object_buffer
-                    ->read(obj_idx)
+                scene_ref->cycles_svm->objects->read_object(obj_idx)
                     .tfm);
           },
           [scene_ref, obj_idx, unpack_tfm]() noexcept {
             return unpack_tfm(
-                scene_ref->cycles_svm->objects->object_buffer
-                    ->read(obj_idx)
+                scene_ref->cycles_svm->objects->read_object(obj_idx)
                     .itfm);
           }};
       if (part_hit != nullptr) {
@@ -614,8 +610,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             [scene_ref, obj_idx, unpack_tfm, is_part, part_o2w]() noexcept {
               return partition_select_float4x4(
                   unpack_tfm(
-                      scene_ref->cycles_svm->objects->object_buffer
-                          ->read(obj_idx)
+                      scene_ref->cycles_svm->objects->read_object(obj_idx)
                           .tfm),
                   part_o2w, is_part);
             },
@@ -623,8 +618,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
              part_w2o = part_inv.w2o]() noexcept {
               return partition_select_float4x4(
                   unpack_tfm(
-                      scene_ref->cycles_svm->objects->object_buffer
-                          ->read(obj_idx)
+                      scene_ref->cycles_svm->objects->read_object(obj_idx)
                           .itfm),
                   part_w2o, is_part);
             }};
@@ -632,7 +626,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       if (part_hit == nullptr &&
           scene_ref && scene_ref->cycles_svm && scene_ref->cycles_svm->objects) {
         transform_state.lazy_object_buffer =
-            &scene_ref->cycles_svm->objects->object_buffer;
+            scene_ref->cycles_svm->objects->contiguous_objects();
       }
       const svm::PathState path_state{
           cycles_path_state::from_contract_shader_visibility(

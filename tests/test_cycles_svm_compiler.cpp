@@ -1476,6 +1476,30 @@ void test_principled_surface_matches_cycles_5_2_1() {
           "Principled SVM node usage mask differs from Cycles");
 }
 
+void test_principled_linked_ior_fresnel_usage() {
+  ShaderGraph graph;
+  const auto bsdf = graph.add_node(node_type::principled_bsdf, "Principled");
+  const auto source = graph.add_node(node_type::attribute, "Varying IOR");
+  require(graph.set_property(source, "Attribute", SocketValue::string("ior")) &&
+              graph.set_property(
+                  source, "AttributeId",
+                  SocketValue::unsigned_integer(attribute_id("ior"))) &&
+              graph.connect({source, "Fac"}, bsdf, "IOR"),
+          "failed to connect a varying Principled IOR");
+  graph.set_root(ShaderDomain::surface,
+                 OutputRef{.node = bsdf, .socket = "Closure"});
+  const ShaderCompiler frontend{make_core_node_registry()};
+  const auto shader = frontend.compile(graph);
+  require(shader.ok(), "linked IOR graph did not validate");
+  const auto image = compile_shader(*shader.program);
+  require(image.valid, image.diagnostic.c_str());
+  const auto &usage = image.metadata.surface_closure_usage;
+  require(usage.has_fresnel(ClosureUsage::fresnel_dielectric),
+          "linked Principled IOR lost the dielectric Fresnel path");
+  require(usage.has_fresnel(ClosureUsage::fresnel_generalized_schlick),
+          "linked Principled IOR lost the generalized Schlick path");
+}
+
 void test_thin_film_metadata_binding_proof() {
   const auto compile = [](std::string_view closure_type, float thickness,
                           bool linked) {
@@ -1577,6 +1601,7 @@ int main() {
   test_constant_math_fold_matches_cycles_5_2_1();
   test_zero_mix_closure_fold_matches_cycles_5_2_1();
   test_principled_surface_matches_cycles_5_2_1();
+  test_principled_linked_ior_fresnel_usage();
   test_thin_film_metadata_binding_proof();
   return 0;
 }

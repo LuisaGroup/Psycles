@@ -69,7 +69,19 @@ struct VtPrepackedPageKeyHash {
     io::DecodedImageStorage storage,
     contract::ImageAlphaType alpha_type,
     contract::ImageColorSpace color_space,
-    std::string_view source_path = {}) noexcept;
+    std::string_view source_path = {},
+    std::uint8_t native_mip_count = 0u) noexcept;
+
+// Reads one complete float4 page, including the filter border. On failure
+// leave the destination untouched and let the standard decoder retry.
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+[[nodiscard]] bool vt_read_native_exr_page(
+    io::NativeExrReader &reader,
+    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    std::uint32_t level, std::uint32_t tile_x, std::uint32_t tile_y,
+    std::uint32_t extension, std::uint32_t side, std::uint32_t border,
+    std::span<std::uint8_t> dst);
+#endif
 
 [[nodiscard]] std::int32_t vt_wrap_index(
     std::int32_t coord,
@@ -243,6 +255,25 @@ public:
   [[nodiscard]] VtPrepackedCacheStats stats() const noexcept;
 };
 
+// Immutable cache files support both random page fetches and contiguous
+// index reads. The handle lives until the last reader releases it.
+class VtPageInput final {
+#ifdef _WIN32
+  void *_handle{nullptr};
+#else
+  int _fd{-1};
+#endif
+
+public:
+  VtPageInput() = default;
+  ~VtPageInput() noexcept;
+  VtPageInput(const VtPageInput &) = delete;
+  VtPageInput &operator=(const VtPageInput &) = delete;
+
+  [[nodiscard]] bool open(const std::filesystem::path &path) noexcept;
+  [[nodiscard]] bool read_at(std::uint64_t offset, std::span<std::uint8_t> dst) const noexcept;
+};
+
 class VtPrepackedDiskStore final {
 public:
   static constexpr std::uint32_t kFormatVersion = 1u;
@@ -253,8 +284,7 @@ public:
     std::uint32_t tiles_x{};
     std::uint32_t tiles_y{};
     std::uint32_t tile_bytes{};
-    void *os_handle{nullptr};
-    int posix_fd{-1};
+    VtPageInput input;
   };
 
   struct DiskPageLocation {

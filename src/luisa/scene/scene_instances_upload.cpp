@@ -1,4 +1,5 @@
 #include "scene_instances_upload.h"
+#include "../detail/indexed_quads.h"
 
 #include "scene_caustics_upload.h"
 #include "../cycles_shader_identity.h"
@@ -50,7 +51,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
 
     const auto material_may_emit = collect_emission_sampling_materials(*data);
 
-    data->accel = data->device.create_accel(
+    data->accel.initialize(data->device, snapshot.instances.size(),
         data->ooc_accel_cache ? ooc_dynamic_tlas_accel_option()
                               : dynamic_tlas_accel_option());
     state.subsurface_scene.initialize_accel(data, state.subsurface_scene_plan);
@@ -100,11 +101,13 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         const auto *value = std::getenv(name);
         return value && std::string_view{value} == "1";
     };
-    const bool fast_preload = snapshot.partitioned_instances &&
-                              enabled("PSYCLES_FAST_PART_PRELOAD");
-    const bool profile = snapshot.partitioned_instances &&
-                         (fast_preload || enabled("PSYCLES_VRAM_TRACE") ||
-                          enabled("PSYCLES_OOC_PART_TELEMETRY"));
+    // The triangle loop can only select from base slots and overrides. Its
+    // material membership test is independent of the TLAS storage layout.
+    const auto *preload = std::getenv("PSYCLES_FAST_PART_PRELOAD");
+    const bool fast_preload = !preload || std::string_view{preload} == "1";
+    const bool profile = enabled("PSYCLES_VRAM_TRACE") ||
+                         (snapshot.partitioned_instances &&
+                          ((preload && fast_preload) || enabled("PSYCLES_OOC_PART_TELEMETRY")));
     const auto instance_start = Clock::now();
     std::uint64_t candidate_triangles = 0u, skipped_triangles = 0u;
     std::uint64_t skipped_instances = 0u;
@@ -122,6 +125,13 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         partitioned_template_instance_indices.reserve(
             snapshot.partitioned_instances->templates.size());
     }
+    // Reserve the final mapped buffer before the CPU copies and acceleration
+    // build records compete for host memory. The dense shading table also
+    // includes the partition templates.
+    state.delta_state->instances_mapped =
+        map_shading_instances(*data, snapshot.instances.size());
+    state.instances.reserve(snapshot.instances.size());
+    state.delta_state->instances.reserve(snapshot.instances.size());
     std::size_t source_instance_index = 0u;
     for (const auto &[instance_id, instance] : snapshot.instances) {
         const auto &intersection_plan =
@@ -186,14 +196,12 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 state.curve_upload.resource_indices.find(instance.geometry);
             curve_resource != state.curve_upload.resource_indices.end()) {
             const auto accel_index = data->accel.size();
-            data->instance_id_to_accel_index.emplace(
-                instance_id.value, accel_index);
             data->accel.emplace_back(
                 data->curve_geometries[curve_resource->second].primitive,
                 to_luisa(instance.transform),
                 static_cast<std::uint8_t>(normalized_visibility),
                 instance_index);
-            state.delta_state->instances.emplace(
+            state.delta_state->instances.emplace_back(
                 instance_id,
                 InstanceDeltaRecord{
                     .geometry_id = instance.geometry,
@@ -425,8 +433,21 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 ? Mat4f{}
                 : instance.transform;
         const auto accel_index = data->accel.size();
-        data->instance_id_to_accel_index.emplace(instance_id.value, accel_index);
-        if (data->ooc_accel_cache) {
+        if (geometry.refinement) {
+            if (has_emissive || hidden_in_primary || !instance.motion.empty() ||
+                state.volume_object_instances.contains(instance_id) ||
+                (instance_index < state.ao_local_pin_instance_mask.size() &&
+                 state.ao_local_pin_instance_mask[instance_index])) {
+                const auto reason = has_emissive ? "mesh emitter" : hidden_in_primary ? "partition template"
+                    : !instance.motion.empty() ? "motion" : state.volume_object_instances.contains(instance_id)
+                    ? "volume boundary" : "local AO";
+                diagnose(state.diagnostics, std::string{"Unsupported indexed "} + reason + " on " + instance.name);
+                return false;
+            }
+            data->accel.emplace_back(
+                data->indexed_quads->primitives.at(geometry_iter->second),
+                to_luisa(accel_transform), visibility, instance_index);
+        } else if (data->ooc_accel_cache) {
             const auto geom_idx = geometry_iter->second;
             data->ooc_accel_cache->register_tlas_instance(
                 geom_idx, static_cast<std::uint32_t>(accel_index));
@@ -469,6 +490,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 data->subsurface_accel &&
                 data->subsurface_accel->size() > sub_before;
 
+        }
+        if (!hidden_in_primary && !geometry.refinement) {
             const std::size_t ao_before =
                 data->ambient_occlusion_local_accel
                     ? data->ambient_occlusion_local_accel->size()
@@ -499,7 +522,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             }
         }
 
-        state.delta_state->instances.emplace(
+        state.delta_state->instances.emplace_back(
             instance_id,
             InstanceDeltaRecord{
                 .geometry_id = instance.geometry,
@@ -527,7 +550,20 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         return false;
     }
 
+    // Geometry upload has completed and all inverse transforms have been
+    // copied into the shading records. Release the per-instance plans before
+    // allocating the traversal tables and TLAS build scratch.
+    decltype(state.cycles_instance_intersection_plan){}.swap(
+        state.cycles_instance_intersection_plan);
+    decltype(state.ao_local_pin_instance_mask){}.swap(state.ao_local_pin_instance_mask);
     const auto instances_done = Clock::now();
+    if (profile && !snapshot.partitioned_instances) {
+        LUISA_INFO("[Mesh lights] materials={} instances={} skipped_scans={} "
+                   "triangle_visits={} skipped_visits={} emitters={} emission_ms={:.2f}",
+                   material_may_emit.size(), snapshot.instances.size(), skipped_instances,
+                   candidate_triangles - skipped_triangles, skipped_triangles,
+                   state.emissive_triangles.size(), emission_ms);
+    }
     state.delta_state->has_partitioned_instances =
         snapshot.partitioned_instances != nullptr;
     data->ooc_instance_partition_cache.reset();
@@ -571,6 +607,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             std::make_shared<OocInstancePartitionCache>(
                 data->device, state.options.ooc_instance_partition,
                 snapshot.partitioned_instances, std::move(part_templates), data->triangle_self_map);
+        if (data->has_shadow_links) {
+            data->ooc_instance_partition_cache->bind_shadow_scene(data);
+        }
         const auto cache_ready = Clock::now();
         data->ooc_instance_partition_cache->preload_initial(*state.stream);
         if (profile) {

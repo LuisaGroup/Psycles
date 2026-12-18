@@ -4,6 +4,10 @@
 #include <psycles/frontend_usd/usd_scene_loader.h>
 #include <psycles/frontend_usd/usd_space.h>
 #include <psycles/io/image.h>
+
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+#include "native_exr_fixture.h"
+#endif
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
@@ -261,6 +265,69 @@ def Xform "World"
 }
 )usda";
 
+#ifdef PSYCLES_HAS_OPENUSD
+void test_ptex_face_primvars(const std::filesystem::path &dir) {
+    const auto layer = dir / "face_index_domains.usda";
+    {
+        std::ofstream out(layer);
+        out << R"usd(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Xform "World" {
+    def Camera "Camera" {}
+    def Xform "Group" {
+        int primvars:glimpse:userData:ptexFaceIndexOffset = 141
+)usd";
+        auto mesh = [&](const char *name, const char *attributes) {
+            out << "        def Mesh \"" << name << "\" {\n"
+                << attributes << R"usd(
+            uniform token subdivisionScheme = "none"
+            point3f[] points = [(0,0,0),(1,0,0),(2,0,0),(0,1,0),(1,1,0),(2,1,0)]
+            int[] faceVertexCounts = [4,4]
+            int[] faceVertexIndices = [0,1,4,3,1,2,5,4]
+        }
+)usd";
+        };
+        mesh("Inherited", "");
+        mesh("Scalar", "int primvars:glimpse:userData:ptexFaceIndexOffset = 304");
+        mesh("Indexed", R"usd(int[] primvars:glimpse:userData:ptexFaceIndexOffset = [0,176]
+            int[] primvars:glimpse:userData:ptexFaceIndexOffset:indices = [1])usd");
+        mesh("PerFace", R"usd(int[] primvars:glimpse:userData:ptexFaceIndexOffset = [12,6] (interpolation = "uniform")
+            int[] primvars:glimpse:userData:ptexFaceIndexOffset:indices = [1,0])usd");
+        mesh("Canonical", R"usd(int primvars:ptexFaceOffset = 8
+            int primvars:glimpse:userData:ptexFaceIndexOffset = 8)usd");
+        mesh("Explicit", R"usd(int[] primvars:ptexFaceIndex = [4,7] (interpolation = "uniform")
+            int[] primvars:ptexFaceIndex:indices = [1,0]
+            int primvars:glimpse:userData:ptexFaceIndexOffset = 4)usd");
+        out << "    }\n}\n";
+        expect(out.good(), "could not write Ptex face index test");
+    }
+    UsdLoadOptions opts;
+    opts.camera_name = "Camera";
+    opts.merge_static_meshes = false;
+    UsdSceneSession scene;
+    expect(scene.load_usd_file(layer, opts).ok, "Ptex face index test did not load");
+    const auto check = [&](std::string name, unsigned a, unsigned b) {
+        const auto id = scene.find_instance("/World/Group/" + name);
+        expect(id.has_value(), "missing face index test mesh " + name);
+        const auto &data = scene.snapshot();
+        const auto &mesh = data.geometries.at(data.instances.at(*id).geometry);
+        expect(mesh.triangle_ptex_face_id == std::vector<std::uint32_t>{a, a, b, b} &&
+                   mesh.triangle_ptex_face_data ==
+                       std::vector<std::uint32_t>{2*a, 2*a+1, 2*b, 2*b+1},
+               "incorrect Ptex face index or packed triangle ID for " + name);
+    };
+    check("Scalar", 304, 305);
+    check("Inherited", 141, 142);
+    check("Indexed", 176, 177);
+    check("PerFace", 6, 12);
+    check("Canonical", 8, 9);
+    check("Explicit", 7, 4);
+}
+#endif
+
 #if defined(PSYCLES_HAS_PTEX)
 void test_partitioned_ptex_face_offsets(const std::filesystem::path &dir,
                                         luisa::compute::Device &device) {
@@ -317,19 +384,21 @@ def Xform "World" {
                 << "            int inputs:linearize = 0\n            color3f outputs:resultRGB\n        }\n    }\n";
         }
         out << R"usda(    def PointInstancer "PI" {
-        rel prototypes = [</World/PI/Local>, </World/PI/Shared>, </World/PI/Zero>, </World/PI/Explicit>, </World/PI/SmallOffset>]
-        int[] protoIndices = [0, 1, 2, 3, 4, 1, 2, 3]
+        rel prototypes = [</World/PI/Local>, </World/PI/Shared>, </World/PI/Zero>, </World/PI/Explicit>, </World/PI/SmallOffset>, </World/PI/Atlas>, </World/PI/LocalAlias>]
+        int[] protoIndices = [0, 1, 2, 3, 4, 5, 6, 3]
         point3f[] positions = [(-2.25,-0.65,0), (-0.75,-0.65,0), (0.75,-0.65,0), (2.25,-0.65,0),
                                (-2.25, 0.65,0), (-0.75, 0.65,0), (0.75, 0.65,0), (2.25, 0.65,0)]
 )usda";
-        const std::array<const char *, 5u> names{"Local", "Shared", "Zero", "Explicit", "SmallOffset"};
-        const std::array<const char *, 5u> face_ids{
+        const std::array<const char *, 7u> names{"Local", "Shared", "Zero", "Explicit", "SmallOffset", "Atlas", "LocalAlias"};
+        const std::array<const char *, 7u> face_ids{
             "int primvars:ptexFaceOffset = 37", "int primvars:ptexFaceOffset = 2",
             "int primvars:ptexFaceOffset = 0", "int[] primvars:ptexFaceIndex = [1,0]",
-            R"usd(int[] primvars:ptexFaceOffset = [1] (interpolation = "constant"))usd"};
+            R"usd(int[] primvars:ptexFaceOffset = [1] (interpolation = "constant"))usd",
+            "int primvars:glimpse:userData:ptexFaceIndexOffset = 2",
+            "int primvars:glimpse:userData:ptexFaceIndexOffset = 141"};
         for (std::size_t i = 0; i < names.size(); ++i) {
             out << "        def Mesh \"" << names[i] << "\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {\n"
-                << "            rel material:binding = </World/" << (i == 1u ? "shared" : "local") << ">\n"
+                << "            rel material:binding = </World/" << (i == 1u || i == 5u ? "shared" : "local") << ">\n"
                 << "            " << face_ids[i] << '\n'
                 << R"usda(            uniform token subdivisionScheme = "none"
             point3f[] points = [(-0.7,-0.45,0), (0,-0.45,0), (0.7,-0.45,0),
@@ -484,6 +553,303 @@ def Xform "World" {
 #endif
 
 #ifdef PSYCLES_HAS_OPENUSD
+void check_generated_cage_normals(const std::filesystem::path &dir) {
+    // Both corners subtend 90 degrees. Their cross products have lengths
+    // 8 and 1, so the two averaging rules give very different results.
+    for (const bool left : {false, true}) {
+        for (const bool authored : {false, true}) {
+            const auto path = dir / ("cage_" + std::to_string(left) +
+                                     std::to_string(authored) + ".usda");
+            std::ofstream file(path);
+            file << R"usda(#usda 1.0
+(
+    defaultPrim = "Stage"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def Mesh "Faces" {
+        uniform token subdivisionScheme = "catmullClark"
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 3, 1]
+        point3f[] points = [(0,0,0), (1,0,0), (0,8,0), (0,0,1)]
+)usda";
+            if (left) file << "        uniform token orientation = \"leftHanded\"\n";
+            if (authored) {
+                file << "        normal3f[] normals = [(1,0,0), (1,0,0), (1,0,0), (1,0,0)]"
+                        " (interpolation = \"vertex\")\n";
+            }
+            file << "    }\n}\n";
+            file.close();
+            UsdLoadOptions options;
+            options.merge_static_meshes = false;
+            UsdSceneSession session;
+            expect(session.load_usd_file(path, options).ok, "cage normal fixture load failed");
+            const auto &geom = session.snapshot().geometries.begin()->second;
+            expect(geom.positions.size() == 4u && geom.triangles.size() == 2u &&
+                       geom.normals.values.size() == 6u,
+                   "smoothing changed geometry or corner count");
+            const float scale = (left ? -1.f : 1.f) / std::sqrt(65.f);
+            for (const auto i : {0u, 3u}) {
+                const auto n = geom.normals.values[i];
+                if (authored) {
+                    expect(std::abs(n.x - 1.f) < 1.e-6f && n.y == 0.f && n.z == 0.f,
+                           "authored normals must override generated normals");
+                } else {
+                    expect(n.x == 0.f && std::abs(n.y - scale) < 1.e-6f &&
+                               std::abs(n.z - 8.f * scale) < 1.e-6f,
+                           "smooth cage normals must accumulate oriented corner cross products");
+                }
+            }
+        }
+    }
+    std::cout << "[PASS] smooth USD cage normals and authored orientation\n";
+}
+
+void check_sampled_import(const std::filesystem::path &dir) {
+    const auto layer = dir / "shading";
+    std::filesystem::create_directories(layer / "tiles");
+    for (const auto *name : {"full.1009.ppm", "full.1008.ppm", "reduced.1001.ppm",
+                             "full.0999.ppm", "full.1008.ppm.bak"}) {
+        std::ofstream tile(layer / "tiles" / name, std::ios::binary);
+        tile << "P6\n2 1\n255\n" << "abcdef";
+        expect(tile.good(), "failed to write test tile");
+    }
+    const auto path = dir / "sampled.usda";
+    std::ofstream{path} << "#usda 1.0\n(\n    defaultPrim = \"Stage\"\n"
+                           "    metersPerUnit = 0.1\n    upAxis = \"Z\"\n"
+                           "    subLayers = [@./shading/surface.usda@]\n)\n";
+    std::ofstream{layer / "surface.usda"} << R"usda(#usda 1.0
+def Xform "Stage" {
+    def Camera "View" {
+        float focalLength.timeSamples = { 1: 20, 3: 40 }
+        custom bool al_distort_enabled = true
+        custom token al_distort_model = "AL_3DE_Classic_LD_Model"
+        custom float al_distort_distortion.timeSamples = {1: 0.03, 3: 0.07}
+        custom float al_distort_anamorphic_squeeze = 1.25
+        custom float al_distort_curvature_x = -0.01
+        custom float al_distort_curvature_y = 0.02
+        custom float al_distort_quartic_distortion = 0.005
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float fStop = 2
+        float focusDistance = 15
+    }
+    def RectLight "Emitter" {
+        custom bool visibleInPrimaryRay.timeSamples = { 1: 0, 2: 1 }
+    }
+    def RectLight "Unmarked" {}
+    def Xform "Parent" {
+        token visibility.timeSamples = { 1: "invisible", 2: "inherited" }
+        def RectLight "Child" {}
+    }
+    def Material "Full" {
+        token outputs:surface.connect = </Stage/Full/Surface.outputs:surface>
+        def Shader "Reader" {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            token inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "Tex" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./tiles/full.%3CUDIM%3E.ppm@
+            float2 inputs:st.connect = </Stage/Full/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Stage/Full/Tex.outputs:rgb>
+            token outputs:surface
+        }
+    }
+    def Material "Reduced" {
+        token outputs:surface.connect = </Stage/Reduced/Surface.outputs:surface>
+        def Shader "Tex" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./tiles/reduced.<UDIM>.ppm@
+            float3 outputs:rgb
+        }
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Stage/Reduced/Tex.outputs:rgb>
+            token outputs:surface
+        }
+    }
+    def Mesh "Plane" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        rel material:binding:full = </Stage/Full>
+        rel material:binding:preview = </Stage/Reduced>
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3,3]
+        int[] faceVertexIndices = [0,1,2,0,2,3]
+        point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        texCoord2f[] primvars:st = [(7,0),(8,0),(8,1),(9,1)] (interpolation = "faceVarying")
+        int[] primvars:st:indices = [0,1,2,1,3,2]
+    }
+}
+)usda";
+    for (const auto purpose : {UsdMaterialPurpose::full, UsdMaterialPurpose::preview}) {
+        for (const int frame : {1, 2}) {
+            const bool full = purpose == UsdMaterialPurpose::full;
+            UsdLoadOptions opts;
+            opts.time_code = static_cast<double>(frame);
+            opts.material_purpose = purpose;
+            opts.texture_limit = 0u;
+            opts.default_light_camera_visibility = !full;
+            opts.enable_depth_of_field = full;
+            opts.use_authored_camera_model = full;
+            if (full) { opts.camera_fit_aspect = frame == 1 ? 2.0 : 1.0; }
+            opts.merge_static_meshes = frame == 1;
+            UsdSceneSession session;
+            expect(session.load_usd_file(path, opts).ok, "sampled USD fixture failed to load");
+            const auto &scene = session.snapshot();
+            expect(scene.cameras.size() == 1u, "expected one sampled camera");
+            const auto &camera = scene.cameras.begin()->second;
+            const float lens = frame == 1 ? 20.f : 30.f;
+            expect(camera.sensor && camera.sensor->lens_mm == lens,
+                   "camera lens was not interpolated at the requested frame");
+            expect(camera.model.effective_kind() ==
+                       (full ? CameraModelKind::classic_3de : CameraModelKind::standard),
+                   "authored camera model must be opt-in");
+            if (full) {
+                const auto &model = camera.model.classic_3de;
+                expect(std::abs(model.focal_over_radius - lens / std::hypot(18.f, 12.f)) < 1.e-6f &&
+                           std::abs(model.distortion - (frame == 1 ? .03f : .05f)) < 1.e-6f &&
+                           model.anamorphic_squeeze == 1.25f && model.curvature_x == -.01f &&
+                           model.curvature_y == .02f && model.quartic == .005f,
+                       "distortion must sample the original physical gate before fitting");
+            }
+            expect(camera.sensor->width_mm == (full && frame == 1 ? 48.f : 36.f) &&
+                       camera.sensor->height_mm == (full && frame == 2 ? 36.f : 24.f),
+                   "fit policy must retain the entire authored camera gate");
+            expect(std::abs(camera.aperture_radius - (full ? .0025f * lens : 0.f)) < 1.e-6f &&
+                       (!full || std::abs(camera.focal_distance - 1.5f) < 1.e-6f),
+                   "bad aperture radius or focus distance in meters");
+            const auto &light = scene.lights.at(session.find_light("/Stage/Emitter").value());
+            const auto &implicit = scene.lights.at(session.find_light("/Stage/Unmarked").value());
+            constexpr auto camera_bit = visibility_bit(RayVisibility::camera);
+            expect(((light.visibility_mask & camera_bit) != 0u) == (frame == 2) &&
+                       light.opaque_to_camera == (frame == 2) &&
+                       (light.visibility_mask & visibility_bit(RayVisibility::glossy)) != 0u,
+                   "authored primary visibility must be sampled separately from reflection");
+            expect(((implicit.visibility_mask & camera_bit) != 0u) == !full &&
+                       !implicit.opaque_to_camera,
+                   "camera default changed the unmarked emitter's occlusion behavior");
+            expect(session.find_light("/Stage/Parent/Child").has_value() == (frame == 2),
+                   "inherited invisibility must exclude the light at the requested frame");
+            expect(scene.geometries.size() == 1u, "lost the test mesh");
+            const auto &uv = scene.geometries.begin()->second.uv.values;
+            expect(uv.size() == 6u && uv[0].x == 7.f && uv[3].x == 8.f,
+                   "indexed face-varying UV seam was flattened");
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+            expect(scene.images.size() == 1u, "unexpected material network");
+            const auto &image = scene.images.begin()->second;
+            expect(image.udim && image.udim->tiles.size() == (full ? 2u : 1u),
+                   "UDIM discovery must be relative to the layer defining the asset");
+            const auto &tiles = image.udim->tiles;
+            expect(tiles.front().tile_id == (full ? 1008u : 1001u) &&
+                       tiles.back().tile_id == (full ? 1009u : 1001u),
+                   "UDIM ordering or purpose selection failed for sparse tiles");
+            for (const auto &tile : tiles) {
+                expect(tile.width == 2u && tile.height == 1u && !tile.load_failed &&
+                           std::filesystem::is_regular_file(tile.source_path),
+                       "missing UDIM dimensions or resource");
+            }
+#endif
+        }
+    }
+    std::cout << "[PASS] sampled USD bindings, camera, lights and UV seams\n";
+}
+
+void check_light_link_membership(const std::filesystem::path &dir) {
+    const auto path = dir / "light_membership.usda";
+    std::ofstream{path} << R"usda(#usda 1.0
+(
+    defaultPrim = "Stage"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+class Xform "Pair" {
+    def Mesh "Panel" {
+        uniform token subdivisionScheme = "none"
+        point3f[] points = [(0,0,0), (1,0,0), (1,1,0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0,1,2]
+    }
+    def Mesh "Sibling" {
+        uniform token subdivisionScheme = "none"
+        point3f[] points = [(4,0,0), (5,0,0), (5,1,0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0,1,2]
+    }
+}
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def Xform "Left" (
+        instanceable = true
+        prepend references = </Pair>
+    ) {}
+    def Xform "Right" (
+        instanceable = true
+        prepend references = </Pair>
+    ) {
+        double3 xformOp:translate = (10,0,0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Rig" {
+        int primvars:ri:attributes:visibility:camera = 0 (interpolation = "constant")
+        def RectLight "Lamp" {
+            float inputs:diffuse = 0.25
+            float inputs:specular = 0.5
+            rel collection:lightLink:excludes = </Stage/Left/Panel>
+            rel collection:shadowLink:excludes = </Stage/Right/Panel>
+        }
+        def DomeLight "Sky" {
+            float inputs:specular = 0.125
+            rel collection:shadowLink:excludes = </Stage/Left/Panel>
+        }
+    }
+}
+)usda";
+    for (const bool merge : {false, true}) {
+        UsdLoadOptions options;
+        options.merge_static_meshes = merge;
+        UsdSceneSession session;
+        expect(session.load_usd_file(path, options).ok, "light collection fixture failed to load");
+        const auto &scene = session.snapshot();
+        const auto key = session.find_light("/Stage/Rig/Lamp").value();
+        const auto &light = scene.lights.at(key);
+        const auto camera = visibility_bit(RayVisibility::camera);
+        expect((light.visibility_mask & camera) == 0u &&
+               (scene.world_visibility_mask & camera) == 0u &&
+               light.diffuse == 0.25f && light.specular == 0.5f &&
+               scene.world_specular == 0.125f, "inherited visibility or UsdLux weights lost");
+        const auto get = [&](const char *name) -> const InstanceDesc & {
+            const auto id = session.find_instance(name);
+            expect(id.has_value(), std::string{"missing composed instance "} + name);
+            return scene.instances.at(*id);
+        };
+        const auto &a = get("/Stage/Left/Panel");
+        const auto &b = get("/Stage/Right/Panel");
+        expect(a.light_links && b.light_links &&
+               a.light_links->excluded_lights == std::vector<LightId>{key} &&
+               a.light_links->excluded_shadow_lights.empty() &&
+               a.light_links->exclude_world_shadow && !a.light_links->exclude_world &&
+               b.light_links->excluded_lights.empty() &&
+               b.light_links->excluded_shadow_lights == std::vector<LightId>{key} &&
+               !b.light_links->exclude_world_shadow && !b.light_links->exclude_world,
+               "receiver and blocker membership must be resolved per placement");
+        expect(!get(merge ? "/Stage/Left" : "/Stage/Left/Sibling").light_links &&
+               !get(merge ? "/Stage/Right" : "/Stage/Right/Sibling").light_links,
+               "a light exclusion leaked to a sibling mesh");
+        if (merge) {
+            expect(a.geometry == b.geometry,
+                   "per-placement light links must preserve shared prototype geometry");
+        }
+    }
+    std::cout << "[PASS] USD receiver, shadow and world links on shared prototypes\n";
+}
+
 void check_dome_visibility(const std::filesystem::path &dir) {
     for (const bool hidden : {false, true}) {
         for (const bool excluded : {false, true}) {
@@ -524,6 +890,69 @@ def Xform "Stage" {
                    "single dome leaked into or was lost from a world branch");
         }
     }
+}
+
+void check_dome_basis(const std::filesystem::path &dir) {
+    struct Case {
+        const char *type;
+        const char *up;
+        const char *pole;
+        bool north_z;
+        int turn;
+    };
+    constexpr Case cases[]{
+        {"DomeLight", "Y", "", false, 0},
+        {"DomeLight", "Z", "", false, 0},
+        {"DomeLight", "Z", "scene", false, 0},
+        {"DomeLight", "Z", "", false, 90},
+        {"DomeLight", "Z", "", false, -90},
+        {"DomeLight_1", "Z", "", true, 0},
+        {"DomeLight_1", "Y", "scene", false, 0},
+        {"DomeLight_1", "Z", "Y", false, 27},
+        {"DomeLight_1", "Y", "Z", true, 33}};
+    unsigned index = 0;
+    for (const auto &test : cases) {
+        const auto path = dir / ("dome_basis_" + std::to_string(index++) + ".usda");
+        std::ofstream file(path);
+        file << "#usda 1.0\n(upAxis = \"" << test.up << "\")\n"
+             << "def Camera \"Eye\" {}\ndef " << test.type << " \"Sky\" {\n"
+             << "    asset inputs:texture:file = @./sky_env.ppm@\n";
+        if (*test.pole) { file << "    uniform token poleAxis = \"" << test.pole << "\"\n"; }
+        file << "    float xformOp:rotateZ = " << test.turn << "\n"
+             << "    uniform token[] xformOpOrder = [\"xformOp:rotateZ\"]\n}\n";
+        file.close();
+        expect(file.good(), "failed to write dome axes fixture");
+        UsdSceneSession session;
+        expect(session.load_usd_file(path, {.element_filter = "Selected"}).ok,
+               "failed to load " + path.string());
+        const auto &scene = session.snapshot();
+        expect(scene.world_shader && scene.environment, "lost dome " + path.string());
+        const auto &shader = scene.materials.at(*scene.world_shader).shader;
+        psycles::Mat4f mapping{};
+        for (const auto &node : shader.nodes()) {
+            if (node.type != psycles::compiler::node_type::mapping) { continue; }
+            const auto r = std::get<psycles::Vec3f>(node.inputs.at("Rotation").value.value().value);
+            mapping = multiply_mat4(make_rotation_z_mat4(r.z),
+                multiply_mat4(make_rotation_y_mat4(r.y), make_rotation_x_mat4(r.x)));
+        }
+        // In local dome coordinates, the meridian (u=0.5), u=0.25 and
+        // north pole must respectively land on the Cycles +X, +Y, +Z axes.
+        psycles::Mat4f axes{};
+        axes.elements = test.north_z
+            ? std::array<float, 16>{0,-1,0,0, 1,0,0,0, 0,0,1,0, 0,0,0,1}
+            : std::array<float, 16>{0,0,1,0, 1,0,0,0, 0,1,0,0, 0,0,0,1};
+        const auto dome = usd_transform_to_core(
+            {session.stage_space().up_axis, 1.0f},
+            make_rotation_xyz_deg_mat4({0, 0, static_cast<float>(test.turn)}));
+        const auto result = multiply_mat4(mapping, multiply_mat4(dome, axes));
+        for (int c = 0; c < 3; ++c) {
+            for (int r = 0; r < 3; ++r) {
+                expect(std::abs(result.elements[4*c + r] - (r == c ? 1.0f : 0.0f)) < 1e-4f,
+                       "incorrect dome orientation " + path.string());
+            }
+        }
+    }
+    std::cout << "[PASS] USD legacy and versioned dome orientation\n";
 }
 
 void check_stage_selection(const std::filesystem::path &dir) {
@@ -620,6 +1049,397 @@ def Xform "Stage" {
                debug.snapshot().materials.at(material(debug, "Leaf")).name != "UsdDebugMaterial",
            "debug override must match only the selected path");
 }
+
+void check_cylinder_light(const std::filesystem::path &dir) {
+    const auto path = dir / "cylinder.usda";
+    std::ofstream file(path);
+    file << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def CylinderLight "Lamp" {
+        float inputs:length = 3
+        float inputs:radius = 0.5
+        float inputs:intensity = 2
+        float inputs:exposure = 1
+        bool inputs:normalize = 1
+        bool treatAsLine = 1
+        float3 xformOp:scale = (2, -1, 3)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+}
+)";
+    file.close();
+    expect(file.good(), "failed to write cylinder light fixture");
+    UsdSceneSession session;
+    UsdLoadOptions options;
+    expect(session.load_usd_file(path, options).ok, "cylinder light fixture import");
+    const auto &lights = session.snapshot().lights;
+    expect(lights.size() == 1u, "expected one finite cylinder");
+    const auto &lamp = lights.begin()->second;
+    expect(lamp.type == psycles::contract::LightType::cylinder &&
+           lamp.size == 3.0f && lamp.size_y == 0.5f && lamp.normalize &&
+           std::abs(lamp.power - 12.5663706f) < 1.0e-5f,
+           "finite cylinder must retain authored length, radius and exposure");
+}
+
+
+void check_render_purposes(const std::filesystem::path &dir) {
+    for (const bool authored : {false, true}) {
+        const auto path = dir / (authored ? "selected.usda" : "purposes.usda");
+        const auto receipt = dir / (authored ? "selected.json" : "purposes.json");
+        {
+            std::ofstream file(path);
+            file << "#usda 1.0\n";
+            if (authored) file << "( renderSettingsPrimPath = \"/Settings\" )\n";
+            file << R"usda(
+def RenderSettings "Settings" {
+    uniform token[] includedPurposes = ["proxy", "render"]
+}
+class Mesh "Card" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0,1,2]
+    point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+    uniform token subdivisionScheme = "none"
+}
+def Xform "Stage" {
+    def Camera "Camera" {}
+    def Mesh "Base" (inherits = </Card>) {}
+    def Xform "ProxyParent" {
+        uniform token purpose = "proxy"
+        def Mesh "Inherited" (inherits = </Card>) {}
+        def Mesh "Full" (inherits = </Card>) {
+            uniform token purpose = "render"
+        }
+        def Mesh "Reset" (inherits = </Card>) {
+            uniform token purpose = "default"
+        }
+    }
+    def Xform "Guide" {
+        uniform token purpose = "guide"
+        def Mesh "Omit" (inherits = </Card>) {}
+        def Mesh "Override" (inherits = </Card>) {
+            uniform token purpose = "render"
+        }
+    }
+    def PointInstancer "Copies" {
+        uniform token purpose = "render"
+        rel prototypes = [</Stage/Copies/Prototype>]
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(0,0,0), (2,0,0)]
+        def Xform "Prototype" {
+            def Mesh "Used" (inherits = </Card>) {}
+            def Xform "Other" {
+                uniform token purpose = "proxy"
+                def Mesh "Low" (inherits = </Card>) {}
+            }
+        }
+    }
+    def PointInstancer "Hidden" {
+        uniform token purpose = "guide"
+        rel prototypes = [</Stage/Hidden/Shape>]
+        int[] protoIndices = [0]
+        point3f[] positions = [(5,5,0)]
+        def Mesh "Shape" (inherits = </Card>) {
+            uniform token purpose = "render"
+        }
+    }
+}
+)usda";
+            expect(file.good(), "could not write geometry purpose fixture");
+        }
+        UsdLoadOptions opts;
+        opts.include_point_instancers = true;
+        opts.merge_static_meshes = false;
+        opts.pi_spatial_batch = false;
+        opts.reconcile_json_path = receipt.string();
+        UsdSceneSession scene;
+        const auto result = scene.load_usd_file(path, opts);
+        expect(result.ok, "could not import render purposes");
+        expect(scene.find_instance("/Stage/Base").has_value() == !authored &&
+               scene.find_instance("/Stage/ProxyParent/Inherited").has_value() == authored &&
+               scene.find_instance("/Stage/ProxyParent/Full").has_value() &&
+               scene.find_instance("/Stage/ProxyParent/Reset").has_value() == !authored &&
+               scene.find_instance("/Stage/Guide/Override").has_value() &&
+               !scene.find_instance("/Stage/Guide/Omit") &&
+               !scene.find_instance("/Stage/Hidden/Shape"),
+               "inherited or overridden geometry purpose was ignored");
+        expect(result.stats.emitted_pi_instances == 2u,
+               "wrong number of selected point placements");
+        std::string error;
+        expect(verify_usd_reconciliation(path, receipt, opts, &error),
+               "render purpose identity reconciliation failed: " + error);
+    }
+}
+
+void check_basis_curve_domains(const std::filesystem::path &dir) {
+    const auto path = dir / "default_basis.usda";
+    constexpr auto source = R"usda(#usda 1.0
+def Camera "Camera" {}
+def BasisCurves "Fiber" {
+    point3f[] points = [(0,0,0),(1,1,0),(2,1,0),(3,0,0),(4,1,0),(5,1,0),(6,0,0),
+                        (0,1,1),(1,0,1),(2,0,1),(3,1,1)]
+    int[] curveVertexCounts = [7,4]
+    float[] widths = [1] (interpolation = "constant")
+    float[] primvars:widths = [0.00001,0.08,0,0.04] (interpolation = "varying")
+    int[] primvars:widths:indices = [2,1,0,3,2]
+    texCoord2f[] primvars:st = [(1,1),(0,0),(.5,0)] (interpolation = "varying")
+    int[] primvars:st:indices = [1,2,0,0,1]
+    texCoord2f[] primvars:detail = [(0,0),(1,0),(2,0),(3,0),(4,0),(5,0),(6,0),
+                                    (7,0),(8,0),(9,0),(10,0)] (interpolation = "vertex")
+    normal3f[] primvars:normals = [(0,0,1),(0,1,0)] (interpolation = "varying")
+    int[] primvars:normals:indices = [0,0,1,1,0]
+}
+)usda";
+    std::ofstream{path} << source;
+    const auto verify = [](const UsdSceneSession &session, const UsdLoadResult &r) {
+        expect(r.ok && r.stats.emitted_curves == 2u && r.stats.emitted_curve_geometries == 1u &&
+               session.snapshot().curve_geometries.size() == 1u, "Bezier curve import");
+        const auto &g = session.snapshot().curve_geometries.begin()->second;
+        expect(g.basis == CurveBasis::bezier_spans && g.shape == CurveShape::ribbon &&
+               g.curve_first_key == std::vector<std::uint32_t>({0u, 8u}) &&
+               g.keys.size() == 12u && g.orientation_normals.size() == 12u &&
+               g.linear_normals && g.linear_radii, "Bezier varying topology");
+        const auto &st = g.key_uv_layers.at("st");
+        const auto &detail = g.key_uv_layers.at("detail");
+        expect(st.interpolation == CurveKeyUvLayer::Interpolation::linear &&
+               detail.interpolation == CurveKeyUvLayer::Interpolation::basis,
+               "knot and vertex UV interpolation");
+        constexpr float indices[]{1,0,3,2,4,3,6,5,8,7,10,9};
+        for (std::size_t i = 0; i < g.keys.size(); ++i) {
+            expect(detail.values.at(i).x == indices[i], "Bezier key UV order");
+        }
+        expect(g.keys[1].w == 0.f && g.keys[2].w == .04f && g.keys[5].w == .04f &&
+               g.keys[6].w == .000005f && g.keys[9].w == .02f && g.keys[10].w == 0.f,
+               "width precedence, shared knot, fine radius and zero tip");
+        expect(st.values.at(2).x == .5f && st.values.at(5).x == .5f &&
+               st.values.at(6).x == 1.f && st.values.at(9).x == 1.f &&
+               st.values.at(10).x == 0.f && g.orientation_normals[5].z == 1.f &&
+               g.orientation_normals[6].y == 1.f && g.orientation_normals[10].z == 1.f,
+               "varying primvar cursor across spans and strands");
+    };
+    UsdSceneSession session;
+    verify(session, session.load_usda_string(source));
+    verify(session, session.load_usda_file(path));
+    UsdLoadOptions options;
+    options.include_curves = true;
+    options.merge_static_meshes = false;
+    options.reconcile_json_path = (dir / "default_basis.json").string();
+    const auto full = session.load_usd_file(path, options);
+    verify(session, full);
+    expect(full.stats.logical_curves == 2, "Bezier source strand count");
+    options.reconcile_json_path.clear();
+
+    // A periodic span closes within its own strand. A second curve in the
+    // same primitive detects both endpoint leakage and a drifting knot cursor.
+    constexpr auto closed = R"usda(#usda 1.0
+def Camera "Camera" {}
+def BasisCurves "Loops" {
+    uniform token wrap = "periodic"
+    int[] curveVertexCounts = [6,3]
+    point3f[] points = [(0,0,0),(1,1,0),(2,1,0),(3,0,0),(4,-1,0),(5,-1,0),
+                        (6,1,1),(7,0,1),(8,0,1)]
+    float[] widths = [0.02,0.04,0.06] (interpolation = "varying")
+    texCoord2f[] primvars:st = [(0,0),(1,0),(.5,0)] (interpolation = "varying")
+    int[] primvars:st:indices = [0,2,1]
+    normal3f[] normals = [(0,0,1),(0,1,0),(0,0,1)] (interpolation = "varying")
+}
+)usda";
+    const auto check_closed = [&](const UsdLoadResult &r) {
+        expect(r.ok && r.stats.emitted_curves == 2u, "periodic Bezier strand count");
+        const auto &g = session.snapshot().curve_geometries.begin()->second;
+        expect(g.curve_first_key == std::vector<std::uint32_t>({0u, 8u}) &&
+                   g.keys.size() == 12u, "periodic Bezier span count");
+        constexpr float source_index[]{1,0,3,2,4,3,0,5,7,6,6,8};
+        const auto &st = g.key_uv_layers.at("st").values;
+        for (std::size_t i = 0; i < g.keys.size(); ++i) {
+            expect(g.keys[i].x == source_index[i], "periodic Bezier controls");
+        }
+        expect(g.keys[6].w == .01f && g.keys[9].w == .03f && g.keys[10].w == .03f &&
+                   st.at(1).x == 0.f && st.at(2).x == .5f && st.at(6).x == 0.f &&
+                   st.at(9).x == 1.f && st.at(10).x == 1.f &&
+                   g.orientation_normals.at(5).y == 1.f && g.orientation_normals.at(6).z == 1.f,
+               "periodic varying closure");
+    };
+    std::ofstream{path} << closed;
+    check_closed(session.load_usda_string(closed));
+    check_closed(session.load_usda_file(path));
+    check_closed(session.load_usd_file(path, options));
+
+    // The minimum pinned strand has only two keys. A second strand
+    // checks that phantom endpoints never consume the next source value.
+    for (const auto *basis : {"bspline", "catmullRom"}) {
+        std::string pinned = R"usda(#usda 1.0
+def Camera "Camera" {}
+def BasisCurves "Pinned" {
+    uniform token type = "cubic"
+    uniform token basis = "BASIS"
+    uniform token wrap = "pinned"
+    int[] curveVertexCounts = [2,3]
+    point3f[] points = [(0,0,0),(1,1,.5),(10,0,0),(11,2,1),(14,1,2)]
+    float[] widths = [.25,0,.5,.25,.125] (interpolation = "varying")
+    texCoord2f[] primvars:st = [(0,0),(.5,0),(1,0)] (interpolation = "varying")
+    int[] primvars:st:indices = [2,0,0,1,2]
+    normal3f[] normals = [(0,1,0),(0,0,1),(1,0,0),(0,1,0),(0,0,1)] (interpolation = "vertex")
+}
+)usda";
+        pinned.replace(pinned.find("BASIS"), 5u, basis);
+        const auto check_pinned = [&](const UsdLoadResult &r) {
+            expect(r.ok && r.stats.emitted_curves == 2u, "pinned cubic strand count");
+            const auto &g = session.snapshot().curve_geometries.begin()->second;
+            expect(g.curve_first_key == std::vector<std::uint32_t>({0u, 4u}) &&
+                   g.keys.size() == 9u, "pinned strand topology");
+            constexpr float x[]{-1, 0, 1, 2, 9, 10, 11, 14, 17};
+            constexpr float radii[]{.125f, .125f, 0, 0, .25f, .25f, .125f, .0625f, .0625f};
+            constexpr float u[]{1, 1, 0, 0, 0, 0, .5f, 1, 1};
+            const auto &st = g.key_uv_layers.at("st").values;
+            for (std::size_t i = 0u; i < g.keys.size(); ++i) {
+                expect(g.keys[i].x == x[i] && g.keys[i].w == radii[i] && st.at(i).x == u[i],
+                       "pinned endpoint position, radius or indexed knot");
+            }
+            expect(g.keys[0].y == -1.f && g.keys[0].z == -.5f &&
+                   g.keys[8].y == 0.f && g.keys[8].z == 3.f &&
+                   g.orientation_normals.at(3).z == 1.f && g.orientation_normals.at(4).x == 1.f,
+                   "pinned endpoints crossed a strand or extrapolated a normal");
+        };
+        std::ofstream{path} << pinned;
+        check_pinned(session.load_usda_string(pinned));
+        check_pinned(session.load_usda_file(path));
+        check_pinned(session.load_usd_file(path, options));
+    }
+
+    constexpr auto short_curve = R"usda(#usda 1.0
+def Camera "Camera" {}
+def BasisCurves "Mixed" {
+    uniform token basis = "bspline"
+    int[] curveVertexCounts = [3,4]
+    point3f[] points = [(0,0,0),(1,1,0),(2,1,0),(3,0,0),(4,1,0),(5,1,0),(6,0,0)]
+    float[] widths = [1,0.04,0] (interpolation = "varying")
+    float2[] primvars:st = [(1,0),(0,0),(.5,0)] (interpolation = "varying")
+}
+)usda";
+    std::ofstream{path} << short_curve;
+    const auto check_short = [&](const UsdLoadResult &r) {
+        expect(r.ok && r.stats.emitted_curves == 1u, "valid strand after a short entry");
+        const auto &g = session.snapshot().curve_geometries.begin()->second;
+        expect(g.keys.size() == 4u && g.keys[1].w == .02f && g.keys[2].w == 0.f &&
+               g.shape == CurveShape::thick && g.key_uv_layers.at("st").values.at(2).x == .5f,
+               "the short entry shifted varying widths or UVs");
+    };
+    check_short(session.load_usda_string(short_curve));
+    check_short(session.load_usd_file(path, options));
+
+    const auto malformed = [&](std::string_view old, std::string_view replacement) {
+        std::string text{source};
+        text.replace(text.find(old), old.size(), replacement);
+        std::ofstream{path} << text;
+        expect(!session.load_usda_string(text).ok, "invalid lightweight curve accepted");
+        const auto r = session.load_usd_file(path, options);
+        expect(r.stats.emitted_curves == 0 && r.stats.unsupported_curves == 2,
+               "invalid full curve accepted");
+    };
+    malformed("[7,4]", "[5,6]");
+    malformed("[2,1,0,3,2]", "[2,1,0,3]");
+    malformed("[2,1,0,3,2]", "[2,1,0,3,9]");
+    malformed("[0.00001,0.08", "[0.00001,-0.08");
+    std::cout << "[PASS] default Bezier and curve interpolation domains\n";
+}
+
+void check_cubic_nurbs(const std::filesystem::path &dir) {
+    const auto path = dir / "clamped.usda";
+    const auto manifest = dir / "clamped.json";
+    {
+        std::ofstream file(path);
+        file << R"usda(#usda 1.0
+def Xform "Stage" {
+    def Camera "Camera" {}
+    def NurbsCurves "Strands" {
+        int[] curveVertexCounts = [4, 5, 7]
+        int[] order = [4, 4, 4]
+        double[] knots = [0,0,0,0,1,1,1,1, 0,0,0,0,0.5,1,1,1,1, 2,2,2,2,3.6,4.4,5.2,6,6,6,6]
+        double2[] ranges = [(0,1),(0,1),(2,6)]
+        point3f[] points = [(0,1,0),(1,5,1),(2,1,2),(3,9,1),
+                            (0,2,0),(1,7,1),(2,-5,1),(3,1,3),(4,3,0),
+                            (0,2,1),(1,4,0),(2,-7,0),(3,5,1),(4,-1,0),(5,6,1),(6,4,0)]
+        float[] widths = [0.00012] ( interpolation = "constant" )
+        texCoord2f[] primvars:st = [(0,1),(1,5),(2,1),(3,9),
+                                    (0,2),(1,7),(2,-5),(3,1),(4,3),
+                                    (0,2),(1,4),(2,-7),(3,5),(4,-1),(5,6),(6,4)] (interpolation="vertex")
+    }
+}
+)usda";
+    }
+    UsdSceneSession scene;
+    UsdLoadOptions opt;
+    opt.include_curves = true;
+    opt.pi_spatial_batch = false;
+    opt.merge_static_meshes = false;
+    opt.reconcile_json_path = manifest.string();
+    const auto result = scene.load_usd_file(path, opt);
+    expect(result.ok && result.stats.logical_curves == 3u && result.stats.emitted_curves == 3u &&
+           scene.snapshot().curve_geometries.size() == 1u, "clamped NURBS strand count");
+    const auto &g = scene.snapshot().curve_geometries.begin()->second;
+    expect(g.basis == CurveBasis::bspline_spans && g.keys.size() == 28 &&
+           g.curve_first_key == std::vector<std::uint32_t>({0,4,12}), "ribbon topology");
+    const auto &uv = g.key_uv_layers.at("st");
+    expect(uv.values.size() == g.keys.size(), "NURBS UV control count mismatch");
+    for (std::size_t i = 0; i < g.keys.size(); ++i) {
+        expect(uv.values[i].x == g.keys[i].x && uv.values[i].y == g.keys[i].y,
+               "NURBS vertex attributes do not follow knot insertion");
+    }
+    const std::vector<std::vector<double>> controls{{1,5,1,9},{2,7,-5,1,3},{2,4,-7,5,-1,6,4}};
+    for (std::size_t c = 0; c < controls.size(); ++c) {
+        const int spans = static_cast<int>(controls[c].size()) - 3;
+        auto knot = [&](int j) {
+            const double uneven[]{0., .4, .6, .8, 1.};
+            const int i = std::clamp(j-3, 0, spans);
+            return c == 2 ? uneven[i] : static_cast<double>(i) / spans;
+        };
+        for (int b = 0; b < spans; ++b) {
+            const auto *k = g.keys.data() + g.curve_first_key[c] + b*4;
+            for (int step = 0; step <= 16; ++step) {
+                const auto t = step / 16.;
+                const auto s = 1.-t;
+                double v[4];
+                for (int j = 0; j < 4; ++j) v[j] = controls[c][b+j];
+                for (int r = 1; r <= 3; ++r) {
+                    for (int j = 3; j >= r; --j) {
+                        const auto lo = knot(b+j), hi = knot(b+j+4-r);
+                        const auto u = knot(b+3) * (1.-t) + knot(b+4) * t;
+                        const auto f = (u-lo)/(hi-lo);
+                        v[j] = v[j-1]*(1.-f) + v[j]*f;
+                    }
+                }
+                const auto y = (k[0].y*s*s*s + k[1].y*(4.-6*t*t+3*t*t*t) +
+                                k[2].y*(4.-6*s*s+3*s*s*s) + k[3].y*t*t*t) / 6.;
+                expect(std::abs(y-v[3]) < 1.e-6, "NURBS span or endpoint changed");
+            }
+        }
+    }
+    for (const auto &key : g.keys) expect(std::abs(key.w - .00006f) < 1.e-10f, "thin width changed");
+    std::string error;
+    const bool verified = verify_usd_reconciliation(path, manifest, opt, &error);
+    expect(verified, "NURBS count mismatch: " + error);
+    // Rational weights are not polynomial. Never silently sample them as a
+    // non-rational curve just because their knots happen to be uniform.
+    {
+        std::ofstream file(dir / "rational.usda");
+        file << R"usda(#usda 1.0
+def Camera "Camera" {}
+def NurbsCurves "Unsupported" {
+    int[] curveVertexCounts = [4]
+    int[] order = [4]
+    double[] knots = [0,0,0,0,1,1,1,1]
+    double[] pointWeights = [1,2,2,1]
+    point3f[] points = [(0,0,0),(0,1,0),(1,1,0),(1,0,0)]
+}
+)usda";
+    }
+    opt.reconcile_json_path.clear();
+    const auto rejected = scene.load_usd_file(dir / "rational.usda", opt);
+    expect(rejected.stats.emitted_curves == 0 && rejected.stats.unsupported_curves == 1,
+           "rational span silently converted to a polynomial");
+}
 #endif
 
 } // namespace
@@ -634,6 +1454,10 @@ int main(int argc, char **argv) {
     expect(std::abs(usd.stage_space().meters_per_unit - 0.5f) < 1.0e-5f,
            "expected metersPerUnit == 0.5");
     expect(usd.snapshot().curve_geometries.size() == 1u, "expected 1 BasisCurves geometry");
+    const auto &accent = usd.snapshot().curve_geometries.begin()->second;
+    expect(accent.basis == CurveBasis::bezier_spans && accent.shape == CurveShape::thick &&
+               accent.keys.size() == 4u && accent.keys[1].w == .11f,
+           "unoriented default USD cubic must be round");
     expect(usd.snapshot().instances.size() == 5u,
            "expected 5 instances (BackWall + GlassBlock + AccentStrand + 2 PointInstancer)");
 
@@ -752,6 +1576,7 @@ int main(int argc, char **argv) {
         const fs::path tmp_dir =
             fs::temp_directory_path() / ("psycles_openusd_test_" + backend);
         fs::create_directories(tmp_dir);
+        test_ptex_face_primvars(tmp_dir);
 
         const fs::path apple_double = tmp_dir / "._ignored.usda";
         {
@@ -830,8 +1655,133 @@ class Xform "ProtoModel"
             }
         }
 
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+        {
+            const auto path = tmp_dir / "unlimited_image.usda";
+            const std::string stage = R"usda(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Xform "Root" {
+    def Camera "Cam" {
+        float focalLength = 45
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Material "M" {
+        token outputs:surface.connect = </Root/M/Emission.outputs:surface>
+        def Shader "Emission" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0,0,0)
+            color3f inputs:emissiveColor.connect = </Root/M/File.outputs:rgb>
+            float inputs:roughness = 1
+            token outputs:surface
+        }
+        def Shader "File" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./sky_env.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </Root/M/Coords.outputs:result>
+            float3 outputs:rgb
+        }
+        def Shader "Coords" {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            token inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+    def Mesh "Plane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    ) {
+        point3f[] points = [(-2.5,-1.6666666,0),(2.5,-1.6666666,0),(2.5,1.6666666,0),(-2.5,1.6666666,0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0,1,2,3]
+        uniform token subdivisionScheme = "none"
+        texCoord2f[] primvars:st = [(0,0),(1,0),(1,1),(0,1)] (interpolation = "vertex")
+        rel material:binding = </Root/M>
+    }
+}
+)usda";
+            std::ofstream{path} << stage;
+            UsdLoadOptions options;
+            options.texture_limit = 0u;
+            UsdSceneSession session;
+            const auto result = session.load_usd_file(path, options);
+            expect(result.ok, "failed to load unlimited-resolution UsdUVTexture");
+            const auto &images = session.database().snapshot().images;
+            expect(images.size() == 1u, "expected one image for UsdUVTexture");
+            const auto &image = images.begin()->second;
+            expect(!image.load_failed && image.width == 4u && image.height == 2u &&
+                       !image.source_path.empty() && image.encoded_data.empty(),
+                   "expected a file-backed source with original dimensions");
+            std::cout << "[PASS] unlimited_usd_texture_source\n";
+
+            {
+                // A non-black base feeds the importance table. The stored
+                // tail has distinct values that cannot be regenerated.
+                const psycles::tests::NativeExrFixture env{true, true};
+                const auto entry = tmp_dir / "unlimited_dome.usda";
+                std::ofstream{entry} << "#usda 1.0\ndef Camera \"Eye\" {}\n"
+                    << "def DomeLight \"Sky\" {\n    asset inputs:texture:file = @"
+                    << env.path.generic_string() << "@\n}\n";
+                UsdSceneSession dome;
+                expect(dome.load_usd_file(entry, options).ok, "failed to import the tiled EXR dome");
+                const auto &snap = dome.snapshot();
+                expect(snap.world_shader && snap.environment && snap.images.size() == 1u,
+                       "dome must retain both shading and light sampling data");
+                const auto &tex = snap.images.begin()->second;
+                expect(tex.width == 64 && tex.height == 64 && tex.encoded_data.empty() &&
+                           std::filesystem::equivalent(tex.source_path, env.path),
+                       "computing the dome distribution flattened the radiance texture");
+                const auto &pixels = snap.environment->pixels;
+                expect(!pixels.empty() && std::any_of(pixels.begin(), pixels.end(),
+                           [](const auto &c) { return c.z > 0.f; }),
+                       "dome importance table has no radiance");
+                std::cout << "[PASS] unlimited_dome_source_and_importance\n";
+            }
+
+            // Force in-memory HDR transcoding, even with the same input
+            // container and no wall-clock delay between two imports.
+            {
+                std::ofstream out(tmp_dir / "input.pfm", std::ios::binary);
+                out << "PF\n4 2\n-1.0\n";
+                const std::array<float, 24u> pixels{0.25f, 0.5f, 2.0f};
+                out.write(reinterpret_cast<const char *>(pixels.data()), sizeof(pixels));
+            }
+            const auto hdr = tmp_dir / "generated_hdr.usda";
+            auto source = stage;
+            source.replace(source.find("sky_env.ppm"), std::string_view{"sky_env.ppm"}.size(),
+                           "input.pfm");
+            std::ofstream{hdr} << source;
+            options.texture_limit = 2u;
+            UsdSceneSession converted;
+            expect(converted.load_usd_file(hdr, options).ok, "failed to import HDR texture");
+            const auto &generated = converted.database().snapshot().images;
+            expect(generated.size() == 1u, "expected one transcoded image");
+            const auto &page = generated.begin()->second;
+            expect(page.width == 2u && page.height == 1u && page.source_format == "exr" &&
+                       !page.encoded_data.empty(), "expected a resized in-memory EXR");
+            const std::string_view bytes{
+                reinterpret_cast<const char *>(page.encoded_data.data()), page.encoded_data.size()};
+            expect(bytes.find(std::string_view{"capDate\0string\0", 15u}) == std::string_view::npos,
+                   "generated EXR capture time invalidates the persistent VT key");
+            std::cout << "[PASS] stable_generated_exr_source\n";
+        }
+#endif
+
         check_stage_selection(tmp_dir);
+        check_render_purposes(tmp_dir);
+        check_cylinder_light(tmp_dir);
+        check_basis_curve_domains(tmp_dir);
+        check_cubic_nurbs(tmp_dir);
+    check_sampled_import(tmp_dir);
+    check_generated_cage_normals(tmp_dir);
+    check_light_link_membership(tmp_dir);
         check_dome_visibility(tmp_dir);
+        check_dome_basis(tmp_dir);
 
         const fs::path main_path = tmp_dir / "stage.usda";
         {
@@ -1585,9 +2535,26 @@ def Xform "World"
             (-1.5, -1.0, 0.0), (-0.9, -0.5, 0.0), (-0.3, 0.2, 0.0),
             (0.3, 0.2, 0.0), (0.9, -0.5, 0.0), (1.5, -1.0, 0.0)
         ]
-        float[] widths = [0.2, 0.3, 0.4, 0.4, 0.3, 0.2] (
+        float[] widths = [0.2, 0.3, 0.4, 0.4, 0.000002, 0] (
             interpolation = "vertex"
         )
+        texCoord2f[] primvars:st = [(0,0), (1.25,0.75), (2.5,0.25)] (
+            interpolation = "vertex"
+        )
+        int[] primvars:st:indices = [2, 0, 1, 1, 0, 2]
+        texCoord2f[] primvars:knots = [(1,0), (2,0), (3,0), (4,0)] (
+            interpolation = "varying"
+        )
+        texCoord2f[] primvars:root = [(0.125,0.5)] (interpolation = "uniform")
+        texCoord2f primvars:base = (2.5,1.5) (interpolation = "constant")
+        texCoord2f[] primvars:padded = [
+            (0,0), (1,0), (2,0), (3,0), (4,0), (5,0),
+            (0,0), (0,0), (0,0), (0,0), (0,0), (0,0)
+        ] (interpolation = "vertex")
+        texCoord2f[] primvars:invalid = [
+            (0,0), (1,0), (2,0), (3,0), (4,0), (5,0),
+            (0,0), (0,0), (0,0), (0,0), (0,0), (1,0)
+        ] (interpolation = "vertex")
     }
 }
 )usda";
@@ -1645,8 +2612,37 @@ def Xform "World"
                 expect(cgeom.basis == CurveBasis::bspline && cgeom.keys.size() == 6u,
                        "Test C BasisCurves basis/key count mismatch");
                 expect(std::abs(cgeom.keys[0].w - 0.1f) < 1.0e-4f &&
-                           std::abs(cgeom.keys[2].w - 0.2f) < 1.0e-4f,
+                           std::abs(cgeom.keys[2].w - 0.2f) < 1.0e-4f &&
+                           std::abs(cgeom.keys[4].w - 1.0e-6f) < 1.0e-12f &&
+                           cgeom.keys[5].w == 0.0f,
                        "Test C BasisCurves width/2 radius mismatch");
+                const auto &st = cgeom.key_uv_layers.at("st");
+                expect(cgeom.default_uv_layer == "st" &&
+                           st.interpolation == CurveKeyUvLayer::Interpolation::basis &&
+                           st.values.size() == 6u && st.values[0].x == 2.5f &&
+                           st.values[1].x == 0.0f && st.values[2].y == 0.75f,
+                       "Test C indexed vertex UVs lost basis, order or UDIM address");
+                const auto &knots = cgeom.key_uv_layers.at("knots");
+                expect(knots.interpolation == CurveKeyUvLayer::Interpolation::linear &&
+                           knots.values.size() == 6u && knots.values[0].x == 1.0f &&
+                           knots.values[1].x == 1.0f && knots.values[4].x == 4.0f &&
+                           knots.values[5].x == 4.0f &&
+                           cgeom.uv_layers.at("root")[0].x == 0.125f &&
+                           cgeom.uv_layers.at("base")[0].y == 1.5f,
+                       "Test C varying, uniform or constant curve UVs changed domain");
+                expect(cgeom.key_uv_layers.at("padded").values.size() == 6u &&
+                           cgeom.key_uv_layers.at("padded").values.back().x == 5.0f &&
+                           !cgeom.key_uv_layers.contains("invalid"),
+                       "Test C accept only zero-padded excess vertex blocks");
+                const auto reported = [&](std::string_view text) {
+                    return std::any_of(res_on.diagnostics.begin(), res_on.diagnostics.end(),
+                                       [text](const auto &d) {
+                                           return d.find(text) != std::string::npos;
+                                       });
+                };
+                expect(reported("extra zero values ignored") &&
+                           reported("primvars:invalid has 12 UVs, expected 6"),
+                       "Test C nonconforming curve UVs require diagnostics");
 
                 bool found_two_slot_merged = false;
                 GeometryId two_mesh_gid{};
@@ -2415,6 +3411,9 @@ class Xform "CurveAsset"
         int[] curveVertexCounts = [4, 4]
         point3f[] points = [(0,0,0), (0,1,0), (0,2,0), (0,3,0),
                             (1,0,0), (1,1,0), (1,2,0), (1,3,0)]
+        float[] widths = [1.0] (interpolation = "constant")
+        float[] primvars:widths = [0.125, 0.25] (interpolation = "uniform")
+        int[] primvars:widths:indices = [1, 0]
     }
 }
 )usda";
@@ -2436,6 +3435,12 @@ class Xform "CurveAsset"
             expect(h_res.stats.logical_curves == 4ull && h_res.stats.emitted_curves == 2ull &&
                        h_usd.snapshot().curve_geometries.size() == 1u,
                    "Test H expected four curve strand placements sharing two stored strands");
+            {
+                const auto &keys = h_usd.snapshot().curve_geometries.begin()->second.keys;
+                expect(keys.size() == 8u && keys[0].w == 0.125f && keys[3].w == 0.125f &&
+                           keys[4].w == 0.0625f && keys[7].w == 0.0625f,
+                       "Test H indexed uniform primvars:widths must override widths");
+            }
             expect(h_res.stats.partitioned_pi_instances == 16ull &&
                        h_res.stats.renderer_culled_pi_instances == 0ull &&
                        h_res.stats.renderer_capped_pi_instances == 0ull &&

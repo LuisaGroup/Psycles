@@ -194,7 +194,7 @@ public:
                 default: break;
             }
 
-            if (std::isdigit(static_cast<unsigned char>(ch)) ||
+            if (ch == '.' || std::isdigit(static_cast<unsigned char>(ch)) ||
                 ((ch == '-' || ch == '+') &&
                  (std::isdigit(static_cast<unsigned char>(peek(1u))) ||
                   peek(1u) == '.'))) {

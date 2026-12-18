@@ -56,7 +56,10 @@ int main(int argc, char **argv) {
                                 luisa::float2{0.5f, 0.5f},
                                 luisa::float2{0.9f, 0.8f},
                                 luisa::float2{0.79f, 0.4f},
-                                luisa::float2{0.81f, 0.6f}};
+                                luisa::float2{0.81f, 0.6f},
+                                // Finite offsets with a cosine that rounds to +/-1.
+                                luisa::float2{0.91f, 0.99996f},
+                                luisa::float2{0.91f, 0.00004f}};
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
@@ -67,7 +70,7 @@ int main(int argc, char **argv) {
     auto direction_pdf_buffer =
         device.create_buffer<luisa::float4>(random.size());
     auto round_trip_buffer = device.create_buffer<luisa::float4>(random.size());
-    auto pole_uv_buffer = device.create_buffer<luisa::float2>(2u);
+    auto pole_uv_buffer = device.create_buffer<luisa::float2>(3u);
     auto cycles_sun_oracle_buffer = device.create_buffer<luisa::float4>(1u);
     constexpr std::array portal_lights{
         LightGpu{.position = luisa::float3{0.0f, 0.0f, 0.0f},
@@ -133,6 +136,11 @@ int main(int argc, char **argv) {
                 1u,
                 background_sampling::direction_to_equirectangular(
                     make_float3(0.0f, 0.0f, -1.0f)));
+            pole_uv.write(2u, make_float2(
+                background_sampling::map_pdf(conditional_cdf, marginal_cdf,
+                    width, height, make_float3(0.0f, 0.0f, 1.0f)),
+                background_sampling::map_pdf(conditional_cdf, marginal_cdf,
+                    width, height, make_float3(0.0f, 0.0f, -1.0f))));
 
             // Lone Monk, film (491, 221), sample 0, first NEE event. These
             // inputs and the expected direction below come from the latest
@@ -208,7 +216,7 @@ int main(int argc, char **argv) {
     auto shader = device.compile(evaluate);
     std::array<luisa::float4, random.size()> direction_pdf{};
     std::array<luisa::float4, random.size()> round_trip{};
-    std::array<luisa::float2, 2u> pole_uv{};
+    std::array<luisa::float2, 3u> pole_uv{};
     std::array<luisa::float4, 1u> cycles_sun_oracle{};
     std::array<luisa::float4, 3u> portal_results{};
     stream << conditional_buffer.copy_from(luisa::span{conditional})
@@ -243,6 +251,11 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    if (pole_uv[2u].x != 0.0f || pole_uv[2u].y != 0.0f) {
+        std::cerr << "invalid map density at a pole on " << backend
+                  << ": {" << pole_uv[2u].x << ", " << pole_uv[2u].y << "}\n";
+        return EXIT_FAILURE;
+    }
     constexpr auto square_solid_angle_pdf = 0.477464829275686f;
     const auto portal_direction_length =
         std::sqrt(portal_results[0u].x * portal_results[0u].x +

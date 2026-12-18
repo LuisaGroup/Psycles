@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_access.h"
 #include "path_tracer_cycles_svm_shadow.h"
 #include "detail/svm_compilation_policy.h"
 
@@ -38,7 +39,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   const auto primitive_index =
       instance.cycles_primitive_offset + primitive_id;
   const auto object =
-      scene->cycles_svm->objects->object_buffer->read(object_index);
+      scene->cycles_svm->objects->read_object(object_index);
   const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
     return svm::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
@@ -50,11 +51,11 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
       parameters.camera_inverse_transform,
       [scene, object_index, unpack]() noexcept {
         return unpack(
-            scene->cycles_svm->objects->object_buffer->read(object_index).tfm);
+            scene->cycles_svm->objects->read_object(object_index).tfm);
       },
       [scene, object_index, unpack]() noexcept {
         return unpack(
-            scene->cycles_svm->objects->object_buffer->read(object_index).itfm);
+            scene->cycles_svm->objects->read_object(object_index).itfm);
       }};
   if (partition_hit != nullptr) {
     const Bool is_part = partition_hit->is_partitioned();
@@ -68,7 +69,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
         [scene, object_index, unpack, is_part, part_o2w]() noexcept {
           return partition_select_float4x4(
               unpack(
-                  scene->cycles_svm->objects->object_buffer->read(object_index)
+                  scene->cycles_svm->objects->read_object(object_index)
                       .tfm),
               part_o2w, is_part);
         },
@@ -76,7 +77,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
          part_w2o = part_inv.w2o]() noexcept {
           return partition_select_float4x4(
               unpack(
-                  scene->cycles_svm->objects->object_buffer->read(object_index)
+                  scene->cycles_svm->objects->read_object(object_index)
                       .itfm),
               part_w2o, is_part);
         }};
@@ -127,16 +128,12 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   const auto pos_offset = object.position_offset.cast<unsigned>();
   const auto triangle_setup = [&] {
     assume(sd.type == static_cast<unsigned>(abi::PRIMITIVE_TRIANGLE));
-    sd.shader = scene->cycles_svm->geometry->triangle_shader_buffer->read(sd.prim);
+    sd.shader = indexed::shader(*scene, sd.prim);
     const auto indices = kg.triangle_vertex_indices(sd.prim);
-    const auto &vertex_buf = scene->cycles_svm->geometry->triangle_vertex_buffer;
-    const auto unpack_v = [](Var<abi::packed_float3> v) noexcept {
-      return make_float3(v.x, v.y, v.z);
-    };
     const svm::TriangleVertices vertices{
-        .v0 = unpack_v(vertex_buf->read(pos_offset + indices.x)),
-        .v1 = unpack_v(vertex_buf->read(pos_offset + indices.y)),
-        .v2 = unpack_v(vertex_buf->read(pos_offset + indices.z))};
+        .v0 = indexed::position(*scene, pos_offset + indices.x),
+        .v1 = indexed::position(*scene, pos_offset + indices.y),
+        .v2 = indexed::position(*scene, pos_offset + indices.z)};
     if (out_vertices != nullptr) {
       *out_vertices = vertices;
     }

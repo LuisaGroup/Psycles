@@ -21,7 +21,46 @@ For a diagnostic material override, pass both `--debug-material-match <substring
 
 ## Film allocation
 
-With `PSYCLES_OPTIONAL_LIGHT_PASSES=1`, the staged wavefront scheduler sizes the film according to the requested passes on every backend. If the request contains only Combined, normals, albedo or object ID, the twelve light passes share a single unused sentinel element. Explicit light passes, empty pass lists and other schedulers keep the full storage. This changes neither the samples nor the integrator.
+With `PSYCLES_OPTIONAL_LIGHT_PASSES=1`, the staged wavefront scheduler sizes film storage for the requested passes. A request limited to Combined, sample count, normals, albedo, object ID or depth can omit the full light buffers. With depth but no geometric normal or object ID, each pixel needs one scalar for Z. Explicit light passes and empty pass lists retain full light storage. Other schedulers keep their original film layout. The residency planner uses the same film sizing as the allocator.
+
+## Geometry storage
+
+The instance and BLAS caches have separate budgets from the immutable shading tables. A byte threshold first selects the arrays to map. When the remaining local heap cannot hold the tables and no threshold fits the host budget, the planner searches combinations of whole arrays. The upload retains that choice per table, including equal-sized arrays. A zero threshold with a nonzero `mapped_tables` mask identifies this case.
+
+The following switches select experimental, lossless layouts. Leave them unset for direct access. Compare memory and timing at the same settings. Compressed tables may take longer to build and read. Host-mapped bytes and device-local bytes have different costs.
+
+| Switch | Scope | Representation |
+|---|---|---|
+| `PSYCLES_TRIANGLE_PACKING=1` | SVM triangle indices and shader IDs | Pairs of 16-bit offsets with a per-block base or extra high halves, plus shared shader IDs where possible. Keeps the original layout unless the pair of tables shrinks by at least 25%. |
+| `PSYCLES_SVM_ATTRIBUTE_PACKING=1` | SVM float, float2 and float3 attributes | Sign masks or local dictionaries. Each array is evaluated independently. |
+| `PSYCLES_INDEXED_QUAD_PACKING=1` | Refined quad indices | Shared centers and spoke indices for matching groups of four child quads. General blocks retain four indices per face. |
+| `PSYCLES_INDEXED_QUAD_PACKING=bounds` | Refined leaf bounds | Six coordinate words per leaf. The block descriptor supplies the optional link to the original faces. Use `all` for both indices and bounds. |
+| `PSYCLES_INDEXED_QUAD_PACKING=delta` | Refined leaf bounds | Encode the original coordinate bits relative to a shared block base. `all-delta` includes index packing. |
+| `PSYCLES_INDEXED_QUAD_PACKING=auto` | Refined leaf bounds | Choose the smaller of the two packed representations per logical page. `all-auto` includes index packing. |
+| `PSYCLES_INDEXED_FRAME_PACKING=1` | Refined tangents and owner IDs | One prototype ID per aligned group of 64 vertices. |
+| `PSYCLES_INDEXED_FRAME_PACKING=split` | Refined tangents and owner IDs | Try 64, 80 or 96 bits per tangent. Keep the whole XYZ page if the extra headers and overflow records erase the savings. |
+| `PSYCLES_INDEXED_VERTEX_PACKING=split` | Refined positions and UVs | Same position layout as `1`, plus a 48-bit UV option between the 32-bit and 64-bit cases. |
+| `PSYCLES_INDEXED_VERTEX_PACKING=1` | Refined positions and UVs | Reversible bit packing with full-precision overflow records. Use `position` or `uv` to test a single field. |
+
+The indexed layout stores the refined positions and packed normals in one 16-byte array, tangents and owner IDs in another, and UVs in a separate 8-byte stream. Direct indices use 16 bytes per quad. A block holds up to 64 quads in eight leaves. Spatial reordering preserves the original triangle identities. Packing operates on these buffers after refinement. It keeps subdivision levels, shader bindings and UV seams intact. The optional index directory uses 8 additional local bytes per block. Check the packing logs and `Cycles geometry placement` together when budgeting memory.
+
+A direct leaf stores its padded bounds in two 16-byte words. The `bounds` layout takes 192 bytes for eight leaves. The `delta` layout uses a 16-byte header and 128 bytes of endpoint pairs for those same leaves. When a block requires more bits, its third coordinates consume another 64 bytes. All coordinates round-trip bit for bit. The `auto` layout compares the actual encoded sizes, including the overflow stream and the partially filled last page. It chooses `bounds` on ties. A page covers up to 64 MiB of raw data. A 32-bit mask covers the full virtual address space. Only a field containing both formats needs a format check in the generated shader.
+
+For UVs and tangents the `split` options keep intermediate high bits in groups of eight 16-bit integers. The bit counts above describe the payload per vertex. Each group of 64 vertices also needs one 16-byte header. A tangent group has a separate 16-byte owner record. Use the logged byte totals for comparisons, including the padding at the start of the overflow stream. Generated coordinate lookups can retrieve the owner without decoding a tangent. The fast position reader does no extra work for these options.
+
+Run `tests/test_sms_indexed_packing.py` with the SMS renderer to compare a subdivided strip, UV seam, primary depth and lighting passes. `cycles_svm_geometry_runtime` checks the raw words and spatial links on device. For numerical comparisons, pass `--no-fast-math` to `psycles_render_sms_scene` in both runs. The default enables shader fast math. Compiler changes to reassociation and contraction can affect reflected and transmitted paths even with identical decoded data.
+
+## Virtual texture feedback
+
+A suspended wavefront frame reports one primary page. If the frame count is at most one sixty-fourth of the virtual page count, the renderer copies a page ID per frame into the beginning of the existing demand buffer. The host groups equal IDs and merges secondary misses in ascending page order. Larger batches use the per-page histogram. A dense batch clears the histogram before counting, including when the previous batch used page IDs. The asynchronous worker keeps the format of each outstanding readback with its slot.
+
+Use `PSYCLES_VT_DEMAND_IDS=0` to measure the histogram alone or `PSYCLES_VT_DEMAND_IDS=1` to use IDs whenever the existing allocation can store them. With the variable unset, the renderer makes the decision separately for every batch. The atlas budget, image formats, auxiliary requests and page replacement policy stay the same.
+
+The VT JSON reports `wf_collects`, `wf_id_collects`, `wf_collect_frames`, `wf_dense_bytes` and `wf_demand_bytes`. The last two count the hypothetical histogram transfers and the recorded primary demand transfers. They exclude the shared miss bits, slot epochs and texture data. `fault_batches` counts updates to the page table, including auxiliary updates. A collection can complete without an update.
+
+## USD surface subdivision
+
+Enable `PSYCLES_USD_OPENSUBDIV` and provide OpenSubdiv 3.5 or newer with the CPU library for adaptive tessellation. Select `--subdiv-level adaptive --subdiv-pixel-error 0.25` for a quarter-pixel error target. `auto` retains the original size and face-count rules. Adaptive tessellation uses the projected size of eligible Catmull-Clark patches and shares boundary samples. Point-instancer prototypes, PTex bindings and surfaces with active displacement keep their existing evaluator. The log reports protected meshes.
 
 ## Instance subpages
 
@@ -29,7 +68,7 @@ Set a positive `--pi-partition-page-records` to split coarse cells into spatial 
 
 All backends use the same residency planner. The planner asks Luisa for storage sizes and available local and host memory. The original coarse slots set the local allowance. Multiple pages can share a dynamic TLAS when the backend supplies dynamic size estimates. If that estimate is missing, each dynamic slot holds one actual page. In that case `portable_record_capacity` bounds the resident records and unavailable size estimates are reported as zero.
 
-`PSYCLES_OOC_HOST_GEOMETRY=1` enables optional host placement of read-only geometry on discrete adapters with mapped memory support and sufficient local and shared headroom. Windows uses the bound adapter identity for DXGI budget queries. `PSYCLES_OOC_LOCAL_CURVE_KEYS=1` prioritizes local storage of frequently accessed control points. If the budget cannot be verified, the renderer keeps ordinary mesh paging. Compare `total_charged_blas_bytes` with `resident_blas_bytes` when checking residency. DX charges each imported BLAS at its allocation alignment. `total_unpacked_blas_bytes` still describes the archive contents.
+The default OOC policy allows mapped read-only geometry on discrete adapters with sufficient local and shared headroom. `PSYCLES_OOC_HOST_GEOMETRY=1` selects the same policy explicitly. Set it to `0` to disable placement. Only bytes saved by actual allocations count toward full BLAS residency. Admission rechecks live headroom after reserving space for remaining scene allocations. Windows uses the bound adapter identity for DXGI budget queries. The default `PSYCLES_OOC_LOCAL_CURVE_KEYS=1` prioritizes local storage of frequently accessed control points. If the budget cannot be verified, the renderer keeps ordinary mesh paging. Compare `total_charged_blas_bytes` with `resident_blas_bytes` when checking residency. DX charges each imported BLAS at its allocation alignment. `total_unpacked_blas_bytes` still describes the archive contents.
 
 ### Static hardware acceleration structures
 

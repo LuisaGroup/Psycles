@@ -1,8 +1,10 @@
+#include "path_kernel_cylinder_light.h"
 #include "path_kernel_builder.h"
 
 #include "path_kernel_area_light.h"
 #include "path_kernel_direct_light_trace.h"
 
+#include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_light.h>
 #include <psycles/luisa/surface_ray.h>
@@ -58,123 +60,223 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
             Float light_eval_factor = 0.0f;
             Bool light_valid = false;
 
-            $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-                const auto finite_sample =
-                    _area_sampling.from_position(
-                        area_light_sample_input(
-                            light,
-                            hit_position,
-                            light_sample.xy()));
-                wi = finite_sample.direction;
-                light_position =
-                    finite_sample.position;
-                light_normal =
-                    finite_sample.normal;
-                light_uv = finite_sample.uv;
-                light_distance =
-                    finite_sample.distance;
-                light_pdf =
-                    finite_sample
-                        .conditional_pdf;
-                light_eval_factor =
-                    finite_sample
-                        .evaluation_factor;
-                light_radiance =
-                    light.color *
-                    (light.power *
-                     light_eval_factor);
-                light_valid =
-                    finite_sample.valid;
-            }
-            $elif(light.type ==
-                  static_cast<std::uint32_t>(LightType::distant)) {
-                Bool normalize_power =
-                    (light.flags & light_flag_normalize) != 0u;
-                const auto distant_sample =
-                    analytic_light_sampling::sample_distant_light(
-                        light.axis_z,
-                        light.angle,
-                        light_sample.xy(),
-                        normalize_power);
-                wi = distant_sample.direction;
-                light_pdf = distant_sample.conditional_pdf;
-                light_eval_factor = distant_sample.evaluation_factor;
-                light_radiance =
-                    light.color *
-                    (light.power * distant_sample.evaluation_factor);
-                light_position = -wi;
-                light_normal = -wi;
-                light_distance = cycles_light::distant_ray_length;
-                light_valid = true;
-            }
-            $else {
-                const auto sphere = (light.flags & light_flag_sphere) != 0u;
-                const auto inside_sphere =
-                    sphere & (light.radius > 0.0f) &
-                    (length_squared(hit_position - light.position) <=
-                     light.radius * light.radius);
-                // The unified pre-NEE closure capability summary also
-                // supplies Cycles' transmission bit for the special case of
-                // a shading point inside spherical emitter geometry.
-                const auto has_transmission =
-                    (cycles_surface_runtime_flags &
-                     cycles_closure::runtime_bsdf_has_transmission) != 0u;
-                const auto normalize_power =
-                    (light.flags & light_flag_normalize) != 0u;
-                analytic_light_sampling::FiniteLightSample finite_sample{
-                    .valid = false,
-                    .direction = make_float3(0.0f),
-                    .position = light.position,
-                    .normal = make_float3(0.0f),
-                    .uv = make_float2(0.0f),
-                    .distance = 0.0f,
-                    .conditional_pdf = 0.0f,
-                    .evaluation_factor = 0.0f};
-                const auto spot =
-                    light.type == static_cast<std::uint32_t>(LightType::spot);
-                $if(spot) {
-                    finite_sample = analytic_light_sampling::sample_spot_light(
-                        hit_position,
-                        _context.shading.shading_normal,
-                        has_transmission,
-                        light.position,
-                        light.radius,
-                        sphere,
-                        light.axis_x,
-                        light.axis_y,
-                        light.axis_z,
-                        light.axis_scale,
-                        light.spot,
-                        light_sample.xy(),
-                        normalize_power);
+            auto sample_other = [&]() {
+                $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
+                    const auto finite_sample =
+                        _area_sampling.from_position(
+                            area_light_sample_input(
+                                light,
+                                hit_position,
+                                light_sample.xy()));
+                    wi = finite_sample.direction;
+                    light_position =
+                        finite_sample.position;
+                    light_normal =
+                        finite_sample.normal;
+                    light_uv = finite_sample.uv;
+                    light_distance =
+                        finite_sample.distance;
+                    light_pdf =
+                        finite_sample
+                            .conditional_pdf;
+                    light_eval_factor =
+                        finite_sample
+                            .evaluation_factor;
+                    light_radiance =
+                        light.color *
+                        (light.power *
+                         light_eval_factor);
+                    light_valid =
+                        finite_sample.valid;
+                }
+                $elif(light.type ==
+                      static_cast<std::uint32_t>(LightType::distant)) {
+                    Bool normalize_power =
+                        (light.flags & light_flag_normalize) != 0u;
+                    const auto distant_sample =
+                        analytic_light_sampling::sample_distant_light(
+                            light.axis_z,
+                            light.angle,
+                            light_sample.xy(),
+                            normalize_power);
+                    wi = distant_sample.direction;
+                    light_pdf = distant_sample.conditional_pdf;
+                    light_eval_factor = distant_sample.evaluation_factor;
+                    light_radiance =
+                        light.color *
+                        (light.power * distant_sample.evaluation_factor);
+                    light_position = -wi;
+                    light_normal = -wi;
+                    light_distance = cycles_light::distant_ray_length;
+                    light_valid = true;
                 }
                 $else {
-                    finite_sample = analytic_light_sampling::sample_point_light(
-                        hit_position,
-                        _context.shading.shading_normal,
-                        has_transmission,
-                        light.position,
-                        light.radius,
-                        sphere,
-                        light.axis_x,
-                        light.axis_y,
-                        light.axis_z,
-                        light.axis_scale,
-                        light_sample.xy(),
-                        normalize_power);
+                    const auto sphere = (light.flags & light_flag_sphere) != 0u;
+                    const auto inside_sphere =
+                        sphere & (light.radius > 0.0f) &
+                        (length_squared(hit_position - light.position) <=
+                         light.radius * light.radius);
+                    // The unified pre-NEE closure capability summary also
+                    // supplies Cycles' transmission bit for the special case of
+                    // a shading point inside spherical emitter geometry.
+                    const auto has_transmission =
+                        (cycles_surface_runtime_flags &
+                         cycles_closure::runtime_bsdf_has_transmission) != 0u;
+                    const auto normalize_power =
+                        (light.flags & light_flag_normalize) != 0u;
+                    analytic_light_sampling::FiniteLightSample finite_sample{
+                        .valid = false,
+                        .direction = make_float3(0.0f),
+                        .position = light.position,
+                        .normal = make_float3(0.0f),
+                        .uv = make_float2(0.0f),
+                        .distance = 0.0f,
+                        .conditional_pdf = 0.0f,
+                        .evaluation_factor = 0.0f};
+                    const auto spot =
+                        light.type == static_cast<std::uint32_t>(LightType::spot);
+                    $if(spot) {
+                        finite_sample = analytic_light_sampling::sample_spot_light(
+                            hit_position,
+                            _context.shading.shading_normal,
+                            has_transmission,
+                            light.position,
+                            light.radius,
+                            sphere,
+                            light.axis_x,
+                            light.axis_y,
+                            light.axis_z,
+                            light.axis_scale,
+                            light.spot,
+                            light_sample.xy(),
+                            normalize_power);
+                    }
+                    $else {
+                        finite_sample = analytic_light_sampling::sample_point_light(
+                            hit_position,
+                            _context.shading.shading_normal,
+                            has_transmission,
+                            light.position,
+                            light.radius,
+                            sphere,
+                            light.axis_x,
+                            light.axis_y,
+                            light.axis_z,
+                            light.axis_scale,
+                            light_sample.xy(),
+                            normalize_power);
+                    };
+                    wi = finite_sample.direction;
+                    light_position = finite_sample.position;
+                    light_normal = finite_sample.normal;
+                    light_uv = finite_sample.uv;
+                    light_distance = finite_sample.distance;
+                    light_pdf = finite_sample.conditional_pdf;
+                    light_eval_factor = finite_sample.evaluation_factor;
+                    light_radiance =
+                        light.color * (light.power * light_eval_factor);
+                    light_valid = finite_sample.valid;
                 };
-                wi = finite_sample.direction;
-                light_position = finite_sample.position;
-                light_normal = finite_sample.normal;
-                light_uv = finite_sample.uv;
-                light_distance = finite_sample.distance;
-                light_pdf = finite_sample.conditional_pdf;
-                light_eval_factor = finite_sample.evaluation_factor;
-                light_radiance =
-                    light.color * (light.power * light_eval_factor);
-                light_valid = finite_sample.valid;
             };
+            if ((scene->light_type_mask & cylinder_light::bit) != 0u) {
+                $if(light.type == cylinder_light::type) {
+                    const auto finite = cylinder_light::sample(
+                        light, hit_position, light_sample.xy());
+                    wi = finite.direction;
+                    light_position = finite.position;
+                    light_normal = finite.normal;
+                    light_uv = finite.uv;
+                    light_distance = finite.distance;
+                    light_pdf = finite.conditional_pdf;
+                    light_eval_factor = finite.evaluation_factor;
+                    light_radiance = light.color * (light.power * light_eval_factor);
+                    light_valid = finite.valid;
+                }
+                $else { sample_other(); };
+            } else {
+                sample_other();
+            }
 
+            if (_context.linked) {
+                auto &p = *_context.linked;
+                $if(p.valid) {
+                    // A miss leaves the lamp proposal with probability one.
+                    const auto accept_hit = [&](const auto &hit) {
+                        $if(hit.valid & (hit.conditional_pdf > 0.f)) {
+                            p.accept_hit();
+                            $if(p.sample_bsdf) {
+                                wi = p.direction;
+                                light_position = hit.position;
+                                light_normal = hit.normal;
+                                light_uv = hit.uv;
+                                light_distance = hit.distance;
+                                light_pdf = hit.conditional_pdf;
+                                light_eval_factor = hit.evaluation_factor;
+                                light_valid = true;
+                                light_radiance = light.color * (light.power * light_eval_factor);
+                            };
+                        };
+                    };
+                    const auto has = [&](LightType type) {
+                        return (scene->light_type_mask & (1u << static_cast<unsigned>(type))) != 0u;
+                    };
+                    const auto normalized = (light.flags & light_flag_normalize) != 0u;
+                    namespace intersect = analytic_light_intersection;
+                    if (has(LightType::area)) {
+                        $if(light.type == static_cast<unsigned>(LightType::area)) {
+                            accept_hit(intersect::intersect_area(
+                                hit_position, p.direction, 0.0f, ray_maximum, light.position,
+                                light.axis_x, light.size_u, light.axis_y, light.size_v,
+                                light.axis_z, (light.flags & light_flag_ellipse) != 0u,
+                                light.area, normalized));
+                        };
+                    }
+                    if (has(LightType::distant)) {
+                        $if(light.type == static_cast<unsigned>(LightType::distant)) {
+                            // The cone's density and radiance are constant.
+                            // Compare chord lengths for small angular radii.
+                            const auto chord = 2.0f * sin(0.25f * light.angle);
+                            $if(length_squared(p.direction - light.axis_z) <= chord * chord) {
+                                p.accept_hit();
+                                $if(p.sample_bsdf) {
+                                    wi = p.direction;
+                                    light_position = -wi;
+                                    light_normal = -wi;
+                                };
+                            };
+                        };
+                    }
+                    if (has(LightType::point) || has(LightType::spot)) {
+                        const auto sphere = (light.flags & light_flag_sphere) != 0u;
+                        const auto transmission = (cycles_surface_runtime_flags &
+                            cycles_closure::runtime_bsdf_has_transmission) != 0u;
+                        if (has(LightType::point)) {
+                            $if(light.type == static_cast<unsigned>(LightType::point)) {
+                                accept_hit(intersect::intersect_point(
+                                    hit_position, p.direction, 0.0f, ray_maximum, light.position,
+                                    light.radius, sphere, light.axis_x, light.axis_y,
+                                    light.axis_z, light.axis_scale, normalized,
+                                    _context.shading.shading_normal, transmission));
+                            };
+                        }
+                        if (has(LightType::spot)) {
+                            $if(light.type == static_cast<unsigned>(LightType::spot)) {
+                                accept_hit(intersect::intersect_spot(
+                                    hit_position, p.direction, 0.0f, ray_maximum, light.position,
+                                    light.radius, sphere, light.axis_x, light.axis_y,
+                                    light.axis_z, light.axis_scale, light.spot, normalized,
+                                    _context.shading.shading_normal, transmission));
+                            };
+                        }
+                    }
+                    if (has(LightType::cylinder)) {
+                        $if(light.type == cylinder_light::type) {
+                            accept_hit(cylinder_light::intersect(
+                                light, hit_position, p.direction, 0.0f, ray_maximum));
+                        };
+                    }
+                };
+            }
             light_pdf *= selected_light.selection_pdf;
             $if(!reached_max_bounces & light_valid & (light_pdf > 0.0f)) {
                 _trace->record_sample(

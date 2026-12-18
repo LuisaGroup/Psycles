@@ -2,6 +2,7 @@
 #include "detail/virtual_texture_cache_detail.h"
 
 #include "cycles_texture_sampling.h"
+#include "virtual_texture_cache_lod.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -72,52 +73,27 @@ void emit_vt_pool_hit_coords(
   return out;
 }
 
-[[nodiscard]] Float emit_vt_wrap_axis(
-    const Float &coord,
-    const Float &extent_f,
-    const UInt &dyn_ext,
-    const UInt *dyn_interp,
-    Bool &clipped) noexcept {
-  auto apply_repeat = [&] {
-    const auto f = coord - floor(coord);
-    const auto safe_f = ite((f >= 0.0f) & (f < 1.0f), f, 0.0f);
-    return safe_f * extent_f;
-  };
-  auto apply_clip = [&] {
-    const auto raw = coord * extent_f;
-    if (dyn_interp == nullptr) {
-      clipped = clipped | !((raw > -0.5f) & (raw < extent_f + 0.5f));
-    } else {
-      $if(*dyn_interp == 0u) {
-        clipped = clipped | !((coord >= 0.0f) & (coord < 1.0f));
-      } $elif(*dyn_interp == 1u) {
-        clipped = clipped | !((raw > -0.5f) & (raw < extent_f + 0.5f));
-      } $else {
-        clipped = clipped | !((raw > -1.5f) & (raw < extent_f + 1.5f));
+// Filtering inside one page commutes with this affine transform, but
+// adjacent mip levels can have completely different scales and offsets.
+// Reconstruct before combining those levels. No extra binding or generated
+// code is needed for scenes without range-compressed images.
+[[nodiscard]] Float4 decode_vt_sample(
+    const Float4 &raw, const UInt &swizzle, bool has_ranges, const UInt &base,
+    const UInt &entry, const BufferUInt &table) noexcept {
+  Float4 value = apply_vt_pool_swizzle(raw, swizzle);
+  if (has_ranges) {
+    $if(base != 0u) {
+      const auto idx = base + (entry & vt_page_slot_mask) * vt_range_words;
+      auto read4 = [&](luisa::uint n) {
+        return make_float4(table.read(idx + n).as<float>(),
+                           table.read(idx + n + 1u).as<float>(),
+                           table.read(idx + n + 2u).as<float>(),
+                           table.read(idx + n + 3u).as<float>());
       };
-    }
-    return raw;
-  };
-  auto apply_extend = [&] {
-    const auto safe_c = ite(coord == coord, coord, 0.0f);
-    const auto clamped_raw = clamp(safe_c, -2.0f, 3.0f) * extent_f;
-    return clamp(clamped_raw, -1.5f, extent_f + 1.5f);
-  };
-  auto apply_mirror = [&] {
-    const auto f = coord - 2.0f * floor(coord * 0.5f);
-    const auto safe_f = ite((f >= 0.0f) & (f < 2.0f), f, 0.0f);
-    const auto folded = ite(safe_f >= 1.0f, 2.0f - safe_f, safe_f);
-    return clamp(folded, 0.0f, 1.0f) * extent_f;
-  };
-
-  Float wrapped = def(0.0f);
-  $switch(dyn_ext) {
-    $case(0u) { wrapped = apply_repeat(); };
-    $case(1u) { wrapped = apply_clip(); };
-    $case(2u) { wrapped = apply_extend(); };
-    $default { wrapped = apply_mirror(); };
-  };
-  return wrapped;
+      value = read4(0u) + value * read4(4u);
+    };
+  }
+  return value;
 }
 
 [[nodiscard]] Float4 emit_vt_sample_linear(
@@ -134,16 +110,21 @@ void emit_vt_pool_hit_coords(
     const UInt &valid_w,
     const UInt &valid_h,
     std::uint32_t tile_border) noexcept {
-  const auto lx = tex_x - cast<float>(tile_origin_x);
-  const auto ly = tex_y - cast<float>(tile_origin_y);
+  // Form a single integral translation first. Fast-math may otherwise
+  // evaluate (tex + atlas_origin) - tile_origin, losing subtexel bits
+  // whenever the sum crosses a power of two after an atlas eviction.
+  const auto dx = cast<int>(ox_f) - cast<int>(tile_origin_x) +
+                  static_cast<int>(tile_border);
+  const auto dy = cast<int>(oy_f) - cast<int>(tile_origin_y) +
+                  static_cast<int>(tile_border);
   const auto min_x = ox_f + 0.5f;
   const auto max_x = ox_f + cast<float>(valid_w) +
                      static_cast<float>(2u * tile_border) - 0.5f;
   const auto min_y = oy_f + 0.5f;
   const auto max_y = oy_f + cast<float>(valid_h) +
                      static_cast<float>(2u * tile_border) - 0.5f;
-  const auto ax = clamp(ox_f + static_cast<float>(tile_border) + lx, min_x, max_x);
-  const auto ay = clamp(oy_f + static_cast<float>(tile_border) + ly, min_y, max_y);
+  const auto ax = clamp(tex_x + cast<float>(dx), min_x, max_x);
+  const auto ay = clamp(tex_y + cast<float>(dy), min_y, max_y);
   return atlas_heap.tex2d(bindless_base).sample(make_float2(ax * inv_w, ay * inv_h));
 }
 
@@ -163,9 +144,10 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
+    bool has_ranges,
     luisa::string_view name) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -212,10 +194,10 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
                             (tex_x - cast<float>(tx * T));
             const auto ay = oy_f + static_cast<float>(tile_border) +
                             (tex_y - cast<float>(ty * T));
-            out.color = apply_vt_pool_swizzle(
+            out.color = decode_vt_sample(
                 atlas_heap.tex2d(bindless_base)
                     .sample(make_float2(ax * inv_w, ay * inv_h)),
-                cfg.channel_swizzle);
+                cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
           } $else {
             out.miss_page = page_id;
             emit_vt_record_miss_bitset(miss_bitset, page_id);
@@ -232,9 +214,10 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
+    bool has_ranges,
     luisa::string_view name) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -265,9 +248,9 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
 
           Bool clipped_out = def(false);
           const auto tex_x =
-              emit_vt_wrap_axis(uv.x, w_f, dyn_ext, nullptr, clipped_out);
+              vt_wrap_axis(uv.x, w_f, dyn_ext, nullptr, clipped_out);
           const auto tex_y =
-              emit_vt_wrap_axis(uv.y, h_f, dyn_ext, nullptr, clipped_out);
+              vt_wrap_axis(uv.y, h_f, dyn_ext, nullptr, clipped_out);
 
           $if(!clipped_out) {
             const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
@@ -291,12 +274,12 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
               emit_vt_pool_hit_coords(
                   cfg, slot_epoch, current_epoch, pool_idx, entry,
                   physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
-              out.color = apply_vt_pool_swizzle(
+              out.color = decode_vt_sample(
                   emit_vt_sample_linear(
                       atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
                       tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
                       valid_h, tile_border),
-                  cfg.channel_swizzle);
+                  cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
             } $else {
               out.miss_page = page_id;
               emit_vt_record_miss_bitset(miss_bitset, page_id);
@@ -314,9 +297,10 @@ VirtualTextureCache::Impl::record_general_sampler(
     std::uint32_t physical_tile_size,
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    bool has_ranges) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -348,9 +332,9 @@ VirtualTextureCache::Impl::record_general_sampler(
 
           Bool clipped_out = def(false);
           const auto tex_x =
-              emit_vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
+              vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
           const auto tex_y =
-              emit_vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
+              vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
 
           $if(!clipped_out) {
             const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
@@ -436,17 +420,17 @@ VirtualTextureCache::Impl::record_general_sampler(
 
               $if(dyn_interp == 0u) {
                 out.color =
-                    apply_vt_pool_swizzle(sample_closest(), cfg.channel_swizzle);
+                    decode_vt_sample(sample_closest(), cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
               } $elif(dyn_interp == 1u) {
-                out.color = apply_vt_pool_swizzle(
+                out.color = decode_vt_sample(
                     emit_vt_sample_linear(
                         atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
                         tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
                         valid_h, tile_border),
-                    cfg.channel_swizzle);
+                    cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
               } $else {
                 out.color =
-                    apply_vt_pool_swizzle(sample_cubic(), cfg.channel_swizzle);
+                    decode_vt_sample(sample_cubic(), cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
               };
             } $else {
               out.miss_page = page_id;
@@ -623,9 +607,9 @@ VirtualTextureCache::Impl::record_preflight_demand_callable(
 
           Bool clipped_out = def(false);
           const auto tex_x =
-              emit_vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
+              vt_wrap_axis(uv.x, w_f, dyn_ext, &dyn_interp, clipped_out);
           const auto tex_y =
-              emit_vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
+              vt_wrap_axis(uv.y, h_f, dyn_ext, &dyn_interp, clipped_out);
 
           $if(!clipped_out) {
             const auto ix = clamp(cast<int>(floor(tex_x)), 0, cast<int>(w_u) - 1);
@@ -663,9 +647,10 @@ VirtualTextureCache::Impl::record_mip_sampler(
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     bool linear_repeat_only,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    bool has_ranges) noexcept {
   VirtualTextureCache::Impl::SampleMipCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, linear_repeat_only](
+      [physical_tile_size, tile_border, logical_tile_size, linear_repeat_only, has_ranges](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtMipLevelGpu> mip_levels,
@@ -730,13 +715,13 @@ VirtualTextureCache::Impl::record_mip_sampler(
                     physical_tile_size, ox_f, oy_f, bindless_base, inv_w,
                     inv_h);
                 if (linear_repeat_only) {
-                  return apply_vt_pool_swizzle(
+                  return decode_vt_sample(
                       emit_vt_sample_linear(
                           atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
                           coords.tex_x, coords.tex_y, coords.tile_origin_x,
                           coords.tile_origin_y, coords.valid_w, coords.valid_h,
                           tile_border),
-                      cfg.channel_swizzle);
+                      cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
                 }
                 auto sample_closest = [&] {
                   const auto lx_u = coords.texel_x - coords.tile_origin_x;
@@ -809,7 +794,7 @@ VirtualTextureCache::Impl::record_mip_sampler(
                 } $else {
                   raw_col = sample_cubic();
                 };
-                return apply_vt_pool_swizzle(raw_col, cfg.channel_swizzle);
+                return decode_vt_sample(raw_col, cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
               };
 
           const auto ml0 = mip_levels.read(desc.mip_table_offset + sel.mip0);

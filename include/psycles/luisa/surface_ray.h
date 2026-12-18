@@ -466,8 +466,7 @@ closest_shadow_intersection(
             ray,
             {.visibility_mask = visibility_mask})
         .on_surface_candidate(
-            [&](luisa::compute::SurfaceCandidate
-                    &candidate) noexcept {
+            [&](auto &candidate) noexcept {
                 const auto hit = candidate.hit();
                 $if (!excluded_shadow_primitive(
                     hit->inst,
@@ -480,7 +479,7 @@ closest_shadow_intersection(
                 };
             })
         .on_procedural_candidate(
-            [](luisa::compute::ProceduralCandidate &) noexcept {})
+            [](auto &) noexcept {})
         .trace();
 }
 

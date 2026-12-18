@@ -72,7 +72,8 @@ inline constexpr std::size_t record_count = 23u;
   return std::abs(actual - expected) <= tolerance;
 }
 
-[[nodiscard]] bool check_triangle_self_traversal(Device &device, Stream &stream) {
+[[nodiscard]] bool check_triangle_self_traversal(Device &device, Stream &stream,
+                                                 bool split) {
   constexpr float gap = 0x1p-16f;
   constexpr std::array<luisa::float3, 9> points{{
       {-1, -1, 1}, {1, -1, 1}, {0, 1, 1},
@@ -118,12 +119,18 @@ inline constexpr std::size_t record_count = 23u;
   constexpr std::array<luisa::uint, 3> opaque{};
   scene->traversal_instance_buffer = upload(instances);
   scene->traversal_shadow_opacity_buffer.emplace(upload(opaque));
-  scene->accel = device.create_accel();
+  // Force one instance per TLAS in the second run. The same source/target
+  // alias probes must then match using a global index in every callback.
+  scene->accel.initialize(device, instances.size(), {},
+                          split ? 1u : instance_buffer_limit());
+  if (split && scene->accel.bank_count() != instances.size()) { return false; }
   const auto identity = luisa::make_float4x4(1.f);
   scene->accel.emplace_back(single, identity, 1u, false, 0u);
   scene->accel.emplace_back(duplicated, identity, 2u, false, 1u);
   scene->accel.emplace_back(duplicated, identity, 4u, false, 2u);
-  stream << single.build() << duplicated.build() << scene->accel.build();
+  stream << single.build() << duplicated.build();
+  scene->accel.build_all(stream, Accel::BuildRequest::FORCE_BUILD);
+  stream << synchronize();
 
   enum Expected { miss, reference, front, nearby, sibling };
   struct Probe {
@@ -184,6 +191,41 @@ inline constexpr std::size_t record_count = 23u;
         std::cerr << "Triangle exclusion probe=" << i / 2u << " fast=" << fast
                   << " shadow=" << shadow << " inst=" << v.x << " prim=" << v.y
                   << " t=" << v.z << " blocked=" << v.w << " expected_inst=" << inst << '\n';
+        return false;
+      }
+    }
+  }
+  if (split) {
+    // Move only the last bank. A candidate there can replace the first
+    // commit, or be clipped by it. Probe the transform through its global ID.
+    Kernel1D check = [scene](BufferFloat4 out) noexcept {
+      const auto ray = make_ray(make_float3(0.f), make_float3(0.f, 0.f, 1.f), 0.f, 3.f);
+      const auto nearest = scene->accel->intersect(ray, {.visibility_mask = 5u});
+      const auto filtered = scene->accel->traverse(ray, {.visibility_mask = 5u})
+          .on_surface_candidate([](auto &candidate) { candidate.commit(); }).trace();
+      const auto p = scene->accel->instance_transform(2u) * make_float4(0.f, 0.f, 0.f, 1.f);
+      out.write(0u, make_float4(cast<float>(nearest->inst), nearest->committed_ray_t,
+                               cast<float>(filtered->inst), p.z));
+      UInt visited = 0u;
+      const auto stopped = scene->accel->traverse(ray, {.visibility_mask = 5u})
+          .on_surface_candidate([&](auto &candidate) {
+            visited += 1u;
+            candidate.terminate();
+          }).trace();
+      static_cast<void>(stopped);
+      out.write(1u, make_float4(cast<float>(visited), filtered->committed_ray_t, 0.f, 0.f));
+    };
+    auto shader = device.compile(check);
+    for (const auto dz : {-0.5f, 0.5f}) {
+      scene->accel.set_transform_on_update(2u, translation(luisa::make_float3(0.f, 0.f, dz)));
+      scene->accel.build_all(stream, Accel::BuildRequest::PREFER_UPDATE);
+      stream << shader(output).dispatch(1u) << output.copy_to(luisa::span{results}) << synchronize();
+      const auto expect = dz < 0.f ? 2.f : 0.f;
+      const auto distance = 1.f + std::min(0.f, dz);
+      if (results[0].x != expect || results[0].z != expect ||
+          !is_near(results[0].w, dz) || !is_near(results[0].y, distance) ||
+          !is_near(results[1].y, distance) || results[1].x != 1.f) {
+        std::cerr << "Segmented nearest-hit, termination or transform update failed\n";
         return false;
       }
     }
@@ -543,7 +585,8 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  if (!check_triangle_self_traversal(device, stream)) { return EXIT_FAILURE; }
+  if (!check_triangle_self_traversal(device, stream, false) ||
+      !check_triangle_self_traversal(device, stream, true)) { return EXIT_FAILURE; }
   if (backend == "vk" && !local_shadow_hits &&
       (!check_bspline_shadows(device, stream, "bezier") ||
        !check_bspline_shadows(device, stream, "guarded"))) {

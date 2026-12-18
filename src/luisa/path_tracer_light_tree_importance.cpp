@@ -597,6 +597,17 @@ void analytic_parameters(
                 in_volume);
         };
     }
+    constexpr auto cylinder_bit =
+        1u << static_cast<std::uint32_t>(contract::LightType::cylinder);
+    if ((light_type_mask & cylinder_bit) != 0u) {
+        $if (type == static_cast<std::uint32_t>(contract::LightType::cylinder)) {
+            // A bounding sphere is used only for light selection.
+            light.radius = 0.5f * light.size_u +
+                           sqrt(light.size_v * light.size_v + light.radius * light.radius);
+            light.flags |= light_flag_sphere;
+            point_parameters(light, original_point, evaluation_point, state, in_volume);
+        };
+    }
     if ((light_type_mask & point_bit) != 0u) {
         $if (type == static_cast<std::uint32_t>(contract::LightType::point)) {
             point_parameters(

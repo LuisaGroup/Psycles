@@ -603,11 +603,13 @@ MeshDisplacementSceneComponent::build(
                 if (end > start && batch_tris + geom_tris > kMaxTrisPerBlasBatch) {
                     break;
                 }
-                blas_batch << scene->geometries[end].mesh.build();
+                if (scene->geometries[end].mesh) {
+                    blas_batch << scene->geometries[end].mesh.build();
+                }
                 batch_tris += geom_tris;
                 ++end;
             }
-            stream << blas_batch.commit() << synchronize();
+            if (!blas_batch.empty()) { stream << blas_batch.commit() << synchronize(); }
             start = end;
         }
     }

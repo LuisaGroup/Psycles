@@ -26,7 +26,8 @@ using UsdShaderValue = std::variant<
     Vec2f,
     Vec3f,
     std::string,
-    UsdShaderAsset>;
+    UsdShaderAsset,
+    Vec4f>;
 
 struct UsdShaderConnection {
     std::string node;
@@ -67,6 +68,14 @@ struct UsdMaterialLowerOptions {
     float meters_per_unit{1.0f};
     bool albedo_only_override{false};
     bool raw_ptex_only_override{false};
+    contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
+    // Path tracing evaluates geometric visibility. Enable only to reproduce
+    // baked diffuseColor * occlusion in assets that deliberately rely on it.
+    bool multiply_baked_occlusion{false};
+    // UsdUVTexture can define a per-node fallback for holes in a tiled
+    // asset. Other shader families keep using the ordinary image resolver.
+    std::function<std::optional<contract::ImageId>(
+        std::string_view, contract::ImageColorSpace, Vec4f)> resolve_uv_texture;
 };
 
 class UsdMaterialFrontend final : public ShaderGraphFrontend {

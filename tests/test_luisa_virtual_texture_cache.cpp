@@ -4,6 +4,8 @@
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
 #include "detail/vt_clear_dispatch.h"
+#include "detail/vt_demand.h"
+#include "detail/vt_victim_selection.h"
 #include "virtual_texture_cache_prepack.h"
 
 #include <psycles/compiler/core_nodes.h>
@@ -74,6 +76,167 @@ using namespace luisa::compute;
 void require(bool condition, std::string_view message) {
   if (!condition) {
     throw std::runtime_error{std::string{message}};
+  }
+}
+
+void test_victim_selection() {
+  // Crossing the guaranteed admission floor requires priorities, even by
+  // one record. Secondary demand also needs partner hints from other pools.
+  static_assert(!vt_sync_needs_source_hints(true, 120u, false, false, 20u, 0u));
+  static_assert(vt_sync_needs_source_hints(true, 120u, false, false, 21u, 0u));
+  static_assert(!vt_sync_needs_source_hints(true, 120u, true, false, 30u, 0u));
+  static_assert(vt_sync_needs_source_hints(true, 120u, true, false, 31u, 0u));
+  static_assert(!vt_sync_needs_source_hints(true, 120u, true, true, 99u, 0u));
+  static_assert(vt_sync_needs_source_hints(true, 1u, true, false, 0u, 1u));
+  static_assert(!vt_sync_needs_source_hints(false, 1u, false, false, 4u, 17u));
+  using Slot = VtVictimSelection::Slot;
+  using Key = std::array<std::uint64_t, 6>;
+  // Independent full sort. Vary the final budget after collecting candidates
+  // and reuse scratch across empty, cold, protected and auxiliary batches.
+  auto key = [](const Slot &v) -> Key {
+    switch (v.tier) {
+    case 0u: return {0u, v.slot};
+    case 1u: return {1u, v.last_hit_wf, v.hotness, v.initial_demand, v.slot};
+    case 2u: return {2u, v.hotness, v.last_hit_wf, v.load_seq, v.initial_demand, v.slot};
+    case 3u: return {3u, v.load_seq, v.hotness, v.initial_demand, v.slot};
+    default: return {4u, v.load_seq, v.slot};
+    }
+  };
+  std::uint32_t state = 1729u;
+  auto rnd = [&](std::uint32_t n) {
+    state = state * 1664525u + 1013904223u;
+    return (state >> 8u) % n;
+  };
+  VtVictimSelection selection;
+  std::vector<std::uint32_t> chosen, expected;
+  std::vector<Slot> candidates;
+  std::vector<Slot *> hot;
+  for (auto batch = 0u; batch < 2048u; ++batch) {
+    const bool aux = rnd(2u) != 0u;
+    const auto cap = 1u + rnd(127u);
+    const auto upper = 1u + rnd(cap);
+    const auto budget = rnd(upper + 1u);
+    candidates.clear();
+    hot.clear();
+    selection.begin_batch(upper);
+    std::uint32_t safe = 0u;
+    for (auto i = 0u; i < cap; ++i) {
+      if (rnd(7u) == 0u) { continue; } // Ineligible slots never enter selection.
+      Slot v{};
+      v.slot = i;
+      v.tier = static_cast<std::uint8_t>(rnd(5u));
+      v.hotness = rnd(16u);
+      v.initial_demand = rnd(7u);
+      v.last_hit_wf = rnd(6u);
+      v.load_seq = rnd(8u);
+      safe += v.tier <= 1u;
+      candidates.push_back(v);
+      selection.add(v);
+    }
+    require(selection.count() == candidates.size() && selection.safe_count() == safe,
+            "VT safe or total victim count");
+    auto promote = [aux](auto slot) { return !aux && slot % 3u == 1u; };
+    selection.choose(chosen, budget, cap, 5u, aux, promote);
+    if (!aux) {
+      for (auto &v : candidates) {
+        if (v.tier >= 2u && v.hotness >= 3u && v.last_hit_wf >= 3u) { hot.push_back(&v); }
+      }
+      auto hot_key = [](const Slot *v) -> Key {
+        return {v->hotness, v->last_hit_wf, v->initial_demand, v->load_seq, v->slot};
+      };
+      std::sort(hot.begin(), hot.end(), [&](auto a, auto b) { return hot_key(a) > hot_key(b); });
+      for (auto i = 0u; i < hot.size() && i < cap / 4u; ++i) { hot[i]->tier = 4u; }
+    }
+    for (auto &v : candidates) {
+      if (v.tier == 3u && promote(v.slot)) { v.tier = 4u; }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [&](const Slot &a, const Slot &b) { return key(a) < key(b); });
+    expected.clear();
+    for (auto i = 0u; i < candidates.size() && i < budget; ++i) { expected.push_back(candidates[i].slot); }
+    std::sort(chosen.begin(), chosen.end());
+    std::sort(expected.begin(), expected.end());
+    require(chosen == expected, "VT admission selected different victims");
+  }
+}
+
+void test_auxiliary_demand_pairs() {
+  require(vt_aux_pair_words(2u, "1") == 0u && vt_aux_pair_words(3u, "1") == 3u &&
+              vt_aux_pair_words(4096u, "0") == 0u &&
+              vt_aux_pair_words(4096u, "1") == 129u,
+          "Auxiliary demand scratch must fit the original allocation");
+  VtAuxPairs scratch;
+  using Entry = std::pair<std::uint32_t, std::uint32_t>;
+  // GPU appends can arrive in any order. Include a secondary-only miss
+  // below the first counted page and stale bits beyond the image.
+  constexpr std::uint32_t pages = 67u;
+  std::array<std::uint32_t, pages> dense{};
+  const std::array bits{0x80000009u, 0xc0000001u, 0xfffffffdu};
+  const std::array packed{4u, 66u, 0x80000002u, 32u, 6u, 3u, 1u, 33u, 2u};
+  const std::vector<Entry> expected{
+      {3u, 1u}, {32u, 6u}, {33u, 2u}, {66u, 0x80000002u},
+      {0u, 1u}, {31u, 1u}, {62u, 1u}, {63u, 1u}, {64u, 1u}};
+  for (std::size_t i = 0u; i < packed[0]; ++i) {
+    dense[packed[2u * i + 1u]] = packed[2u * i + 2u];
+  }
+  const auto check = [&](const VtAuxPairs *pairs, const auto &reference) {
+    std::vector<Entry> actual;
+    vt_visit_aux_demand(pages, pairs == nullptr ? dense.data() : nullptr, pairs, bits,
+                        [&](auto page, auto n) { actual.emplace_back(page, n); });
+    require(actual == reference, "Auxiliary miss count, ordering or secondary merge changed");
+  };
+  require(scratch.prepare(packed), "Exact fit in auxiliary demand scratch was rejected");
+  check(&scratch, expected);
+  require(!scratch.prepare(std::span{packed}.first(8u)) && scratch.entries.empty(),
+          "Truncated auxiliary demand must retry using the full source");
+  check(nullptr, expected);
+  const std::array<std::uint32_t, 3u> empty{0u, 5u, 77u};
+  require(scratch.prepare(empty), "Zero-count auxiliary demand should ignore stale payload");
+  check(&scratch, std::vector<Entry>{{0u, 1u}, {3u, 1u}, {31u, 1u}, {32u, 1u},
+                                     {62u, 1u}, {63u, 1u}, {64u, 1u}, {66u, 1u}});
+}
+
+void test_wavefront_demand_ids() {
+  require(vt_demand_id_limit(4096u, "0") == 0u &&
+              vt_demand_id_limit(4096u, "1") == 4096u &&
+              vt_demand_id_limit(4096u, nullptr) < 4096u &&
+              vt_demand_id_limit(4096u, nullptr) > 0u,
+          "VT demand routing must retain the histogram capacity bound");
+  VtDemandIds scratch;
+  // Reuse scratch across the small-sort and radix paths, an empty batch,
+  // high-byte IDs, repeated requests, and a partially used final bit word.
+  for (const auto count : {129u, 0u, 1u, 128u, 4097u, 7u}) {
+    constexpr std::uint32_t pages = 67u;
+    std::vector<std::uint32_t> ids;
+    std::array<std::uint32_t, pages> hist{};
+    for (std::uint32_t i = 0u; i < count; ++i) {
+      constexpr std::uint32_t src[] = {
+          66u, 32u, 32u, 0u, ~0u, 8u, 67u, 31u, 0x80000020u, 32u};
+      const auto page = src[i % std::size(src)];
+      ids.push_back(page);
+      if (page < pages) { ++hist[page]; }
+    }
+    const auto ordered = scratch.prepare(ids.data(), count);
+    for (const bool secondary : {true, false}) {
+      const std::array<std::uint32_t, 3> bits{0x80000002u, 3u, 0xfffffffeu};
+      std::uint32_t next = 0u;
+      const auto bit = [&](auto i) {
+        return secondary && ((bits[i / 32u] >> (i % 32u)) & 1u) != 0u;
+      };
+      const auto skip_empty = [&] {
+        while (next < pages && hist[next] == 0u && !bit(next)) { ++next; }
+      };
+      vt_visit_demand_ids(ordered, pages, {bits.data(), secondary ? bits.size() : 0u},
+                          [&](auto id, auto primary, bool set) {
+                            skip_empty();
+                            require(next < pages && id == next && hist[next] == primary &&
+                                        bit(next) == set,
+                                    "VT demand count, secondary flag or order changed");
+                            ++next;
+                          });
+      skip_empty();
+      require(next == pages, "VT dropped a primary or secondary page");
+    }
   }
 }
 
@@ -309,6 +472,59 @@ struct SampleQuery {
   std::uint32_t binding_id{};
   std::uint32_t pad{};
 };
+
+void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
+  // This entry runs in its own test process. Pack at most one distinct page
+  // per collection and force both forms of readback on the same allocation.
+#ifdef _WIN32
+  const auto error = _putenv_s("PSYCLES_VT_AUX_PAIRS", "1");
+#else
+  const auto error = setenv("PSYCLES_VT_AUX_PAIRS", "1", 1);
+#endif
+  require(error == 0, "failed to enable packed auxiliary demand");
+  constexpr std::uint32_t w = 256u, h = 128u;
+  std::vector<std::uint8_t> pixels(w * h * 4u, 127u);
+  const auto data = encode_png_rgba8(w, h, pixels);
+  const auto info = probe_scene_image_info(data, "pages.png");
+  require(info.has_value(), "auxiliary page image probe failed");
+  const std::vector<VtProbedSceneImage> images{
+      VtProbedSceneImage{.id = ImageId{1u}, .name = "pages.png",
+                         .encoded_data = data, .alpha_type = ImageAlphaType::straight,
+                         .color_space = ImageColorSpace::data, .probed = *info}};
+  using namespace compiler::cycles_svm;
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat}};
+  std::vector<CyclesSvmImageBindingGpu> gpu_bindings{
+      make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+  const LuisaVirtualTextureCacheOptions options{
+      .enabled = true, .gpu_cache_budget_bytes = 8ull << 20u, .physical_tile_size = 64u};
+  auto vt = VirtualTextureCache::create(device, stream, options, images, handles, gpu_bindings);
+  const auto pages = vt->stats().byte4_virtual_pages;
+  require(pages >= 5u && vt_aux_pair_words(pages, "1") == 3u,
+          "unexpected capacity in auxiliary recovery test");
+  auto request = device.compile<1>([&](UInt start, UInt count) noexcept {
+    vt->record_aux_miss(start + dispatch_x() % count);
+  });
+  // Duplicate page requests from two outstanding dispatches, no secondary
+  // bits. Recover the complete primary list even on overflow.
+  stream << request(0u, 2u).dispatch(17u) << request(2u, 2u).dispatch(15u);
+  vt->service_aux_misses(stream);
+  stream << synchronize();
+  require(vt->stats().tiles_loaded == 4u, "auxiliary overflow lost a page");
+  stream << request(4u, 1u).dispatch(31u);
+  vt->service_aux_misses(stream);
+  stream << synchronize();
+  require(vt->stats().tiles_loaded == 5u, "single-page demand after overflow was lost");
+  vt->service_aux_misses(stream);
+  stream << synchronize();
+  const auto stats = vt->stats_json();
+  require(vt->stats().tiles_loaded == 5u &&
+              stats.find("\"aux_pair_overflows\":1,") != std::string::npos &&
+              stats.find("\"aux_pair_collects\":2,") != std::string::npos &&
+              stats.find("\"aux_pair_pages\":1,") != std::string::npos,
+          "auxiliary retry lost counts or retained stale pairs");
+  std::cout << "[PASS] VT auxiliary readback, overflow recovery, exact fit and empty batch\n";
+}
 
 void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
   std::cout << "[VT Test 1] BYTE4 0-ULP + FLOAT4 HDR parity...\n";
@@ -2035,11 +2251,7 @@ void run_disk_layout_microbench(std::string_view out_json_path) {
 }
 
 void test_dstorage_integration(Device &device) {
-  if (!supports_dstorage_upload(device)) {
-    std::cout << "[VT Test 6] Skipping DStorage test (no DStorage upload support on backend).\n";
-    return;
-  }
-  std::cout << "[VT Test 6] VirtualTextureCache DStorage integration, skip_populate, async, preflight, mixed chunk...\n";
+  std::cout << "[VT Test 6] Bounded disk prepack and DStorage integration...\n";
   auto make_tex = [](std::uint32_t s, std::uint32_t salt) {
     std::vector<std::uint8_t> px(static_cast<std::size_t>(s) * s * 4u);
     for (std::uint32_t y = 0u; y < s; ++y) {
@@ -2113,6 +2325,49 @@ void test_dstorage_integration(Device &device) {
       48u, 48u, 4u, &off_stats);
   require(off_stats.images_decoded == 0u && off_stats.prepack_disk_reads > 0u,
           "Test 6 warm_off expected disk reads with 0 decodes");
+
+  // Both images fit individually, never together. Force the loader to flush
+  // the first decoded image before starting the second, including on CPU.
+  auto bounded = base_opts;
+  bounded.prepack_disk_dir = (ds_guard.dir / "bounded").string();
+  bounded.prepack_warm_on_init = true;
+  bounded.host_decoded_cache_budget_bytes = 512ull * 512ull * 4ull;
+  bounded.host_prepacked_cache_budget_bytes = 64ull * 1024ull;
+  VirtualTextureCacheStats build_stats{}, reopen_stats{};
+  const auto built = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      48u, 48u, 4u, &build_stats);
+  const auto reopened = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      48u, 48u, 4u, &reopen_stats);
+  require(build_stats.images_decoded == 2u &&
+              build_stats.prepack_disk_writes >= 2u &&
+              build_stats.peak_host_decoded_bytes <= bounded.host_decoded_cache_budget_bytes &&
+              reopen_stats.images_decoded == 0u,
+          "Test 6 bounded warm init must decode once per source within budget");
+  for (const auto *sink : {&built, &reopened}) {
+    const auto diff = compare_combined_pass(*sink, warm_off);
+    std::cout << "  warm-init decoded=" << build_stats.images_decoded
+              << " peak=" << build_stats.peak_host_decoded_bytes
+              << " rmse=" << diff.rmse << " max_abs=" << diff.max_abs << '\n';
+    // The four samples can resume in a different order after eviction.
+    require(diff.invalid_pixels == 0u &&
+                diff.max_abs <= 2.0 * std::numeric_limits<float>::epsilon(),
+            "Test 6 bounded warm init changed sampled pixels");
+  }
+  const auto single_lazy = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      48u, 48u, 1u);
+  const auto single_warm = render_test_scene(
+      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      48u, 48u, 1u);
+  const auto exact = compare_combined_pass(single_lazy, single_warm);
+  require(exact.invalid_pixels == 0u && exact.max_abs == 0.0,
+          "Test 6 disk warm-init texels disagree for a single sample");
+  if (!supports_dstorage_upload(device)) {
+    std::cout << "[VT Test 6] Device has no DStorage upload support.\n";
+    return;
+  }
 
   // (a) Sync modes: staging, staging+bypass_os_cache, direct_atlas, auto_select.
   for (const auto &[label, ds_mode, bypass] : std::array{
@@ -3869,6 +4124,9 @@ int main(int argc, char **argv) {
     }
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     const std::string_view filter{argc > 2 ? argv[2] : ""};
+    test_victim_selection();
+    test_auxiliary_demand_pairs();
+    test_wavefront_demand_ids();
     const bool test5_only = (filter == "test5");
     const bool test9_only = (filter == "test9");
     const bool test10_only = (filter == "test10");
@@ -3877,6 +4135,14 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running Psycles VT tests on backend: " << backend << '\n';
 
+    if (filter == "test_aux") {
+      test_auxiliary_demand_overflow(device, stream);
+      return EXIT_SUCCESS;
+    }
+    if (filter == "test6") {
+      test_dstorage_integration(device);
+      return EXIT_SUCCESS;
+    }
     if (filter == "large_clear") {
       namespace clear = psycles::luisa_backend::detail::vt_clear;
       auto shader = clear::compile(device);

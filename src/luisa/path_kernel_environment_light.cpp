@@ -23,8 +23,9 @@ class PathEnvironmentLightComponent final
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float2 random,
-        UInt portal_offset,
-        UInt portal_count) noexcept {
+        const Var<RenderKernelParameters> &parameters) noexcept {
+        const auto &portal_offset = parameters.analytic_light_count;
+        const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {
             return background_sampling::sample(
                 distribution.conditional,
@@ -33,7 +34,7 @@ class PathEnvironmentLightComponent final
                 scene->background_map_height,
                 scene->background_map_weight,
                 scene->background_guided_sun_weight,
-                make_float3(scene->background_guided_sun_axis),
+                parameters.background_guided_sun_axis,
                 scene->background_guided_sun_radius,
                 std::move(random));
         }
@@ -77,7 +78,7 @@ class PathEnvironmentLightComponent final
             result_pdf = portal_probability * portal.pdf;
             if (scene->background_guided_sun_weight > 0.0f) {
                 result_pdf += sun_probability * background_sampling::sun_pdf(
-                    make_float3(scene->background_guided_sun_axis),
+                    parameters.background_guided_sun_axis,
                     scene->background_guided_sun_radius,
                     direction);
             }
@@ -97,7 +98,7 @@ class PathEnvironmentLightComponent final
                     max(sun_probability, 1.0e-20f),
                 random.y);
             const auto sun = background_sampling::sample_sun(
-                make_float3(scene->background_guided_sun_axis),
+                parameters.background_guided_sun_axis,
                 scene->background_guided_sun_radius,
                 sun_random);
             direction = sun.direction;
@@ -137,7 +138,7 @@ class PathEnvironmentLightComponent final
                 direction);
             if (scene->background_guided_sun_weight > 0.0f) {
                 result_pdf += sun_probability * background_sampling::sun_pdf(
-                    make_float3(scene->background_guided_sun_axis),
+                    parameters.background_guided_sun_axis,
                     scene->background_guided_sun_radius,
                     direction);
             }
@@ -152,8 +153,9 @@ class PathEnvironmentLightComponent final
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float3 direction,
-        UInt portal_offset,
-        UInt portal_count) noexcept {
+        const Var<RenderKernelParameters> &parameters) noexcept {
+        const auto &portal_offset = parameters.analytic_light_count;
+        const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {
             return background_sampling::pdf(
                 distribution.conditional,
@@ -162,7 +164,7 @@ class PathEnvironmentLightComponent final
                 scene->background_map_height,
                 scene->background_map_weight,
                 scene->background_guided_sun_weight,
-                make_float3(scene->background_guided_sun_axis),
+                parameters.background_guided_sun_axis,
                 scene->background_guided_sun_radius,
                 std::move(direction));
         }
@@ -187,7 +189,7 @@ class PathEnvironmentLightComponent final
             if (scene->background_guided_sun_weight > 0.0f) {
                 result += scene->background_guided_sun_weight * inverse_total *
                           background_sampling::sun_pdf(
-                              make_float3(scene->background_guided_sun_axis),
+                              parameters.background_guided_sun_axis,
                               scene->background_guided_sun_radius,
                               direction);
             }
@@ -213,16 +215,14 @@ class PathEnvironmentLightComponent final
         Float3 reference,
         Float2 random,
         Float selection_pdf,
-        UInt portal_offset,
-        UInt portal_count)
+        const Var<RenderKernelParameters> &parameters)
         const noexcept override {
         const auto direction_sample =
             _sample_direction(
                 scene, distribution,
                 std::move(reference),
                 std::move(random),
-                std::move(portal_offset),
-                std::move(portal_count));
+                parameters);
         const auto pdf =
             direction_sample.pdf *
             selection_pdf;
@@ -295,15 +295,13 @@ class PathEnvironmentLightComponent final
         Float3 reference,
         Float3 direction,
         Float selection_pdf,
-        UInt portal_offset,
-        UInt portal_count)
+        const Var<RenderKernelParameters> &parameters)
         const noexcept override {
         return _direction_pdf(
                    scene, distribution,
                    std::move(reference),
                    std::move(direction),
-                   std::move(portal_offset),
-                   std::move(portal_count)) *
+                   parameters) *
                selection_pdf;
     }
 };

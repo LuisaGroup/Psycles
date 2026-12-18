@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -74,6 +76,74 @@ using detail::section_offset;
 using detail::signed_number;
 using detail::text;
 using detail::unsigned_number;
+
+// V3 retains V2 mesh sections. Only placements move to binary chunks. Keep the
+// full matrix (including reflection/shear), dependency graph order and IDs.
+struct BlenderPlacement {
+    std::uint32_t template_index;
+    std::uint32_t object_index;
+    std::uint32_t random_id;
+    std::uint32_t particle_index;
+    Mat4f transform;
+    Vec3f generated;
+    Vec2f uv;
+    std::array<std::int32_t, 8u> persistent_id;
+};
+static_assert(sizeof(BlenderPlacement) == 132u);
+static_assert(std::is_trivially_copyable_v<BlenderPlacement>);
+
+[[nodiscard]] std::uint64_t placement_field(yyjson_val *object, const char *name) {
+    auto *v = member(object, name);
+    if (!yyjson_is_uint(v)) {
+        throw std::runtime_error(std::string{"missing or invalid placement field: "} + name);
+    }
+    return yyjson_get_uint(v);
+}
+
+void read_placement_chunks(
+    yyjson_val *layout,
+    std::span<const std::byte> bytes,
+    const std::vector<contract::InstanceDesc> &templates,
+    SceneSnapshot &scene) {
+    auto *chunks = member(layout, "chunks");
+    const auto total = placement_field(layout, "count");
+    if (std::endian::native != std::endian::little ||
+        !yyjson_is_arr(chunks) ||
+        placement_field(layout, "record_bytes") != sizeof(BlenderPlacement)) {
+        throw std::runtime_error("invalid or unsupported Blender placement layout");
+    }
+    std::uint64_t placed = 0u, previous_end = 16u;
+    auto it = yyjson_arr_iter_with(chunks);
+    while (auto *chunk = yyjson_arr_iter_next(&it)) {
+        const auto offset = placement_field(chunk, "offset");
+        const auto count = placement_field(chunk, "count");
+        if (offset < previous_end || offset > bytes.size() ||
+            count == 0u || count > total - placed ||
+            count > (bytes.size() - offset) / sizeof(BlenderPlacement)) {
+            throw std::runtime_error("invalid Blender placement chunk range");
+        }
+        previous_end = offset + count * sizeof(BlenderPlacement);
+        for (std::uint64_t i = 0u; i < count; ++i) {
+            BlenderPlacement record;
+            std::memcpy(&record, bytes.data() + offset + i * sizeof(record), sizeof(record));
+            if (record.template_index >= templates.size()) {
+                throw std::runtime_error("invalid Blender placement template index");
+            }
+            auto &desc = scene.instances.emplace_hint(
+                scene.instances.end(), InstanceId{++placed}, templates[record.template_index])->second;
+            desc.transform = record.transform;
+            desc.random = static_cast<float>(record.random_id) / 4294967295.0f;
+            desc.particle_index = record.particle_index;
+            desc.dupli_generated = record.generated;
+            desc.dupli_uv = record.uv;
+            desc.cycles_compat->random_id = record.random_id;
+            desc.cycles_compat->object_index = record.object_index;
+        }
+    }
+    if (placed != total) {
+        throw std::runtime_error("incomplete Blender placement stream");
+    }
+}
 
 [[nodiscard]] ImageColorSpace image_color_space(
     std::string_view name) noexcept {
@@ -269,8 +339,9 @@ using detail::unsigned_number;
     };
 
     const auto schema = text(member(root, "schema"));
+    const bool binary_instances = schema == "psycles.blender-scene.v3";
     const auto compact_geometry =
-        schema == "psycles.blender-scene.v2";
+        binary_instances || schema == "psycles.blender-scene.v2";
     if (!compact_geometry &&
         schema != "psycles.blender-scene.v1") {
         error("unsupported Blender scene bundle schema");
@@ -996,8 +1067,9 @@ using detail::unsigned_number;
         }
         const auto geometry_magic = std::string_view{
             reinterpret_cast<const char *>(geometry_bin.data()), 8u};
-        const auto expected_magic =
-            compact_geometry
+        const auto expected_magic = binary_instances
+            ? std::string_view{"PSYGEO3\0", 8u}
+            : compact_geometry
                 ? std::string_view{"PSYGEO2\0", 8u}
                 : std::string_view{"PSYGEO1\0", 8u};
         if (geometry_magic != expected_magic) {
@@ -1060,8 +1132,12 @@ using detail::unsigned_number;
         }
 
         auto *instances = member(root, "instances");
-        yyjson_arr_iter instance_iterator =
-            yyjson_arr_iter_with(instances);
+        auto *records = binary_instances ? member(instances, "templates") : instances;
+        if (binary_instances && (!yyjson_is_arr(records) || geometry_bin.size() < 16u)) {
+            throw std::runtime_error("missing Blender placement templates or header");
+        }
+        std::vector<contract::InstanceDesc> templates;
+        yyjson_arr_iter instance_iterator = yyjson_arr_iter_with(records);
         std::uint64_t instance_index = 1u;
         while (auto *instance =
                    yyjson_arr_iter_next(&instance_iterator)) {
@@ -1083,9 +1159,7 @@ using detail::unsigned_number;
             auto *visibility = member(instance, "visibility");
             auto *cycles_sync =
                 member(instance, "cycles_sync");
-            scene.instances.emplace(
-                InstanceId{instance_index++},
-                contract::InstanceDesc{
+            auto desc = contract::InstanceDesc{
                     .name = text(member(instance, "name")),
                     .geometry = geometry_id,
                     .transform =
@@ -1161,7 +1235,21 @@ using detail::unsigned_number;
                             member(instance, "is_instance"),
                             false),
                         .particle_source = cycles_particle_source(
-                            member(instance, "cycles_particle_source"))}});
+                            member(instance, "cycles_particle_source"))}};
+            if (binary_instances) {
+                if (geometry >= (geometry_type == "CURVE" ? scene.curve_geometries.size()
+                                                         : mesh_geometry_count) ||
+                    !yyjson_is_uint(member(instance, "geometry"))) {
+                    throw std::runtime_error("invalid Blender placement geometry");
+                }
+                templates.push_back(std::move(desc));
+            } else {
+                scene.instances.emplace_hint(
+                    scene.instances.end(), InstanceId{instance_index++}, std::move(desc));
+            }
+        }
+        if (binary_instances) {
+            read_placement_chunks(instances, geometry_bin, templates, scene);
         }
 
         auto *lights = member(root, "lights");

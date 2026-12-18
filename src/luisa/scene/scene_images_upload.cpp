@@ -7,6 +7,7 @@
 
 #include <psycles/compiler/cycles_nishita.h>
 #include <psycles/core/parallel.h>
+#include <psycles/io/image_path.h>
 #include <psycles/luisa/cycles_nishita.h>
 
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace {
     if (path.empty()) {
         return false;
     }
-    std::string ext = std::filesystem::path{path}.extension().string();
+    std::string ext = io::image_path_utf8(io::image_path_from_utf8(path).extension());
     for (char &ch : ext) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
@@ -41,7 +42,12 @@ bool upload_scene_images(SceneUploadBuildState &state,
     auto &stream = *state.stream;
     const auto &options = state.options;
 
+    const auto &udim_tiles = data->cycles_svm->udim.physical;
     std::size_t texture_slot_count = 1u;
+    for (const auto &[id, tile] : udim_tiles) {
+        texture_slot_count = std::max(texture_slot_count,
+                                      static_cast<std::size_t>(id.value) + 1u);
+    }
     for (const auto &[image_id, image] : snapshot.images) {
         static_cast<void>(image);
         texture_slot_count = std::max(
@@ -167,6 +173,13 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->cycles_svm->compilation,
             all_shaders,
             compiler::cycles_svm::SHADER_TYPE_VOLUME);
+        // Volume evaluation cannot yield for VT misses. Apply this constraint
+        // to every physical tile of a referenced logical image.
+        for (const auto &[id, tile] : udim_tiles) {
+            if (vt_force_direct_ids.contains(tile.parent)) {
+                vt_force_direct_ids.insert(id);
+            }
+        }
     }
 
     struct DecodedImageSlot {
@@ -203,9 +216,16 @@ bool upload_scene_images(SceneUploadBuildState &state,
     }
     std::vector<std::pair<contract::ImageId, const contract::ImageDesc *>>
         image_entries;
-    image_entries.reserve(snapshot.images.size());
+    image_entries.reserve(snapshot.images.size() + udim_tiles.size());
     for (const auto &[image_id, image] : snapshot.images) {
-        image_entries.emplace_back(image_id, &image);
+        if (!image.udim) { image_entries.emplace_back(image_id, &image); }
+    }
+    for (const auto &[id, tile] : udim_tiles) {
+        image_entries.emplace_back(id, &tile.image);
+    }
+    if (!udim_tiles.empty()) {
+        std::sort(image_entries.begin(), image_entries.end(),
+                  [](const auto &a, const auto &b) { return a.first < b.first; });
     }
     std::vector<DecodedImageSlot> decoded_images(image_entries.size());
     if (!use_vt) {
@@ -355,6 +375,10 @@ bool upload_scene_images(SceneUploadBuildState &state,
             }
             const auto [lim_w, lim_h] = compute_texture_limit_extent(
                 probed->width, probed->height, snapshot.texture_limit);
+            if (lim_w != probed->width || lim_h != probed->height) {
+                // A caller-selected downsize uses the existing box filter.
+                probed->native_mip_count = 0;
+            }
             probed->width = lim_w;
             probed->height = lim_h;
             slot.vt_probed = VtProbedSceneImage{
@@ -371,6 +395,75 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 .is_ptex = false};
             if (!force_direct) {
                 slot.is_virtual = true;
+                return;
+            }
+        }
+        if (!encoded_span.empty() && build_direct_mips) {
+            const auto blocks = scene_image_blocks(encoded_span, image.alpha_type,
+                                                   image.color_space, snapshot.texture_limit);
+            if (blocks.levels) {
+                if (!decode_scene_blocks(encoded_span, blocks, true, slot.byte_pixels,
+                                         slot.float_pixels, slot.unorm8_mips, slot.float_mips)) {
+                    slot.diagnostic = "Failed to read authored block mipmaps for " + image.name;
+                    return;
+                }
+                slot.is_unorm8 = blocks.format == VtSourceBlocks::Format::bc7_unorm;
+                slot.width = blocks.width;
+                slot.height = blocks.height;
+                slot.mip_count = blocks.levels;
+                return;
+            }
+        }
+        if (is_path_only && build_direct_mips && is_exr_path(image.source_path)) {
+            const auto info = use_vt
+                                  ? std::optional{slot.vt_probed.probed}
+                                  : probe_scene_image_info_from_file(image.source_path, image.name);
+            if (info && info->native_mip_count > 1u &&
+                !compute_texture_limit_shift(info->width, info->height, snapshot.texture_limit)) {
+                io::DecodedImageRgba base;
+                if (!read_scene_native_mips(image.source_path, *info, image.alpha_type,
+                                            image.color_space, base, slot.float_mips)) {
+                    slot.diagnostic = "Cannot read native mip chain for " + image.source_path;
+                    return;
+                }
+                slot.width = base.width;
+                slot.height = base.height;
+                slot.mip_count = info->native_mip_count;
+                // Decide compact storage from every level. Authored coarser
+                // mips need not have the same gray/opaque properties as mip 0.
+                bool gray_tail = !use_vt;
+                bool opaque_tail = true;
+                for (const auto &level : slot.float_mips) {
+                    if (!gray_tail) break;
+                    for (std::size_t t = 0; t < level.rgba.size(); t += 4u) {
+                        const auto *v = level.rgba.data() + t;
+                        if (v[0] != v[1] || v[0] != v[2]) {
+                            gray_tail = false;
+                            break;
+                        }
+                        opaque_tail &= v[3] == 1.f;
+                    }
+                }
+                if (!gray_tail) {
+                    slot.float_pixels = std::move(base.float_pixels);
+                    return;
+                }
+                auto compact = compact_decoded_scene_image(
+                    std::move(base), opaque_tail && !slot.has_clip);
+                slot.channel_mode = compact.channel_mode;
+                slot.channels = compact.channels;
+                slot.float_pixels = std::move(compact.float_pixels);
+                if (slot.channels < 4u) {
+                    for (auto &level : slot.float_mips) {
+                        auto &v = level.rgba;
+                        std::size_t n = 0;
+                        for (std::size_t j = 0; j < v.size(); j += 4u) {
+                            v[n++] = v[j];
+                            if (slot.channels == 2u) v[n++] = v[j + 3u];
+                        }
+                        v.resize(n);
+                    }
+                }
                 return;
             }
         }
@@ -674,6 +767,14 @@ bool upload_scene_images(SceneUploadBuildState &state,
             luisa::span{direct_mip_desc_upload});
     }
     if (use_vt && state.diagnostics.empty()) {
+        // In the absence of reliable IR, the temporary importance-map bake
+        // may bind all images. Do not infer a hot set from that fallback.
+        if (data->world_surface && data->cycles_svm && data->cycles_svm->compilation.table.ir.valid) {
+            const auto ids = world_surface_image_ids(*data);
+            for (auto &entry : vt_entries) {
+                entry.used_by_world = !entry.is_ptex && ids.contains(entry.id);
+            }
+        }
         std::vector<std::string> vt_diagnostics;
         data->virtual_texture_cache = VirtualTextureCache::create(
             data->device,

@@ -1,6 +1,7 @@
 #include "path_tracer_image_decode.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/io/image_path.h>
 
 #include <algorithm>
 #include <array>
@@ -175,7 +176,7 @@ read_scene_image_file_bytes(std::string_view source_path) {
     if (source_path.empty()) {
         return std::nullopt;
     }
-    const std::filesystem::path disk_path{source_path};
+    const auto disk_path = io::image_read_path(io::image_path_from_utf8(source_path));
     std::error_code ec;
     const auto fsize = std::filesystem::file_size(disk_path, ec);
     if (ec || fsize == 0ull ||
@@ -194,6 +195,87 @@ read_scene_image_file_bytes(std::string_view source_path) {
     return bytes;
 }
 
+bool is_exr_path(std::string_view path) noexcept {
+    if (path.size() < 4u) return false;
+    const auto ext = path.substr(path.size() - 4u);
+    return ext[0] == '.' && (ext[1] == 'e' || ext[1] == 'E') &&
+           (ext[2] == 'x' || ext[2] == 'X') && (ext[3] == 'r' || ext[3] == 'R');
+}
+
+VtSourceBlocks scene_image_blocks(
+    std::span<const std::uint8_t> encoded,
+    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    std::uint32_t texture_limit) noexcept {
+  if (alpha != contract::ImageAlphaType::channel_packed ||
+      color != contract::ImageColorSpace::data) { return {}; }
+  const auto source = VtSourceBlocks::inspect(encoded);
+  if (texture_limit && std::max(source.width, source.height) > texture_limit) { return {}; }
+  return source;
+}
+
+bool decode_scene_blocks(
+    std::span<const std::uint8_t> encoded, const VtSourceBlocks &source,
+    bool mipmaps, std::vector<std::uint8_t> &bytes, std::vector<float> &floats,
+    std::vector<VtUnorm8MipLevel> &byte_tail, std::vector<VtFloat4MipLevel> &float_tail) {
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+  if (!source.levels) { return false; }
+  const auto count = mipmaps ? source.levels : 1u;
+  const bool unorm = source.format == VtSourceBlocks::Format::bc7_unorm;
+  std::vector<io::DecodedImageRgba> levels(count);
+  if (!io::decode_image_mip_levels(encoded, "source.dds", levels)) { return false; }
+  for (auto i = 0u; i < count; ++i) {
+    auto &v = levels[i];
+    if (v.width != vt_mip_extent(source.width, i) ||
+        v.height != vt_mip_extent(source.height, i) ||
+        (v.storage == io::DecodedImageStorage::unorm8) != unorm) {
+      return false;
+    }
+    if (i == 0u) {
+      bytes = std::move(v.unorm8_pixels);
+      floats = std::move(v.float_pixels);
+    } else if (unorm) {
+      byte_tail.push_back({v.width, v.height, std::move(v.unorm8_pixels)});
+    } else {
+      float_tail.push_back({v.width, v.height, std::move(v.float_pixels)});
+    }
+  }
+  return true;
+#else
+  (void)encoded; (void)source; (void)mipmaps; (void)bytes;
+  (void)floats; (void)byte_tail; (void)float_tail;
+  return false;
+#endif
+}
+
+bool read_scene_native_mips(
+    std::string_view source_path, const io::ProbedImageInfo &probe,
+    contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
+    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail) {
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    if (probe.native_mip_count < 2u ||
+        probe.native_mip_count != vt_compute_mip_count(probe.width, probe.height)) return false;
+    std::vector<io::DecodedImageRgba> levels;
+    if (!io::read_exr_native_mips(io::image_path_from_utf8(source_path), probe, levels)) return false;
+    for (auto &level : levels) apply_scene_image_alpha(level, alpha_type, color_space);
+    base = std::move(levels.front());
+    tail.clear();
+    tail.reserve(levels.size() - 1u);
+    for (std::size_t i = 1; i < levels.size(); ++i) {
+        auto &level = levels[i];
+        tail.push_back({level.width, level.height, std::move(level.float_pixels)});
+    }
+    return true;
+#else
+    (void)source_path;
+    (void)probe;
+    (void)alpha_type;
+    (void)color_space;
+    (void)base;
+    (void)tail;
+    return false;
+#endif
+}
+
 std::optional<io::ProbedImageInfo>
 probe_scene_image_info_from_file(
     std::string_view source_path,
@@ -201,6 +283,16 @@ probe_scene_image_info_from_file(
     if (source_path.empty()) {
         return std::nullopt;
     }
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    if (is_exr_path(source_path)) {
+        io::ProbedImageInfo info;
+        if (io::probe_exr_file(io::image_path_from_utf8(source_path), info)) {
+            if (info.native_mip_count > vt_max_mip_levels) info.native_mip_count = 0;
+            return info;
+        }
+        return std::nullopt;
+    }
+#endif
     const std::string path_str{source_path};
     int width = 0;
     int height = 0;
@@ -216,7 +308,7 @@ probe_scene_image_info_from_file(
             auto ch = static_cast<std::uint8_t>(std::clamp(channels, 1, 4));
             bool has_alpha = (ch == 2u || ch == 4u);
             std::uint8_t png_ct = 0u;
-            std::ifstream png_ifs(std::filesystem::path{source_path}, std::ios::binary);
+            std::ifstream png_ifs(io::image_read_path(io::image_path_from_utf8(source_path)), std::ios::binary);
             if (png_ifs) {
                 std::vector<std::uint8_t> hdr_buf(65536u);
                 png_ifs.read(reinterpret_cast<char *>(hdr_buf.data()),
@@ -599,6 +691,16 @@ void apply_scene_image_alpha(
     for (std::size_t offset = 0u;
          offset < image.float_pixels.size();
          offset += 4u) {
+        // AP1 / D60 to linear Rec.709 / D65, Bradford adapted. Do this
+        // before filtering and mip generation on both the direct and VT
+        // paths. Preserve out-of-gamut negatives and HDR highlights.
+        if (color_space == contract::ImageColorSpace::acescg) {
+            auto *rgb = image.float_pixels.data() + offset;
+            const auto r = rgb[0], g = rgb[1], b = rgb[2];
+            rgb[0] =  1.70505099f * r - 0.62179212f * g - 0.08325887f * b;
+            rgb[1] = -0.13025642f * r + 1.14080474f * g - 0.01054832f * b;
+            rgb[2] = -0.02400336f * r - 0.12896898f * g + 1.15297233f * b;
+        }
         auto &alpha = image.float_pixels[offset + 3u];
         if (ignore) {
             alpha = 1.0f;

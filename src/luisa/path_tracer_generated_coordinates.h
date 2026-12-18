@@ -1,6 +1,7 @@
 #pragma once
 
 #include <psycles/contract/scene.h>
+#include <span>
 
 namespace psycles::luisa_backend::detail {
 
@@ -12,6 +13,9 @@ struct GeneratedCoordinateMapping {
     [[nodiscard]] Vec3f apply(
         Vec3f object_position) const noexcept;
 };
+
+[[nodiscard]] GeneratedCoordinateMapping
+make_generated_coordinate_mapping(std::span<const Vec3f> positions) noexcept;
 
 [[nodiscard]] GeneratedCoordinateMapping
 make_generated_coordinate_mapping(

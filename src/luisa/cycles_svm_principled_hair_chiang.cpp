@@ -149,6 +149,18 @@ void hair_attenuation(const KernelGlobals &kernel_globals, Expr<float> fresnel,
   energy[residual_lobe] *= normalization;
 }
 
+// Tint the scattering response after computing the untinted sampling PDF.
+// Reflection, transmission and secondary reflection are independent.
+// The multiple-scattering remainder shares the transmission filter.
+void apply_lobe_tints(const ChiangHairClosure &closure,
+                      ArrayFloat3<lobe_count> &attenuation) noexcept {
+  if (!closure.tints) { return; }
+  attenuation[primary_reflection_lobe] *= closure.tints->reflection;
+  attenuation[transmission_lobe] *= closure.tints->transmission;
+  attenuation[secondary_reflection_lobe] *= closure.tints->secondary;
+  attenuation[residual_lobe] *= closure.tints->transmission;
+}
+
 void hair_alpha_angles(Expr<float> sin_theta_o, Expr<float> cos_theta_o,
                        Expr<float> alpha,
                        ArrayFloat<alpha_angle_count> &angles) noexcept {
@@ -272,6 +284,7 @@ BsdfEvaluation bsdf_hair_chiang_eval(const KernelGlobals &kernel_globals,
   ArrayFloat<lobe_count> energy;
   hair_attenuation(kernel_globals, fresnel, geometry.transmittance, attenuation,
                    energy);
+  apply_lobe_tints(closure, attenuation);
 
   const auto local_I = to_local(wo, geometry.X, geometry.Y, geometry.Z);
   const auto sin_theta_i = local_I.x;
@@ -306,6 +319,7 @@ BsdfSample bsdf_hair_chiang_sample(const KernelGlobals &kernel_globals,
   ArrayFloat<lobe_count> energy;
   hair_attenuation(kernel_globals, fresnel, geometry.transmittance, attenuation,
                    energy);
+  apply_lobe_tints(closure, attenuation);
 
   Float3 random = input_random;
   UInt sampled_lobe = primary_reflection_lobe;
@@ -374,8 +388,19 @@ Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
   const auto roughness_scale =
       (((((0.245f * x) + 5.574f) * x - 10.73f) * x + 2.532f) * x - 0.215f) * x +
       5.969f;
-  return exp(-sqrt(closure.param.sigma) * roughness_scale) +
-         make_float3(fresnel);
+  Float3 result = exp(-sqrt(closure.param.sigma) * roughness_scale) +
+                  make_float3(fresnel);
+  if (closure.tints) {
+    $if(closure.param.tint_slot != 0u) {
+      const Float3 t = hair_geometry(closure, shader_data).transmittance;
+      const Float3 tt = square(1.f - fresnel) * t;
+      const Float3 trt = tt * fresnel * t;
+      const Float3 tail = trt * safe_divide(t * fresnel, make_float3(1.f) - t * fresnel);
+      result = fresnel * closure.tints->reflection +
+               (tt + tail) * closure.tints->transmission + trt * closure.tints->secondary;
+    };
+  }
+  return result;
 }
 
 } // namespace psycles::luisa_backend::cycles_svm::detail

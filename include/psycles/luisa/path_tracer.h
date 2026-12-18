@@ -349,6 +349,22 @@ struct LuisaVirtualTextureCacheOptions {
   LuisaVirtualTextureDStorageMode dstorage_mode{
       LuisaVirtualTextureDStorageMode::off};
   bool dstorage_bypass_os_cache{false};
+  // Native tiled EXRs. The automatic RAM cache is part of the host decode
+  // budget. A zero limit disables it. Disk preparation and BC are opt-in.
+  std::uint64_t native_page_limit_bytes{UINT64_MAX};
+  std::uint64_t native_pack_limit_bytes{8ull << 30u};
+  std::string native_page_file{};
+  std::string native_warm_file{};
+  std::string native_bc_catalog{};
+  // Opt-in lossy EXR compression. Explicit range catalogs take priority.
+  bool native_adaptive_bc{false};
+  // Retain generated-mip image pages too. Replays can add immutable .part-N
+  // siblings under the same total disk limit. Existing files are never rewritten.
+  // Ptex has separate face addressing and is never included.
+  bool pack_regular_images{false};
+  // Reuse compatible source blocks, independently of optional lossy
+  // transcoding. Disabling this still samples the supplied mip chain.
+  bool copy_source_blocks{true};
 };
 
 struct LuisaTextureLodTelemetry {
@@ -543,6 +559,13 @@ public:
 
   [[nodiscard]] contract::SceneCompilation
   compile_scene(const contract::SceneSnapshot &snapshot) override;
+
+  // A known initial render lets the residency planner account for the
+  // actual film window and passes before committing optional resources.
+  // This neither retains the reference nor restricts subsequent sessions.
+  [[nodiscard]] contract::SceneCompilation
+  compile_scene(const contract::SceneSnapshot &snapshot,
+                const contract::RenderSettings &initial_render);
 
   [[nodiscard]] std::unique_ptr<contract::RenderSession>
   create_session(const contract::CompiledScene &scene,

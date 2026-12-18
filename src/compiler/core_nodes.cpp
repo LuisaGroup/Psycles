@@ -1414,7 +1414,11 @@ NodeRegistry make_core_node_registry() {
       .properties = {property("Distribution", SocketType::string,
                               SocketValue::string("MULTI_GGX")),
                      property("SubsurfaceMethod", SocketType::string,
-                              SocketValue::string("RANDOM_WALK"))},
+                              SocketValue::string("RANDOM_WALK")),
+                     property("AlphaMode", SocketType::string,
+                              SocketValue::string("PRESENCE")),
+                     property("ReflectanceModel", SocketType::string,
+                              SocketValue::string("PRINCIPLED"))},
       .required_features = feature_bit(ShaderFeature::surface) |
                            feature_bit(ShaderFeature::emission)}));
 
@@ -1596,7 +1600,13 @@ NodeRegistry make_core_node_registry() {
                             input("TT", SocketType::floating,
                                   SocketValue::floating(1.0f)),
                             input("TRT", SocketType::floating,
-                                  SocketValue::floating(1.0f))},
+                                  SocketValue::floating(1.0f)),
+                            input("ReflectionTint", SocketType::color,
+                                  SocketValue::color({1.0f, 1.0f, 1.0f})),
+                            input("TransmissionTint", SocketType::color,
+                                  SocketValue::color({1.0f, 1.0f, 1.0f})),
+                            input("SecondaryReflectionTint", SocketType::color,
+                                  SocketValue::color({1.0f, 1.0f, 1.0f}))},
                  .outputs = {output("Closure", SocketType::closure)},
                  .properties = {property("Model", SocketType::string,
                                          SocketValue::string("CHIANG")),

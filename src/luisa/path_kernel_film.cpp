@@ -88,7 +88,9 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
   if (invocation.config.diagnostic_aovs_enabled) {
     emit(invocation.diagnostic_geom_normal_sum, invocation.diagnostic_aovs,
          invocation.pixel * 2u + 0u,
-         make_float4(sample.sample_geometric_normal, 1.0f));
+         // W is reserved for unfiltered camera depth when requested.
+         make_float4(sample.sample_geometric_normal,
+                     invocation.config.camera_depth_pass ? 0.0f : 1.0f));
     emit(invocation.diagnostic_object_id_sum, invocation.diagnostic_aovs,
          invocation.pixel * 2u + 1u, sample.sample_object_id);
   }

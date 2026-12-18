@@ -1,7 +1,9 @@
 #include "path_tracer_cycles_svm_scene.h"
 
 #include "cycles_svm_scene_image.h"
+#include "detail/attribute_packing.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/triangle_packing.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
@@ -61,19 +63,11 @@ template<typename T>
   return source.size() * sizeof(T);
 }
 
-// Vk host upload buffers lack TRANSFER_DST. Never recompute their placement
-// from environment variables or live headroom at upload time.
-template<typename T>
-[[nodiscard]] bool use_mapped_geometry(
-    const std::vector<T> &source, std::uint64_t threshold) noexcept {
-  return threshold && geometry_bytes(source) >= threshold;
-}
-
 constexpr std::uint64_t kMaxQueuedSvmCopyBytes = 256ull * 1024ull * 1024ull;
 
-template<typename T>
+template<typename T, typename Source>
 void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
-                               const std::vector<T> &source,
+                               const Source &source,
                                std::uint64_t &queued_bytes) noexcept {
   if (source.empty()) {
     // Upload commands may outlive this host function. Static storage makes the
@@ -225,6 +219,35 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 }
 
 } // namespace
+
+Var<CyclesSvmObjectRuntime::Record>
+CyclesSvmObjectRuntime::read_object(Expr<luisa::uint> index) const noexcept {
+  return with_object(index, [](const Buffer<Record> &buffer, Expr<luisa::uint> local) {
+    return buffer->read(local);
+  });
+}
+
+void CyclesSvmObjectRuntime::upload_objects(
+    Stream &stream, std::uint64_t &queued_bytes) noexcept {
+  if (additional_object_buffers.empty()) {
+    upload_device_scene_array(stream, object_buffer, image.objects, queued_bytes);
+    return;
+  }
+  auto records = luisa::span{image.objects};
+  auto copy = [&](Buffer<Record> &buffer) {
+    upload_device_scene_array(stream, buffer, records.first(buffer.size()), queued_bytes);
+    records = records.subspan(buffer.size());
+  };
+  copy(object_buffer);
+  for (auto &part : additional_object_buffers) { copy(part); }
+  LUISA_ASSERT(records.empty(), "Incomplete Cycles object upload.");
+}
+
+void CyclesSvmObjectRuntime::update_objects(Stream &stream) noexcept {
+  std::uint64_t queued = 0u;
+  upload_objects(stream, queued);
+  upload_device_scene_array(stream, object_flag_buffer, image.object_flags, queued);
+}
 
 const compiler::cycles_svm::ShaderCompileMetadata &
 cycles_svm_material_metadata(const LuisaSceneData &scene,
@@ -403,7 +426,6 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
     runtime->ies_buffer.emplace(
         scene->device.create_buffer<float>(runtime->compilation.ies.size()));
   }
-  runtime->image_bindings.reserve(runtime->compilation.images.size());
   auto next_native_texture_slot = std::uint64_t{1u};
   for (const auto &[image_id, image] : snapshot.images) {
     static_cast<void>(image);
@@ -415,6 +437,15 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
     next_native_texture_slot =
         std::max(next_native_texture_slot, image_id.value + 1u);
   }
+  if (!runtime->udim.expand(snapshot.images, runtime->compilation.images,
+                            next_native_texture_slot, diagnostic)) {
+    return nullptr;
+  }
+  if (!runtime->udim.lookup.empty()) {
+    runtime->udim_lookup.emplace(scene->device.create_buffer<luisa::uint2>(
+        runtime->udim.lookup.size()));
+  }
+  runtime->image_bindings.reserve(runtime->compilation.images.size());
   for (const auto &binding : runtime->compilation.images) {
     if (next_native_texture_slot >
         std::numeric_limits<std::uint32_t>::max()) {
@@ -438,7 +469,9 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
       return nullptr;
     }
     const contract::ImageId image_id{binding.resource_id};
-    if (!snapshot.images.contains(image_id)) {
+    const auto tile = runtime->udim.physical.find(image_id);
+    const bool is_tile = tile != runtime->udim.physical.end();
+    if (!is_tile && !snapshot.images.contains(image_id)) {
       if (binding.resource_id == 0u) {
         runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
             texture_slot, binding.interpolation, binding.extension, true));
@@ -451,7 +484,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
     }
     runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
         texture_slot, binding.interpolation, binding.extension,
-        snapshot.images.at(image_id).load_failed));
+        is_tile ? tile->second.image.load_failed : snapshot.images.at(image_id).load_failed));
   }
   if (!runtime->image_bindings.empty()) {
     runtime->image_binding_buffer.emplace(
@@ -500,6 +533,9 @@ void upload_cycles_svm_runtime(Stream &stream,
   if (runtime.ies_buffer) {
     stream << runtime.ies_buffer->copy_from(
         luisa::span{runtime.compilation.ies});
+  }
+  if (runtime.udim_lookup) {
+    stream << runtime.udim_lookup->copy_from(luisa::span{runtime.udim.lookup});
   }
   if (runtime.image_binding_buffer) {
     stream << runtime.image_binding_buffer->copy_from(
@@ -555,10 +591,38 @@ bool finalize_cycles_svm_scene_runtime(
     return false;
   }
 
-  const auto &attributes = geometry_image.attributes;
+  // Charge the actual physical layout to the normal residency planner.
+  if (const auto *packing = std::getenv("PSYCLES_TRIANGLE_PACKING");
+      packing && std::strcmp(packing, "1") == 0) {
+    const auto count = geometry_image.triangle_vertex_indices.size();
+    triangle_packing::Stats stats;
+    geometry_image.triangle_pairs = triangle_packing::encode(
+        geometry_image.triangle_vertex_indices, geometry_image.triangle_shaders, stats);
+    LUISA_INFO("SVM triangle packing: enabled={} triangles={} blocks={} wide={} "
+               "relative={} mixed={} index_bytes={} directory_bytes={}",
+               geometry_image.triangle_pairs, count, stats.blocks, stats.extended_blocks,
+               stats.relative_blocks, stats.mixed_shaders,
+               geometry_image.triangle_vertex_indices.size() * sizeof(triangle_packing::Triple),
+               geometry_image.triangle_shaders.size() * sizeof(std::uint32_t));
+  }
+    if (const auto *packing = std::getenv("PSYCLES_SVM_ATTRIBUTE_PACKING");
+        packing && std::strcmp(packing, "1") == 0) {
+        auto &table = geometry_image.attributes;
+        const auto pack = []<typename T>(std::vector<T> &values) {
+            const auto count = values.size();
+            const bool enabled = attribute_packing::encode(values);
+            LUISA_INFO("SVM attribute packing: stride={} enabled={} elements={} raw_bytes={} physical_bytes={}",
+                       sizeof(T), enabled, count, count * sizeof(T), values.size() * sizeof(T));
+            return enabled;
+        };
+        geometry_image.packed_float = pack(table.attributes_float);
+        geometry_image.packed_float2 = pack(table.attributes_float2);
+        geometry_image.packed_float3 = pack(table.attributes_float3);
+    }
+    const auto &attributes = geometry_image.attributes;
   const char *tier = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
   const auto backend = scene->device.backend_name();
-  const bool requested = scene->ooc_accel_cache && tier && std::strcmp(tier, "1") == 0;
+  const bool requested = scene->ooc_accel_cache && host_geometry_enabled(tier);
   auto *pinned = requested
                      ? scene->device.extension<luisa::compute::PinnedMemoryExt>()
                      : nullptr;
@@ -569,21 +633,23 @@ bool finalize_cycles_svm_scene_runtime(
   GeometryMemoryBudget device_budget{};
   std::uint64_t host_backed_bytes = 0ull;
   GeometryResidencyPlan placement{};
+  std::uint64_t mapped_tables = 0;
   bool local_keys = false;
   const char *key_policy = std::getenv("PSYCLES_OOC_LOCAL_CURVE_KEYS");
-  const bool prefer_keys = key_policy && std::strcmp(key_policy, "1") == 0;
+  const bool prefer_keys = !key_policy || std::strcmp(key_policy, "1") == 0;
   const char *keep_local = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY");
-  const bool retain_local = keep_local && std::strcmp(keep_local, "1") == 0;
+  const bool retain_local = !keep_local || std::strcmp(keep_local, "1") == 0;
   if (pinned) {
+    const auto post_hit = post_hit_tables(geometry_image, [](const auto &v) { return geometry_bytes(v); });
+    const auto candidate = geometry_bytes(attributes.curve_keys);
+    placement.local_bytes = candidate;
+    for (const auto bytes : post_hit) { placement.local_bytes += bytes; }
     const auto &stats = scene->ooc_accel_cache->stats();
     const auto blas = stats.total_charged_blas_bytes;
     const auto deficit = blas - std::min(blas, stats.gpu_budget_bytes);
     std::uint64_t local{}, host{}, usage{}, budget{};
-    // Nothing to reclaim for a scene already within its mesh cache budget.
-    // Require an actual host heap on this renderer's device, in addition
-    // to the OS accounting used to admit the BLAS set.
-    // The final pinned/eligible counts are computed only after SVM upload.
-    if (deficit) {
+    // Account for shading buffers even when the archive cache itself fits.
+    if (blas) {
       if (query_geometry_budget(scene->device, device_budget)) {
         usage = device_budget.local_usage;
         budget = device_budget.local_budget;
@@ -601,13 +667,15 @@ bool finalize_cycles_svm_scene_runtime(
         const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
                              .os_hard_cap.value_or(0);
         local = std::min(local, cap - std::min(usage, cap));
-        const bool fits_blas = local >= incoming &&
-                               local - incoming >= scene->ooc_post_geometry_reserve;
-        local -= std::min(local, incoming);
-        // Reserve space for remaining object tables, TLAS, VT staging and
-        // wavefront queues before using local memory for smaller arrays.
+        // Leave room for the TLAS, queues and mandatory device-side tables.
         local -= std::min(local, scene->ooc_post_geometry_reserve);
-        const auto physical_allowance = local;
+        local -= std::min(local, geometry_bytes(object_image.objects));
+        local -= std::min(local, geometry_bytes(object_image.object_flags));
+        const bool fits_blas = local >= incoming;
+        const auto cache_remaining = stats.gpu_budget_bytes -
+            std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
+        const auto reserve = fits_blas ? incoming : std::min(incoming, cache_remaining);
+        local -= std::min(local, reserve);
         // Application cap on optional local retention. Never let it enlarge
         // the device/OS allowance or relax the BLAS credit requirement.
         if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB")) {
@@ -622,43 +690,31 @@ bool finalize_cycles_svm_scene_runtime(
           }
         }
         host -= std::min(host, std::max(host / 8u, std::uint64_t{512} << 20u));
-        const auto access = plan_geometry_access(std::array{
-            geometry_bytes(attributes.attribute_map),
-            geometry_bytes(attributes.attributes_float),
-            geometry_bytes(attributes.attributes_float2),
-            geometry_bytes(attributes.attributes_float3),
-            geometry_bytes(attributes.attributes_float4),
-            geometry_bytes(attributes.attributes_uchar4),
-            geometry_bytes(attributes.attributes_normal),
-            geometry_bytes(attributes.tri_verts),
-            geometry_bytes(attributes.points),
-            geometry_bytes(geometry_image.triangle_vertex_indices),
-            geometry_bytes(geometry_image.triangle_shaders),
-            geometry_bytes(geometry_image.curves),
-            geometry_bytes(geometry_image.volume_grids),
-            geometry_bytes(geometry_image.volume_voxel_data)},
-            geometry_bytes(attributes.curve_keys), deficit, local, host,
-            retain_local, prefer_keys);
-        // The all-large-arrays plan can still leave small local arrays.
-        // Require actual capacity for those as well as the incoming BLAS.
-        if (fits_blas && access.placement.local_bytes <= physical_allowance) {
-          placement = access.placement;
-          local_keys = access.keep_candidate_local;
-        }
+        const auto access = plan_scene_access(post_hit, candidate, fits_blas ? deficit : 0u,
+                                              local, host, retain_local, prefer_keys);
+        placement = access.placement;
+        mapped_tables = access.mapped_tables(post_hit, candidate);
+        local_keys = access.keep_candidate_local;
       }
     }
     LUISA_INFO("Cycles geometry placement: retain_local={} threshold={} mapped_bytes={} "
-               "local_bytes={} blas_deficit={} local_allowance={} host_allowance={}",
+               "local_bytes={} blas_deficit={} local_allowance={} host_allowance={} mapped_tables={:#x}",
                retain_local, placement.host_threshold, placement.mapped_bytes,
-               placement.local_bytes, deficit, local, host);
+               placement.local_bytes, deficit, local, host, mapped_tables);
   }
   std::uint64_t host_backing_credit = 0;
   const auto query_usage = [&](std::uint64_t &usage, std::uint64_t &budget) {
     query_os_local_vram(scene->device, usage, budget);
   };
-  const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source,
-                                                  bool keep_device = false) {
-    if (keep_device || !pinned || !use_mapped_geometry(source, placement.host_threshold)) {
+  const bool trace_allocations = scene->indexed_quads && std::getenv("PSYCLES_VRAM_TRACE");
+  const auto is_mapped = mapped_geometry_tables(geometry_image, mapped_tables);
+  const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source) {
+    const bool mapped = pinned && is_mapped(source);
+    if (trace_allocations && !source.empty()) {
+      LUISA_INFO("SVM geometry allocation: elements={} stride={} bytes={} mapped={}",
+                 source.size(), sizeof(T), source.size() * sizeof(T), mapped);
+    }
+    if (!mapped) {
       return scene->device.create_buffer<T>(device_scene_extent(source.size()));
     }
     // These buffers are read-only for the lifetime of this scene image.
@@ -706,7 +762,7 @@ bool finalize_cycles_svm_scene_runtime(
   std::uint64_t before_key_usage{}, after_key_usage{}, key_budget{};
   const bool trace_keys = pinned && !attributes.curve_keys.empty();
   if (trace_keys) { query_usage(before_key_usage, key_budget); }
-  auto curve_key_buffer = allocate_geometry(attributes.curve_keys, local_keys);
+  auto curve_key_buffer = allocate_geometry(attributes.curve_keys);
   const bool keys_mapped = host_backed_bytes != before_keys;
   if (trace_keys) {
     query_usage(after_key_usage, key_budget);
@@ -730,9 +786,21 @@ bool finalize_cycles_svm_scene_runtime(
       allocate_geometry(geometry_image.volume_voxel_data);
   LUISA_ASSERT(host_backed_bytes == placement.mapped_bytes,
                "Inconsistent immutable geometry placement");
-  auto object_buffer =
-      scene->device.create_buffer<compiler::cycles_svm::KernelObject>(
-          device_scene_extent(object_image.objects.size()));
+  using Object = CyclesSvmObjectRuntime::Record;
+  const auto object_count = device_scene_extent(object_image.objects.size());
+  const auto capacity = std::max<std::size_t>(1u, instance_buffer_limit() / sizeof(Object));
+  const auto banks = 1u + (object_count - 1u) / capacity;
+  const auto stride = 1u + (object_count - 1u) / banks;
+  auto object_buffer = scene->device.create_buffer<Object>(stride);
+  std::vector<Buffer<Object>> additional_object_buffers;
+  for (std::size_t offset = stride; offset < object_count; offset += stride) {
+    additional_object_buffers.emplace_back(
+        scene->device.create_buffer<Object>(std::min(stride, object_count - offset)));
+  }
+  if (banks > 1u) {
+    LUISA_INFO("Cycles object storage: objects={} banks={} max_bytes={}",
+               object_count, banks, stride * sizeof(Object));
+  }
   auto object_flag_buffer = scene->device.create_buffer<luisa::uint>(
       device_scene_extent(object_image.object_flags.size()));
 
@@ -824,11 +892,11 @@ bool finalize_cycles_svm_scene_runtime(
           .volume_voxel_buffer = std::move(volume_voxel_buffer),
           .host_backed_bytes = host_backed_bytes,
           .host_backing_credit = host_backing_credit,
-          .host_mapping_threshold = placement.host_threshold,
-          .curve_keys_mapped = keys_mapped});
+          .host_mapped_tables = mapped_tables});
   auto object_runtime = std::make_unique<CyclesSvmObjectRuntime>(
       CyclesSvmObjectRuntime{.image = std::move(object_image),
                              .object_buffer = std::move(object_buffer),
+                             .additional_object_buffers = std::move(additional_object_buffers),
                              .object_flag_buffer =
                                  std::move(object_flag_buffer)});
   auto kernel_features = runtime.kernel_features;
@@ -859,8 +927,11 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   std::uint64_t queued_bytes = 0ull;
   auto &geometry = *runtime.geometry;
   const auto &attributes = geometry.image.attributes;
+  // The allocation is authoritative. Never infer upload requirements
+  // from live budgets or equal sizes after moving the scene image.
+  const auto is_mapped = mapped_geometry_tables(geometry.image, geometry.host_mapped_tables);
   const auto upload_geometry = [&](auto &buffer, const auto &source) {
-    if (!use_mapped_geometry(source, geometry.host_mapping_threshold)) {
+    if (!is_mapped(source)) {
       upload_device_scene_array(stream, buffer, source, queued_bytes);
     }
   };
@@ -880,12 +951,7 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
                   attributes.attributes_normal);
   upload_geometry(geometry.triangle_vertex_buffer,
                   attributes.tri_verts);
-  // Allocation is authoritative. The key table may be kept local even
-  // when other geometry arrays of the same size use mapped memory.
-  if (!geometry.curve_keys_mapped) {
-    upload_device_scene_array(stream, geometry.curve_key_buffer,
-                              attributes.curve_keys, queued_bytes);
-  }
+  upload_geometry(geometry.curve_key_buffer, attributes.curve_keys);
   upload_geometry(geometry.point_buffer,
                   attributes.points);
   upload_geometry(geometry.triangle_index_buffer,
@@ -899,8 +965,7 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   upload_geometry(geometry.volume_voxel_buffer,
                   geometry.image.volume_voxel_data);
   auto &objects = *runtime.objects;
-  upload_device_scene_array(stream, objects.object_buffer,
-                            objects.image.objects, queued_bytes);
+  objects.upload_objects(stream, queued_bytes);
   upload_device_scene_array(stream, objects.object_flag_buffer,
                             objects.image.object_flags, queued_bytes);
   if (queued_bytes > 0ull) {

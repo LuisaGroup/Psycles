@@ -76,7 +76,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     return graph;
 }
 
-[[nodiscard]] SceneSnapshot make_emissive_curve_scene() {
+[[nodiscard]] SceneSnapshot make_emissive_curve_scene(CurveShape shape) {
     constexpr MaterialId material_id{1u};
     constexpr MaterialId unused_material_id{5u};
     constexpr GeometryId geometry_id{2u};
@@ -84,7 +84,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     constexpr CameraId camera_id{4u};
 
     SceneSnapshot scene;
-    scene.revision = 1u;
+    scene.revision = 1u + 3u * static_cast<unsigned>(shape);
     scene.materials.emplace(
         material_id,
         MaterialDesc{
@@ -100,8 +100,8 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     scene.curve_geometries.emplace(
         geometry_id,
         CurveGeometryDesc{
-            .name = "Native Cycles ribbon",
-            .shape = CurveShape::ribbon,
+            .name = "Native Cycles curve",
+            .shape = shape,
             .subdivisions = 3u,
             .keys = {
                 {-1.0f, 0.0f, 0.0f, 0.4f},
@@ -118,14 +118,14 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     scene.instances.emplace(
         instance_id,
         InstanceDesc{
-            .name = "Native Cycles ribbon",
+            .name = "Native Cycles curve",
             .geometry = geometry_id,
             .transform = {},
             .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 7u}});
     scene.cameras.emplace(
         camera_id,
         CameraDesc{
-            .name = "Ribbon camera",
+            .name = "Curve camera",
             .projection = CameraProjection::orthographic,
             .transform = translated(0.0f, 0.0f, 3.0f),
             .orthographic_scale = 0.1f,
@@ -135,7 +135,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     return scene;
 }
 
-[[nodiscard]] SceneSnapshot make_shadow_scene(bool with_curve) {
+[[nodiscard]] SceneSnapshot make_shadow_scene(bool with_curve, CurveShape shape = CurveShape::ribbon) {
     constexpr MaterialId receiver_material{10u};
     constexpr MaterialId blocker_material{11u};
     constexpr GeometryId receiver_geometry{12u};
@@ -143,7 +143,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     constexpr CameraId camera_id{14u};
 
     SceneSnapshot scene;
-    scene.revision = with_curve ? 3u : 2u;
+    scene.revision = with_curve ? 3u + 3u * static_cast<unsigned>(shape) : 2u;
     scene.materials.emplace(
         receiver_material,
         MaterialDesc{
@@ -185,7 +185,7 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
             blocker_geometry,
             CurveGeometryDesc{
                 .name = "Shadow-blocking Cycles ribbon",
-                .shape = CurveShape::ribbon,
+                .shape = shape,
                 .subdivisions = 3u,
                 .keys = {
                     {0.5f, -1.0f, 1.0f, 0.2f},
@@ -325,58 +325,64 @@ int main(int argc, char **argv) {
              .pixel_y = 0u,
              .sample = 0u,
              .sink = trace_sink}}};
-    const auto emissive = render_pixel(
-        renderer, make_emissive_curve_scene(), backend, "native curve path");
-    if (!emissive) {
-        return EXIT_FAILURE;
-    }
-    if (!trace_sink->trace) {
-        std::cerr << "native curve path trace was not delivered on "
-                  << backend << '\n';
-        return EXIT_FAILURE;
-    }
-    using psycles::luisa_backend::path_trace_schema::EventSlot;
-    using psycles::luisa_backend::path_trace_schema::index;
-    const auto &coordinate =
-        trace_sink->trace->slots[index(0u, EventSlot::isect_coord)];
-    const auto traced_u = coordinate[1u];
-    const auto traced_v = coordinate[2u];
-    if (coordinate[3u] != 1.0f ||
-        traced_u < 0.25f || traced_u > 0.75f ||
-        traced_v < -1.0f || traced_v > 1.0f) {
-        std::cerr
-            << "native ribbon trace lost the shader intersection coordinates "
-            << "on " << backend << ": got (" << traced_u << ", "
-            << traced_v << ")\n";
-        return EXIT_FAILURE;
-    }
-    const std::array expected{
-        0.2f * traced_u, 0.7f * traced_u, 0.0f, 1.0f};
-    for (auto channel = std::size_t{0u}; channel < expected.size(); ++channel) {
-        if (!close((*emissive)[channel], expected[channel])) {
-            std::cerr << "native Hair Info/trace coordinate mismatch on " << backend
-                      << " channel " << channel << ": got "
-                      << (*emissive)[channel] << ", expected "
-                      << expected[channel] << '\n';
-            return EXIT_FAILURE;
-        }
-    }
-
     const auto unblocked = render_pixel(
         renderer, make_shadow_scene(false), backend, "unblocked shadow");
-    const auto blocked = render_pixel(
-        renderer, make_shadow_scene(true), backend, "ribbon shadow");
-    if (!unblocked || !blocked) {
-        return EXIT_FAILURE;
-    }
-    for (auto channel = std::size_t{0u}; channel < 3u; ++channel) {
-        if ((*unblocked)[channel] <= 0.01f ||
-            !close((*blocked)[channel], 0.0f)) {
-            std::cerr << "native ribbon shadow mismatch on " << backend
-                      << " channel " << channel << ": unblocked="
-                      << (*unblocked)[channel] << ", blocked="
-                      << (*blocked)[channel] << '\n';
+    if (!unblocked) { return EXIT_FAILURE; }
+    for (const auto shape : {CurveShape::ribbon, CurveShape::thick,
+                             CurveShape::thick_linear}) {
+        trace_sink->trace.reset();
+        const auto emissive = render_pixel(
+            renderer, make_emissive_curve_scene(shape), backend, "native curve path");
+        if (!emissive) {
             return EXIT_FAILURE;
+        }
+        if (!trace_sink->trace) {
+            std::cerr << "native curve path trace was not delivered on "
+                      << backend << '\n';
+            return EXIT_FAILURE;
+        }
+        using psycles::luisa_backend::path_trace_schema::EventSlot;
+        using psycles::luisa_backend::path_trace_schema::index;
+        const auto &coordinate =
+            trace_sink->trace->slots[index(0u, EventSlot::isect_coord)];
+        const auto traced_u = coordinate[1u];
+        const auto traced_v = coordinate[2u];
+        if (coordinate[3u] != 1.0f ||
+            traced_u < 0.25f || traced_u > 0.75f ||
+            traced_v < -1.0f || traced_v > 1.0f ||
+            (shape != CurveShape::ribbon && traced_v != 0.0f)) {
+            std::cerr
+                << "native curve trace lost the shader intersection coordinates "
+                << "on " << backend << ": got (" << traced_u << ", "
+                << traced_v << ")\n";
+            return EXIT_FAILURE;
+        }
+        const std::array expected{
+            0.2f * traced_u, 0.7f * traced_u, 0.0f, 1.0f};
+        for (auto channel = std::size_t{0u}; channel < expected.size(); ++channel) {
+            if (!close((*emissive)[channel], expected[channel])) {
+                std::cerr << "native Hair Info/trace coordinate mismatch on " << backend
+                          << " channel " << channel << ": got "
+                          << (*emissive)[channel] << ", expected "
+                          << expected[channel] << '\n';
+                return EXIT_FAILURE;
+            }
+        }
+
+        const auto blocked = render_pixel(
+            renderer, make_shadow_scene(true, shape), backend, "curve shadow");
+        if (!blocked) {
+            return EXIT_FAILURE;
+        }
+        for (auto channel = std::size_t{0u}; channel < 3u; ++channel) {
+            if ((*unblocked)[channel] <= 0.01f ||
+                !close((*blocked)[channel], 0.0f)) {
+                std::cerr << "native curve shadow mismatch on " << backend
+                          << " channel " << channel << ": unblocked="
+                          << (*unblocked)[channel] << ", blocked="
+                          << (*blocked)[channel] << '\n';
+                return EXIT_FAILURE;
+            }
         }
     }
     return EXIT_SUCCESS;

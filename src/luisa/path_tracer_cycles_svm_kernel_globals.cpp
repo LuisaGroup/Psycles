@@ -1,7 +1,10 @@
+#include "detail/indexed_quad_access.h"
+#include "detail/packed_geometry_access.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include <psycles/luisa/device_execution.h>
 
 #include "cycles_svm_image_sampling.h"
+#include "detail/udim_lookup.h"
 #include "cycles_svm_internal.h"
 #include "virtual_texture_cache.h"
 
@@ -62,7 +65,7 @@ namespace abi = ::psycles::compiler::cycles_svm;
     const LuisaSceneData &scene, Expr<std::uint32_t> object) noexcept {
   const UInt index = select(0u, object,
                             object != svm::object_none);
-  return scene.cycles_svm->objects->object_buffer->read(index);
+  return scene.cycles_svm->objects->read_object(index);
 }
 
 [[nodiscard]] Var<CyclesSvmParticleGpu> particle_record(
@@ -715,10 +718,9 @@ svm::TriangleVertices PathCyclesSvmKernelGlobals::triangle_vertices(
   const auto record = object_record(*_scene, object);
   const auto indices = triangle_vertex_indices(prim);
   const auto base = record.position_offset.cast<std::uint32_t>();
-  const auto &vertices = _scene->cycles_svm->geometry->triangle_vertex_buffer;
-  return {.v0 = unpack(vertices->read(base + indices.x)),
-          .v1 = unpack(vertices->read(base + indices.y)),
-          .v2 = unpack(vertices->read(base + indices.z))};
+  return {.v0 = indexed::position(*_scene, base + indices.x),
+          .v1 = indexed::position(*_scene, base + indices.y),
+          .v2 = indexed::position(*_scene, base + indices.z)};
 }
 
 svm::TriangleVertices
@@ -832,6 +834,8 @@ PathCyclesSvmKernelGlobals::find_attribute_map_offset(
 
 std::optional<svm::SurfaceAttributeBuffers>
 PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
+  // Deferred indexed quads also need the paged address space.
+  if (_scene && _scene->indexed_quads) { return std::nullopt; }
   if (!_scene || !_scene->cycles_svm || !_scene->cycles_svm->geometry ||
       !_scene->cycles_svm->objects) {
     return std::nullopt;
@@ -839,7 +843,7 @@ PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
   const auto &geom = *_scene->cycles_svm->geometry;
   const auto &cs = _scene->shader_color_space;
   return svm::SurfaceAttributeBuffers{
-      .object_buffer = &_scene->cycles_svm->objects->object_buffer,
+      .object_buffer = _scene->cycles_svm->objects->contiguous_objects(),
       .attribute_map_buffer = &geom.attribute_map_buffer,
       .triangle_index_buffer = &geom.triangle_index_buffer,
       .curve_buffer = &geom.curve_buffer,
@@ -853,6 +857,10 @@ PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
       .rec709_to_r = luisa::make_float3(cs.rec709_to_r.x, cs.rec709_to_r.y, cs.rec709_to_r.z),
       .rec709_to_g = luisa::make_float3(cs.rec709_to_g.x, cs.rec709_to_g.y, cs.rec709_to_g.z),
       .rec709_to_b = luisa::make_float3(cs.rec709_to_b.x, cs.rec709_to_b.y, cs.rec709_to_b.z),
+      .triangle_directory = geom.image.triangle_pairs ? &geom.triangle_shader_buffer : nullptr,
+      .packed_float = geom.image.packed_float,
+      .packed_float2 = geom.image.packed_float2,
+      .packed_float3 = geom.image.packed_float3,
   };
 }
 
@@ -862,22 +870,74 @@ bool PathCyclesSvmKernelGlobals::prefers_outlined_loops() const noexcept {
 
 Float PathCyclesSvmKernelGlobals::attribute_float(
     Expr<std::int32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_float_buffer->read(
-      offset.cast<std::uint32_t>());
+  const auto i = offset.cast<std::uint32_t>();
+  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &buffer = geom.attribute_float_buffer;
+  const auto dense = [&]() -> Float {
+    if (geom.image.packed_float) { return packed_geometry::scalar(buffer, i); }
+    return buffer->read(i);
+  };
+  if (!_scene->indexed_quads) { return dense(); }
+  Float result;
+  $if((i & IndexedQuads::tag) != 0u) { result = 1.0f; }
+  $else { result = dense(); };
+  return result;
 }
 
 Float2 PathCyclesSvmKernelGlobals::attribute_float2(
     Expr<std::int32_t> offset) const noexcept {
-  const auto value =
-      _scene->cycles_svm->geometry->attribute_float2_buffer->read(
-          offset.cast<std::uint32_t>());
-  return make_float2(value.x, value.y);
+  const auto i = offset.cast<std::uint32_t>();
+  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &buffer = geom.attribute_float2_buffer;
+  const auto dense = [&]() -> Float2 {
+    if (geom.image.packed_float2) { return packed_geometry::vector2(buffer, i); }
+    const auto v = buffer->read(i);
+    return make_float2(v.x, v.y);
+  };
+  if (!_scene->indexed_quads) { return dense(); }
+  Float2 result;
+  $if((i & IndexedQuads::tag) != 0u) {
+    result = indexed::vertex_uv(*_scene, i ^ IndexedQuads::tag);
+  }
+  $else { result = dense(); };
+  return result;
 }
 
 Var<abi::packed_float3> PathCyclesSvmKernelGlobals::attribute_float3(
     Expr<std::int32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_float3_buffer->read(
-      offset.cast<std::uint32_t>());
+  const auto i = offset.cast<std::uint32_t>();
+  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &buffer = geom.attribute_float3_buffer;
+  const auto dense = [&]() -> Var<abi::packed_float3> {
+    if (geom.image.packed_float3) { return packed_geometry::vector3(buffer, i); }
+    return buffer->read(i);
+  };
+  if (!_scene->indexed_quads) { return dense(); }
+  Var<abi::packed_float3> result;
+  $if((i & IndexedQuads::tag) != 0u) {
+    const auto vertex = i & (IndexedQuads::tag - 1u);
+    Float3 value;
+    UInt owner;
+    if (_scene->indexed_quads->packed_frames) {
+      const auto frame = indexed::packed_frame(*_scene, vertex, offset < 0);
+      value = indexed::xyz(frame);
+      owner = frame.w;
+    } else {
+      const auto frame = indexed::read(*_scene, IndexedQuads::tangent, vertex);
+      value = indexed::xyz(frame);
+      owner = frame.w;
+    }
+    $if(offset < 0) {
+      const auto p = indexed::vertex_position(*_scene, vertex);
+      const auto transform = _scene->geometry_buffer->read(owner).generated_transform;
+      value = (transform * make_float4(p, 1.f)).xyz();
+    };
+    result.x = value.x;
+    result.y = value.y;
+    result.z = value.z;
+  }
+  $else { result = dense(); };
+  return result;
 }
 
 Float4 PathCyclesSvmKernelGlobals::attribute_float4(
@@ -894,14 +954,12 @@ Var<abi::uchar4> PathCyclesSvmKernelGlobals::attribute_uchar4(
 
 Var<abi::packed_normal> PathCyclesSvmKernelGlobals::attribute_normal(
     Expr<std::int32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_normal_buffer->read(
-      offset.cast<std::uint32_t>());
+  return indexed::normal(*_scene, offset.cast<std::uint32_t>());
 }
 
 UInt3 PathCyclesSvmKernelGlobals::triangle_vertex_indices(
     Expr<std::uint32_t> prim) const noexcept {
-  return unpack(
-      _scene->cycles_svm->geometry->triangle_index_buffer->read(prim));
+  return indexed::triangle(*_scene, prim);
 }
 
 Int PathCyclesSvmKernelGlobals::object_normal_offset(
@@ -1046,8 +1104,10 @@ PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     result.set_name("cycles_obj_inv_pos_if_obj");
     return result;
   }();
-  const auto buf_p = callable(_scene->cycles_svm->objects->object_buffer,
-                              shader_data.object, value);
+  const auto buf_p = _scene->cycles_svm->objects->with_object(
+      shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
+        return callable(buffer, local, value);
+      });
   if (_partition_hit != nullptr) {
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
@@ -1087,8 +1147,10 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
     result.set_name("cycles_obj_inv_pos_deriv_if_obj");
     return result;
   }();
-  const auto res = callable(_scene->cycles_svm->objects->object_buffer,
-                            shader_data.object, value.val, value.dx, value.dy);
+  const auto res = _scene->cycles_svm->objects->with_object(
+      shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
+        return callable(buffer, local, value.val, value.dx, value.dy);
+      });
   if (_partition_hit != nullptr) {
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
@@ -1122,8 +1184,10 @@ Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     result.set_name("cycles_obj_inv_pos");
     return result;
   }();
-  const auto buf_p = callable(_scene->cycles_svm->objects->object_buffer,
-                              shader_data.object, value);
+  const auto buf_p = _scene->cycles_svm->objects->with_object(
+      shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
+        return callable(buffer, local, value);
+      });
   if (_partition_hit != nullptr) {
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
@@ -1141,7 +1205,7 @@ std::optional<svm::DirectImageSlotInfo>
 PathCyclesSvmKernelGlobals::direct_image_slot_info(
     std::int32_t image_texture_id) const noexcept {
   if (_vt_preflight_weight != nullptr || !_scene || !_scene->cycles_svm ||
-      image_texture_id < 0 ||
+      image_texture_id < 0 || _scene->cycles_svm->udim.needs_lookup(image_texture_id) ||
       static_cast<std::size_t>(image_texture_id) >=
           _scene->cycles_svm->image_bindings.size()) {
     return std::nullopt;
@@ -1191,6 +1255,40 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
+    svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
+    const svm::Dual2 &uv) const noexcept {
+  const auto &runtime = *_scene->cycles_svm;
+  const auto cid = svm_detail::try_const_int(image_texture_id);
+  if (!runtime.udim_lookup || (cid && !runtime.udim.needs_lookup(*cid))) {
+    return kernel_image_interp_resolved(sd, image_texture_id, uv);
+  }
+  Float2 local_uv = uv.val;
+  UInt fallback_end = 0u;
+  Bool first_row_at_v_zero = false;
+  const auto binding = resolve_udim_binding(
+      *runtime.udim_lookup, runtime.udim.logical_count, image_texture_id, local_uv,
+      fallback_end, first_row_at_v_zero);
+  // Never issue a demand, sample a neighboring tile, or touch an unbound
+  // bindless resource when an authored UDIM has a hole.
+  Float4 result = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
+  $if(binding != ~0u) {
+    // The ordinary sampler addresses rows with 1-v. Compensate locally,
+    // including the gradients used for anisotropic filtering.
+    local_uv.y = select(local_uv.y, 1.0f - local_uv.y, first_row_at_v_zero);
+    const auto scale = make_float2(1.f, select(1.f, -1.f, first_row_at_v_zero));
+    result = kernel_image_interp_resolved(
+        sd, binding.cast<std::int32_t>(),
+        svm::Dual2{.val = local_uv, .dx = uv.dx * scale, .dy = uv.dy * scale});
+  }
+  $elif(fallback_end != 0u) {
+    const auto a = (*runtime.udim_lookup)->read(fallback_end - 2u);
+    const auto b = (*runtime.udim_lookup)->read(fallback_end - 1u);
+    result = make_float4(a.as<luisa::float2>(), b.as<luisa::float2>());
+  };
+  return result;
+}
+
+Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const svm::Dual2 &uv) const noexcept {
   const auto &vt = _scene->virtual_texture_cache;
@@ -1246,7 +1344,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
           (_parameters.camera_focal_distance > 0.0f);
       const Bool can_pinhole_proj =
           rectilinear_proj
-              ? (_is_primary_camera_ray & !has_dof)
+            ? (_is_primary_camera_ray & !has_dof & (_parameters.camera_film.x == 0.0f))
               : Bool(false);
       const Float3 P_cam = cycles_transform::point(_world_to_camera, sd.P);
       const Float3 plane_cam = cycles_transform::perspective(
@@ -1912,7 +2010,7 @@ Bool PathCyclesSvmKernelGlobals::ambient_occluded(
 
 UInt PathCyclesSvmKernelGlobals::triangle_shader(
     Expr<std::uint32_t> prim) const noexcept {
-  return _scene->cycles_svm->geometry->triangle_shader_buffer->read(prim);
+  return indexed::shader(*_scene, prim);
 }
 
 Float PathCyclesSvmKernelGlobals::bevel_min_ray_pdf() const noexcept {

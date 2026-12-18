@@ -543,6 +543,9 @@ struct RenderKernelParameters {
     float camera_aperture_ratio{};
     float pass_alpha_threshold{};
     luisa::float3 background{};
+    // Both the NEE proposal and its MIS PDF must follow the current world
+    // without specializing a shader for every direction of the solar disc.
+    luisa::float3 background_guided_sun_axis{0.0f, 0.0f, 1.0f};
     luisa::float4x4 camera_transform{};
     // Host-prepared inverse of the renderer camera pose; never invert per path.
     luisa::float4x4 camera_inverse_transform{};
@@ -550,6 +553,11 @@ struct RenderKernelParameters {
     luisa::float4x4 camera_world_to_ndc{};
     luisa::float3 camera_dx{}, camera_dy{};
     float camera_inv_aperture_ratio{1.0f};
+    float camera_differential_scale{1.0f};
+    // Classic 3DE (d, q, curvature_x, curvature_y) and
+    // (focal length / film radius, inverse squeeze). Zero scale = rectilinear.
+    luisa::float4 camera_distortion{};
+    luisa::float2 camera_film{};
     // Top-left pixel of a drained rectangle in the full render-window film.
     luisa::uint wavefront_tile_first_pixel{};
 };
@@ -775,6 +783,7 @@ LUISA_STRUCT(
     camera_aperture_ratio,
     pass_alpha_threshold,
     background,
+    background_guided_sun_axis,
     camera_transform,
     camera_inverse_transform,
     camera_raster_to_camera,
@@ -782,6 +791,9 @@ LUISA_STRUCT(
     camera_dx,
     camera_dy,
     camera_inv_aperture_ratio,
+    camera_differential_scale,
+    camera_distortion,
+    camera_film,
     wavefront_tile_first_pixel) {};
 
 namespace psycles::luisa_backend::detail {

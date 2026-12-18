@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_access.h"
 #include "path_kernel_surface_queue.h"
 
 #include "cycles_shader_identity.h"
@@ -1065,7 +1066,7 @@ public:
     const auto &native = *scene->cycles_svm->geometry;
     UInt shader = 0u;
     const auto triangle_shader = [&] noexcept {
-      shader = native.triangle_shader_buffer->read(
+      shader = indexed::shader(*scene,
           instance.cycles_primitive_offset + hit->prim);
     };
     const auto curve_shader = [&] noexcept {

@@ -184,6 +184,7 @@ pack_shader_evaluation_state(
 [[nodiscard]] bool supported_pass(PassKind pass) noexcept {
     switch (pass) {
         case PassKind::combined:
+        case PassKind::depth:
         case PassKind::normal:
         case PassKind::albedo:
         case PassKind::glossy_color:

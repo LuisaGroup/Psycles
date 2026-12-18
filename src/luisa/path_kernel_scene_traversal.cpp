@@ -1,7 +1,9 @@
 #include <psycles/luisa/device_execution.h>
 #include "path_kernel_scene_traversal.h"
+#include "path_light_links.h"
 
-#include "curve_ribbon_component.h"
+#include "curve_intersection.h"
+#include "detail/indexed_quad_traversal.h"
 #include "detail/triangle_self_map.h"
 #include "ooc_accel_cache.h"
 #include "path_kernel_curve_primitive.h"
@@ -242,7 +244,7 @@ public:
               Expr<bool> has_transparent_shadow,
               Expr<std::uint32_t> transparent_maximum) noexcept {
     const auto terminate_blocker = [&]() noexcept {
-      if constexpr (std::is_same_v<Candidate, luisa::compute::ProceduralCandidate>) {
+      if constexpr (requires { query_candidate.commit(intersection->distance); }) {
         query_candidate.commit(intersection->distance);
       } else {
         query_candidate.commit();
@@ -268,6 +270,8 @@ public:
       };
     };
   }
+
+  [[nodiscard]] Bool blocked() const noexcept { return _blocked != 0u; }
 
   [[nodiscard]] Var<ShadowIntersectionBatchCall>
   materialize(Expr<float> miss_distance) const noexcept {
@@ -378,7 +382,8 @@ private:
       const TraversalCurveMetadata &curve) const noexcept {
     return load_curve_control_points(
         scene, curve.primitive.instance.bindless_base,
-        curve.primitive.instance.cycles_object_index, curve.segment);
+        curve.primitive.instance.cycles_object_index,
+        curve.primitive.curve_subdivision_level, curve.segment);
   }
 
   [[nodiscard]] UInt resolve_material_flags(
@@ -456,8 +461,20 @@ private:
       return miss;
     }
 
+    std::optional<indexed::Closest> refined;
+    if (scene->indexed_quads) { refined.emplace(); }
     const auto finish = [&](auto &&query) {
       auto hit = query.trace();
+      if (refined) {
+        // Ray queries supply the hardware AABB id for procedural hits.
+        // Recover the exact hit only when this block won the whole query.
+        $if(hit->is_procedural() & (hit->inst == refined->instance) &
+            (hit->prim == refined->block)) {
+          hit->prim = refined->triangle;
+          hit->bary = refined->bary;
+          hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
+        };
+      }
       // CommittedHit identifies a miss through hit_type; its other payload
       // fields are not a portable miss-distance contract (native SPIR-V
       // initializes them to zero). Cycles keeps the original traversal bound
@@ -470,8 +487,8 @@ private:
 
     const bool has_ooc_proxies =
         _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
-    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
-    const auto handle_proxy = [&](luisa::compute::ProceduralCandidate &candidate) {
+    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies || scene->indexed_quads;
+    const auto handle_proxy = [&](auto &candidate) {
       const auto geom = scene->instance_buffer->read(candidate.hit()->inst).geometry_index;
       if (paging) {
         $if(geom >= paging->first_geometry) {
@@ -483,8 +500,8 @@ private:
         $if(slab.hit) { candidate.commit(slab.t_enter); };
       }
     };
-    const auto handle_procedural =
-        [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+    const auto handle_curve_or_proxy =
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           if (_plan.primitives.curves) {
             auto metadata = emit_primitive_metadata(scene, hit->inst);
@@ -512,7 +529,7 @@ private:
                 const auto object_ray = candidate.object_ray();
                 const auto control_points = emit_curve_control_points(scene, curve);
                 const auto intersection =
-                    _ribbons->intersect(object_ray, control_points,
+                    intersect_curve(*_ribbons, scene->curve_models, object_ray, control_points,
                                         curve.primitive.curve_subdivision_level,
                                         probe ? &*probe : nullptr);
                 $if(intersection.valid) {
@@ -530,12 +547,53 @@ private:
           }
         };
 
+    const auto handle_procedural_candidate = [&](auto &candidate) noexcept {
+      if (!refined) {
+        handle_curve_or_proxy(candidate);
+        return;
+      }
+      const auto hit = candidate.hit();
+      const auto instance = scene->traversal_instance_buffer->read(hit->inst);
+      const auto base = instance.cycles_primitive_offset;
+      $if((base & IndexedQuads::tag) != 0u) {
+        Bool found = false;
+        const auto object = instance.cycles_object_index;
+        indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
+            [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &) {
+              const auto prim = base + tri;
+              Bool excluded = source.matches(object, prim);
+              if (has_light_exclusion) { excluded |= light.matches(object, prim); }
+              $if((!excluded) & (t < refined->distance)) {
+                refined->triangle = tri;
+                refined->bary = bary;
+                refined->distance = t;
+                found = true;
+              };
+            });
+        $if(found) {
+          refined->instance = hit->inst;
+          refined->block = hit->prim;
+          candidate.commit(refined->distance);
+        };
+      }
+      $else { handle_curve_or_proxy(candidate); };
+    };
+
+    const auto handle_procedural = [&](auto &c) noexcept {
+      if (has_light_exclusion && scene->has_shadow_links) {
+        $if(!excluded_shadow_instance(*scene, light.object, c.hit()->inst)) {
+          handle_procedural_candidate(c);
+        };
+      } else {
+        handle_procedural_candidate(c);
+      }
+    };
     if (_plan.primitives.triangles &&
         scene->traversal_object_instance_buffer.has_value()) {
       if (!has_light_exclusion) {
         const auto src = resolve_excluded_triangle_identity(scene, source);
         const auto handle_excluded_src =
-            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+            [&](auto &candidate) noexcept {
               const auto hit = candidate.hit();
               $if(!src.matches(hit->inst, hit->prim)) {
                 candidate.commit();
@@ -571,11 +629,13 @@ private:
       const auto src = resolve_excluded_triangle_identity(scene, source);
       const auto dst = resolve_excluded_triangle_identity(scene, light);
       const auto handle_excluded_both =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
-            const auto excluded =
-                src.matches(hit->inst, hit->prim) |
-                dst.matches(hit->inst, hit->prim);
+            Bool excluded = src.matches(hit->inst, hit->prim) |
+                            dst.matches(hit->inst, hit->prim);
+            if (scene->has_shadow_links) {
+              excluded |= excluded_shadow_instance(*scene, light.object, hit->inst);
+            }
             $if(!excluded) { candidate.commit(); };
           };
       if (has_procedural) {
@@ -595,8 +655,8 @@ private:
                (light.primitive != surface_ray::invalid_primitive))
             : (source.primitive != surface_ray::invalid_primitive);
     const auto handle_surface =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
-          $if(!has_any_exclusion) {
+        [&](auto &candidate) noexcept {
+          $if(!has_any_exclusion & !Bool{has_light_exclusion && scene->has_shadow_links}) {
             candidate.commit();
           }
           $else {
@@ -610,7 +670,13 @@ private:
                     ? (matches_surface(*scene, source, object, primitive) |
                        matches_surface(*scene, light, object, primitive))
                     : matches_surface(*scene, source, object, primitive);
-            $if(!excluded) { candidate.commit(); };
+            if (has_light_exclusion && scene->has_shadow_links) {
+              $if(!excluded & !excludes_light_path(*scene, light.object, object, true)) {
+                candidate.commit();
+              };
+            } else {
+              $if(!excluded) { candidate.commit(); };
+            }
           };
         };
 
@@ -660,7 +726,7 @@ private:
       const auto dst = resolve_excluded_triangle_identity(scene, light);
       if (!scene->has_transparent_shadow_materials) {
         const auto handle_opaque_shadow =
-            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+            [&](auto &candidate) noexcept {
               const auto hit = candidate.hit();
               const auto excluded =
                   src.matches(hit->inst, hit->prim) |
@@ -685,7 +751,7 @@ private:
       const auto opacity_words =
           Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
       const auto handle_fast_surface =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
                 src.matches(hit->inst, hit->prim) |
@@ -732,7 +798,7 @@ private:
     }
 
     const auto handle_surface =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           Bool excluded = false;
           std::optional<TraversalPrimitiveMetadata> fallback_metadata;
@@ -797,13 +863,13 @@ private:
         };
     const bool has_ooc_proxies =
         !interval && _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr;
-    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies;
+    const bool has_procedural = _plan.primitives.curves || has_ooc_proxies || scene->indexed_quads;
     std::optional<UInt> ooc_miss_geom;
     if (has_ooc_proxies) {
       ooc_miss_geom.emplace(ooc_invalid_geometry);
     }
     const auto record_ooc_shadow_proxy =
-        [&](luisa::compute::ProceduralCandidate &candidate,
+        [&](auto &candidate,
             Expr<std::uint32_t> inst_idx) noexcept {
           if (!has_ooc_proxies) {
             return;
@@ -817,7 +883,7 @@ private:
                                     *ooc_miss_geom == ooc_invalid_geometry);
           };
         };
-    const auto handle_procedural = [&](luisa::compute::ProceduralCandidate
+    const auto handle_curve_or_proxy = [&](auto
                                            &candidate) noexcept {
       const auto hit = candidate.hit();
       if (_plan.primitives.curves) {
@@ -838,7 +904,7 @@ private:
             const auto object_ray = candidate.object_ray();
             const auto control_points = emit_curve_control_points(scene, curve);
             const auto exact =
-                _ribbons->intersect(object_ray, control_points,
+                intersect_curve(*_ribbons, scene->curve_models, object_ray, control_points,
                                     curve.primitive.curve_subdivision_level,
                                     probe ? &*probe : nullptr);
             $if(exact.valid) {
@@ -871,18 +937,61 @@ private:
       }
     };
 
+    const auto handle_procedural = [&](auto &candidate) noexcept {
+      if (!scene->indexed_quads) {
+        handle_curve_or_proxy(candidate);
+        return;
+      }
+      const auto hit = candidate.hit();
+      const auto metadata = emit_primitive_metadata(scene, hit->inst);
+      const auto base = metadata.instance.cycles_primitive_offset;
+      $if((base & IndexedQuads::tag) != 0u) {
+        const auto object = metadata.instance.cycles_object_index;
+        const auto flags = resolve_material_flags(scene, metadata, 0u);
+        const auto transparent = (flags & material_flag_has_transparent_shadow) != 0u;
+        indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
+            [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &stop) {
+              const auto prim = base + tri;
+              const auto excluded = source.matches(object, prim) | light.matches(object, prim) |
+                                    matches_consumed_triangle(previous_triangle, hit->inst, tri);
+              $if(!excluded) {
+                Var<ShadowIntersectionCall> intersection;
+                intersection->instance = hit->inst;
+                intersection->primitive = tri;
+                intersection->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
+                intersection->distance = t;
+                intersection->barycentric = bary;
+                reducer.reduce(candidate, intersection, transparent, transparent_maximum);
+                stop = reducer.blocked();
+              };
+            });
+      }
+      $else { handle_curve_or_proxy(candidate); };
+    };
+
     const auto within_interval = [&](auto &&handle, auto &candidate) {
+      // Reject excluded blockers before testing opacity, inserting into the
+      // transparent batch, or requesting an otherwise unnecessary OOC BLAS.
+      const auto accept = [&] {
+        if (scene->has_shadow_links) {
+          $if(!excluded_shadow_instance(*scene, light.object, candidate.hit()->inst)) {
+            handle(candidate);
+          };
+        } else {
+          handle(candidate);
+        }
+      };
       if (interval) {
         const auto g = scene->instance_buffer->read(candidate.hit()->inst).geometry_index;
-        $if((g >= interval->first) & (g < interval->end)) { handle(candidate); };
+        $if((g >= interval->first) & (g < interval->end)) { accept(); };
       } else {
-        handle(candidate);
+        accept();
       }
     };
-    const auto surface_in_range = [&](luisa::compute::SurfaceCandidate &c) {
+    const auto surface_in_range = [&](auto &c) {
       within_interval(handle_surface, c);
     };
-    const auto procedural_in_range = [&](luisa::compute::ProceduralCandidate &c) {
+    const auto procedural_in_range = [&](auto &c) {
       if (interval && _plan.primitives.curves && scene->curve_profile) {
         const auto hit = c.hit();
         const auto g = scene->instance_buffer->read(hit->inst).geometry_index;
@@ -935,14 +1044,14 @@ private:
 
   [[nodiscard]] bool can_use_fast_triangle_shadow(
       const std::shared_ptr<LuisaSceneData> &scene) const noexcept {
-    return _plan.primitives.triangles && !_plan.primitives.curves &&
+    return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles && !_plan.primitives.curves &&
            scene->traversal_object_instance_buffer.has_value() &&
            scene->traversal_shadow_opacity_buffer.has_value();
   }
 
   [[nodiscard]] bool can_use_fast_shadow_collect(
       const std::shared_ptr<LuisaSceneData> &scene) const noexcept {
-    return _plan.primitives.triangles &&
+    return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles &&
            (!_plan.primitives.curves || is_cpu_scene(scene)) &&
            scene->traversal_object_instance_buffer.has_value() &&
            scene->traversal_shadow_opacity_buffer.has_value();
@@ -970,7 +1079,7 @@ private:
       }
     };
     const auto handle_ooc_proxy =
-        [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           if (!has_ooc_proxies) {
             return;
           }
@@ -996,7 +1105,7 @@ private:
       }
     };
     const auto terminate_opaque_candidate =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           if (has_ooc_proxies) {
             state->packed_state |= (1u << 5u);
             if (cpu_occluded_shadow) {
@@ -1012,7 +1121,7 @@ private:
       const auto src = resolve_excluded_triangle_identity(scene, source);
       const auto dst = resolve_excluded_triangle_identity(scene, light);
       const auto handle_opaque_shadow =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
                 src.matches(hit->inst, hit->prim) |
@@ -1114,9 +1223,7 @@ private:
             $if(next_total > max_trans) {
               state->packed_state |= (1u << 5u);
               if (cpu_occluded_shadow) {
-                if constexpr (std::is_same_v<
-                                  std::remove_cvref_t<decltype(candidate)>,
-                                  luisa::compute::ProceduralCandidate>) {
+                if constexpr (requires { candidate.commit(hit_dist); }) {
                   candidate.commit(hit_dist);
                 } else {
                   candidate.commit();
@@ -1173,7 +1280,7 @@ private:
         };
 
     const auto handle_transparent_shadow =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           const auto excluded =
               src.matches(hit->inst, hit->prim) |
@@ -1214,7 +1321,7 @@ private:
 
     if (has_curves) {
       const auto handle_procedural_shadow =
-          [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
             $if(curve.primitive.primitive_kind == geometry_kind_curve) {
@@ -1230,7 +1337,7 @@ private:
                 const auto control_points =
                     emit_curve_control_points(scene, curve);
                 const auto exact =
-                    _ribbons->intersect(object_ray, control_points,
+                    intersect_curve(*_ribbons, scene->curve_models, object_ray, control_points,
                                         curve.primitive.curve_subdivision_level,
                                         probe ? &*probe : nullptr);
                 $if(exact.valid) {
@@ -1288,7 +1395,7 @@ private:
 
     $if(max_trans == 0u) {
       const auto handle_zero_trans_shadow =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
                 src.matches(hit->inst, hit->prim) |
@@ -1350,14 +1457,14 @@ private:
     const bool check_ooc_global_ao =
         _plan.ooc_accel_cache && scene->ooc_accel_cache != nullptr &&
         ooc_miss_geometry != nullptr;
-    if (_plan.primitives.triangles && !_plan.primitives.curves &&
+    if (!scene->indexed_quads && _plan.primitives.triangles && !_plan.primitives.curves &&
         scene->traversal_object_instance_buffer.has_value()) {
       Bool occluded = false;
       const auto src = resolve_excluded_triangle_identity(scene, source);
       $if(only_local) {
         if (scene->ambient_occlusion_local_accel) {
           const auto handle_local_ao =
-              [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+              [&](auto &candidate) noexcept {
                 const auto hit = candidate.hit();
                 const auto primary_instance =
                     (*scene->ambient_occlusion_local_accel)
@@ -1379,7 +1486,7 @@ private:
       }
       $else {
         const auto handle_global_ao =
-            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+            [&](auto &candidate) noexcept {
               const auto hit = candidate.hit();
               $if(!src.matches(hit->inst, hit->prim)) {
                 candidate.commit();
@@ -1389,7 +1496,7 @@ private:
         if (check_ooc_global_ao) {
           UInt local_ooc_miss = ooc_invalid_geometry;
           const auto handle_global_ao_ooc_surface =
-              [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+              [&](auto &candidate) noexcept {
                 const auto hit = candidate.hit();
                 $if(!src.matches(hit->inst, hit->prim)) {
                   occluded = true;
@@ -1400,7 +1507,7 @@ private:
                 };
               };
           const auto handle_global_ao_ooc =
-              [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+              [&](auto &candidate) noexcept {
                 const auto hit = candidate.hit();
                 const auto geom_idx =
                     scene->instance_buffer->read(hit->inst).geometry_index;
@@ -1449,7 +1556,7 @@ private:
     }
 
     const auto handle_surface = [&](
-        luisa::compute::SurfaceCandidate &candidate,
+        auto &candidate,
         Expr<std::uint32_t> primary_instance,
         Expr<bool> restrict_to_source_object) noexcept {
           const auto hit = candidate.hit();
@@ -1475,20 +1582,20 @@ private:
           };
         };
     const auto handle_global_surface =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           handle_surface(candidate, hit->inst, false);
         };
     const auto handle_local_surface =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           const auto primary_instance =
               (*scene->ambient_occlusion_local_accel)
                   ->instance_user_id(hit->inst);
           handle_surface(candidate, primary_instance, true);
         };
-    const auto handle_procedural =
-        [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+    const auto handle_curve_or_proxy =
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           if (_plan.primitives.curves) {
             const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
@@ -1502,7 +1609,7 @@ private:
               const auto excluded = source.matches(object, primitive);
               const auto probe = curve_probe(*scene, CurveRibbonProbe::ao, ray, hit, excluded);
               $if(!excluded) {
-                const auto exact = _ribbons->intersect(
+                const auto exact = intersect_curve(*_ribbons, scene->curve_models,
                     candidate.object_ray(),
                     emit_curve_control_points(scene, curve),
                     curve.primitive.curve_subdivision_level,
@@ -1543,6 +1650,27 @@ private:
           }
         };
 
+    const auto handle_procedural = [&](auto &candidate) noexcept {
+      if (!scene->indexed_quads) {
+        handle_curve_or_proxy(candidate);
+        return;
+      }
+      const auto hit = candidate.hit();
+      const auto instance = scene->traversal_instance_buffer->read(hit->inst);
+      const auto base = instance.cycles_primitive_offset;
+      $if((base & IndexedQuads::tag) != 0u) {
+        indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
+            [&](Expr<luisa::uint> tri, Expr<float>, Expr<luisa::float2>, Bool &stop) {
+              $if(!source.matches(instance.cycles_object_index, base + tri)) {
+                occluded = true;
+                stop = true;
+                candidate.terminate();
+              };
+            });
+      }
+      $else { handle_curve_or_proxy(candidate); };
+    };
+
     $if(only_local) {
       if (scene->ambient_occlusion_local_accel) {
         if (is_cpu_scene(scene)) {
@@ -1564,7 +1692,7 @@ private:
     }
     $else {
       const bool has_procedural_global =
-          _plan.primitives.curves || check_ooc_global_ao;
+          _plan.primitives.curves || check_ooc_global_ao || scene->indexed_quads;
       if (_plan.primitives.triangles && has_procedural_global) {
         if (is_cpu_scene(scene)) {
           const auto ignored =
@@ -1655,7 +1783,7 @@ private:
     }
 
     const auto handle_bevel_surface =
-        [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+        [&](auto &candidate) noexcept {
           const auto hit = candidate.hit();
           const auto primary_instance =
               (*scene->ambient_occlusion_local_accel)
@@ -1881,7 +2009,7 @@ public:
     // may have been serviced first, or its geometry evicted before resumption.
     $if((first_geometry == 0u) | scene->ooc_accel_cache->is_resident(first_geometry)) {
       UInt first_missing = ooc_invalid_geometry;
-      const auto probe = [&](luisa::compute::ProceduralCandidate &candidate) {
+      const auto probe = [&](auto &candidate) {
         const auto inst = candidate.hit()->inst;
         const auto visit_proxy = [&] {
           const auto g = scene->instance_buffer->read(inst).geometry_index;
@@ -1890,13 +2018,17 @@ public:
             $if(slab.hit) { first_missing = g; };
           };
         };
-        if (_plan.primitives.curves) {
+        if (_plan.primitives.curves || scene->indexed_quads) {
           const auto metadata = emit_primitive_metadata(scene, inst);
           if (scene->curve_profile) {
             static_cast<void>(curve_probe(*scene, CurveRibbonProbe::shadow, ray, candidate.hit(),
                 metadata.primitive_kind == geometry_kind_curve, CurveRibbonProbe::proxy_probe));
           }
-          $if(metadata.primitive_kind != geometry_kind_curve) { visit_proxy(); };
+          Bool proxy = metadata.primitive_kind != geometry_kind_curve;
+          if (scene->indexed_quads) {
+            proxy &= (metadata.instance.cycles_primitive_offset & IndexedQuads::tag) == 0u;
+          }
+          $if(proxy) { visit_proxy(); };
         } else {
           visit_proxy();
         }
@@ -1998,7 +2130,7 @@ public:
             }
           };
       const auto handle_ooc_proxy =
-          [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             if (!has_ooc_proxies) {
               return;
             }
@@ -2024,7 +2156,7 @@ public:
       // Commit only confirmed blockers before terminating traversal. Retain
       // the decision separately: a terminated query need not expose its hit.
       const auto commit_and_terminate_summary =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             packed_state |= (1u << 5u);
             candidate.commit();
             candidate.terminate();
@@ -2046,7 +2178,7 @@ public:
           Expr<Buffer<luisa::uint>>{*scene->traversal_shadow_opacity_buffer};
       if (bounded_by_capacity) {
         const auto handle_bounded_summary =
-            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+            [&](auto &candidate) noexcept {
               const auto hit = candidate.hit();
               const auto excluded =
                   src.matches(hit->inst, hit->prim) |
@@ -2122,7 +2254,7 @@ public:
 
       Float max_dist = ray->t_max();
       const auto handle_transparent_summary =
-          [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+          [&](auto &candidate) noexcept {
             const auto hit = candidate.hit();
             const auto excluded =
                 src.matches(hit->inst, hit->prim) |

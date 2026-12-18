@@ -397,6 +397,11 @@ struct SurfaceAttributeBuffers {
   luisa::float3 rec709_to_r{1.0f, 0.0f, 0.0f};
   luisa::float3 rec709_to_g{0.0f, 1.0f, 0.0f};
   luisa::float3 rec709_to_b{0.0f, 0.0f, 1.0f};
+  // Null for ordinary indices. The optional directory is shared with shader IDs.
+  const luisa::compute::Buffer<std::uint32_t> *triangle_directory{};
+  bool packed_float{};
+  bool packed_float2{};
+  bool packed_float3{};
 };
 
 struct NormalMapUsage {
@@ -863,11 +868,19 @@ struct ChiangHairParam {
   luisa::compute::Float eta;
   luisa::compute::Float m0_roughness;
   luisa::compute::Float h;
+  luisa::compute::UInt tint_slot{0u};
+};
+
+struct ChiangHairTints {
+  luisa::compute::Float3 reflection;
+  luisa::compute::Float3 transmission;
+  luisa::compute::Float3 secondary;
 };
 
 struct ChiangHairClosure {
   ShaderClosureCommon common;
   ChiangHairParam param;
+  std::optional<ChiangHairTints> tints{};
 };
 
 /* Typed projections of Cycles 5.2.1
@@ -924,6 +937,8 @@ enum class MicrofacetFresnel : std::uint32_t {
   conductor = 3u,
   generalized_schlick = 4u,
   f82_tint = 5u,
+  // Reflection-only generalized Schlick with directional GGX compensation.
+  turquin_schlick = 6u,
 };
 
 struct FresnelThinFilm {
@@ -997,7 +1012,7 @@ struct MicrofacetF82TintClosure {
  * pool-slot indices. Only initialized fields of live records are observable. */
 class ClosurePool final {
 public:
-  enum class ExtraPayload { microfacet, huang_hair };
+  enum class ExtraPayload { microfacet, huang_hair, chiang_tints };
 
   struct Allocation {
     luisa::compute::UInt index;
@@ -1123,6 +1138,8 @@ public:
                             const RayPortalParam &param) noexcept;
   void set_hair_param(luisa::compute::Expr<std::uint32_t> index,
                       const HairParam &param) noexcept;
+  void set_chiang_hair_tints(luisa::compute::Expr<std::uint32_t> index,
+                             const ChiangHairTints &tints) noexcept;
   void set_chiang_hair_param(luisa::compute::Expr<std::uint32_t> index,
                              const ChiangHairParam &param) noexcept;
   void set_huang_hair(luisa::compute::Expr<std::uint32_t> index,

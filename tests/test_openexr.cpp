@@ -1,4 +1,5 @@
 #include <psycles/io/image.h>
+#include "native_exr_fixture.h"
 
 #include <OpenImageIO/imageio.h>
 
@@ -27,6 +28,33 @@ void require(bool condition, std::string_view message) {
 int main() {
     using psycles::contract::PassKind;
     using psycles::io::PassImage;
+
+    {
+        const psycles::tests::NativeExrFixture native;
+        const psycles::tests::NativeExrFixture single(false);
+        psycles::io::ProbedImageInfo info{};
+        std::vector<psycles::io::DecodedImageRgba> levels;
+        std::string error;
+        require(psycles::io::probe_exr_file(single.path, info, &error) &&
+                    info.width == 64 && info.height == 64 && info.native_mip_count == 0,
+                "single-level EXR must retain generated mip behavior");
+        require(psycles::io::probe_exr_file(native.path, info, &error) &&
+                    info.native_mip_count == 7 && info.bit_depth == 16 && info.has_alpha,
+                "tiled EXR metadata probe missed native levels");
+        require(psycles::io::read_exr_native_mips(native.path, info, levels, &error) &&
+                    levels.size() == 7 && levels.front().float_pixels.front() == 0.f,
+                "EXR base or native levels missing");
+        for (std::size_t i = 1; i < levels.size(); ++i) {
+            const auto &level = levels[i];
+            require(level.width == (64u >> i) && level.height == (64u >> i) &&
+                        level.float_pixels.size() == 4u * level.width * level.height &&
+                        level.float_pixels.front() == 0.75f && level.float_pixels.back() == 0.5f,
+                    "incorrect EXR mip, channel count or orientation");
+        }
+        require(!psycles::io::read_exr_native_mips(single.path, info, levels, &error) &&
+                    levels.empty() && !error.empty(),
+                "changed or partial EXR chain was published");
+    }
 
     const std::vector images{
         PassImage{

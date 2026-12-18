@@ -1,3 +1,5 @@
+#include "detail/indexed_quad_access.h"
+#include "path_kernel_cylinder_light.h"
 #include "path_kernel_builder.h"
 #include <psycles/luisa/device_execution.h>
 #include "cycles_shader_identity.h"
@@ -175,7 +177,9 @@ class ClosestEventStageImpl final
                                         light.axis_z,
                                         ellipse,
                                         light.area,
-                                        normalize_power);
+                                        normalize_power,
+                                        camera_path & ((light.flags &
+                                            light_flag_opaque_to_camera) != 0u));
                                 $if(candidate.valid) {
                                     light_hit = true;
                                     event_distance = candidate.distance;
@@ -297,25 +301,47 @@ class ClosestEventStageImpl final
                                 };
                             };
                             $if(eligible) {
-                                if (has_area && has_point_or_spot) {
-                                    $if(light.type ==
-                                        static_cast<std::uint32_t>(
-                                            LightType::area)) {
+                                auto emit_other = [&]() {
+                                    if (has_area && has_point_or_spot) {
+                                        $if(light.type ==
+                                            static_cast<std::uint32_t>(
+                                                LightType::area)) {
+                                            emit_area();
+                                        }
+                                        $elif((light.type ==
+                                               static_cast<std::uint32_t>(
+                                                   LightType::point)) |
+                                              (light.type ==
+                                               static_cast<std::uint32_t>(
+                                                   LightType::spot))) {
+                                            emit_point_spot();
+                                        };
+                                    } else if (has_area) {
                                         emit_area();
-                                    }
-                                    $elif((light.type ==
-                                           static_cast<std::uint32_t>(
-                                               LightType::point)) |
-                                          (light.type ==
-                                           static_cast<std::uint32_t>(
-                                               LightType::spot))) {
+                                    } else if (has_point_or_spot) {
                                         emit_point_spot();
-                                    };
-                                } else if (has_area) {
-                                    emit_area();
-                                } else if (has_point_or_spot) {
-                                    emit_point_spot();
+                                    }
+                                };
+                                if ((type_mask & cylinder_light::bit) != 0u) {
+                                    $if(light.type == cylinder_light::type) {
+                                        const auto candidate = cylinder_light::intersect(
+                                            light, ray_origin, ray_direction, ray_t_min, event_distance);
+                                        $if(candidate.valid) {
+                                            light_hit = true;
+                                            event_distance = candidate.distance;
+                                            light_hit_index = light_index;
+                                            light_hit_position = candidate.position;
+                                            light_hit_normal = candidate.normal;
+                                            light_hit_uv = candidate.uv;
+                                            light_hit_pdf = candidate.conditional_pdf;
+                                            light_hit_evaluation_factor = candidate.evaluation_factor;
+                                        };
+                                    }
+                                    $else { emit_other(); };
+                                } else {
+                                    emit_other();
                                 }
+
                             };
                         };
                     };
@@ -382,7 +408,7 @@ class ClosestEventStageImpl final
                         .shader_id.cast<std::uint32_t>();
                 };
                 const auto resolve_triangle_shader = [&] {
-                    return native.triangle_shader_buffer->read(
+                    return indexed::shader(*scene,
                         instance.cycles_primitive_offset + bounce.hit->prim);
                 };
                 UInt raw_shader = 0u;

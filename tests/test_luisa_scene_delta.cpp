@@ -140,6 +140,14 @@ int main(int argc, char **argv) {
                             : LuisaPathScheduler::wavefront_staged;
     options.wavefront_frame_capacity = 4096u;
     options.tuning.dynamic_material_parameters = true;
+    // Also exercise mapped shading-instance writes during transform deltas
+    // with --ooc and PSYCLES_OOC_LOCAL_INSTANCE_LIMIT_MIB=0.
+    if (argc > 2 && std::string{argv[2]} == "--ooc") {
+        options.ooc_accel_cache.enabled = true;
+        options.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::memory;
+        options.ooc_accel_cache.gpu_budget_bytes = 128ull << 20u;
+        options.ooc_accel_cache.initial_resident_limit = 16u;
+    }
     LuisaPathTracerBackend renderer{std::move(device), options};
 
     const MaterialId panel_mat{1u};
@@ -404,8 +412,45 @@ int main(int argc, char **argv) {
         const auto st_struct = compute_stats(img_struct);
         expect(st_struct.mean_b > 0.05,
                "post-structural render should stay valid and lit");
+
+        // A session created without link tables must handle a change in
+        // shadow policy, and restoring it must reproduce the original frame.
+        const auto original = db.snapshot().lights.at(key_light);
+        for (const bool cast : {false, true}) {
+            auto lamp = original;
+            lamp.cast_shadow = cast;
+            SceneDelta update{.base_revision = db.snapshot().revision};
+            update.emplace<UpsertLight>(key_light, lamp);
+            const auto change = db.apply(update);
+            expect(change.committed, "shadow switch delta commit failed");
+            const auto result = compiled.scene->apply_delta(db.snapshot(), update, change.changes);
+            expect(result.updated, "shadow switch delta failed");
+            const auto builds = session->executor_build_count();
+            session->reset(settings);
+            expect(session->executor_build_count() > builds,
+                   "shadow switch left the previous light link specialization active");
+            const auto next = render_frame(*session, settings);
+            if (cast) {
+                expect(mean_abs_diff(img_struct, next) < 1.e-5,
+                       "restoring light visibility did not restore the frame");
+            }
+        }
     }
 
+    // The second record keeps its position and payload but changes identity.
+    // It cannot be treated as an unchanged instance or a transform update.
+    {
+        auto same_floor = db.snapshot().instances.at(floor_inst);
+        SceneDelta replace{.base_revision = db.snapshot().revision};
+        replace.emplace<RemoveInstance>(floor_inst);
+        replace.emplace<UpsertInstance>(InstanceId{101u}, same_floor);
+        const auto applied = db.apply(replace);
+        expect(applied.committed, "same-count instance replacement failed");
+        const auto result = compiled.scene->apply_delta(
+            db.snapshot(), replace, applied.changes);
+        expect(result.updated && result.blas_rebuilt && result.tlas_rebuilt,
+               "same-count instance replacement reused stale placement IDs");
+    }
     std::cout << "test_luisa_scene_delta(" << backend << "): PASS\n";
     return 0;
 }

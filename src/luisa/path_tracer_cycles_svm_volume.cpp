@@ -45,7 +45,7 @@ Bool evaluate_cycles_svm_volume_entry(
     $if(sd.object != svm::object_none) {
       sd.object_flag |= scene->cycles_svm->objects->object_flag_buffer->read(sd.object);
       if (shadow) {
-        const auto object = scene->cycles_svm->objects->object_buffer->read(sd.object);
+        const auto object = scene->cycles_svm->objects->read_object(sd.object);
         visible = (object.visibility & state.visibility) != 0u;
       }
     };
@@ -53,7 +53,7 @@ Bool evaluate_cycles_svm_volume_entry(
       const auto identity = make_float4x4(1.0f);
       luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
       $if(sd.object != svm::object_none) {
-        const auto object = scene->cycles_svm->objects->object_buffer->read(sd.object);
+        const auto object = scene->cycles_svm->objects->read_object(sd.object);
         const auto unpack = [](Var<abi::PackedTransform> t) {
           return svm::detail::transform_from_rows(
               make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
@@ -276,7 +276,7 @@ UInt PathCyclesSvmVolumeShader::shader_flags(const VolumeStackEntry &entry) cons
 Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
   Float density = 1.0f;
   $if(entry.object != svm::object_none) {
-    density = _scene->cycles_svm->objects->object_buffer->read(entry.object).volume_density;
+    density = _scene->cycles_svm->objects->read_object(entry.object).volume_density;
   };
   return density;
 }
@@ -285,7 +285,7 @@ luisa::compute::Float4x4 PathCyclesSvmVolumeShader::object_transform(
     const VolumeStackEntry &entry, bool inverse) const noexcept {
   luisa::compute::Float4x4 result = make_float4x4(1.0f);
   $if(entry.object != svm::object_none) {
-    const auto object = _scene->cycles_svm->objects->object_buffer->read(entry.object);
+    const auto object = _scene->cycles_svm->objects->read_object(entry.object);
     const auto t = inverse ? object.itfm : object.tfm;
     result = svm::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),

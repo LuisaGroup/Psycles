@@ -4,6 +4,7 @@
 
 #include "ooc_accel_cache.h"
 #include "detail/cache_queue_trace.h"
+#include "detail/geometry_residency_plan.h"
 
 #include "path_tracer_internal.h"
 
@@ -397,6 +398,7 @@ struct OocAccelCache::Impl {
 
     OocGeometryPin pin{OocGeometryPin::none};
     bool resident{false};
+    bool external{false};
     bool ever_evicted{false};
     std::uint64_t last_loaded_step{0ull};
     std::uint64_t last_used_step{0ull};
@@ -786,6 +788,15 @@ struct OocAccelCache::Impl {
                    "OOC geometry index out of bounds.");
       auto &entry = geometries[init.geometry_index];
       entry.geometry_index = init.geometry_index;
+      if (init.external) {
+        // Preserve resource indices without creating, counting or paging a
+        // second (and geometrically wrong) mesh BLAS for the control cage.
+        entry.external = true;
+        entry.resident = true;
+        resident_flags_host[init.geometry_index] = 1u;
+        --stats.total_geometries;
+        continue;
+      }
       entry.vertex_count = init.vertex_count;
       entry.triangle_count = init.triangle_count;
       entry.use_cycles_intersection_positions =
@@ -1117,6 +1128,7 @@ struct OocAccelCache::Impl {
     // Pack hits, single-file hits and new exports share the same accounting.
     // Preserve unpacked_as_size for the on-disk index and native validation.
     for (auto &entry : geometries) {
+      if (entry.external) { continue; }
       const auto charge = ooc_blas_charge(entry.unpacked_as_size, stats.blas_allocation_alignment);
       if (!charge || *charge > UINT64_MAX - stats.total_charged_blas_bytes) {
         throw std::overflow_error{"OOC BLAS allocation size overflow"};
@@ -1547,7 +1559,7 @@ struct OocAccelCache::Impl {
     const auto t0 = std::chrono::steady_clock::now();
     luisa::compute::CommandList cmds;
     if (rebuild_main) {
-      cmds << scene->accel.build(luisa::compute::Accel::BuildRequest::FORCE_BUILD);
+      scene->accel.append_rebuilds(cmds);
       ++stats.tlas_rebuilds;
     }
     if (rebuild_ao && scene->ambient_occlusion_local_accel) {
@@ -1560,10 +1572,8 @@ struct OocAccelCache::Impl {
 
   [[nodiscard]] bool can_admit_all_with_host_backing(
       LuisaSceneData &target_scene) const noexcept {
-    const char *setting = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
-    if (!setting || std::string_view{setting} != "1") {
-      return false;
-    }
+    // Both automatic and explicitly requested placement use the same
+    // allocations. Disabled or unsupported placement contributes no bytes.
     const auto *geometry = target_scene.cycles_svm
                                ? target_scene.cycles_svm->geometry.get()
                                : nullptr;
@@ -1591,9 +1601,8 @@ struct OocAccelCache::Impl {
     // yet to be allocated. Reserve space for them on top of the OS guard.
     const auto scene_reserve = target_scene.ooc_post_geometry_reserve;
     const bool admit = budget && usage &&
-                       credit_needed <= geometry->host_backing_credit &&
-                       headroom >= scene_reserve &&
-                       incoming <= headroom - scene_reserve;
+                       fits_resident_blas(credit_needed, geometry->host_backing_credit,
+                                          incoming, headroom, scene_reserve);
     LUISA_INFO("OocAccelCache: host_backed_bytes={} credit_granted_bytes={} credit_needed_bytes={} "
                "incoming_blas_bytes={} os_usage_bytes={} os_budget_bytes={} "
                "os_cap_bytes={} scene_reserve_bytes={} admit_all={}",
@@ -1615,6 +1624,7 @@ struct OocAccelCache::Impl {
 
     stats.required_resident_geometries = 0u;
     for (auto &entry : geometries) {
+      if (entry.external) { continue; }
       if (entry.pin == OocGeometryPin::required ||
           (options.pin_auxiliary_geometries && entry.pin == OocGeometryPin::auxiliary)) {
         if (entry.pin == OocGeometryPin::required) {
@@ -1674,6 +1684,7 @@ struct OocAccelCache::Impl {
         stats.resident_blas_bytes == stats.total_charged_blas_bytes &&
         std::all_of(geometries.begin(), geometries.end(), [&](const auto &entry) {
           const auto g = entry.geometry_index;
+          if (entry.external) { return true; }
           return entry.resident && g < resident_flags_host.size() &&
                  resident_flags_host[g] != 0u && g < target_scene.geometries.size() &&
                  target_scene.geometries[g].mesh;
@@ -1885,7 +1896,7 @@ struct OocAccelCache::Impl {
       double best_score = -1.0;
       for (std::size_t g = 0u; g < geometries.size(); ++g) {
         const auto &cand = geometries[g];
-        if (!cand.resident || chosen_victim[g] || demanded_now[g] ||
+        if (cand.external || !cand.resident || chosen_victim[g] || demanded_now[g] ||
             cand.pin == OocGeometryPin::required) {
           continue;
         }

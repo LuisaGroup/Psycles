@@ -1,4 +1,5 @@
 #include "scene_geometry_upload.h"
+#include "../detail/indexed_quads.h"
 #include "../detail/triangle_self_aliases.h"
 #include "../detail/triangle_self_map.h"
 
@@ -20,7 +21,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -52,6 +52,11 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     mesh_entries.reserve(snapshot.geometries.size());
     CyclesPrimitiveIntervalResolver cycles_primitive_intervals;
     for (const auto &[geometry_id, geometry] : snapshot.geometries) {
+        if (geometry.refinement && (geometry.material_slots.size() != 1 ||
+                                    geometry.uses_adaptive_subdivision || !geometry.volume_grids.empty())) {
+            diagnose(state.diagnostics, "Indexed refinement needs a static, single-material surface.");
+            return false;
+        }
         if (geometry.positions.empty() || geometry.triangles.empty()) {
             diagnose(
                 state.diagnostics,
@@ -225,8 +230,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
         upload.attributes.reserve(
             geometry.color_attributes.size() +
-            geometry.uv_layers.size() +
-            geometry.uv_tangent_layers.size() * 2u +
+            geometry.uv_layers.size() * 3u +
             (pointiness_values.empty() ? 0u : 1u));
         if (!pointiness_values.empty()) {
             auto &attribute = upload.attributes.emplace_back();
@@ -252,59 +256,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     value.x, value.y, value.z, value.w));
             }
         }
-        std::map<std::string, std::size_t, std::less<>> uv_attribute_indices;
-        for (const auto &[name, source] : geometry.uv_layers) {
-            const auto id = contract::uv_attribute_id(name);
-            if (!geometry_attribute_residency.contains(id)) {
-                continue;
-            }
-            uv_attribute_indices.emplace(name, upload.attributes.size());
-            auto &attribute = upload.attributes.emplace_back();
-            attribute.id = id;
-            attribute.domain = encode_attribute_domain(source.domain);
-            attribute.values.reserve(source.values.size());
-            for (const auto value : source.values) {
-                attribute.values.emplace_back(
-                    luisa::make_float4(value.x, value.y, 0.0f, 0.0f));
-            }
-        }
-        for (const auto &[name, source] : geometry.uv_tangent_layers) {
-            const auto tangent_id = contract::uv_tangent_attribute_id(name);
-            const auto undisplaced_tangent_id =
-                contract::uv_undisplaced_tangent_attribute_id(name);
-            const auto retain_tangent =
-                geometry_attribute_residency.contains(tangent_id);
-            const auto retain_undisplaced =
-                geometry_attribute_residency.contains(undisplaced_tangent_id);
-            if (!retain_tangent && !retain_undisplaced) {
-                continue;
-            }
-            const auto uv = uv_attribute_indices.find(name);
-            if (uv == uv_attribute_indices.end()) {
-                diags.emplace_back(
-                    "Geometry '" + geometry.name +
-                    "' has a named tangent layer without its UV layer.");
-                break;
-            }
-            std::optional<std::size_t> tangent_index;
-            if (retain_tangent) {
-                tangent_index = upload.attributes.size();
-                auto &attribute = upload.attributes.emplace_back();
-                attribute.id = tangent_id;
-                attribute.domain = encode_attribute_domain(source.domain);
-            }
-            std::optional<std::size_t> undisplaced_index;
-            if (retain_undisplaced) {
-                undisplaced_index = upload.attributes.size();
-                auto &undisplaced = upload.attributes.emplace_back();
-                undisplaced.id = undisplaced_tangent_id;
-                undisplaced.domain = encode_attribute_domain(source.domain);
-            }
-            upload.uv_tangent_layers.emplace_back(UvTangentLayerUpload{
-                .uv_attribute_index = uv->second,
-                .tangent_attribute_index = tangent_index,
-                .undisplaced_tangent_attribute_index = undisplaced_index});
-        }
+        append_cycles_named_uv_layers(
+            upload, geometry, geometry_attribute_residency, diags);
         upload.triangles.reserve(geometry.triangles.size());
         upload.triangle_material_slots.reserve(geometry.triangles.size());
         upload.triangle_random_per_island.reserve(geometry.triangles.size());
@@ -598,7 +551,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     data->device.create_buffer<luisa::float3>(
                         upload.cycles_intersection_positions.size()));
             }
-            if (!ooc_cache) {
+            if (!ooc_cache && !geometry.refinement) {
                 resource.mesh = data->device.create_mesh(
                     (apply_static_mesh_bvh &&
                      resource.cycles_intersection_positions)
@@ -680,6 +633,11 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         inits.resize(data->geometries.size());
         psycles::parallel_for(
             data->geometries.size(), [&](std::size_t g) {
+                if (mesh_entries[g].geometry->refinement) {
+                    inits[g].geometry_index = static_cast<std::uint32_t>(g);
+                    inits[g].external = true;
+                    return;
+                }
                 const auto &up = state.uploads[g];
                 const bool use_cycles_pos =
                     apply_static_mesh_bvh &&
@@ -730,7 +688,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     continue;
                 }
                 const auto g = state.geometry_indices.at(geom_id);
-                if (ooc_cache->has_archive(g)) {
+                if (mesh_entries[entry_idx].geometry->refinement || ooc_cache->has_archive(g)) {
                     continue;
                 }
                 const auto &up = state.uploads[g];
@@ -799,6 +757,17 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         run_ooc_build_and_archive();
     }
 
+    if (data->indexed_quads) {
+        try {
+            upload_indexed_quads(state, snapshot);
+        } catch (const std::exception &e) {
+            diagnose(state.diagnostics, std::string{"Indexed quad upload failed: "} + e.what());
+            return false;
+        }
+        reset_upload_stream();
+        trace_vram(data->device, "indexed_quads_uploaded", nullptr);
+    }
+
     state.curve_upload = CurveSceneUploadComponent{}.upload(
         data,
         snapshot,
@@ -846,7 +815,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     psycles::parallel_for(mesh_entries.size(), [&](std::size_t i) {
         // Explicit primitive intervals preserve the source renderer's per-face
         // identity. Coincident layers may shade and shadow each other.
-        if (contract::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
+        if (mesh_entries[i].geometry->refinement ||
+            contract::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
         const auto &mesh = state.uploads[i];
         aliases[i] = build_triangle_self_aliases(mesh.positions, mesh.triangles,
                                                   mesh.triangle_material_slots);

@@ -195,8 +195,7 @@ class CameraVolumeStackComponentImpl final
                             probe,
                             {.visibility_mask = visibility})
                         .on_surface_candidate(
-                            [&](luisa::compute::SurfaceCandidate
-                                    &candidate) noexcept {
+                            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
                                 const auto candidate_hit = candidate.hit();
                                 auto accept = !surface_ray::same_primitive(
                                     candidate_hit->inst,
@@ -221,9 +220,7 @@ class CameraVolumeStackComponentImpl final
                         {.visibility_mask =
                              visibility})
                     .on_surface_candidate(
-                        [&](luisa::compute::
-                                SurfaceCandidate
-                                    &candidate) noexcept {
+                        [&](auto &candidate) noexcept {
                             const auto candidate_hit =
                                 candidate.hit();
                             const auto distinct =
@@ -250,9 +247,7 @@ class CameraVolumeStackComponentImpl final
                             };
                         })
                     .on_procedural_candidate(
-                        [](luisa::compute::
-                               ProceduralCandidate
-                                   &) noexcept {})
+                        [](auto &) noexcept {})
                     .trace();
             }();
             $if(hit->miss()) {

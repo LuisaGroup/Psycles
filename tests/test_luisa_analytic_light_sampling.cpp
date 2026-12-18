@@ -2,6 +2,8 @@
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_light.h>
 #include "luisa_light_parameter_constants.h"
+#include "../src/luisa/cylinder_light_geometry.h"
+#include "../src/luisa/path_kernel_cylinder_light.h"
 
 #include <algorithm>
 #include <array>
@@ -57,6 +59,81 @@ constexpr std::array point_cases{
                             std::abs(static_cast<double>(actual)));
 }
 
+[[nodiscard]] bool check_cylinder(Device &device, Stream &stream) {
+    namespace cyl = psycles::luisa_backend::detail::cylinder_light;
+    using psycles::luisa_backend::detail::LightGpu;
+    std::array<LightGpu, 2> lights{};
+    for (auto &l : lights) {
+        l.type = cyl::type;
+        l.axis_x = luisa::make_float3(1.f, 0.f, 0.f);
+        l.axis_y = luisa::make_float3(0.f, 1.f, 0.f);
+        l.axis_z = luisa::make_float3(0.f, 0.f, 1.f);
+        l.size_u = 2.0f;
+        l.size_v = 0.5f;
+        l.radius = 0.25f;
+    }
+    lights[1].axis_y = luisa::make_float3(0.6f, 0.8f, 0.0f);
+    lights[1].axis_z.z = -1.0f;
+    constexpr double tau = 6.283185307179586;
+    for (unsigned i = 0u; i < 2u; ++i) {
+        double expected_area = 0.0;
+        for (unsigned j = 0u; j < 4096u; ++j) {
+            const double phi = tau * (j + 0.5) / 4096.0;
+            expected_area += std::hypot((i ? 0.4 : 0.5) * std::sin(phi),
+                                        0.25 * std::cos(phi)) * tau * 2.0 / 4096.0;
+        }
+        if (!approximately_equal(cyl::side_area(lights[i]), expected_area)) return false;
+    }
+    Kernel1D evaluate = [](BufferVar<LightGpu> input, BufferFloat4 out) {
+        const auto index = dispatch_x();
+        const auto lamp = input.read(index);
+        const auto dir = make_float3(0.0f, -1.0f, 0.0f);
+        const auto point = make_float3(0.0f, 2.0f, 0.0f);
+        const auto front = cyl::intersect(lamp, point, dir, 0.0f, 10.0f);
+        const auto from_inside = cyl::intersect(lamp, make_float3(0.f), dir, 0.0f, 10.0f);
+        const auto end = cyl::intersect(lamp, make_float3(2.f, 0.f, 0.f),
+                                       make_float3(-1.f, 0.f, 0.f), 0.0f, 10.0f);
+        const auto outside = cyl::intersect(lamp, make_float3(2.f, 2.f, 0.f),
+                                           dir, 0.0f, 10.0f);
+        const auto clipped = cyl::intersect(lamp, point, dir, 0.0f, 1.0f);
+        const auto back = cyl::sample(lamp, point, make_float2(0.5f));
+        const auto ok = front.valid & !from_inside.valid & !end.valid &
+                        !outside.valid & !clipped.valid & !back.valid;
+        out->write(index * 2u, make_float4(front.distance, front.conditional_pdf,
+                                           front.normal.y, select(0.f, 1.f, ok)));
+        const auto reference = make_float3(0.0f, 2.0f, select(2.f, -2.f, index != 0u));
+        const auto s = cyl::sample(lamp, reference, make_float2(0.375f, 0.125f));
+        const auto h = cyl::intersect(lamp, reference, s.direction, 0.f, 10.f);
+        out->write(index * 2u + 1u,
+                   make_float4(select(0.f, 1.f, s.valid & h.valid),
+                               h.conditional_pdf / max(s.conditional_pdf, 1.e-20f),
+                               length(h.normal - s.normal), length(h.uv - s.uv)));
+    };
+    auto shader = device.compile(evaluate, ShaderOption{.enable_cache = false,
+                                                        .enable_fast_math = false});
+    auto input = device.create_buffer<LightGpu>(lights.size());
+    auto output = device.create_buffer<luisa::float4>(4u);
+    std::array<luisa::float4, 4> result{};
+    stream << input.copy_from(lights.data()) << shader(input, output).dispatch(2u)
+           << output.copy_to(result.data()) << synchronize();
+    for (unsigned i = 0u; i < 2u; ++i) {
+        const auto &f = result[2u * i];
+        const auto &r = result[2u * i + 1u];
+        const double t = i ? 1.6 : 1.5;
+        if (f.w != 1.f || !approximately_equal(f.x, t) ||
+            !approximately_equal(f.y, t * t / (0.5 * tau)) ||
+            !approximately_equal(f.z, 1.0) || r.x != 1.f ||
+            !approximately_equal(r.y, 1.0, 1.e-4) ||
+            !(r.z < 1.e-4f && r.w < 1.e-4f)) {
+            std::cerr << "Cylinder case " << i << " hit " << f.w << " t " << f.x
+                      << " PDF " << f.y << " normal " << f.z << " reciprocity "
+                      << r.x << " " << r.y << " " << r.z << " " << r.w << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
 }// namespace
 
 int main(int argc, char **argv) {
@@ -65,6 +142,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
+    if (!check_cylinder(device, stream)) return EXIT_FAILURE;
     auto input =
         device.create_buffer<luisa::float4>(
             point_cases.size());

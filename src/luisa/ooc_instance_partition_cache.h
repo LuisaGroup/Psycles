@@ -175,6 +175,9 @@ public:
       luisa::vector<OocInstancePartitionTemplateInit> templates,
       std::shared_ptr<const struct TriangleSelfMap> triangle_self_map = {});
   ~OocInstancePartitionCache() noexcept;
+  // Only used when generating a linked shadow traversal. A structural
+  // scene update can move the cache to a different owning scene.
+  void bind_shadow_scene(std::weak_ptr<const struct LuisaSceneData> owner) noexcept;
 
   [[nodiscard]] std::uint32_t cell_count() const noexcept;
   [[nodiscard]] RaySpatialGrid ray_spatial_grid() const noexcept;
@@ -229,7 +232,8 @@ public:
       luisa::compute::Expr<luisa::uint> source_object,
       luisa::compute::Expr<luisa::uint> source_primitive,
       luisa::compute::UInt4 &tested_lo,
-      luisa::compute::UInt4 &tested_hi) const noexcept;
+      luisa::compute::UInt4 &tested_hi,
+      luisa::compute::Expr<luisa::uint> light_object = ~0u) const noexcept;
 
   void emit_trace_shadow_any_blocking(
       const luisa::compute::Var<luisa::compute::Ray> &ray,
@@ -238,7 +242,8 @@ public:
       luisa::compute::Expr<luisa::uint> source_primitive,
       luisa::compute::Bool &occluded,
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
-          &part_wait_resident) const noexcept;
+          &part_wait_resident,
+      luisa::compute::Expr<luisa::uint> light_object = ~0u) const noexcept;
 
   [[nodiscard]] std::function<luisa::unique_ptr<
       luisa::compute::coro::WavefrontCoroSchedulerExtensionHandler>(

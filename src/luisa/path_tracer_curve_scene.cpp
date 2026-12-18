@@ -1,7 +1,8 @@
 #include "path_tracer_curve_scene.h"
 #include <psycles/luisa/device_execution.h>
 
-#include "curve_ribbon_component.h"
+#include "curve_intersection.h"
+#include "detail/curve_bezier_controls.h"
 #include "detail/curve_blas_stats.h"
 #include "detail/curve_bspline_bounds.h"
 #include "path_tracer_scene_geometry.h"
@@ -78,11 +79,19 @@ catmull_rom_bounds(const std::array<float, 4u> &control) noexcept {
 [[nodiscard]] luisa::compute::AABB
 segment_bounds(const contract::CurveGeometryDesc &geometry,
                const CurveSegmentGpu &segment, CurveBounds mode) noexcept {
-  const auto &p0 = geometry.keys[curve_segment_key_before(segment)];
+  auto p0 = geometry.keys[curve_segment_key_before(segment)];
   const auto &p1 = geometry.keys[segment.key_begin];
   const auto &p2 = geometry.keys[curve_segment_key_end(segment)];
-  const auto &p3 = geometry.keys[curve_segment_key_after(segment)];
-  if (geometry.basis == contract::CurveBasis::bspline) {
+  auto p3 = geometry.keys[curve_segment_key_after(segment)];
+  if (geometry.basis == contract::CurveBasis::bezier_spans) {
+    p0 = cardinal_exterior(p0, p1, p2);
+    p3 = cardinal_exterior(p3, p2, p1);
+  }
+  if (geometry.linear_radii) {
+    p0.w = 2.f * p1.w - p2.w;
+    p3.w = 2.f * p2.w - p1.w;
+  }
+  if (contract::curve_basis_is_bspline(geometry.basis)) {
     if (mode != CurveBounds::control) {
       return bspline_bezier_bounds(p0, p1, p2, p3, mode == CurveBounds::guarded);
     }
@@ -98,6 +107,20 @@ segment_bounds(const contract::CurveGeometryDesc &geometry,
                 {std::max(std::max(p0.x, p1.x), std::max(p2.x, p3.x)) + extent,
                  std::max(std::max(p0.y, p1.y), std::max(p2.y, p3.y)) + extent,
                  std::max(std::max(p0.z, p1.z), std::max(p2.z, p3.z)) + extent}};
+  }
+  if (geometry.shape == contract::CurveShape::thick_linear ||
+      geometry.basis == contract::CurveBasis::linear) {
+    // A swept sphere with linear radius fits in the endpoint sphere bounds.
+    return curve_bezier_bounds(p1, p1, p2, p2, [](double, double a, double b, double) {
+      return std::array{a, a, b, b};
+    }, false);
+  }
+  if (geometry.shape == contract::CurveShape::thick || !geometry.orientation_normals.empty() ||
+      geometry.basis == contract::CurveBasis::bezier_spans) {
+    // Include interior radius extrema and quadratic centerline extrema too.
+    return curve_bezier_bounds(p0, p1, p2, p3, [](double a, double b, double c, double d) {
+      return std::array{b, b + (c - a) / 6., c - (d - b) / 6., c};
+    }, false);
   }
   const auto x = catmull_rom_bounds({p0.x, p1.x, p2.x, p3.x});
   const auto y = catmull_rom_bounds({p0.y, p1.y, p2.y, p3.y});
@@ -118,7 +141,7 @@ void for_each_curve_segment(const contract::CurveGeometryDesc &geometry,
                             F &&callback) {
   static_cast<void>(cycles_curve_offset);
   static_cast<void>(cycles_segment_offset);
-  const bool is_bspline = (geometry.basis == contract::CurveBasis::bspline);
+  const bool exterior_controls = contract::curve_uses_four_controls(geometry.basis);
   for (auto curve = std::size_t{};
        curve < geometry.curve_first_key.size(); ++curve) {
     const auto first =
@@ -127,8 +150,9 @@ void for_each_curve_segment(const contract::CurveGeometryDesc &geometry,
         curve + 1u < geometry.curve_first_key.size()
             ? static_cast<std::size_t>(geometry.curve_first_key[curve + 1u])
             : geometry.keys.size();
-    if (is_bspline) {
-      for (auto key = first; key + 3u < end; ++key) {
+    if (exterior_controls) {
+      const auto step = contract::curve_uses_independent_spans(geometry.basis) ? 4u : 1u;
+      for (auto key = first; key + 3u < end; key += step) {
         const CurveSegmentGpu segment{
             .key_begin = static_cast<std::uint32_t>(key + 1u),
             .curve_index_and_flags = static_cast<std::uint32_t>(curve)};
@@ -186,9 +210,17 @@ build_curve_geometry_upload(const contract::CurveGeometryDesc &geometry,
                             std::uint32_t cycles_curve_offset,
                             std::uint32_t cycles_segment_offset) {
   CurveGeometryUpload upload;
+  upload.orientation.reserve(geometry.orientation_normals.size());
+  for (const auto n : geometry.orientation_normals) {
+    upload.orientation.emplace_back(luisa::make_float4(n.x, n.y, n.z, 0.f));
+  }
   upload.keys.reserve(geometry.keys.size());
   for (const auto key : geometry.keys) {
     upload.keys.emplace_back(luisa::make_float4(key.x, key.y, key.z, key.w));
+  }
+  if (geometry.basis == contract::CurveBasis::bezier_spans) {
+    bezier_to_cardinal(upload.keys);
+    if (!geometry.linear_normals) { bezier_to_cardinal(upload.orientation); }
   }
   upload.material_slots.reserve(geometry.curve_first_key.size());
   upload.default_uv_layer = geometry.default_uv_layer;
@@ -310,13 +342,52 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   constexpr std::uint64_t kMaxCurveSegmentsPerBuildBatch = 4'000'000ull;
   constexpr std::uint64_t kMaxCurveQueuedCopyBytes = 256ull * 1024ull * 1024ull;
 
+  data->curve_models = 0u;
+  std::uint64_t ribbons{}, oriented{}, cubics{}, lines{};
   for (const auto &[geometry_id, geometry] : snapshot.curve_geometries) {
-    if (geometry.shape != contract::CurveShape::ribbon) {
+    const bool is_bspline = contract::curve_basis_is_bspline(geometry.basis);
+    std::uint32_t shape_flags{};
+    switch (geometry.shape) {
+    case contract::CurveShape::ribbon:
+      if (geometry.orientation_normals.empty()) {
+        data->curve_models |= curve_ribbons;
+        ribbons += geometry.curve_first_key.size();
+      } else {
+        data->curve_models |= curve_oriented_strips;
+        shape_flags = curve_oriented_flag;
+        if (geometry.linear_normals) { shape_flags |= curve_linear_normals_flag; }
+        if (geometry.basis == contract::CurveBasis::linear) { shape_flags |= curve_linear_flag; }
+        oriented += geometry.curve_first_key.size();
+      }
+      break;
+    case contract::CurveShape::thick:
+      data->curve_models |= curve_round_cubics;
+      shape_flags = curve_round_flag;
+      cubics += geometry.curve_first_key.size();
+      break;
+    case contract::CurveShape::thick_linear:
+      if (contract::curve_uses_four_controls(geometry.basis)) {
+        flush_batch_stream();
+        result.diagnostic = "Linear curve '" + geometry.name +
+                            "' requires adjacent point keys, not cubic spans.";
+        return result;
+      }
+      data->curve_models |= curve_round_lines;
+      shape_flags = curve_round_flag | curve_linear_flag;
+      lines += geometry.curve_first_key.size();
+      break;
+    default:
       flush_batch_stream();
-      result.diagnostic = "Curve geometry '" + geometry.name +
-                          "' does not use the currently implemented Cycles "
-                          "RIBBON intersection model.";
+      result.diagnostic = "Unknown curve shape for '" + geometry.name + "'.";
       return result;
+    }
+    if (geometry.linear_radii) {
+      data->curve_models |= curve_varying_widths;
+      shape_flags |= curve_linear_radii_flag;
+    }
+    if (geometry.ray_facing_normals) {
+      data->curve_models |= curve_ray_facing_normals;
+      shape_flags |= curve_ray_facing_flag;
     }
     if (geometry.keys.size() > std::numeric_limits<std::uint32_t>::max() ||
         geometry.curve_first_key.size() >
@@ -327,7 +398,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
       return result;
     }
     std::size_t segment_count = 0u;
-    const bool is_bspline = (geometry.basis == contract::CurveBasis::bspline);
+    const bool exterior_controls = contract::curve_uses_four_controls(geometry.basis);
     for (std::size_t curve = 0u; curve < geometry.curve_first_key.size();
          ++curve) {
       const auto first =
@@ -336,9 +407,10 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
           curve + 1u < geometry.curve_first_key.size()
               ? static_cast<std::size_t>(geometry.curve_first_key[curve + 1u])
               : geometry.keys.size();
-      if (is_bspline) {
+      if (exterior_controls) {
         if (end > first + 3u) {
-          segment_count += end - first - 3u;
+          segment_count += contract::curve_uses_independent_spans(geometry.basis)
+              ? (end - first) / 4u : end - first - 3u;
         }
       } else {
         if (end > first + 1u) {
@@ -403,6 +475,11 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
       resource.keys =
           data->device.create_buffer<luisa::float4>(upload.keys.size());
     }
+    if (!upload.orientation.empty()) {
+      static_assert(curve_orientation_slot < geometry_bindless_stride);
+      resource.orientation = data->device.create_buffer<luisa::float4>(upload.orientation.size());
+      data->heap.emplace_on_update(bindless_base + curve_orientation_slot, resource.orientation);
+    }
     resource.material_slots =
         data->device.create_buffer<luisa::uint>(upload.material_slots.size());
     resource.primitive = data->device.create_procedural_primitive(
@@ -425,6 +502,9 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     if (!share_cycles_svm_curve_keys) {
       *batch_stream << resource.keys.copy_from(luisa::span{upload.keys});
     }
+    if (!upload.orientation.empty()) {
+      *batch_stream << resource.orientation.copy_from(luisa::span{upload.orientation});
+    }
     *batch_stream << resource.material_slots.copy_from(
                          luisa::span{upload.material_slots})
                   << resource.primitive.build();
@@ -437,6 +517,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     total_segments += static_cast<std::uint64_t>(upload.segments.size());
     total_mat_slot_elems += static_cast<std::uint64_t>(upload.material_slots.size());
     queued_copy_bytes +=
+        static_cast<std::uint64_t>(upload.orientation.size()) * sizeof(luisa::float4) +
         static_cast<std::uint64_t>(upload.bounds.size()) *
             sizeof(luisa::compute::AABB) +
         static_cast<std::uint64_t>(upload.segments.size()) *
@@ -473,7 +554,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         .curve_shape = static_cast<std::uint32_t>(geometry.shape),
         .curve_subdivision_level =
             std::min(geometry.subdivisions, curve_subdivision_level_mask) |
-            (is_bspline ? curve_basis_bspline_flag : 0u),
+            (is_bspline ? curve_basis_bspline_flag : 0u) | shape_flags,
         .generated_transform = luisa::make_float4x4(1.0f)});
   }
   flush_batch_stream();
@@ -489,7 +570,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
           return g.primitive_kind == geometry_kind_curve && g.curve_subdivision_level == tag;
         })) {
       data->uniform_curve_tag = tag;
-      LUISA_INFO("Specializing Ribbon traversal: geometries={} tag={}", total_curve_geoms, tag);
+      LUISA_INFO("Specializing curve traversal: geometries={} tag={}", total_curve_geoms, tag);
     }
   }
   if (profile && total_curve_geoms) {
@@ -512,6 +593,8 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   }
   if (const char *vram_trace = std::getenv("PSYCLES_VRAM_TRACE");
       vram_trace != nullptr && std::strcmp(vram_trace, "1") == 0) {
+    LUISA_INFO("[CURVE] strands ribbon={} oriented={} thick={} thick_linear={} acceleration=procedural",
+               ribbons, oriented, cubics, lines);
     constexpr double kMiB = 1024.0 * 1024.0;
     LUISA_INFO(
         "[VRAM] curve_upload_stats geoms={} curves={} keys={} segments={} "

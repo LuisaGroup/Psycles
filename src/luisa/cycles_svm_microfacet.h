@@ -67,7 +67,8 @@ bsdf_allocate(ShaderData &shader_data,
     luisa::compute::Expr<bool> preserve_energy,
     bool cursor_is_static = false,
     bool node_static_pure_dielectric = false,
-    luisa::compute::Expr<float> specular_ior_level = 0.5f) noexcept;
+    luisa::compute::Expr<float> specular_ior_level = 0.5f,
+    luisa::compute::Expr<bool> rgb_f0 = false) noexcept;
 
 /* Exact Cycles Principled Coat dielectric-GGX transition. This includes
  * bsdf_alloc_maybe_emission, dielectric albedo estimation, and Cycles'
@@ -83,6 +84,17 @@ bsdf_allocate(ShaderData &shader_data,
 /* Exact Cycles Principled Metallic F82-GGX transition. Distribution controls
  * only the Multi-GGX energy-preservation branch; Cycles stores the resulting
  * closure with the ordinary GGX runtime tag. */
+[[nodiscard]] luisa::compute::Float3 dielectric_interface_albedo(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, luisa::compute::Expr<float> eta,
+    luisa::compute::Expr<float> roughness, luisa::compute::Expr<bool> preserve_energy) noexcept;
+
+void preview_specular_setup(
+    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    luisa::compute::Expr<luisa::float3> weight, luisa::compute::Expr<luisa::float3> normal,
+    luisa::compute::Expr<float> roughness, luisa::compute::Expr<luisa::float3> f0,
+    luisa::compute::Expr<luisa::float3> f90) noexcept;
+
 void principled_metallic_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> weight,

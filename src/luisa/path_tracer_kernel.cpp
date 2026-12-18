@@ -62,8 +62,8 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
         static constexpr luisa::uint zero = 0u;
         _stream << _off_camera_partition_witness.view(0u, 1u).copy_from(&zero);
     }
-    const auto diag_aov_slots =
-        _allocated_diagnostic_aov_slots > 1u ? _allocated_diagnostic_aov_slots : 0u;
+    // Even a single slot can hold up to four real Z samples.
+    const auto diag_aov_slots = _allocated_diagnostic_aov_slots;
     const auto clear_count = std::max(
         {count, diagnostic_layout.allocation_slot_count, diag_aov_slots});
     _stream << _scene->film_pass_accessor
@@ -108,20 +108,21 @@ void LuisaRenderSession::prepare_film_buffers(
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     const bool optional_staged = optional_light_passes() &&
         _options.scheduler == LuisaPathScheduler::wavefront_staged;
-    const bool omit_light = optional_staged && !settings.passes.empty() &&
-        std::all_of(settings.passes.begin(), settings.passes.end(), [](const PassRequest &p) {
-            return p.kind == PassKind::combined || p.kind == PassKind::normal ||
-                   p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
-                   p.kind == PassKind::object_id;
-        });
-    const auto light_slots = omit_light ? 1u : count * light_pass_buffer_count;
-    const auto attribute_slots = normal_albedo_slots(count, optional_staged, settings.passes);
+    const auto &volumes = _scene->volume_metadata;
+    const auto film = plan_film_storage(
+        count, settings.passes, optional_staged,
+        volumes.has_volumes() || volumes.stack_size != 0u, light_pass_buffer_count);
+    const auto light_slots = film.lights;
+    const auto attribute_slots = film.attributes;
+    const auto raw_slots = film.raw_guiding;
+    const auto filtered_slots = film.filtered_guiding;
     if (count != _allocated_pixel_count ||
         !_combined || !_normal || _normal.size() != attribute_slots ||
         !_albedo || _albedo.size() != attribute_slots ||
         !_light_passes || _light_passes.size() != light_slots ||
-        !_sample_count || !_volume_guiding_raw ||
-        !_volume_guiding_denoised || !_volume_guiding_intermediate) {
+        !_sample_count || !_volume_guiding_raw || _volume_guiding_raw.size() != raw_slots ||
+        !_volume_guiding_denoised || _volume_guiding_denoised.size() != filtered_slots ||
+        !_volume_guiding_intermediate || _volume_guiding_intermediate.size() != filtered_slots) {
         _combined = _scene->device.create_buffer<luisa::float4>(count);
         _normal = _scene->device.create_buffer<luisa::float4>(attribute_slots);
         _albedo = _scene->device.create_buffer<luisa::float4>(attribute_slots);
@@ -130,17 +131,20 @@ void LuisaRenderSession::prepare_film_buffers(
                        count, 2u * (count - attribute_slots) * sizeof(luisa::float4));
         }
         _light_passes = _scene->device.create_buffer<luisa::float4>(light_slots);
-        if (omit_light) {
+        if (light_slots == 1u) {
             LUISA_INFO("Omitting unrequested light pass storage: pixels={} saved_bytes={}",
                        count, (count * light_pass_buffer_count - 1u) * sizeof(luisa::float4));
         }
         _sample_count = _scene->device.create_buffer<luisa::uint>(count);
-        _volume_guiding_raw = _scene->device.create_buffer<luisa::float4>(
-            count * volume_guiding::raw_pixel_stride);
-        _volume_guiding_denoised = _scene->device.create_buffer<luisa::uint>(
-            count * volume_guiding::denoised_pixel_stride);
-        _volume_guiding_intermediate = _scene->device.create_buffer<luisa::uint>(
-            count * volume_guiding::denoised_pixel_stride);
+        _volume_guiding_raw = _scene->device.create_buffer<luisa::float4>(raw_slots);
+        _volume_guiding_denoised = _scene->device.create_buffer<luisa::uint>(filtered_slots);
+        _volume_guiding_intermediate = _scene->device.create_buffer<luisa::uint>(filtered_slots);
+        if (raw_slots == 1u) {
+            const auto saved = (count * volume_guiding::raw_pixel_stride - raw_slots) * sizeof(luisa::float4) +
+                               (count * volume_guiding::denoised_pixel_stride - filtered_slots) *
+                                   2u * sizeof(luisa::uint);
+            LUISA_INFO("Omitting inactive volume guiding storage: pixels={} saved_bytes={}", count, saved);
+        }
         _allocated_pixel_count = count;
     }
     if (diagnostic_layout.allocation_slot_count != _allocated_path_trace_slots ||
@@ -149,19 +153,17 @@ void LuisaRenderSession::prepare_film_buffers(
             diagnostic_layout.allocation_slot_count);
         _allocated_path_trace_slots = diagnostic_layout.allocation_slot_count;
     }
-    const bool need_diag_aovs = std::any_of(
-        settings.passes.begin(), settings.passes.end(),
-        [](const PassRequest &p) noexcept {
-            return p.kind == PassKind::geometric_normal ||
-                   p.kind == PassKind::object_id;
-        });
-    const std::size_t target_diag_aov_slots =
-        need_diag_aovs ? std::max<std::size_t>(count, 1u) * 2u : 1u;
+    const auto diagnostics = film.diagnostics;
+    const auto target_diag_aov_slots = diagnostics.slots(count);
     if (target_diag_aov_slots != _allocated_diagnostic_aov_slots ||
         !_diagnostic_aovs) {
         _diagnostic_aovs = _scene->device.create_buffer<luisa::float4>(
             target_diag_aov_slots);
         _allocated_diagnostic_aov_slots = target_diag_aov_slots;
+        if (diagnostics.depth && !diagnostics.vectors) {
+            LUISA_INFO("Scalar camera depth storage: pixels={} saved_bytes={}",
+                       count, (2u * count - target_diag_aov_slots) * sizeof(luisa::float4));
+        }
     }
     const bool need_lod_telemetry = _options.texture_lod_telemetry.has_value();
     const std::size_t full_pixels =
@@ -279,6 +281,10 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
             : contract::DirectLightSampling::forward_path_tracing;
     const auto camera_transform = to_luisa(_camera.transform);
     const auto camera_projection = _camera.projection;
+    const auto camera_model = camera_projection == CameraProjection::perspective
+                                  ? _camera.model.effective_kind()
+                                  : contract::CameraModelKind::standard;
+    const auto &calibration = _camera.model.classic_3de;
     const auto camera_setup = compiler::make_cycles_camera_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
     const auto camera_aspect = camera_setup.aspect;
@@ -301,6 +307,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         camera_projection != CameraProjection::panorama &&
         camera_aperture_radius > 0.0f && camera_focal_distance > 0.0f;
     const auto camera_may_be_inside_volume =
+        (camera_model != contract::CameraModelKind::standard && scene->volume_metadata.has_volumes()) ||
         VolumeSceneMetadataComponent{}.camera_may_be_inside_volume(
             scene->volume_metadata,
             CameraVolumeBoundsQuery{
@@ -377,6 +384,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_aperture_ratio = camera_aperture_ratio,
         .pass_alpha_threshold = pass_alpha_threshold,
         .background = background,
+        .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
         .camera_inverse_transform = to_luisa(
             compiler::cycles_inverse_affine_transform(_camera.transform)),
@@ -384,14 +392,26 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
         .camera_dx = to_luisa(camera_setup.dx),
         .camera_dy = to_luisa(camera_setup.dy),
-        .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio};
+        .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio,
+        .camera_distortion = {calibration.distortion, calibration.quartic,
+                              calibration.curvature_x, calibration.curvature_y},
+        .camera_film = camera_model == contract::CameraModelKind::classic_3de
+                           ? luisa::make_float2(calibration.focal_over_radius,
+                                               1.0f / calibration.anamorphic_squeeze)
+                           : luisa::make_float2(0.0f)};
 
+    const auto diagnostics = diagnostic_pass_storage(
+        optional_light_passes() && _options.scheduler == LuisaPathScheduler::wavefront_staged,
+        settings.passes);
     const auto spectrum_cfg = contract::effective_spectrum_config(integrator);
     const bool xyz3_force_collapse =
         spectrum_cfg.kind == contract::SpectrumKind::xyz3 &&
         _options.tuning.xyz3_force_collapse;
     return SessionKernelSignature{
         .camera_projection = camera_projection,
+        .camera_model = camera_model,
+        .project_secondary_footprint =
+            settings.secondary_footprint == contract::SecondaryFootprint::projected,
         .camera_depth_of_field = camera_depth_of_field,
         .camera_aperture_blades = camera_aperture_blades,
         .camera_aperture_rotation = camera_aperture_rotation,
@@ -402,6 +422,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .reflective_caustics = reflective_caustics,
         .refractive_caustics = refractive_caustics,
         .has_filter_glossy = integrator.filter_glossy > 0.0f,
+        .surface_reflection_limit = integrator.surface_reflection_limit,
         .ambient_occlusion_bounce_approximation =
             integrator.ambient_occlusion_bounces != 0u,
         .transparent_background = settings.transparent_background,
@@ -414,12 +435,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .caustics_method = integrator.caustics_method,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
-        .diagnostic_aovs_enabled = std::any_of(
-            settings.passes.begin(), settings.passes.end(),
-            [](const PassRequest &p) noexcept {
-                return p.kind == PassKind::geometric_normal ||
-                       p.kind == PassKind::object_id;
-            }),
+        .diagnostic_aovs_enabled = diagnostics.vectors,
+        .camera_depth_pass = diagnostics.depth,
         .texture_lod_telemetry_enabled =
             _options.texture_lod_telemetry.has_value(),
         .valid = true};
@@ -497,6 +514,8 @@ void LuisaRenderSession::initialize_executor(
     PathKernelConfig kernel_config{
         .scene = _scene,
         .camera_projection = signature.camera_projection,
+        .camera_model = signature.camera_model,
+        .project_secondary_footprint = signature.project_secondary_footprint,
         .camera_depth_of_field = signature.camera_depth_of_field,
         .camera_aperture_blades = signature.camera_aperture_blades,
         .camera_aperture_rotation = signature.camera_aperture_rotation,
@@ -505,11 +524,13 @@ void LuisaRenderSession::initialize_executor(
         .reflective_caustics = signature.reflective_caustics,
         .refractive_caustics = signature.refractive_caustics,
         .has_filter_glossy = signature.has_filter_glossy,
+        .surface_reflection_limit = signature.surface_reflection_limit,
         .has_subsurface = _scene->has_subsurface,
         .ambient_occlusion_bounce_approximation =
             signature.ambient_occlusion_bounce_approximation,
         .path_trace_enabled = _options.path_trace.has_value(),
         .diagnostic_aovs_enabled = signature.diagnostic_aovs_enabled,
+        .camera_depth_pass = signature.camera_depth_pass,
         .surface_closure_count_histogram_enabled =
             static_cast<bool>(_options.surface_closure_count_histogram),
         .surface_closure_count_histogram_base = static_cast<std::uint32_t>(

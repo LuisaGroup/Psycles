@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <utility>
@@ -644,6 +645,19 @@ std::uint64_t dynamic_param_word_mask(
   const auto wa = host_words.subspan(
       static_cast<std::size_t>(inst.payload_offset),
       static_cast<std::size_t>(inst.payload_word_count));
+  // The analytic sky's coefficients and the LUT sky's radiance and angles
+  // are uniform data. Keep the model, stack layout and texture ID static.
+  // Otherwise editing the sun bakes a new copy of every path stage that
+  // evaluates the world, even when the graph and bindings are unchanged.
+  if (inst.opcode == NODE_TEX_SKY) {
+    constexpr auto first = sizeof(SVMNodeTexSky) / sizeof(std::uint32_t);
+    constexpr auto analytic = sizeof(SVMNodeTexSkyPreethamData) / sizeof(std::uint32_t);
+    constexpr auto lut = offsetof(SVMNodeTexSkyNishitaData, texture_id) / sizeof(std::uint32_t);
+    static_assert(first + analytic < 64u && first + lut < 64u);
+    const auto count = wa[0] == NODE_SKY_PREETHAM || wa[0] == NODE_SKY_HOSEK
+                           ? analytic : lut;
+    return wa.size() >= first + count ? ((1ull << count) - 1ull) << first : 0ull;
+  }
   const auto is_lit = [&](std::size_t idx) noexcept {
     return idx < wa.size() && !is_svm_input_stack_offset(wa[idx]);
   };

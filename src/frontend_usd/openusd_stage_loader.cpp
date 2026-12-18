@@ -1,5 +1,6 @@
-#include "catmull_clark_subdiv.h"
+#include "adaptive_subdivision.h"
 #include "openvdb_dense_reader.h"
+#include "usd_basis_curves.h"
 
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
@@ -36,6 +37,9 @@
 #include <unordered_set>
 #include <vector>
 
+#include <psycles/io/image_path.h>
+#include "usd_camera_optics.h"
+
 #ifdef PSYCLES_HAS_OPENUSD
 
 #if defined(__clang__)
@@ -62,6 +66,7 @@
 
 #include <pxr/pxr.h>
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/vec4f.h>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec3f.h>
@@ -78,6 +83,8 @@
 #include <pxr/usd/usd/resolveInfo.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/basisCurves.h>
+#include <pxr/usd/usdGeom/nurbsCurves.h>
+#include <pxr/usd/usdRender/settings.h>
 #include <pxr/usd/usdGeom/bboxCache.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -85,14 +92,17 @@
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/pointInstancer.h>
 #include <pxr/usd/usdGeom/primvarsAPI.h>
+#include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformable.h>
+#include <pxr/usd/usdLux/cylinderLight.h>
 #include <pxr/usd/usdLux/diskLight.h>
 #include <pxr/usd/usdLux/distantLight.h>
 #include <pxr/usd/usdLux/domeLight.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 #include <pxr/usd/usdLux/rectLight.h>
+#include "usd_light_links.h"
 #include <pxr/usd/usdLux/sphereLight.h>
 #include <pxr/usd/usdShade/connectableAPI.h>
 #include <pxr/usd/usdShade/input.h>
@@ -600,136 +610,114 @@ void append_transformed_mesh(
         const float rz = std::atan2(r10, r00);
         return {rx, ry, rz};
     }
-    const float rx = std::atan2(-r01, r11);
+    // At either pole choose z = 0. The remaining sine term is sy * sin(x).
+    const float rx = std::atan2(sy * r01, r11);
     return {rx, ry, 0.0f};
 }
 
-[[nodiscard]] pxr::UsdTimeCode get_effective_timecode(
-    const pxr::UsdAttribute &attr) {
-    if (!attr || !attr.IsValid()) {
-        return pxr::UsdTimeCode::Default();
-    }
-    const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
-    if (info.GetSource() == pxr::UsdResolveInfoSourceDefault) {
-        return pxr::UsdTimeCode::Default();
-    }
-    if (attr.GetNumTimeSamples() > 0u) {
-        std::vector<double> times;
-        if (attr.GetTimeSamples(&times) && !times.empty()) {
-            return pxr::UsdTimeCode(times.front());
-        }
-    }
-    return pxr::UsdTimeCode::Default();
-}
+// Immutable and shared by material workers. A numeric time must also drive
+// static children of animated ancestors, indexed primvars, masks and bounds.
+struct UsdSample {
+    std::optional<double> time_code;
 
-template <typename T>
-inline bool read_usd_attr_default_or_earliest(
-    const pxr::UsdAttribute &attr,
-    T *out) {
-    if (!attr || !attr.IsValid() || out == nullptr) {
-        return false;
+    [[nodiscard]] pxr::UsdTimeCode time() const {
+        return time_code ? pxr::UsdTimeCode(*time_code) : pxr::UsdTimeCode::Default();
     }
-    const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
-    if (info.GetSource() == pxr::UsdResolveInfoSourceDefault) {
-        if (attr.Get(out, pxr::UsdTimeCode::Default())) {
-            return true;
+
+    [[nodiscard]] pxr::UsdTimeCode time_for(
+        const pxr::UsdAttribute &attr) const {
+        if (time_code) return time();
+        if (!attr || !attr.IsValid()) {
+            return pxr::UsdTimeCode::Default();
         }
+        const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
+        if (info.GetSource() == pxr::UsdResolveInfoSourceDefault) {
+            return pxr::UsdTimeCode::Default();
+        }
+        if (attr.GetNumTimeSamples() > 0u) {
+            std::vector<double> times;
+            if (attr.GetTimeSamples(&times) && !times.empty()) {
+                return pxr::UsdTimeCode(times.front());
+            }
+        }
+        return pxr::UsdTimeCode::Default();
     }
-    if (attr.GetNumTimeSamples() > 0u) {
-        std::vector<double> times;
-        if (attr.GetTimeSamples(&times) && !times.empty()) {
-            if (attr.Get(out, pxr::UsdTimeCode(times.front()))) {
+
+    template <typename T>
+    bool attribute(
+        const pxr::UsdAttribute &attr,
+        T *out) const {
+        if (time_code) return attr && out && attr.Get(out, time());
+        if (!attr || !attr.IsValid() || out == nullptr) {
+            return false;
+        }
+        const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
+        if (info.GetSource() == pxr::UsdResolveInfoSourceDefault) {
+            if (attr.Get(out, pxr::UsdTimeCode::Default())) {
                 return true;
             }
         }
-    }
-    return attr.Get(out, pxr::UsdTimeCode::Default());
-}
-
-template <typename T>
-inline bool read_usd_primvar_default_or_earliest(
-    const pxr::UsdGeomPrimvar &pv,
-    T *out,
-    bool flattened = false) {
-    (void)flattened;
-    if (!pv || !pv.IsDefined() || out == nullptr) {
-        return false;
-    }
-    const pxr::UsdTimeCode tc = get_effective_timecode(pv.GetAttr());
-    if (pv.Get(out, tc)) {
-        return true;
-    }
-    if (tc != pxr::UsdTimeCode::Default()) {
-        return pv.Get(out, pxr::UsdTimeCode::Default());
-    }
-    return false;
-}
-
-template <typename T>
-inline bool compute_flattened_primvar_default_or_earliest(
-    const pxr::UsdGeomPrimvar &pv,
-    pxr::VtArray<T> *out) {
-    if (!pv || !pv.IsDefined() || out == nullptr) {
-        return false;
-    }
-    const pxr::UsdTimeCode tc = get_effective_timecode(pv.GetAttr());
-    if (pv.ComputeFlattened(out, tc)) {
-        return true;
-    }
-    if (tc != pxr::UsdTimeCode::Default()) {
-        return pv.ComputeFlattened(out, pxr::UsdTimeCode::Default());
-    }
-    return false;
-}
-
-[[nodiscard]] pxr::UsdTimeCode get_pi_effective_timecode(
-    const pxr::UsdGeomPointInstancer &pi) {
-    const pxr::UsdAttribute attrs[] = {
-        pi.GetProtoIndicesAttr(),
-        pi.GetPositionsAttr(),
-        pi.GetOrientationsAttr(),
-        pi.GetScalesAttr(),
-        pi.GetIdsAttr(),
-        pi.GetInvisibleIdsAttr()};
-    bool has_ts = false;
-    double min_t = 0.0;
-    for (const auto &attr : attrs) {
-        if (!attr || !attr.IsValid()) {
-            continue;
-        }
-        const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
-        if (info.GetSource() != pxr::UsdResolveInfoSourceDefault &&
-            attr.GetNumTimeSamples() > 0u) {
+        if (attr.GetNumTimeSamples() > 0u) {
             std::vector<double> times;
             if (attr.GetTimeSamples(&times) && !times.empty()) {
-                if (!has_ts || times.front() < min_t) {
-                    min_t = times.front();
-                    has_ts = true;
+                if (attr.Get(out, pxr::UsdTimeCode(times.front()))) {
+                    return true;
                 }
             }
         }
+        return attr.Get(out, pxr::UsdTimeCode::Default());
     }
-    return has_ts ? pxr::UsdTimeCode(min_t) : pxr::UsdTimeCode::Default();
-}
 
-[[nodiscard]] pxr::GfMatrix4d get_local_to_world_default_or_earliest(
-    pxr::UsdGeomXformCache &cache,
-    const pxr::UsdPrim &prim) {
-    const pxr::UsdGeomXformable xformable(prim);
-    if (!xformable || !xformable.TransformMightBeTimeVarying()) {
-        return cache.GetLocalToWorldTransform(prim);
-    }
-    bool needs_ts = false;
-    double min_t = 0.0;
-    for (pxr::UsdPrim cur = prim; cur && !cur.IsPseudoRoot(); cur = cur.GetParent()) {
-        const pxr::UsdGeomXformable cx(cur);
-        if (!cx) {
-            continue;
+    template <typename T>
+    bool primvar(
+        const pxr::UsdGeomPrimvar &pv,
+        T *out,
+        bool flatten = false) const {
+        (void)flatten;
+        if (!pv || !pv.IsDefined() || out == nullptr) {
+            return false;
         }
-        bool resets = false;
-        for (const auto &op : cx.GetOrderedXformOps(&resets)) {
-            const auto attr = op.GetAttr();
-            if (!attr) {
+        const pxr::UsdTimeCode tc = time_for(pv.GetAttr());
+        if (pv.Get(out, tc)) {
+            return true;
+        }
+        if (!time_code && tc != pxr::UsdTimeCode::Default()) {
+            return pv.Get(out, pxr::UsdTimeCode::Default());
+        }
+        return false;
+    }
+
+    template <typename T>
+    bool flattened(
+        const pxr::UsdGeomPrimvar &pv,
+        pxr::VtArray<T> *out) const {
+        if (!pv || !pv.IsDefined() || out == nullptr) {
+            return false;
+        }
+        const pxr::UsdTimeCode tc = time_for(pv.GetAttr());
+        if (pv.ComputeFlattened(out, tc)) {
+            return true;
+        }
+        if (!time_code && tc != pxr::UsdTimeCode::Default()) {
+            return pv.ComputeFlattened(out, pxr::UsdTimeCode::Default());
+        }
+        return false;
+    }
+
+    [[nodiscard]] pxr::UsdTimeCode instancer_time(
+        const pxr::UsdGeomPointInstancer &pi) const {
+        if (time_code) return time();
+        const pxr::UsdAttribute attrs[] = {
+            pi.GetProtoIndicesAttr(),
+            pi.GetPositionsAttr(),
+            pi.GetOrientationsAttr(),
+            pi.GetScalesAttr(),
+            pi.GetIdsAttr(),
+            pi.GetInvisibleIdsAttr()};
+        bool has_ts = false;
+        double min_t = 0.0;
+        for (const auto &attr : attrs) {
+            if (!attr || !attr.IsValid()) {
                 continue;
             }
             const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
@@ -737,19 +725,540 @@ inline bool compute_flattened_primvar_default_or_earliest(
                 attr.GetNumTimeSamples() > 0u) {
                 std::vector<double> times;
                 if (attr.GetTimeSamples(&times) && !times.empty()) {
-                    if (!needs_ts || times.front() < min_t) {
+                    if (!has_ts || times.front() < min_t) {
                         min_t = times.front();
-                        needs_ts = true;
+                        has_ts = true;
                     }
                 }
             }
         }
+        return has_ts ? pxr::UsdTimeCode(min_t) : pxr::UsdTimeCode::Default();
     }
-    if (!needs_ts) {
-        return cache.GetLocalToWorldTransform(prim);
+
+    [[nodiscard]] pxr::GfMatrix4d world(
+        pxr::UsdGeomXformCache &cache,
+        const pxr::UsdPrim &prim) const {
+        if (time_code) return cache.GetLocalToWorldTransform(prim);
+        const pxr::UsdGeomXformable xformable(prim);
+        if (!xformable || !xformable.TransformMightBeTimeVarying()) {
+            return cache.GetLocalToWorldTransform(prim);
+        }
+        bool needs_ts = false;
+        double min_t = 0.0;
+        for (pxr::UsdPrim cur = prim; cur && !cur.IsPseudoRoot(); cur = cur.GetParent()) {
+            const pxr::UsdGeomXformable cx(cur);
+            if (!cx) {
+                continue;
+            }
+            bool resets = false;
+            for (const auto &op : cx.GetOrderedXformOps(&resets)) {
+                const auto attr = op.GetAttr();
+                if (!attr) {
+                    continue;
+                }
+                const auto info = attr.GetResolveInfo(pxr::UsdTimeCode::Default());
+                if (info.GetSource() != pxr::UsdResolveInfoSourceDefault &&
+                    attr.GetNumTimeSamples() > 0u) {
+                    std::vector<double> times;
+                    if (attr.GetTimeSamples(&times) && !times.empty()) {
+                        if (!needs_ts || times.front() < min_t) {
+                            min_t = times.front();
+                            needs_ts = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (!needs_ts) {
+            return cache.GetLocalToWorldTransform(prim);
+        }
+        pxr::UsdGeomXformCache ts_cache{pxr::UsdTimeCode(min_t)};
+        return ts_cache.GetLocalToWorldTransform(prim);
     }
-    pxr::UsdGeomXformCache ts_cache{pxr::UsdTimeCode(min_t)};
-    return ts_cache.GetLocalToWorldTransform(prim);
+};
+
+// Geometry purpose is independent of the material binding purpose. Let
+// OpenUSD resolve inherited opinions on the composed prim, including inside
+// native instances. A child can override purpose, unlike invisible visibility.
+class RenderPurposes {
+    pxr::TfTokenVector _included;
+public:
+    explicit RenderPurposes(const pxr::UsdStageRefPtr &stage) {
+        const auto settings = pxr::UsdRenderSettings::GetStageRenderSettings(stage);
+        pxr::VtArray<pxr::TfToken> values;
+        if (settings && settings.GetIncludedPurposesAttr().Get(&values)) {
+            _included.assign(values.begin(), values.end());
+        } else {
+            _included = {pxr::UsdGeomTokens->default_, pxr::UsdGeomTokens->render};
+        }
+    }
+    [[nodiscard]] const auto &tokens() const noexcept { return _included; }
+
+    [[nodiscard]] bool includes(const pxr::UsdPrim &prim) const {
+        if (!prim.IsA<pxr::UsdGeomBoundable>()) return true;
+        const auto value = pxr::UsdGeomImageable(prim).ComputePurpose();
+        return std::find(_included.begin(), _included.end(), value) != _included.end();
+    }
+
+    template<typename Iterator>
+    [[nodiscard]] bool accepts(Iterator &it) const {
+        const auto &prim = *it;
+        if (includes(prim)) return true;
+        // A skipped instancer still owns its prototype namespace. Do not
+        // emit its template meshes as stand-alone placements.
+        if (prim.template IsA<pxr::UsdGeomPointInstancer>()) it.PruneChildren();
+        return false;
+    }
+};
+
+// Resolve the topology before reading any varying channels. The manifest
+// and the emitted geometry must agree on the number of valid strands.
+[[nodiscard]] std::optional<basis_curves::Layout> read_curve_layout(
+    const UsdSample &sample, const pxr::UsdGeomCurves &curves,
+    const pxr::VtArray<int> &counts, std::size_t points) {
+    const auto prim = curves.GetPrim();
+    if (prim.IsA<pxr::UsdGeomNurbsCurves>()) {
+        return basis_curves::Layout{contract::CurveBasis::bspline_spans, 0u};
+    }
+    const pxr::UsdGeomBasisCurves source{prim};
+    pxr::TfToken kind, basis, wrap;
+    if (!source || !sample.attribute(source.GetTypeAttr(), &kind) ||
+        (kind != pxr::UsdGeomTokens->linear && !sample.attribute(source.GetBasisAttr(), &basis)) ||
+        !sample.attribute(source.GetWrapAttr(), &wrap)) { return {}; }
+    return basis_curves::layout(kind.GetString(), basis.GetString(), wrap.GetString(), counts, points);
+}
+
+// Resolve the same authored widths for inspection, reconciliation and upload.
+// A width is a diameter in object space. Never expand a zero tip or a fine
+// strand to a fixed scene-unit minimum just to pad the acceleration bounds.
+struct CurveWidths {
+    pxr::VtArray<float> values;
+    pxr::TfToken interpolation;
+    bool readable{true};
+
+    [[nodiscard]] bool supported(std::size_t strands, std::size_t points,
+                                 std::size_t varying = 0u) const {
+        if (!readable) { return false; }
+        if (values.empty()) { return true; }
+        if (interpolation == pxr::UsdGeomTokens->uniform) { return values.size() == strands; }
+        if (interpolation == pxr::UsdGeomTokens->constant) { return values.size() == 1u; }
+        if (interpolation == pxr::UsdGeomTokens->varying) { return values.size() == varying; }
+        if (interpolation != pxr::UsdGeomTokens->vertex) { return false; }
+        // Preserve single-width assets that omit the interpolation metadata.
+        return values.size() == points || values.size() == 1u;
+    }
+
+    [[nodiscard]] float radius(std::size_t strand, std::size_t point) const {
+        if (values.empty()) { return 0.5f; }
+        const auto i = interpolation == pxr::UsdGeomTokens->uniform ? strand : point;
+        return values[values.size() == 1u ? 0u : i] * 0.5f;
+    }
+};
+
+[[nodiscard]] CurveWidths read_curve_widths(const UsdSample &sample,
+                                            const pxr::UsdGeomCurves &curves) {
+    CurveWidths out;
+    const auto pv = pxr::UsdGeomPrimvarsAPI{curves.GetPrim()}.FindPrimvarWithInheritance(
+        pxr::TfToken{"widths"});
+    if (pv && pv.HasValue()) {
+        out.interpolation = pv.GetInterpolation();
+        out.readable = pv.GetElementSize() == 1 && sample.flattened(pv, &out.values);
+    } else {
+        out.interpolation = curves.GetWidthsInterpolation();
+        sample.attribute(curves.GetWidthsAttr(), &out.values);
+    }
+    if (out.readable) {
+        const auto &values = out.values;
+        out.readable = std::all_of(values.begin(), values.end(), [](float diameter) {
+            return std::isfinite(diameter) && diameter >= 0.0f;
+        });
+    }
+    return out;
+}
+
+// UsdGeomCurves defines oriented widths through normals, including an
+// indexed primvars:normals opinion. Expand only the declared domain. A
+// constant zero vector is common on exported guides and defines no frame.
+using CurveNormals = pxr::VtArray<pxr::GfVec3f>;
+[[nodiscard]] bool read_curve_normals(const UsdSample &sample,
+    const pxr::UsdGeomCurves &curves, const pxr::VtArray<int> &counts,
+    std::size_t points, std::size_t varying, CurveNormals &out, bool &linear,
+    std::vector<std::string> &diagnostics) {
+    const auto prim = curves.GetPrim();
+    const auto pv = pxr::UsdGeomPrimvarsAPI{prim}.FindPrimvarWithInheritance(
+        pxr::TfToken{"normals"});
+    auto domain = curves.GetNormalsInterpolation();
+    CurveNormals values;
+    if (pv && pv.HasValue()) {
+        domain = pv.GetInterpolation();
+        if (pv.GetElementSize() != 1 || !sample.flattened(pv, &values)) { return false; }
+    } else if (curves.GetNormalsAttr().HasAuthoredValue()) {
+        if (!sample.attribute(curves.GetNormalsAttr(), &values)) { return false; }
+    }
+    if (values.empty()) { return true; }
+    bool nonzero = false;
+    for (const auto &n : values) {
+        if (!std::isfinite(n[0]) || !std::isfinite(n[1]) || !std::isfinite(n[2])) { return false; }
+        nonzero |= n.GetLengthSq() > 0.f;
+    }
+    if (!nonzero) {
+        diagnostics.emplace_back(prim.GetPath().GetString() +
+            " all curve normals are zero, using unoriented widths");
+        return true;
+    }
+    if (domain == pxr::UsdGeomTokens->varying && values.size() == varying) {
+        out = std::move(values);
+        linear = true;
+        return true;
+    }
+    if (domain == pxr::UsdGeomTokens->vertex && values.size() == points) {
+        out = std::move(values);
+        return true;
+    }
+    const bool uniform = domain == pxr::UsdGeomTokens->uniform;
+    const bool constant = domain == pxr::UsdGeomTokens->constant;
+    if ((!uniform && !constant) || values.size() != (uniform ? counts.size() : 1u)) {
+        return false;
+    }
+    out.reserve(points);
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        if (counts[i] < 0 || static_cast<std::size_t>(counts[i]) > points - out.size()) { return false; }
+        for (int k = 0; k < counts[i]; ++k) { out.push_back(values[uniform ? i : 0u]); }
+    }
+    return out.size() == points;
+}
+
+// Curve UVs use three different cardinalities. Keep the USD domain until
+// chunking so skipped strands advance the source cursors exactly once.
+struct CurveUvSource {
+    enum class Domain { constant, uniform, varying, vertex };
+    std::string name;
+    Domain domain{};
+    pxr::VtArray<pxr::GfVec2f> values;
+
+    void append(contract::CurveGeometryDesc &geom, const basis_curves::Layout &layout,
+                std::size_t strand, std::size_t first, std::size_t varying_first,
+                std::size_t count) const {
+        const auto uv = [&](std::size_t i) {
+            return Vec2f{values[i][0], values[i][1]};
+        };
+        if (domain == Domain::constant || domain == Domain::uniform) {
+            geom.uv_layers[name].push_back(uv(domain == Domain::constant ? 0u : strand));
+            return;
+        }
+        auto &layer = geom.key_uv_layers[name];
+        if (domain == Domain::vertex) {
+            layer.interpolation = contract::CurveKeyUvLayer::Interpolation::basis;
+        }
+        layout.visit_keys(count, [&](std::size_t j, std::size_t knot) {
+            const auto i = domain == Domain::vertex ? first + j : varying_first + knot;
+            layer.values.push_back(uv(i));
+        });
+    }
+};
+
+[[nodiscard]] std::vector<CurveUvSource> read_curve_uvs(
+    const UsdSample &sample, const pxr::UsdPrim &prim,
+    const pxr::VtArray<int> &counts, std::size_t point_count, std::size_t varying,
+    const std::optional<UsdCurveUvPair> &pair,
+    std::vector<std::string> &diagnostics) {
+    std::vector<CurveUvSource> result;
+    const auto api = pxr::UsdGeomPrimvarsAPI{prim};
+    using Domain = CurveUvSource::Domain;
+    const auto domain = [&](const pxr::TfToken &interpolation) -> std::pair<Domain, std::size_t> {
+        if (interpolation == pxr::UsdGeomTokens->constant) { return {Domain::constant, 1u}; }
+        if (interpolation == pxr::UsdGeomTokens->uniform) { return {Domain::uniform, counts.size()}; }
+        if (interpolation == pxr::UsdGeomTokens->vertex) { return {Domain::vertex, point_count}; }
+        if (interpolation == pxr::UsdGeomTokens->varying) { return {Domain::varying, varying}; }
+        return {Domain::constant, 0u};
+    };
+    for (const auto &pv : api.FindPrimvarsWithInheritance()) {
+        if (!pv || !pv.HasValue()) { continue; }
+        const auto type = pv.GetTypeName();
+        const auto name = pv.GetPrimvarName().GetString();
+        const bool texcoord = type == pxr::SdfValueTypeNames->TexCoord2fArray ||
+                              type == pxr::SdfValueTypeNames->TexCoord2f;
+        if (!texcoord && name != "st" && name != "uv" && name != "UVMap" &&
+            type != pxr::SdfValueTypeNames->Float2Array &&
+            type != pxr::SdfValueTypeNames->Float2) { continue; }
+        const auto report = [&](std::string message) {
+            diagnostics.emplace_back(prim.GetPath().GetString() +
+                                     " primvars:" + name + " " + message);
+        };
+        if (pv.GetElementSize() != 1) {
+            report("has unsupported UV elementSize " + std::to_string(pv.GetElementSize()));
+            continue;
+        }
+        const auto interpolation = pv.GetInterpolation();
+        const auto [kind, expected] = domain(interpolation);
+        CurveUvSource src{.name = name, .domain = kind};
+        if (!expected) {
+            report("has unsupported UV interpolation or topology " + interpolation.GetString());
+            continue;
+        }
+        if (!type.IsArray() && src.domain == Domain::constant && !pv.IsIndexed()) {
+            pxr::GfVec2f value;
+            if (sample.primvar(pv, &value)) { src.values.push_back(value); }
+        } else if (!sample.flattened(pv, &src.values)) {
+            report("could not be read as indexed or unindexed float2 UVs");
+            continue;
+        }
+        if (src.values.size() != expected) {
+            // Some writers allocate extra, zero-filled blocks. Only the first
+            // contiguous vertex domain is addressable. Never infer a stride,
+            // truncate indexed data or accept an undersized layer.
+            const auto *data = src.values.cdata();
+            const auto size = src.values.size();
+            if (src.domain == Domain::vertex && !pv.IsIndexed() && size > expected &&
+                size % expected == 0u &&
+                std::all_of(data + expected, data + size, [](const auto &v) {
+                    return v[0] == 0.0f && v[1] == 0.0f;
+                })) {
+                report("uses " + std::to_string(expected) + " vertex UVs with " +
+                       std::to_string(size - expected) + " extra zero values ignored");
+            } else {
+                report("has " + std::to_string(size) + " UVs, expected " +
+                       std::to_string(expected) + " at " + interpolation.GetString());
+                continue;
+            }
+        }
+        result.emplace_back(std::move(src));
+    }
+    // Scalar attributes need an explicit mapping. A malformed or blocked
+    // authored st must not be masked by a seemingly plausible substitute.
+    if (!pair || prim.HasAttribute(pxr::TfToken{"primvars:st"}) ||
+        api.FindPrimvarWithInheritance(pxr::TfToken{"st"})) {
+        return result;
+    }
+    const auto u = api.FindPrimvarWithInheritance(pxr::TfToken{pair->u});
+    const auto v = api.FindPrimvarWithInheritance(pxr::TfToken{pair->v});
+    const auto names = "primvars:" + pair->u + " and primvars:" + pair->v;
+    const auto report = [&](const std::string &reason) {
+        diagnostics.emplace_back(prim.GetPath().GetString() + " " + reason + " " + names);
+    };
+    if (!u || !v || u.GetInterpolation() != v.GetInterpolation()) {
+        report("missing or incompatible curve UV pair");
+        return result;
+    }
+    const auto [kind, expected] = domain(u.GetInterpolation());
+    const auto scalar = [&](const pxr::UsdGeomPrimvar &pv, pxr::VtArray<float> &values) {
+        if (pv.GetElementSize() != 1) { return false; }
+        if (pv.GetTypeName() == pxr::SdfValueTypeNames->Float &&
+            kind == Domain::constant && !pv.IsIndexed()) {
+            float b{};
+            if (!sample.primvar(pv, &b)) { return false; }
+            values.push_back(b);
+            return true;
+        }
+        return pv.GetTypeName() == pxr::SdfValueTypeNames->FloatArray &&
+               sample.flattened(pv, &values) && values.size() == expected;
+    };
+    pxr::VtArray<float> us, vs;
+    if (!expected || !scalar(u, us) || !scalar(v, vs)) {
+        report("invalid curve UV data in");
+        return result;
+    }
+    CurveUvSource src{.name = "st", .domain = kind};
+    src.values.reserve(expected);
+    for (std::size_t i = 0; i < expected; ++i) {
+        if (!std::isfinite(us[i]) || !std::isfinite(vs[i])) {
+            report("non-finite curve UV data in");
+            return result;
+        }
+        src.values.push_back(pxr::GfVec2f{us[i], vs[i]});
+    }
+    result.emplace_back(std::move(src));
+    report("mapped missing curve st from");
+    return result;
+}
+
+// Convert each non-empty cubic polynomial knot span to one equivalent
+// cardinal span. The de Boor blossom gives its four Bezier controls using
+// only the original knot values. Inverting the uniform B-spline-to-Bezier
+// matrix then lets the shared spline kernel trace exactly this span, with
+// the original number of intervals even when neighboring knots are uneven.
+// Varying homogeneous weights or trimmed ranges need a different evaluator.
+[[nodiscard]] bool prepare_cubic_nurbs(
+    const pxr::UsdGeomNurbsCurves &nurbs, const UsdSample &sample,
+    pxr::VtArray<int> &counts, pxr::VtArray<pxr::GfVec3f> &points,
+    CurveWidths &diameters, std::vector<CurveUvSource> *layers, CurveNormals *normals) {
+    auto &widths = diameters.values;
+    const bool vertex_widths = widths.size() > 1u &&
+        diameters.interpolation == pxr::UsdGeomTokens->vertex;
+    pxr::VtArray<int> orders;
+    pxr::VtArray<double> knots, weights;
+    pxr::VtArray<pxr::GfVec2d> ranges;
+    if (!sample.attribute(nurbs.GetOrderAttr(), &orders) ||
+        !sample.attribute(nurbs.GetKnotsAttr(), &knots)) return false;
+    sample.attribute(nurbs.GetRangesAttr(), &ranges);
+    sample.attribute(nurbs.GetPointWeightsAttr(), &weights);
+    if (orders.size() != counts.size() ||
+        (!ranges.empty() && ranges.size() != counts.size()) ||
+        (!weights.empty() && weights.size() != points.size()) ||
+        !diameters.supported(counts.size(), points.size())) return false;
+
+    std::vector<pxr::VtArray<pxr::GfVec2f>> expanded_uvs(layers ? layers->size() : 0u);
+    pxr::VtArray<pxr::GfVec3f> expanded;
+    pxr::VtArray<float> expanded_widths;
+    CurveNormals expanded_normals;
+    pxr::VtArray<int> expanded_counts;
+    std::size_t start = 0, base = 0;
+    for (std::size_t c = 0; c < counts.size(); ++c) {
+        if (orders[c] != 4 || counts[c] < 4) return false;
+        const std::size_t n = static_cast<std::size_t>(counts[c]);
+        if (n > points.size() - start || n + 4 > knots.size() - base) return false;
+        const auto *u = knots.cdata() + base;
+        if (!(u[3] < u[n]) || (!ranges.empty() &&
+            (ranges[c][0] != u[3] || ranges[c][1] != u[n]))) return false;
+        for (std::size_t j = 0; j < n + 4; ++j)
+            if (!std::isfinite(u[j]) || (j && u[j] < u[j-1])) return false;
+        for (std::size_t j = start; j < start + n; ++j) {
+            if (!weights.empty() && (!(weights[j] > 0.) || !std::isfinite(weights[j]) ||
+                                     weights[j] != weights[start])) return false;
+        }
+        const auto offset = expanded.size();
+        for (std::size_t k = 0; k + 3 < n; ++k) {
+            const double lo = u[k+3], hi = u[k+4];
+            if (lo == hi) continue;
+            std::array<pxr::GfVec3f, 4> span{};
+            std::array<float, 4> span_widths{};
+            const auto controls = [&](const auto &value) {
+                const auto blossom = [&](int high) {
+                    double p[4];
+                    for (int j = 0; j < 4; ++j) {
+                        p[j] = value(start + k + static_cast<std::size_t>(j));
+                    }
+                    for (int r = 1; r <= 3; ++r) {
+                        const auto t = r <= 3-high ? lo : hi;
+                        for (int j = 3; j >= r; --j) {
+                            const auto left = u[k + static_cast<std::size_t>(j)], right = u[k + static_cast<std::size_t>(j + 4 - r)];
+                            const auto f = (t-left)/(right-left);
+                            p[j] = (1.-f)*p[j-1] + f*p[j];
+                        }
+                    }
+                    return p[3];
+                };
+                const auto a = blossom(0), b = blossom(1), d = blossom(2), e = blossom(3);
+                return std::array<double, 4>{6*a-7*b+2*d, 2*b-d, 2*d-b, 6*e-7*d+2*b};
+            };
+            for (int axis = 0; axis < (vertex_widths ? 4 : 3); ++axis) {
+                const auto q = controls([&](std::size_t i) {
+                    return axis == 3 ? widths.cdata()[i] : points.cdata()[i][axis];
+                });
+                for (int j = 0; j < 4; ++j) {
+                    const auto value = static_cast<float>(q[j]);
+                    if (!std::isfinite(value) || (axis == 3 && value < 0.f)) return false;
+                    if (axis == 3) span_widths[j] = value;
+                    else span[j][axis] = value;
+                }
+            }
+            if (normals && !normals->empty()) {
+                std::array<pxr::GfVec3f, 4> frame{};
+                for (int axis = 0; axis < 3; ++axis) {
+                    const auto src = controls([&](std::size_t i) { return normals->cdata()[i][axis]; });
+                    for (int j = 0; j < 4; ++j) {
+                        frame[j][axis] = static_cast<float>(src[j]);
+                        if (!std::isfinite(frame[j][axis])) { return false; }
+                    }
+                }
+                for (const auto &n : frame) { expanded_normals.push_back(n); }
+            }
+            for (std::size_t l = 0; l < expanded_uvs.size(); ++l) {
+                const auto &layer = (*layers)[l];
+                if (layer.domain != CurveUvSource::Domain::vertex) { continue; }
+                const auto a = controls([&](std::size_t i) { return layer.values[i][0]; });
+                const auto b = controls([&](std::size_t i) { return layer.values[i][1]; });
+                for (std::size_t j = 0; j < 4; ++j) {
+                    const auto s = static_cast<float>(a[j]);
+                    const auto t = static_cast<float>(b[j]);
+                    if (!std::isfinite(s) || !std::isfinite(t)) { return false; }
+                    expanded_uvs[l].push_back(pxr::GfVec2f{s, t});
+                }
+            }
+            for (int j = 0; j < 4; ++j) {
+                expanded.push_back(span[j]);
+                if (vertex_widths) expanded_widths.push_back(span_widths[j]);
+            }
+        }
+        if (expanded.size() == offset || expanded.size()-offset > static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
+        expanded_counts.push_back(static_cast<int>(expanded.size()-offset));
+        start += n;
+        base += n + 4;
+    }
+    if (start != points.size() || base != knots.size()) return false;
+    for (std::size_t l = 0; l < expanded_uvs.size(); ++l) {
+        if (!expanded_uvs[l].empty()) { (*layers)[l].values = std::move(expanded_uvs[l]); }
+    }
+    points = std::move(expanded);
+    if (normals) *normals = std::move(expanded_normals);
+    if (vertex_widths) widths = std::move(expanded_widths);
+    counts = std::move(expanded_counts);
+    return true;
+}
+
+[[nodiscard]] bool prepare_curve_controls(
+    const pxr::UsdGeomCurves &curves, const UsdSample &sample,
+    pxr::VtArray<int> &counts, pxr::VtArray<pxr::GfVec3f> &points, CurveWidths &widths,
+    const basis_curves::Layout &layout, std::vector<CurveUvSource> *layers = nullptr,
+    CurveNormals *normals = nullptr) {
+    if (counts.empty() || points.empty() ||
+        !widths.supported(counts.size(), points.size(), layout.varying)) {
+        return false;
+    }
+    if (layout.basis == contract::CurveBasis::bspline_spans) {
+        const pxr::UsdGeomNurbsCurves nurbs{curves.GetPrim()};
+        return prepare_cubic_nurbs(nurbs, sample, counts, points, widths, layers, normals);
+    }
+    return true;
+}
+
+[[nodiscard]] contract::CameraModelDesc authored_camera_model(
+    const UsdSample &sample, const pxr::UsdPrim &prim,
+    contract::CameraProjection projection, float focal, float film_radius,
+    std::vector<std::string> &diagnostics) {
+    const auto unsupported = [&](const std::string &why) {
+        diagnostics.push_back(prim.GetPath().GetString() +
+                              " uses the standard camera because " + why);
+        return contract::CameraModelDesc{};
+    };
+    const auto get = [&](const char *name, auto &v) {
+        const auto attr = prim.GetAttribute(pxr::TfToken(name));
+        return !attr || !attr.HasAuthoredValueOpinion() || sample.attribute(attr, &v);
+    };
+    bool enabled = false;
+    if (!get("al_distort_enabled", enabled)) return unsupported("al_distort_enabled is invalid");
+    if (!enabled) return {};
+    pxr::TfToken model;
+    if (!get("al_distort_model", model) ||
+        model != pxr::TfToken("AL_3DE_Classic_LD_Model")) {
+        return unsupported("the authored distortion model is unsupported: " + model.GetString());
+    }
+    if (projection != contract::CameraProjection::perspective ||
+        !(film_radius > 0.f && focal > 0.f)) {
+        return unsupported("Classic 3DE requires a perspective gate with a positive focal length");
+    }
+    bool automatic = false, pin = false;
+    float cx = 0.f, cy = 0.f, breathing = 1.f;
+    if (!get("al_distort_auto", automatic) || !get("al_distort_pin_edges", pin) ||
+        !get("al_distort_center_x", cx) || !get("al_distort_center_y", cy) ||
+        !get("al_distort_lens_breathing_multiply", breathing) ||
+        automatic || pin || cx != 0.f || cy != 0.f || breathing != 1.f) {
+        return unsupported("automatic distortion, pinned edges, shifted centers or breathing are unsupported");
+    }
+    contract::Classic3DECoefficients c{.focal_over_radius = focal / film_radius};
+    if (!get("al_distort_distortion", c.distortion) ||
+        !get("al_distort_anamorphic_squeeze", c.anamorphic_squeeze) ||
+        !get("al_distort_curvature_x", c.curvature_x) ||
+        !get("al_distort_curvature_y", c.curvature_y) ||
+        !get("al_distort_quartic_distortion", c.quartic) ||
+        !(c.anamorphic_squeeze > 0.f && c.focal_over_radius > 0.f) ||
+        !std::isfinite(c.anamorphic_squeeze) || !std::isfinite(1.f / c.anamorphic_squeeze) ||
+        !std::isfinite(c.distortion) || !std::isfinite(c.quartic) ||
+        !std::isfinite(c.curvature_x) || !std::isfinite(c.curvature_y) ||
+        !std::isfinite(c.focal_over_radius)) {
+        return unsupported("Classic 3DE calibration data is invalid");
+    }
+    return {.kind = contract::CameraModelKind::classic_3de, .classic_3de = c};
 }
 
 struct ReconcileChecksum128 {
@@ -957,25 +1466,14 @@ struct PartitionRecordTiming {
     return out;
 }
 
-[[nodiscard]] std::optional<int> read_camera_visibility_primvar(
-    const pxr::UsdPrim &prim) {
-    static const pxr::TfToken kTok("primvars:ri:attributes:visibility:camera");
-    if (const auto attr = prim.GetAttribute(kTok); attr && attr.HasAuthoredValue()) {
-        int val_int = 1;
-        if (read_usd_attr_default_or_earliest(attr, &val_int)) {
-            return val_int;
-        }
-        bool val_bool = true;
-        if (read_usd_attr_default_or_earliest(attr, &val_bool)) {
-            return val_bool ? 1 : 0;
-        }
-        float val_float = 1.0f;
-        if (read_usd_attr_default_or_earliest(attr, &val_float)) {
-            return val_float != 0.0f ? 1 : 0;
-        }
+[[nodiscard]] const pxr::TfToken &material_binding_purpose(UsdMaterialPurpose purpose) {
+    switch (purpose) {
+        case UsdMaterialPurpose::preview: return pxr::UsdShadeTokens->preview;
+        case UsdMaterialPurpose::full: return pxr::UsdShadeTokens->full;
+        default: return pxr::UsdShadeTokens->allPurpose;
     }
-    return std::nullopt;
 }
+
 
 [[nodiscard]] std::filesystem::path resolve_asset_disk_path(
     const pxr::SdfAssetPath &asset,
@@ -999,8 +1497,46 @@ struct PartitionRecordTiming {
     return {};
 }
 
+// Decode only the token itself. Percent-escaped characters elsewhere
+// in a resource name can be significant to the USD resolver.
+[[nodiscard]] std::string normalize_udim_token(std::string path) {
+    const auto lower = to_lower_ascii(path);
+    const auto encoded = lower.find("%3cudim%3e");
+    if (encoded != std::string::npos) {
+        path.replace(encoded, 10u, "<UDIM>");
+    } else if (const auto raw = lower.find("<udim>"); raw != std::string::npos) {
+        path.replace(raw, 6u, "<UDIM>");
+    }
+    return path;
+}
+
+[[nodiscard]] std::filesystem::path resolve_shader_asset(
+    const pxr::SdfAssetPath &asset, const pxr::UsdAttribute &attr,
+    const UsdSample &sample, const std::filesystem::path &stage_dir) {
+    const auto path = normalize_udim_token(asset.GetAssetPath());
+    if (path.find("<UDIM>") == std::string::npos) {
+        return resolve_asset_disk_path(asset, stage_dir);
+    }
+    // A template has no resolved file. Its value may originate in a
+    // referenced layer several levels away from the composed root.
+    std::filesystem::path anchor = stage_dir;
+    const auto disk = io::image_path_from_utf8(path);
+    if (disk.is_relative()) {
+        for (const auto &spec : attr.GetPropertyStack(sample.time_for(attr))) {
+            const auto &layer = spec->GetLayer();
+            if (!spec->HasDefaultValue() && !layer->GetNumTimeSamplesForPath(spec->GetPath())) continue;
+            if (!layer->GetRealPath().empty()) {
+                anchor = io::image_path_from_utf8(layer->GetRealPath()).parent_path();
+            }
+            break;
+        }
+    }
+    return std::filesystem::absolute(anchor / disk).lexically_normal();
+}
+
 [[nodiscard]] std::optional<UsdShaderValue> vt_to_usd_shader_value(
     const pxr::VtValue &val,
+    const pxr::UsdAttribute &source, const UsdSample &sample,
     const std::filesystem::path &stage_dir) {
     if (val.IsEmpty()) {
         return std::nullopt;
@@ -1038,6 +1574,10 @@ struct PartitionRecordTiming {
                      static_cast<float>(v[1]),
                      static_cast<float>(v[2])};
     }
+    if (val.IsHolding<pxr::GfVec4f>()) {
+        const auto v = val.UncheckedGet<pxr::GfVec4f>();
+        return Vec4f{v[0], v[1], v[2], v[3]};
+    }
     if (val.IsHolding<pxr::TfToken>()) {
         return val.UncheckedGet<pxr::TfToken>().GetString();
     }
@@ -1045,9 +1585,9 @@ struct PartitionRecordTiming {
         return val.UncheckedGet<std::string>();
     }
     if (val.IsHolding<pxr::SdfAssetPath>()) {
-        const auto p = resolve_asset_disk_path(
-            val.UncheckedGet<pxr::SdfAssetPath>(), stage_dir);
-        return UsdShaderAsset{.path = p.string()};
+        const auto p = resolve_shader_asset(
+            val.UncheckedGet<pxr::SdfAssetPath>(), source, sample, stage_dir);
+        return UsdShaderAsset{.path = io::image_path_utf8(p)};
     }
     return std::nullopt;
 }
@@ -1065,6 +1605,8 @@ struct PartitionRecordTiming {
                 os << "v2(" << v.x << ',' << v.y << ')';
             } else if constexpr (std::is_same_v<T, Vec3f>) {
                 os << "v3(" << v.x << ',' << v.y << ',' << v.z << ')';
+            } else if constexpr (std::is_same_v<T, Vec4f>) {
+                os << "v4(" << v.x << ',' << v.y << ',' << v.z << ',' << v.w << ')';
             } else if constexpr (std::is_same_v<T, UsdShaderAsset>) {
                 os << "a(" << v.path << ')';
             } else if constexpr (std::is_same_v<T, bool>) {
@@ -1090,6 +1632,21 @@ struct LoadedEnvPreview {
     }
     return std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
+
+#ifdef PSYCLES_USD_HAS_OIIO
+[[nodiscard]] auto open_stage_image(
+    const std::filesystem::path &path, std::vector<std::string> &diagnostics) {
+    auto input = OIIO::ImageInput::open(io::image_read_name(path));
+    if (!input) {
+        const auto reason = OIIO::geterror();
+        if (!reason.empty()) {
+            diagnostics.emplace_back("OpenImageIO could not open '" +
+                                     io::image_path_utf8(path) + "': " + reason);
+        }
+    }
+    return input;
+}
+#endif
 
 [[nodiscard]] std::optional<ImageDesc> load_image_for_stage(
     const std::filesystem::path &disk_path,
@@ -1121,9 +1678,31 @@ struct LoadedEnvPreview {
                              ext == ".tif" || ext == ".tiff" || ext == ".pfm");
 
 #ifdef PSYCLES_USD_HAS_OIIO
+    const auto source_image = [&](int width, int height) {
+        ImageDesc image;
+        image.name = disk_path.filename().string();
+        image.source_format = ext.starts_with('.') ? ext.substr(1u) : ext;
+        image.color_space = color_space;
+        image.width = static_cast<std::uint32_t>(width);
+        image.height = static_cast<std::uint32_t>(height);
+        image.source_path = disk_path.string();
+        return image;
+    };
+    if (texture_limit == 0u && env_preview_out == nullptr &&
+        ext != ".tex" && ext != ".tif" && ext != ".tiff") {
+        // Preserve the original container and mip chain. The renderer can
+        // load file-backed images on demand, with or without a VT cache.
+        auto input = open_stage_image(disk_path, diagnostics);
+        if (!input || input->spec().width <= 0 || input->spec().height <= 0) {
+            diagnostics.push_back(
+                "Unable to read image metadata '" + disk_path.string() + "'");
+            return std::nullopt;
+        }
+        return source_image(input->spec().width, input->spec().height);
+    }
     if (texture_limit > 0u || ext == ".tex" || ext == ".tif" || ext == ".tiff" ||
         env_preview_out != nullptr) {
-        auto in = OIIO::ImageInput::open(disk_path.string());
+        auto in = open_stage_image(disk_path, diagnostics);
         if (in) {
             int chosen_subimage = 0;
             int chosen_miplevel = 0;
@@ -1255,6 +1834,15 @@ struct LoadedEnvPreview {
                         }
                     }
 
+                    // The importance table has its own resolution. Capturing it
+                    // must not flatten authored mips or round the radiance
+                    // texture through a new half-float image.
+                    if (env_preview_out && texture_limit == 0u &&
+                        (ext == ".exr" || ext == ".hdr") && chosen_subimage == 0 &&
+                        chosen_miplevel == 0 && chosen_spec.nchannels == nch) {
+                        return source_image(w, h);
+                    }
+
                     const std::string out_ext = is_hdr_ext ? "exr" : "png";
                     const std::string hint =
                         disk_path.stem().string() + "." + out_ext;
@@ -1264,6 +1852,9 @@ struct LoadedEnvPreview {
                                    : OIIO::TypeDesc::UINT8);
                     if (is_hdr_ext) {
                         enc_spec.attribute("compression", "zip");
+                        // The generated container is part of the persistent VT key.
+                        // Omit OIIO's default wall-clock capture time.
+                        enc_spec.attribute("DateTime", "");
                     }
                     std::vector<std::uint8_t> encoded;
                     OIIO::Filesystem::IOVecOutput io_out(encoded);
@@ -1320,6 +1911,104 @@ struct LoadedEnvPreview {
     return desc;
 }
 
+// Directory enumeration avoids probing every possible tile per texture.
+// Cache the directory listing for the lifetime of this single stage import.
+struct UdimFiles {
+    std::map<std::filesystem::path, std::vector<std::string>> directories;
+
+    [[nodiscard]] std::optional<ImageDesc> load(
+        const std::filesystem::path &pattern, ImageColorSpace cs, std::uint32_t limit,
+        std::vector<std::string> &diagnostics) {
+        const auto filename = io::image_path_utf8(pattern.filename());
+        const auto token = filename.find("<UDIM>");
+        if (token == std::string::npos || filename.find("<UDIM>", token + 6u) != std::string::npos) {
+            diagnostics.push_back("Expected one UDIM token in the filename: " + io::image_path_utf8(pattern));
+            return std::nullopt;
+        }
+        const auto directory = pattern.parent_path();
+        auto [it, inserted] = directories.try_emplace(directory);
+        if (inserted) {
+            std::error_code ec;
+            for (std::filesystem::directory_iterator file(io::image_read_path(directory, 2u), ec), end;
+                 !ec && file != end; file.increment(ec)) {
+                if (!is_apple_double(file->path())) {
+                    it->second.push_back(io::image_path_utf8(file->path().filename()));
+                }
+            }
+            if (ec) {
+                it->second.clear();
+                diagnostics.push_back("Cannot list UDIM directory " + io::image_path_utf8(directory) + ": " + ec.message());
+            }
+        }
+
+        ImageDesc desc;
+        desc.name = filename;
+        desc.source_path = io::image_path_utf8(pattern);
+        desc.color_space = cs;
+        const auto extension = to_lower_ascii(io::image_path_utf8(pattern.extension()));
+        desc.source_format = extension.starts_with('.') ? extension.substr(1u) : extension;
+        auto &tiles = desc.udim.emplace().tiles;
+        const auto match_key = [](const std::string &s) {
+#ifdef _WIN32
+            return to_lower_ascii(s);
+#else
+            return std::string_view{s};
+#endif
+        };
+        const auto key = match_key(filename);
+        const std::string_view prefix{key.data(), token};
+        const std::string_view suffix{key.data() + token + 6u, key.size() - token - 6u};
+        for (const auto &entry : it->second) {
+            if (entry.size() != prefix.size() + 4u + suffix.size()) continue;
+            const auto name = match_key(entry);
+            if (!name.starts_with(prefix) || !name.ends_with(suffix)) continue;
+            std::uint32_t tile_id{};
+            const auto digits = name.data() + token;
+            const auto [ptr, err] = std::from_chars(digits, digits + 4u, tile_id);
+            if (err != std::errc{} || ptr != digits + 4u || tile_id < 1001u) continue;
+            const auto disk_path = directory / io::image_path_from_utf8(entry);
+            ImageUdimTileDesc tile;
+            tile.tile_id = tile_id;
+            tile.source_path = io::image_path_utf8(disk_path);
+#ifdef PSYCLES_USD_HAS_OIIO
+            if (auto in = open_stage_image(disk_path, diagnostics)) {
+                const auto &spec = in->spec();
+                if (spec.width > 0 && spec.height > 0) {
+                    tile.width = static_cast<std::uint32_t>(spec.width);
+                    tile.height = static_cast<std::uint32_t>(spec.height);
+                }
+            }
+#endif
+            if (!tile.width || !tile.height) {
+                tile.load_failed = true;
+                diagnostics.push_back("Unable to read UDIM tile metadata " + tile.source_path);
+            } else if (limit && std::max(tile.width, tile.height) > limit) {
+                auto resized = load_image_for_stage(disk_path, cs, limit, diagnostics);
+                if (!resized || !resized->width || !resized->height) {
+                    diagnostics.push_back("Unable to limit UDIM resolution for " + tile.source_path);
+                    return std::nullopt;
+                }
+                tile.width = resized->width;
+                tile.height = resized->height;
+                tile.encoded_data = std::move(resized->encoded_data);
+            }
+            desc.width = std::max(desc.width, tile.width);
+            desc.height = std::max(desc.height, tile.height);
+            tiles.emplace_back(std::move(tile));
+        }
+        if (tiles.empty()) {
+            diagnostics.push_back("No tiles found for UDIM image '" + io::image_path_utf8(pattern) + "'");
+            desc.load_failed = true;
+            desc.udim.reset();
+        } else {
+            std::sort(tiles.begin(), tiles.end(), [](const auto &a, const auto &b) {
+                return a.tile_id < b.tile_id;
+            });
+        }
+        return desc;
+    }
+};
+
 [[nodiscard]] std::vector<std::string> split_filter_tokens(
     std::string_view spec) {
     std::vector<std::string> tokens;
@@ -1372,6 +2061,11 @@ struct LoadedEnvPreview {
     return false;
 }
 
+[[nodiscard]] bool is_dome_light(const pxr::UsdPrim &prim) {
+    static const pxr::TfToken family{"DomeLight"};
+    return prim.IsInFamily(family);
+}
+
 [[nodiscard]] bool selected_stage_prim(
     const std::vector<std::string> &filter_tokens,
     pxr::UsdPrimRange::iterator &it) {
@@ -1380,8 +2074,9 @@ struct LoadedEnvPreview {
     }
     const pxr::UsdPrim prim = *it;
     if (element_tokens_allow_prim(filter_tokens, prim) ||
-        prim.IsA<pxr::UsdGeomCamera>() || prim.IsA<pxr::UsdLuxDomeLight>() ||
+        prim.IsA<pxr::UsdGeomCamera>() || is_dome_light(prim) ||
         prim.IsA<pxr::UsdLuxRectLight>() || prim.IsA<pxr::UsdLuxDiskLight>() ||
+        prim.IsA<pxr::UsdLuxCylinderLight>() ||
         prim.IsA<pxr::UsdLuxSphereLight>() || prim.IsA<pxr::UsdLuxDistantLight>()) {
         return true;
     }
@@ -1453,6 +2148,7 @@ struct DomeLightRecord {
     bool is_srgb{false};
     Vec3f rotation_rad{0.0f, 0.0f, 0.0f};
     std::optional<int> cam_vis;
+    contract::WorldLightSettings lighting;
     bool excludes_root{false};
 
     [[nodiscard]] bool camera_visible() const noexcept {
@@ -1476,6 +2172,7 @@ struct MeshBucket {
 };
 
 struct MergeBucketKey {
+    std::uint32_t light_group{};
     std::int32_t cx{};
     std::int32_t cy{};
     std::int32_t cz{};
@@ -1502,6 +2199,7 @@ struct ProtoBucket {
 struct ProtoSubSlot {
     std::size_t bucket_idx{};
     std::uint32_t slot_idx{};
+    std::uint32_t slot_count{};
     std::uint64_t tri_count{};
 };
 
@@ -1693,6 +2391,7 @@ inline void sig_append_socket_value(std::string &out, const SocketValue &sv) {
 // Both extraction paths use the same value resolution and sorted signature.
 template<class Apply>
 void read_mesh_overrides(
+    const UsdSample &sample,
     const pxr::UsdPrim &mesh_prim,
     const std::filesystem::path &stage_dir,
     const UsdShaderNetwork &net,
@@ -1709,10 +2408,10 @@ void read_mesh_overrides(
             continue;
         }
         pxr::VtValue val;
-        if (!read_usd_primvar_default_or_earliest(pv, &val, false) || val.IsEmpty()) {
+        if (!sample.primvar(pv, &val, false) || val.IsEmpty()) {
             continue;
         }
-        if (auto sv = vt_to_usd_shader_value(val, stage_dir)) {
+        if (auto sv = vt_to_usd_shader_value(val, pv.GetAttr(), sample, stage_dir)) {
             sig_parts.emplace_back(
                 base, std::to_string(sv->index()) + ":" + signature_of_value(*sv));
             UsdShaderInput ov;
@@ -1733,6 +2432,7 @@ void read_mesh_overrides(
 }
 
 [[nodiscard]] bool extract_usd_shader_network(
+    const UsdSample &sample,
     const pxr::UsdShadeMaterial &mat,
     const pxr::UsdPrim *mesh_prim,
     const std::filesystem::path &stage_dir,
@@ -1800,8 +2500,8 @@ void read_mesh_overrides(
             }
         } else {
             pxr::VtValue val;
-            if (read_usd_attr_default_or_earliest(in.GetAttr(), &val) && !val.IsEmpty()) {
-                uin.value = vt_to_usd_shader_value(val, stage_dir);
+            if (sample.attribute(in.GetAttr(), &val) && !val.IsEmpty()) {
+                uin.value = vt_to_usd_shader_value(val, in.GetAttr(), sample, stage_dir);
             }
         }
         net.material_inputs.insert_or_assign(in.GetBaseName().GetString(),
@@ -1810,7 +2510,7 @@ void read_mesh_overrides(
 
     // Match authored mesh primvars to the material interface.
     if (mesh_prim != nullptr) {
-        read_mesh_overrides(*mesh_prim, stage_dir, net, override_sig, profile,
+        read_mesh_overrides(sample, *mesh_prim, stage_dir, net, override_sig, profile,
             [&](const std::string &base, UsdShaderInput ov) {
                 net.material_inputs.insert_or_assign(base, std::move(ov));
             });
@@ -1897,8 +2597,8 @@ void read_mesh_overrides(
                 uin.connection = enqueue_source(src, src_name);
             }
             pxr::VtValue val;
-            if (read_usd_attr_default_or_earliest(in.GetAttr(), &val) && !val.IsEmpty()) {
-                uin.value = vt_to_usd_shader_value(val, stage_dir);
+            if (sample.attribute(in.GetAttr(), &val) && !val.IsEmpty()) {
+                uin.value = vt_to_usd_shader_value(val, in.GetAttr(), sample, stage_dir);
             }
             unode.inputs.insert_or_assign(in.GetBaseName().GetString(),
                                           std::move(uin));
@@ -2043,6 +2743,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         usd_path.string() + "'");
     return out;
 #else
+    if (options.time_code && !std::isfinite(*options.time_code)) {
+        out.diagnostics.push_back("Non-finite USD frame");
+        return out;
+    }
+    const UsdSample sample{options.time_code};
     const auto t_start = std::chrono::steady_clock::now();
     UsdLoadProfile profile{t_start};
 
@@ -2073,6 +2778,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         return out;
     }
 
+    const RenderPurposes purposes{stage};
     const std::filesystem::path stage_dir = usd_path.parent_path();
 
     _database = contract::SceneDatabase{};
@@ -2123,11 +2829,30 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     const bool casters_all = has_all_token(caster_tokens);
     const bool receivers_all = has_all_token(receiver_tokens);
     const bool caustics_lights_all = has_all_token(caustics_light_tokens);
+    detail::RayVisibilityResolver ray_visibility;
+    detail::LightLinkResolver light_links(stage);
+    // A descendant can override a restriction on its instance root in
+    // either direction. Compare composed proxies, since an explicit enable
+    // can look like the default on the prototype. Keep the split consistent
+    // across all occurrences, even when only one has a restricted ancestor.
+    std::set<pxr::SdfPath> split_proxy_meshes;
+    if (options.merge_static_meshes) {
+        for (const auto &p : pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies())) {
+            if (!p.IsInstanceProxy() || !p.IsA<pxr::UsdGeomMesh>()) { continue; }
+            auto root = p.GetParent();
+            while (root && !root.IsInstance()) { root = root.GetParent(); }
+            if (root && (light_links.group(p.GetPath()) != light_links.group(root.GetPath()) ||
+                         ray_visibility.resolve(sample, p).resolved() !=
+                             ray_visibility.resolve(sample, root).resolved())) {
+                split_proxy_meshes.emplace(p.GetPrimInPrototype().GetPath());
+            }
+        }
+    }
     auto resolve_inst_flags = [&](const pxr::UsdPrim &prim,
                                   std::uint32_t &vis_mask,
                                   bool &is_caster,
                                   bool &is_receiver) {
-        vis_mask = contract::all_ray_visibility;
+        vis_mask = ray_visibility.resolve(sample, prim).resolved();
         if (!no_shadow_tokens.empty() &&
             element_tokens_allow_prim(no_shadow_tokens, prim)) {
             vis_mask &= ~contract::visibility_bit(contract::RayVisibility::shadow);
@@ -2164,9 +2889,31 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
     };
     FrustumCuller pi_culler{};
-    if (options.include_point_instancers &&
+    SubdivisionView subdivision_view{};
+    AdaptiveSubdivisionStats subdivision_stats{};
+    std::unordered_map<std::string, std::vector<Mat4f>> subdivision_instances;
+    std::size_t subdivision_protected = 0u, subdivision_rejected = 0u;
+    if (options.adaptive_subdivision) {
+#ifndef PSYCLES_USD_WITH_OPENSUBDIV
+        out.diagnostics.emplace_back("Adaptive tessellation requires OpenSubdiv Bfr support");
+        return out;
+#endif
+        if (!options.film_width || !options.film_height ||
+            !(options.subdivision_pixel_error > 0.f && std::isfinite(options.subdivision_pixel_error)) ||
+            options.flat_cage) {
+            out.diagnostics.emplace_back("Adaptive tessellation requires a full film size, positive "
+                                         "pixel error and a smooth surface");
+            return out;
+        }
+    }
+    if (options.include_point_instancers && options.use_authored_camera_model &&
         options.pi_cull_frustum_margin_deg >= 0.0f) {
-        pxr::UsdGeomXformCache cam_xf_cache;
+        out.diagnostics.push_back("Skipping rectilinear frustum culling for authored camera models");
+    }
+    const bool cull_pi = options.include_point_instancers && !options.use_authored_camera_model &&
+                         options.pi_cull_frustum_margin_deg >= 0.0f;
+    if (cull_pi || options.adaptive_subdivision) {
+        pxr::UsdGeomXformCache cam_xf_cache{sample.time()};
         pxr::UsdPrim chosen_cam;
         pxr::UsdPrim first_cam_prim;
         auto cam_range = pxr::UsdPrimRange::Stage(
@@ -2200,13 +2947,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             float focal_mm = 35.0f;
             float haperture = 36.0f;
             float vaperture = 20.25f;
-            read_usd_attr_default_or_earliest(usd_cam.GetFocalLengthAttr(), &focal_mm);
-            read_usd_attr_default_or_earliest(usd_cam.GetHorizontalApertureAttr(), &haperture);
-            read_usd_attr_default_or_earliest(usd_cam.GetVerticalApertureAttr(), &vaperture);
+            sample.attribute(usd_cam.GetFocalLengthAttr(), &focal_mm);
+            sample.attribute(usd_cam.GetHorizontalApertureAttr(), &haperture);
+            sample.attribute(usd_cam.GetVerticalApertureAttr(), &vaperture);
+            detail::fit_camera_window(haperture, vaperture, options.camera_fit_aspect);
             const Mat4f cam_world = usd_camera_transform_to_core(
                 _space,
                 mat4d_to_core_mat4f(
-                    get_local_to_world_default_or_earliest(cam_xf_cache, chosen_cam)));
+                    sample.world(cam_xf_cache, chosen_cam)));
             Mat4f w2c{};
             if (invert_mat4(cam_world, w2c)) {
                 constexpr float kPiCull = 3.14159265358979323846f;
@@ -2219,12 +2967,43 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     vaperture / std::max(2.0f * focal_mm, 1.0e-5f));
                 const float clamped_h = std::clamp(half_h + margin_rad, 1.0e-4f, max_half);
                 const float clamped_v = std::clamp(half_v + margin_rad, 1.0e-4f, max_half);
-                pi_culler.enabled = true;
+                // Gathering projection information must never enable instance culling.
+                pi_culler.enabled = cull_pi;
+                if (options.adaptive_subdivision && haperture > 0.f && vaperture > 0.f &&
+                    focal_mm > 0.f) {
+                    pxr::GfVec2f clip{0.01f, 1e6f};
+                    sample.attribute(usd_cam.GetClippingRangeAttr(), &clip);
+                    const float x = haperture / (2.f * focal_mm);
+                    const float y = vaperture / (2.f * focal_mm);
+                    subdivision_view = {
+                        w2c,
+                        std::max(static_cast<float>(options.film_width) * focal_mm / haperture,
+                                 static_cast<float>(options.film_height) * focal_mm / vaperture),
+                        std::max(clip[0] * _space.meters_per_unit, 1.e-5f),
+                        1.f / std::sqrt(1.f + x*x + y*y)};
+                }
                 pi_culler.world_to_cam = w2c;
                 pi_culler.tan_hx = std::tan(clamped_h);
                 pi_culler.tan_hy = std::tan(clamped_v);
                 pi_culler.sec_x = std::sqrt(1.0f + pi_culler.tan_hx * pi_culler.tan_hx);
                 pi_culler.sec_y = std::sqrt(1.0f + pi_culler.tan_hy * pi_culler.tan_hy);
+            }
+        }
+    }
+
+    if (options.adaptive_subdivision) {
+        if (!(subdivision_view.focal_pixels > 0.f)) {
+            out.diagnostics.emplace_back("Adaptive tessellation requires a valid camera");
+            return out;
+        }
+        // Native instances share one evaluator result. Evaluate the error at
+        // every occurrence, including occurrences outside the camera gate.
+        pxr::UsdGeomXformCache transforms{sample.time()};
+        for (const auto &p : pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies())) {
+            if (!p.IsInstanceProxy() || !p.IsA<pxr::UsdGeomMesh>()) { continue; }
+            if (const auto proto = p.GetPrimInPrototype()) {
+                subdivision_instances[proto.GetPath().GetString()].push_back(
+                    usd_transform_to_core(_space, mat4d_to_core_mat4f(sample.world(transforms, p))));
             }
         }
     }
@@ -2237,70 +3016,48 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         bool is_caustics_receiver{false};
     };
     std::vector<PendingPointInstancer> pending_instancers;
-    bool warned_unsupported_curves = false;
     std::unordered_map<std::string, std::vector<contract::GeometryId>> curve_proto_cache;
     std::map<std::string, std::vector<contract::GeometryId>> reconcile_curve_chunks;
-    auto build_curve_chunks = [&](const pxr::UsdGeomBasisCurves &curves,
-                                  const pxr::VtArray<int> &vcounts,
+    auto build_curve_chunks = [&](const pxr::UsdGeomCurves &curves,
+                                  pxr::VtArray<int> vcounts,
                                   const std::string &geom_name,
                                   const std::string &reg_key_prefix,
                                   contract::MaterialId mat_id,
                                   std::vector<contract::GeometryId> &out_gids) -> bool {
         const auto curve_timer = profile.measure(profile.curve);
         pxr::VtArray<pxr::GfVec3f> points;
-        read_usd_attr_default_or_earliest(curves.GetPointsAttr(), &points);
-        pxr::TfToken type_tok = pxr::UsdGeomTokens->cubic;
-        pxr::TfToken basis_tok = pxr::UsdGeomTokens->bspline;
-        pxr::TfToken wrap_tok = pxr::UsdGeomTokens->nonperiodic;
-        read_usd_attr_default_or_earliest(curves.GetTypeAttr(), &type_tok);
-        read_usd_attr_default_or_earliest(curves.GetBasisAttr(), &basis_tok);
-        read_usd_attr_default_or_earliest(curves.GetWrapAttr(), &wrap_tok);
-        const bool basis_supported =
-            (basis_tok == pxr::UsdGeomTokens->bspline) ||
-            (basis_tok == pxr::UsdGeomTokens->catmullRom);
-        if (type_tok != pxr::UsdGeomTokens->cubic || !basis_supported ||
-            wrap_tok != pxr::UsdGeomTokens->nonperiodic ||
-            vcounts.empty() || points.empty()) {
-            out.stats.unsupported_curves +=
-                std::max<std::uint64_t>(vcounts.size(), 1u);
-            if (!warned_unsupported_curves) {
-                warned_unsupported_curves = true;
-                std::cout << "[BasisCurves] Skipping unsupported curves at "
-                          << geom_name << " (type=" << type_tok.GetString()
-                          << ", basis=" << basis_tok.GetString()
-                          << ", wrap=" << wrap_tok.GetString() << ")\n";
-            }
+        sample.attribute(curves.GetPointsAttr(), &points);
+        const auto layout = read_curve_layout(sample, curves, vcounts, points.size());
+        const auto reject = [&](const std::string &why) {
+            out.stats.unsupported_curves += std::max<std::uint64_t>(vcounts.size(), 1u);
+            out.diagnostics.emplace_back(geom_name + " " + why);
             return false;
+        };
+        if (!layout) { return reject("invalid or unsupported curve basis, wrap or topology"); }
+        const auto c_basis = layout->basis;
+        auto widths = read_curve_widths(sample, curves);
+        auto uv_sources = read_curve_uvs(sample, curves.GetPrim(), vcounts, points.size(),
+                                         layout->varying, options.curve_uv_pair, out.diagnostics);
+        CurveNormals normals;
+        bool varying_normals{};
+        if (!read_curve_normals(sample, curves, vcounts, points.size(), layout->varying,
+                                normals, varying_normals, out.diagnostics)) {
+            return reject("invalid or unsupported curve normals");
         }
-        pxr::VtArray<float> widths;
-        read_usd_attr_default_or_earliest(curves.GetWidthsAttr(), &widths);
-        const pxr::TfToken widths_interp = curves.GetWidthsInterpolation();
-        const bool w_empty = widths.empty();
-        const bool w_const = !w_empty &&
-            (widths_interp == pxr::UsdGeomTokens->constant || widths.size() == 1u);
-        const bool w_vertex = !w_empty && !w_const &&
-            (widths_interp == pxr::UsdGeomTokens->vertex ||
-             widths.size() == points.size()) &&
-            (widths.size() == points.size());
-        if (!w_empty && !w_const && !w_vertex) {
-            out.stats.unsupported_curves +=
-                std::max<std::uint64_t>(vcounts.size(), 1u);
-            if (!warned_unsupported_curves) {
-                warned_unsupported_curves = true;
-                std::cout << "[BasisCurves] Skipping unsupported widths at "
-                          << geom_name << " (interp=" << widths_interp.GetString()
-                          << ", widths=" << widths.size()
-                          << ", points=" << points.size() << ")\n";
+        if (!prepare_curve_controls(curves, sample, vcounts, points, widths, *layout,
+                                    &uv_sources, &normals)) {
+            if (!widths.supported(vcounts.size(), points.size(), layout->varying)) {
+                return reject("invalid or unsupported curve widths (" +
+                              widths.interpolation.GetString() +
+                              ", count=" + std::to_string(widths.values.size()) + ")");
             }
-            return false;
+            return reject("unsupported NURBS (requires complete cubic polynomial knot spans)");
         }
-        const contract::CurveBasis c_basis =
-            (basis_tok == pxr::UsdGeomTokens->bspline)
-                ? contract::CurveBasis::bspline
-                : contract::CurveBasis::catmull_rom;
-        const std::size_t min_pts =
-            (c_basis == contract::CurveBasis::bspline) ? 4u : 2u;
+        const bool varying_widths = widths.interpolation == pxr::UsdGeomTokens->varying &&
+                                    !widths.values.empty();
+        const std::size_t min_pts = layout->minimum_points();
         constexpr std::size_t kMaxCurvesPerChunk = 1'000'000u;
+        std::size_t varying_cursor = 0u;
         const std::size_t total_c = vcounts.size();
         std::size_t pt_cursor = 0u;
         for (std::size_t c_start = 0u, chunk_idx = 0u; c_start < total_c;
@@ -2311,10 +3068,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             geom.name = (total_c > kMaxCurvesPerChunk)
                             ? (geom_name + "#chunk" + std::to_string(chunk_idx))
                             : geom_name;
-            geom.shape = contract::CurveShape::ribbon;
+            geom.shape = basis_curves::shape(c_basis, !normals.empty());
+            geom.linear_radii = varying_widths && c_basis != contract::CurveBasis::linear;
+            geom.linear_normals = varying_normals && c_basis != contract::CurveBasis::linear;
             geom.basis = c_basis;
             geom.subdivisions = 2u;
             geom.material_slots.push_back(mat_id);
+            for (const auto name : {"st", "uv", "UVMap"}) {
+                if (std::any_of(uv_sources.begin(), uv_sources.end(),
+                                [&](const auto &src) { return src.name == name; })) {
+                    geom.default_uv_layer = name;
+                    break;
+                }
+            }
             for (std::size_t ci = c_start; ci < c_end; ++ci) {
                 const std::size_t cnt =
                     static_cast<std::size_t>(std::max(0, vcounts[ci]));
@@ -2323,21 +3089,33 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     break;
                 }
                 if (cnt >= min_pts) {
+                    if (layout->key_count(cnt) >
+                        std::numeric_limits<std::uint32_t>::max() - geom.keys.size()) {
+                        return reject("curve chunk exceeds uint32 key indexing");
+                    }
                     geom.curve_first_key.push_back(
                         static_cast<std::uint32_t>(geom.keys.size()));
                     geom.curve_material_slots.push_back(0u);
-                    for (std::size_t k = 0u; k < cnt; ++k) {
-                        const auto &pt = points[pt_cursor + k];
-                        float rad = 0.5f;
-                        if (w_const) {
-                            rad = std::max(widths[0] * 0.5f, 1.0e-4f);
-                        } else if (w_vertex) {
-                            rad = std::max(widths[pt_cursor + k] * 0.5f, 1.0e-4f);
-                        }
+                    for (const auto &src : uv_sources) {
+                        src.append(geom, *layout, ci, pt_cursor, varying_cursor, cnt);
+                    }
+                    layout->visit_keys(cnt, [&](std::size_t k, std::size_t knot) {
+                        const auto point = pt_cursor + k;
+                        const auto varying = varying_cursor + knot;
+                        const auto &pt = points.cdata()[point];
+                        const float rad = widths.radius(ci, varying_widths ? varying : point);
                         geom.keys.push_back({pt[0], pt[1], pt[2], rad});
+                        if (!normals.empty()) {
+                            const auto &n = normals.cdata()[varying_normals ? varying : point];
+                            geom.orientation_normals.push_back({n[0], n[1], n[2]});
+                        }
+                    });
+                    if (!layout->finish_strand(geom)) {
+                        return reject("non-finite pinned curve endpoint");
                     }
                 }
                 pt_cursor += cnt;
+                varying_cursor += layout->varying_count(cnt);
             }
             if (!geom.curve_first_key.empty()) {
                 const std::uint64_t emitted_in_chunk = geom.curve_first_key.size();
@@ -2478,17 +3256,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         debug_mat_id = dmid;
     }
 
+    UdimFiles udim_files;
     std::unordered_map<std::string, contract::ImageId> resolved_images;
     std::unordered_map<std::uint64_t, std::filesystem::path> ptex_image_paths;
     std::unordered_map<std::uint64_t, LoadedEnvPreview> env_previews;
     auto resolve_image_asset_impl =
         [&](std::string_view asset_path,
             contract::ImageColorSpace cs,
-            bool capture_env_preview) -> std::optional<contract::ImageId> {
+            bool capture_env_preview,
+            std::optional<Vec4f> missing = std::nullopt) -> std::optional<contract::ImageId> {
         if (asset_path.empty()) {
             return std::nullopt;
         }
-        std::filesystem::path p{asset_path};
+        auto p = io::image_path_from_utf8(asset_path);
         if (p.is_relative()) {
             p = stage_dir / p;
         }
@@ -2496,8 +3276,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (is_apple_double(p)) {
             return std::nullopt;
         }
-        const std::string key =
-            p.string() + "#" + std::to_string(static_cast<int>(cs));
+        const auto path_utf8 = io::image_path_utf8(p);
+        const bool tiled = path_utf8.find("<UDIM>") != std::string::npos;
+        std::string key = path_utf8 + "#" + std::to_string(static_cast<int>(cs));
+        if (tiled && missing) {
+            for (float c : {missing->x, missing->y, missing->z, missing->w}) {
+                key += ":" + std::to_string(std::bit_cast<std::uint32_t>(c));
+            }
+        }
         if (const auto it = resolved_images.find(key);
             it != resolved_images.end()) {
             return it->second;
@@ -2505,13 +3291,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         LoadedEnvPreview preview;
         auto img = [&] {
             const auto image_timer = profile.measure(profile.image);
+            if (tiled) {
+                return udim_files.load(p, cs, options.texture_limit, out.diagnostics);
+            }
             return load_image_for_stage(
                 p, cs, options.texture_limit, out.diagnostics,
                 capture_env_preview ? &preview : nullptr);
         }();
-        if (!img) {
+        if (!img || (missing && (img->load_failed ||
+            (img->udim && std::none_of(img->udim->tiles.begin(), img->udim->tiles.end(),
+                [](const auto &tile) { return !tile.load_failed; }))))) {
             return std::nullopt;
         }
+        if (img->udim) img->udim->missing_value = missing;
         const contract::ImageId iid{_next_id++};
         if (img->source_format == "ptex") {
             ptex_image_paths.emplace(iid.value, p);
@@ -2520,7 +3312,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             env_previews.emplace(iid.value, std::move(preview));
         }
         delta.emplace<contract::UpsertImage>(iid, std::move(*img));
-        _image_ids.emplace(p.string(), iid);
+        _image_ids.emplace(path_utf8, iid);
         resolved_images.emplace(key, iid);
         ++out.stats.emitted_images;
         return iid;
@@ -2550,7 +3342,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     const auto bind_material = [&](const pxr::UsdPrim &prim) {
         const auto binding_timer = profile.measure(profile.binding);
         return pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
-            &mat_bindings_cache, &mat_col_cache);
+            &mat_bindings_cache, &mat_col_cache, material_binding_purpose(options.material_purpose));
     };
 
     // Read the composed stage in bounded batches. Only USD queries run on
@@ -2593,7 +3385,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             auto &row = reads[fresh[j]];
             UsdLoadProfile local{graph_begin};
             std::string unused;
-            if (!extract_usd_shader_network(row.bound, nullptr, stage_dir, *row.graph,
+            if (!extract_usd_shader_network(sample, row.bound, nullptr, stage_dir, *row.graph,
                                             unused, unknown[j], local)) {
                 row.graph->surface_output.reset();
                 row.graph->volume_output.reset();
@@ -2622,7 +3414,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 }
                 // Never key these reads on a prototype or shader ID. The same
                 // network can have different values on each composed proxy.
-                read_mesh_overrides(row.prim, stage_dir, *row.graph, row.signature, local,
+                read_mesh_overrides(sample, row.prim, stage_dir, *row.graph, row.signature, local,
                     [&](const std::string &base, UsdShaderInput ov) {
                         row.inputs.emplace_back(base, std::move(ov));
                     });
@@ -2647,10 +3439,55 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         profile.material.elapsed += elapsed;
     };
 
+    // UsdGeomGprim display color is a fallback, not a layer on a bound shader.
+    // An indexed or vertex color set may still describe a single swatch.
+    // Only fold a set after proving that every addressed value is identical.
+    auto curve_display_material = [&](const pxr::UsdPrim &prim) -> contract::MaterialId {
+        const pxr::UsdGeomPrimvarsAPI api{prim};
+        PbrMaterialParams pbr;
+        pbr.name = "UsdCurveDisplayColor";
+        pbr.base_color = {0.5f, 0.5f, 0.5f};
+        bool authored = false;
+        auto read_constant = [&]<typename T>(const char *name, T &value) {
+            const auto attr = api.FindPrimvarWithInheritance(pxr::TfToken{name});
+            if (!attr || !attr.HasValue()) { return; }
+            pxr::VtArray<T> values;
+            if (attr.GetElementSize() != 1 || !sample.flattened(attr, &values) || values.empty() ||
+                !std::all_of(values.cbegin(), values.cend(),
+                             [&](const auto &v) { return v == values.cdata()[0]; })) {
+                out.diagnostics.emplace_back(prim.GetPath().GetString() +
+                    " cannot fold nonconstant or invalid primvars:" + name + " on unbound curves");
+                return;
+            }
+            value = values.cdata()[0];
+            authored = true;
+        };
+        pxr::GfVec3f rgb{0.5f};
+        read_constant("displayColor", rgb);
+        read_constant("displayOpacity", pbr.alpha);
+        if (!authored || !std::isfinite(rgb[0]) || !std::isfinite(rgb[1]) ||
+            !std::isfinite(rgb[2]) || !std::isfinite(pbr.alpha)) {
+            return default_mat_id;
+        }
+        pbr.base_color = {rgb[0], rgb[1], rgb[2]};
+        auto material = dmb.build_pbr(pbr);
+        const auto signature = canonical_material_signature(material);
+        if (const auto it = lowered_material_cache.find(signature);
+            it != lowered_material_cache.end()) { return it->second; }
+        const contract::MaterialId id{_next_id++};
+        material_partition_eligible[id.value] = is_material_partition_eligible(material);
+        delta.emplace<contract::UpsertMaterial>(id, std::move(material));
+        lowered_material_cache.emplace(signature, id);
+        ++out.stats.emitted_materials;
+        return id;
+    };
     auto resolve_bound_material = [&](const pxr::UsdPrim &prim,
-                                      MaterialRead *prepared = nullptr) -> ResolvedBoundMaterial {
+                                      MaterialRead *prepared = nullptr,
+                                      const pxr::UsdPrim &binding = {}) -> ResolvedBoundMaterial {
         const auto material_timer = profile.measure(profile.material);
-        const auto bound = prepared ? prepared->bound : bind_material(prim);
+        // Subsets resolve their own composed binding, but the parent mesh owns UVs
+        // and shader input primvars.
+        const auto bound = prepared ? prepared->bound : bind_material(binding ? binding : prim);
         if (debug_mat_id) {
             const std::string ppath = prim.GetPath().GetString();
             const std::string mpath =
@@ -2661,7 +3498,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
         if (!bound) {
-            return {default_mat_id, {}};
+            return {prim.IsA<pxr::UsdGeomCurves>() ? curve_display_material(prim) : default_mat_id, {}};
         }
         const std::string mat_path = bound.GetPrim().GetPath().GetString();
         UsdShaderNetwork local_net;
@@ -2676,7 +3513,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         } else if (profile.fast) {
             const auto [it, inserted] = base_networks.try_emplace(mat_path);
             if (inserted) {
-                if (!extract_usd_shader_network(
+                if (!extract_usd_shader_network(sample,
                         bound, nullptr, stage_dir, it->second, ov_sig, unknown_shaders, profile)) {
                     base_networks.erase(it);
                     return {default_mat_id, {}};
@@ -2685,11 +3522,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 ++profile.network_hits;
             }
             base_network = &it->second;
-            read_mesh_overrides(prim, stage_dir, *base_network, ov_sig, profile,
+            read_mesh_overrides(sample, prim, stage_dir, *base_network, ov_sig, profile,
                 [&](const std::string &base, UsdShaderInput ov) {
                     overrides.emplace_back(base, std::move(ov));
                 });
-        } else if (!extract_usd_shader_network(
+        } else if (!extract_usd_shader_network(sample,
                        bound, &prim, stage_dir, local_net, ov_sig, unknown_shaders, profile)) {
             return {default_mat_id, {}};
         }
@@ -2717,7 +3554,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             .enable_ptex_textures = options.enable_ptex_textures,
             .meters_per_unit = _space.meters_per_unit,
             .albedo_only_override = options.albedo_only_override,
-            .raw_ptex_only_override = options.raw_ptex_only_override};
+            .raw_ptex_only_override = options.raw_ptex_only_override,
+            .exr_color_space = options.exr_color_space,
+            .multiply_baked_occlusion = options.multiply_baked_occlusion,
+            .resolve_uv_texture = [&](std::string_view asset, contract::ImageColorSpace cs, Vec4f value) {
+                return resolve_image_asset_impl(asset, cs, false, value);
+            }};
         auto res = [&] {
             const auto lowering_timer = profile.measure(profile.lowering);
             return usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
@@ -2885,34 +3727,71 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     };
 #endif
 
+    struct FaceBinding {
+        pxr::UsdGeomSubset subset;
+        contract::MaterialId material;
+    };
+    bool bad_subset = false;
+    const auto subset_error = [&](const pxr::UsdPrim &prim, const char *reason) {
+        out.diagnostics.emplace_back("USD materialBind at " + prim.GetPath().GetString() +
+                                     ": " + reason);
+        bad_subset = true;
+    };
+    const auto resolve_face_bindings = [&](const pxr::UsdPrim &prim, const ResolvedBoundMaterial &parent) {
+        std::vector<FaceBinding> result;
+        if (prim.GetFilteredChildren(pxr::UsdTraverseInstanceProxies()).empty()) { return result; }
+        auto api = pxr::UsdShadeMaterialBindingAPI(prim);
+        for (const auto &subset : api.GetMaterialBindSubsets()) {
+            pxr::TfToken element;
+            sample.attribute(subset.GetElementTypeAttr(), &element);
+            if (element != pxr::UsdGeomTokens->face) {
+                subset_error(subset.GetPrim(), "only face subsets are supported for mesh materials");
+                continue;
+            }
+            const auto material = resolve_bound_material(prim, nullptr, subset.GetPrim());
+            const auto &a = parent.disp, &b = material.disp;
+            if (options.enable_displacement && (a.enabled || b.enabled) &&
+                (a.enabled != b.enabled || a.amount != b.amount || a.remap_mode != b.remap_mode ||
+                 a.center != b.center || a.height != b.height || a.depth != b.depth ||
+                 !std::equal(a.multiply_terms.begin(), a.multiply_terms.end(),
+                             b.multiply_terms.begin(), b.multiply_terms.end(),
+                             [](const auto &x, const auto &y) { return x.ptex_path == y.ptex_path; }))) {
+                subset_error(subset.GetPrim(), "independent displacement on a face subset is unsupported");
+            }
+            result.push_back({subset, material.id});
+        }
+        return result;
+    };
+
     auto convert_mesh_data = [&](const pxr::UsdGeomMesh &mesh_prim,
                                  const Mat4f *bake_transform,
                                  const Mat4f &world_for_size,
                                  contract::MaterialId mat_id,
                                  const PtexDisplacementSpec &disp_spec,
+                                 const std::vector<FaceBinding> &bindings,
                                  contract::TriangleMeshDesc &dst_mesh,
                                  bool is_pi_prototype = false) -> bool {
         const auto mesh_timer = profile.measure(profile.mesh);
         pxr::VtArray<pxr::GfVec3f> points;
-        if (!read_usd_attr_default_or_earliest(mesh_prim.GetPointsAttr(), &points) ||
+        if (!sample.attribute(mesh_prim.GetPointsAttr(), &points) ||
             points.empty()) {
             return false;
         }
         pxr::VtArray<int> counts;
         pxr::VtArray<int> indices;
-        if (!read_usd_attr_default_or_earliest(mesh_prim.GetFaceVertexCountsAttr(), &counts) ||
-            !read_usd_attr_default_or_earliest(mesh_prim.GetFaceVertexIndicesAttr(), &indices) ||
+        if (!sample.attribute(mesh_prim.GetFaceVertexCountsAttr(), &counts) ||
+            !sample.attribute(mesh_prim.GetFaceVertexIndicesAttr(), &indices) ||
             counts.empty() || indices.empty()) {
             return false;
         }
 
         pxr::TfToken orient = pxr::UsdGeomTokens->rightHanded;
-        read_usd_attr_default_or_earliest(mesh_prim.GetOrientationAttr(), &orient);
+        sample.attribute(mesh_prim.GetOrientationAttr(), &orient);
         const bool is_left_handed =
             (orient == pxr::UsdGeomTokens->leftHanded);
 
         pxr::TfToken subdiv_scheme = pxr::UsdGeomTokens->catmullClark;
-        read_usd_attr_default_or_earliest(mesh_prim.GetSubdivisionSchemeAttr(), &subdiv_scheme);
+        sample.attribute(mesh_prim.GetSubdivisionSchemeAttr(), &subdiv_scheme);
         const bool is_catmull_clark =
             (subdiv_scheme == pxr::UsdGeomTokens->catmullClark);
 
@@ -2922,31 +3801,35 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         int single_ptex_offset = 0;
         bool has_ptex_offsets = false;
         bool has_single_ptex_offset = false;
-        auto read_ptex_array = [&](const pxr::UsdGeomPrimvar &pv) {
-            return pv.IsIndexed()
-                ? compute_flattened_primvar_default_or_earliest(pv, &ptex_offsets)
-                : read_usd_primvar_default_or_earliest(pv, &ptex_offsets);
-        };
-        if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("ptexFaceOffset"));
-            pv && pv.HasValue()) {
-            if (read_ptex_array(pv) && !ptex_offsets.empty()) {
-                if (ptex_offsets.size() == 1u && pv.GetInterpolation() == pxr::UsdGeomTokens->constant) {
-                    single_ptex_offset = ptex_offsets.front();
-                    has_single_ptex_offset = true;
-                } else {
-                    has_ptex_offsets = true;
-                }
-            } else if (read_usd_primvar_default_or_earliest(pv, &single_ptex_offset, false)) {
+        // The Glimpse user-data primvar and ptexFaceOffset name the same
+        // domain. Select one source before resolving mesh-local Ptex files.
+        // An explicit face table already contains absolute face numbers.
+        const auto read_faces = [&](const pxr::UsdGeomPrimvar &pv, bool allow_base) {
+            if (!pv || !pv.HasValue()) { return false; }
+            if (allow_base && pv.GetTypeName() == pxr::SdfValueTypeNames->Int) {
+                has_single_ptex_offset = sample.primvar(pv, &single_ptex_offset);
+                return has_single_ptex_offset;
+            }
+            if (pv.GetTypeName() != pxr::SdfValueTypeNames->IntArray) { return false; }
+            const bool read = pv.IsIndexed()
+                ? sample.flattened(pv, &ptex_offsets)
+                : sample.primvar(pv, &ptex_offsets);
+            if (!read || ptex_offsets.empty()) { return false; }
+            if (allow_base && ptex_offsets.size() == 1u &&
+                pv.GetInterpolation() == pxr::UsdGeomTokens->constant) {
+                single_ptex_offset = ptex_offsets.front();
                 has_single_ptex_offset = true;
+            } else {
+                has_ptex_offsets = true;
             }
-        }
-        if (!has_ptex_offsets && !has_single_ptex_offset) {
-            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("ptexFaceIndex"));
-                pv && pv.HasValue()) {
-                if (read_ptex_array(pv) && !ptex_offsets.empty()) {
-                    has_ptex_offsets = true;
-                }
-            }
+            return true;
+        };
+        static const pxr::TfToken offset_name("ptexFaceOffset");
+        static const pxr::TfToken index_name("ptexFaceIndex");
+        static const pxr::TfToken glimpse_offset("glimpse:userData:ptexFaceIndexOffset");
+        if (!read_faces(pv_api.GetPrimvar(offset_name), true) &&
+            !read_faces(pv_api.GetPrimvar(index_name), false)) {
+            read_faces(pv_api.FindPrimvarWithInheritance(glimpse_offset), true);
         }
         bool transpose_ptex_uvs = false;
 #ifdef PSYCLES_HAS_PTEX
@@ -2988,10 +3871,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     }
                 }
             };
-            if (const auto it = material_ptex_paths.find(mat_id.value);
-                it != material_ptex_paths.end()) {
-                for (const auto &path : it->second) check_file(path);
-            }
+            const auto check_material = [&](contract::MaterialId id) {
+                if (const auto it = material_ptex_paths.find(id.value);
+                    it != material_ptex_paths.end()) {
+                    for (const auto &path : it->second) check_file(path);
+                }
+            };
+            check_material(mat_id);
+            for (const auto &binding : bindings) { check_material(binding.material); }
             if (options.enable_displacement && disp_spec.enabled) {
                 for (const auto &term : disp_spec.multiply_terms) check_file(term.ptex_path);
             }
@@ -3001,7 +3888,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             } else if (local) {
                 out.diagnostics.push_back(
                     "Conflicting bound Ptex face domains at " + mesh_prim.GetPath().GetString() +
-                    "; preserving the authored ptexFaceOffset");
+                    "; preserving the authored Ptex face offset");
             }
         }
 #endif
@@ -3025,7 +3912,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::TfToken normals_interp = pxr::UsdGeomTokens->faceVarying;
         if (const auto pv_n = pv_api.GetPrimvar(pxr::TfToken("normals"));
             pv_n && pv_n.HasAuthoredValue()) {
-            if (compute_flattened_primvar_default_or_earliest(pv_n, &src_normals) &&
+            if (sample.flattened(pv_n, &src_normals) &&
                 !src_normals.empty()) {
                 normals_interp = pv_n.GetInterpolation();
             } else {
@@ -3034,7 +3921,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         if (src_normals.empty() &&
             mesh_prim.GetNormalsAttr().HasAuthoredValue() &&
-            read_usd_attr_default_or_earliest(mesh_prim.GetNormalsAttr(), &src_normals) &&
+            sample.attribute(mesh_prim.GetNormalsAttr(), &src_normals) &&
             !src_normals.empty()) {
             normals_interp = mesh_prim.GetNormalsInterpolation();
         }
@@ -3059,22 +3946,27 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         // Read optional st UVs.
         pxr::VtArray<pxr::GfVec2f> src_uvs;
         pxr::VtArray<int> st_indices;
+        pxr::VtArray<int> authored_st_indices;
         pxr::TfToken st_interp = pxr::UsdGeomTokens->faceVarying;
         for (const char *uv_name : {"st", "uv", "UVMap"}) {
             if (const auto pv = pv_api.GetPrimvar(pxr::TfToken(uv_name));
                 pv && pv.HasValue()) {
-                if (compute_flattened_primvar_default_or_earliest(pv, &src_uvs) &&
+                if (sample.flattened(pv, &src_uvs) &&
                     !src_uvs.empty()) {
                     st_interp = pv.GetInterpolation();
+                    if (options.adaptive_subdivision && st_interp == pxr::UsdGeomTokens->faceVarying &&
+                        pv.IsIndexed()) {
+                        pv.GetIndices(&authored_st_indices, sample.time_for(pv.GetIndicesAttr()));
+                    }
                     st_indices.clear();
                     break;
-                } else if (read_usd_primvar_default_or_earliest(pv, &src_uvs, false) &&
+                } else if (sample.primvar(pv, &src_uvs, false) &&
                            !src_uvs.empty()) {
                     st_interp = pv.GetInterpolation();
                     const pxr::UsdTimeCode idx_tc =
                         pv.GetIndicesAttr()
-                            ? get_effective_timecode(pv.GetIndicesAttr())
-                            : get_effective_timecode(pv.GetAttr());
+                            ? sample.time_for(pv.GetIndicesAttr())
+                            : sample.time_for(pv.GetAttr());
                     pv.GetIndices(&st_indices, idx_tc);
                     break;
                 }
@@ -3123,8 +4015,20 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             return std::sqrt(sx * sx + sy * sy + sz * sz);
         };
 
+        // Displaced/Ptex faces need their original subface chart domains.
+        // Point-instancer prototypes use a separate, nested transform path.
+        // Keep these on their existing evaluator until those domains are available.
+        const bool adaptive = options.adaptive_subdivision && is_catmull_clark &&
+            !is_pi_prototype && !material_ptex_paths.contains(mat_id.value) &&
+            std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
+                return material_ptex_paths.contains(binding.material.value);
+            }) &&
+            !(options.enable_displacement && disp_spec.enabled);
+        if (options.adaptive_subdivision && is_catmull_clark && !adaptive) {
+            ++subdivision_protected;
+        }
         int eff_subdiv_level = 0;
-        if (is_catmull_clark && n_faces <= kMaxSubdivCageFaces) {
+        if (!adaptive && is_catmull_clark && n_faces <= kMaxSubdivCageFaces) {
             if (options.subdiv_level >= 0) {
                 eff_subdiv_level = std::clamp(options.subdiv_level, 0, 3);
             } else if (!is_pi_prototype || mesh_has_disp) {
@@ -3171,19 +4075,33 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             (eff_subdiv_level > 0 || mesh_has_disp ||
              (!options.flat_cage && !has_authored_normals && has_authored_creases_or_corners));
 
-        std::uint32_t mat_slot = 0u;
-        {
-            bool found = false;
-            for (std::uint32_t s = 0u; s < dst_mesh.material_slots.size(); ++s) {
-                if (dst_mesh.material_slots[s] == mat_id) {
-                    mat_slot = s;
-                    found = true;
-                    break;
+        // Keep one slot per subset until instance overrides are resolved. Two
+        // identical bindings on the first placement may differ on the next.
+        dst_mesh.material_slots.push_back(mat_id);
+        std::vector<std::uint32_t> face_slots;
+        if (!bindings.empty()) {
+            face_slots.resize(n_faces);
+            for (const auto &binding : bindings) {
+                const auto slot = static_cast<std::uint32_t>(dst_mesh.material_slots.size());
+                dst_mesh.material_slots.push_back(binding.material);
+                pxr::VtIntArray faces;
+                if (!sample.attribute(binding.subset.GetIndicesAttr(), &faces)) {
+                    subset_error(binding.subset.GetPrim(), "missing face indices");
+                    return false;
+                }
+                for (const int face : faces) {
+                    if (face < 0 || static_cast<std::size_t>(face) >= n_faces || face_slots[face] != 0u) {
+                        subset_error(binding.subset.GetPrim(), "overlapping or out-of-range face index");
+                        return false;
+                    }
+                    face_slots[face] = slot;
                 }
             }
-            if (!found) {
-                mat_slot = static_cast<std::uint32_t>(dst_mesh.material_slots.size());
-                dst_mesh.material_slots.push_back(mat_id);
+            const auto family = pxr::UsdShadeMaterialBindingAPI(mesh_prim.GetPrim()).GetMaterialBindSubsetsFamilyType();
+            if (family == pxr::UsdGeomTokens->partition &&
+                std::find(face_slots.begin(), face_slots.end(), 0u) != face_slots.end()) {
+                subset_error(mesh_prim.GetPrim(), "incomplete face partition");
+                return false;
             }
         }
 
@@ -3220,7 +4138,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             return {v.x * inv, v.y * inv, v.z * inv};
         };
 
-        if (use_catmull_clark) {
+        if (use_catmull_clark || adaptive) {
             std::vector<Vec3f> raw_pts(points.size());
             for (std::size_t i = 0u; i < points.size(); ++i) {
                 raw_pts[i] = {points[i][0], points[i][1], points[i][2]};
@@ -3228,12 +4146,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             pxr::VtArray<int> crease_indices, crease_lengths, corner_indices;
             pxr::VtArray<float> crease_sharpnesses, corner_sharpnesses;
             pxr::TfToken interp_boundary = pxr::UsdGeomTokens->edgeAndCorner;
-            read_usd_attr_default_or_earliest(mesh_prim.GetCreaseIndicesAttr(), &crease_indices);
-            read_usd_attr_default_or_earliest(mesh_prim.GetCreaseLengthsAttr(), &crease_lengths);
-            read_usd_attr_default_or_earliest(mesh_prim.GetCreaseSharpnessesAttr(), &crease_sharpnesses);
-            read_usd_attr_default_or_earliest(mesh_prim.GetCornerIndicesAttr(), &corner_indices);
-            read_usd_attr_default_or_earliest(mesh_prim.GetCornerSharpnessesAttr(), &corner_sharpnesses);
-            read_usd_attr_default_or_earliest(mesh_prim.GetInterpolateBoundaryAttr(), &interp_boundary);
+            sample.attribute(mesh_prim.GetCreaseIndicesAttr(), &crease_indices);
+            sample.attribute(mesh_prim.GetCreaseLengthsAttr(), &crease_lengths);
+            sample.attribute(mesh_prim.GetCreaseSharpnessesAttr(), &crease_sharpnesses);
+            sample.attribute(mesh_prim.GetCornerIndicesAttr(), &corner_indices);
+            sample.attribute(mesh_prim.GetCornerSharpnessesAttr(), &corner_sharpnesses);
+            sample.attribute(mesh_prim.GetInterpolateBoundaryAttr(), &interp_boundary);
 
             std::vector<Vec2f> cage_corner_uvs;
             if (uvs_point || uvs_corner) {
@@ -3280,7 +4198,46 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             cc_in.ptex_cache = disp_ptex_cache_guard.ptr;
 
             CatmullClarkOutput cc_out;
-            if (subdivide_catmull_clark(cc_in, cc_out)) {
+            bool evaluated = false;
+#ifdef PSYCLES_USD_WITH_OPENSUBDIV
+            if (adaptive) {
+                AdaptiveSubdivision config;
+                config.view = subdivision_view;
+                config.pixel_error = options.subdivision_pixel_error;
+                config.placements = std::span{&world_for_size, std::size_t{1}};
+                if (const auto p = mesh_prim.GetPrim(); p.IsInstanceProxy()) {
+                    const auto proto = p.GetPrimInPrototype();
+                    if (proto) {
+                        const auto group = subdivision_instances.find(proto.GetPath().GetString());
+                        if (group != subdivision_instances.end()) { config.placements = group->second; }
+                    }
+                }
+                pxr::VtArray<int> holes;
+                sample.attribute(mesh_prim.GetHoleIndicesAttr(), &holes);
+                config.holes = holes;
+                pxr::TfToken uv_rule, triangle_rule;
+                if (sample.attribute(mesh_prim.GetFaceVaryingLinearInterpolationAttr(), &uv_rule)) {
+                    config.face_varying_linear = uv_rule.GetString();
+                }
+                sample.attribute(mesh_prim.GetTriangleSubdivisionRuleAttr(), &triangle_rule);
+                config.smooth_triangles = triangle_rule == pxr::TfToken{"smooth"};
+                if (uvs_point) {
+                    config.uv_domain = st_interp == pxr::UsdGeomTokens->vertex
+                        ? AdaptiveSubdivision::UV::vertex : AdaptiveSubdivision::UV::varying;
+                } else if (uvs_corner) {
+                    config.uv_indices = st_indices.empty() ? authored_st_indices : st_indices;
+                }
+                std::string reason;
+                evaluated = tessellate_catmull_clark(cc_in, config, cc_out, subdivision_stats, reason);
+                if (!evaluated) {
+                    ++subdivision_rejected;
+                    out.diagnostics.emplace_back("OpenSubdiv failed at " +
+                        mesh_prim.GetPath().GetString() + ": " + reason);
+                    return false;
+                }
+            }
+#endif
+            if (evaluated || subdivide_catmull_clark(cc_in, cc_out)) {
                 const std::uint32_t base_vertex =
                     static_cast<std::uint32_t>(dst_mesh.positions.size());
                 dst_mesh.positions.reserve(base_vertex + cc_out.positions.size());
@@ -3319,7 +4276,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         continue;
                     }
                     const std::uint32_t base_ptex_id = cc_out.face_ptex_ids[f];
-                    const auto [u0, v0_uv, u1, v1_uv] = cc_out.face_ptex_uv_bounds[f];
+                    const auto [u0, v0_uv, u1, v1_uv] = cc_out.corner_parameters.empty()
+                        ? cc_out.face_ptex_uv_bounds[f] : std::array<float, 4>{};
                     const std::array<Vec2f, 4u> quad_ptex_uvs{{
                         {u0, v0_uv}, {u1, v0_uv}, {u1, v1_uv}, {u0, v1_uv}}};
                     const std::uint8_t is_smooth =
@@ -3337,12 +4295,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         }
                         dst_mesh.triangles.push_back({
                             base_vertex + i0, base_vertex + i1, base_vertex + i2});
-                        dst_mesh.triangle_material_slots.push_back(mat_slot);
+                        dst_mesh.triangle_material_slots.push_back(
+                            face_slots.empty() ? 0u : face_slots[cc_out.face_source_indices[f]]);
                         dst_mesh.triangle_smooth.push_back(
                             use_cc_normals ? is_smooth : 0u);
                         const std::uint32_t sub_tri =
                             (vc == 4u && k == 2u) ? 1u : 0u;
-                        if (vc == 4u) {
+                        if (!cc_out.corner_parameters.empty()) {
+                            push_ptex_tri_data(base_ptex_id, sub_tri, cc_out.corner_parameters[corner_cursor],
+                                               cc_out.corner_parameters[c1], cc_out.corner_parameters[c2]);
+                        } else if (vc == 4u) {
                             const std::size_t q1 = flip_winding ? (k + 1u) : k;
                             const std::size_t q2 = flip_winding ? k : (k + 1u);
                             push_ptex_tri_data(
@@ -3388,54 +4350,33 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             is_catmull_clark && !options.flat_cage && !has_authored_normals;
         if (use_fast_smooth_normals) {
             fast_smooth_normals.assign(points.size(), Vec3f{0.0f, 0.0f, 0.0f});
-            std::size_t f_cursor = 0u;
-            const std::size_t n_pts = points.size();
-            for (std::size_t f = 0u; f < counts.size(); ++f) {
-                const std::size_t vc = static_cast<std::size_t>(std::max(counts[f], 0));
-                if (f_cursor + vc > indices.size()) break;
-                if (vc >= 3u) {
-                    bool valid_poly = true;
-                    Vec3f fn{0.0f, 0.0f, 0.0f};
-                    for (std::size_t k = 0u; k < vc; ++k) {
-                        const int i0 = indices[f_cursor + k];
-                        const int i1 = indices[f_cursor + ((k + 1u) % vc)];
-                        if (i0 < 0 || i1 < 0 ||
-                            static_cast<std::size_t>(i0) >= n_pts ||
-                            static_cast<std::size_t>(i1) >= n_pts) {
-                            valid_poly = false;
-                            break;
-                        }
-                        const auto &p0 = points[static_cast<std::size_t>(i0)];
-                        const auto &p1 = points[static_cast<std::size_t>(i1)];
-                        fn.x += (p0[1] - p1[1]) * (p0[2] + p1[2]);
-                        fn.y += (p0[2] - p1[2]) * (p0[0] + p1[0]);
-                        fn.z += (p0[0] - p1[0]) * (p0[1] + p1[1]);
-                    }
-                    if (valid_poly) {
-                        if (is_left_handed) {
-                            fn = {-fn.x, -fn.y, -fn.z};
-                        }
-                        fn = norm3(fn);
-                        for (std::size_t k = 0u; k < vc; ++k) {
-                            const int iv = indices[f_cursor + k];
-                            const int in_v = indices[f_cursor + ((k + 1u) % vc)];
-                            const int ip_v = indices[f_cursor + ((k + vc - 1u) % vc)];
-                            const auto &pv = points[static_cast<std::size_t>(iv)];
-                            const auto &pn = points[static_cast<std::size_t>(in_v)];
-                            const auto &pp = points[static_cast<std::size_t>(ip_v)];
-                            const Vec3f d1 = norm3({pn[0] - pv[0], pn[1] - pv[1], pn[2] - pv[2]});
-                            const Vec3f d2 = norm3({pp[0] - pv[0], pp[1] - pv[1], pp[2] - pv[2]});
-                            const float dotv = std::clamp(
-                                d1.x * d2.x + d1.y * d2.y + d1.z * d2.z, -1.0f, 1.0f);
-                            const float w = std::max(std::acos(dotv), 1.0e-4f);
-                            auto &acc = fast_smooth_normals[static_cast<std::size_t>(iv)];
-                            acc.x += fn.x * w;
-                            acc.y += fn.y * w;
-                            acc.z += fn.z * w;
-                        }
-                    }
+            // Match Hydra's smooth cage normals at shared vertices. A
+            // non-planar polygon can contribute a different normal at each
+            // corner. Keep the corner area until the final normalization.
+            const auto *positions = points.cdata();
+            const auto *corners = indices.cdata();
+            std::size_t offset = 0u;
+            for (const int count : counts) {
+                const auto size = static_cast<std::size_t>(std::max(count, 0));
+                if (size > indices.size() - offset) break;
+                const auto *face = corners + offset;
+                offset += size;
+                if (size < 3u || !std::all_of(face, face + size, [&](int i) {
+                        return i >= 0 && static_cast<std::size_t>(i) < points.size();
+                    })) {
+                    continue;
                 }
-                f_cursor += vc;
+                for (std::size_t i = 0u; i < size; ++i) {
+                    const auto &origin = positions[face[i]];
+                    const auto &before = positions[face[i == 0u ? size - 1u : i - 1u]];
+                    const auto &after = positions[face[i + 1u == size ? 0u : i + 1u]];
+                    const auto contribution = pxr::GfCross(after - origin, before - origin);
+                    const auto n = is_left_handed ? -contribution : contribution;
+                    auto &sum = fast_smooth_normals[static_cast<std::size_t>(face[i])];
+                    sum.x += n[0];
+                    sum.y += n[1];
+                    sum.z += n[2];
+                }
             }
             for (auto &n : fast_smooth_normals) {
                 n = norm3(n);
@@ -3541,7 +4482,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     const std::uint32_t vi1 = base_vertex + static_cast<std::uint32_t>(i1);
                     const std::uint32_t vi2 = base_vertex + static_cast<std::uint32_t>(i2);
                     dst_mesh.triangles.push_back({vi0, vi1, vi2});
-                    dst_mesh.triangle_material_slots.push_back(mat_slot);
+                    dst_mesh.triangle_material_slots.push_back(face_slots.empty() ? 0u : face_slots[f]);
 
                     const std::uint32_t sub_tri =
                         (vc == 4u && k == 2u) ? 1u : 0u;
@@ -3779,6 +4720,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         constexpr float kCellMeters = 32.0f;
         const MergeBucketKey key{
+            .light_group = light_links.group(prim_path),
             .cx = static_cast<std::int32_t>(std::floor(centroid.x / kCellMeters)),
             .cy = static_cast<std::int32_t>(std::floor(centroid.y / kCellMeters)),
             .cz = static_cast<std::int32_t>(std::floor(centroid.z / kCellMeters)),
@@ -3935,7 +4877,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     std::uint64_t total_pi_draw_items = 0ull;
     std::string reconcile_id_scratch;
 
-    pxr::UsdGeomXformCache xform_cache;
+    pxr::UsdGeomXformCache xform_cache{sample.time()};
     std::vector<DomeLightRecord> domes;
     std::optional<contract::CameraId> first_camera;
     std::optional<contract::CameraId> preferred_camera;
@@ -3955,20 +4897,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (prim.IsA<pxr::UsdGeomImageable>()) {
             const pxr::UsdGeomImageable img(prim);
             pxr::TfToken vis_tok;
-            if (read_usd_attr_default_or_earliest(img.GetVisibilityAttr(), &vis_tok) &&
+            if (sample.attribute(img.GetVisibilityAttr(), &vis_tok) &&
                 vis_tok == pxr::UsdGeomTokens->invisible) {
-                it.PruneChildren();
-                return false;
-            }
-            pxr::TfToken purp_tok;
-            if (read_usd_attr_default_or_earliest(img.GetPurposeAttr(), &purp_tok) &&
-                purp_tok == pxr::UsdGeomTokens->guide) {
                 it.PruneChildren();
                 return false;
             }
         }
 
-        return selected_stage_prim(filter_tokens, it);
+        return purposes.accepts(it) && selected_stage_prim(filter_tokens, it);
     };
 
     // Cache only the visible positions in this same immutable range. Stop
@@ -4015,10 +4951,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
             const pxr::UsdGeomPointInstancer pi(prim);
             pxr::VtArray<int> proto_indices;
-            read_usd_attr_default_or_earliest(pi.GetProtoIndicesAttr(), &proto_indices);
+            sample.attribute(pi.GetProtoIndicesAttr(), &proto_indices);
             if (proto_indices.empty()) {
                 pxr::VtArray<pxr::GfVec3f> positions;
-                read_usd_attr_default_or_earliest(pi.GetPositionsAttr(), &positions);
+                sample.attribute(pi.GetPositionsAttr(), &positions);
                 out.stats.logical_point_instances += positions.size();
             } else {
                 out.stats.logical_point_instances += proto_indices.size();
@@ -4037,7 +4973,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
             pending_instancers.push_back(PendingPointInstancer{
                 .prim = prim,
-                .world_gf = get_local_to_world_default_or_earliest(xform_cache, prim),
+                .world_gf = sample.world(xform_cache, prim),
                 .visibility_mask = inst_vis_mask,
                 .is_caustics_caster = inst_caster,
                 .is_caustics_receiver = inst_receiver});
@@ -4045,10 +4981,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             continue;
         }
 
-        if (prim.IsA<pxr::UsdGeomBasisCurves>()) {
-            const pxr::UsdGeomBasisCurves curves(prim);
+        if (prim.IsA<pxr::UsdGeomCurves>()) {
+            const pxr::UsdGeomCurves curves(prim);
             pxr::VtArray<int> vcounts;
-            read_usd_attr_default_or_earliest(curves.GetCurveVertexCountsAttr(), &vcounts);
+            sample.attribute(curves.GetCurveVertexCountsAttr(), &vcounts);
             out.stats.logical_curves += vcounts.size();
             if (!options.include_curves ||
                 (!curve_filter_tokens.empty() &&
@@ -4085,7 +5021,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 const Mat4f world_core = usd_transform_to_core(
                     _space,
                     mat4d_to_core_mat4f(
-                        get_local_to_world_default_or_earliest(xform_cache, prim)));
+                        sample.world(xform_cache, prim)));
                 for (std::size_t k = 0u; k < chunk_gids.size(); ++k) {
                     contract::InstanceDesc inst;
                     inst.name = (chunk_gids.size() > 1u)
@@ -4094,6 +5030,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     inst.geometry = chunk_gids[k];
                     inst.transform = world_core;
                     inst.visibility_mask = inst_vis_mask;
+                    inst.light_links = light_links.links(light_links.group(prim.GetPath()));
                     inst.is_caustics_caster = inst_caster;
                     inst.is_caustics_receiver = inst_receiver;
                     const contract::InstanceId iid{_next_id++};
@@ -4124,7 +5061,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             const auto volume_timer = profile.measure(profile.volume);
             const contract::MaterialId mat_id = resolved_mat.id;
             const pxr::GfMatrix4d vol_world_gf =
-                get_local_to_world_default_or_earliest(xform_cache, prim);
+                sample.world(xform_cache, prim);
             const Mat4f local_to_core = usd_transform_to_core(
                 _space, mat4d_to_core_mat4f(vol_world_gf));
 
@@ -4139,13 +5076,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 bool has_file = false;
                 const pxr::UsdVolOpenVDBAsset vdb_schema(fp);
                 if (vdb_schema.GetFilePathAttr() &&
-                    read_usd_attr_default_or_earliest(vdb_schema.GetFilePathAttr(), &asset_path)) {
+                    sample.attribute(vdb_schema.GetFilePathAttr(), &asset_path)) {
                     has_file = true;
                 } else if (const auto a1 = fp.GetAttribute(pxr::TfToken("inputs:filePath"));
-                           a1 && read_usd_attr_default_or_earliest(a1, &asset_path)) {
+                           a1 && sample.attribute(a1, &asset_path)) {
                     has_file = true;
                 } else if (const auto a2 = fp.GetAttribute(pxr::TfToken("filePath"));
-                           a2 && read_usd_attr_default_or_earliest(a2, &asset_path)) {
+                           a2 && sample.attribute(a2, &asset_path)) {
                     has_file = true;
                 }
                 if (!has_file) {
@@ -4155,10 +5092,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 pxr::TfToken ftok;
                 std::string fstr;
                 if (vdb_schema.GetFieldNameAttr()) {
-                    if (read_usd_attr_default_or_earliest(vdb_schema.GetFieldNameAttr(), &ftok) &&
+                    if (sample.attribute(vdb_schema.GetFieldNameAttr(), &ftok) &&
                         !ftok.IsEmpty()) {
                         fname = ftok.GetString();
-                    } else if (read_usd_attr_default_or_earliest(vdb_schema.GetFieldNameAttr(), &fstr) &&
+                    } else if (sample.attribute(vdb_schema.GetFieldNameAttr(), &fstr) &&
                                !fstr.empty()) {
                         fname = fstr;
                     }
@@ -4277,6 +5214,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             inst.geometry = gid;
             inst.transform = Mat4f{};
             inst.visibility_mask = inst_vis_mask;
+            inst.light_links = light_links.links(light_links.group(prim.GetPath()));
             inst.is_caustics_caster = inst_caster;
             inst.is_caustics_receiver = inst_receiver;
             const contract::InstanceId iid{_next_id++};
@@ -4292,18 +5230,20 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (prim.IsA<pxr::UsdGeomCamera>()) {
             const pxr::UsdGeomCamera usd_cam(prim);
             const Mat4f world_usd = mat4d_to_core_mat4f(
-                get_local_to_world_default_or_earliest(xform_cache, prim));
+                sample.world(xform_cache, prim));
 
             float focal_mm = 35.0f;
             float haperture = 36.0f;
             float vaperture = 20.25f;
-            read_usd_attr_default_or_earliest(usd_cam.GetFocalLengthAttr(), &focal_mm);
-            read_usd_attr_default_or_earliest(usd_cam.GetHorizontalApertureAttr(), &haperture);
-            read_usd_attr_default_or_earliest(usd_cam.GetVerticalApertureAttr(), &vaperture);
+            sample.attribute(usd_cam.GetFocalLengthAttr(), &focal_mm);
+            sample.attribute(usd_cam.GetHorizontalApertureAttr(), &haperture);
+            sample.attribute(usd_cam.GetVerticalApertureAttr(), &vaperture);
+            const float film_radius = .5f * std::hypot(haperture, vaperture);
+            detail::fit_camera_window(haperture, vaperture, options.camera_fit_aspect);
             pxr::TfToken proj_tok = pxr::UsdGeomTokens->perspective;
-            read_usd_attr_default_or_earliest(usd_cam.GetProjectionAttr(), &proj_tok);
+            sample.attribute(usd_cam.GetProjectionAttr(), &proj_tok);
             pxr::GfVec2f clip_range(0.1f, 100000.0f);
-            read_usd_attr_default_or_earliest(usd_cam.GetClippingRangeAttr(), &clip_range);
+            sample.attribute(usd_cam.GetClippingRangeAttr(), &clip_range);
 
             contract::CameraDesc cam;
             cam.name = prim.GetName().GetString();
@@ -4312,6 +5252,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                  ? contract::CameraProjection::orthographic
                                  : contract::CameraProjection::perspective;
             cam.sensor_fit = contract::CameraSensorFit::horizontal;
+            if (options.use_authored_camera_model) {
+                cam.model = authored_camera_model(
+                    sample, prim, cam.projection, focal_mm, film_radius, out.diagnostics);
+            }
             cam.sensor = contract::CameraSensor{
                 .lens_mm = focal_mm,
                 .width_mm = haperture,
@@ -4321,6 +5265,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             cam.field_of_view =
                 2.0f * std::atan(vaperture / std::max(2.0f * focal_mm, 1.0e-5f));
             cam.orthographic_scale = haperture * 0.1f;
+            if (options.enable_depth_of_field) {
+                float f_stop = 0.f, focus_distance = 0.f;
+                sample.attribute(usd_cam.GetFStopAttr(), &f_stop);
+                sample.attribute(usd_cam.GetFocusDistanceAttr(), &focus_distance);
+                detail::set_camera_focus(cam, _space, focal_mm, f_stop, focus_distance);
+            }
             cam.near_clip = std::max(
                 clip_range[0] * _space.meters_per_unit, 1.0e-4f);
             cam.far_clip = std::max(
@@ -4342,18 +5292,18 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             continue;
         }
 
-        if (prim.IsA<pxr::UsdLuxDomeLight>()) {
-            const pxr::UsdLuxDomeLight dome(prim);
+        if (is_dome_light(prim)) {
+            const pxr::UsdLuxLightAPI dome(prim);
             pxr::GfVec3f col(1.0f, 1.0f, 1.0f);
             float intensity = 1.0f;
             float exposure = 0.0f;
-            read_usd_attr_default_or_earliest(dome.GetColorAttr(), &col);
-            read_usd_attr_default_or_earliest(dome.GetIntensityAttr(), &intensity);
-            read_usd_attr_default_or_earliest(dome.GetExposureAttr(), &exposure);
+            sample.attribute(dome.GetColorAttr(), &col);
+            sample.attribute(dome.GetIntensityAttr(), &intensity);
+            sample.attribute(dome.GetExposureAttr(), &exposure);
             pxr::SdfAssetPath tex_asset;
             std::optional<contract::ImageId> env_img;
             bool is_srgb = false;
-            if (read_usd_attr_default_or_earliest(dome.GetTextureFileAttr(), &tex_asset)) {
+            if (sample.attribute(prim.GetAttribute(pxr::TfToken("inputs:texture:file")), &tex_asset)) {
                 const auto disk_p = resolve_asset_disk_path(tex_asset, stage_dir);
                 if (!disk_p.empty()) {
                     const auto ext = to_lower_ascii(disk_p.extension().string());
@@ -4367,9 +5317,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 }
             }
             const Mat4f world_usd = mat4d_to_core_mat4f(
-                get_local_to_world_default_or_earliest(xform_cache, prim));
+                sample.world(xform_cache, prim));
             const auto lt = usd_light_transform_to_core(_space, world_usd);
-            // Invert dome linear rotation in stage-core frame: C_unit * (C_unit * R_usd)^T = C_unit * R_usd^T * C_unit^T.
+            // The light transform already includes the stage basis. Its transpose
+            // maps a core ray to light-local USD coordinates, independent of upAxis.
             Mat4f inv_rot{};
             for (int r = 0; r < 3; ++r) {
                 for (int c = 0; c < 3; ++c) {
@@ -4377,22 +5328,23 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         lt.transform.elements[static_cast<std::size_t>(r * 4 + c)];
                 }
             }
-            Mat4f c_unit{};
-            if (_space.up_axis == UsdUpAxis::y) {
-                c_unit.elements = {
-                    1.0f,  0.0f, 0.0f, 0.0f,
-                    0.0f,  0.0f, 1.0f, 0.0f,
-                    0.0f, -1.0f, 0.0f, 0.0f,
-                    0.0f,  0.0f, 0.0f, 1.0f};
+            // UsdLuxDomeLight has a fixed +Y pole, even on Z-up stages.
+            // DomeLight_1 adds poleAxis (default "scene") before the prim xform.
+            bool z_pole = false;
+            if (!prim.IsA<pxr::UsdLuxDomeLight>()) {
+                pxr::TfToken pole("scene");
+                sample.attribute(prim.GetAttribute(pxr::TfToken("poleAxis")), &pole);
+                z_pole = pole == "Z" || (pole == "scene" && _space.up_axis == UsdUpAxis::z);
             }
-            const Mat4f r_inv_core = multiply_mat4(c_unit, inv_rot);
-            constexpr float kPi = 3.14159265358979323846f;
-            // Align Y-up USD DomeLight (+Z_local -> u=0.5, +X_local -> u=0.25) with
-            // Cycles Z-up equirectangular (+X -> u=0.5, +Y -> u=0.25) via Rz(+pi/2).
-            const Mat4f m_env =
-                (_space.up_axis == UsdUpAxis::y)
-                    ? multiply_mat4(make_rotation_z_mat4(0.5f * kPi), r_inv_core)
-                    : r_inv_core;
+            // Convert to Cycles' (longitude zero, east, north) axes. In USD
+            // these are (+Z, +X, +Y) or, with a Z pole, (-Y, +X, +Z).
+            Mat4f to_environment{};
+            to_environment.elements = {
+                0.0f, 1.0f, 0.0f, 0.0f,
+                z_pole ? -1.0f : 0.0f, 0.0f, z_pole ? 0.0f : 1.0f, 0.0f,
+                z_pole ? 0.0f : 1.0f, 0.0f, z_pole ? 1.0f : 0.0f, 0.0f,
+                0.0f, 0.0f, 0.0f, 1.0f};
+            const Mat4f m_env = multiply_mat4(to_environment, inv_rot);
             const Vec3f euler = extract_euler_xyz_from_mat4(m_env);
 
             bool excludes_root = false;
@@ -4418,7 +5370,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             rec.image = env_img;
             rec.is_srgb = is_srgb;
             rec.rotation_rad = euler;
-            rec.cam_vis = read_camera_visibility_primvar(prim);
+            const auto rays = ray_visibility.resolve(sample, prim);
+            rec.cam_vis = rays.primary;
+            rec.lighting.visibility_mask = rays.resolved();
+            sample.attribute(dome.GetDiffuseAttr(), &rec.lighting.diffuse);
+            sample.attribute(dome.GetSpecularAttr(), &rec.lighting.specular);
+            if (const auto shadow = prim.GetAttribute(pxr::TfToken("inputs:shadow:enable"))) {
+                sample.attribute(shadow, &rec.lighting.cast_shadow);
+            }
             rec.excludes_root = excludes_root;
             domes.push_back(std::move(rec));
             continue;
@@ -4427,19 +5386,20 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (prim.IsA<pxr::UsdLuxRectLight>() ||
             prim.IsA<pxr::UsdLuxDiskLight>() ||
             prim.IsA<pxr::UsdLuxSphereLight>() ||
+            prim.IsA<pxr::UsdLuxCylinderLight>() ||
             prim.IsA<pxr::UsdLuxDistantLight>()) {
             const pxr::UsdLuxLightAPI lapi(prim);
             pxr::GfVec3f col(1.0f, 1.0f, 1.0f);
             float intensity = 1.0f;
             float exposure = 0.0f;
             bool normalize = false;
-            read_usd_attr_default_or_earliest(lapi.GetColorAttr(), &col);
-            read_usd_attr_default_or_earliest(lapi.GetIntensityAttr(), &intensity);
-            read_usd_attr_default_or_earliest(lapi.GetExposureAttr(), &exposure);
-            read_usd_attr_default_or_earliest(lapi.GetNormalizeAttr(), &normalize);
+            sample.attribute(lapi.GetColorAttr(), &col);
+            sample.attribute(lapi.GetIntensityAttr(), &intensity);
+            sample.attribute(lapi.GetExposureAttr(), &exposure);
+            sample.attribute(lapi.GetNormalizeAttr(), &normalize);
 
             const Mat4f world_usd = mat4d_to_core_mat4f(
-                get_local_to_world_default_or_earliest(xform_cache, prim));
+                sample.world(xform_cache, prim));
             const auto lt = usd_light_transform_to_core(_space, world_usd);
 
             contract::LightDesc light;
@@ -4475,18 +5435,33 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             light.color = {col[0], col[1], col[2]};
             light.power = intensity * std::exp2(exposure);
             light.normalize = normalize;
-            if (const auto cam_vis = read_camera_visibility_primvar(prim);
-                cam_vis && *cam_vis == 0) {
-                light.visibility_mask &=
-                    ~contract::visibility_bit(contract::RayVisibility::camera);
+            const auto opinions = ray_visibility.resolve(sample, prim);
+            bool primary_default = true;
+            if (!prim.IsA<pxr::UsdLuxDistantLight>()) {
+                primary_default = options.default_light_camera_visibility;
+                // The Hydra light parameter is a bare bool, not an inputs: attribute.
+                // Existing ray-visibility primvars retain precedence.
+                static const pxr::TfToken visible_token("visibleInPrimaryRay");
+                const auto attr = prim.GetAttribute(visible_token);
+                bool visible = false;
+                if (attr && attr.GetTypeName() == pxr::SdfValueTypeNames->Bool &&
+                    sample.attribute(attr, &visible)) {
+                    primary_default = visible;
+                    light.opaque_to_camera = visible && !opinions.primary.has_value();
+                }
             }
+            light.visibility_mask = opinions.resolved(primary_default);
+            sample.attribute(lapi.GetDiffuseAttr(), &light.diffuse);
+            sample.attribute(lapi.GetSpecularAttr(), &light.specular);
+            const auto shadow_enable = prim.GetAttribute(pxr::TfToken("inputs:shadow:enable"));
+            if (shadow_enable) { sample.attribute(shadow_enable, &light.cast_shadow); }
 
             constexpr float kPi = 3.14159265358979323846f;
             if (prim.IsA<pxr::UsdLuxRectLight>()) {
                 const pxr::UsdLuxRectLight rect(prim);
                 float w = 1.0f, h = 1.0f;
-                read_usd_attr_default_or_earliest(rect.GetWidthAttr(), &w);
-                read_usd_attr_default_or_earliest(rect.GetHeightAttr(), &h);
+                sample.attribute(rect.GetWidthAttr(), &w);
+                sample.attribute(rect.GetHeightAttr(), &h);
                 light.type = contract::LightType::area;
                 light.power *= kPi;
                 light.size = w * lt.scale.x;
@@ -4494,23 +5469,40 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             } else if (prim.IsA<pxr::UsdLuxDiskLight>()) {
                 const pxr::UsdLuxDiskLight disk(prim);
                 float r = 0.5f;
-                read_usd_attr_default_or_earliest(disk.GetRadiusAttr(), &r);
+                sample.attribute(disk.GetRadiusAttr(), &r);
                 light.type = contract::LightType::area;
                 light.power *= kPi;
                 light.ellipse = true;
                 light.size = 2.0f * r * lt.scale.x;
                 light.size_y = 2.0f * r * lt.scale.y;
+            } else if (prim.IsA<pxr::UsdLuxCylinderLight>()) {
+                const pxr::UsdLuxCylinderLight cylinder(prim);
+                // treatAsLine is an optional sampling hint. Keep the real radius.
+                float length = 1.0f, radius = 0.5f;
+                sample.attribute(cylinder.GetLengthAttr(), &length);
+                sample.attribute(cylinder.GetRadiusAttr(), &radius);
+                if (!(length > 0.0f && radius > 0.0f)) {
+                    out.diagnostics.emplace_back("Zero-area or invalid CylinderLight: " +
+                                                 prim.GetPath().GetString());
+                    continue;
+                }
+                light.type = contract::LightType::cylinder;
+                light.transform = usd_transform_to_core(_space, world_usd);
+                light.size = length;
+                light.size_y = radius;
+                light.power *= kPi;
+                light.is_sphere = false;
             } else if (prim.IsA<pxr::UsdLuxSphereLight>()) {
                 const pxr::UsdLuxSphereLight sph(prim);
                 float r = 0.0f;
-                read_usd_attr_default_or_earliest(sph.GetRadiusAttr(), &r);
+                sample.attribute(sph.GetRadiusAttr(), &r);
                 light.type = contract::LightType::point;
                 light.power *= kPi;
                 light.size = r * lt.scale.x;
             } else {
                 const pxr::UsdLuxDistantLight dist(prim);
                 float angle_deg = 0.53f;
-                read_usd_attr_default_or_earliest(dist.GetAngleAttr(), &angle_deg);
+                sample.attribute(dist.GetAngleAttr(), &angle_deg);
                 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
                 light.type = contract::LightType::distant;
                 light.angle = angle_deg * kDegToRad;
@@ -4526,9 +5518,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (prim.IsA<pxr::UsdGeomMesh>()) {
             const pxr::UsdGeomMesh mesh_schema(prim);
             const auto resolved_mat = resolve_bound_material(prim, prepared_mesh(prim));
+            const auto bindings = resolve_face_bindings(prim, resolved_mat);
             const contract::MaterialId mat_id = resolved_mat.id;
             const pxr::GfMatrix4d prim_world_gf =
-                get_local_to_world_default_or_earliest(xform_cache, prim);
+                sample.world(xform_cache, prim);
             const Mat4f world_usd = mat4d_to_core_mat4f(prim_world_gf);
             const Mat4f world_core = usd_transform_to_core(_space, world_usd);
             std::uint32_t inst_vis_mask = contract::all_ray_visibility;
@@ -4542,6 +5535,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     if (const auto proto_prim = prim.GetPrimInPrototype();
                         proto_prim) {
                         proto_key = proto_prim.GetPath().GetString();
+                        if (!bindings.empty()) {
+                            proto_key += "|m=" + std::to_string(mat_id.value);
+                            for (const auto &binding : bindings) {
+                                proto_key += "," + std::to_string(binding.material.value);
+                            }
+                        }
                     }
                 }
                 contract::GeometryId gid{};
@@ -4553,7 +5552,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     contract::TriangleMeshDesc mesh;
                     mesh.name = prim.GetName().GetString();
                     if (!convert_mesh_data(
-                            mesh_schema, nullptr, world_core, mat_id, resolved_mat.disp, mesh)) {
+                            mesh_schema, nullptr, world_core, mat_id, resolved_mat.disp, bindings, mesh)) {
                         continue;
                     }
                     mesh_tris = mesh.triangles.size();
@@ -4573,9 +5572,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 inst.geometry = gid;
                 inst.transform = world_core;
                 inst.visibility_mask = inst_vis_mask;
+                inst.light_links = light_links.links(light_links.group(prim.GetPath()));
                 inst.is_caustics_caster = inst_caster;
                 inst.is_caustics_receiver = inst_receiver;
-                if (prim.IsInstanceProxy()) {
+                if (prim.IsInstanceProxy() && bindings.empty()) {
                     inst.material_overrides = {mat_id};
                 }
                 const contract::InstanceId iid{_next_id++};
@@ -4592,13 +5592,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 pxr::GfMatrix4d inst_inv(1.0);
                 pxr::GfMatrix4d inst_world_gf(1.0);
                 if (anc && proto) {
-                    inst_world_gf = get_local_to_world_default_or_earliest(xform_cache, anc);
+                    inst_world_gf = sample.world(xform_cache, anc);
                     inst_inv = inst_world_gf.GetInverse(&det);
                 }
                 if (!anc || !proto || std::abs(det) <= 1.0e-18) {
                     contract::TriangleMeshDesc local_mesh;
                     if (!convert_mesh_data(
-                            mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
+                            mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
                         continue;
                     }
                     ++out.stats.logical_meshes;
@@ -4610,9 +5610,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     continue;
                 }
 
-                const std::string proto_key = proto.GetPath().GetString();
-                const std::string inst_root_path = anc.GetPath().GetString();
                 const auto proto_prim = prim.GetPrimInPrototype();
+                const bool separate = proto_prim && split_proxy_meshes.contains(proto_prim.GetPath());
+                const std::string proto_key =
+                    (separate ? proto_prim : proto).GetPath().GetString();
+                const std::string inst_root_path =
+                    (separate ? prim : anc).GetPath().GetString();
                 const std::string sub_key =
                     proto_prim ? proto_prim.GetPath().GetString()
                                : prim.GetPath().GetString();
@@ -4647,7 +5650,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
                     contract::TriangleMeshDesc local_mesh;
                     if (!convert_mesh_data(
-                            mesh_schema, &rel_mat, world_core, mat_id, resolved_mat.disp, local_mesh)) {
+                            mesh_schema, &rel_mat, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
                         continue;
                     }
                     const std::uint64_t ntris = local_mesh.triangles.size();
@@ -4699,7 +5702,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     auto &b = pg.buckets[bucket_idx];
                     const std::uint32_t slot_idx =
                         static_cast<std::uint32_t>(b.default_material_slots.size());
-                    b.default_material_slots.push_back(mat_id);
+                    b.default_material_slots.insert(b.default_material_slots.end(),
+                                                    local_mesh.material_slots.begin(),
+                                                    local_mesh.material_slots.end());
 
                     const std::uint32_t v_off =
                         static_cast<std::uint32_t>(b.mesh.positions.size());
@@ -4712,10 +5717,15 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         b.mesh.triangles.push_back(
                             {v_off + tri[0], v_off + tri[1], v_off + tri[2]});
                     }
-                    b.mesh.triangle_material_slots.insert(
-                        b.mesh.triangle_material_slots.end(),
-                        ntris,
-                        slot_idx);
+                    profile.reserve_merge(b.mesh.triangle_material_slots, ntris);
+                    if (local_mesh.material_slots.size() == 1u) {
+                        auto &slots = b.mesh.triangle_material_slots;
+                        slots.insert(slots.end(), ntris, slot_idx);
+                    } else {
+                        for (const auto slot : local_mesh.triangle_material_slots) {
+                            b.mesh.triangle_material_slots.push_back(slot_idx + slot);
+                        }
+                    }
                     b.mesh.triangle_smooth.insert(
                         b.mesh.triangle_smooth.end(),
                         local_mesh.triangle_smooth.begin(),
@@ -4753,6 +5763,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         ProtoSubSlot{
                             .bucket_idx = bucket_idx,
                             .slot_idx = slot_idx,
+                            .slot_count = static_cast<std::uint32_t>(local_mesh.material_slots.size()),
                             .tri_count = ntris});
                 } else {
                     if (const auto sit = pg.sub_mesh_slots.find(sub_key);
@@ -4761,16 +5772,22 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         ++out.stats.logical_meshes;
                         out.stats.logical_triangles += ss.tri_count;
                         reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
-                        const auto default_mat =
-                            pg.buckets[ss.bucket_idx].default_material_slots[ss.slot_idx];
-                        if (mat_id != default_mat) {
-                            pg.instances[inst_idx]
-                                .bucket_slot_overrides[ss.bucket_idx][ss.slot_idx] = mat_id;
+                        if (ss.slot_count != 1u + bindings.size()) {
+                            subset_error(prim, "prototype subset count changed");
+                            continue;
+                        }
+                        const auto &defaults = pg.buckets[ss.bucket_idx].default_material_slots;
+                        for (std::uint32_t k = 0; k < ss.slot_count; ++k) {
+                            const auto material = k ? bindings[k - 1u].material : mat_id;
+                            const auto slot = ss.slot_idx + k;
+                            if (material != defaults[slot]) {
+                                pg.instances[inst_idx].bucket_slot_overrides[ss.bucket_idx][slot] = material;
+                            }
                         }
                     } else {
                         contract::TriangleMeshDesc local_mesh;
                         if (!convert_mesh_data(
-                                mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
+                                mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
                             continue;
                         }
                         ++out.stats.logical_meshes;
@@ -4784,7 +5801,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             } else {
                 contract::TriangleMeshDesc local_mesh;
                 if (!convert_mesh_data(
-                        mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, local_mesh)) {
+                        mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
                     continue;
                 }
                 ++out.stats.logical_meshes;
@@ -4921,6 +5938,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         inst.geometry = gid;
                         inst.transform = inst_rec.world_core;
                         inst.visibility_mask = inst_rec.visibility_mask;
+                        inst.light_links = light_links.links(light_links.group(inst_rec.inst_root_path));
                         inst.is_caustics_caster = inst_rec.is_caustics_caster;
                         inst.is_caustics_receiver = inst_rec.is_caustics_receiver;
                         const contract::InstanceId iid{_next_id++};
@@ -5003,6 +6021,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         inst.geometry = gid;
                         inst.transform = inst_rec.world_core;
                         inst.visibility_mask = inst_rec.visibility_mask;
+                        inst.light_links = light_links.links(light_links.group(inst_rec.inst_root_path));
                         inst.is_caustics_caster = inst_rec.is_caustics_caster;
                         inst.is_caustics_receiver = inst_rec.is_caustics_receiver;
                         const contract::InstanceId iid{_next_id++};
@@ -5045,6 +6064,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             inst.geometry = gid;
             inst.transform = Mat4f{};
             inst.visibility_mask = b.visibility_mask;
+            inst.light_links = light_links.links(key.light_group);
             inst.is_caustics_caster = b.is_caustics_caster;
             inst.is_caustics_receiver = b.is_caustics_receiver;
             delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
@@ -5101,8 +6121,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         };
         std::unordered_map<std::string, PreparedProto> prepared_protos;
         pxr::UsdGeomBBoxCache bbox_cache(
-            pxr::UsdTimeCode::Default(),
-            pxr::UsdGeomImageable::GetOrderedPurposeTokens());
+            sample.time(),
+            purposes.tokens());
 
         auto prepare_proto = [&](auto &&self_prep,
                                  const pxr::UsdPrim &proto_prim) -> PreparedProto & {
@@ -5116,7 +6136,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 return pp;
             }
             const pxr::GfMatrix4d proto_world_gf =
-                get_local_to_world_default_or_earliest(xform_cache, proto_prim);
+                sample.world(xform_cache, proto_prim);
             double det = 0.0;
             const pxr::GfMatrix4d proto_world_inv = proto_world_gf.GetInverse(&det);
             const Mat4f proto_world_core =
@@ -5140,7 +6160,6 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
             struct CollectedChildMesh {
                 contract::TriangleMeshDesc mesh;
-                contract::MaterialId mat_id{};
                 std::uint32_t vis_mask{contract::all_ray_visibility};
                 bool caster{false};
                 bool receiver{false};
@@ -5158,19 +6177,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 if (p != proto_prim && p.IsA<pxr::UsdGeomImageable>()) {
                     const pxr::UsdGeomImageable img(p);
                     pxr::TfToken vis_tok;
-                    if (read_usd_attr_default_or_earliest(img.GetVisibilityAttr(), &vis_tok) &&
+                    if (sample.attribute(img.GetVisibilityAttr(), &vis_tok) &&
                         vis_tok == pxr::UsdGeomTokens->invisible) {
                         sit.PruneChildren();
                         return false;
                     }
-                    pxr::TfToken purp_tok;
-                    if (read_usd_attr_default_or_earliest(img.GetPurposeAttr(), &purp_tok) &&
-                        purp_tok == pxr::UsdGeomTokens->guide) {
-                        sit.PruneChildren();
-                        return false;
-                    }
                 }
-                return true;
+                return purposes.accepts(sit);
             };
             // Nested instancers are recorded in this loop and expanded only
             // after it ends. Never pre-read their children in a parent's batch.
@@ -5188,7 +6201,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     bool c_recv = false;
                     resolve_inst_flags(p, c_vis, c_caster, c_recv);
                     const pxr::GfMatrix4d rel_gf =
-                        get_local_to_world_default_or_earliest(xform_cache, p) *
+                        sample.world(xform_cache, p) *
                         proto_world_inv;
                     pp.nested_pis.push_back(ProtoNestedPiRec{
                         .prim = p,
@@ -5199,10 +6212,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     sit.PruneChildren();
                     continue;
                 }
-                if (p.IsA<pxr::UsdGeomBasisCurves>()) {
-                    const pxr::UsdGeomBasisCurves curves(p);
+                if (p.IsA<pxr::UsdGeomCurves>()) {
+                    const pxr::UsdGeomCurves curves(p);
                     pxr::VtArray<int> vcounts;
-                    read_usd_attr_default_or_earliest(curves.GetCurveVertexCountsAttr(), &vcounts);
+                    sample.attribute(curves.GetCurveVertexCountsAttr(), &vcounts);
                     out.stats.logical_curves += vcounts.size();
                     if (!options.include_curves ||
                         (!curve_filter_tokens.empty() &&
@@ -5216,7 +6229,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     bool c_recv = false;
                     resolve_inst_flags(p, c_vis, c_caster, c_recv);
                     const pxr::GfMatrix4d rel_gf =
-                        get_local_to_world_default_or_earliest(xform_cache, p) *
+                        sample.world(xform_cache, p) *
                         proto_world_inv;
                     std::vector<contract::GeometryId> cgids;
                     if (build_curve_chunks(
@@ -5241,13 +6254,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 const auto resolved_mat = resolve_bound_material(
                     p, parallel_proto_materials ? prepared_mesh(p) : nullptr);
                 const pxr::GfMatrix4d rel_gf =
-                    get_local_to_world_default_or_earliest(xform_cache, p) *
+                    sample.world(xform_cache, p) *
                     proto_world_inv;
                 const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
                 contract::TriangleMeshDesc local_mesh;
                 if (!convert_mesh_data(
                         mesh_schema, &rel_mat, proto_world_core,
-                        resolved_mat.id, resolved_mat.disp, local_mesh, true)) {
+                        resolved_mat.id, resolved_mat.disp, resolve_face_bindings(p, resolved_mat), local_mesh, true)) {
                     continue;
                 }
                 std::uint32_t c_vis = contract::all_ray_visibility;
@@ -5258,7 +6271,6 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 out.stats.logical_triangles += local_mesh.triangles.size();
                 child_meshes.push_back(CollectedChildMesh{
                     .mesh = std::move(local_mesh),
-                    .mat_id = resolved_mat.id,
                     .vis_mask = c_vis,
                     .caster = c_caster,
                     .receiver = c_recv});
@@ -5306,17 +6318,17 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 std::uint32_t combined_vis = 0u;
                 bool combined_caster = false;
                 bool combined_recv = false;
+                const auto map_child_slot = [&](MaterialId material) {
+                    auto [it, added] = slot_lookup.try_emplace(
+                        material, static_cast<std::uint32_t>(merged.material_slots.size()));
+                    if (added) { merged.material_slots.push_back(material); }
+                    return it->second;
+                };
+                std::vector<std::uint32_t> child_slots;
                 for (const auto &cm : child_meshes) {
                     combined_vis |= cm.vis_mask;
                     combined_caster |= cm.caster;
                     combined_recv |= cm.receiver;
-                    auto [sit, sinserted] = slot_lookup.emplace(
-                        cm.mat_id,
-                        static_cast<std::uint32_t>(merged.material_slots.size()));
-                    if (sinserted) {
-                        merged.material_slots.push_back(cm.mat_id);
-                    }
-                    const std::uint32_t slot_idx = sit->second;
                     const std::uint32_t v_off =
                         static_cast<std::uint32_t>(merged.positions.size());
                     for (const auto &pos : cm.mesh.positions) {
@@ -5334,8 +6346,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         merged.triangles.push_back(
                             {v_off + tri[0], v_off + tri[1], v_off + tri[2]});
                     }
-                    merged.triangle_material_slots.insert(
-                        merged.triangle_material_slots.end(), ntris, slot_idx);
+                    profile.reserve_merge(merged.triangle_material_slots, ntris);
+                    if (cm.mesh.material_slots.size() == 1u) {
+                        auto &slots = merged.triangle_material_slots;
+                        slots.insert(slots.end(), ntris, map_child_slot(cm.mesh.material_slots.front()));
+                    } else {
+                        child_slots.clear();
+                        for (const auto material : cm.mesh.material_slots) {
+                            child_slots.push_back(map_child_slot(material));
+                        }
+                        for (const auto slot : cm.mesh.triangle_material_slots) {
+                            merged.triangle_material_slots.push_back(child_slots[slot]);
+                        }
+                    }
                     if (any_smooth) {
                         if (cm.mesh.triangle_smooth.size() == ntris) {
                             merged.triangle_smooth.insert(
@@ -5415,10 +6438,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     std::vector<ProtoNestedPiRec> remaining_nested;
                     for (const auto &np : pp.nested_pis) {
                         const pxr::UsdGeomPointInstancer np_pi(np.prim);
-                        const pxr::UsdTimeCode np_tc = get_pi_effective_timecode(np_pi);
+                        const pxr::UsdTimeCode np_tc = sample.instancer_time(np_pi);
                         pxr::VtArray<int> np_indices;
                         pxr::SdfPathVector np_proto_paths;
-                        if (!read_usd_attr_default_or_earliest(np_pi.GetProtoIndicesAttr(), &np_indices) ||
+                        if (!sample.attribute(np_pi.GetProtoIndicesAttr(), &np_indices) ||
                             np_indices.empty() ||
                             !np_pi.GetPrototypesRel().GetTargets(&np_proto_paths) ||
                             np_proto_paths.empty()) {
@@ -5745,7 +6768,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             return pp;
         };
 
+        // Collection membership on a PointInstancer applies to its placements.
+        std::uint32_t placement_group{};
         struct StagedPiInstance {
+            std::uint32_t light_group{};
             contract::GeometryId gid{};
             Mat4f transform{};
             std::uint32_t visibility_mask{contract::all_ray_visibility};
@@ -5758,6 +6784,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         const std::uint64_t base_static_instances = out.stats.emitted_instances;
 
         struct PartTemplateMeta {
+            std::uint32_t light_group{};
             contract::GeometryId gid{};
             Vec3f local_bmin{};
             Vec3f local_bmax{};
@@ -5768,7 +6795,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         };
         auto part_set = std::make_shared<contract::InstancedPartitionSet>();
         std::vector<PartTemplateMeta> part_template_metas;
-        using PartTemplateKey = std::tuple<std::uint64_t, std::uint32_t>;
+        using PartTemplateKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
         std::map<PartTemplateKey, std::uint32_t> part_template_lookup;
         std::vector<std::vector<contract::PartitionedInstanceRecord>> part_chunks;
         std::uint64_t total_partitioned_count = 0ull;
@@ -5779,7 +6806,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         auto partition_template = [&](contract::GeometryId gid, const Mat4f &xf_core,
                                       std::uint32_t vis_mask, const Vec3f &local_bmin,
                                       const Vec3f &local_bmax) {
-            const PartTemplateKey key{gid.value, vis_mask};
+            const PartTemplateKey key{gid.value, vis_mask, placement_group};
             std::uint32_t tpl_idx = 0u;
             if (const auto tit = part_template_lookup.find(key);
                 tit != part_template_lookup.end()) {
@@ -5793,6 +6820,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     .geometry = gid,
                     .ray_visibility = vis_mask});
                 part_template_metas.push_back(PartTemplateMeta{
+                    .light_group = placement_group,
                     .gid = gid,
                     .local_bmin = local_bmin,
                     .local_bmax = local_bmax,
@@ -5848,6 +6876,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             ++total_pi_emitted;
             ++local_emitted;
             staged_pi_instances.push_back(StagedPiInstance{
+                .light_group = placement_group,
                 .gid = gid,
                 .transform = xf_core,
                 .visibility_mask = vis_mask,
@@ -5948,12 +6977,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                   int depth) -> bool {
             dst.pi_path = pi_prim.GetPath().GetString();
             const pxr::UsdGeomPointInstancer pi(pi_prim);
-            const pxr::UsdTimeCode pi_tc = get_pi_effective_timecode(pi);
+            const pxr::UsdTimeCode pi_tc = sample.instancer_time(pi);
             pxr::VtArray<int> proto_indices;
-            if (!read_usd_attr_default_or_earliest(pi.GetProtoIndicesAttr(), &proto_indices) ||
+            if (!sample.attribute(pi.GetProtoIndicesAttr(), &proto_indices) ||
                 proto_indices.empty()) {
                 pxr::VtArray<pxr::GfVec3f> fallback_pos;
-                read_usd_attr_default_or_earliest(pi.GetPositionsAttr(), &fallback_pos);
+                sample.attribute(pi.GetPositionsAttr(), &fallback_pos);
                 if (!fallback_pos.empty()) {
                     rec.skipped_invalid_proto_index += fallback_pos.size();
                     out.stats.skipped_invalid_proto_index_instances += fallback_pos.size();
@@ -5980,7 +7009,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             dst.raw_count = proto_indices.size();
             pxr::VtArray<std::int64_t> raw_ids;
             const bool has_ids =
-                read_usd_attr_default_or_earliest(pi.GetIdsAttr(), &raw_ids) &&
+                sample.attribute(pi.GetIdsAttr(), &raw_ids) &&
                 raw_ids.size() == proto_indices.size();
             std::vector<std::int64_t> active_ids(proto_indices.size());
             for (std::size_t idx = 0u; idx < proto_indices.size(); ++idx) {
@@ -6717,6 +7746,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             PiExpandStats pstats{};
             PiReconcileState rec;
             rec.path = pend.prim.GetPath().GetString();
+            placement_group = light_links.group(pend.prim.GetPath());
             reconcile_id_scratch.clear();
             expand_pi(
                 expand_pi,
@@ -7197,6 +8227,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 tinst.geometry = ptpl.geometry;
                 tinst.transform = meta.first_transform;
                 tinst.visibility_mask = ptpl.ray_visibility;
+                tinst.light_links = light_links.links(meta.light_group);
                 tinst.is_caustics_caster = meta.caster;
                 tinst.is_caustics_receiver = meta.receiver;
                 tinst.hidden_in_primary_tlas = true;
@@ -7281,6 +8312,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             inst.geometry = si.gid;
             inst.transform = si.transform;
             inst.visibility_mask = si.visibility_mask;
+            inst.light_links = light_links.links(si.light_group);
             inst.is_caustics_caster = si.is_caustics_caster;
             inst.is_caustics_receiver = si.is_caustics_receiver;
             const contract::InstanceId iid{_next_id++};
@@ -7303,6 +8335,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
     base_networks.clear();
     profile.finish("instances_finalize");
+    std::string lighting_dome;
     // Emit dual or single DomeLight world shader.
     if (!domes.empty()) {
         const DomeLightRecord *env_dome = nullptr;
@@ -7339,11 +8372,18 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     .environment_rotation_rad = d->rotation_rad};
         };
         const contract::MaterialId wid{_next_id++};
+        if (env_dome) { lighting_dome = env_dome->prim_path; }
         const auto env = background(env_dome);
         delta.emplace<contract::UpsertMaterial>(
             wid, env_dome == cam_dome ? dmb.build_background(env)
                                       : dmb.build_dual_background(env, background(cam_dome)));
-        delta.emplace<contract::SetWorldShader>(wid);
+        // Camera visibility can come from an independent backdrop. Only
+        // the lighting dome supplies secondary visibility and lobe weights.
+        auto lighting = env_dome ? env_dome->lighting : contract::WorldLightSettings{};
+        const auto primary = contract::visibility_bit(contract::RayVisibility::camera);
+        lighting.visibility_mask = (lighting.visibility_mask & ~primary) |
+                                   (cam_dome ? primary : 0u);
+        delta.emplace<contract::SetWorldShader>(wid, lighting);
         if (env_dome && env_dome->image) {
             if (const auto pit = env_previews.find(env_dome->image->value);
                 pit != env_previews.end() && !pit->second.pixels.empty()) {
@@ -7387,9 +8427,24 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         delta.emplace<contract::SetActiveCamera>(*first_camera);
     }
 
+    if (bad_subset) { return out; }
     out.stats.unknown_shader_ids.assign(
         unknown_shaders.begin(), unknown_shaders.end());
 
+    if (options.adaptive_subdivision) {
+        std::ostringstream report;
+        report << "OpenSubdiv adaptive meshes=" << subdivision_stats.meshes
+               << " base_faces=" << subdivision_stats.faces
+               << " triangles=" << subdivision_stats.triangles
+               << " mixed_rate_faces=" << subdivision_stats.varying_rate_faces
+               << " max_edge_rate=" << subdivision_stats.max_edge_rate
+               << " target_px=" << options.subdivision_pixel_error
+               << " preserved_ptex_displacement_or_pi=" << subdivision_protected
+               << " failed=" << subdivision_rejected;
+        out.diagnostics.emplace_back(report.str());
+        if (subdivision_rejected) { return out; }
+    }
+    light_links.bind(_light_ids, lighting_dome);
     profile.finish("world_and_camera");
     const auto apply_res = _database.apply(delta);
     const auto t_end = std::chrono::steady_clock::now();
@@ -7430,7 +8485,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         ofs << "{\n"
             << "  \"schema\": \"psycles.usd_reconcile.v2\",\n"
             << "  \"usd_path\": \"" << escape_json_str(usd_path.string()) << "\",\n"
-            << "  \"options\": {\n"
+            << "  \"options\": {\n";
+        if (options.adaptive_subdivision) {
+            ofs << "    \"adaptive_subdivision\": true,\n"
+                << "    \"film_width\": " << options.film_width << ",\n"
+                << "    \"film_height\": " << options.film_height << ",\n"
+                << "    \"subdivision_pixel_error\": " << options.subdivision_pixel_error << ",\n";
+        }
+        ofs
             << "    \"include_point_instancers\": "
             << (options.include_point_instancers ? "true" : "false") << ",\n"
             << "    \"include_curves\": "
@@ -7545,16 +8607,21 @@ bool inspect_usd_prims(
     const std::filesystem::path &usd_path,
     std::string_view element_filter,
     std::ostream &out,
-    std::string *error) {
+    std::string *error,
+    UsdMaterialPurpose material_purpose,
+    std::optional<double> time_code) {
 #ifndef PSYCLES_HAS_OPENUSD
+    (void)time_code;
     (void)usd_path;
     (void)element_filter;
+    (void)material_purpose;
     (void)out;
     if (error != nullptr) {
         *error = "OpenUSD (pxr) support was not enabled at build time";
     }
     return false;
 #else
+    const UsdSample sample{time_code};
     if (is_apple_double(usd_path)) {
         if (error != nullptr) {
             *error = "Refusing AppleDouble metadata file '" + usd_path.string() + "'";
@@ -7576,12 +8643,13 @@ bool inspect_usd_prims(
         return false;
     }
 
+    const RenderPurposes purposes{stage};
     const pxr::TfToken up_axis = pxr::UsdGeomGetStageUpAxis(stage);
     const double mpu = pxr::UsdGeomGetStageMetersPerUnit(stage);
     const UsdStageSpace inspect_space{
         .up_axis = (up_axis == pxr::UsdGeomTokens->z) ? UsdUpAxis::z : UsdUpAxis::y,
         .meters_per_unit = static_cast<float>(mpu > 0.0 ? mpu : 1.0)};
-    pxr::UsdGeomXformCache xf_inspect;
+    pxr::UsdGeomXformCache xf_inspect{sample.time()};
     auto root_prim = stage->GetDefaultPrim();
     if (!root_prim) {
         for (const auto &child : stage->GetPseudoRoot().GetChildren()) {
@@ -7637,7 +8705,8 @@ bool inspect_usd_prims(
                            std::string &out_disp_map,
                            std::optional<float> &out_disp_scale) {
         const pxr::UsdShadeMaterial mat =
-            pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial();
+            pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
+                material_binding_purpose(material_purpose));
         if (!mat) {
             out_mat_path = "<unbound>";
             return;
@@ -7646,7 +8715,7 @@ bool inspect_usd_prims(
         auto read_alpha = [&](const pxr::UsdShadeInput &in) {
             if (!in) return;
             pxr::VtValue v;
-            if (read_usd_attr_default_or_earliest(in.GetAttr(), &v) && !v.IsEmpty()) {
+            if (sample.attribute(in.GetAttr(), &v) && !v.IsEmpty()) {
                 if (v.IsHolding<float>()) out_alpha = v.UncheckedGet<float>();
                 else if (v.IsHolding<double>()) {
                     out_alpha = static_cast<float>(v.UncheckedGet<double>());
@@ -7657,14 +8726,14 @@ bool inspect_usd_prims(
         if (const auto in = mat.GetInput(pxr::TfToken("opacity"))) read_alpha(in);
         if (const auto in = mat.GetInput(pxr::TfToken("displacementMap"))) {
             pxr::VtValue v;
-            if (read_usd_attr_default_or_earliest(in.GetAttr(), &v) &&
+            if (sample.attribute(in.GetAttr(), &v) &&
                 v.IsHolding<pxr::SdfAssetPath>()) {
                 out_disp_map = v.UncheckedGet<pxr::SdfAssetPath>().GetAssetPath();
             }
         }
         if (const auto in = mat.GetInput(pxr::TfToken("dispScale"))) {
             pxr::VtValue v;
-            if (read_usd_attr_default_or_earliest(in.GetAttr(), &v) && !v.IsEmpty()) {
+            if (sample.attribute(in.GetAttr(), &v) && !v.IsEmpty()) {
                 if (v.IsHolding<float>()) out_disp_scale = v.UncheckedGet<float>();
                 else if (v.IsHolding<double>()) {
                     out_disp_scale = static_cast<float>(v.UncheckedGet<double>());
@@ -7675,7 +8744,7 @@ bool inspect_usd_prims(
         if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("displacementMap"));
             pv && pv.HasAuthoredValue()) {
             pxr::VtValue v;
-            if (read_usd_primvar_default_or_earliest(pv, &v, false) &&
+            if (sample.primvar(pv, &v, false) &&
                 v.IsHolding<pxr::SdfAssetPath>()) {
                 out_disp_map = v.UncheckedGet<pxr::SdfAssetPath>().GetAssetPath();
             }
@@ -7683,7 +8752,7 @@ bool inspect_usd_prims(
         if (const auto pv = pv_api.GetPrimvar(pxr::TfToken("dispScale"));
             pv && pv.HasAuthoredValue()) {
             pxr::VtValue v;
-            if (read_usd_primvar_default_or_earliest(pv, &v, false) && !v.IsEmpty()) {
+            if (sample.primvar(pv, &v, false) && !v.IsEmpty()) {
                 if (v.IsHolding<float>()) out_disp_scale = v.UncheckedGet<float>();
                 else if (v.IsHolding<double>()) {
                     out_disp_scale = static_cast<float>(v.UncheckedGet<double>());
@@ -7707,7 +8776,7 @@ bool inspect_usd_prims(
                         const std::string b = din.GetBaseName().GetString();
                         if ((b == "dispAmount" || b == "scale" || b == "dispScale") && !out_disp_scale) {
                             pxr::VtValue v;
-                            if (read_usd_attr_default_or_earliest(din.GetAttr(), &v) &&
+                            if (sample.attribute(din.GetAttr(), &v) &&
                                 v.IsHolding<float>()) {
                                 out_disp_scale = v.UncheckedGet<float>();
                             }
@@ -7730,18 +8799,13 @@ bool inspect_usd_prims(
         if (prim.IsA<pxr::UsdGeomImageable>()) {
             const pxr::UsdGeomImageable img(prim);
             pxr::TfToken tok;
-            if (read_usd_attr_default_or_earliest(img.GetVisibilityAttr(), &tok) &&
+            if (sample.attribute(img.GetVisibilityAttr(), &tok) &&
                 tok == pxr::UsdGeomTokens->invisible) {
                 it.PruneChildren();
                 continue;
             }
-            if (read_usd_attr_default_or_earliest(img.GetPurposeAttr(), &tok) &&
-                tok == pxr::UsdGeomTokens->guide) {
-                it.PruneChildren();
-                continue;
-            }
         }
-        if (!selected_stage_prim(filter_tokens, it)) {
+        if (!purposes.accepts(it) || !selected_stage_prim(filter_tokens, it)) {
             continue;
         }
 
@@ -7749,19 +8813,19 @@ bool inspect_usd_prims(
         if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
             const pxr::UsdGeomPointInstancer pi(prim);
             pxr::VtArray<pxr::GfVec3f> pos;
-            read_usd_attr_default_or_earliest(pi.GetPositionsAttr(), &pos);
+            sample.attribute(pi.GetPositionsAttr(), &pos);
             pxr::VtArray<int> pidx_arr;
-            read_usd_attr_default_or_earliest(pi.GetProtoIndicesAttr(), &pidx_arr);
+            sample.attribute(pi.GetProtoIndicesAttr(), &pidx_arr);
             pxr::VtArray<std::int64_t> inv;
-            read_usd_attr_default_or_earliest(pi.GetInvisibleIdsAttr(), &inv);
+            sample.attribute(pi.GetInvisibleIdsAttr(), &inv);
             pxr::SdfPathVector protos;
             pi.GetPrototypesRel().GetTargets(&protos);
             pxr::VtArray<pxr::GfQuath> qh;
             pxr::VtArray<pxr::GfQuatf> qf;
             const bool has_qh =
-                read_usd_attr_default_or_earliest(pi.GetOrientationsAttr(), &qh) && !qh.empty();
+                sample.attribute(pi.GetOrientationsAttr(), &qh) && !qh.empty();
             const bool has_qf =
-                !has_qh && read_usd_attr_default_or_earliest(pi.GetOrientationsAttr(), &qf) && !qf.empty();
+                !has_qh && sample.attribute(pi.GetOrientationsAttr(), &qf) && !qf.empty();
             const std::size_t pi_cnt = !pos.empty() ? pos.size() : pidx_arr.size();
             ++total_pi;
             total_pi_instances += pi_cnt;
@@ -7779,11 +8843,14 @@ bool inspect_usd_prims(
                 std::string p_dm;
                 std::optional<float> p_ds;
                 if (pprim) {
-                    for (const auto &sub : pxr::UsdPrimRange(pprim, pxr::UsdTraverseInstanceProxies())) {
+                    const auto proto_range = pxr::UsdPrimRange(pprim, pxr::UsdTraverseInstanceProxies());
+                    for (auto sub_it = proto_range.begin(); sub_it != proto_range.end(); ++sub_it) {
+                        if (!purposes.accepts(sub_it)) { continue; }
+                        const auto &sub = *sub_it;
                         if (sub.IsA<pxr::UsdGeomMesh>()) {
                             ++p_meshes;
                             if (p_mat.empty()) mat_summary(sub, p_mat, p_alpha, p_dm, p_ds);
-                        } else if (sub.IsA<pxr::UsdGeomBasisCurves>()) {
+                        } else if (sub.IsA<pxr::UsdGeomCurves>()) {
                             ++p_curves;
                             if (p_mat.empty()) mat_summary(sub, p_mat, p_alpha, p_dm, p_ds);
                         } else if (sub.IsA<pxr::UsdGeomPointInstancer>()) {
@@ -7802,16 +8869,20 @@ bool inspect_usd_prims(
             continue;
         }
 
-        if (prim.IsA<pxr::UsdGeomBasisCurves>()) {
-            const pxr::UsdGeomBasisCurves curves(prim);
+        if (prim.IsA<pxr::UsdGeomCurves>()) {
+            const pxr::UsdGeomCurves curves(prim);
             pxr::VtArray<int> counts;
-            read_usd_attr_default_or_earliest(curves.GetCurveVertexCountsAttr(), &counts);
-            pxr::VtArray<float> widths;
-            read_usd_attr_default_or_earliest(curves.GetWidthsAttr(), &widths);
+            sample.attribute(curves.GetCurveVertexCountsAttr(), &counts);
+            const auto resolved_widths = read_curve_widths(sample, curves);
+            const auto &widths = resolved_widths.values;
             pxr::TfToken ctype, basis, wrap;
-            read_usd_attr_default_or_earliest(curves.GetTypeAttr(), &ctype);
-            read_usd_attr_default_or_earliest(curves.GetBasisAttr(), &basis);
-            read_usd_attr_default_or_earliest(curves.GetWrapAttr(), &wrap);
+            if (const pxr::UsdGeomBasisCurves source{prim}; source) {
+                sample.attribute(source.GetTypeAttr(), &ctype);
+                sample.attribute(source.GetBasisAttr(), &basis);
+                sample.attribute(source.GetWrapAttr(), &wrap);
+            } else {
+                ctype = prim.GetTypeName();
+            }
             int min_cv = counts.empty() ? 0 : counts[0], max_cv = min_cv;
             for (int c : counts) {
                 min_cv = std::min(min_cv, c);
@@ -7827,13 +8898,13 @@ bool inspect_usd_prims(
             mat_summary(prim, mat_path, alpha, dm, ds);
             ++total_curves_prims;
             total_curve_strands += counts.size();
-            out << "[BasisCurves] " << prim.GetPath().GetString()
+            out << "[" << prim.GetTypeName().GetString() << "] " << prim.GetPath().GetString()
                 << " curves=" << counts.size()
                 << " cv=[" << min_cv << "," << max_cv << "]"
                 << " type=" << ctype.GetString()
                 << " basis=" << basis.GetString()
                 << " wrap=" << wrap.GetString()
-                << " widths=(" << curves.GetWidthsInterpolation().GetString()
+                << " widths=(" << resolved_widths.interpolation.GetString()
                 << ", n=" << widths.size() << ", [" << min_w << "," << max_w << "])"
                 << " mat=" << mat_path;
             if (alpha) out << " alpha=" << *alpha;
@@ -7844,13 +8915,13 @@ bool inspect_usd_prims(
         if (prim.IsA<pxr::UsdGeomMesh>()) {
             const pxr::UsdGeomMesh mesh(prim);
             pxr::VtArray<int> fvc;
-            read_usd_attr_default_or_earliest(mesh.GetFaceVertexCountsAttr(), &fvc);
+            sample.attribute(mesh.GetFaceVertexCountsAttr(), &fvc);
             pxr::TfToken scheme, interp_boundary;
-            read_usd_attr_default_or_earliest(mesh.GetSubdivisionSchemeAttr(), &scheme);
-            read_usd_attr_default_or_earliest(mesh.GetInterpolateBoundaryAttr(), &interp_boundary);
+            sample.attribute(mesh.GetSubdivisionSchemeAttr(), &scheme);
+            sample.attribute(mesh.GetInterpolateBoundaryAttr(), &interp_boundary);
             pxr::VtArray<float> crease_s, corner_s;
-            read_usd_attr_default_or_earliest(mesh.GetCreaseSharpnessesAttr(), &crease_s);
-            read_usd_attr_default_or_earliest(mesh.GetCornerSharpnessesAttr(), &corner_s);
+            sample.attribute(mesh.GetCreaseSharpnessesAttr(), &crease_s);
+            sample.attribute(mesh.GetCornerSharpnessesAttr(), &corner_s);
 
             std::string nsrc = "none";
             const pxr::UsdGeomPrimvarsAPI pv_api(prim);
@@ -7861,7 +8932,7 @@ bool inspect_usd_prims(
             } else {
                 pxr::VtArray<pxr::GfVec3f> nrm;
                 if (mesh.GetNormalsAttr().HasAuthoredValue() &&
-                    read_usd_attr_default_or_earliest(mesh.GetNormalsAttr(), &nrm) &&
+                    sample.attribute(mesh.GetNormalsAttr(), &nrm) &&
                     !nrm.empty()) {
                     nsrc = "attr:" + mesh.GetNormalsInterpolation().GetString();
                 }
@@ -7894,14 +8965,14 @@ bool inspect_usd_prims(
             if (!filter_tokens.empty() && es.meshes <= 8u) {
                 pxr::VtArray<pxr::GfVec3f> pts;
                 pxr::VtArray<int> fvi;
-                read_usd_attr_default_or_earliest(mesh.GetPointsAttr(), &pts);
-                read_usd_attr_default_or_earliest(mesh.GetFaceVertexIndicesAttr(), &fvi);
+                sample.attribute(mesh.GetPointsAttr(), &pts);
+                sample.attribute(mesh.GetFaceVertexIndicesAttr(), &fvi);
                 pxr::TfToken orient = pxr::UsdGeomTokens->rightHanded;
-                read_usd_attr_default_or_earliest(mesh.GetOrientationAttr(), &orient);
+                sample.attribute(mesh.GetOrientationAttr(), &orient);
                 const Mat4f wc = usd_transform_to_core(
                     inspect_space,
                     mat4d_to_core_mat4f(
-                        get_local_to_world_default_or_earliest(xf_inspect, prim)));
+                        sample.world(xf_inspect, prim)));
                 Vec3f lmin{1e30f, 1e30f, 1e30f}, lmax{-1e30f, -1e30f, -1e30f};
                 Vec3f wmin{1e30f, 1e30f, 1e30f}, wmax{-1e30f, -1e30f, -1e30f};
                 for (const auto &p : pts) {
@@ -8003,6 +9074,7 @@ bool verify_usd_reconciliation(
     }
     return false;
 #else
+    const UsdSample sample{options.time_code};
     auto fail = [&](const std::string &msg) {
         if (diagnostic != nullptr) {
             *diagnostic = msg;
@@ -8423,18 +9495,19 @@ bool verify_usd_reconciliation(
         return fail("OpenUSD failed to open stage '" + usd_path.string() + "'");
     }
 
+    const RenderPurposes purposes{stage};
     const auto filter_tokens = split_filter_tokens(
         manifest.opt_element_filter.empty()
             ? std::string_view{options.element_filter}
             : std::string_view{manifest.opt_element_filter});
 
-    auto has_valid_mesh = [](const pxr::UsdGeomMesh &mesh_prim) -> bool {
+    auto has_valid_mesh = [&sample](const pxr::UsdGeomMesh &mesh_prim) -> bool {
         pxr::VtArray<pxr::GfVec3f> points;
         pxr::VtArray<int> counts, indices;
-        if (!read_usd_attr_default_or_earliest(mesh_prim.GetPointsAttr(), &points) ||
+        if (!sample.attribute(mesh_prim.GetPointsAttr(), &points) ||
             points.empty() ||
-            !read_usd_attr_default_or_earliest(mesh_prim.GetFaceVertexCountsAttr(), &counts) ||
-            !read_usd_attr_default_or_earliest(mesh_prim.GetFaceVertexIndicesAttr(), &indices) ||
+            !sample.attribute(mesh_prim.GetFaceVertexCountsAttr(), &counts) ||
+            !sample.attribute(mesh_prim.GetFaceVertexIndicesAttr(), &indices) ||
             counts.empty() || indices.empty()) {
             return false;
         }
@@ -8448,40 +9521,17 @@ bool verify_usd_reconciliation(
         return false;
     };
 
-    auto count_valid_curve_strands = [](const pxr::UsdGeomBasisCurves &curves) -> std::uint64_t {
+    auto count_valid_curve_strands = [&sample](const pxr::UsdGeomCurves &curves) -> std::uint64_t {
         pxr::VtArray<pxr::GfVec3f> points;
         pxr::VtArray<int> vcounts;
-        pxr::VtArray<float> widths;
-        read_usd_attr_default_or_earliest(curves.GetPointsAttr(), &points);
-        read_usd_attr_default_or_earliest(curves.GetCurveVertexCountsAttr(), &vcounts);
-        read_usd_attr_default_or_earliest(curves.GetWidthsAttr(), &widths);
-        pxr::TfToken type_tok = pxr::UsdGeomTokens->cubic;
-        pxr::TfToken basis_tok = pxr::UsdGeomTokens->bspline;
-        pxr::TfToken wrap_tok = pxr::UsdGeomTokens->nonperiodic;
-        read_usd_attr_default_or_earliest(curves.GetTypeAttr(), &type_tok);
-        read_usd_attr_default_or_earliest(curves.GetBasisAttr(), &basis_tok);
-        read_usd_attr_default_or_earliest(curves.GetWrapAttr(), &wrap_tok);
-        const bool basis_supported =
-            (basis_tok == pxr::UsdGeomTokens->bspline) ||
-            (basis_tok == pxr::UsdGeomTokens->catmullRom);
-        if (type_tok != pxr::UsdGeomTokens->cubic || !basis_supported ||
-            wrap_tok != pxr::UsdGeomTokens->nonperiodic ||
-            vcounts.empty() || points.empty()) {
+        sample.attribute(curves.GetPointsAttr(), &points);
+        sample.attribute(curves.GetCurveVertexCountsAttr(), &vcounts);
+        auto widths = read_curve_widths(sample, curves);
+        const auto layout = read_curve_layout(sample, curves, vcounts, points.size());
+        if (!layout || !prepare_curve_controls(curves, sample, vcounts, points, widths, *layout)) {
             return 0ull;
         }
-        const pxr::TfToken widths_interp = curves.GetWidthsInterpolation();
-        const bool w_empty = widths.empty();
-        const bool w_const = !w_empty &&
-            (widths_interp == pxr::UsdGeomTokens->constant || widths.size() == 1u);
-        const bool w_vertex = !w_empty && !w_const &&
-            (widths_interp == pxr::UsdGeomTokens->vertex ||
-             widths.size() == points.size()) &&
-            (widths.size() == points.size());
-        if (!w_empty && !w_const && !w_vertex) {
-            return 0ull;
-        }
-        const std::size_t min_pts =
-            (basis_tok == pxr::UsdGeomTokens->bspline) ? 4u : 2u;
+        const std::size_t min_pts = layout->minimum_points();
         std::size_t pt_cursor = 0u;
         std::uint64_t kept = 0ull;
         for (const int raw_c : vcounts) {
@@ -8502,13 +9552,13 @@ bool verify_usd_reconciliation(
             const pxr::UsdVolOpenVDBAsset vdb(fp);
             bool has_file = false;
             if (vdb.GetFilePathAttr() &&
-                read_usd_attr_default_or_earliest(vdb.GetFilePathAttr(), &asset_path)) {
+                sample.attribute(vdb.GetFilePathAttr(), &asset_path)) {
                 has_file = true;
             } else if (const auto a1 = fp.GetAttribute(pxr::TfToken("inputs:filePath"));
-                       a1 && read_usd_attr_default_or_earliest(a1, &asset_path)) {
+                       a1 && sample.attribute(a1, &asset_path)) {
                 has_file = true;
             } else if (const auto a2 = fp.GetAttribute(pxr::TfToken("filePath"));
-                       a2 && read_usd_attr_default_or_earliest(a2, &asset_path)) {
+                       a2 && sample.attribute(a2, &asset_path)) {
                 has_file = true;
             }
             if (!has_file) return false;
@@ -8552,18 +9602,13 @@ bool verify_usd_reconciliation(
         if (prim.IsA<pxr::UsdGeomImageable>()) {
             const pxr::UsdGeomImageable img(prim);
             pxr::TfToken tok;
-            if (read_usd_attr_default_or_earliest(img.GetVisibilityAttr(), &tok) &&
+            if (sample.attribute(img.GetVisibilityAttr(), &tok) &&
                 tok == pxr::UsdGeomTokens->invisible) {
                 it.PruneChildren();
                 continue;
             }
-            if (read_usd_attr_default_or_earliest(img.GetPurposeAttr(), &tok) &&
-                tok == pxr::UsdGeomTokens->guide) {
-                it.PruneChildren();
-                continue;
-            }
         }
-        if (!selected_stage_prim(filter_tokens, it)) {
+        if (!purposes.accepts(it) || !selected_stage_prim(filter_tokens, it)) {
             continue;
         }
         if (prim.IsA<pxr::UsdGeomPointInstancer>()) {
@@ -8573,10 +9618,10 @@ bool verify_usd_reconciliation(
             it.PruneChildren();
             continue;
         }
-        if (prim.IsA<pxr::UsdGeomBasisCurves>()) {
+        if (prim.IsA<pxr::UsdGeomCurves>()) {
             if (manifest.opt_include_curves) {
                 const std::uint64_t kept =
-                    count_valid_curve_strands(pxr::UsdGeomBasisCurves(prim));
+                    count_valid_curve_strands(pxr::UsdGeomCurves(prim));
                 if (kept > 0ull) {
                     exp_non_pi_curves.add("curve", prim.GetPath().GetString());
                     exp_non_pi_curve_strands += kept;
@@ -8640,25 +9685,21 @@ bool verify_usd_reconciliation(
             if (p != proto_prim && p.IsA<pxr::UsdGeomImageable>()) {
                 const pxr::UsdGeomImageable img(p);
                 pxr::TfToken tok;
-                if (read_usd_attr_default_or_earliest(img.GetVisibilityAttr(), &tok) &&
+                if (sample.attribute(img.GetVisibilityAttr(), &tok) &&
                     tok == pxr::UsdGeomTokens->invisible) {
                     sit.PruneChildren();
                     continue;
                 }
-                if (read_usd_attr_default_or_earliest(img.GetPurposeAttr(), &tok) &&
-                    tok == pxr::UsdGeomTokens->guide) {
-                    sit.PruneChildren();
-                    continue;
-                }
             }
+            if (!purposes.accepts(sit)) { continue; }
             if (p != proto_prim && p.IsA<pxr::UsdGeomPointInstancer>()) {
                 ps.nested_pis.push_back(p);
                 sit.PruneChildren();
                 continue;
             }
-            if (p.IsA<pxr::UsdGeomBasisCurves>()) {
+            if (p.IsA<pxr::UsdGeomCurves>()) {
                 if (manifest.opt_include_curves) {
-                    const auto kept = count_valid_curve_strands(pxr::UsdGeomBasisCurves(p));
+                    const auto kept = count_valid_curve_strands(pxr::UsdGeomCurves(p));
                     if (kept != 0ull) {
                         has_curve = true;
                         if (exp_curve_strands_by_prim.emplace(p.GetPath().GetString(), kept).second) {
@@ -8681,8 +9722,8 @@ bool verify_usd_reconciliation(
     auto parse_exp_pi = [&](const pxr::UsdPrim &pi_prim, ExpPiCache &dst) -> bool {
         dst.path = pi_prim.GetPath().GetString();
         const pxr::UsdGeomPointInstancer pi(pi_prim);
-        const pxr::UsdTimeCode tc = get_pi_effective_timecode(pi);
-        if (!read_usd_attr_default_or_earliest(pi.GetProtoIndicesAttr(), &dst.proto_indices) ||
+        const pxr::UsdTimeCode tc = sample.instancer_time(pi);
+        if (!sample.attribute(pi.GetProtoIndicesAttr(), &dst.proto_indices) ||
             dst.proto_indices.empty()) {
             return false;
         }
@@ -8693,7 +9734,7 @@ bool verify_usd_reconciliation(
         dst.raw_count = dst.proto_indices.size();
         pxr::VtArray<std::int64_t> raw_ids;
         const bool has_ids =
-            read_usd_attr_default_or_earliest(pi.GetIdsAttr(), &raw_ids) &&
+            sample.attribute(pi.GetIdsAttr(), &raw_ids) &&
             raw_ids.size() == dst.proto_indices.size();
         dst.active_ids.resize(dst.proto_indices.size());
         for (std::size_t i = 0u; i < dst.proto_indices.size(); ++i) {

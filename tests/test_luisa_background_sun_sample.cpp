@@ -58,14 +58,16 @@ bool run(const char *program, const char *backend) {
   scene->light_buffer = device.create_buffer<detail::LightGpu>(1u);
   const auto environment = detail::make_environment_light_component();
   auto rng = upload(randoms);
-  auto output = device.create_buffer<luisa::float4>(2u * count);
+  auto output = device.create_buffer<luisa::float4>(2u * count + 1u);
+  detail::RenderKernelParameters params{};
   bool passed = true;
   std::ifstream oracle{PSYCLES_BACKGROUND_SUN_ORACLE};
   for (auto mixture = 0u; mixture < 2u; ++mixture) {
     scene->background_map_weight = float(mixture);
     Kernel1D kernel = [mixture, scene, environment, distribution](
                           BufferFloat2 cdf, BufferFloat2 marginal,
-                          BufferFloat2 rng, BufferFloat4 out) noexcept {
+                          BufferFloat2 rng, BufferFloat4 out,
+                          Var<detail::RenderKernelParameters> parameters) noexcept {
       const auto i = dispatch_x();
       auto random = rng.read(i);
       if (mixture != 0u) {
@@ -79,14 +81,24 @@ bool run(const char *program, const char *backend) {
                      background_sun_axis_radius[3], random);
       out.write(i, make_float4(sample.direction, sample.pdf));
       const auto portal_route = environment->from_position(
-          scene, *distribution, make_float3(0.0f), random, 1.0f, 0u, 0u);
+          scene, *distribution, make_float3(0.0f), random, 1.0f, parameters);
       out.write(count + i,
                 make_float4(portal_route.direction, portal_route.pdf));
+      $if(i == 0u) {
+        const auto center = environment->from_direction(
+            scene, *distribution, make_float3(0.0f),
+            parameters.background_guided_sun_axis, 1.0f, parameters);
+        const auto opposite = environment->from_direction(
+            scene, *distribution, make_float3(0.0f),
+            -parameters.background_guided_sun_axis, 1.0f, parameters);
+        out.write(2u * count, make_float4(center, opposite, 0.0f, 0.0f));
+      };
     };
     auto shader = device.compile(kernel);
-    std::array<luisa::float4, 2u * count> values{};
+    std::array<luisa::float4, 2u * count + 1u> values{};
+    params.background_guided_sun_axis = scene->background_guided_sun_axis;
     stream << shader(distribution->conditional,
-                     distribution->marginal, rng, output)
+                     distribution->marginal, rng, output, params)
                   .dispatch(count)
            << output.copy_to(values.data()) << synchronize();
     for (auto i = 0u; i < count; ++i) {
@@ -110,6 +122,25 @@ bool run(const char *program, const char *backend) {
             passed = false;
           }
         }
+      }
+    }
+    // Reuse the very same compiled kernel with the sun at a new position.
+    // The NEE directions and the MIS density must move together.
+    params.background_guided_sun_axis = luisa::make_float3(1.f, 0.f, 0.f);
+    stream << shader(distribution->conditional, distribution->marginal, rng, output, params)
+                  .dispatch(count)
+           << output.copy_to(values.data()) << synchronize();
+    const auto pdf = values.back();
+    if (!std::isfinite(pdf.x) || !(pdf.x > pdf.y && pdf.y >= 0.f)) {
+      std::cerr << "The MIS density did not follow the runtime sun direction.\n";
+      passed = false;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+      const auto s = values[count + i];
+      if (!(s.x >= std::cos(background_sun_axis_radius[3]) - 1.e-6f &&
+            s.w > 0.f && std::isfinite(s.w))) {
+        std::cerr << "Sun proposal outside the updated cone at " << i << '\n';
+        passed = false;
       }
     }
   }

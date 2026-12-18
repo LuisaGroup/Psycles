@@ -49,8 +49,8 @@ void close_tangent_dependencies(
     if (demand.all) {
         return;
     }
-    for (const auto &[name, tangent] : geometry.uv_tangent_layers) {
-        static_cast<void>(tangent);
+    for (const auto &[name, uv] : geometry.uv_layers) {
+        static_cast<void>(uv);
         if (demand.contains(contract::uv_tangent_attribute_id(name)) ||
             demand.contains(
                 contract::uv_undisplaced_tangent_attribute_id(name))) {
@@ -92,16 +92,18 @@ void measure_geometry(
     measure_typed(geometry.float_attributes, float_bytes);
     measure_typed(geometry.float2_attributes, float2_bytes);
     measure_typed(geometry.float3_attributes, float3_bytes);
+    const auto tangent_count = geometry.triangles.size() * 3u;
     for (const auto &[name, attribute] : geometry.uv_layers) {
         measure(contract::uv_attribute_id(name), attribute.values.size());
-    }
-    const auto tangent_count = geometry.triangles.size() * 3u;
-    for (const auto &[name, attribute] : geometry.uv_tangent_layers) {
-        static_cast<void>(attribute);
-        measure(contract::uv_tangent_attribute_id(name), tangent_count);
-        measure(
-            contract::uv_undisplaced_tangent_attribute_id(name),
-            tangent_count);
+        // Serialized frames are part of the source inventory. For UV-only
+        // inputs count just the frames requested and generated at upload.
+        const bool serialized = geometry.uv_tangent_layers.contains(name);
+        for (const auto id : {contract::uv_tangent_attribute_id(name),
+                              contract::uv_undisplaced_tangent_attribute_id(name)}) {
+            if (serialized || residency.contains(id)) {
+                measure(id, tangent_count);
+            }
+        }
     }
     if (geometry.pointiness_source) {
         measure(
@@ -124,7 +126,7 @@ void measure_geometry(
             add_bytes(plan.resident_device_bytes, bytes);
         }
     }
-    for (const auto &[name, values] : geometry.uv_layers) {
+    const auto measure_uv = [&](const auto &name, const auto &values) {
         const auto id = contract::uv_attribute_id(name);
         const auto bytes = float2_bytes(values.size());
         ++plan.source_binding_count;
@@ -133,6 +135,12 @@ void measure_geometry(
             ++plan.resident_binding_count;
             add_bytes(plan.resident_device_bytes, bytes);
         }
+    };
+    for (const auto &[name, values] : geometry.uv_layers) {
+        measure_uv(name, values);
+    }
+    for (const auto &[name, layer] : geometry.key_uv_layers) {
+        measure_uv(name, layer.values);
     }
 }
 
@@ -248,7 +256,6 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                             demand.ids.emplace(undisplaced
                                 ? contract::uv_undisplaced_tangent_attribute_id(base)
                                 : contract::uv_tangent_attribute_id(base));
-                            demand.ids.emplace(contract::uv_attribute_id(base));
                         }
                         break;
                     }

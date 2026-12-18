@@ -624,7 +624,7 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
   constexpr auto model_bits =
       Usage::fresnel_dielectric | Usage::fresnel_conductor |
       Usage::fresnel_f82_tint | Usage::fresnel_generalized_schlick |
-      Usage::fresnel_none;
+      Usage::fresnel_none | Usage::fresnel_turquin_schlick;
   const auto active_models = usage.microfacet_fresnel_mask & model_bits;
   const auto eval_dielectric = [&] {
     const auto dielectric =
@@ -654,6 +654,17 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
     result = generalized_schlick_fresnel(
         kernel_globals, closure, cosine_incoming, may_transmit);
   };
+  const auto eval_turquin = [&] {
+    const auto params = closure.load_generalized_schlick();
+    const auto s = clamp(1.0f - cosine_incoming, 0.0f, 1.0f);
+    const auto t = square(square(s)) * s;
+    // ggx_eval and ggx_sample both multiply by 1/E afterwards. The
+    // resulting reflectance is F * (1 + F * (1 - E) / E).
+    const auto energy = 1.0f / closure.param.energy_scale;
+    const auto reflected = lerp(params.f0, params.f90, t);
+    result.reflectance = reflected *
+        lerp(make_float3(energy), make_float3(1.0f), reflected);
+  };
   const auto eval_none = [&] {
     result.reflectance = make_float3(1.0f);
     if (may_transmit) {
@@ -678,6 +689,8 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
       eval_f82();
     } else if (active_models == Usage::fresnel_generalized_schlick) {
       eval_gs();
+    } else if (active_models == Usage::fresnel_turquin_schlick) {
+      eval_turquin();
     } else if (active_models == Usage::fresnel_none) {
       eval_none();
     }
@@ -702,6 +715,11 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
         $case(static_cast<std::uint32_t>(
             MicrofacetFresnel::generalized_schlick)) {
           eval_gs();
+        };
+      }
+      if (usage.has_fresnel(Usage::fresnel_turquin_schlick)) {
+        $case(static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick)) {
+          eval_turquin();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_none)) {
@@ -754,7 +772,7 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
   constexpr auto model_bits =
       Usage::fresnel_dielectric | Usage::fresnel_conductor |
       Usage::fresnel_f82_tint | Usage::fresnel_generalized_schlick |
-      Usage::fresnel_none;
+      Usage::fresnel_none | Usage::fresnel_turquin_schlick;
   const auto active_models = usage.microfacet_fresnel_mask & model_bits;
   const auto eval_dielectric = [&] {
     const auto dielectric =
@@ -786,6 +804,19 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
         kernel_globals, closure, cosine_incoming, eta_lambda, spectrum, swl,
         is_dispersive, may_transmit);
   };
+  const auto eval_turquin = [&] {
+    const auto params = closure.load_generalized_schlick();
+    const auto s = clamp(1.0f - cosine_incoming, 0.0f, 1.0f);
+    const auto t = square(square(s)) * s;
+    // ggx_eval and ggx_sample both multiply by 1/E afterwards. The
+    // resulting reflectance is F * (1 + F * (1 - E) / E).
+    const auto energy = 1.0f / closure.param.energy_scale;
+    const auto f0 = spectrum.decode_reflectance_eval(params.f0, swl);
+    const auto f90 = spectrum.decode_reflectance_eval(params.f90, swl);
+    const auto reflected = f0 + (f90 - f0) * t;
+    result.reflectance = reflected *
+        (spectrum.one() * energy + reflected * (1.0f - energy));
+  };
   const auto eval_none = [&] {
     result.reflectance = spectrum.one();
     if (may_transmit) {
@@ -809,6 +840,8 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
       eval_f82();
     } else if (active_models == Usage::fresnel_generalized_schlick) {
       eval_gs();
+    } else if (active_models == Usage::fresnel_turquin_schlick) {
+      eval_turquin();
     } else if (active_models == Usage::fresnel_none) {
       eval_none();
     }
@@ -833,6 +866,11 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
         $case(static_cast<std::uint32_t>(
             MicrofacetFresnel::generalized_schlick)) {
           eval_gs();
+        };
+      }
+      if (usage.has_fresnel(Usage::fresnel_turquin_schlick)) {
+        $case(static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick)) {
+          eval_turquin();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_none)) {

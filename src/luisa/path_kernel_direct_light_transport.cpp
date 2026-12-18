@@ -509,7 +509,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                     part_shadow_ray,
                                     shadow_visibility,
                                     task.source_object, task.source_primitive,
-                                    part_occluded, sample.part_wait_resident);
+                                    part_occluded, sample.part_wait_resident, task.light_object);
                         }
                         $if(!part_occluded) {
                         const auto shadow_result =

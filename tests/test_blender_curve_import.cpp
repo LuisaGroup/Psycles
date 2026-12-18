@@ -73,7 +73,7 @@ void write_section(std::ofstream &stream, const Section &section) {
          << '}';
 }
 
-void test_native_curve_bundle_round_trip() {
+void test_native_curve_bundle_round_trip(bool binary) {
   TemporaryDirectory temporary;
   Section keys;
   Section first_key;
@@ -83,10 +83,11 @@ void test_native_curve_bundle_round_trip() {
   Section intercept;
   Section length;
   Section random;
+  std::array<std::uint64_t, 2> offsets{};
   {
     std::ofstream geometry{temporary.path() / "geometry.bin", std::ios::binary};
-    geometry.write("PSYGEO2\0", 8);
-    const std::array<std::uint32_t, 2u> version{2u, 0u};
+    geometry.write(binary ? "PSYGEO3\0" : "PSYGEO2\0", 8);
+    const std::array<std::uint32_t, 2u> version{binary ? 3u : 2u, 0u};
     geometry.write(reinterpret_cast<const char *>(version.data()),
                    static_cast<std::streamsize>(sizeof(version)));
     keys =
@@ -99,11 +100,25 @@ void test_native_curve_bundle_round_trip() {
     intercept = write_values<float>(geometry, {0.0f, 0.45f, 1.0f});
     length = write_values<float>(geometry, {2.0311289f});
     random = write_values<float>(geometry, {0.86031276f});
+    if (binary) {
+      // Two separated chunks reference the same material/particle template.
+      for (auto i = 0u; i < offsets.size(); ++i) {
+        offsets[i] = write_values<std::uint32_t>(
+            geometry, {0u, 11u + i, i ? 0xffffffffu : 0u, i}).offset;
+        static_cast<void>(write_values<float>(
+            geometry, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+                       2, 3, 4.0f + static_cast<float>(i), 1,
+                       -0.25f, 0.5f, 1.25f, 0.125f, 0.875f}));
+        static_cast<void>(write_values<std::int32_t>(
+            geometry, {42, 0, 0, 0, 0, 0, 0, 0}));
+        if (i == 0u) geometry.put('\0'); // exercise unaligned chunk reads
+      }
+    }
   }
   {
     std::ofstream scene{temporary.path() / "scene.json"};
     scene << R"JSON({
-  "schema":"psycles.blender-scene.v2",
+  "schema":"psycles.blender-scene.v)JSON" << (binary ? 3 : 2) << R"JSON(",
   "images":[],
   "node_groups":[],
   "materials":[],
@@ -145,7 +160,13 @@ void test_native_curve_bundle_round_trip() {
     "material_slots":[null],
     "cycles_sync":{"curve_offset":7,"segment_offset":19}
   }],
-  "instances":[{
+  "instances":)JSON";
+    if (binary) {
+      scene << R"JSON({"count":2,"record_bytes":132,"chunks":[{"offset":)JSON"
+            << offsets[0] << R"JSON(,"count":1},{"offset":)JSON"
+            << offsets[1] << R"JSON(,"count":1}],"templates":)JSON";
+    }
+    scene << R"JSON([{
     "name":"Particle Hair","geometry_type":"CURVE","geometry":0,
     "is_instance":true,
     "transform":[1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1],
@@ -162,7 +183,7 @@ void test_native_curve_bundle_round_trip() {
       "velocity":[4,5,6],"angular_velocity":[7,8,9]
     },
     "cycles_sync":{"object_index":11,"light_group":-1}
-  }],
+  }])JSON" << (binary ? "}" : "") << R"JSON(,
   "lights":[],"world":null,"world_environment":null
 })JSON";
   }
@@ -203,7 +224,17 @@ void test_native_curve_bundle_round_trip() {
   expect(::psycles::contract::cycles_curve_offset_of(curves) == 7u &&
              ::psycles::contract::cycles_segment_offset_of(curves) == 19u,
          "Cycles curve primitive offsets mismatch");
-  expect(imported.scene->instances.size() == 1u, "curve instance is missing");
+  expect(imported.scene->instances.size() == (binary ? 2u : 1u), "curve instance is missing");
+  if (binary) {
+    const auto &second = imported.scene->instances.rbegin()->second;
+    expect(second.transform.elements[14] == 5.0f && second.random == 1.0f &&
+           second.particle_index == 1u && second.cycles_compat->object_index == 12u &&
+           second.cycles_compat->random_id == 0xffffffffu, "placement identity mismatch");
+    const auto path = temporary.path() / "geometry.bin";
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1u);
+    expect(!load_blender_scene_bundle(temporary.path()).ok(),
+           "truncated placement stream was accepted");
+  }
   const auto &instance = imported.scene->instances.begin()->second;
   expect(instance.geometry == GeometryId{1u},
          "curve-local geometry index was not resolved");
@@ -242,7 +273,8 @@ void test_native_curve_bundle_round_trip() {
 
 int main() {
   try {
-    test_native_curve_bundle_round_trip();
+    test_native_curve_bundle_round_trip(false);
+    test_native_curve_bundle_round_trip(true);
   } catch (const std::exception &exception) {
     std::cerr << "test failure: " << exception.what() << '\n';
     return 1;

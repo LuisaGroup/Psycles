@@ -843,7 +843,7 @@ public:
                     _ooc_instance_partition_cache->emit_trace_shadow_any_step(
                         ray, shadow_visibility,
                         task.source_object, task.source_primitive, tested_lo,
-                        tested_hi);
+                        tested_hi, task.light_object);
                 write_chunk.operator()<luisa::uint4>(stride_part_tested_lo(),
                                                      tested_lo);
                 write_chunk.operator()<luisa::uint4>(stride_part_tested_hi(),

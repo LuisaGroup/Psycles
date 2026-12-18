@@ -460,9 +460,12 @@ Float3 bsdf_microfacet_estimate_albedo(
     Float3 result = make_float3(0.0f);
     Bool handled = false;
 
-    if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
-        $if (closure.param.fresnel_type ==
-             static_cast<std::uint32_t>(MicrofacetFresnel::generalized_schlick)) {
+    if (usage.has_fresnel(Usage::fresnel_generalized_schlick |
+                          Usage::fresnel_turquin_schlick)) {
+        $if ((closure.param.fresnel_type ==
+              static_cast<std::uint32_t>(MicrofacetFresnel::generalized_schlick)) |
+             (closure.param.fresnel_type ==
+              static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick))) {
             const auto fresnel = closure.load_generalized_schlick();
             result = generalized_schlick_albedo(
                 kernel_globals, wi, closure.common.N, closure.param,
@@ -576,6 +579,74 @@ ClosurePool::Allocation bsdf_allocate_typed(
     return result;
 }
 
+// Compute the dielectric part of the original layer attenuation without
+// allocating a second reflection closure for the same mixed interface.
+Float3 dielectric_interface_albedo(
+    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, Expr<float> eta, Expr<float> roughness,
+    Expr<bool> preserve_energy) noexcept {
+    const MicrofacetParam param{
+        .alpha_x = square(roughness), .alpha_y = square(roughness),
+        .ior = eta, .energy_scale = 1.0f,
+        .fresnel_type = static_cast<std::uint32_t>(MicrofacetFresnel::dielectric),
+        .T = make_float3(0.0f)};
+    Float3 result = make_float3(dielectric_reflection_albedo(
+        kernel_globals, incoming, normal, param));
+    $if (preserve_energy) {
+        const auto f0 = f0_from_ior(eta);
+        const auto t = clamp((fresnel_dielectric_fss(eta) - f0) / (1.0f - f0), 0.0f, 1.0f);
+        result *= multi_ggx_reflection_energy(
+            kernel_globals, incoming, normal, param, make_float3(lerp(f0, 1.0f, t))).darkening;
+    };
+    return result;
+}
+
+void preview_specular_setup(
+    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    Expr<luisa::float3> weight, Expr<luisa::float3> normal,
+    Expr<float> roughness, Expr<luisa::float3> f0,
+    Expr<luisa::float3> f90) noexcept {
+    if (!shader_data.closure) { return; }
+    auto &pool = *shader_data.closure;
+    $if (pool.left() >= 2u) {
+        const auto allocated = bsdf_allocate_typed(
+            shader_data, weight,
+            static_cast<std::uint32_t>(CLOSURE_BSDF_MICROFACET_GGX_ID), normal);
+        $if (allocated.valid) {
+            const auto extra = pool.allocate_extra(allocated, 1u);
+            $if (extra) {
+                // The opaque Preview Surface lobe takes alpha, not perceptual
+                // roughness. Table coordinates are perceptual roughness.
+                const auto alpha = clamp(roughness, 0.001f, 1.0f);
+                const auto mu = clamp(dot(shader_data.wi, normal), 0.0f, 1.0f);
+                const auto energy = table_detail::cycles_table_2d(
+                    kernel_globals, sqrt(alpha), mu,
+                    UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+                const MicrofacetParam param{
+                    .alpha_x = alpha, .alpha_y = alpha, .ior = 1.0f,
+                    .energy_scale = select(1.0f, 1.0f / clamp(energy, 0.01f, 1.0f),
+                                           alpha >= 0.0016f),
+                    .fresnel_type = static_cast<std::uint32_t>(
+                        MicrofacetFresnel::turquin_schlick),
+                    .T = make_float3(0.0f)};
+                const FresnelGeneralizedSchlick schlick{
+                    .thin_film = {.thickness = 0.0f, .ior = 0.0f},
+                    .reflection_tint = make_float3(1.0f),
+                    .transmission_tint = make_float3(0.0f),
+                    .f0 = f0, .f90 = f90, .exponent = 5.0f};
+                pool.set_generalized_schlick(allocated.index, schlick);
+                pool.set_microfacet_param(allocated.index, param);
+                const auto albedo = generalized_schlick_albedo(
+                    kernel_globals, shader_data.wi, normal, param, schlick,
+                    true, false);
+                pool.set_sample_weight_and_normal(
+                    allocated.index, average(weight) * average(albedo), normal);
+                shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+            };
+        };
+    };
+}
+
 Float3 principled_specular_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<luisa::float3> weight, Expr<luisa::float3> normal,
@@ -584,7 +655,7 @@ Float3 principled_specular_setup(
     Expr<luisa::float3> specular_tint, Expr<float> thin_film_thickness,
     Expr<float> thin_film_ior, Expr<bool> preserve_energy,
     bool cursor_is_static, bool node_static_pure_dielectric,
-    Expr<float> specular_ior_level) noexcept {
+    Expr<float> specular_ior_level, Expr<bool> rgb_f0) noexcept {
     if (shader_data.closure == nullptr) {
         return make_float3(0.0f);
     }
@@ -601,6 +672,7 @@ Float3 principled_specular_setup(
         usage.has_principled(Usage::principled_specular_tint);
     const bool has_nondefault_specular_ior =
         usage.has_principled(Usage::principled_nondefault_specular_ior);
+    const bool has_rgb_f0 = usage.has_principled(Usage::principled_specular_rgb_f0);
     auto &pool = *shader_data.closure;
     Float3 layer_albedo = make_float3(0.0f);
     const Float3 clamped_weight = max(weight, make_float3(0.0f));
@@ -683,7 +755,7 @@ Float3 principled_specular_setup(
                     .f0 = clamp(make_float3(f0) * specular_tint,
                                 make_float3(0.0f), make_float3(1.0f)),
                     .f90 = make_float3(1.0f),
-                    .exponent = -eta};
+                    .exponent = has_rgb_f0 ? select(-eta, 5.0f, rgb_f0) : -eta};
 
                 pool.set_generalized_schlick(allocated.index, fresnel);
 
@@ -695,8 +767,12 @@ Float3 principled_specular_setup(
                 const auto run_preserve = [&] {
                     const auto real_f0 = f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
-                    const auto interpolation =
+                    Float interpolation =
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
+                    if (has_rgb_f0) {
+                        // Cosine-weighted mean of Schlick's (1 - cos)^5.
+                        interpolation = select(interpolation, 1.0f / 21.0f, rgb_f0);
+                    }
                     const auto average_fresnel = fresnel.reflection_tint *
                                                  lerp(fresnel.f0, fresnel.f90,
                                                       interpolation);
@@ -749,6 +825,7 @@ Float3 principled_specular_setup(
         }
     } else {
         Bool is_pure_dielectric = eta > 1.0f;
+        if (has_rgb_f0) { is_pure_dielectric &= !rgb_f0; }
         if (has_specular_tint) {
             is_pure_dielectric &= all(specular_tint == make_float3(1.0f));
         }

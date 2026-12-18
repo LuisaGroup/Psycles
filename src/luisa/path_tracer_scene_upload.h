@@ -64,6 +64,7 @@ struct SceneTableUploadInput {
     luisa::vector<luisa::uint> &light_tree_mesh_triangles;
     luisa::vector<luisa::uint4> &light_tree_triangle_lookup;
     std::span<const GeometryUpload> geometry_uploads{};
+    bool instances_mapped{};
 };
 
 struct SceneTableUploadResult {
@@ -73,6 +74,13 @@ struct SceneTableUploadResult {
         return diagnostic.empty();
     }
 };
+
+// Reserve the final mapped table before building temporary instance records.
+[[nodiscard]] bool map_shading_instances(LuisaSceneData &scene, std::size_t count);
+
+// The initial upload and transform deltas must use the same transfer path.
+void write_shading_instances(LuisaSceneData &scene, Stream &stream,
+                             std::span<const InstanceGpu> records, bool mapped);
 
 struct SceneLightTableUpdateInput {
     std::uint32_t light_count{0u};

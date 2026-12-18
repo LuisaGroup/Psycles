@@ -4,10 +4,12 @@
 #include "virtual_texture_cache_bc.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/io/image_path.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -23,6 +25,71 @@ namespace psycles::luisa_backend::detail {
 
 using namespace luisa::compute;
 using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
+
+bool vt_encode_native_page(std::span<const float> rgba, std::uint32_t side, VtTileFormat fmt,
+                           std::span<std::uint8_t> dst, bool adaptive) {
+  if (side == 0u || side > 128u || side % 4u || rgba.size() != 4u * side * side ||
+      dst.size() != vt_tile_format_bytes(side, fmt) + (adaptive ? vt_range_bytes : 0u)) return false;
+  thread_local std::array<std::uint8_t, 4u * 128u * 128u> quantized;
+  const auto stride = fmt == VtTileFormat::bc4 ? 4u : 1u;
+  if (adaptive) {
+    if (fmt != VtTileFormat::bc7 && fmt != VtTileFormat::bc4) return false;
+    // Include apron texels in the same transform as the interior, after
+    // the source transfer function, gamut transform and alpha operations.
+    std::array<float, vt_range_words> bounds{};
+    std::copy_n(rgba.data(), 4u, bounds.data());
+    std::copy_n(rgba.data(), 4u, bounds.data() + 4u);
+    for (std::size_t i = 0; i < rgba.size(); i += 4u) {
+      if (stride == 4u && (rgba[i] != rgba[i+1] || rgba[i] != rgba[i+2] || rgba[i+3] != 1.f))
+        return false;
+      for (unsigned c = 0; c != 4; ++c) {
+        const auto v = rgba[i + c];
+        if (!std::isfinite(v)) return false;
+        bounds[c] = std::min(v, bounds[c]);
+        bounds[4u+c] = std::max(v, bounds[4u+c]);
+      }
+    }
+    std::array<float, 4u> scale{};
+    for (unsigned c = 0; c != 4; ++c) {
+      float &span = bounds[4u+c];
+      span -= bounds[c];
+      if (!std::isfinite(span)) return false;
+      // Encode constants exactly. Their BC value cannot affect the result.
+      if (span > 0.f) scale[c] = 255.f / span;
+    }
+    for (std::size_t i = 0; i < rgba.size(); i += stride) {
+      const auto c = i & 3u;
+      const auto delta = rgba[i] - bounds[c];
+      const auto q = std::isfinite(scale[c]) ? delta * scale[c] :
+                     (delta / bounds[4u+c]) * 255.f;
+      if (!std::isfinite(q)) return false;
+      quantized[i] = static_cast<std::uint8_t>(std::clamp(q, 0.f, 255.f) + 0.5f);
+    }
+    auto data = dst.first(dst.size() - vt_range_bytes);
+    if (fmt == VtTileFormat::bc7) vt_encode_bc7_tile(quantized.data(), side, data);
+    else vt_encode_bc4_tile(quantized.data(), side, data);
+    std::memcpy(dst.data() + data.size(), bounds.data(), vt_range_bytes);
+    return true;
+  }
+  VtNativeRange range{};
+  range.inspect(rgba);
+  if (fmt == VtTileFormat::float1 && range.scalar && range.opaque) {
+    for (std::size_t i = 0; i < rgba.size() / 4u; ++i)
+      std::memcpy(dst.data() + sizeof(float) * i, &rgba[i * 4u], sizeof(float));
+    return true;
+  }
+  if (fmt == VtTileFormat::bc6h && range.hdr && range.opaque) {
+    vt_encode_bc6h_tile(rgba.data(), side, dst);
+    return true;
+  }
+  if (!range.unit || !(fmt == VtTileFormat::bc7 ||
+                         (fmt == VtTileFormat::bc4 && range.scalar && range.opaque))) return false;
+  for (std::size_t i = 0; i < rgba.size(); i += stride)
+    quantized[i] = static_cast<std::uint8_t>(rgba[i] * 255.0f + 0.5f);
+  if (fmt == VtTileFormat::bc7) vt_encode_bc7_tile(quantized.data(), side, dst);
+  else vt_encode_bc4_tile(quantized.data(), side, dst);
+  return true;
+}
 
 namespace {
 
@@ -124,8 +191,33 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) &&
       (_prepack_disk != nullptr) && _prepack_disk->enabled();
 
-  std::uint8_t *const pack_base_u8 =
-      reinterpret_cast<std::uint8_t *>(target.pack_base);
+  auto *const upload_dst = reinterpret_cast<std::uint8_t *>(target.pack_base);
+  // Keep the upload mapping write-only. An observed regular page is
+  // captured *after* the regular CPU or GPU encoder has finished with it.
+  const auto regular_page = [&](std::size_t k) {
+    const auto &pm = _pages[plan.misses[chunk_begin+k].page];
+    return !pm.is_ptex && !native_page_source(_sources[pm.source_index]) &&
+           !_sources[pm.source_index].can_copy_blocks(pm.extension) &&
+           !_sources[pm.source_index].load_failed;
+  };
+  auto regular_key = [&](std::uint32_t id) {
+    auto key = _page_prepack_keys[id];
+    // Disjoint from native EXRs and from different encoder quality settings.
+    key.image.compression |= 0x40u;
+    key.image.source.content_hash_hi ^=
+        static_cast<std::uint64_t>(_options.compression_quality) * 0x9e3779b97f4a7c15ull;
+    return key;
+  };
+  std::unique_ptr<std::uint8_t[]> capture;
+  if (!use_prepack && regular_pack_enabled()) {
+    for (std::size_t k = 0; k < chunk_count; ++k) {
+      if (regular_page(k)) {
+        capture = std::make_unique_for_overwrite<std::uint8_t[]>(chunk_count * tile_bytes);
+        break;
+      }
+    }
+  }
+  auto *const pack_base_u8 = capture ? capture.get() : upload_dst;
 
   auto &assigned = scratch.assigned;
   assigned.clear();
@@ -286,7 +378,180 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     }
   }
 
+  // Sparse reads do not populate the host's full-image LRU. Leave prepacking,
+  // already decoded sources and generated mips on the normal path.
+  std::unique_ptr<std::uint8_t[]> cached;
+  const std::size_t cache_stride = pool.slot_bytes();
+  std::vector<std::uint8_t> native_ready;
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+  if (!use_prepack && (pool.format == VtTileFormat::float4 || pool.has_native_ranges ||
+                       !_options.native_bc_catalog.empty())) {
+    // Disk hits can also insert pages. Enforce the remaining shared RAM
+    // budget before any insert instead of trimming only after the chunk.
+    if (_native_pages) {
+      const auto budget = _options.host_decoded_cache_budget_bytes;
+      _native_pages->set_host_room(budget - std::min(budget, _host_decoded_bytes));
+    }
+    std::vector<std::size_t> sparse;
+    const auto page_id = [&](std::size_t k) { return plan.misses[chunk_begin + k].page; };
+    const auto output = [&](std::size_t k) {
+      return std::span<std::uint8_t>{pack_base_u8 + k * tile_bytes, tile_bytes};
+    };
+    // Pinned upload memory may be write-combined. Keep it write-only, even
+    // for checksums and during the first fill of the host cache.
+    const auto lookup_start = std::chrono::steady_clock::now();
+    auto packed = [&](std::size_t k) {
+      return cached ? std::span<std::uint8_t>{cached.get() + k * cache_stride, cache_stride}
+                    : output(k);
+    };
+    for (std::size_t k = 0; k < chunk_count; ++k) {
+      const auto page = page_id(k);
+      const auto &pm = _pages[page];
+      if (pm.is_ptex || !native_page_source(_sources[pm.source_index])) continue;
+      if (native_ready.empty()) native_ready.resize(chunk_count);
+      if (!cached && (_native_pages || pool.has_native_ranges))
+        cached = std::make_unique_for_overwrite<std::uint8_t[]>(chunk_count * cache_stride);
+      if (_native_pages) {
+        const auto hit = _native_pages->get(page, _page_prepack_keys[page], packed(k));
+        if (hit != VtNativePages::Hit::miss) {
+          native_ready[k] = 1u;
+          _stats.native_ram_hits += hit == VtNativePages::Hit::memory;
+          _stats.native_disk_hits += hit == VtNativePages::Hit::disk;
+          continue;
+        }
+      }
+      sparse.push_back(k);
+    }
+    if (!native_ready.empty()) {
+      _stats.native_lookup_ms += elapsed_ms_since(lookup_start);
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool encode = pool.format != VtTileFormat::float4;
+      const auto count = static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size * 4u;
+      std::vector<float> raw;
+      if (encode) raw.resize(sparse.size() * count);
+      // Group only the CPU reads. The fault plan, upload slots, pack order
+      // and addresses used to resume suspended paths remain unchanged.
+      std::vector<std::size_t> order(sparse.size());
+      for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+      const auto page_for = [&](std::size_t i) -> const auto & {
+        return _pages[page_id(sparse[i])];
+      };
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const auto &p = page_for(a);
+        const auto &q = page_for(b);
+        return std::tie(p.source_index, p.mip_level, p.tile_y, p.tile_x) <
+               std::tie(q.source_index, q.mip_level, q.tile_y, q.tile_x);
+      });
+      // Split long runs so a single texture can still occupy the workers.
+      const auto workers = psycles::default_parallel_threads();
+      const auto grain = std::clamp<std::size_t>((order.size() + workers - 1u) / workers, 4u, 64u);
+      struct Group { std::size_t start, end; };
+      std::vector<Group> groups;
+      for (std::size_t i = 0; i < order.size();) {
+        const auto source = page_for(order[i]).source_index;
+        auto j = i + 1u;
+        while (j < order.size() && j - i < grain &&
+               page_for(order[j]).source_index == source) ++j;
+        groups.push_back({i, j});
+        i = j;
+      }
+      _stats.native_exr_reader_opens += groups.size();
+      psycles::parallel_for(groups.size(), [&](std::size_t g) {
+        const auto [start, end] = groups[g];
+        const auto &src = _sources[page_for(order[start]).source_index];
+        io::NativeExrReader reader{io::image_path_from_utf8(src.source_path), src.probed_info};
+        for (auto j = start; j < end; ++j) {
+          const auto i = order[j];
+          const auto k = sparse[i];
+          const auto &pm = page_for(i);
+          auto dst = packed(k);
+          if (encode) dst = {reinterpret_cast<std::uint8_t *>(raw.data() + i * count),
+                             count * sizeof(float)};
+          native_ready[k] = vt_read_native_exr_page(
+              reader, src.alpha_type, src.color_space,
+              pm.mip_level, pm.tile_x, pm.tile_y, pm.extension, _physical_tile_size,
+              _tile_border, dst);
+        }
+      });
+      _stats.decode_ms += elapsed_ms_since(t0);
+      if (encode) {
+        const auto encode_start = std::chrono::steady_clock::now();
+        psycles::parallel_for(sparse.size(), [&](std::size_t i) {
+          const auto k = sparse[i];
+          if (native_ready[k] && !vt_encode_native_page(
+                 {raw.data() + i * count, count}, _physical_tile_size, pool.format, packed(k),
+                 pool.has_native_ranges))
+            native_ready[k] = 0u;
+        });
+        _stats.native_encode_ms += elapsed_ms_since(encode_start);
+      }
+      const auto store_start = std::chrono::steady_clock::now();
+      for (const auto k : sparse) {
+        const auto page = page_id(k);
+        if (native_ready[k]) {
+          ++_stats.images_decoded;
+          ++_stats.native_exr_page_decodes;
+          if (_native_pages) _native_pages->put(page, _page_prepack_keys[page], packed(k));
+        } else if (encode) {
+          // A changed source may no longer fit this pool. Do not clamp HDR,
+          // discard alpha, or publish partial data as a successful render.
+          record_fatal_error("Unable to encode native page using the inspected EXR range: " +
+                             _sources[_pages[page].source_index].source_path);
+          std::memset(packed(k).data(), 0, cache_stride);
+          native_ready[k] = 1u;
+        }
+      }
+      if (cached) {
+        for (std::size_t k = 0; k < chunk_count; ++k)
+          if (native_ready[k]) std::memcpy(output(k).data(), packed(k).data(), tile_bytes);
+      }
+      if (_native_pages) {
+        _stats.native_disk_writes = _native_pages->disk_writes - _stats.regular_pack_writes;
+        _stats.native_evictions = _native_pages->evictions;
+        _stats.native_store_ms += elapsed_ms_since(store_start);
+        _stats.peak_native_bytes = std::max(_stats.peak_native_bytes, _native_pages->bytes());
+      }
+    }
+  }
+#endif
+  if (pool.has_source_blocks) {
+    const auto start = std::chrono::steady_clock::now();
+    if (native_ready.empty()) { native_ready.resize(chunk_count); }
+    for (std::size_t k = 0; k < chunk_count; ++k) {
+      const auto &pm = _pages[plan.misses[chunk_begin + k].page];
+      if (pm.is_ptex) { continue; }
+      const auto &src = _sources[pm.source_index];
+      if (!src.can_copy_blocks(pm.extension)) { continue; }
+      std::span<std::uint8_t> dst{pack_base_u8 + k * tile_bytes, tile_bytes};
+      if (src.blocks.copy_repeat_page(src.encoded_data, pm.mip_level,
+                                     pm.tile_x, pm.tile_y, _physical_tile_size,
+                                     _tile_border, dst)) {
+        ++_stats.source_bc_pages;
+        _stats.source_bc_bytes += tile_bytes;
+      } else {
+        record_fatal_error("Invalid VT source block layout for " + src.name);
+        std::memset(dst.data(), 0, tile_bytes);
+      }
+      native_ready[k] = 1u;
+    }
+    _stats.source_bc_copy_ms += elapsed_ms_since(start);
+  }
+  if (capture && _native_pages->reading()) {
+    const auto start = std::chrono::steady_clock::now();
+    for (std::size_t k = 0; k < chunk_count; ++k) {
+      if (!regular_page(k)) continue;
+      const auto page = plan.misses[chunk_begin + k].page;
+      const std::span<std::uint8_t> dst{pack_base_u8 + k * tile_bytes, tile_bytes};
+      if (_native_pages->get(page, regular_key(page), dst, false) != VtNativePages::Hit::disk)
+        continue;
+      if (native_ready.empty()) native_ready.resize(chunk_count);
+      native_ready[k] = 1u;
+      ++_stats.regular_pack_reads;
+    }
+    _stats.native_lookup_ms += elapsed_ms_since(start);
+  }
   auto slot_needs_live_pack = [&](std::size_t k) noexcept {
+    if (!native_ready.empty() && native_ready[k]) return false;
     if (!use_prepack) {
       return true;
     }
@@ -481,11 +746,21 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       _host_page_table[old_page] = 0u;
       push_pt(old_page, 0u);
       ++_stats.tiles_evicted;
+      ++pool_rt.pages_evicted;
     }
     host_slots[victim] = page_id;
     _host_page_table[page_id] = vt_page_resident_bit | victim;
+    // Publish the slot transform and the physical mapping together in
+    // the existing scatter pass. Replacement never inherits old metadata.
+    if (pool.has_native_ranges && vt_native_has_range(_page_prepack_keys[page_id])) {
+      LUISA_ASSERT(cached && native_ready[k], "Missing native VT transform.");
+      const auto base = pool.decode_offset + victim * vt_range_words;
+      std::array<luisa::uint, vt_range_words> words;
+      std::memcpy(words.data(), cached.get() + k * cache_stride + tile_bytes, vt_range_bytes);
+      for (unsigned j = 0; j < words.size(); ++j) push_pt(base + j, words[j]);
+    }
     push_pt(page_id, vt_page_resident_bit | victim);
-    record_tile_loaded_stats(page_id, pool.tile_bytes);
+    record_tile_loaded_stats(page_id, pool_rt);
     ++prof_pool_loaded;
     if (pool.is_high_precision) {
       ++prof_f4_loaded;
@@ -530,6 +805,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       gpu_jobs.reserve(end_k - begin_k);
       gpu_ks.reserve(end_k - begin_k);
       for (std::size_t k = begin_k; k < end_k; ++k) {
+        if (!native_ready.empty() && native_ready[k]) continue;
         if (use_prepack) {
           if (slot_disk_ok[k] != 0u) {
             continue;
@@ -579,6 +855,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     if (!packed_by_gpu) {
       auto pack_one = [&](std::size_t offset) noexcept {
         const std::size_t k = begin_k + offset;
+        if (!native_ready.empty() && native_ready[k]) return;
         if (use_prepack) {
           if (slot_disk_ok[k] != 0u) {
             return;
@@ -937,6 +1214,21 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     prepack_unpin_guard.release();
   }
 
+  if (capture) {
+    if (_native_pages->writing() && !has_fatal_error()) {
+      const auto start = std::chrono::steady_clock::now();
+      const auto writes = _native_pages->disk_writes;
+      for (std::size_t k = 0; k < chunk_count; ++k) {
+        if (!regular_page(k) || (!native_ready.empty() && native_ready[k])) continue;
+        const auto page = plan.misses[chunk_begin + k].page;
+        const std::span<const std::uint8_t> bytes{capture.get() + k * tile_bytes, tile_bytes};
+        _native_pages->put(page, regular_key(page), bytes, false);
+      }
+      _stats.regular_pack_writes += _native_pages->disk_writes - writes;
+      _stats.native_store_ms += elapsed_ms_since(start);
+    }
+    std::memcpy(upload_dst, capture.get(), chunk_count * tile_bytes);
+  }
   PackedChunkMeta out_chunk;
   out_chunk.pool_index = pool_idx;
   out_chunk.chunk_slot = target.chunk_slot;

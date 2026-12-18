@@ -407,6 +407,19 @@ std::string VirtualTextureCache::Impl::stats_json() const {
   const int written = std::snprintf(
       buf, sizeof(buf),
       "{\"total_images\":%u,\"virtual_images\":%u,\"images_decoded\":%llu,"
+      "\"source_bc_images\":%llu,\"source_bc_direct\":%llu,"
+      "\"source_bc_pages\":%llu,\"source_bc_bytes\":%llu,\"source_bc_copy_ms\":%.3f,"
+      "\"native_exr_page_decodes\":%llu,\"native_exr_reader_opens\":%llu,"
+      "\"regular_pack_reads\":%llu,"
+      "\"regular_pack_writes\":%llu,"
+      "\"native_ram_hits\":%llu,"
+      "\"native_disk_hits\":%llu,"
+      "\"native_disk_writes\":%llu,"
+      "\"native_evictions\":%llu,"
+      "\"peak_native_bytes\":%llu,\"native_ram_limit_bytes\":%llu,"
+      "\"native_format_sources\":%llu,"
+      "\"native_format_ms\":%.3f,"
+      "\"native_encode_ms\":%.3f,\"native_lookup_ms\":%.3f,\"native_store_ms\":%.3f,"
       "\"byte4_virtual_pages\":%u,\"byte4_cache_capacity\":%u,"
       "\"byte4_peak_resident\":%u,\"float4_virtual_pages\":%u,"
       "\"float4_cache_capacity\":%u,\"float4_peak_resident\":%u,"
@@ -453,6 +466,24 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"dstorage_fallback_reads\":%llu,\"dstorage_submit_ms\":%.3f",
       _stats.total_images, _stats.virtual_images,
       static_cast<unsigned long long>(_stats.images_decoded),
+      static_cast<unsigned long long>(_stats.source_bc_images),
+      static_cast<unsigned long long>(_stats.source_bc_direct),
+      static_cast<unsigned long long>(_stats.source_bc_pages),
+      static_cast<unsigned long long>(_stats.source_bc_bytes),
+      _stats.source_bc_copy_ms,
+      static_cast<unsigned long long>(_stats.native_exr_page_decodes),
+      static_cast<unsigned long long>(_stats.native_exr_reader_opens),
+      static_cast<unsigned long long>(_stats.regular_pack_reads),
+      static_cast<unsigned long long>(_stats.regular_pack_writes),
+      static_cast<unsigned long long>(_stats.native_ram_hits),
+      static_cast<unsigned long long>(_stats.native_disk_hits),
+      static_cast<unsigned long long>(_stats.native_disk_writes),
+      static_cast<unsigned long long>(_stats.native_evictions),
+      static_cast<unsigned long long>(_stats.peak_native_bytes),
+      static_cast<unsigned long long>(_native_pages ? _native_pages->limit() : 0u),
+      static_cast<unsigned long long>(_stats.native_format_sources),
+      _stats.native_format_ms,
+      _stats.native_encode_ms, _stats.native_lookup_ms, _stats.native_store_ms,
       _stats.byte4_virtual_pages, _stats.byte4_cache_capacity,
       _stats.byte4_peak_resident, _stats.float4_virtual_pages,
       _stats.float4_cache_capacity, _stats.float4_peak_resident,
@@ -532,6 +563,40 @@ std::string VirtualTextureCache::Impl::stats_json() const {
   }
   append_u64_array(out, "unique_pages_per_mip", _stats.unique_pages_per_mip);
   append_u64_array(out, "tiles_loaded_per_mip", _stats.tiles_loaded_per_mip);
+  out += ",\"wf_collects\":" + std::to_string(_wf_collects);
+  out += ",\"wf_id_collects\":" + std::to_string(_wf_id_collects);
+  out += ",\"wf_collect_frames\":" + std::to_string(_wf_collect_frames);
+  out += ",\"wf_dense_bytes\":" + std::to_string(_wf_dense_bytes);
+  out += ",\"wf_demand_bytes\":" + std::to_string(_wf_demand_bytes);
+  out += ",\"sync_admissions\":" + std::to_string(_sync_admissions);
+  out += ",\"sync_hint_scans\":" + std::to_string(_sync_hint_scans);
+  out += ",\"sync_hint_ms\":" + std::to_string(_sync_hint_ms);
+  out += ",\"sync_aux_hint_ms\":" + std::to_string(_sync_aux_hint_ms);
+  out += ",\"sync_rank_ms\":" + std::to_string(_sync_rank_ms);
+  out += ",\"sync_aux_rank_ms\":" + std::to_string(_sync_aux_rank_ms);
+  out += ",\"aux_collects\":" + std::to_string(_aux_collects);
+  out += ",\"aux_pair_collects\":" + std::to_string(_aux_pair_collects);
+  out += ",\"aux_pair_pages\":" + std::to_string(_aux_pair_pages);
+  out += ",\"aux_pair_overflows\":" + std::to_string(_aux_pair_overflows);
+  out += ",\"aux_dense_bytes\":" + std::to_string(_aux_dense_bytes);
+  out += ",\"aux_demand_bytes\":" + std::to_string(_aux_demand_bytes);
+  out += ",\"demand_id_limit\":" + std::to_string(_demand_id_limit);
+  out += ",\"pool_lifetime\":[";
+  for (std::size_t i = 0u; i < _pools.size(); ++i) {
+    const auto &pool = _pools[i];
+    const auto &config = pool.config;
+    if (i) { out.push_back(','); }
+    out += "{\"format\":\"";
+    out += vt_tile_format_name(config.format);
+    out += "\",\"capacity\":" + std::to_string(config.capacity) +
+           ",\"virtual_pages\":" + std::to_string(config.virtual_pages) +
+           ",\"tile_bytes\":" + std::to_string(config.tile_bytes) +
+           ",\"loads\":" + std::to_string(pool.pages_loaded) +
+           ",\"unique\":" + std::to_string(pool.unique_pages_loaded) +
+           ",\"reloads\":" + std::to_string(pool.pages_loaded - pool.unique_pages_loaded) +
+           ",\"evictions\":" + std::to_string(pool.pages_evicted) + "}";
+  }
+  out.push_back(']');
   out.push_back('}');
   return out;
 }

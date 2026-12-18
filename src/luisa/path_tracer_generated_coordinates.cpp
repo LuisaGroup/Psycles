@@ -32,13 +32,18 @@ make_generated_coordinate_mapping(
             .object_to_generated =
                 *geometry.generated_transform};
     }
-    if (geometry.positions.empty()) {
+    return make_generated_coordinate_mapping(geometry.positions);
+}
+
+GeneratedCoordinateMapping
+make_generated_coordinate_mapping(std::span<const Vec3f> positions) noexcept {
+    if (positions.empty()) {
         return {};
     }
 
-    auto bounds_min = geometry.positions.front();
-    auto bounds_max = geometry.positions.front();
-    for (const auto position : geometry.positions) {
+    auto bounds_min = positions.front();
+    auto bounds_max = positions.front();
+    for (const auto position : positions) {
         bounds_min.x =
             std::min(bounds_min.x, position.x);
         bounds_min.y =

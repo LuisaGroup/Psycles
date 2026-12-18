@@ -1,4 +1,5 @@
 #include "cycles_light_visibility.h"
+#include "path_light_links.h"
 #include "path_kernel_builder.h"
 #include "virtual_texture_cache.h"
 
@@ -35,6 +36,10 @@ public:
     const auto visible = cycles_light_shader_visible(
         light.cycles_shader_flags, sample.cycles_path_visibility, path_flags);
     auto evaluate_emission = (event.light_evaluation_factor != 0.0f) & visible;
+    if (scene->has_receiver_links) {
+      evaluate_emission &= !excludes_light_path(*scene, light.cycles_object_index,
+                                               sample.light_receiver_object, false);
+    }
     if (config.caustics_active()) {
       const auto suppressed_caustic =
           ((path_flags & cycles_path_state::flag_caustic_caster_chain) != 0u) &
@@ -66,7 +71,10 @@ public:
             event.light_uv, -ray->direction(), event.distance);
       }
     };
+    Bool opaque_hit = false;
     const auto commit_hit = [&]() noexcept {
+      opaque_hit = ((light.flags & light_flag_opaque_to_camera) != 0u) &
+                   ((sample.traversal_ray_visibility() & camera_visibility) != 0u);
       // Cycles' committed intersection becomes the next ray.self identity.
       // Retaining the earlier surface would change self rejection and the
       // object-specific AO traversal limit after this transparent endpoint.
@@ -85,7 +93,17 @@ public:
       $if(evaluate_emission & has_radiance) {
         Float mis_weight = 1.0f;
         const auto competing = (path_depth > 0u) & (!mis_competition_skipped);
-        $if(competing) {
+        Bool linked_delta = false;
+    if (config.next_event_estimation && scene->has_shadow_links) {
+      linked_delta = (path_depth > 0u) &
+                     ((path_flags & cycles_path_state::flag_singular) != 0u) &
+                     ((light.flags & light_flag_use_mis) != 0u) &
+                     uses_linked_shadows(*scene, light.cycles_object_index);
+      if (config.caustics_active()) {
+        linked_delta &= (light.flags & light_flag_caustics) == 0u;
+      }
+    }
+    $if(competing | linked_delta) {
           Float selection_pdf = scene->light_selection_pdf;
           if (config.use_light_tree) {
             const auto emitter_id =
@@ -98,7 +116,16 @@ public:
           const auto light_pdf = event.light_pdf * selection_pdf;
           mis_weight = forward_light_weight(
               previous_bsdf_pdf, light_pdf, competing, light_pdf > 0.0f);
+          if (config.next_event_estimation && scene->has_shadow_links) {
+            $if((light_pdf > 0.f) & uses_linked_shadows(*scene, light.cycles_object_index)) {
+              mis_weight = 0.f;
+            };
+          }
         };
+        if (scene->light_contributions) {
+          mis_weight *= forward_light_contribution(
+              *scene, light.cycles_object_index, sample.cycles_path_visibility, path_flags);
+        }
         const auto contrib_rgb =
             spectral
                 ? sample.spectrum_to_rgb(
@@ -120,7 +147,7 @@ public:
     } else {
       commit_hit();
     }
-    return transparent_depth >= kernel_parameters.transparent_max_bounces;
+    return opaque_hit | (transparent_depth >= kernel_parameters.transparent_max_bounces);
   }
 };
 
