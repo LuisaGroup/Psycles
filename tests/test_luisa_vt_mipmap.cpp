@@ -1,14 +1,22 @@
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
+#include <psycles/io/image_path.h>
 #include <psycles/luisa/path_tracer.h>
+#include <psycles/luisa/device_execution.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
+#include "native_exr_fixture.h"
+#include "path_tracer_image_decode.h"
+#include "virtual_texture_cache_prepack.h"
+#include "detail/vt_native_pages.h"
 #endif
 
 #include "path_tracer_internal.h"
+#include "detail/virtual_texture_budget.h"
+#include "detail/vt_source_blocks.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_lod.h"
 #include "virtual_texture_cache_mipmap.h"
@@ -19,8 +27,11 @@
 #include <luisa/runtime/stream.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,6 +54,160 @@ using namespace luisa::compute;
 void require(bool condition, std::string_view message) {
   if (!condition) {
     throw std::runtime_error{std::string{message}};
+  }
+}
+
+void test_source_block_pages() {
+  // A non-square image with partial final tiles, followed by authored
+  // lower levels. Each block has a unique payload, including its mip.
+  for (const auto fmt : {95u, 98u}) {
+    std::vector<std::uint8_t> dds(148);
+    auto word = [&](std::uint32_t i, std::uint32_t value) {
+      for (unsigned j = 0; j < 4; ++j) {
+        dds[4u*i + j] = static_cast<std::uint8_t>(value >> (8u * j));
+      }
+    };
+    word(0, 0x20534444u); word(1, 124); word(3, 64); word(4, 128);
+    word(7, 5); word(19, 32); word(20, 4); word(21, 0x30315844u);
+    word(32, fmt); word(33, 3); word(35, 1);
+    std::array<std::size_t, 5> offsets{};
+    for (unsigned m = 0; m < 5; ++m) {
+      offsets[m] = dds.size();
+      for (unsigned b = 0; b < ((32u >> m) * (16u >> m)); ++b) {
+        for (unsigned j = 0; j < 16; ++j) {
+          dds.push_back(static_cast<std::uint8_t>(b * 47 + j + m * 19 + b / 256));
+        }
+      }
+    }
+    const auto layout = VtSourceBlocks::inspect(dds);
+    require(layout.levels == 5 && layout.aligned_levels == 5 &&
+            (layout.format == VtSourceBlocks::Format::bc7_unorm) == (fmt == 98),
+            "source BC mip layout");
+    std::array<std::uint8_t, 64 * 64> page{};
+    for (unsigned m = 0; m < 5; ++m) {
+      const int w = 32 >> m, h = 16 >> m;
+      for (int ty = 0; ty * 14 < h; ++ty) {
+        for (int tx = 0; tx * 14 < w; ++tx) {
+          require(layout.copy_repeat_page(dds, m, tx, ty, 64, 4, page), "BC block gather");
+          for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 16; ++x) {
+              const int u = (tx * 14 + x - 1 + w) % w;
+              const int v = (ty * 14 + y - 1 + h) % h;
+              require(std::memcmp(page.data() + (16*y + x) * 16,
+                                  dds.data() + offsets[m] + (v*w + u) * 16, 16) == 0,
+                      "BC guard or authored mip changed a block");
+            }
+          }
+        }
+      }
+    }
+    require(!layout.copy_repeat_page(dds, 0, 0, 0, 64, 2, page), "unaligned BC guard");
+    require(!layout.copy_repeat_page(dds, 5, 0, 0, 64, 4, page), "BC mip out of range");
+    word(35, 2);
+    require(!VtSourceBlocks::inspect(dds).levels, "array interpreted as 2D");
+    word(35, 1); word(32, 99);
+    require(!VtSourceBlocks::inspect(dds).levels, "sRGB interpreted as linear");
+    word(32, fmt); word(7, 6);
+    dds.resize(dds.size() + 16u);
+    const auto tail = VtSourceBlocks::inspect(dds);
+    require(tail.levels == 6 && tail.aligned_levels == 5 &&
+            !tail.copy_repeat_page(dds, 5, 0, 0, 64, 4, page), "partial BC edge must decode");
+    dds.pop_back();
+    require(!VtSourceBlocks::inspect(dds).levels, "truncated BC payload");
+  }
+}
+
+void test_pool_budget() {
+  constexpr VtPoolDemand partial{17, 16, 8, 8, 2};
+  static_assert(partial.resident_bytes(16) == 16 * 24);
+  static_assert(partial.resident_bytes(17) == 24 * 16 + 17 * 8);
+  static_assert(vt_atlas_columns(1, 32) == 1 && vt_atlas_columns(5, 32) == 4);
+  static_assert(vt_atlas_columns(1025, 32) == 32);
+  // The two small pools are close to complete. Only the oversubscribed
+  // pool can contribute, and the allocation must include row padding.
+  constexpr std::array pools{VtPoolDemand{2000, 16, 0, 16, 2}, partial,
+                             VtPoolDemand{25, 8, 0, 8, 2}};
+  constexpr std::array initial{512u, 16u, 20u};
+  const auto used = [&](const auto &slots) {
+    std::uint64_t sum = 0;
+    for (std::size_t i = 0; i < slots.size(); ++i) sum += pools[i].resident_bytes(slots[i]);
+    return sum;
+  };
+  auto slots = initial;
+  vt_complete_pools(pools, slots, used(initial));
+  require(slots[0] >= 448 && slots[1] == 17 && slots[2] == 25 &&
+              used(slots) <= used(initial), "mixed VT pool allocation or alignment");
+  const auto settled = slots;
+  vt_complete_pools(pools, slots, used(initial));
+  require(slots == settled, "repeated VT pool planning changed a resident set");
+  slots = initial;
+  vt_complete_pools(pools, slots, 1);
+  require(slots == initial, "insufficient VT budget changed the minimum allocation");
+  auto guarded = pools;
+  guarded[0].minimum = initial[0];
+  vt_complete_pools(guarded, slots, used(initial));
+  require(slots == initial, "reclaimed protected dual-mip or admission floor");
+  slots = {512, 5, 8};
+  const auto small = slots;
+  vt_complete_pools(pools, slots, used(slots));
+  require(slots == small, "no near-resident pool should preserve proportional budgets");
+
+  // Preserve ordinary quotas when the world is absent, already covered,
+  // too large for one share, or the potential donor needs its own slots.
+  const VtPoolDemand local{10000, 16, 0, 8, 0};
+  const VtPoolDemand environment{160, 32, 0, 8, 0};
+  constexpr std::uint64_t available = 15360;
+  const auto base = vt_plan_pools({local, environment}, available, 2);
+  auto hot = environment;
+  hot.world_pages = 145;
+  const auto covered = vt_plan_pools({local, hot}, available, 2);
+  require(base.slots[1] < hot.world_pages && covered.slots[1] == hot.pages &&
+              covered.slots[0] < base.slots[0] && covered.slots[0] >= available / 2 / 16 &&
+              covered.resident_bytes <= available,
+          "a globally accessed pool did not fit within its fair share");
+  auto protected_pool = local;
+  protected_pool.world_pages = base.slots[0];
+  require(vt_plan_pools({protected_pool, hot}, available, 2).slots == base.slots,
+          "a world-sensitive donor lost its working set");
+  require(vt_plan_pools({local, hot}, 8000, 2).slots ==
+              vt_plan_pools({local, environment}, 8000, 2).slots,
+          "an oversized world displaced another pool");
+  hot.world_pages = 1;
+  require(vt_plan_pools({local, hot}, available, 2).slots == base.slots,
+          "a covered world changed the proportional allocation");
+
+  // One page past an atlas row, including a small per-slot decode range.
+  const auto tight = vt_plan_pools({partial}, 17 * 24, 2);
+  require(tight.slots == std::vector<std::uint32_t>{16u} &&
+              tight.resident_bytes == partial.resident_bytes(16),
+          "single VT atlas did not account for the last row");
+  const auto full = vt_plan_pools({partial}, partial.resident_bytes(17), 2);
+  require(full.slots[0] == 17 && full.resident_bytes == partial.resident_bytes(17),
+          "a fitting atlas lost a page");
+  const VtPoolDemand small_mip{1, 64, 0, 4, 0};
+  const auto forced = vt_plan_pools({partial, small_mip}, 1, 2);
+  require(forced.slots == std::vector<std::uint32_t>{2u, 1u} &&
+              forced.minimum_bytes == 112 && forced.resident_bytes == forced.minimum_bytes,
+          "a tiny VT budget hid the cost of mandatory simultaneous samples");
+  const std::vector<VtPoolDemand> formats{
+      {454, 8, 1, 8, 0}, {73, 16, 0, 16, 0}, {17, 128, 4, 4, 0}, small_mip};
+  for (auto level_count : {1u, 2u}) {
+    for (std::uint64_t budget = 1; budget < 9000; budget += 7) {
+      const auto check = vt_plan_pools(formats, budget, level_count);
+      std::uint64_t allocated = 0, minimum = 0, all = 0;
+      for (std::size_t i = 0; i < formats.size(); ++i) {
+        const auto &fmt = formats[i];
+        const auto count = check.slots[i];
+        const auto needed = std::min(level_count, fmt.pages);
+        require(count >= needed && count <= fmt.pages, "invalid VT capacity");
+        allocated += fmt.resident_bytes(count);
+        minimum += fmt.resident_bytes(needed);
+        all += fmt.resident_bytes(fmt.pages);
+      }
+      require(check.resident_bytes == allocated && check.minimum_bytes == minimum &&
+                  allocated <= std::max(minimum, budget) && (budget < all || allocated == all),
+              "VT atlas rows or per-page metadata exceeded the budget");
+    }
   }
 }
 
@@ -360,6 +525,477 @@ void test_lod_math_and_invalid_gradient_fallback(Device &device) {
   }
 }
 
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+void test_native_exr_pages() {
+  const psycles::tests::NativeExrFixture native{true, true};
+  // Carry an ordinary UTF-8 asset name through the probe and both decode paths.
+  const auto dir = native.path.parent_path() / (native.path.stem().string() + std::string(120, 'd'));
+  const auto file = dir / std::filesystem::path{std::u8string(125, u8't') + u8"-\u7eb9\u7406.1001.exr"};
+  require(file.native().size() > 260u, "expected a long EXR fixture path");
+  const auto path = io::image_path_utf8(file);
+  require(io::image_path_from_utf8(path) == file, "UTF-8 path round trip failed");
+#ifdef _WIN32
+  const auto disk = io::image_read_name(file);
+  require(disk.starts_with(R"(\\?\)") && !path.starts_with(R"(\\?\)") &&
+              disk.find('/') == std::string::npos &&
+              io::image_read_name(io::image_path_from_utf8(disk)) == disk,
+          "extended prefix should be applied once, only at the I/O boundary");
+  // Transform a synthetic UNC path without trying to access a network share.
+  const auto tail = std::wstring(140, L'x') + L"\\" + std::wstring(120, L'y') + L".exr";
+  require(io::image_read_path(L"//server/share/./" + tail).native() ==
+              LR"(\\?\UNC\server\share\)" + tail,
+          "UNC path prefix or separator error");
+#endif
+  require(std::filesystem::create_directory(io::image_read_path(dir)), "test directory creation failed");
+  struct Cleanup {
+    std::filesystem::path file, dir;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove(file, ec);
+      std::filesystem::remove(dir, ec);
+    }
+  } cleanup{io::image_read_path(file), io::image_read_path(dir)};
+  require(std::filesystem::copy_file(native.path, cleanup.file), "long path EXR copy failed");
+  require(read_scene_image_file_bytes(path).has_value(), "long path EXR byte read failed");
+  const auto probe = probe_scene_image_info_from_file(path, "pattern.exr");
+  require(probe && probe->native_mip_count == 7u, "missing patterned mip chain");
+  io::NativeExrReader reader{io::image_path_from_utf8(path), *probe};
+  constexpr std::uint32_t side = 64u, border = 2u, logical = side - 2u * border;
+  std::vector<luisa::float4> reference(side * side);
+  std::vector<std::uint8_t> page(reference.size() * sizeof(luisa::float4));
+  for (const auto alpha : {ImageAlphaType::straight, ImageAlphaType::ignore}) {
+    io::DecodedImageRgba base;
+    std::vector<VtFloat4MipLevel> tail;
+    require(read_scene_native_mips(path, *probe, alpha, ImageColorSpace::acescg, base, tail),
+            "native EXR reference decode failed");
+    for (std::uint32_t m = 0; m < probe->native_mip_count; ++m) {
+      const auto width = probe->width >> m, height = probe->height >> m;
+      const auto *pixels = m ? tail[m - 1u].rgba.data() : base.float_pixels.data();
+      for (std::uint32_t ext = 0; ext < 4; ++ext) {
+        for (std::uint32_t y = 0; y * logical < height; ++y) {
+          for (std::uint32_t x = 0; x * logical < width; ++x) {
+            vt_pack_float4_tile(pixels, width, height, x, y, ext, side, logical, border, reference);
+            require(vt_read_native_exr_page(reader, alpha, ImageColorSpace::acescg,
+                                            m, x, y, ext, side, border, page) &&
+                        std::memcmp(reference.data(), page.data(), page.size()) == 0,
+                    "sparse EXR page differed from full decode at mip " + std::to_string(m) +
+                    " extension " + std::to_string(ext));
+          }
+        }
+      }
+    }
+  }
+  auto stale = *probe;
+  stale.width *= 2;
+  const auto previous = page;
+  io::NativeExrReader changed{io::image_path_from_utf8(path), stale};
+  require(!vt_read_native_exr_page(changed, ImageAlphaType::straight, ImageColorSpace::data,
+                                   0, 0, 0, 2, side, border, page) && page == previous,
+          "a stale native EXR probe published a partial page");
+}
+
+void test_native_exr_cache() {
+  require(vt_native_budget(1024, 4096, 256, UINT64_MAX, true) == 512 &&
+          vt_native_budget(1024, 8192, 256, UINT64_MAX, true) == 768 &&
+          vt_native_budget(1024, 8192, 256, UINT64_MAX, false) == 0 &&
+          vt_native_budget(1024, 0, 256, UINT64_MAX, true) == 0 &&
+          vt_native_budget(1024, 4096, 256, 0, true) == 0, "native RAM cap");
+  const auto format = [](std::array<float,4> pixel) {
+    VtNativeRange range;
+    range.inspect(pixel);
+    return range.format();
+  };
+  require(format({.25f,.25f,.25f,1}) == VtTileFormat::bc4 &&
+          format({1,0,0,.5f}) == VtTileFormat::bc7 &&
+          format({5,1,0,1}) == VtTileFormat::bc6h &&
+          format({-2,-2,-2,1}) == VtTileFormat::float1 &&
+          format({1,-1,0,1}) == VtTileFormat::float4 &&
+          format({5,1,0,.25f}) == VtTileFormat::float4 &&
+          format({65536,0,0,1}) == VtTileFormat::float4, "native BC range guard");
+  std::array<float,64> hdr;
+  hdr.fill(1.0f);
+  std::array<std::uint8_t,16> block{};
+  hdr[0] = -0.01f;
+  require(!vt_encode_native_page(hdr, 4, VtTileFormat::bc6h, block) &&
+          !vt_encode_native_page(hdr, 4, VtTileFormat::bc7, block), "negative silently clipped");
+  hdr[0] = 2.0f;
+  require(vt_encode_native_page(hdr, 4, VtTileFormat::bc6h, block), "positive HDR not encoded");
+  hdr[3] = 0.5f;
+  require(!vt_encode_native_page(hdr, 4, VtTileFormat::bc6h, block), "lost alpha");
+  std::array<std::uint8_t,16 + vt_range_bytes> scaled{};
+  hdr[4] = -0.25f;
+  require(vt_encode_native_page(hdr, 4, VtTileFormat::bc7, scaled, true),
+          "adaptive negative or HDR alpha");
+  std::array<float,vt_range_words> transform{};
+  std::memcpy(transform.data(), scaled.data()+16, vt_range_bytes);
+  require(transform == std::array<float,8>{-.25f,1.f,1.f,.5f,2.25f,0.f,0.f,.5f},
+          "adaptive offset, range or constant channel");
+  std::array<std::uint8_t,8 + vt_range_bytes> gray{};
+  require(!vt_encode_native_page(hdr, 4, VtTileFormat::bc4, gray, true),
+          "BC4 discarded color or alpha");
+  hdr.fill(1.f);
+  hdr[0] = hdr[1] = hdr[2] = -4.f;
+  require(vt_encode_native_page(hdr, 4, VtTileFormat::bc4, gray, true),
+          "BC4 negative scalar");
+  hdr[1] = std::numeric_limits<float>::quiet_NaN();
+  require(!vt_encode_native_page(hdr, 4, VtTileFormat::bc7, scaled, true) &&
+          !vt_encode_native_page(hdr, 4, VtTileFormat::bc7, block, true),
+          "invalid adaptive block");
+  const psycles::tests::NativeExrFixture image{true, true};
+  const auto probe = probe_scene_image_info_from_file(image.path.string(), "range.exr");
+  std::size_t n = 0;
+  require(probe && io::visit_exr_native_bands(image.path, *probe, [&](io::DecodedImageRgba &band) {
+    n += band.float_pixels.size() / 4u;
+    return true;
+  }) && n == 5461, "range scan skipped an authored mip");
+  VtPrepackedPageKey a{};
+  a.image.source = vt_make_source_identity_key({}, 64,64,probe->storage, ImageAlphaType::straight,
+        ImageColorSpace::acescg, image.path.string(), probe->native_mip_count);
+  a.image.physical_tile_size = 64;
+  a.image.tile_border = 2;
+  a.image.compression = vt_disk_compression_tag(VtTileFormat::bc7);
+  auto affine = a;
+  affine.image.compression |= vt_native_range_flag;
+  require(vt_native_has_range(affine) && !vt_native_has_range(a) &&
+          vt_native_key(affine) != vt_native_key(a), "native pack BC transform collision");
+  auto b = a;
+  ++b.image.mip_level;
+  auto stale = a;
+  ++stale.image.source.content_hash_hi;
+  auto other = a;
+  other.image.compression = vt_disk_compression_tag(VtTileFormat::bc6h);
+  std::vector<std::uint8_t> page(4096, 0xa5u), copy(page.size());
+  auto path = image.path;
+  path += ".vtpack";
+  using Hit = VtNativePages::Hit;
+  {
+    const auto p = page.size();
+    require(vt_native_budget(16*p, 64*p, p, 6*p, true) == 4*p &&
+            vt_native_reuse_limit(16*p, 64*p, 6*p) == 6*p &&
+            vt_native_reuse_limit(8*p, 64*p, UINT64_MAX) == 6*p &&
+            vt_native_reuse_limit(16*p, 64*p, UINT64_MAX) == 8*p &&
+            vt_native_reuse_limit(16*p, 0, UINT64_MAX) == 0, "native reuse limits");
+    VtNativePages off(0, 8*p);
+    off.keep(7, page);
+    require(off.limit() == 0 && off.bytes() == 0, "disabled page cache grew");
+    VtNativePages cache(4*p, 6*p);
+    for (unsigned i = 0; i < 10; ++i) cache.keep(i, page);
+    require(cache.bytes() == 4*p && cache.limit() == 4*p && cache.evictions == 6,
+            "one-pass stream enlarged host cache");
+    for (unsigned i = 0; i < 10; ++i)
+      require(cache.get(9, a, copy) == Hit::memory && page == copy, "native reuse hit");
+    require(cache.limit() == 5*p, "one hot page enlarged host cache repeatedly");
+    cache.keep(10, page);
+    require(cache.get(8, b, copy) == Hit::memory && cache.get(7, a, copy) == Hit::memory &&
+            cache.limit() == 6*p, "reuse exceeded explicit ceiling");
+    cache.keep(11, page);
+    require(cache.bytes() == 6*p && cache.evictions == 6, "reused set did not fit");
+    cache.set_host_room(2*p);
+    cache.keep(12, page);
+    require(cache.bytes() == 2*p && cache.limit() == 2*p &&
+            cache.get(11, a, copy) == Hit::memory, "native pages displaced a decoded image");
+    cache.set_host_room(16*p);
+    require(cache.limit() == 6*p, "native cache failed to recover");
+    cache.clear_memory();
+    require(cache.limit() == 4*p && cache.bytes() == 0, "native reuse survived invalidation");
+  }
+  {
+    auto race = path;
+    race += ".race";
+    VtNativeOutput first, second;
+    require(first.open(race) && second.open(race), "concurrent pack creation");
+    first.stream.put('a');
+    second.stream.put('b');
+    require(first.publish() && !second.publish(), "overwrote the first published pack");
+    require(std::ifstream(race, std::ios::binary).get() == 'a', "published pack changed");
+    std::filesystem::remove(race);
+  }
+  {
+    // Starting with record 2, 121 ordinary records and one longer
+    // payload position the next header 32 bytes before a 256 KiB edge.
+    // Include two large payloads and another dense run after the edge.
+    auto mixed = path;
+    mixed += ".mixed";
+    constexpr auto count = 265u;
+    constexpr auto limit = 2u << 20u;
+    const auto key = [&](unsigned i) {
+      auto k = a;
+      k.tile_x = i;
+      return k;
+    };
+    const auto bytes = [](unsigned i) {
+      const auto size = i == 123u ? 2624u : (i == 125u || i == 126u ? 262144u : 2080u);
+      return std::vector<std::uint8_t>(size, static_cast<std::uint8_t>(i));
+    };
+    {
+      VtNativePages cache(0);
+      require(cache.open(mixed, limit), "open mixed native pack");
+      for (auto i = 0u; i < count; ++i) { cache.put(i, key(i), bytes(i)); }
+      require(cache.disk_writes == count && cache.publish(), "publish mixed native pack");
+    }
+    {
+      VtNativePages cache(0);
+      require(cache.open(mixed, limit, true) && cache.indexed() == count, "index mixed native pack");
+      for (auto i = count; i-- > 0u;) {
+        const auto expected = bytes(i);
+        std::vector<std::uint8_t> data(expected.size());
+        require(cache.get(i, key(i), data) == Hit::disk && data == expected,
+                "native pack index changed a payload");
+      }
+    }
+    std::filesystem::resize_file(mixed, 8u + 2u * (64u + 2080u) + 262144u);
+    VtNativePages truncated(0);
+    require(!truncated.open(mixed, limit, true) && truncated.indexed() == 0u,
+            "truncated header at the window edge accepted");
+    std::filesystem::remove(mixed);
+  }
+  {
+    auto chain = path;
+    chain += ".chain";
+    const auto part = [&](unsigned i) {
+      auto p = chain;
+      if (i) p += ".part-" + std::to_string(i);
+      return p;
+    };
+    constexpr std::uint64_t limit = 8u << 20u;
+    const auto key = [&](unsigned i) {
+      auto k = a;
+      k.tile_y = i;
+      return k;
+    };
+    const auto value = [](unsigned i) {
+      return std::vector<std::uint8_t>(4096u, static_cast<std::uint8_t>(i + 31u));
+    };
+    for (auto i = 0u; i < 4u; ++i) {
+      VtNativePages writer(0);
+      require(writer.open(part(i), limit), "open native pack segment");
+      for (auto j = 0u; j < 32u; ++j) writer.put(j, key(i + j * 4u), value(i));
+      if (i) writer.put(0u, key(0u), value(i));
+      require(writer.publish(), "publish native pack segment");
+    }
+    for (const auto threads : {1u, 2u, 4u}) {
+      VtNativePages cache(0);
+      require(cache.open(chain, limit, true, true, threads) && !cache.writing() &&
+              cache.indexed() == 128u, "incorrect native pack union");
+      require(cache.scan_width() == std::min<std::size_t>(threads, psycles::default_parallel_threads()),
+              "wrong native pack scan width");
+      for (auto i = 4u; i-- > 0u;) {
+        require(cache.get(i, key(i), copy) == Hit::disk && copy == value(i),
+                "worker completion order changed native pack precedence");
+      }
+    }
+    {
+      VtNativePages cache(0);
+      require(cache.open(chain, limit, true, true, 4u, 0u) && cache.scan_width() == 1u &&
+              cache.indexed() == 128u, "native pack parallel scan ignored its memory allowance");
+    }
+    {
+      VtNativePages cache(0);
+      const auto cap = std::filesystem::file_size(chain) + std::filesystem::file_size(part(1u));
+      require(cache.open(chain, cap, false, true, 4u) && !cache.writing() &&
+              cache.indexed() == 64u && cache.get(2u, key(2u), copy) == Hit::miss,
+              "parallel pack scan exceeded the aggregate disk limit");
+    }
+    std::filesystem::resize_file(part(2u), 125u);
+    {
+      VtNativePages cache(0);
+      require(cache.open(chain, limit, false, true, 4u) && !cache.writing() &&
+              cache.indexed() == 64u && cache.get(3u, key(3u), copy) == Hit::miss &&
+              cache.get(0u, key(0u), copy) == Hit::disk && copy == value(0u),
+              "parallel scan published a segment after an invalid one");
+    }
+    for (auto i = 0u; i < 4u; ++i) std::filesystem::remove(part(i));
+  }
+  {
+    VtNativePages cache(page.size());
+    require(cache.open(path, 4300), "native pack create");
+    cache.put(7, a, page);
+    require(cache.get(7, a, copy) == Hit::memory && copy == page, "native RAM hit");
+    cache.put(8, b, copy);
+    require(cache.evictions == 1 && cache.bytes() == page.size() &&
+            cache.get(7,a,copy) == Hit::miss && cache.disk_writes == 1,
+            "host or file budget exceeded");
+    require(cache.publish(), "native page publish");
+  }
+  {
+    VtNativePages cache(0);
+    require(cache.open(path, 4300) && cache.indexed() == 1 && !cache.writing(), "native pack reopen");
+    require(cache.get(0,b,copy) == Hit::miss && cache.get(7,stale,copy) == Hit::miss &&
+            cache.get(0,other,copy) == Hit::miss, "stale page accepted");
+    copy.assign(page.size(),0);
+    require(cache.get(27,a,copy) == Hit::disk && copy == page && cache.bytes() == 0,
+            "disk page depended on original IDs or exceeded RAM limit");
+  }
+  const auto original_bytes = std::filesystem::file_size(path);
+  auto extra = path;
+  extra += ".part-1";
+  auto next = path;
+  next += ".part-2";
+  {
+    VtNativePages cache(0);
+    require(cache.open(path, 8200u, false, true) && cache.reading(),
+            "open base under small residual budget");
+    cache.put(8, b, page);
+    require(cache.disk_writes == 0, "aggregate limit exceeded");
+  }
+  require(!std::filesystem::exists(extra), "no partial extension on budget miss");
+  {
+    VtNativePages cache(0);
+    require(cache.open(path, 20000u, false, true) && cache.reading() && cache.writing(),
+            "extension open");
+    require(cache.get(27, a, copy) == Hit::disk && copy == page,
+            "base unavailable while recording new pages");
+    cache.put(27, a, page);
+    cache.put(27, b, page);
+    cache.put(27, b, page);
+    require(cache.disk_writes == 1 && cache.publish(), "append only new page keys");
+  }
+  require(std::filesystem::file_size(path) == original_bytes &&
+          std::filesystem::file_size(extra) == original_bytes, "base pack changed");
+  {
+    VtNativePages cache(0);
+    require(cache.open(path, 20000u, false, true) && cache.indexed() == 2u &&
+            cache.get(9,b,copy) == Hit::disk && copy == page &&
+            cache.get(4,a,copy) == Hit::disk && copy == page,
+            "immutable pack union");
+  }
+  require(!std::filesystem::exists(next), "cache replay created an empty file");
+  std::filesystem::resize_file(extra, 100u);
+  {
+    VtNativePages cache(0);
+    require(cache.open(path, 20000u, false, true) && cache.indexed() == 1u &&
+            !cache.writing() && cache.get(27,a,copy) == Hit::disk &&
+            cache.get(28,b,copy) == Hit::miss, "invalid extension damaged base");
+  }
+  std::filesystem::remove(extra);
+  {
+    std::fstream stream(path, std::ios::binary | std::ios::in | std::ios::out);
+    stream.seekp(-1,std::ios::end);
+    stream.put(0);
+  }
+  {
+    VtNativePages cache(0);
+    require(cache.open(path,4300) && cache.get(0,a,copy) == Hit::miss, "corrupt page accepted");
+  }
+  std::filesystem::resize_file(path, 137);
+  {
+    VtNativePages cache(0);
+    require(!cache.open(path,4300), "partial file accepted");
+  }
+  std::filesystem::remove(path);
+}
+
+void test_native_exr_host() {
+  test_native_exr_cache();
+  test_native_exr_pages();
+  const psycles::tests::NativeExrFixture native;
+  const auto path = native.path.string();
+  const auto info = probe_scene_image_info_from_file(path, "albedo.exr");
+  require(info && info->native_mip_count == 7u, "expected a complete 64x64 EXR mip pyramid");
+  const auto key = [&](ImageColorSpace cs, std::uint8_t levels) {
+    return vt_make_source_identity_key({}, info->width, info->height, info->storage,
+                                      ImageAlphaType::straight, cs, path, levels);
+  };
+  require(key(ImageColorSpace::acescg, 7u) != key(ImageColorSpace::acescg, 0u) &&
+          key(ImageColorSpace::data, 7u) != key(ImageColorSpace::acescg, 7u),
+          "native, generated and color-converted pages must not alias");
+  io::DecodedImageRgba base;
+  std::vector<VtFloat4MipLevel> tail;
+  require(read_scene_native_mips(path, *info, ImageAlphaType::straight,
+                                 ImageColorSpace::data, base, tail) &&
+              tail.size() == 6 && tail.back().rgba[0] == 0.75f && tail.back().rgba[3] == 0.5f,
+          "data mip should not be transformed or premultiplied");
+  require(read_scene_native_mips(path, *info, ImageAlphaType::straight,
+                                 ImageColorSpace::acescg, base, tail) && tail.size() == 6,
+          "ACEScg mip chain decode failed");
+  for (const auto &m : tail) {
+    const float red = (1.70505099f * 0.75f - 0.62179212f * 0.25f - 0.08325887f * 0.125f) * 0.5f;
+    require(std::abs(m.rgba[0] - red) < 1.e-6f && m.rgba[3] == 0.5f,
+            "native EXR level has inconsistent color or alpha");
+  }
+}
+
+void test_native_exr_render(Device &device) {
+  const psycles::tests::NativeExrFixture native;
+  SceneSnapshot scene;
+  scene.images.emplace(ImageId{1u},
+      ImageDesc{.name = "native.exr", .source_format = "exr",
+                .color_space = ImageColorSpace::acescg, .alpha_type = ImageAlphaType::straight,
+                .width = 64, .height = 64, .source_path = native.path.string()});
+  scene.materials.emplace(MaterialId{1u},
+      MaterialDesc{.name = "NativeMip",
+                   .shader = make_mapped_image_emission_shader(
+                       ImageId{1u}, {}, {}, {8.f, 8.f, 1.f}, "Linear", "REPEAT")});
+  scene.geometries.emplace(GeometryId{1u}, make_tilted_foreshortened_quad(MaterialId{1u}));
+  scene.instances.emplace(InstanceId{1u}, InstanceDesc{.name = "Quad", .geometry = GeometryId{1u}});
+  scene.cameras.emplace(CameraId{1u}, CameraDesc{.name = "Test",
+      .projection = CameraProjection::perspective, .transform = translated(0.f, 0.f, 2.5f),
+      .field_of_view = 0.85f});
+  scene.active_camera = CameraId{1u};
+  scene.world_sampling = WorldSampling::none;
+  const LuisaVirtualTextureCacheOptions direct{.enabled = false};
+  const LuisaVirtualTextureCacheOptions vt{.enabled = true,
+      .gpu_cache_budget_bytes = 16ull * 1024ull * 1024ull,
+      .physical_tile_size = 64u, .mip_mode = LuisaTextureMipMode::isotropic};
+  const auto fine = run_scene(device, scene, direct, LuisaTextureMipMode::mip0, 64u, 64u, 2u);
+  const auto full = run_scene(device, scene, direct, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+  const auto paged = run_scene(device, scene, vt, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+  const auto parity = compare_combined_pass(full.sink, paged.sink);
+  const auto separation = compare_combined_pass(fine.sink, full.sink);
+  require(paged.final_stats.native_exr_page_decodes > 0u,
+          "native EXR VT render did not use sparse reads");
+  require(paged.has_vt && parity.invalid_pixels == 0 && parity.rmse < 0.005,
+          "native EXR VT and direct samples diverged");
+  require(separation.invalid_pixels == 0 && separation.rmse > 0.03,
+          "authored EXR mips were silently generated from black mip zero");
+  auto compressed = vt;
+  compressed.compression_mode = LuisaVirtualTextureCompressionMode::bc7;
+  compressed.native_adaptive_bc = true;
+  compressed.native_page_limit_bytes = 0;
+  const auto bc = run_scene(device, scene, compressed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+  const auto bc_diff = compare_combined_pass(paged.sink, bc.sink);
+  require(bc_diff.invalid_pixels == 0 && bc_diff.rmse < 0.0001,
+          "per-mip constant EXR samples changed under adaptive BC");
+  const bool capable = execution_policy(device).properties.batch_copy_cmd;
+  require(bc.final_stats.active_compression_mode == (capable ?
+      LuisaVirtualTextureCompressionMode::bc7 : LuisaVirtualTextureCompressionMode::off),
+      "unexpected compression capability fallback");
+  if (!capable) return;
+
+  // Independent colored levels, with different affine ranges on both axes.
+  // The large image forces a physical slot to be reused by multiple pages.
+  const psycles::tests::NativeExrFixture large{true, false, 512};
+  scene.images.at(ImageId{1u}).source_path = large.path.string();
+  scene.images.at(ImageId{1u}).width = scene.images.at(ImageId{1u}).height = 512;
+  scene.materials.at(MaterialId{1u}).shader = make_mapped_image_emission_shader(
+      ImageId{1u}, {}, {}, {0.5f, 0.5f, 1.f}, "Linear", "REPEAT");
+  compressed.physical_tile_size = 128u;
+  const auto iso = LuisaTextureMipMode::isotropic;
+  const auto wide = run_scene(device, scene, compressed, iso, 160u, 160u, 2u);
+  const auto raw = run_scene(device, scene, vt, iso, 160u, 160u, 2u);
+  const auto err = compare_combined_pass(raw.sink, wide.sink);
+  auto pf = compressed;
+  pf.enable_preflight = true;
+  pf.preflight_stride = 1u;
+  const auto prepared = run_scene(device, scene, pf, iso, 160u, 160u, 2u);
+  const auto pre = compare_combined_pass(wide.sink, prepared.sink);
+  require(pre.invalid_pixels == 0 && pre.rmse < 0.0001,
+          "preflight changed the native page representation");
+  std::cout << "[Native BC] HDR rmse=" << err.rmse << " loaded=" << wide.final_stats.tiles_loaded << '\n';
+  require(err.invalid_pixels == 0 && err.rmse < 0.015, "adaptive HDR decoding");
+  compressed.gpu_cache_budget_bytes = 5u * (128u * 128u + vt_range_bytes);
+  compressed.native_page_limit_bytes = UINT64_MAX;
+  compressed.enable_async_worker = true;
+  compressed.async_batch_slots = 2;
+  const auto tight = run_scene(device, scene, compressed, iso, 160u, 160u, 2u);
+  const auto replay = compare_combined_pass(wide.sink, tight.sink);
+  std::cout << "[Native BC] reload rmse=" << replay.rmse << " evicted=" << tight.final_stats.tiles_evicted
+            << " reloaded=" << tight.final_stats.tiles_reloaded << '\n';
+  require(tight.final_stats.tiles_evicted && tight.final_stats.tiles_reloaded &&
+          replay.invalid_pixels == 0 && replay.rmse < 0.0001, "stale adaptive metadata after eviction");
+}
+#endif
+
 void test_nonsquare_and_npot_with_transforms(Device &device) {
   std::cout << "[Mip Test 2] Non-square 512x128 & NPOT 257x129 with transforms vs direct reference...\n";
   struct ShapeCase {
@@ -410,6 +1046,34 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
         .mip_mode = LuisaTextureMipMode::mip0};
     LuisaVirtualTextureCacheOptions vt_iso = vt_m0;
     vt_iso.mip_mode = LuisaTextureMipMode::isotropic;
+    if (sh.w == 257) {
+      auto packed = vt_iso;
+      packed.compression_mode = LuisaVirtualTextureCompressionMode::bc7;
+      packed.enable_async_worker = false;
+      packed.pack_regular_images = true;
+      const auto pack = std::filesystem::temp_directory_path() /
+          ("psycles-vt-pack-" + std::to_string(
+              std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+      packed.native_page_file = pack.string();
+      const auto first = run_scene(device, scene, packed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+      require(first.final_stats.regular_pack_writes && std::filesystem::exists(pack),
+              "no regular texture pages were published");
+      const auto again = run_scene(device, scene, packed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+      const auto diff = compare_combined_pass(first.sink, again.sink);
+      require(again.final_stats.regular_pack_reads == again.final_stats.tiles_loaded &&
+              again.final_stats.images_decoded == 0u && diff.invalid_pixels == 0 &&
+              diff.rmse < .00001, "regular texture demand pack replay");
+      std::cout << "[VT pack] reads=" << again.final_stats.regular_pack_reads
+                << " decoded=" << again.final_stats.images_decoded << " rmse=" << diff.rmse << '\n';
+      auto changed = packed;
+      changed.compression_mode = LuisaVirtualTextureCompressionMode::off;
+      if (execution_policy(device).properties.batch_copy_cmd) {
+        const auto exact = run_scene(device, scene, changed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+        require(!exact.final_stats.regular_pack_reads && exact.final_stats.images_decoded,
+                "a BC demand pack affected an uncompressed render");
+      }
+      std::filesystem::remove(pack);
+    }
 
     const auto dir_m0 = run_scene(
         device, scene, vt_off, LuisaTextureMipMode::mip0, 128u, 128u, 8u);
@@ -538,7 +1202,7 @@ void test_tight_eviction_dual_mip_misses(Device &device) {
       device, scene, {.enabled = false}, LuisaTextureMipMode::isotropic,
       96u, 96u, 4u);
 
-  const bool supports_bc_vt = (device.impl()->query("vk_batch_copy_cmd") == "1");
+  const bool supports_bc_vt = execution_policy(device).properties.batch_copy_cmd;
   for (const auto comp : {LuisaVirtualTextureCompressionMode::off,
                           LuisaVirtualTextureCompressionMode::auto_hq}) {
     if (comp != LuisaVirtualTextureCompressionMode::off && !supports_bc_vt) {
@@ -796,17 +1460,31 @@ void test_srgb_lut_and_npot_mipmap_parity() {
 
 int main(int argc, char **argv) {
   try {
+    test_source_block_pages();
+    test_pool_budget();
     test_srgb_lut_and_npot_mipmap_parity();
     const std::string_view backend{argc > 1 ? argv[1] : "vk"};
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    test_native_exr_host();
+    if (backend == "--native-exr-host") {
+      std::cout << "Native EXR host tests passed\n";
+      return EXIT_SUCCESS;
+    }
+#else
+    if (backend == "--native-exr-host") return EXIT_FAILURE;
+#endif
     Context context{argv[0]};
     auto device = context.create_device(backend);
     std::cout << "Running Psycles VT Mipmap tests on backend: " << backend << '\n';
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    test_native_exr_render(device);
+#endif
     test_lod_math_and_invalid_gradient_fallback(device);
     test_nonsquare_and_npot_with_transforms(device);
     test_tile_boundaries_extensions_and_filters(device);
     test_tight_eviction_dual_mip_misses(device);
     test_preflight_isotropic_shared_lod_consistency(device);
-    std::cout << "ALL 5 VT MIPMAP TESTS PASSED on " << backend << '\n';
+    std::cout << "ALL VT MIPMAP TESTS PASSED on " << backend << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &e) {
     std::cerr << "FAILED: " << e.what() << '\n';

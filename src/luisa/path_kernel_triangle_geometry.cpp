@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_access.h"
 #include "path_kernel_triangle_geometry.h"
 
 #include <utility>
@@ -25,6 +26,28 @@ public:
             primitive_index);
         auto &geometry = primitive.geometry;
         auto &triangle = primitive.triangle;
+        if (scene->indexed_quads) {
+            Float3 a, b, c, ai, bi, ci;
+            $if((geometry.cycles_primitive_offset & IndexedQuads::tag) != 0u) {
+                a = indexed::position(*scene, triangle.i0);
+                b = indexed::position(*scene, triangle.i1);
+                c = indexed::position(*scene, triangle.i2);
+                ai = a;
+                bi = b;
+                ci = c;
+            }
+            $else {
+                const auto p = scene->heap->buffer<luisa::float3>(geometry.bindless_base + 1u);
+                const auto pi = scene->heap->buffer<luisa::float3>(geometry.bindless_base + 9u);
+                a = p.read(triangle.i0);
+                b = p.read(triangle.i1);
+                c = p.read(triangle.i2);
+                ai = pi.read(triangle.i0);
+                bi = pi.read(triangle.i1);
+                ci = pi.read(triangle.i2);
+            };
+            return {std::move(primitive), a, b, c, ai, bi, ci};
+        }
         const auto positions =
             scene->heap->buffer<luisa::float3>(
                 geometry.bindless_base + 1u);

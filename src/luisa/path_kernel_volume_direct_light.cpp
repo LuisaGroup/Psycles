@@ -1,7 +1,9 @@
 #include "path_kernel_volume_direct_light.h"
+#include "path_light_links.h"
 
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_area_light.h"
+#include "path_kernel_cylinder_light.h"
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_volume_environment_light.h"
 #include "path_kernel_volume_mesh_light.h"
@@ -440,6 +442,12 @@ class AnalyticVolumeLightProvider final
                 random,
                 true);
         };
+        if ((_config.scene->light_type_mask & cylinder_light::bit) != 0u) {
+            $if(active & (light.type == cylinder_light::type)) {
+                const auto finite = cylinder_light::sample(light, position, random.xy());
+                _commit_finite_sample(light, light_index, finite, true);
+            };
+        }
         return {
             .direction =
                 _result.direction,
@@ -920,6 +928,18 @@ class PathVolumeDirectLightingComponent final
                     segment_length,
                     result);
             };
+            if ((_config.scene->light_type_mask & cylinder_light::bit) != 0u) {
+                $if(eligible & (light.type == cylinder_light::type)) {
+                    // Keep the whole segment. Reject the back side at the
+                    // scatter position, never at the start of the segment.
+                    result.emitter_kind = analytic_emitter_kind;
+                    result.emitter_index = light_index;
+                    result.requested_method = path_stack.sample_method();
+                    result.light_position = cylinder_light::position(
+                        light, event.bounce.random().light_sample.xy());
+                    result.valid = true;
+                };
+            }
         };
         _mesh_light->propose(
             event,
@@ -996,7 +1016,7 @@ class PathVolumeDirectLightingComponent final
         auto &sample = bounce.sample;
         auto &invocation =
             sample.invocation;
-        const auto eligible =
+        Bool eligible =
             inside_volume &
             light.valid &
             volume.scattered &
@@ -1005,17 +1025,22 @@ class PathVolumeDirectLightingComponent final
             (sample
                  .continuation_probability >
              0.0f);
+        if (_config.scene->has_receiver_links) {
+            eligible &= !excludes_light_path(*_config.scene, light.light_object,
+                                            path_stack.entry(0u).object, false);
+        }
         $if(eligible) {
             const auto phase_pdf =
                 select(
                     0.0f,
                     volume.phase.pdf,
                     light.use_mis);
-            const auto mis_weight =
-                _config.light_transport
-                    .nee_light_weight(
-                        light.pdf,
-                        phase_pdf);
+            Float mis_weight = _config.light_transport.nee_light_weight(light.pdf, phase_pdf);
+            if (_config.scene->has_shadow_links) {
+                $if(uses_linked_shadows(*_config.scene, light.light_object)) {
+                    mis_weight = 1.f;
+                };
+            }
             const auto run_shadow_and_accumulate = [&](
                 Float3 &contribution_out) noexcept {
                 const auto position =
@@ -1033,7 +1058,7 @@ class PathVolumeDirectLightingComponent final
                             shadow_visibility,
                             surface_ray::invalid_primitive,
                             surface_ray::invalid_primitive,
-                            part_occluded, sample.part_wait_resident);
+                            part_occluded, sample.part_wait_resident, light.light_object);
                 }
                 contribution_out = make_float3(0.0f);
                 $if(!part_occluded) {

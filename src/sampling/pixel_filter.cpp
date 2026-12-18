@@ -10,6 +10,29 @@ namespace {
 
 using FilterFunction = float (*)(float, float);
 
+// Invert the probabilities integrated over each bin, with uniform jitter
+// inside a bin. The existing Cycles filters have a distinct CDF convention.
+[[nodiscard]] PixelFilterTable truncated_gaussian(float radius) {
+    constexpr int bins = 16;
+    const double scale = 3.0 / (std::sqrt(2.0) * radius);
+    const auto total = std::erf(scale);
+    std::array<double, bins + 1> cdf{};
+    for (int i = 0; i <= bins; ++i) {
+        const double edge = 2.0 * i / bins - 1.0;
+        cdf[i] = 0.5 * (1.0 + std::erf(edge * scale) / total);
+    }
+    PixelFilterTable inverse{};
+    for (std::size_t i = 0; i < inverse.size() / 2; ++i) {
+        const double p = static_cast<double>(i) / (inverse.size() - 1u);
+        auto upper = std::upper_bound(cdf.begin(), cdf.end(), p);
+        const auto j = static_cast<std::size_t>(upper - cdf.begin() - 1);
+        const double t = (p - cdf[j]) / (cdf[j + 1] - cdf[j]);
+        inverse[i] = static_cast<float>((j + t) * (2.0 / bins) - 0.5);
+        inverse[inverse.size() - 1u - i] = 1.f - inverse[i];
+    }
+    return inverse;
+}
+
 [[nodiscard]] float box_filter(float, float) noexcept { return 1.0f; }
 
 [[nodiscard]] float gaussian_filter(float value, float width) noexcept {
@@ -32,6 +55,8 @@ PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
     width = std::max(width, 1.0e-5f);
     FilterFunction function = box_filter;
     switch (filter) {
+    case contract::PixelFilter::truncated_gaussian:
+        return truncated_gaussian(std::isfinite(width) ? width : 1.0f);
     case contract::PixelFilter::box:
         break;
     case contract::PixelFilter::gaussian:

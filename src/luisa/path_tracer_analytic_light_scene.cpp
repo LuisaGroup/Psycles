@@ -1,6 +1,8 @@
 #include "path_tracer_analytic_light_scene.h"
 
+#include "cylinder_light_geometry.h"
 #include "cycles_shader_identity.h"
+#include <stdexcept>
 #include "path_tracer_cycles_svm_scene.h"
 
 #include <cmath>
@@ -88,6 +90,7 @@ namespace {
       effective_mis);
   flags |= effective_mis ? light_flag_use_mis : 0u;
   flags |= effective_mis && (light.type == contract::LightType::area ||
+                             light.type == contract::LightType::cylinder ||
                              light.type == contract::LightType::point ||
                              light.type == contract::LightType::spot)
                ? light_flag_forward_intersectable
@@ -97,8 +100,9 @@ namespace {
                ? light_flag_constant_emission
                : 0u;
   flags |= light.is_caustics_light ? light_flag_caustics : 0u;
+  flags |= light.opaque_to_camera ? light_flag_opaque_to_camera : 0u;
 
-  return LightGpu{.type = static_cast<std::uint32_t>(light.type),
+  LightGpu result{.type = static_cast<std::uint32_t>(light.type),
                   .position = to_luisa(matrix_translation(light.transform)),
                   .axis_x = to_luisa(axis_x),
                   .axis_y = to_luisa(axis_y),
@@ -130,6 +134,18 @@ namespace {
                   .cycles_type = cycles_shader_identity::light_type(light.type),
                   .visibility_mask = light.visibility_mask,
                   .max_bounces = light.max_bounces};
+  if (light.type == contract::LightType::cylinder) {
+    result.size_v = light.size_y * axis_y_length;
+    result.radius = light.size_y * axis_z_length;
+    const auto area = cylinder_light::side_area(result);
+    if (!(area > 0.0f && std::isfinite(area))) {
+      throw std::invalid_argument("Degenerate cylinder light: " + light.name);
+    }
+    // Normalize once in world space for both estimators and the light tree.
+    result.flags &= ~(light_flag_sphere | light_flag_normalize);
+    if (light.normalize) result.power /= area;
+  }
+  return result;
 }
 
 } // namespace

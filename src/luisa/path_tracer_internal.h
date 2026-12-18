@@ -14,7 +14,9 @@
 
 #include "path_kernel_executor.h"
 #include "cycles_svm_scene_image.h"
+#include "detail/udim_image.h"
 #include "path_tracer_types.h"
+#include "scene/scene_accel.h"
 #include "path_tracer_volume_metadata.h"
 #include "surface_math_constants.h"
 #include "volume_guiding_filter.h"
@@ -203,6 +205,7 @@ constexpr std::uint32_t light_flag_forward_intersectable =
 constexpr std::uint32_t light_flag_constant_emission =
     1u << 6u;
 constexpr std::uint32_t light_flag_caustics = 1u << 7u;
+constexpr std::uint32_t light_flag_opaque_to_camera = 1u << 8u;
 
 
 struct MaterialBinding {
@@ -262,6 +265,7 @@ struct GeometryResource {
 struct CurveGeometryResource {
     Buffer<luisa::compute::AABB> bounds;
     Buffer<CurveSegmentGpu> segments;
+    Buffer<luisa::float4> orientation;
     Buffer<luisa::float4> keys;
     Buffer<luisa::uint> material_slots;
     ProceduralPrimitive primitive;
@@ -332,17 +336,46 @@ struct CyclesSvmGeometryRuntime {
     Buffer<compiler::cycles_svm::KernelCurve> curve_buffer;
     Buffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
     Buffer<float> volume_voxel_buffer;
-    // Bytes initialized via the Vulkan host-visible storage path.
+    // Immutable geometry initialized directly in mapped host memory.
     std::uint64_t host_backed_bytes{};
     std::uint64_t host_backing_credit{};
-    std::uint64_t host_mapping_threshold{};
-    bool curve_keys_mapped{};
+    std::uint64_t host_mapped_tables{};
 };
 
 struct CyclesSvmObjectRuntime {
+    using Record = compiler::cycles_svm::KernelObject;
     CyclesSvmObjectSceneImage image;
-    Buffer<compiler::cycles_svm::KernelObject> object_buffer;
+    Buffer<Record> object_buffer;
+    std::vector<Buffer<Record>> additional_object_buffers;
     Buffer<luisa::uint> object_flag_buffer;
+
+    [[nodiscard]] const Buffer<Record> *contiguous_objects() const noexcept {
+        return additional_object_buffers.empty() ? &object_buffer : nullptr;
+    }
+    // Keep the 32-bit Cycles object index (including holes and OBJECT_NONE)
+    // unchanged outside the read itself. Single-buffer programs use the
+    // original direct load, including the lazy attribute/transform callables.
+    template<typename F>
+    [[nodiscard]] auto with_object(Expr<luisa::uint> index, F &&load) const noexcept {
+        if (additional_object_buffers.empty()) { return load(object_buffer, index); }
+        using Result = decltype(load(object_buffer, index));
+        Result result;
+        const auto capacity = static_cast<luisa::uint>(object_buffer.size());
+        $if ((index < capacity) | (index == ~luisa::uint{0u})) {
+            result = load(object_buffer, index);
+        };
+        for (std::size_t i = 0u; i < additional_object_buffers.size(); ++i) {
+            const auto &part = additional_object_buffers[i];
+            const UInt local = index - static_cast<luisa::uint>((i + 1u) * capacity);
+            $if (local < static_cast<luisa::uint>(part.size())) {
+                result = load(part, local);
+            };
+        }
+        return result;
+    }
+    [[nodiscard]] Var<Record> read_object(Expr<luisa::uint> index) const noexcept;
+    void upload_objects(Stream &stream, std::uint64_t &queued_bytes) noexcept;
+    void update_objects(Stream &stream) noexcept;
 };
 
 struct CyclesSvmNishitaImageRuntime {
@@ -361,6 +394,8 @@ struct CyclesSvmRuntime {
     std::map<contract::MaterialId, std::uint32_t>
         material_shader_indices;
     luisa::vector<CyclesSvmImageBindingGpu> image_bindings;
+    UdimImageLayout udim;
+    std::optional<Buffer<luisa::uint2>> udim_lookup;
     // Cycles SkyLoader resources occupy the same logical image-handle table
     // as exported images, but are generated from immutable node parameters.
     // Their bindless slots are assigned once during scene construction and
@@ -407,7 +442,6 @@ struct LuisaSceneData {
     std::uint64_t tlas_build_count{0u};
     std::uint64_t structural_generation{1u};
     bool has_cycles_compat{false};
-    std::unordered_map<std::uint64_t, std::size_t> instance_id_to_accel_index;
     std::unique_ptr<CyclesSvmRuntime> cycles_svm;
     bool has_subsurface{};
     std::uint32_t subsurface_instance_count{};
@@ -444,9 +478,11 @@ struct LuisaSceneData {
     [[nodiscard]] bool scene_has_mnee_caustics() const noexcept {
         return has_caustics_casters && has_caustics_receivers && has_caustics_lights;
     }
+    std::shared_ptr<struct IndexedQuads> indexed_quads;
     std::vector<GeometryResource> geometries;
     std::vector<CurveGeometryResource> curve_geometries;
     std::optional<std::uint32_t> uniform_curve_tag;
+    std::uint32_t curve_models{};
     std::vector<Image<float>> images;
     BindlessArray texture_heap;
     LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
@@ -506,6 +542,12 @@ struct LuisaSceneData {
     std::optional<Buffer<luisa::uint>> primary_to_volume_local_buffer;
     bool all_volume_boundary_primitives_have_volume{false};
     Buffer<LightGpu> light_buffer;
+  // Optional tables keyed by Cycles object identity. Unlinked scenes bind neither.
+  std::optional<Buffer<luisa::uint>> light_link_table;
+  std::uint32_t light_link_object_count{};
+  bool has_receiver_links{};
+  bool has_shadow_links{};
+  std::optional<Buffer<luisa::float2>> light_contributions;
     Buffer<luisa::float4> intersectable_light_bounds;
     Buffer<luisa::uint> intersectable_light_indices;
     std::uint32_t light_count{};
@@ -568,7 +610,7 @@ struct LuisaSceneData {
     std::uint32_t curve_profile_log2{6u};
     std::optional<Buffer<luisa::uint>> volume_shadow_guard_hits;
     std::uint64_t last_volume_shadow_guard_hits{0ull};
-    Accel accel;
+    SceneAccel accel;
     std::shared_ptr<const struct FilmPassAccessorGpu> film_pass_accessor;
     CameraDesc camera;
     VolumeSceneMetadata volume_metadata;
@@ -701,6 +743,8 @@ void attach_scene_film_pass_accessor(
 
 struct SessionKernelSignature {
     CameraProjection camera_projection{CameraProjection::perspective};
+    contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
+    bool project_secondary_footprint{};
     bool camera_depth_of_field{false};
     std::uint32_t camera_aperture_blades{};
     float camera_aperture_rotation{};
@@ -712,6 +756,7 @@ struct SessionKernelSignature {
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     bool has_filter_glossy{false};
+    std::uint32_t surface_reflection_limit{};
     bool ambient_occlusion_bounce_approximation{false};
     bool transparent_background{false};
     std::uint32_t transparent_max_bounces{8u};
@@ -724,6 +769,7 @@ struct SessionKernelSignature {
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     bool diagnostic_aovs_enabled{false};
+    bool camera_depth_pass{};
     bool texture_lod_telemetry_enabled{false};
     bool valid{false};
 

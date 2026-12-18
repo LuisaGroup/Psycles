@@ -239,7 +239,8 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
     if (use_slot_pinned && _pinned_ext != nullptr) {
       _pinned_ext->flush_range(
           rb_slot.demand_hist.handle(), 0ull,
-          static_cast<std::uint64_t>(total_pages) * sizeof(luisa::uint));
+          static_cast<std::uint64_t>(rb_slot.demand_id_count ? rb_slot.demand_id_count
+                                                            : total_pages) * sizeof(luisa::uint));
       _pinned_ext->flush_range(
           rb_slot.miss_bitset.handle(), 0ull,
           static_cast<std::uint64_t>(bitset_words) * sizeof(luisa::uint));
@@ -268,6 +269,8 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
       }
     }
 
+    const auto ordered_ids = worker_scratch.demand_ids.prepare(
+        demand_hist_read, rb_slot.demand_id_count);
     auto &pool_misses = worker_scratch.pool_misses;
     auto &pool_sec_misses = worker_scratch.pool_sec_misses;
     std::uint32_t dep_slot_mask = 0u;
@@ -285,7 +288,7 @@ void VirtualTextureCache::Impl::vt_async_worker_loop() noexcept {
       scan_miss_candidates(MissSource::wavefront_demand, any_miss_bit,
                            bitset_words, demand_hist_read, nullptr,
                            miss_bitset_read, pool_misses, pool_sec_misses,
-                           true, &dep_slot_mask);
+                           true, &dep_slot_mask, ordered_ids);
       for (std::size_t other = 0u; other < _async_slots.size(); ++other) {
         if (other != slot_idx && other < 32u &&
             _async_slots[other].state == AsyncSlotLifecycle::Ready &&
@@ -799,20 +802,20 @@ bool VirtualTextureCache::Impl::submit_async_wavefront_collect(
   }
   auto &rb_slot = _async_slots[slot_idx];
 
-  *active_cmd
-      << clear_u32(_demand_hist, total_pages)
-      << collect_shader(ctx.frame_buffer, ctx.frame_indices, _demand_hist,
-                        ctx.frame_capacity, ctx.frame_count)
-             .dispatch(ctx.frame_count);
+  rb_slot.demand_id_count = encode_wavefront_demand(*active_cmd, ctx, collect_shader);
+  const auto demand_words = rb_slot.demand_id_count ? rb_slot.demand_id_count : total_pages;
   if (rb_slot.pinned_demand_hist_ptr != nullptr) {
-    *active_cmd << _demand_hist.view().copy_to(rb_slot.demand_hist.view())
-                << _miss_bitset.view().copy_to(rb_slot.miss_bitset.view());
+    *active_cmd
+        << _demand_hist.view(0u, demand_words).copy_to(
+               rb_slot.demand_hist.view(0u, demand_words))
+        << _miss_bitset.view().copy_to(rb_slot.miss_bitset.view());
     if (need_epoch_readback) {
       *active_cmd << _slot_epoch.view().copy_to(rb_slot.slot_epoch.view());
     }
   } else {
     *active_cmd
-        << _demand_hist.copy_to(luisa::span{rb_slot.fallback_demand_hist})
+        << _demand_hist.view(0u, demand_words).copy_to(
+               rb_slot.fallback_demand_hist.data())
         << _miss_bitset.copy_to(luisa::span{rb_slot.fallback_miss_bitset});
     if (need_epoch_readback) {
       *active_cmd

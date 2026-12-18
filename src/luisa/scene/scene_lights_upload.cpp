@@ -7,6 +7,7 @@
 #include "../path_tracer_scene_upload.h"
 #include "../path_tracer_volume_majorant_scene.h"
 
+#include <algorithm>
 #include <set>
 #include <span>
 
@@ -75,11 +76,20 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     // Cycles LightManager::test_enabled_lights enables the background when a
     // portal exists, independently of the world's MIS policy. Without a
     // portal it requires both MIS and a spatially varying raw surface graph.
+    // A constant world with shadow exclusions also needs a sampled
+    // connection. The ordinary continuation would hit an excluded
+    // blocker before reaching the background.
+    const bool linked_world = data->has_shadow_links && !world_is_spatially_varying &&
+        (!snapshot.world_cast_shadow ||
+         std::any_of(snapshot.instances.begin(), snapshot.instances.end(), [](const auto &entry) {
+           const auto &links = entry.second.light_links;
+           return links && links->exclude_world_shadow;
+         }));
     const auto include_environment =
         data->cycles_background_shader_id != ~0u &&
         (data->portal_count != 0u ||
          (snapshot.world_sampling != contract::WorldSampling::none &&
-          world_is_spatially_varying));
+          (world_is_spatially_varying || linked_world)));
     auto light_sampling = build_light_sampling_scene_upload(
         snapshot,
         *data,
@@ -122,7 +132,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         data->light_tree_emitter_count);
 
     auto &delta = *state.delta_state;
-    delta.instance_gpu = state.instances;
+    const auto instance_count = state.instances.size();
     delta.emissive_triangles = state.emissive_triangles;
     delta.emissive_triangle_geometries = state.emissive_triangle_geometries;
     delta.emissive_triangle_geometry_has_packed_meta =
@@ -152,11 +162,15 @@ bool upload_scene_lights(SceneUploadBuildState &state,
          .light_tree_mesh_triangles = light_sampling.tree_mesh_triangles,
          .light_tree_triangle_lookup = light_sampling.tree_triangle_lookup,
          .geometry_uploads = std::span<const GeometryUpload>{
-             state.uploads.data(), state.uploads.size()}});
+             state.uploads.data(), state.uploads.size()},
+         .instances_mapped = delta.instances_mapped});
     if (!table_upload.ok()) {
         diagnose(state.diagnostics, table_upload.diagnostic);
         return false;
     }
+    // Table upload is now synchronized. Reuse the original array for deltas
+    // and leave an inert, empty-scene device record out of the host domain.
+    if (instance_count) { delta.instance_gpu = std::move(state.instances); }
     data->tlas_build_count = 1u;
 
     const auto majorants = VolumeMajorantSceneComponent{}.plan(data, snapshot);

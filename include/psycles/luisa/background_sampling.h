@@ -50,15 +50,30 @@ equirectangular_to_direction(luisa::compute::Float u,
         sine_theta * cos(phi), sine_theta * sin(phi), cos(theta));
 }
 
-[[nodiscard]] inline luisa::compute::Float2
-direction_to_equirectangular(luisa::compute::Float3 direction) noexcept {
+struct MapCoordinates {
+    luisa::compute::Float2 uv;
+    luisa::compute::Float sin_theta;
+};
+
+[[nodiscard]] inline MapCoordinates
+map_coordinates(luisa::compute::Float3 direction) noexcept {
     direction = spherical_geometry::normalize_or(
         direction, luisa::compute::make_float3(0.0f, 0.0f, -1.0f));
     const auto u = fract(
         (pi - spherical_geometry::canonical_direction_azimuth(direction)) /
         two_pi);
+    // Near a pole, z can round to +/-1 even with a nonzero horizontal
+    // component. Keep the texture's latitude convention for CDF lookup,
+    // but compute the solid-angle Jacobian directly. Re-evaluating
+    // sin(pi * v) can even turn negative for v == 1.
+    const auto sine = length(direction.xy());
     const auto v = 1.0f - acos(clamp(direction.z, -1.0f, 1.0f)) / pi;
-    return luisa::compute::make_float2(u, v);
+    return {luisa::compute::make_float2(u, v), sine};
+}
+
+[[nodiscard]] inline luisa::compute::Float2
+direction_to_equirectangular(luisa::compute::Float3 direction) noexcept {
+    return map_coordinates(direction).uv;
 }
 
 template<typename Cdf>
@@ -117,13 +132,15 @@ sample_map(const Conditional &conditional,
     const auto u =
         (luisa::compute::cast<float>(index_u) + du) / static_cast<float>(width);
 
-    const auto sine_theta = sin(pi * v);
+    // Use the same angle as equirectangular_to_direction, including the
+    // rounding of 1 - v. The endpoints have singular area measure.
+    const auto sine_theta = sin(pi * (1.0f - v));
     const auto denominator =
         two_pi * pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
     const auto pdf =
         luisa::compute::select(0.0f,
                                cdf_u.x * cdf_v.x / denominator,
-                               (sine_theta != 0.0f) & (denominator != 0.0f));
+                               denominator > 0.0f);
     return {.direction = equirectangular_to_direction(u, v), .pdf = pdf};
 }
 
@@ -134,8 +151,9 @@ map_pdf(const Conditional &conditional,
         std::uint32_t width,
         std::uint32_t height,
         luisa::compute::Float3 direction) noexcept {
-    const auto uv = direction_to_equirectangular(direction);
-    const auto sine_theta = sin(uv.y * pi);
+    const auto coordinates = map_coordinates(direction);
+    const auto uv = coordinates.uv;
+    const auto sine_theta = coordinates.sin_theta;
     const auto index_u = min(
         luisa::compute::cast<std::uint32_t>(uv.x * static_cast<float>(width)),
         width - 1u);
@@ -156,7 +174,7 @@ map_pdf(const Conditional &conditional,
         two_pi * pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
     return luisa::compute::select(0.0f,
                                   cdf_u.x * cdf_v.x / denominator,
-                                  (sine_theta != 0.0f) & (denominator != 0.0f));
+                                  denominator > 0.0f);
 }
 
 [[nodiscard]] inline luisa::compute::Float3

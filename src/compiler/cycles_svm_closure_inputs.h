@@ -33,7 +33,7 @@ inline std::span<const std::string_view> closure_input_order(std::string_view ty
       "Color", "Melanin", "MelaninRedness", "Tint", "AbsorptionCoefficient",
       "AspectRatio", "Roughness", "RadialRoughness", "Coat", "IOR", "Offset",
       "RandomColor", "RandomRoughness", "Random", "R", "TT", "TRT",
-      "SurfaceMixWeight"};
+      "ReflectionTint", "TransmissionTint", "SecondaryReflectionTint", "SurfaceMixWeight"};
   static constexpr std::string_view portal[]{"Color", "SurfaceMixWeight", "Position", "Direction"};
   static constexpr std::string_view principled[]{"BaseColor", "Metallic", "Roughness", "IOR", "Alpha",
       "ThinWall", "Normal", "DiffuseRoughness", "SubsurfaceWeight", "SubsurfaceScale",

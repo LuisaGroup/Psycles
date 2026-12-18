@@ -53,8 +53,11 @@ def _main() -> None:
         polygon.use_smooth = True
     shared_a_object = _object("shared-a", shared_mesh)
     shared_b_object = _object("shared-b", shared_mesh)
-    shared_a_object.cycles.shadow_terminator_geometry_offset = 0.125
-    shared_b_object.cycles.shadow_terminator_geometry_offset = 0.375
+    for obj, value in ((shared_a_object, 0.125), (shared_b_object, 0.375)):
+        # Recent Blender versions still expose the old Cycles property,
+        # but BlenderSync reads the shared Object field when present.
+        settings = obj if hasattr(obj, "shadow_terminator_geometry_offset") else obj.cycles
+        settings.shadow_terminator_geometry_offset = value
 
     modified_mesh = _mesh("Shared modified mesh")
     modified_two = _object("modified-two", modified_mesh)
@@ -74,12 +77,39 @@ def _main() -> None:
         try:
             sys.argv = [str(exporter), "--", str(output)]
             runpy.run_path(str(exporter), run_name="__main__")
+            sys.argv = [str(exporter), "--", str(output / "packed"), "--binary-instances"]
+            runpy.run_path(str(exporter), run_name="__main__")
         finally:
             sys.argv = old_argv
 
         scene = json.loads(
             (output / "scene.json").read_text(encoding="utf-8")
         )
+        packed = json.loads((output / "packed/scene.json").read_text(encoding="utf-8"))
+        layout = packed["instances"]
+        assert scene["schema"] == "psycles.blender-scene.v2"
+        assert packed["schema"] == "psycles.blender-scene.v3"
+        assert layout["count"] == len(scene["instances"])
+        assert layout["record_bytes"] == 132
+        restored = []
+        with (output / "packed/geometry.bin").open("rb") as stream:
+            assert stream.read(8) == b"PSYGEO3\0"
+            for chunk in layout["chunks"]:
+                stream.seek(chunk["offset"])
+                for _ in range(chunk["count"]):
+                    row = struct.unpack("<4I16f3f2f8i", stream.read(132))
+                    item = layout["templates"][row[0]].copy()
+                    item["cycles_sync"] = dict(item["cycles_sync"], object_index=row[1])
+                    item.update(
+                        random_id=row[2],
+                        particle_index=row[3],
+                        transform=list(row[4:20]),
+                        dupli_generated=list(row[20:23]),
+                        dupli_uv=list(row[23:25]),
+                        persistent_id=list(row[25:33]),
+                    )
+                    restored.append(item)
+        assert restored == scene["instances"], "binary and JSON placement records differ"
         geometry_by_instance = {
             instance["name"]: int(instance["geometry"])
             for instance in scene["instances"]

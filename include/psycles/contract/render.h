@@ -69,7 +69,9 @@ struct PixelWindow {
 enum class PixelFilter : std::uint8_t {
     box,
     gaussian,
-    blackman_harris
+    blackman_harris,
+    // 16-bin truncated Gaussian on [-1, 1] pixels with sigma = width/3.
+    truncated_gaussian,
 };
 
 enum class DirectLightSampling : std::uint8_t {
@@ -184,6 +186,10 @@ struct PathIntegratorSettings {
     std::uint32_t sms_max_trials{8u};
     DirectLightSampling direct_light_sampling{
         DirectLightSampling::multiple_importance_sampling};
+    // Optional event budget shared by diffuse and glossy reflections. A
+    // transmission consumes only the transmission and total limits. Unlike
+    // Cycles socket values this is an actual event count. Zero disables it.
+    std::uint32_t surface_reflection_limit{};
 };
 
 [[nodiscard]] inline SpectrumConfig effective_spectrum_config(
@@ -233,6 +239,11 @@ struct PathIntegratorSettings {
                                        : SpectralMode::none;
 }
 
+// Filter textures after a diffuse or rough scattering event. A projected
+// footprint reconstructs a pixel at the new hit when the camera differential
+// is no longer correlated with the sampled direction.
+enum class SecondaryFootprint : std::uint8_t { ray_cone, projected };
+
 struct RenderSettings {
     ImageExtent full_extent;
     PixelWindow window;
@@ -243,6 +254,10 @@ struct RenderSettings {
     float pass_alpha_threshold{0.5f};
     PathIntegratorSettings integrator;
     std::vector<PassRequest> passes;
+    // Trace texture footprints per AA stratum. The legacy setting uses a
+    // full pixel for every sample, including progressive sample ranges.
+    bool sample_scaled_differentials{false};
+    SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
 };
 
 struct SampleRange {

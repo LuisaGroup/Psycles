@@ -88,12 +88,7 @@ class EnvironmentVolumeLightProvider final
                         _event.bounce.random()
                             .selected_light
                             .selection_pdf,
-                        _event.bounce.sample
-                            .invocation.parameters
-                            .analytic_light_count,
-                        _event.bounce.sample
-                            .invocation.parameters
-                            .portal_count);
+                        _event.bounce.sample.invocation.parameters);
             _sample_valid = light.valid;
             $if(light.valid) {
                 _result.direction =

@@ -8,6 +8,10 @@
 #include "../virtual_texture_cache_gpu_bc.h"
 #include "../virtual_texture_cache_mipmap.h"
 #include "../virtual_texture_cache_prepack.h"
+#include "vt_source_blocks.h"
+#include "vt_native_pages.h"
+#include "vt_demand.h"
+#include "vt_victim_selection.h"
 #include "../virtual_texture_cache_profile.h"
 
 #include <atomic>
@@ -143,6 +147,13 @@ struct VirtualTextureCache::Impl final {
     bool load_failed{false};
     bool force_direct{false};
     bool decoded{false};
+    bool sparse_native{false};
+    VtSourceBlocks blocks{};
+    bool copy_blocks{false};
+    bool block_repeat{}, block_extend{}, cubic_extend{};
+    [[nodiscard]] bool can_copy_blocks(std::uint32_t ext) const noexcept {
+      return (ext == 0u && block_repeat) || (ext == 2u && block_extend);
+    }
     std::uint64_t last_use_seq{};
     std::uint64_t decoded_bytes{};
     std::vector<std::uint8_t> unorm8_pixels;
@@ -194,6 +205,12 @@ struct VirtualTextureCache::Impl final {
     std::uint32_t staging_capacity{};
     std::size_t chunks_per_batch_slot{2u};
     std::uint32_t epoch_offset{};
+    bool has_native_ranges{};
+    bool has_source_blocks{};
+    std::uint32_t decode_offset{};
+    [[nodiscard]] std::uint32_t slot_bytes() const noexcept {
+      return tile_bytes + (has_native_ranges ? vt_range_bytes : 0u);
+    }
     std::uint32_t atlas_tiles_x{};
     std::uint32_t atlas_tiles_x_log2{};
     std::uint32_t atlas_tiles_x_mask{};
@@ -334,15 +351,6 @@ struct VirtualTextureCache::Impl final {
     luisa::vector<luisa::uint4> fallback_um;
   };
 
-  struct VictimSlot {
-    std::uint32_t slot{};
-    std::uint8_t tier{};
-    std::uint32_t hotness{};
-    std::uint32_t initial_demand{};
-    std::uint64_t last_hit_wf{};
-    std::uint64_t load_seq{};
-  };
-
   struct RankedMiss {
     std::uint32_t page{};
     std::uint32_t primary_demand{};
@@ -361,6 +369,7 @@ struct VirtualTextureCache::Impl final {
   };
 
   struct PlanningScratch {
+    VtDemandIds demand_ids;
     std::vector<std::vector<MissCandidate>> pool_misses;
     std::vector<std::vector<MissCandidate>> pool_sec_misses;
     std::vector<PoolAdmissionPlan> plans;
@@ -368,11 +377,13 @@ struct VirtualTextureCache::Impl final {
     std::vector<std::uint8_t> src_partner_hit;
     std::vector<std::uint8_t> aux_streak_protected;
     std::vector<std::uint32_t> streak_slots;
-    std::vector<VictimSlot> unpinned_candidates;
-    std::array<std::vector<VictimSlot>, 5u> tier_buckets;
-    std::vector<std::uint32_t> new_hotness;
-    std::vector<std::uint64_t> new_last_hit_wf;
-    std::vector<std::uint32_t> hot_slots;
+    VtVictimSelection victims;
+    struct SlotUpdate {
+      std::uint32_t slot;
+      std::uint32_t hotness;
+      std::uint64_t last_hit_wf;
+    };
+    std::vector<SlotUpdate> updates;
     std::vector<std::uint64_t> src_demand_sum;
     std::vector<std::uint32_t> src_miss_cnt;
     std::vector<std::uint64_t> src_avg_demand;
@@ -480,6 +491,7 @@ struct VirtualTextureCache::Impl final {
     std::uint64_t submit_seq_before_s1{0ull};
     std::uint64_t submit_seq_after_s1{0ull};
     std::uint32_t queued_fault_frames{0u};
+    std::uint32_t demand_id_count{0u};
     std::uint32_t in_flight_at_submit{0u};
     double collect_record_ms{0.0};
     double wait_ms{0.0};
@@ -530,6 +542,11 @@ struct VirtualTextureCache::Impl final {
     std::vector<std::uint64_t> slot_publish_epoch;
     std::uint32_t last_readback_gpu_epoch{0u};
     std::uint32_t used_slots{0u};
+    // Count on the host at slot assignment. Include preflight just like the
+    // per-mip lifetime counters, without a device atomic or extra readback.
+    std::uint64_t pages_loaded{};
+    std::uint64_t unique_pages_loaded{};
+    std::uint64_t pages_evicted{};
     std::uint64_t wavefront_seq{0ull};
     std::uint64_t load_seq{0ull};
     std::uint64_t aux_streak_start_seq{
@@ -635,6 +652,9 @@ struct VirtualTextureCache::Impl final {
                            luisa::compute::Buffer<luisa::uint2>,
                            luisa::uint>
       _apply_page_table_updates_shader;
+  luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>,
+                           luisa::compute::Buffer<luisa::uint>, luisa::uint>
+      _collect_aux_pairs_shader;
 
   std::optional<SampleCallable> _sample_linear_repeat;
   std::optional<SampleCallable> _sample_linear_any_ext;
@@ -679,9 +699,23 @@ struct VirtualTextureCache::Impl final {
   luisa::vector<luisa::uint2> _host_page_table_updates;
   luisa::vector<luisa::uint2> _host_slot_epoch_updates;
   std::uint64_t _host_decoded_bytes{0u};
+  std::unique_ptr<VtNativePages> _native_pages;
+  std::vector<VtTileFormat> prepare_native_formats();
+  void warm_native_pages();
   std::uint64_t _decode_use_seq{0u};
   bool _eager_fallback_uploaded{false};
   VirtualTextureCacheStats _stats{};
+  std::uint32_t _demand_id_limit{};
+  // Updated on submission only. Bytes exclude secondary bits and slot epochs.
+  std::uint64_t _wf_collects{}, _wf_id_collects{}, _wf_collect_frames{};
+  std::uint64_t _wf_dense_bytes{}, _wf_demand_bytes{};
+  VtAuxPairs _aux_pairs;
+  std::uint32_t _aux_pair_words{};
+  std::uint64_t _aux_collects{}, _aux_pair_collects{}, _aux_pair_pages{}, _aux_pair_overflows{};
+  std::uint64_t _aux_dense_bytes{}, _aux_demand_bytes{};
+  // Synchronous service only. The asynchronous worker has its own timeline.
+  std::uint64_t _sync_admissions{}, _sync_hint_scans{};
+  double _sync_hint_ms{}, _sync_rank_ms{}, _sync_aux_hint_ms{}, _sync_aux_rank_ms{};
   std::unique_ptr<VtProfileRecorder> _profiler;
   bool _timeline_active{false};
   mutable bool _timeline_labels_registered{false};
@@ -722,6 +756,22 @@ struct VirtualTextureCache::Impl final {
   void bg_decode_worker_loop() noexcept;
   void ensure_bg_decode_workers_started() noexcept;
   void stop_bg_decode_workers() noexcept;
+  [[nodiscard]] bool can_page_native(const SourceImageEntry &s) const noexcept {
+    return s.probed_info.native_mip_count > 1u && !s.is_ptex && !s.force_direct &&
+           !s.decoded && !s.load_failed && s.encoded_data.empty() && !s.source_path.empty() &&
+           s.width == s.probed_info.width && s.height == s.probed_info.height &&
+           _options.prepack_mode == LuisaVirtualTexturePrepackMode::off &&
+           (_compression_mode == LuisaVirtualTextureCompressionMode::off ||
+            _compression_mode == LuisaVirtualTextureCompressionMode::bc7) &&
+           luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+  }
+  [[nodiscard]] static bool native_page_source(const SourceImageEntry &s) noexcept {
+    return s.sparse_native;
+  }
+  [[nodiscard]] bool regular_pack_enabled() const noexcept {
+    return _native_pages && _options.pack_regular_images &&
+           (_native_pages->writing() || _native_pages->indexed());
+  }
   void enqueue_bg_decode(std::uint32_t source_index) noexcept;
 
   void ensure_async_worker_started() noexcept;
@@ -781,7 +831,9 @@ struct VirtualTextureCache::Impl final {
       std::vector<std::vector<MissCandidate>> &pool_misses,
       std::vector<std::vector<MissCandidate>> &pool_sec_misses,
       bool track_inflight_deps = false,
-      std::uint32_t *dep_slot_mask_out = nullptr) const noexcept;
+      std::uint32_t *dep_slot_mask_out = nullptr,
+      std::span<const std::uint32_t> ordered_ids = {},
+      const VtAuxPairs *aux_pairs = nullptr) const noexcept;
 
   void compute_active_source_hints(
       bool is_aux,
@@ -843,7 +895,8 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::Stream &stream,
       MissSource source,
       luisa::compute::CommandList *wavefront_cmd = nullptr,
-      const ServiceProfileContext *prof_ctx = nullptr) noexcept;
+      const ServiceProfileContext *prof_ctx = nullptr,
+      std::uint32_t demand_id_count = 0u) noexcept;
   void register_timeline_labels_if_active() const noexcept;
   [[nodiscard]] std::uint64_t query_timeline_submit_seq() const noexcept;
   struct SourceMipView {
@@ -886,13 +939,13 @@ struct VirtualTextureCache::Impl final {
     return {};
   }
 
-  void record_tile_loaded_stats(std::uint32_t page_id,
-                                std::uint32_t tile_bytes) noexcept {
+  void record_tile_loaded_stats(std::uint32_t page_id, PoolRuntime &pool) noexcept {
     if (page_id >= _pages.size()) {
       return;
     }
     ++_stats.tiles_loaded;
-    _stats.bytes_loaded_total += tile_bytes;
+    ++pool.pages_loaded;
+    _stats.bytes_loaded_total += pool.config.tile_bytes;
     const std::uint32_t mip = _pages[page_id].mip_level;
     if (mip < _stats.tiles_loaded_per_mip.size()) {
       ++_stats.tiles_loaded_per_mip[mip];
@@ -901,6 +954,7 @@ struct VirtualTextureCache::Impl final {
       if (_page_ever_loaded[page_id] == 0u) {
         _page_ever_loaded[page_id] = 1u;
         ++_stats.unique_pages_loaded;
+        ++pool.unique_pages_loaded;
         if (mip < _stats.unique_pages_per_mip.size()) {
           ++_stats.unique_pages_per_mip[mip];
         }
@@ -926,7 +980,8 @@ struct VirtualTextureCache::Impl final {
   void decode_source_on_demand(std::uint32_t source_index) noexcept;
   void trim_host_decoded_cache(std::uint32_t protect_source_index) noexcept;
   void trim_host_decoded_cache(
-      std::span<const std::uint32_t> protected_sources) noexcept;
+      std::span<const std::uint32_t> protected_sources,
+      std::uint64_t incoming_bytes = 0u) noexcept;
   void apply_decoded_source_payload(
       SourceImageEntry &src,
       DecodedSourcePayload &&payload) noexcept;
@@ -939,17 +994,20 @@ struct VirtualTextureCache::Impl final {
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
+      bool has_ranges,
       luisa::string_view name) noexcept;
   [[nodiscard]] static SampleCallable record_linear_any_ext_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
+      bool has_ranges,
       luisa::string_view name) noexcept;
   [[nodiscard]] static SampleCallable record_general_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      bool has_ranges) noexcept;
   [[nodiscard]] static PreflightDemandCallable
   record_preflight_demand_callable(
       std::uint32_t logical_tile_size,
@@ -959,7 +1017,8 @@ struct VirtualTextureCache::Impl final {
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
       bool linear_repeat_only,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      bool has_ranges) noexcept;
   [[nodiscard]] static PreflightMipDemandCallable
   record_preflight_mip_demand_callable(
       std::uint32_t logical_tile_size,
@@ -1145,6 +1204,10 @@ struct VirtualTextureCache::Impl final {
   }
   void service_aux_misses(luisa::compute::Stream &stream) noexcept;
   void service_bitset_misses(luisa::compute::Stream &stream) noexcept;
+  [[nodiscard]] std::uint32_t encode_wavefront_demand(
+      luisa::compute::CommandList &cmd,
+      const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx,
+      const CollectShader &collect_shader) noexcept;
   void dispatch_wavefront_collect(
       const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx,
       const CollectShader &collect_shader) noexcept;

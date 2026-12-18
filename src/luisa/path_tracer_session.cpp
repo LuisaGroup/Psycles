@@ -18,6 +18,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -337,8 +338,21 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           $case (static_cast<std::uint32_t>(PassKind::sample_count)) {
             value = make_float4(cast<float>(samples));
           };
+          $case (static_cast<std::uint32_t>(PassKind::depth)) {
+            Float z;
+            if (optional_light_passes()) {
+              // Resolve uses a window-global index, including chunked reads.
+              // Select both indices before fetching to avoid speculative OOB.
+              const auto packed = diagnostic_aovs.size() <= combined.size();
+              const auto slot = select(i * 2u, i >> 2u, packed);
+              z = diagnostic_aovs.read(slot)[select(3u, i & 3u, packed)];
+            } else {
+              z = diagnostic_aovs.read(i * 2u).w;
+            }
+            value = make_float4(select(z, 1.0e10f, z == 0.0f), 0.0f, 0.0f, 0.0f);
+          };
           $case (static_cast<std::uint32_t>(PassKind::geometric_normal)) {
-            value = diagnostic_aovs.read(i * 2u + 0u) * inv_denominator;
+            value = make_float4(diagnostic_aovs.read(i * 2u).xyz() * inv_denominator, 1.0f);
           };
           $case (static_cast<std::uint32_t>(PassKind::object_id)) {
             value = diagnostic_aovs.read(i * 2u + 1u) * inv_denominator;
@@ -389,7 +403,6 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         const auto i = dispatch_x();
         const auto stride = luisa::compute::dispatch_size().x;
         const auto zero4 = make_float4(0.0f);
-
         clear_linear_buffer(
             combined, luisa::compute::min(pixel_count, combined.size()),
             i, stride, zero4);
@@ -417,21 +430,23 @@ compile_film_pass_accessor(luisa::compute::Device &device,
               pixel_count * light_pass_buffer_count, light_passes.size());
           clear_linear_buffer(light_passes, total, i, stride, zero4);
         });
-        clear_linear_buffer(
-            volume_guiding_raw,
-            luisa::compute::min(pixel_count * volume_guiding::raw_pixel_stride,
-                                volume_guiding_raw.size()),
-            i, stride, zero4);
-        clear_linear_buffer(
-            volume_guiding_denoised,
-            luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
-                                volume_guiding_denoised.size()),
-            i, stride, 0u);
-        clear_linear_buffer(
-            volume_guiding_intermediate,
-            luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
-                                volume_guiding_intermediate.size()),
-            i, stride, 0u);
+        with_optional_storage(volume_guiding_raw, [&] {
+          clear_linear_buffer(
+              volume_guiding_raw,
+              luisa::compute::min(pixel_count * volume_guiding::raw_pixel_stride,
+                                  volume_guiding_raw.size()),
+              i, stride, zero4);
+          clear_linear_buffer(
+              volume_guiding_denoised,
+              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+                                  volume_guiding_denoised.size()),
+              i, stride, 0u);
+          clear_linear_buffer(
+              volume_guiding_intermediate,
+              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+                                  volume_guiding_intermediate.size()),
+              i, stride, 0u);
+        });
         clear_linear_buffer(
             path_trace, luisa::compute::min(path_trace_count, path_trace.size()),
             i, stride, zero4);
@@ -739,8 +754,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
     return false;
   }
-  // The resolve kernel may read albedo for diffuse passes. A compact film may
-  // only dispatch its Combined branch, including after a session reset.
+  // Recheck dependencies at resolve time, including after a session reset.
+  // A diffuse light pass reads the albedo denominator.
   const auto required_slots = normal_albedo_slots(count, true, _settings.passes);
   if (_normal.size() < required_slots || _albedo.size() < required_slots) {
     return false;
@@ -762,7 +777,15 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
             << _sample_mismatch_flag.copy_to(luisa::span{&mismatch, 1u})
             << synchronize();
     if (mismatch != 0u) {
+      LUISA_WARNING("Film sample count verification failed (expected {}).", _rendered_samples);
       return false;
+    }
+    // Report the result of the existing per-pixel check without copying
+    // the sample-count image or adding a second synchronization point.
+    if (const auto *audit = std::getenv("PSYCLES_SAMPLE_AUDIT");
+        audit && std::string_view{audit} == "1") {
+      LUISA_INFO("Film audit: expected={} pixels={} mismatched=0 missing=0 extra=0",
+                 _rendered_samples, count);
     }
   }
 
@@ -881,21 +904,23 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _scene->device.impl()->query("timeline_mark:sobol_ready"));
   }
   LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
-  const auto batches = _integrator->plan_sample_batches(
+  auto batches = _integrator->plan_sample_batches(
       static_cast<std::uint32_t>(sample_begin), samples.count,
       _rendered_samples, samples.total, _volume_guiding_filter != nullptr);
   if (batches.empty()) {
     return false;
   }
+  // Use the whole render's sampling density, independent of the batch and
+  // tile schedule. Never accumulate the scale across progressive calls.
+  _kernel_parameters.camera_differential_scale =
+      _settings.sample_scaled_differentials
+          ? 1.0f / std::sqrt(static_cast<float>(samples.total))
+          : 1.0f;
   std::uint32_t actual_path_dispatches = 0u;
   std::uint32_t actual_vspg_dispatches = 0u;
   std::vector<std::uint32_t> batch_counts_log;
   const auto total_pixels = pixel_count();
   const auto light_count = _light_passes.size();
-  const auto volume_raw_count =
-      total_pixels * volume_guiding::raw_pixel_stride;
-  const auto volume_denoised_count =
-      total_pixels * volume_guiding::denoised_pixel_stride;
   if (_scene && _scene->virtual_texture_cache &&
       _scene->virtual_texture_cache->has_fatal_error()) {
     LUISA_WARNING("VirtualTextureCache fatal error: {}",
@@ -908,7 +933,13 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   if (_scene && _scene->curve_profile) {
     curve_counts.resize(_scene->curve_profile->size());
   }
-  for (const auto &batch : batches) {
+  auto pending = std::span{batches};
+  while (!pending.empty()) {
+    const auto next = PixelSampleDispatchPlan::take_batch(pending, total_pixels);
+    if (!next) {
+      return false;
+    }
+    const auto &batch = *next;
     std::chrono::steady_clock::time_point batch_begin;
     if (profile_partition) {
       partition->begin_dispatch_telemetry(_stream, batch.first, batch.count,
@@ -934,10 +965,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
             .albedo = _albedo.view(),
             .light_passes = _light_passes.view(0u, light_count),
             .sample_count = _sample_count.view(0u, total_pixels),
-            .volume_guiding_raw =
-                _volume_guiding_raw.view(0u, volume_raw_count),
-            .volume_guiding_denoised =
-                _volume_guiding_denoised.view(0u, volume_denoised_count),
+            .volume_guiding_raw = _volume_guiding_raw.view(),
+            .volume_guiding_denoised = _volume_guiding_denoised.view(),
             .path_trace = _path_trace.view(),
             .diagnostic_aovs = _diagnostic_aovs.view(
                 0u, _allocated_diagnostic_aov_slots),

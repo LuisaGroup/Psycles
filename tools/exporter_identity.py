@@ -20,6 +20,7 @@ _SEMANTIC_SOURCES = (
     "blender_build_identity.py",
     "blender_particle_hair.py",
     "blender_image_export.py",
+    "blender_instance_stream.py",
     "cycles_hash.py",
     "exporter_identity.py",
 )

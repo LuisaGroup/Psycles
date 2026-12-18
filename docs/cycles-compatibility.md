@@ -22,7 +22,9 @@ For post-merge benchmark verification across `hip`, `dx`, `vk-xir`, `fallback`, 
 ### Geometry & Textures
 
 - Static triangle meshes with corner/point/face attributes, explicit tangent/normal spaces, and displaced mesh generation (`path_tracer_displacement_scene.cpp`).
-- Static ribbon curves (packed segment indices + containing curve attributes).
+- Static ribbon, round cubic and round linear curves with per-strand attributes.
+- The USD frontend supports linear, cubic Bezier, B-spline and Catmull-Rom BasisCurves with open and periodic topology. Bezier segments retain the authored handles in the scene and use equivalent cardinal controls at upload. Vertex attributes follow the basis. Varying widths, UVs and normals interpolate between segment boundaries and reuse the first sample at a periodic seam. Widths are diameters, including zero tips. A valid authored orientation selects the ribbon path. Pinned wrap and general rational NURBS remain unsupported.
+  The USD frontend can also supply orientation normals for ribbons.
 - **Procedural & Image Textures:** Noise, Voronoi F1/Smooth F1/Distance-to-Edge/N-Sphere, Wave, Gradient, Checker, Brick, Magic, Gabor, White Noise, Radial Tiling (`NODE_RADIAL_TILING`), Nishita & Hosek-Wilkie sky nodes, IES profiles, color ramps, RGB/vector/float curves, bump/normal maps, packed/external images (including Cycles missing-image error color vs unassigned socket distinction).
 
 ### Passes, Sampling & EXR Output
@@ -54,7 +56,7 @@ For post-merge benchmark verification across `hip`, `dx`, `vk-xir`, `fallback`, 
   *(All 104 other opcodes in `src/luisa/cycles_svm.cpp` — including `NODE_OSL_SCRIPT`, `NODE_BEVEL`, `NODE_AMBIENT_OCCLUSION`, and `NODE_RADIAL_TILING` — have AST/device handlers.)*
 - **Unadmitted Features:**
   - OpenVDB / `VolumeGridDesc` sparse external volume grids (volumes currently admit procedural/SVM density fields)
-  - Deforming / rigid object motion blur and non-ribbon curve shapes / point clouds
+  - Deforming / rigid object motion blur and point clouds
 
 ---
 

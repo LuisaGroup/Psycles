@@ -16,6 +16,13 @@
 
 namespace psycles::frontend_usd {
 
+enum class UsdMaterialPurpose : std::uint8_t { all, preview, full };
+
+struct UsdCurveUvPair {
+    std::string u;
+    std::string v;
+};
+
 struct UsdLoadOptions {
     bool include_point_instancers{false};
     bool include_curves{false};
@@ -57,6 +64,25 @@ struct UsdLoadOptions {
     std::uint32_t pi_partition_max_cells{256u};
     std::uint32_t pi_partition_max_insts_per_cell{393216u};
     std::uint32_t pi_partition_page_records{};
+    UsdMaterialPurpose material_purpose{UsdMaterialPurpose::all};
+    // Only affects the primary ray on unmarked finite analytic lights.
+    bool default_light_camera_visibility{true};
+    std::optional<double> time_code;
+    bool enable_depth_of_field{true};
+    contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
+    bool multiply_baked_occlusion{false};
+    // Display width / height including pixel aspect, independent of a crop.
+    // When set, expand the aperture to retain the entire authored camera gate.
+    std::optional<double> camera_fit_aspect;
+    // Opt in to supported lens metadata on the composed USD camera.
+    bool use_authored_camera_model{false};
+    // Explicit source for missing curve st. Never supersedes an authored st.
+    std::optional<UsdCurveUvPair> curve_uv_pair;
+    // Optional limit-surface tessellation. Pixel spacing uses the entire film.
+    bool adaptive_subdivision{false};
+    std::uint32_t film_width{};
+    std::uint32_t film_height{};
+    float subdivision_pixel_error{0.5f};
 };
 
 struct UsdReconcilePiEntry {
@@ -204,7 +230,9 @@ public:
     const std::filesystem::path &usd_path,
     std::string_view element_filter,
     std::ostream &out,
-    std::string *error = nullptr);
+    std::string *error = nullptr,
+    UsdMaterialPurpose material_purpose = UsdMaterialPurpose::all,
+    std::optional<double> time_code = std::nullopt);
 
 [[nodiscard]] bool inspect_ptex_file(
     const std::filesystem::path &ptex_path,

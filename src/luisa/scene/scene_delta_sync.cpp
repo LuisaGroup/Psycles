@@ -1,6 +1,7 @@
 #include "scene_upload_internal.h"
 
 #include "../cycles_shader_identity.h"
+#include "../ooc_instance_partition_cache.h"
 #include "../path_tracer_analytic_light_scene.h"
 #include "../path_tracer_cycles_svm_scene.h"
 #include "../path_tracer_environment.h"
@@ -256,6 +257,9 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         _data->curve_geometries.clear();
 
         *_data = std::move(*compiled.data);
+        if (_data->has_shadow_links && _data->ooc_instance_partition_cache) {
+            _data->ooc_instance_partition_cache->bind_shadow_scene(_data);
+        }
         *_delta_state = std::move(*compiled.delta_state);
 
         fallback.updated = true;
@@ -282,6 +286,14 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         contract::change_bit(contract::SceneChange::geometry) |
         contract::change_bit(contract::SceneChange::world) |
         contract::change_bit(contract::SceneChange::images);
+
+    if ((change_mask & inst_bit) &&
+        (_data->light_link_table ||
+         std::any_of(snapshot.instances.begin(), snapshot.instances.end(), [](const auto &it) {
+             return static_cast<bool>(it.second.light_links);
+         }))) {
+        return structural_fallback();
+    }
 
     if ((change_mask & structural_bits) != 0u || change_mask == 0u ||
         snapshot.partitioned_instances != nullptr ||
@@ -325,17 +337,17 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             InstanceDeltaRecord *record{};
         };
         std::vector<PendingTransformUpdate> updates;
+        auto record = _delta_state->instances.begin();
         for (const auto &[id, instance] : snapshot.instances) {
             if (!instance.motion.empty() ||
                 (instance.visibility_mask != ~std::uint32_t{0u} &&
                  instance.visibility_mask > 0xffu)) {
                 return structural_fallback();
             }
-            const auto rec_iter = _delta_state->instances.find(id);
-            if (rec_iter == _delta_state->instances.end()) {
+            if (record->first != id) {
                 return structural_fallback();
             }
-            auto &rec = rec_iter->second;
+            auto &rec = (record++)->second;
             if (instance.geometry != rec.geometry_id ||
                 instance.material_overrides != rec.material_overrides ||
                 instance.visibility_mask != rec.visibility_mask ||
@@ -355,7 +367,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
                     rec.in_subsurface ||
                     rec.in_ao_local ||
                     rec.in_volume ||
-                    !_data->instance_id_to_accel_index.contains(id.value)) {
+                    rec.accel_index >= _data->accel.size()) {
                     return structural_fallback();
                 }
                 updates.push_back(PendingTransformUpdate{
@@ -391,21 +403,17 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             }
             if (updated_objects && _data->cycles_svm &&
                 _data->cycles_svm->objects) {
-                const auto &obj_img = _data->cycles_svm->objects->image;
-                stream << _data->cycles_svm->objects->object_buffer.copy_from(
-                              luisa::span{obj_img.objects})
-                       << _data->cycles_svm->objects->object_flag_buffer
-                              .copy_from(luisa::span{obj_img.object_flags});
+                _data->cycles_svm->objects->update_objects(stream);
             }
             if (updated_instances &&
                 _data->instance_buffer.size() ==
                     _delta_state->instance_gpu.size()) {
-                stream << _data->instance_buffer.copy_from(
-                    luisa::span{_delta_state->instance_gpu});
+                const auto &records = _delta_state->instance_gpu;
+                write_shading_instances(*_data, stream,
+                    {records.data(), records.size()}, _delta_state->instances_mapped);
             }
-            stream << _data->accel.build(
-                          luisa::compute::Accel::BuildRequest::PREFER_UPDATE)
-                   << luisa::compute::synchronize();
+            _data->accel.build_all(stream, luisa::compute::Accel::BuildRequest::PREFER_UPDATE);
+            stream << luisa::compute::synchronize();
             ++_data->tlas_build_count;
             result.tlas_rebuilt = true;
         }
@@ -419,6 +427,15 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
 
     // Fast Path C: Analytic lights update in place.
     if (change_mask == light_bit) {
+        // These optional tables are specialized away when unused. Turning
+        // shadows off also introduces a column in the blocker table.
+        if (_data->light_link_table || _data->light_contributions ||
+            std::any_of(snapshot.lights.begin(), snapshot.lights.end(), [](const auto &it) {
+                return !it.second.cast_shadow || it.second.diffuse != 1.f ||
+                       it.second.specular != 1.f;
+            })) {
+            return structural_fallback();
+        }
         if (!_data->cycles_svm) {
             return structural_fallback();
         }
@@ -540,11 +557,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
                         light.transform);
                 }
             }
-            const auto &obj_img = _data->cycles_svm->objects->image;
-            stream << _data->cycles_svm->objects->object_buffer.copy_from(
-                          luisa::span{obj_img.objects})
-                   << _data->cycles_svm->objects->object_flag_buffer.copy_from(
-                          luisa::span{obj_img.object_flags});
+            _data->cycles_svm->objects->update_objects(stream);
         }
         auto emissive_triangles_upload = _delta_state->emissive_triangles;
         auto emissive_triangle_geometries_upload =

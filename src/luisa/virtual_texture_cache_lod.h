@@ -205,7 +205,11 @@ struct VtMipSelection {
   auto apply_extend = [&] {
     const auto safe_c = dsl::ite(coord == coord, coord, 0.0f);
     const auto clamped_raw = dsl::clamp(safe_c, -2.0f, 3.0f) * extent_f;
-    return dsl::clamp(clamped_raw, -1.5f, extent_f + 1.5f);
+    // For a nearest/bilinear tap the edge texel itself exactly represents
+    // all clamped samples. Keep the guard for taps across internal pages.
+    // Cubic reconstruction uses a wider support and a synthesized guard.
+    const Float lo = dyn_interp ? dsl::ite(*dyn_interp > 1u, -1.5f, 0.5f) : Float(0.5f);
+    return dsl::clamp(clamped_raw, lo, extent_f - lo);
   };
   auto apply_mirror = [&] {
     const auto f = coord - 2.0f * dsl::floor(coord * 0.5f);

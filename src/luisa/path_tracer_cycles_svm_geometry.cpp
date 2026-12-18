@@ -4,6 +4,7 @@
 #include "path_tracer_scene_geometry.h"
 
 #include "cycles_shader_identity.h"
+#include "detail/curve_bezier_controls.h"
 #include "path_tracer_generated_coordinates.h"
 #include "virtual_texture_cache.h"
 
@@ -521,6 +522,44 @@ template <typename Geometry>
     }
   }
 
+  if (geometry.refinement) {
+    // P/N, UV and the smooth frame live in the refinement pages. Register
+    // typed descriptors, with no linear extent and no duplicate cage data.
+    // The common attribute resolver still selects by shader request.
+    if (static_transform || mesh_uses_ptex || !geometry.generated.values.empty()) {
+      diagnostic = "Incompatible indexed surface attributes on " + geometry.name;
+      return {};
+    }
+    input.vertex_count = input.primitive_count = input.corner_count = 0;
+    input.primitive_offset = 0;
+    const auto field = [&](AttributeStandard id, AttributeElement element, NodeAttributeType type,
+                           GeometryAttributePayload data) {
+      input.attributes.emplace_back(GeometryAttributeSource{
+          .standard = id, .named_id = std::nullopt, .element = element,
+          .type = type, .payload = std::move(data)});
+    };
+    field(ATTR_STD_POSITION, ATTR_ELEMENT_VERTEX, NODE_ATTR_FLOAT3, std::vector<packed_float3>{});
+    field(ATTR_STD_VERTEX_NORMAL, ATTR_ELEMENT_VERTEX_NORMAL, NODE_ATTR_FLOAT3, std::vector<packed_normal>{});
+    field(ATTR_STD_UV, ATTR_ELEMENT_VERTEX, NODE_ATTR_FLOAT2, std::vector<packed_float2>{});
+    for (const auto id : {ATTR_STD_UV_TANGENT, ATTR_STD_UV_TANGENT_UNDISPLACED, ATTR_STD_GENERATED}) {
+      field(id, ATTR_ELEMENT_VERTEX, NODE_ATTR_FLOAT3, std::vector<packed_float3>{});
+    }
+    for (const auto id : {ATTR_STD_UV_TANGENT_SIGN, ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED}) {
+      field(id, ATTR_ELEMENT_VERTEX, NODE_ATTR_FLOAT, std::vector<float>{});
+    }
+    if (requests_attribute(input, ATTR_STD_GENERATED_TRANSFORM)) {
+      Mat4f mapping{};
+      for (unsigned col = 0; col < 4; ++col) {
+        for (unsigned row = 0; row < 4; ++row) {
+          mapping.elements[4 * col + row] = upload.generated_transform[col][row];
+        }
+      }
+      field(ATTR_STD_GENERATED_TRANSFORM, ATTR_ELEMENT_MESH, NODE_ATTR_MATRIX,
+            std::vector<PackedTransform>{pack_transform(mapping)});
+    }
+    return input;
+  }
+
   if (static_transform != nullptr) {
     if (upload.cycles_intersection_positions.size() !=
         upload.positions.size()) {
@@ -1008,12 +1047,20 @@ template <typename Geometry>
                                  diagnostic)) {
     return {};
   }
+  const auto curve_values = [&](const auto &source, auto convert, bool cubic = true) {
+    using T = decltype(convert(source.front()));
+    auto payload = convert_values<T>(source, convert);
+    if (cubic && geometry.basis == contract::CurveBasis::bezier_spans) {
+      bezier_to_cardinal(payload);
+    }
+    return payload;
+  };
   input.attributes.emplace_back(GeometryAttributeSource{
       .standard = ATTR_STD_POSITION,
       .named_id = std::nullopt,
       .element = ATTR_ELEMENT_CURVE_KEY,
       .type = NODE_ATTR_FLOAT3,
-      .payload = convert_values<packed_float3>(geometry.keys, [](Vec4f value) {
+      .payload = curve_values(geometry.keys, [](Vec4f value) {
         return packed_float3{value.x, value.y, value.z};
       })});
   input.attributes.emplace_back(GeometryAttributeSource{
@@ -1021,8 +1068,7 @@ template <typename Geometry>
       .named_id = std::nullopt,
       .element = ATTR_ELEMENT_CURVE_KEY,
       .type = NODE_ATTR_FLOAT,
-      .payload = convert_values<float>(geometry.keys,
-                                       [](Vec4f value) { return value.w; })});
+      .payload = curve_values(geometry.keys, [](Vec4f value) { return value.w; })});
   if (geometry.default_uv_layer) {
     const auto uv = geometry.uv_layers.find(*geometry.default_uv_layer);
     if (uv != geometry.uv_layers.end()) {
@@ -1034,6 +1080,31 @@ template <typename Geometry>
           .payload = convert_values<packed_float2>(
               uv->second, [](Vec2f value) { return pack(value); })});
     }
+  }
+  for (const auto &[name, layer] : geometry.key_uv_layers) {
+    const bool active = geometry.default_uv_layer == name;
+    const auto named = named_ids.find(name);
+    const bool named_used = named != named_ids.end() &&
+                            requests_attribute(input, named->second);
+    if (!named_used && !(active && requests_attribute(input, ATTR_STD_UV))) {
+      continue;
+    }
+    auto element = ATTR_ELEMENT_CURVE_KEY;
+    const bool cubic = layer.interpolation == contract::CurveKeyUvLayer::Interpolation::basis &&
+                       geometry.basis != contract::CurveBasis::linear &&
+                       geometry.shape != contract::CurveShape::thick_linear;
+    if (cubic) {
+      const auto qualifier = contract::curve_basis_is_bspline(geometry.basis)
+                                 ? ATTR_ELEMENT_IS_BSPLINE
+                                 : ATTR_ELEMENT_IS_CATMULL_ROM;
+      element = static_cast<AttributeElement>(element | qualifier);
+    }
+    input.attributes.emplace_back(GeometryAttributeSource{
+        .standard = active ? ATTR_STD_UV : ATTR_STD_NONE,
+        .named_id = named_used ? std::optional{named->second} : std::nullopt,
+        .element = element,
+        .type = NODE_ATTR_FLOAT2,
+        .payload = curve_values(layer.values, [](Vec2f value) { return pack(value); }, cubic)});
   }
   if (!geometry.intercept.empty()) {
     input.attributes.emplace_back(
@@ -1424,6 +1495,39 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   result.attributes = build_geometry_attribute_table(inputs);
   if (!result.attributes.valid) {
     return reject(result.attributes.diagnostic);
+  }
+
+  // Indexed virtual vertices already include their prototype's global base.
+  // The evaluator splits UV seams after smoothing. Each field shares that
+  // vertex index and needs no extra offset, including the two normal fetches.
+  for (const auto &[id, mesh] : snapshot.geometries) {
+    if (!mesh.refinement) { continue; }
+    auto &table = result.attributes;
+    auto &record = table.geometries.at(result.attribute_geometry_indices.at(id));
+    record.position_offset = 0;
+    record.normal_offset = 0;
+    for (std::size_t a = record.attribute_map_offset; a < table.attribute_map.size(); a += ATTR_PRIM_TYPES) {
+      auto &entry = table.attribute_map[a];
+      if (entry.id == ATTR_STD_NONE) { break; }
+      if (entry.element == ATTR_ELEMENT_NONE || entry.element == ATTR_ELEMENT_MESH) { continue; }
+      if (entry.id == ATTR_STD_POSITION || entry.id == ATTR_STD_VERTEX_NORMAL) {
+        entry.offset = 0;
+      } else if (entry.id == ATTR_STD_GENERATED) {
+        // A tagged nonnegative vertex plus INT_MIN selects the generated
+        // field in the signed fetch offset without growing the vertex array.
+        entry.element = ATTR_ELEMENT_VERTEX;
+        entry.offset = std::numeric_limits<std::int32_t>::min();
+      } else if (entry.id == ATTR_STD_UV || entry.id == ATTR_STD_UV_TANGENT ||
+                 entry.id == ATTR_STD_UV_TANGENT_SIGN ||
+                 entry.id == ATTR_STD_UV_TANGENT_UNDISPLACED ||
+                 entry.id == ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED) {
+        entry.element = ATTR_ELEMENT_VERTEX;
+        entry.offset = 0;
+      } else {
+        return reject("Unsupported indexed surface attribute " + std::to_string(entry.id) +
+                      " on " + mesh.name);
+      }
+    }
   }
 
   const auto triangle_begin = Clock::now();

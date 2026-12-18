@@ -74,6 +74,16 @@ void test_curve_transaction_validation_is_atomic() {
     expect(!scene.apply(invalid_uv).committed,
            "mismatched curve-domain UV layer was accepted");
 
+    auto partial = valid_curve();
+    partial.basis = CurveBasis::bezier_spans;
+    partial.keys.resize(7u);
+    partial.intercept.clear();
+    SceneDelta invalid_spans{.base_revision = 1u, .commands = {}};
+    invalid_spans.commands.emplace_back(UpsertCurveGeometry{
+        .id = GeometryId{5u}, .value = std::move(partial)});
+    expect(!scene.apply(invalid_spans).committed,
+           "incomplete independent Bezier span was accepted");
+
     auto missing_default = valid_curve();
     missing_default.name = "Missing Default UV Hair";
     missing_default.default_uv_layer = "AbsentUV";

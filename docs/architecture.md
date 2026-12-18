@@ -26,7 +26,7 @@ All material evaluation consumers — **surface, background, light emission (inc
 
 - **Contracts (`include/psycles/contract/`):**
   - Immutable `SceneSnapshot` produced from atomic `SceneDelta` updates with stable resource IDs (never raw Luisa handles or GPU pointers).
-  - Typed `ShaderGraph` (`surface`, `volume`, `displacement` roots plus bump projection), domain-aware mesh attributes (`point`, `corner`, `face`), ribbon curves, and `RenderSettings` (`PixelWindow` region render, plugin configs, caustics settings).
+  - Typed `ShaderGraph` (`surface`, `volume`, `displacement` roots plus bump projection), domain-aware mesh attributes (`point`, `corner`, `face`), ribbon and round curves, and `RenderSettings` (`PixelWindow` region render, plugin configs, caustics settings).
 - **Blender Adapter & C API v2 (`src/adapter/`, `src/blender_bridge/`, `blender_addon/psycles/`):**
   - Preserves Blender node sockets, defaults, node-group recursion, mapping transforms, and light/world trees. Explicit diagnostics report unsupported nodes/sockets cleanly.
   - `PsyclesRenderParams` exposes `spectrum_model`, `sampler_model`, `caustics_method`, `sms_unbiased`, and `sms_max_trials`; `psycles_session_update_camera` enables fast camera-only viewport re-renders.
@@ -43,7 +43,7 @@ All material evaluation consumers — **surface, background, light emission (inc
   - `BOTH` displacement shaders emit bump prefix evaluation (`P` + derivative save/restore with updated shading normal `N`) falling through cleanly into the surface SVM stream.
   - Emits both linear word streams (for `BytecodeVmTranslator`) and structured `SvmBlockIr` (for `DirectJitTranslator`), alongside `ShaderEntryUsage` per-domain opcode/stack/noise bounds.
 - **Scene Upload & Binding (`src/luisa/path_tracer_scene*.cpp`, `src/luisa/path_tracer_cycles_svm_*.cpp`):**
-  - Translates static meshes (with true native SVM displacement prepass in `path_tracer_displacement_scene.cpp`), ribbon curves, `KernelObject` transforms/flags, `KernelShader` closure/emission metadata, and texture/attribute heap bindings.
+  - Translates static meshes (with true native SVM displacement prepass in `path_tracer_displacement_scene.cpp`), ribbon and round curves, `KernelObject` transforms/flags, `KernelShader` closure/emission metadata, and texture/attribute heap bindings.
   - `PathCyclesSvmKernelGlobals` supplies lazy transform and triangle/curve attribute lookups directly from device buffers without eager per-hit vertex expansion.
 - **Volume Execution (`src/luisa/path_tracer_volume_*.cpp`, `src/luisa/volume_*.cpp`):**
   - Ordered volume stack tracking up to 8 active phases sharing a unified closure allocator.

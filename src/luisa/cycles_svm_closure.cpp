@@ -30,6 +30,10 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace layout = detail::closure_layout;
 
+// Slot 0 cannot be an extra because the owning closure is allocated first.
+// Keep its index in the unused tail of the native 80-byte Chiang slot.
+static constexpr auto chiang_tint_slot = layout::ChiangHairBSDF_sizeof;
+static_assert(chiang_tint_slot + sizeof(std::uint32_t) <= layout::ShaderClosure_sizeof);
 static constexpr auto closure_vec4s = layout::ShaderClosure_sizeof / 16u;
 static_assert(layout::ShaderClosure_sizeof % 16u == 0u);
 
@@ -310,7 +314,9 @@ Bool ClosurePool::allocate_extra(const Allocation &owner,
   $if(owner.valid) {
     $if(slot_count <= _left) {
       _left -= slot_count;
-      if (payload == ExtraPayload::huang_hair) {
+      if (payload == ExtraPayload::chiang_tints) {
+        store_word(owner.index, chiang_tint_slot, _count + _left);
+      } else if (payload == ExtraPayload::huang_hair) {
         store_word(owner.index, layout::HuangHairBSDF_extra, _count + _left);
       } else {
         static_assert(layout::MicrofacetBsdf_fresnel_type == 48u &&
@@ -473,6 +479,15 @@ void ClosurePool::set_chiang_hair_param(Expr<std::uint32_t> index,
   store_float(index, layout::ChiangHairBSDF_eta, param.eta);
   store_float(index, layout::ChiangHairBSDF_m0_roughness, param.m0_roughness);
   store_float(index, layout::ChiangHairBSDF_h, param.h);
+  store_word(index, chiang_tint_slot, param.tint_slot);
+}
+
+void ClosurePool::set_chiang_hair_tints(Expr<std::uint32_t> index,
+                                        const ChiangHairTints &tints) noexcept {
+  const auto slot = load_word(index, chiang_tint_slot);
+  store_float3(slot, 0u, tints.reflection);
+  store_float3(slot, 16u, tints.transmission);
+  store_float3(slot, 32u, tints.secondary);
 }
 
 void ClosurePool::set_huang_hair(Expr<std::uint32_t> index,
@@ -697,6 +712,13 @@ HairClosure ClosurePool::hair(Expr<std::uint32_t> index) const noexcept {
 
 ChiangHairClosure
 ClosurePool::chiang_hair(Expr<std::uint32_t> index) const noexcept {
+  const auto slot = load_word(index, chiang_tint_slot);
+  ChiangHairTints tints{make_float3(1.f), make_float3(1.f), make_float3(1.f)};
+  $if(slot != 0u) {
+    tints.reflection = load_float3(slot, 0u);
+    tints.transmission = load_float3(slot, 16u);
+    tints.secondary = load_float3(slot, 32u);
+  };
   return {.common = common(index),
           .param = {.sigma = load_float3(index, layout::ChiangHairBSDF_sigma),
                     .v = load_float(index, layout::ChiangHairBSDF_v),
@@ -705,7 +727,9 @@ ClosurePool::chiang_hair(Expr<std::uint32_t> index) const noexcept {
                     .eta = load_float(index, layout::ChiangHairBSDF_eta),
                     .m0_roughness =
                         load_float(index, layout::ChiangHairBSDF_m0_roughness),
-                    .h = load_float(index, layout::ChiangHairBSDF_h)}};
+                    .h = load_float(index, layout::ChiangHairBSDF_h),
+                    .tint_slot = slot},
+          .tints = tints};
 }
 
 HuangHairClosure

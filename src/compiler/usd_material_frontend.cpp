@@ -525,15 +525,67 @@ public:
         return ImageId{synthetic_image_id++};
     }
 
+    [[nodiscard]] Vec4f texture_parameter(
+        const UsdShaderNode &node, std::string_view name, Vec4f fallback) {
+        if (node.shader_id != "UsdUVTexture") return fallback;
+        const auto *in = resolve_direct_material_input(find_input(node, name));
+        if (!in) return fallback;
+        if (in->value && !in->connection) {
+            if (const auto *v = std::get_if<Vec4f>(&*in->value)) return *v;
+        }
+        add_error("Expected a constant float4 or a material parameter",
+                  node.name, std::string{name});
+        return fallback;
+    }
+
+    [[nodiscard]] TypedOutput texture_rgb(
+        TypedOutput src, Vec3f scale, Vec3f bias, bool tangent_normal) {
+        if (tangent_normal) {
+            // USD passes a signed XYZ normal. Cycles' tangent Normal Map
+            // consumes 0..1. Fold the inverse encoding into scale and bias
+            // so the common (2, -1) transform is an exact no-op.
+            scale = {scale.x * .5f, scale.y * .5f, scale.z * .5f};
+            bias = {(bias.x + 1.f) * .5f, (bias.y + 1.f) * .5f, (bias.z + 1.f) * .5f};
+        }
+        if (scale == Vec3f{1.f, 1.f, 1.f} && bias == Vec3f{}) {
+            return convert_output(graph, src, SocketType::color, unique_name("rgb"));
+        }
+        const auto vec = convert_output(graph, src, SocketType::vector, unique_name("tex"));
+        const auto mul = graph.add_node(node_type::vector_math, unique_name("texture_rgb"));
+        static_cast<void>(graph.set_property(
+            mul, "Operation", SocketValue::string("MULTIPLY_ADD")));
+        static_cast<void>(graph.connect(vec.ref, mul, "A"));
+        static_cast<void>(graph.set_input(mul, "B", SocketValue::vector(scale)));
+        static_cast<void>(graph.set_input(mul, "C", SocketValue::vector(bias)));
+        return convert_output(graph, TypedOutput{OutputRef{mul, "Vector"}, SocketType::vector},
+                              SocketType::color, unique_name("rgb"));
+    }
+
+    [[nodiscard]] TypedOutput texture_channel(
+        OutputRef src, float scale, float bias) {
+        if (scale == 1.f && bias == 0.f) return {src, SocketType::floating};
+        const auto mul = graph.add_node(node_type::math, unique_name("texture_channel"));
+        static_cast<void>(graph.set_property(
+            mul, "Operation", SocketValue::string("MULTIPLY_ADD")));
+        static_cast<void>(graph.connect(src, mul, "A"));
+        static_cast<void>(graph.set_input(mul, "B", SocketValue::floating(scale)));
+        static_cast<void>(graph.set_input(mul, "C", SocketValue::floating(bias)));
+        return {OutputRef{mul, "Value"}, SocketType::floating};
+    }
+
     [[nodiscard]] std::optional<TypedOutput> lower_image_texture(
         const UsdShaderNode &node,
         std::string_view out_name,
-        ImageColorSpace suggested_cs) {
+        ImageColorSpace suggested_cs,
+        bool tangent_normal = false) {
+        const auto scale = texture_parameter(node, "scale", {1.f, 1.f, 1.f, 1.f});
+        const auto bias = texture_parameter(node, "bias", {});
+        const auto lo = to_lower(out_name);
         NodeId tex_id{};
         if (const auto it = tex_nodes.find(node.name); it != tex_nodes.end()) {
             tex_id = it->second;
         } else {
-            const auto *file_in = find_any_input(node, {"file"});
+            const auto *file_in = resolve_direct_material_input(find_any_input(node, {"file"}));
             std::string asset_path;
             if (file_in != nullptr && file_in->value) {
                 asset_path = value_as_string(*file_in->value).value_or("");
@@ -541,21 +593,63 @@ public:
             std::string cs_str =
                 (suggested_cs == ImageColorSpace::srgb) ? "sRGB" : "Non-Color";
             ImageColorSpace resolve_cs = suggested_cs;
+            // EXR color inputs default to linear values. Parameter/normal maps
+            // remain data even when the caller specifies a working color space.
+            if (node.shader_id == "UsdUVTexture" && suggested_cs != ImageColorSpace::data &&
+                to_lower(asset_path).ends_with(".exr")) {
+                resolve_cs = options.exr_color_space;
+                cs_str = resolve_cs == ImageColorSpace::srgb ? "sRGB" : "Non-Color";
+            }
             if (const auto *cs_in =
-                    find_any_input(node, {"sourceColorSpace", "colorspace"});
+                    resolve_direct_material_input(find_any_input(node, {"sourceColorSpace", "colorspace"}));
                 cs_in != nullptr && cs_in->value) {
                 const auto v = to_lower(value_as_string(*cs_in->value).value_or(""));
                 if (v == "srgb") {
                     cs_str = "sRGB";
                     resolve_cs = ImageColorSpace::srgb;
+                } else if ((v == "acescg" || v == "lin_ap1_scene") &&
+                           to_lower(asset_path).ends_with(".exr") && suggested_cs != ImageColorSpace::data) {
+                    cs_str = "Non-Color";
+                    resolve_cs = ImageColorSpace::acescg;
                 } else if (v == "raw" || v == "non-color" || v == "lin_rec709") {
                     cs_str = "Non-Color";
                     resolve_cs = ImageColorSpace::data;
                 }
             }
-            const auto image_id = resolve_image(asset_path, resolve_cs, node.name);
-            if (!image_id) {
-                return std::nullopt;
+            std::optional<ImageId> image_id;
+            if (node.shader_id == "UsdUVTexture") {
+                const auto fallback = texture_parameter(node, "fallback", {0.f, 0.f, 0.f, 1.f});
+                if (!asset_path.empty()) {
+                    if (options.resolve_uv_texture) {
+                        image_id = options.resolve_uv_texture(asset_path, resolve_cs, fallback);
+                    } else if (image_resolver) {
+                        image_id = image_resolver(asset_path, resolve_cs);
+                    } else {
+                        image_id = ImageId{synthetic_image_id++};
+                    }
+                }
+                if (!image_id || !image_id->valid()) {
+                    // A missing file has the same value as a missing UDIM,
+                    // before scale, bias and signed-normal conversion.
+                    const auto scalar = [&](float value, float gain, float offset) {
+                        const auto id = graph.add_node(node_type::constant_float, unique_name("uv_fallback"));
+                        static_cast<void>(graph.set_input(id, "Value", SocketValue::floating(value)));
+                        return texture_channel({id, "Value"}, gain, offset);
+                    };
+                    if (lo == "r") return scalar(fallback.x, scale.x, bias.x);
+                    if (lo == "g") return scalar(fallback.y, scale.y, bias.y);
+                    if (lo == "b") return scalar(fallback.z, scale.z, bias.z);
+                    if (lo == "a" || lo == "alpha") return scalar(fallback.w, scale.w, bias.w);
+                    const auto id = graph.add_node(node_type::constant_color, unique_name("uv_fallback"));
+                    static_cast<void>(graph.set_input(
+                        id, "Color", SocketValue::color({fallback.x, fallback.y, fallback.z})));
+                    return texture_rgb({OutputRef{id, "Color"}, SocketType::color},
+                                       {scale.x, scale.y, scale.z}, {bias.x, bias.y, bias.z},
+                                       tangent_normal);
+                }
+            } else {
+                image_id = resolve_image(asset_path, resolve_cs, node.name);
+                if (!image_id) return std::nullopt;
             }
 
             std::string ext_str = "REPEAT";
@@ -603,11 +697,8 @@ public:
             tex_nodes.emplace(node.name, tex_id);
         }
 
-        const auto lo = to_lower(out_name);
         if (lo == "a" || lo == "alpha") {
-            return TypedOutput{
-                OutputRef{.node = tex_id, .socket = "Alpha"},
-                SocketType::floating};
+            return texture_channel({tex_id, "Alpha"}, scale.w, bias.w);
         }
         if (lo == "r" || lo == "g" || lo == "b" ||
             (lo == "out" && node.shader_id == "ND_image_float")) {
@@ -621,16 +712,13 @@ public:
                     OutputRef{.node = tex_id, .socket = "Color"}, sep, "Color"));
                 sep_nodes.emplace(node.name, sep);
             }
-            std::string sock = "R";
-            if (lo == "g") sock = "G";
-            else if (lo == "b") sock = "B";
-            return TypedOutput{
-                OutputRef{.node = sep, .socket = sock},
-                SocketType::floating};
+            if (lo == "g") return texture_channel({sep, "G"}, scale.y, bias.y);
+            if (lo == "b") return texture_channel({sep, "B"}, scale.z, bias.z);
+            return texture_channel({sep, "R"}, scale.x, bias.x);
         }
-        return TypedOutput{
-            OutputRef{.node = tex_id, .socket = "Color"},
-            SocketType::color};
+        return texture_rgb({OutputRef{tex_id, "Color"}, SocketType::color},
+                           {scale.x, scale.y, scale.z}, {bias.x, bias.y, bias.z},
+                           tangent_normal);
     }
 
     [[nodiscard]] std::optional<TypedOutput> lower_value_node(
@@ -653,14 +741,9 @@ public:
             sid == "UsdPrimvarReader_float3" ||
             sid == "ND_texcoord_vector2") {
             const auto uv = graph.add_node(node_type::uv_map, node.name);
-            if (const auto *var_in = find_any_input(node, {"varname"})) {
-                if (var_in->value) {
-                    const auto varname = value_as_string(*var_in->value).value_or("");
-                    if (!varname.empty() && varname != "uv" && varname != "UVMap") {
-                        static_cast<void>(graph.set_property(
-                            uv, "Attribute", SocketValue::string(varname)));
-                    }
-                }
+            if (const auto name = uv_reader_name(node); !name.empty()) {
+                static_cast<void>(graph.set_property(
+                    uv, "Attribute", SocketValue::string(name)));
             }
             return TypedOutput{
                 OutputRef{.node = uv, .socket = "UV"},
@@ -789,6 +872,36 @@ public:
             cur = find_material_input(cur->connection->output);
         }
         return cur;
+    }
+
+    [[nodiscard]] std::string uv_reader_name(const UsdShaderNode &reader) const {
+        const auto *var = resolve_direct_material_input(find_input(reader, "varname"));
+        return var && var->value ? value_as_string(*var->value).value_or("") : std::string{};
+    }
+
+    // The tangent basis and the texture lookup must use the same UV set.
+    // Trace only known UV-preserving links, including material input forwarding.
+    void bind_tangent_uv(NodeId nmap, const UsdShaderInput *input) {
+        for (std::size_t i = 0; i < network.nodes.size(); ++i) {
+            input = resolve_direct_material_input(input);
+            if (!input || !input->connection) return;
+            const auto *source = network.find_node(input->connection->node);
+            if (!source) return;
+            const auto &sid = source->shader_id;
+            if (sid == "UsdUVTexture" || sid == "ND_image_color3" || sid == "ND_image_vector3") {
+                input = find_any_input(*source, {"st", "texcoord"});
+            } else if (sid == "UsdTransform2d") {
+                input = find_input(*source, "in");
+            } else if (sid == "UsdPrimvarReader_float2" || sid == "UsdPrimvarReader_float3") {
+                if (const auto name = uv_reader_name(*source); !name.empty()) {
+                    static_cast<void>(graph.set_property(
+                        nmap, "Attribute", SocketValue::string(name)));
+                }
+                return;
+            } else {
+                return;
+            }
+        }
     }
 
     [[nodiscard]] std::optional<float> resolved_constant_float(
@@ -1295,7 +1408,7 @@ public:
         const auto *occ_in = find_input(node, "occlusion");
         const bool has_occ_conn = occ_in != nullptr && occ_in->connection.has_value();
         const float occ_const = constant_float_or(node, {"occlusion"}, 1.0f);
-        if (has_occ_conn || occ_const < 0.9999f) {
+        if (options.multiply_baked_occlusion && (has_occ_conn || occ_const < 0.9999f)) {
             const auto mul =
                 graph.add_node(node_type::multiply_color, node.name + "_occ");
             static_cast<void>(
@@ -1321,42 +1434,21 @@ public:
                              {0.18f, 0.18f, 0.18f}, ImageColorSpace::srgb);
         }
 
-        // Metallic vs Specular workflow
-        const auto *sw_in = find_input(node, "useSpecularWorkflow");
-        const bool specular_workflow =
-            sw_in != nullptr && sw_in->value &&
-            value_as_int(*sw_in->value).value_or(0) != 0;
+        // Specular workflow authors RGB F0 directly (including black).
+        // Metalness workflow interpolates between the dielectric response and
+        // a metal whose normal and grazing reflectance are both the albedo.
+        const auto *workflow =
+            resolve_direct_material_input(find_input(node, "useSpecularWorkflow"));
+        const bool specular_workflow = workflow && workflow->value &&
+            value_as_int(*workflow->value).value_or(0) != 0;
+        static_cast<void>(graph.set_property(
+            pbr, "ReflectanceModel", SocketValue::string(
+                specular_workflow ? "SPECULAR_RGB_F0" : "METAL_CONSTANT_COLOR")));
         if (specular_workflow) {
             static_cast<void>(graph.set_input(
                 pbr, "Metallic", SocketValue::floating(0.0f)));
-            if (const auto *spec_in = find_input(node, "specularColor")) {
-                if (spec_in->connection) {
-                    if (const auto out = lower_connection(
-                            *spec_in->connection, ImageColorSpace::srgb)) {
-                        const auto col = convert_output(
-                            graph, *out, SocketType::color, node.name + "_spec");
-                        static_cast<void>(
-                            graph.connect(col.ref, pbr, "SpecularTint"));
-                        const auto scalar = convert_output(
-                            graph, col, SocketType::floating, node.name + "_spec");
-                        static_cast<void>(
-                            graph.connect(scalar.ref, pbr, "SpecularIORLevel"));
-                    }
-                } else if (spec_in->value) {
-                    const Vec3f sc =
-                        value_as_vec3(*spec_in->value).value_or(Vec3f{0.04f, 0.04f, 0.04f});
-                    const float peak = std::max({sc.x, sc.y, sc.z, 0.0f});
-                    const float ior_level = std::clamp(peak / 0.08f, 0.0f, 1.0f);
-                    const Vec3f tint =
-                        peak > 1.0e-5f
-                            ? Vec3f{sc.x / peak, sc.y / peak, sc.z / peak}
-                            : Vec3f{1.0f, 1.0f, 1.0f};
-                    static_cast<void>(graph.set_input(
-                        pbr, "SpecularIORLevel", SocketValue::floating(ior_level)));
-                    static_cast<void>(graph.set_input(
-                        pbr, "SpecularTint", SocketValue::color(tint)));
-                }
-            }
+            bind_color_input(node, {"specularColor"}, pbr, "SpecularTint",
+                             {0.0f, 0.0f, 0.0f}, ImageColorSpace::srgb);
         } else {
             bind_float_input(node, {"metallic"}, pbr, "Metallic", 0.0f);
         }
@@ -1384,47 +1476,78 @@ public:
                 pbr, "EmissionStrength", SocketValue::floating(0.0f)));
         }
 
-        // Opacity / threshold
+        // USD's default transparent mode replaces diffuse response with
+        // refraction. Only presence and positive thresholds remove coverage.
         const float op_thresh = constant_float_or(node, {"opacityThreshold"}, 0.0f);
         if (op_thresh > 0.0f) {
             const auto cmp =
                 graph.add_node(node_type::math, node.name + "_opthresh");
             static_cast<void>(graph.set_property(
-                cmp, "Operation", SocketValue::string("GREATER_THAN")));
+                cmp, "Operation", SocketValue::string("LESS_THAN")));
             static_cast<void>(
                 graph.set_property(cmp, "Clamp", SocketValue::boolean(false)));
             bind_float_input(node, {"opacity"}, cmp, "A", 1.0f);
             static_cast<void>(graph.set_input(
                 cmp, "B", SocketValue::floating(op_thresh)));
-            static_cast<void>(graph.connect(
-                OutputRef{.node = cmp, .socket = "Value"}, pbr, "Alpha"));
+            // Equality is inside the cutout. Compare directly, including at
+            // exact floating-point texture values, without an epsilon.
+            const auto keep =
+                graph.add_node(node_type::math, node.name + "_coverage");
+            static_cast<void>(graph.set_property(
+                keep, "Operation", SocketValue::string("SUBTRACT")));
+            static_cast<void>(graph.set_input(keep, "A", SocketValue::floating(1.0f)));
+            static_cast<void>(graph.connect(OutputRef{cmp, "Value"}, keep, "B"));
+            static_cast<void>(graph.connect(OutputRef{keep, "Value"}, pbr, "Alpha"));
         } else {
+            const auto *mode = resolve_direct_material_input(find_input(node, "opacityMode"));
+            const auto *opacity = find_input(node, "opacity");
+            const bool presence = mode && mode->value &&
+                (value_as_string(*mode->value) == "presence" ||
+                 value_as_int(*mode->value).value_or(0) == 1);
+            if (!presence && opacity &&
+                (opacity->connection || constant_float_or(node, {"opacity"}, 1.0f) < 1.0f)) {
+                static_cast<void>(graph.set_property(
+                    pbr, "AlphaMode", SocketValue::string("TRANSMISSION")));
+            }
             bind_float_input(node, {"opacity"}, pbr, "Alpha", 1.0f);
         }
 
-        // Normal
-        if (const auto *n_in = find_input(node, "normal");
-            n_in != nullptr && n_in->connection) {
-            if (const auto out =
-                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
-                if (out->type == SocketType::normal) {
-                    static_cast<void>(graph.connect(out->ref, pbr, "Normal"));
-                } else {
-                    const auto col = convert_output(
-                        graph, *out, SocketType::color, node.name + "_nrm");
-                    const auto nmap = graph.add_node(
-                        node_type::normal_map, node.name + "_nmap");
-                    static_cast<void>(graph.set_property(
-                        nmap, "Space", SocketValue::string("TANGENT")));
-                    static_cast<void>(graph.set_property(
-                        nmap, "Convention", SocketValue::string("OPENGL")));
-                    static_cast<void>(graph.set_property(
-                        nmap, "Base", SocketValue::string("ORIGINAL")));
-                    static_cast<void>(graph.connect(col.ref, nmap, "Color"));
-                    static_cast<void>(graph.connect(
-                        OutputRef{.node = nmap, .socket = "Normal"},
-                        pbr, "Normal"));
+        // UsdPreviewSurface normals are signed tangent-space vectors.
+        if (const auto *input = resolve_direct_material_input(find_input(node, "normal"))) {
+            std::optional<TypedOutput> normal;
+            if (input->connection) {
+                const auto &conn = *input->connection;
+                const auto *source = network.find_node(conn.node);
+                if (source && source->shader_id == "UsdUVTexture" && conn.output == "rgb") {
+                    normal = lower_image_texture(*source, conn.output, ImageColorSpace::data, true);
+                } else if (const auto value = lower_connection(conn, ImageColorSpace::data)) {
+                    normal = value->type == SocketType::normal
+                        ? *value : texture_rgb(*value, {1.f, 1.f, 1.f}, {}, true);
                 }
+            } else if (input->value) {
+                if (const auto n = value_as_vec3(*input->value);
+                    n && *n != Vec3f{0.f, 0.f, 1.f}) {
+                    const auto color = graph.add_node(node_type::constant_color,
+                                                      unique_name("tangent_normal"));
+                    static_cast<void>(graph.set_input(color, "Color", SocketValue::color({
+                        (n->x + 1.f) * .5f, (n->y + 1.f) * .5f, (n->z + 1.f) * .5f})));
+                    normal = TypedOutput{OutputRef{color, "Color"}, SocketType::color};
+                }
+            }
+            if (normal && normal->type != SocketType::normal) {
+                const auto nmap = graph.add_node(node_type::normal_map, node.name + "_nmap");
+                bind_tangent_uv(nmap, input);
+                static_cast<void>(graph.set_property(
+                    nmap, "Space", SocketValue::string("TANGENT")));
+                static_cast<void>(graph.set_property(
+                    nmap, "Convention", SocketValue::string("OPENGL")));
+                static_cast<void>(graph.set_property(
+                    nmap, "Base", SocketValue::string("ORIGINAL")));
+                static_cast<void>(graph.connect(normal->ref, nmap, "Color"));
+                normal = TypedOutput{OutputRef{nmap, "Normal"}, SocketType::normal};
+            }
+            if (normal) {
+                static_cast<void>(graph.connect(normal->ref, pbr, "Normal"));
             }
         }
 

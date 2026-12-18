@@ -53,7 +53,7 @@ void emit_jit_instruction(
     direct_ch_mode = param_binding->plan->inst_direct_ch_mode[leaf_idx];
   }
   const std::uint64_t dynamic_mask =
-      req.dynamic_material_parameters
+      (req.dynamic_material_parameters || inst.opcode == NODE_TEX_SKY)
           ? dynamic_param_word_mask(inst, host_words, req.shadow_eval_only)
           : 0ull;
   detail::Cursor cursor{

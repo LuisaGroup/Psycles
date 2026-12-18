@@ -508,7 +508,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
                                            camera_depth_of_field,
                                            camera_aperture_blades,
                                            camera_aperture_rotation,
-                                           safe_normalize);
+                                           safe_normalize, config.camera_model);
     Var<luisa::compute::Ray> ray = std::move(camera_ray.ray);
     Float ray_dP = camera_ray.differential_position;
     Float ray_dD = camera_ray.differential_direction;
@@ -627,6 +627,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(ray_dD),
             std::move(ray_source_object),
             std::move(ray_source_primitive),
+            UInt{surface_ray::invalid_primitive},
             std::move(radiance),
             std::move(throughput),
             std::move(spectrum_state),
@@ -715,7 +716,7 @@ void reset_path_sample(PathSampleContext &sample,
                                            camera_depth_of_field,
                                            camera_aperture_blades,
                                            camera_aperture_rotation,
-                                           safe_normalize);
+                                           safe_normalize, config.camera_model);
     sample.ray = std::move(camera_ray.ray);
     sample.ray_dP = camera_ray.differential_position;
     sample.ray_dD = camera_ray.differential_direction;
@@ -753,6 +754,7 @@ void reset_path_sample(PathSampleContext &sample,
     }
     sample.ray_source_object = surface_ray::invalid_primitive;
     sample.ray_source_primitive = surface_ray::invalid_primitive;
+    sample.light_receiver_object = surface_ray::invalid_primitive;
     sample.radiance = make_float3(0.0f);
     sample.sample_normal = make_float3(0.0f);
     sample.sample_albedo = make_float3(0.0f);

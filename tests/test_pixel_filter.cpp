@@ -71,6 +71,24 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    const auto truncated = make_pixel_filter_table(PixelFilter::truncated_gaussian, 1.5f);
+    if (!std::is_sorted(truncated.begin(), truncated.end()) ||
+        !approximately_equal(truncated.front(), -0.5f) ||
+        !approximately_equal(truncated.back(), 1.5f)) {
+        std::cerr << "truncated Gaussian domain failed\n";
+        return EXIT_FAILURE;
+    }
+    // With radius 1.5, the bin boundary at +0.5 is one standard deviation.
+    const auto p = 0.5 + 0.5 * std::erf(std::sqrt(0.5)) / std::erf(std::sqrt(2.0));
+    const auto at = static_cast<std::size_t>(p * (truncated.size() - 1u));
+    if (!(truncated[at] <= 1.f && truncated[at + 1u] >= 1.f)) {
+        std::cerr << "truncated Gaussian probability failed\n";
+        return EXIT_FAILURE;
+    }
+    for (auto x : make_pixel_filter_table(PixelFilter::truncated_gaussian, 0.0f)) {
+        if (!std::isfinite(x)) { return EXIT_FAILURE; }
+    }
+
     const auto blackman_harris =
         make_pixel_filter_table(PixelFilter::blackman_harris, 1.5f);
     if (!check_table(blackman_harris, -1.0f, 2.0f, "BLACKMAN_HARRIS")) {

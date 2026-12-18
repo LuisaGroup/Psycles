@@ -59,8 +59,7 @@ using EnvironmentProposalFunction =
         Float3,
         Float2,
         Float,
-        UInt,
-        UInt) const noexcept;
+        const Var<RenderKernelParameters> &) const noexcept;
 using EnvironmentEvaluationFunction =
     Float3 (EnvironmentLightComponent::*)(
         PathSampleContext &,

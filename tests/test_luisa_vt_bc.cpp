@@ -21,6 +21,7 @@ int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
 } // namespace psycles::vt_bc_test
 
 #include <psycles/contract/scene.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
@@ -446,9 +447,9 @@ void test_bc_encoder_decoder_quality() {
 }
 
 void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
-  std::cout << "[VT BC Test 2] Vulkan hardware BC7/BC3/BC1 decode parity (Modes 1, 5, 6, 7)...\n";
-  if (device.impl()->query("vk_batch_copy_cmd") != "1") {
-    std::cout << "  SKIPPED: backend does not support vk_batch_copy_cmd\n";
+  std::cout << "[VT BC Test 2] Backend BC7/BC3/BC1 decode parity (Modes 1, 5, 6, 7)...\n";
+  if (!execution_policy(device).properties.batch_copy_cmd) {
+    std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
 
@@ -468,7 +469,7 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
         if (P == 64u) {
           // Overwrite blocks 0..15 with Mode 1 partitions 0..15, blocks 16..19 with
           // Mode 5 rot=0..3, and blocks 20..35 with Mode 7 partitions 0..15 to test
-          // Vulkan HW spec bit-for-bit.
+          // device BC decode against the reference.
           for (std::uint32_t p = 0u; p < 16u; ++p) {
             write_bc7_mode1_probe_block(p, enc.data() + p * 16u);
           }
@@ -578,7 +579,7 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
       std::cout << "  mode=" << luisa_virtual_texture_compression_mode_name(mode)
                 << " P=" << P << " max_diff_lsb=" << (max_diff * 255.0) << '\n';
       require(mismatches == 0u,
-              "Vulkan hardware BC decode parity failed for " +
+              "Backend BC decode parity failed for " +
                   std::string{luisa_virtual_texture_compression_mode_name(mode)});
     }
   }
@@ -586,8 +587,8 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
 
 void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 3] VirtualTextureCache BC end-to-end (NPOT + FLOAT4 + prepack/disk + async eviction)...\n";
-  if (device.impl()->query("vk_batch_copy_cmd") != "1") {
-    std::cout << "  SKIPPED: backend does not support vk_batch_copy_cmd\n";
+  if (!execution_policy(device).properties.batch_copy_cmd) {
+    std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
 
@@ -950,9 +951,9 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
 }
 
 void test_multi_format_hw_decode_parity(Device &device, Stream &stream) {
-  std::cout << "[VT BC Test 5] Multi-format GPU HW decode + swizzle parity (BC4/BC5/BC6H/SHORT/HALF/FLOAT1)...\n";
-  if (device.impl()->query("vk_batch_copy_cmd") != "1") {
-    std::cout << "  SKIPPED: backend does not support vk_batch_copy_cmd\n";
+  std::cout << "[VT BC Test 5] Multi-format device decode + swizzle parity (BC4/BC5/BC6H/SHORT/HALF/FLOAT1)...\n";
+  if (!execution_policy(device).properties.batch_copy_cmd) {
+    std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
 
@@ -1129,7 +1130,7 @@ void test_multi_format_hw_decode_parity(Device &device, Stream &stream) {
     }
   }
 
-  // BC6H Mode 11: Vulkan HW decode parity vs vt_decode_bc6h_block
+  // BC6H Mode 11: Device decode parity vs vt_decode_bc6h_block
   {
     std::vector<std::uint8_t> enc(vt_tile_format_bytes(P, VtTileFormat::bc6h));
     vt_encode_bc6h_tile(hdr_f32.data(), P, enc);
@@ -1230,8 +1231,8 @@ void test_multi_format_hw_decode_parity(Device &device, Stream &stream) {
 
 void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 6] VirtualTextureCache multi-pool auto / auto_compact end-to-end...\n";
-  if (device.impl()->query("vk_batch_copy_cmd") != "1") {
-    std::cout << "  SKIPPED: backend does not support vk_batch_copy_cmd\n";
+  if (!execution_policy(device).properties.batch_copy_cmd) {
+    std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
 #if !defined(PSYCLES_WITH_OPENIMAGEIO)

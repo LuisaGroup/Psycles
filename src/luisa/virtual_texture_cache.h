@@ -75,7 +75,7 @@ struct VtImageDescGpu {
   luisa::uint mip_table_offset{};
   luisa::uint mip_count{};
   luisa::uint pad0{};
-  luisa::uint pad1{};
+  luisa::uint decode_offset{}; // Base of resident per-slot transforms, zero for native sampling.
 };
 
 static_assert(sizeof(VtImageDescGpu) == 48u);
@@ -132,7 +132,7 @@ LUISA_STRUCT(psycles::luisa_backend::detail::VtMipLevelGpu,
 LUISA_STRUCT(psycles::luisa_backend::detail::VtImageDescGpu,
              width, height, tiles_x, tiles_y, page_table_offset, flags,
              direct_texture_slot, pool_index, mip_table_offset, mip_count,
-             pad0, pad1){};
+             pad0, decode_offset){};
 LUISA_STRUCT(psycles::luisa_backend::detail::VtSampleResult,
              color, miss_page){};
 LUISA_STRUCT(psycles::luisa_backend::detail::VtPoolConfigGpu,
@@ -159,9 +159,16 @@ struct VtProbedSceneImage {
   io::ProbedImageInfo probed{};
   std::string source_path;
   bool is_ptex{false};
+  bool used_by_world{};
 };
 
 struct VirtualTextureCacheStats {
+  struct PoolWorkingSet {
+    std::uint32_t sources{};
+    std::uint32_t pages{};
+    std::uint32_t slots{};
+  };
+  std::vector<PoolWorkingSet> working_sets;
   std::uint32_t total_images{};
   std::uint32_t virtual_images{};
   std::uint64_t images_decoded{};
@@ -191,6 +198,9 @@ struct VirtualTextureCacheStats {
   std::uint64_t prepack_resident_bytes{};
   double prepack_disk_ms{};
   double collect_sync_ms{};
+  std::uint64_t source_bc_images{}, source_bc_direct{};
+  std::uint64_t source_bc_pages{}, source_bc_bytes{};
+  double source_bc_copy_ms{};
   double decode_ms{};
   double pack_ms{};
   double upload_ms{};
@@ -253,12 +263,19 @@ struct VirtualTextureCacheStats {
   std::uint64_t dstorage_direct_bytes{};
   std::uint64_t dstorage_fallback_reads{};
   double dstorage_submit_ms{};
+  std::uint64_t native_exr_page_decodes{}, native_exr_reader_opens{};
+  std::uint64_t regular_pack_reads{}, regular_pack_writes{};
+  std::uint64_t native_ram_hits{}, native_disk_hits{}, native_disk_writes{}, native_evictions{};
+  std::uint64_t peak_native_bytes{}, native_format_sources{};
+  double native_format_ms{}, native_encode_ms{}, native_lookup_ms{}, native_store_ms{};
 };
 
 [[nodiscard]] std::set<contract::ImageId> collect_shader_routine_image_ids(
     const compiler::cycles_svm::CompiledShaderTable &compilation,
     std::span<const std::uint32_t> shader_indices,
     compiler::cycles_svm::ShaderType routine_type);
+
+[[nodiscard]] std::set<contract::ImageId> world_surface_image_ids(const LuisaSceneData &scene);
 
 // RAII guard for pre-render standalone passes (displacement bake and
 // background importance bake) that need direct access to a small subset of

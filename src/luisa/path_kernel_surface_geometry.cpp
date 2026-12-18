@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_access.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_surface_primitive.h"
 #include "cycles_svm_internal.h"
@@ -49,7 +50,39 @@ public:
     const auto reflective_caustics = config.reflective_caustics;
     const auto refractive_caustics = config.refractive_caustics;
 
-    // Cycles camera_sample: shuttertime == -1 gives time 0.5 for the
+    if (config.project_secondary_footprint) {
+    // A delta chain still transports the camera footprint. Once scattering
+    // breaks that mapping use an isotropic tangent-plane footprint at this
+    // hit. Angular lobe width describes sampling directions, and can cover
+    // unrelated UV islands when used as a texture filter.
+    namespace path = cycles_path_state;
+    const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path::flag_singular) == 0u);
+    sample.path_flags |= select(0u, path::flag_uncorrelated_footprint, scattered);
+    $if ((sample.path_flags & path::flag_uncorrelated_footprint) != 0u) {
+      const auto &p = kernel_parameters;
+      const Float scale = config.camera_model == contract::CameraModelKind::standard
+                              ? Float{p.camera_differential_scale}
+                              : Float{1.0f};
+      if (config.camera_projection == CameraProjection::orthographic) {
+        ray_dP = 0.5f * (length(p.camera_dx) + length(p.camera_dy)) * scale;
+      } else {
+        const Float3 world_hit = ray->origin() + hit->committed_ray_t * ray->direction();
+        const Float distance = length(world_hit - p.camera_transform[3u].xyz());
+        const Float width = cast<float>(p.full_width);
+        const Float height = cast<float>(p.full_height);
+        // Use a unit projection plane. Changing the near clip or world units
+        // must not change the relative size of the texture filter.
+        const Float angle = config.camera_projection == CameraProjection::perspective
+                                ? Float{p.camera_horizontal_tangent / width +
+                                        p.camera_vertical_tangent / height}
+                                : Float{pi / width + (0.5f * pi) / height};
+        ray_dP = distance * angle * scale;
+      }
+      ray_dD = 0.0f;
+    };
+  }
+
+  // Cycles camera_sample: shuttertime == -1 gives time 0.5 for the
     // currently admitted non-motion production path.
     auto primitive =
         _geometry->emit(scene, hit, ray, ray_dP, ray_dD, 0.5f,
@@ -153,16 +186,11 @@ namespace svm_abi = compiler::cycles_svm;
     const LuisaSceneData &scene, Expr<std::uint32_t> object_index,
     Expr<std::uint32_t> prim_index) noexcept {
   const auto object =
-      scene.cycles_svm->objects->object_buffer->read(object_index);
+      scene.cycles_svm->objects->read_object(object_index);
   const auto base = object.position_offset.cast<std::uint32_t>();
-  const auto tri =
-      scene.cycles_svm->geometry->triangle_index_buffer->read(prim_index);
-  const auto &verts = scene.cycles_svm->geometry->triangle_vertex_buffer;
-  const auto uv = [](Var<svm_abi::packed_float3> v) noexcept {
-    return make_float3(v.x, v.y, v.z);
-  };
-  return {uv(verts->read(base + tri.x)), uv(verts->read(base + tri.y)),
-          uv(verts->read(base + tri.z))};
+  const auto tri = indexed::triangle(scene, prim_index);
+  return {indexed::position(scene, base + tri.x), indexed::position(scene, base + tri.y),
+          indexed::position(scene, base + tri.z)};
 }
 
 [[nodiscard]] bool scene_has_shadow_terminator_geometry_offset(
@@ -208,7 +236,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_object_to_world() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_o2w = unpack_packed_transform(
-      scene.cycles_svm->objects->object_buffer->read(cycles_object_index).tfm);
+      scene.cycles_svm->objects->read_object(cycles_object_index).tfm);
   if (bounce.partition_hit.has_value()) {
     return partition_select_float4x4(
         buf_o2w,
@@ -224,7 +252,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_world_to_object() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_w2o = unpack_packed_transform(
-      scene.cycles_svm->objects->object_buffer->read(cycles_object_index).itfm);
+      scene.cycles_svm->objects->read_object(cycles_object_index).itfm);
   if (bounce.partition_hit.has_value()) {
     const auto part_inv = partition_w2o_and_neg_scale(
         bounce.partition_hit->o2w_r0, bounce.partition_hit->o2w_r1,
@@ -325,20 +353,13 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
       $if(amount > 0.0f) {
         const auto &scene = *bounce.sample.invocation.config.scene;
         const auto object =
-            scene.cycles_svm->objects->object_buffer->read(
+            scene.cycles_svm->objects->read_object(
                 cycles_object_index);
-        const auto tri =
-            scene.cycles_svm->geometry->triangle_index_buffer->read(
-                cycles_primitive_index);
+        const auto tri = indexed::triangle(scene, cycles_primitive_index);
         const auto base = object.position_offset.cast<std::uint32_t>();
-        const auto &verts =
-            scene.cycles_svm->geometry->triangle_vertex_buffer;
-        const auto uv = [](Var<svm_abi::packed_float3> v) noexcept {
-          return make_float3(v.x, v.y, v.z);
-        };
-        const auto v0 = uv(verts->read(base + tri.x));
-        const auto v1 = uv(verts->read(base + tri.y));
-        const auto v2 = uv(verts->read(base + tri.z));
+        const auto v0 = indexed::position(scene, base + tri.x);
+        const auto v1 = indexed::position(scene, base + tri.y);
+        const auto v2 = indexed::position(scene, base + tri.z);
         const UInt obj_flags =
             cycles_object_flags
                 ? UInt{*cycles_object_flags}
@@ -354,16 +375,14 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
         const UInt ni2 =
             select(tri.z, cycles_primitive_index * 3u + 2u, corner_normals);
         const auto norm_base = object.normal_offset;
-        const auto &norm_buf =
-            scene.cycles_svm->geometry->attribute_normal_buffer;
         const auto vn0 = cycles_svm::decode_packed_normal(
-            norm_buf->read(
+            indexed::normal(scene,
                 (norm_base + ni0.cast<std::int32_t>()).cast<std::uint32_t>()));
         const auto vn1 = cycles_svm::decode_packed_normal(
-            norm_buf->read(
+            indexed::normal(scene,
                 (norm_base + ni1.cast<std::int32_t>()).cast<std::uint32_t>()));
         const auto vn2 = cycles_svm::decode_packed_normal(
-            norm_buf->read(
+            indexed::normal(scene,
                 (norm_base + ni2.cast<std::int32_t>()).cast<std::uint32_t>()));
         luisa::compute::Float4x4 o2w = make_float4x4(1.0f);
         $if(!cycles_transform_applied) {

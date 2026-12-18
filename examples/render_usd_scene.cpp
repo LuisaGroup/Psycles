@@ -9,7 +9,7 @@
 #include <psycles/luisa/path_tracer.h>
 
 #include "render_device_cli.h"
-#include <luisa/runtime/rhi/device_memory_info.h>
+#include "render_memory_telemetry.h"
 
 #ifdef PSYCLES_USD_HAS_OIIO
 #if defined(__clang__)
@@ -54,6 +54,7 @@
 #ifdef PSYCLES_HAS_PTEX
 #include <Ptexture.h>
 #endif
+#include <charconv>
 #include <limits>
 #include <optional>
 #include <span>
@@ -72,13 +73,9 @@ using psycles::Mat4f;
 using psycles::Vec2f;
 using psycles::Vec3f;
 
-struct TelemetryMem {
-    double peak_rss_mib{};
-    double working_set_mib{};
-    double vram_usage_mib{};
-    double vram_budget_mib{};
-    bool has_vram{false};
-};
+using psycles::examples::TelemetryMem;
+using psycles::examples::query_memory_telemetry;
+using psycles::examples::VramPeakMonitor;
 
 // CPU time includes all process threads. Divide by the matching wall interval
 // to measure average logical CPU use, including worker and driver threads.
@@ -103,122 +100,6 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
                   << " logical_cpus=" << std::thread::hardware_concurrency() << '\n';
     }
 }
-
-[[nodiscard]] TelemetryMem query_memory_telemetry() {
-    TelemetryMem mem{};
-#ifdef _WIN32
-    PROCESS_MEMORY_COUNTERS_EX pmc{};
-    if (GetProcessMemoryInfo(
-            GetCurrentProcess(),
-            reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&pmc),
-            sizeof(pmc))) {
-        constexpr double kMiB = 1024.0 * 1024.0;
-        mem.peak_rss_mib = static_cast<double>(pmc.PeakWorkingSetSize) / kMiB;
-        mem.working_set_mib = static_cast<double>(pmc.WorkingSetSize) / kMiB;
-    }
-
-#endif
-    return mem;
-}
-
-class VramPeakMonitor {
-private:
-    static constexpr double kMiB = 1024.0 * 1024.0;
-    std::atomic<bool> _stop{false};
-    std::atomic<std::uint64_t> _peak_vram_bytes{0u};
-    std::atomic<std::uint64_t> _budget_bytes{0u};
-    std::atomic<std::uint64_t> _last_vram_bytes{0u};
-    const luisa::compute::Device &_device;
-    std::thread _worker;
-
-    [[nodiscard]] bool sample_device(std::uint64_t &usage, std::uint64_t &budget) noexcept {
-        const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>();
-        if (!memory || !memory->local_usage_bytes || !memory->local_budget_bytes) return false;
-        usage = *memory->local_usage_bytes;
-        budget = *memory->local_budget_bytes;
-        record_bytes(usage, budget);
-        return true;
-    }
-
-    void record_bytes(std::uint64_t usage_bytes, std::uint64_t budget_bytes) noexcept {
-        _last_vram_bytes.store(usage_bytes, std::memory_order_relaxed);
-        _budget_bytes.store(budget_bytes, std::memory_order_relaxed);
-        std::uint64_t cur = _peak_vram_bytes.load(std::memory_order_relaxed);
-        while (usage_bytes > cur &&
-               !_peak_vram_bytes.compare_exchange_weak(
-                   cur, usage_bytes,
-                   std::memory_order_relaxed, std::memory_order_relaxed)) {}
-    }
-
-public:
-    VramPeakMonitor(const luisa::compute::Device &device, const std::filesystem::path &exr_path)
-        : _device{device} {
-        // Start only after device selection. A process-wide adapter heuristic
-        // can silently attribute another GPU's usage to this render.
-        std::uint64_t usage{}, budget{};
-        if (!sample_device(usage, budget)) return;
-        std::filesystem::path sample_path;
-        const char *profile = std::getenv("PSYCLES_OOC_PART_TELEMETRY");
-        if (!exr_path.empty() && profile && std::string_view{profile} == "1") {
-            sample_path = exr_path;
-            sample_path.replace_extension(".vram.csv");
-        }
-        _worker = std::thread([this, sample_path]() {
-            std::ofstream samples;
-            if (!sample_path.empty()) {
-                samples.open(sample_path);
-                samples << "steady_us,local_usage_bytes,local_budget_bytes\n";
-            }
-            while (!_stop.load(std::memory_order_relaxed)) {
-                std::uint64_t usage_bytes = 0u;
-                std::uint64_t budget_bytes = 0u;
-                if (sample_device(usage_bytes, budget_bytes)) {
-                    if (samples.is_open()) {
-                        const auto now = std::chrono::steady_clock::now().time_since_epoch();
-                        samples << std::chrono::duration_cast<std::chrono::microseconds>(now).count()
-                                << ',' << usage_bytes << ',' << budget_bytes << '\n';
-                    }
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
-        });
-    }
-
-    ~VramPeakMonitor() noexcept { stop_and_join(); }
-
-    VramPeakMonitor(const VramPeakMonitor &) = delete;
-    VramPeakMonitor &operator=(const VramPeakMonitor &) = delete;
-
-    void stop_and_join() noexcept {
-        _stop.store(true, std::memory_order_relaxed);
-        if (_worker.joinable()) {
-            _worker.join();
-        }
-    }
-
-    TelemetryMem sample_now() noexcept {
-        auto mem = query_memory_telemetry();
-        std::uint64_t usage{}, budget{};
-        mem.has_vram = sample_device(usage, budget);
-        if (mem.has_vram) {
-            mem.vram_usage_mib = static_cast<double>(usage) / kMiB;
-            mem.vram_budget_mib = static_cast<double>(budget) / kMiB;
-        }
-        return mem;
-    }
-
-    [[nodiscard]] double peak_vram_mib() const noexcept {
-        return static_cast<double>(_peak_vram_bytes.load(std::memory_order_relaxed)) / kMiB;
-    }
-
-    [[nodiscard]] double last_vram_mib() const noexcept {
-        return static_cast<double>(_last_vram_bytes.load(std::memory_order_relaxed)) / kMiB;
-    }
-
-    [[nodiscard]] double budget_mib() const noexcept {
-        return static_cast<double>(_budget_bytes.load(std::memory_order_relaxed)) / kMiB;
-    }
-};
 
 [[nodiscard]] CameraDesc make_auto_framed_camera(const SceneSnapshot &snap) {
     Vec3f bmin{1.0e30f, 1.0e30f, 1.0e30f};
@@ -515,6 +396,12 @@ struct CropRect {
         if (!write_rgb8_png(w, h, id_rgb, dir / "object_id.png", error)) return false;
         if (!write_rgb8_png(w, h, mask_rgb, dir / "hit_mask.png", error)) return false;
     }
+    if (const auto *z = find_pass(PassKind::depth)) {
+        if (!write_multilayer_exr(
+                std::vector<PassImage>{*z}, dir / "depth.exr", "ViewLayer", error)) {
+            return false;
+        }
+    }
     if (const auto *alb = find_pass(PassKind::albedo)) {
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
         if (!write_multilayer_exr(
@@ -578,6 +465,8 @@ struct CliArgs {
     std::uint32_t width{1024u};
     std::uint32_t height{429u};
     std::uint32_t spp{8u};
+    std::uint32_t progress_spp{};
+    bool checkpoint{};
     std::uint32_t seed{1u};
     std::uint32_t max_bounces{8u};
     std::uint32_t diffuse_bounces{4u};
@@ -591,26 +480,41 @@ struct CliArgs {
     float sample_clamp_indirect{0.0f};
     std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
+    LuisaVirtualTextureCompressionMode vt_compression{LuisaVirtualTextureCompressionMode::off};
+    LuisaVirtualTextureCopyQueueMode vt_copy_queue{LuisaVirtualTextureCopyQueueMode::off};
+    bool vt_adaptive_bc{false};
+    bool vt_pack_regular{false};
+    std::uint64_t vt_native_bytes{UINT64_MAX};
+    std::uint64_t vt_pack_bytes{8ull << 30u};
+    std::string vt_native_file, vt_warm_file, vt_bc_catalog;
+    std::optional<std::uint64_t> vt_host_bytes;
     std::uint64_t ooc_budget_mb{0u};
     std::uint32_t wavefront_frame_capacity{0u};
     bool include_pi{false};
     bool include_curves{false};
+    std::optional<UsdCurveUvPair> curve_uv_pair;
     bool include_volumes{false};
     bool enable_ptex{false};
     bool enable_displacement{false};
     int subdiv_level{-1};
+    bool adaptive_subdivision{};
+    float subdivision_pixel_error{0.5f};
     bool flat_cage{false};
     bool merge_static_meshes{true};
     bool load_payloads{true};
     bool use_light_tree{true};
     bool inspect_prims{false};
+    bool load_only{false};
     std::filesystem::path inspect_ptex_path;
     LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+    bool sample_scaled_differentials{false};
+    SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};
     bool legacy_ptex_lod{false};
     std::uint32_t vt_tile_size{64u};
     bool vt_preflight{false};
-    bool box_filter{false};
+    PixelFilter pixel_filter{PixelFilter::blackman_harris};
+    float filter_width{1.5f};
     bool albedo_only{false};
     bool raw_ptex_only{false};
     std::filesystem::path verify_ptex_parity_dir;
@@ -641,6 +545,14 @@ struct CliArgs {
     std::string caustics_receivers;
     std::string caustics_lights;
     std::string disable_lights;
+    UsdMaterialPurpose material_purpose{UsdMaterialPurpose::all};
+    bool default_light_camera_visibility{true};
+    bool fit_camera_window{false};
+    bool use_authored_camera_model{false};
+    std::optional<double> time_code;
+    bool enable_depth_of_field{true};
+    psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
+    bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     bool save_light_aovs{false};
     std::optional<Vec3f> debug_material_color;
@@ -653,6 +565,7 @@ struct CliArgs {
     std::filesystem::path out_aces_png;
     std::filesystem::path out_ppm;
     std::filesystem::path save_aovs_dir;
+    bool depth_pass{};
 };
 
 void print_usage(const char *argv0) {
@@ -662,27 +575,49 @@ void print_usage(const char *argv0) {
         << psycles::examples::device_help
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
+        << "  --camera-fit <horizontal|fit>  Match width (default) or retain the entire USD camera gate\n"
+        << "  --camera-model <standard|authored>  Opt in to authored lens distortion (default standard)\n"
+        << "  --frame <time-code>                   (default: authored default or earliest)\n"
+        << "  --exr-color-space <linear|srgb|acescg>  Untagged EXR color maps (default: linear)\n"
+        << "  --disable-depth-of-field --multiply-baked-occlusion\n"
+        << "  --material-purpose <all|preview|full>  (default: all)\n"
+        << "  --light-camera-default <visible|hidden>  Unmarked finite analytic lights (default: visible)\n"
         << "  --next-camera <name_or_path> <new_output_dir> (repeatable, reuses the compiled scene)\n"
         << "  --element <name[,name...]>\n"
         << "  --width <px> --height <px>            (default: 1024x429)\n"
         << "  --crop <x,y,w,h>\n"
         << "  --spp <n> --seed <n> --max-bounces <n>\n"
+        << "  --progress-spp <n>       Report cumulative progress every n samples\n"
+        << "  --checkpoint             Write partial EXRs under sppN/ next to --out-exr\n"
         << "  --volume-bounces <n> --filter-glossy <f> --sample-clamp-indirect <f>\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
         << "  --vt-budget-mb <n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
+        << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also packs native EXR pages on demand. Ptex stays exact.\n"
+        << "  --vt-pack <file>           Cache regular and native EXR pages in <file> and immutable .part-N files\n"
+        << "  --vt-exr-ram-mb <n> --vt-exr-pack <file> --vt-exr-pack-mb <n>\n"
+        << "  --vt-exr-warm <exact-pack>    Pre-transcode observed pages before sampling\n"
+        << "  --vt-exr-bc <range-catalog>   Opt into lossy BC for range-checked native EXRs\n"
+        << "  --vt-host-cache-mb <n>      Maximum decoded host cache including native EXR pages\n"
+        << "  --vt-copy-queue <off|direct|staged|staged_shader>  Upload queue mode (default off)\n"
         << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
+        << "  --load-only  Import and report geometry before device creation\n"
         << "  --reconcile-json <path> --verify-reconcile <path>\n"
         << "  --wavefront-frame-capacity <n>\n"
         << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
+        << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
+        << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
         << "  --vt-tile-size <n> --vt-preflight --dump-lod-dir <dir>\n"
-        << "  --box-filter --albedo-only --raw-ptex-only\n"
+        << "  --pixel-filter <blackman-harris|box|center>  Default Blackman-Harris 1.5, box spans one pixel\n"
+        << "  --box-filter  Legacy alias for --pixel-filter center\n"
+        << "  --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
         << "  --include-pi --include-curves --include-volumes --enable-ptex\n"
+        << "  --curve-uv-pair <u-primvar> <v-primvar>  Use scalar attributes only for missing curve st\n"
         << "  --curves-elements <csv> --instancers-elements <csv>\n"
         << "  --pi-cull-frustum-margin-deg <deg> (APPROX PointInstancer frustum culling)\n"
         << "  --no-pi-spatial-batch --pi-bake-max-tris <n> --pi-patch-target-tris <n> --pi-nested-bake-max-tris <n> --pi-nested-fit-budget --pi-max-instances-per-pi <n>\n"
-        << "  --subdiv-level <auto|0|1|2|3> --flat-cage --enable-displacement\n"
+        << "  --subdiv-level <auto|adaptive|0|1|2|3> --subdiv-pixel-error <px> --flat-cage --enable-displacement\n"
         << "  --debug-material-match <prim-or-material-substring> --debug-material-color <r,g,b> --inspect-prims\n"
         << "  --no-merge --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
@@ -690,6 +625,7 @@ void print_usage(const char *argv0) {
         << "  --caustics-lights <csv|all> --caustics-method <mnee|sms> --disable-lights <csv>\n"
         << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
+        << "  --depth-pass                   Include camera Z in the linear EXR\n"
         << "  --save-aovs-dir <dir>\n";
 }
 
@@ -722,6 +658,61 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.camera = *v;
+        } else if (a == "--camera-fit") {
+            const auto v = next_val(a);
+            if (!v || (*v != "horizontal" && *v != "fit")) {
+                std::cerr << "Expected horizontal or fit for --camera-fit\n";
+                return false;
+            }
+            args.fit_camera_window = *v == "fit";
+        } else if (a == "--camera-model") {
+            const auto v = next_val(a);
+            if (!v || (*v != "standard" && *v != "authored")) {
+                std::cerr << "Expected standard or authored for --camera-model\n";
+                return false;
+            }
+            args.use_authored_camera_model = *v == "authored";
+        } else if (a == "--frame") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            char *end = nullptr;
+            const auto frame = std::strtod(v->c_str(), &end);
+            if (end != v->c_str() + v->size() || !std::isfinite(frame)) {
+                std::cerr << "Invalid USD frame " << *v << '\n';
+                return false;
+            }
+            args.time_code = frame;
+        } else if (a == "--disable-depth-of-field") {
+            args.enable_depth_of_field = false;
+        } else if (a == "--multiply-baked-occlusion") {
+            args.multiply_baked_occlusion = true;
+        } else if (a == "--exr-color-space") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "linear") args.exr_color_space = ImageColorSpace::linear;
+            else if (*v == "srgb") args.exr_color_space = ImageColorSpace::srgb;
+            else if (*v == "acescg") args.exr_color_space = ImageColorSpace::acescg;
+            else {
+                std::cerr << "Expected linear, srgb or acescg for --exr-color-space\n";
+                return false;
+            }
+        } else if (a == "--material-purpose") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "all") args.material_purpose = UsdMaterialPurpose::all;
+            else if (*v == "preview") args.material_purpose = UsdMaterialPurpose::preview;
+            else if (*v == "full") args.material_purpose = UsdMaterialPurpose::full;
+            else {
+                std::cerr << "Expected all, preview or full for --material-purpose\n";
+                return false;
+            }
+        } else if (a == "--light-camera-default") {
+            const auto v = next_val(a);
+            if (!v || (*v != "visible" && *v != "hidden")) {
+                std::cerr << "Expected visible or hidden for --light-camera-default\n";
+                return false;
+            }
+            args.default_light_camera_visibility = *v == "visible";
         } else if (a == "--next-camera") {
             const auto name = next_val(a);
             const auto directory = next_val(a);
@@ -745,6 +736,14 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.spp = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--progress-spp") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const auto count = std::stoull(*v);
+            if (count == 0u || count > UINT32_MAX) return false;
+            args.progress_spp = static_cast<std::uint32_t>(count);
+        } else if (a == "--checkpoint") {
+            args.checkpoint = true;
         } else if (a == "--seed") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -793,10 +792,77 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.vt_budget_mb = std::stoull(*v);
+        } else if (a == "--vt-copy-queue") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            using Mode = LuisaVirtualTextureCopyQueueMode;
+            bool found = false;
+            for (auto mode : {Mode::off, Mode::direct, Mode::staged, Mode::staged_shader}) {
+                if (*v == luisa_virtual_texture_copy_queue_mode_name(mode)) {
+                    args.vt_copy_queue = mode;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                std::cerr << "Invalid --vt-copy-queue (expected off|direct|staged|staged_shader)\n";
+                return false;
+            }
+        } else if (a == "--vt-compression") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.vt_adaptive_bc = *v == "bc";
+            if (*v == "off") args.vt_compression = LuisaVirtualTextureCompressionMode::off;
+            else if (*v == "bc7" || args.vt_adaptive_bc) args.vt_compression = LuisaVirtualTextureCompressionMode::bc7;
+            else {
+                std::cerr << "Invalid --vt-compression (expected off|bc7|bc)\n";
+                return false;
+            }
+        } else if (a == "--vt-exr-ram-mb" || a == "--vt-exr-pack-mb" || a == "--vt-host-cache-mb") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            std::uint64_t mb{};
+            const auto *end = v->data() + v->size();
+            const auto [ptr, ec] = std::from_chars(v->data(), end, mb);
+            if (ec != std::errc{} || ptr != end || mb > (UINT64_MAX >> 20u)) {
+                std::cerr << "Expected nonnegative MiB for " << a << "\n";
+                return false;
+            }
+            if (a == "--vt-host-cache-mb") args.vt_host_bytes = mb << 20u;
+            else if (a == "--vt-exr-ram-mb") args.vt_native_bytes = mb << 20u;
+            else args.vt_pack_bytes = mb << 20u;
+        } else if (a == "--vt-exr-warm") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            args.vt_warm_file = *v;
+        } else if (a == "--vt-pack" || a == "--vt-exr-pack" || a == "--vt-exr-bc") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            if (a == "--vt-exr-bc") {
+                args.vt_bc_catalog = *v;
+            } else {
+                args.vt_pack_regular = a == "--vt-pack";
+                args.vt_native_file = *v;
+            }
         } else if (a == "--vt-tile-size") {
             const auto v = next_val(a);
             if (!v) return false;
             args.vt_tile_size = static_cast<std::uint32_t>(std::stoul(*v));
+        } else if (a == "--texture-footprint") {
+            const auto v = next_val(a);
+            if (!v || (*v != "pixel" && *v != "sample")) {
+                std::cerr << "Expected pixel or sample for --texture-footprint\n";
+                return false;
+            }
+            args.sample_scaled_differentials = *v == "sample";
+        } else if (a == "--secondary-footprint") {
+            const auto v = next_val(a);
+            if (!v || (*v != "cone" && *v != "projected")) {
+                std::cerr << "Expected cone or projected for --secondary-footprint\n";
+                return false;
+            }
+            args.secondary_footprint = *v == "projected" ? SecondaryFootprint::projected
+                                                          : SecondaryFootprint::ray_cone;
         } else if (a == "--mip-mode") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -823,8 +889,20 @@ void print_usage(const char *argv0) {
             args.dump_lod_dir = *v;
         } else if (a == "--vt-preflight") {
             args.vt_preflight = true;
-        } else if (a == "--box-filter") {
-            args.box_filter = true;
+        } else if (a == "--box-filter" || a == "--pixel-filter") {
+            // Keep the old near-point filter for deterministic center-ray diagnostics.
+            const auto v = a == "--box-filter" ? std::optional<std::string>{"center"} : next_val(a);
+            if (!v) return false;
+            if (*v == "center" || *v == "box") {
+                args.pixel_filter = PixelFilter::box;
+                args.filter_width = *v == "center" ? 1.0e-5f : 1.0f;
+            } else if (*v == "blackman-harris") {
+                args.pixel_filter = PixelFilter::blackman_harris;
+                args.filter_width = 1.5f;
+            } else {
+                std::cerr << "Expected blackman-harris, box or center for --pixel-filter\n";
+                return false;
+            }
         } else if (a == "--albedo-only") {
             args.albedo_only = true;
         } else if (a == "--raw-ptex-only") {
@@ -859,6 +937,15 @@ void print_usage(const char *argv0) {
             args.include_pi = true;
         } else if (a == "--include-curves") {
             args.include_curves = true;
+        } else if (a == "--curve-uv-pair") {
+            const auto u = next_val(a);
+            const auto v = next_val(a);
+            if (!u || !v || u->empty() || v->empty() ||
+                u->starts_with("--") || v->starts_with("--")) {
+                std::cerr << "Expected two primvar names for --curve-uv-pair\n";
+                return false;
+            }
+            args.curve_uv_pair = UsdCurveUvPair{*u, *v};
         } else if (a == "--include-volumes") {
             args.include_volumes = true;
         } else if (a == "--enable-ptex") {
@@ -868,7 +955,16 @@ void print_usage(const char *argv0) {
         } else if (a == "--subdiv-level") {
             const auto v = next_val(a);
             if (!v) return false;
-            args.subdiv_level = (*v == "auto") ? -1 : std::stoi(*v);
+            args.adaptive_subdivision = *v == "adaptive";
+            args.subdiv_level = (*v == "auto" || args.adaptive_subdivision) ? -1 : std::stoi(*v);
+        } else if (a == "--subdiv-pixel-error") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.subdivision_pixel_error = std::stof(*v);
+            if (!(std::isfinite(args.subdivision_pixel_error) && args.subdivision_pixel_error > 0.f)) {
+                std::cerr << "Expected a finite positive --subdiv-pixel-error\n";
+                return false;
+            }
         } else if (a == "--flat-cage") {
             args.flat_cage = true;
         } else if (a == "--curves-elements") {
@@ -935,6 +1031,8 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.verify_reconcile_json = *v;
+        } else if (a == "--load-only") {
+            args.load_only = true;
         } else if (a == "--inspect-prims") {
             args.inspect_prims = true;
         } else if (a == "--inspect-ptex") {
@@ -975,6 +1073,8 @@ void print_usage(const char *argv0) {
                 return false;
             }
             args.crop = CropRect{.x = rect[0], .y = rect[1], .w = rect[2], .h = rect[3]};
+        } else if (a == "--depth-pass") {
+            args.depth_pass = true;
         } else if (a == "--save-aovs-dir") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1060,6 +1160,14 @@ void print_usage(const char *argv0) {
     }
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
+    if (args.spp == 0u || (args.checkpoint && (!args.progress_spp || args.out_exr.empty()))) {
+        std::cerr << "Expected positive spp. Checkpoint output requires --progress-spp and --out-exr.\n";
+        return false;
+    }
+    if (args.width == 0u || args.height == 0u) {
+        std::cerr << "USD render width and height must be positive\n";
+        return false;
+    }
     if (args.debug_material_color.has_value() != !args.debug_material_match.empty()) {
         std::cerr << "Specify --debug-material-match <prim-or-material-substring> together with "
                      "--debug-material-color <r,g,b> (formerly --debug-foliage-color).\n";
@@ -1071,9 +1179,9 @@ void print_usage(const char *argv0) {
     }
     if (!args.additional_views.empty() &&
         (args.camera.empty() || args.pi_cull_frustum_margin_deg >= 0.0f || args.enable_displacement ||
-         !args.verify_reconcile_json.empty() || args.inspect_prims || !args.inspect_ptex_path.empty())) {
+         args.adaptive_subdivision || !args.verify_reconcile_json.empty() || args.inspect_prims || !args.inspect_ptex_path.empty())) {
         std::cerr << "ERROR: --next-camera needs an explicit --camera and a camera-independent "
-                     "scene (no frustum culling or displacement).\n";
+                     "scene (no frustum culling, adaptive tessellation or displacement).\n";
         return false;
     }
     return true;
@@ -2377,7 +2485,8 @@ int main(int argc, char **argv) {
 
     if (args.inspect_prims) {
         std::string err;
-        if (!inspect_usd_prims(args.usd_path, args.element, std::cout, &err)) {
+        if (!inspect_usd_prims(args.usd_path, args.element, std::cout, &err,
+                               args.material_purpose, args.time_code)) {
             std::cerr << "ERROR inspecting USD: " << err << '\n';
             return EXIT_FAILURE;
         }
@@ -2397,15 +2506,24 @@ int main(int argc, char **argv) {
     UsdLoadOptions load_opts{};
     load_opts.include_point_instancers = args.include_pi;
     load_opts.include_curves = args.include_curves;
+    load_opts.curve_uv_pair = args.curve_uv_pair;
     load_opts.include_volumes = args.include_volumes;
     load_opts.enable_ptex_textures = args.enable_ptex;
     load_opts.enable_displacement = args.enable_displacement;
     load_opts.subdiv_level = args.subdiv_level;
+    load_opts.adaptive_subdivision = args.adaptive_subdivision;
+    load_opts.film_width = args.width;
+    load_opts.film_height = args.height;
+    load_opts.subdivision_pixel_error = args.subdivision_pixel_error;
     load_opts.flat_cage = args.flat_cage;
     load_opts.load_payloads = args.load_payloads;
     load_opts.merge_static_meshes = args.merge_static_meshes;
     load_opts.texture_limit = args.texture_limit;
     load_opts.camera_name = args.camera;
+    load_opts.use_authored_camera_model = args.use_authored_camera_model;
+    if (args.fit_camera_window) {
+        load_opts.camera_fit_aspect = static_cast<double>(args.width) / args.height;
+    }
     load_opts.element_filter = args.element;
     load_opts.curves_elements = args.curves_elements;
     load_opts.instancers_elements = args.instancers_elements;
@@ -2422,6 +2540,12 @@ int main(int argc, char **argv) {
     load_opts.caustics_receivers = args.caustics_receivers;
     load_opts.caustics_lights = args.caustics_lights;
     load_opts.disable_lights = args.disable_lights;
+    load_opts.material_purpose = args.material_purpose;
+    load_opts.time_code = args.time_code;
+    load_opts.enable_depth_of_field = args.enable_depth_of_field;
+    load_opts.exr_color_space = args.exr_color_space;
+    load_opts.multiply_baked_occlusion = args.multiply_baked_occlusion;
+    load_opts.default_light_camera_visibility = args.default_light_camera_visibility;
     load_opts.debug_material_color = args.debug_material_color;
     load_opts.debug_material_match = args.debug_material_match;
     load_opts.albedo_only_override = args.albedo_only;
@@ -2470,6 +2594,15 @@ int main(int argc, char **argv) {
     // Borrow the USD mesh and curve arrays until the scene is compiled.
     // Only auto-framing needs a writable snapshot to insert a camera.
     const auto &authored = usd_session.snapshot();
+    if (args.use_authored_camera_model && authored.active_camera &&
+        authored.cameras.contains(*authored.active_camera)) {
+        const auto &model = authored.cameras.at(*authored.active_camera).model;
+        std::cout << "PSYCLES_CAMERA_MODEL "
+                  << (model.effective_kind() == CameraModelKind::classic_3de
+                          ? "classic_3de" : "standard")
+                  << " distortion=" << model.classic_3de.distortion
+                  << " focal_over_radius=" << model.classic_3de.focal_over_radius << '\n';
+    }
     std::optional<SceneSnapshot> auto_framed;
     if (args.additional_views.empty() &&
         (!authored.active_camera || !authored.cameras.contains(*authored.active_camera))) {
@@ -2548,6 +2681,8 @@ int main(int argc, char **argv) {
         std::cout << '\n';
     }
 
+    if (args.load_only) { return EXIT_SUCCESS; }
+
     LuisaEngineConfig backend_opts{};
     if (const auto sched = parse_luisa_path_scheduler(args.scheduler)) {
         backend_opts.scheduler = *sched;
@@ -2559,6 +2694,18 @@ int main(int argc, char **argv) {
     backend_opts.ptex_max_anisotropy = args.ptex_max_aniso;
     backend_opts.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.mip_mode = args.mip_mode;
+    backend_opts.virtual_texture_cache.compression_mode = args.vt_compression;
+    backend_opts.virtual_texture_cache.native_page_limit_bytes = args.vt_native_bytes;
+    backend_opts.virtual_texture_cache.native_pack_limit_bytes = args.vt_pack_bytes;
+    backend_opts.virtual_texture_cache.native_page_file = args.vt_native_file;
+    backend_opts.virtual_texture_cache.native_warm_file = args.vt_warm_file;
+    backend_opts.virtual_texture_cache.native_bc_catalog = args.vt_bc_catalog;
+    backend_opts.virtual_texture_cache.native_adaptive_bc = args.vt_adaptive_bc;
+    backend_opts.virtual_texture_cache.pack_regular_images = args.vt_pack_regular;
+    if (args.vt_host_bytes) {
+        backend_opts.virtual_texture_cache.host_decoded_cache_budget_bytes = *args.vt_host_bytes;
+    }
+    backend_opts.virtual_texture_cache.copy_queue_mode = args.vt_copy_queue;
     backend_opts.virtual_texture_cache.ptex_max_anisotropy = args.ptex_max_aniso;
     backend_opts.virtual_texture_cache.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.physical_tile_size = args.vt_tile_size;
@@ -2612,42 +2759,6 @@ int main(int argc, char **argv) {
     const double device_init_ms =
         std::chrono::duration<double, std::milli>(t_dev1 - t_dev0).count();
 
-    const auto cpu_comp0 = process_cpu_ms();
-    const auto t_comp0 = std::chrono::steady_clock::now();
-    auto compilation = backend.compile_scene(snap);
-    const auto t_comp1 = std::chrono::steady_clock::now();
-    const double compile_ms =
-        std::chrono::duration<double, std::milli>(t_comp1 - t_comp0).count();
-    report_cpu("compile", cpu_comp0, compile_ms);
-    {
-        const TelemetryMem s2_mem = vram_monitor.sample_now();
-        std::cout << "[Stage 2/5] Scene Compile: device_init_ms=" << device_init_ms
-                  << " scene_compile_ms=" << compile_ms
-                  << " vram_mib=" << s2_mem.vram_usage_mib
-                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
-                  << " peak_rss_mib=" << s2_mem.peak_rss_mib << '\n'
-                  << std::flush;
-    }
-    for (const auto &d : compilation.diagnostics) {
-        std::cerr << "compile diagnostic: " << d.message << '\n';
-    }
-    if (!compilation.ok()) {
-        std::cerr << "ERROR: Scene compilation failed\n";
-        return EXIT_FAILURE;
-    }
-
-    // Compiled scenes own their render inputs. Retain authoring data only
-    // for the optional reference Ptex pass, which traces the source meshes.
-    const auto cameras = snap.cameras;
-    const auto initial_camera = *snap.active_camera;
-    const SceneSnapshot *parity_source = nullptr;
-    if (!args.verify_ptex_parity_dir.empty()) {
-        parity_source = &snap;
-    } else {
-        usd_session = UsdSceneSession{};
-        auto_framed.reset();
-    }
-
     RenderSettings rset{};
     rset.full_extent = {.width = args.width, .height = args.height};
     rset.window = args.crop
@@ -2662,13 +2773,10 @@ int main(int argc, char **argv) {
                             .width = args.width,
                             .height = args.height};
     rset.seed = args.seed;
-    if (args.box_filter) {
-        rset.pixel_filter = PixelFilter::box;
-        rset.filter_width = 1.0e-5f;
-    } else {
-        rset.pixel_filter = PixelFilter::blackman_harris;
-        rset.filter_width = 1.5f;
-    }
+    rset.sample_scaled_differentials = args.sample_scaled_differentials;
+    rset.secondary_footprint = args.secondary_footprint;
+    rset.pixel_filter = args.pixel_filter;
+    rset.filter_width = args.filter_width;
     rset.integrator.max_bounces = args.max_bounces;
     rset.integrator.diffuse_bounces = args.diffuse_bounces;
     rset.integrator.glossy_bounces = args.glossy_bounces;
@@ -2685,6 +2793,10 @@ int main(int argc, char **argv) {
         .kind = PassKind::combined,
         .name = "Combined",
         .channels = 4u}};
+    if (args.depth_pass || !args.save_aovs_dir.empty()) {
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::depth, .name = "Depth", .channels = 1u});
+    }
     if (!args.save_aovs_dir.empty()) {
         rset.passes.push_back(PassRequest{
             .kind = PassKind::normal, .name = "Normal", .channels = 3u});
@@ -2729,6 +2841,42 @@ int main(int argc, char **argv) {
     if (!args.verify_ptex_parity_dir.empty() && args.save_aovs_dir.empty()) {
         rset.passes.push_back(PassRequest{
             .kind = PassKind::geometric_normal, .name = "GeometricNormal", .channels = 3u});
+    }
+
+    const auto cpu_comp0 = process_cpu_ms();
+    const auto t_comp0 = std::chrono::steady_clock::now();
+    auto compilation = backend.compile_scene(snap, rset);
+    const auto t_comp1 = std::chrono::steady_clock::now();
+    const double compile_ms =
+        std::chrono::duration<double, std::milli>(t_comp1 - t_comp0).count();
+    report_cpu("compile", cpu_comp0, compile_ms);
+    {
+        const TelemetryMem s2_mem = vram_monitor.sample_now();
+        std::cout << "[Stage 2/5] Scene Compile: device_init_ms=" << device_init_ms
+                  << " scene_compile_ms=" << compile_ms
+                  << " vram_mib=" << s2_mem.vram_usage_mib
+                  << " peak_vram_mib=" << vram_monitor.peak_vram_mib()
+                  << " peak_rss_mib=" << s2_mem.peak_rss_mib << '\n'
+                  << std::flush;
+    }
+    for (const auto &d : compilation.diagnostics) {
+        std::cerr << "compile diagnostic: " << d.message << '\n';
+    }
+    if (!compilation.ok()) {
+        std::cerr << "ERROR: Scene compilation failed\n";
+        return EXIT_FAILURE;
+    }
+
+    // Compiled scenes own their render inputs. Retain authoring data only
+    // for the optional reference Ptex pass, which traces the source meshes.
+    const auto cameras = snap.cameras;
+    const auto initial_camera = *snap.active_camera;
+    const SceneSnapshot *parity_source = nullptr;
+    if (!args.verify_ptex_parity_dir.empty()) {
+        parity_source = &snap;
+    } else {
+        usd_session = UsdSceneSession{};
+        auto_framed.reset();
     }
 
     const auto cpu_sess0 = process_cpu_ms();
@@ -2807,16 +2955,47 @@ int main(int argc, char **argv) {
 
 int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool last_view) {
     MemoryOutputSink sink;
-    const auto t_ren0 = std::chrono::steady_clock::now();
-    const bool ok = session.render_samples(
-        SampleRange{.first = 0u,
-                    .count = args.spp,
-                    .offset = 0u,
-                    .total = args.spp},
-        sink);
-    const auto t_ren1 = std::chrono::steady_clock::now();
-    const double render_ms =
-        std::chrono::duration<double, std::milli>(t_ren1 - t_ren0).count();
+    const auto collect_passes = [&] {
+        std::vector<PassImage> images;
+        images.reserve(sink.images().size());
+        for (const auto &img : sink.images()) {
+            if (args.crop) { images.push_back(extract_cropped_pass(img, *args.crop)); }
+            else { images.push_back(img); }
+        }
+        return images;
+    };
+    // Keep the same film, global sample indices and total for every batch.
+    // Reporting must not reset the sampling sequence or the texture footprint.
+    using Clock = std::chrono::steady_clock;
+    double render_ms = 0.0;
+    bool ok = true;
+    for (std::uint32_t first = 0u; first < args.spp;) {
+        const auto count = std::min(args.spp - first, args.progress_spp ? args.progress_spp : args.spp);
+        const auto start = Clock::now();
+        ok = session.render_samples(
+            SampleRange{.first = first, .count = count, .offset = 0u, .total = args.spp}, sink);
+        const double batch_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        render_ms += batch_ms;
+        if (!ok) { break; }
+        first += count;
+        if (args.progress_spp) {
+            std::cout << "USD progress completed=" << first << " total=" << args.spp
+                      << " batch=" << count << " batch_ms=" << batch_ms
+                      << " render_ms=" << render_ms << std::endl;
+        }
+        if (args.checkpoint && first != args.spp) {
+            const auto dir = args.out_exr.parent_path() / ("spp" + std::to_string(first));
+            std::filesystem::create_directories(dir);
+            const auto path = dir / args.out_exr.filename();
+            const auto passes = collect_passes();
+            std::string io_err;
+            if (!write_multilayer_exr(passes, path, "ViewLayer", &io_err)) {
+                std::cerr << "ERROR writing checkpoint EXR '" << path.string()
+                          << "': " << io_err << '\n';
+                return EXIT_FAILURE;
+            }
+        }
+    }
     {
         const TelemetryMem s4_mem = vram_monitor.sample_now();
         std::cout << "[Stage 4/5] Render: render_ms=" << render_ms
@@ -2838,15 +3017,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
         return EXIT_FAILURE;
     }
 
-    std::vector<PassImage> output_images;
-    output_images.reserve(sink.images().size());
-    for (const auto &img : sink.images()) {
-        if (args.crop) {
-            output_images.push_back(extract_cropped_pass(img, *args.crop));
-        } else {
-            output_images.push_back(img);
-        }
-    }
+    auto output_images = collect_passes();
 
     const PassImage *combined = nullptr;
     for (const auto &img : output_images) {

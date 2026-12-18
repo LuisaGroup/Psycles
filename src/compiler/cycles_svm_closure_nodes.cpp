@@ -8,6 +8,7 @@
 #include "cycles_svm_constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/cycles_svm_hair.h>
 
 #include <algorithm>
 #include <cmath>
@@ -530,6 +531,9 @@ principled_hair_parametrization(const GraphNode *node) noexcept {
       enum_token_is(*param, "PIGMENT_CONCENTRATION")) {
     return NODE_PRINCIPLED_HAIR_PIGMENT_CONCENTRATION;
   }
+  if (enum_token_is(*param, "STANDARD_HAIR")) {
+    return standard_hair;
+  }
   if (enum_token_is(*param, "ABSORPTION") ||
       enum_token_is(*param, "DIRECT_ABSORPTION")) {
     return NODE_PRINCIPLED_HAIR_DIRECT_ABSORPTION;
@@ -601,7 +605,8 @@ public:
   void compile(SVMCompiler &compiler) override {
     const auto model = principled_hair_model(this);
     const auto parametrization = principled_hair_parametrization(this);
-    if (!model || !parametrization) {
+    if (!model || !parametrization ||
+        (*parametrization == standard_hair && *model != CLOSURE_BSDF_HAIR_CHIANG_ID)) {
       compiler.fail(
           "Cycles Principled Hair BSDF property is not migrated exactly");
       return;
@@ -639,9 +644,12 @@ public:
             .aspect_ratio = compiler.input_float("AspectRatio"),
             .radial_roughness = compiler.input_float("RadialRoughness"),
             .random_color = compiler.input_float("RandomColor"),
-            .R = compiler.input_float("R"),
-            .TT = compiler.input_float("TT"),
-            .TRT = compiler.input_float("TRT"),
+            .R = *parametrization == standard_hair
+                ? SVMInputFloat{compiler.input_stack("ReflectionTint")} : compiler.input_float("R"),
+            .TT = *parametrization == standard_hair
+                ? SVMInputFloat{compiler.input_stack("TransmissionTint")} : compiler.input_float("TT"),
+            .TRT = *parametrization == standard_hair
+                ? SVMInputFloat{compiler.input_stack("SecondaryReflectionTint")} : compiler.input_float("TRT"),
             .attr_random = attr_random,
             .attr_normal = attr_normal});
   }
@@ -1046,6 +1054,31 @@ private:
     return socket == nullptr || socket->link != nullptr || thin_wall();
   }
 
+  [[nodiscard]] bool alpha_transmission() const noexcept {
+    return string_property(this, "AlphaMode") == "TRANSMISSION";
+  }
+
+  [[nodiscard]] bool metal_constant_color() const noexcept {
+    return string_property(this, "ReflectanceModel") == "METAL_CONSTANT_COLOR";
+  }
+
+  [[nodiscard]] bool specular_rgb_f0() const noexcept {
+    return string_property(this, "ReflectanceModel") == "SPECULAR_RGB_F0";
+  }
+
+  [[nodiscard]] uint8_t principled_flags() const noexcept {
+    using Data = SVMNodePrincipledBsdfData;
+    uint8_t flags = 0u;
+    if (alpha_transmission() && alpha_may_be_transparent()) {
+      flags |= Data::alpha_transmission;
+    }
+    if (metal_constant_color()) {
+      flags |= Data::metal_constant_color;
+    }
+    if (specular_rgb_f0()) { flags |= Data::specular_rgb_f0; }
+    return flags;
+  }
+
   [[nodiscard]] bool alpha_may_be_transparent() const noexcept {
     const auto *alpha = input("Alpha");
     if (alpha == nullptr || alpha->link != nullptr) {
@@ -1124,8 +1157,9 @@ private:
   }
 
   [[nodiscard]] bool specular_needs_generalized_schlick() const noexcept {
-    if (is_nonunit_color("SpecularTint") || thin_film_possible() ||
-        is_nonhalf_float("SpecularIORLevel")) {
+    if (specular_rgb_f0() || is_nonunit_color("SpecularTint") || thin_film_possible() ||
+        is_nonhalf_float("SpecularIORLevel") ||
+        (alpha_transmission() && alpha_may_be_transparent())) {
       return true;
     }
     const auto *ior = input("IOR");
@@ -1160,7 +1194,8 @@ public:
         slots += 2u;
       }
       if (!full_transmission) {
-        slots += specular_needs_generalized_schlick() ? 2u : 1u;
+        slots += (metal_constant_color() || specular_needs_generalized_schlick())
+                     ? 2u : 1u;
         const auto full_subsurface = is_always_unit_weight("SubsurfaceWeight");
         if (has_positive_weight("SubsurfaceWeight") &&
             (has_surface_bssrdf() || thin_wall_possible())) {
@@ -1195,8 +1230,18 @@ public:
 
     if (alpha_may_be_transparent()) {
       usage.principled_mask |= ClosureUsage::principled_alpha;
-      usage.surface_closure_mask |=
-          ClosureUsage::bit(CLOSURE_BSDF_TRANSPARENT_ID);
+      // Optical transmission and coverage consume different closure
+      // types. Only coverage contributes to straight shadow transmittance.
+      if (alpha_transmission()) {
+        usage.principled_mask |= ClosureUsage::principled_alpha_transmission;
+        usage.surface_closure_mask |=
+            ClosureUsage::bit(CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID);
+        usage.microfacet_fresnel_mask |=
+            ClosureUsage::fresnel_none | ClosureUsage::fresnel_dielectric;
+      } else {
+        usage.surface_closure_mask |=
+            ClosureUsage::bit(CLOSURE_BSDF_TRANSPARENT_ID);
+      }
     }
     if (has_positive_weight("SheenWeight")) {
       usage.principled_mask |= ClosureUsage::principled_sheen;
@@ -1234,6 +1279,14 @@ public:
       usage.principled_mask |= ClosureUsage::principled_specular_tint;
     }
 
+    if (metal_constant_color() || specular_rgb_f0()) {
+      usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_turquin_schlick |
+                                       ClosureUsage::fresnel_positive_exponent;
+    }
+    // The metallic workflow also defines the pure dielectric endpoint.
+    if (metal_constant_color()) {
+      usage.principled_mask |= ClosureUsage::principled_metal_constant_color;
+    }
     const auto full_metallic = is_always_unit_weight("Metallic");
     if (has_positive_weight("Metallic")) {
       usage.principled_mask |= ClosureUsage::principled_metallic;
@@ -1274,6 +1327,15 @@ public:
             ClosureUsage::bit(CLOSURE_BSDF_MICROFACET_GGX_ID);
         if (specular_needs_generalized_schlick()) {
           usage.principled_mask |= ClosureUsage::principled_generalized_specular;
+          if (specular_rgb_f0()) {
+            usage.principled_mask |= ClosureUsage::principled_specular_rgb_f0;
+            usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_positive_exponent;
+          } else {
+            // The VM can select the pure dielectric fast path after evaluating
+            // linked inputs. Keep its Fresnel code even in a table containing
+            // only materials that might need generalized Schlick.
+            usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_dielectric;
+          }
           usage.microfacet_fresnel_mask |=
               ClosureUsage::fresnel_generalized_schlick;
         } else {
@@ -1348,7 +1410,7 @@ public:
     const auto *alpha = input("Alpha");
     const auto alpha_value =
         literal<float>(alpha, contract::SocketType::floating);
-    if (alpha != nullptr &&
+    if (!alpha_transmission() && alpha != nullptr &&
         (alpha->link != nullptr ||
          (alpha_value && *alpha_value < 1.0f - CLOSURE_WEIGHT_CUTOFF))) {
       return true;
@@ -1473,7 +1535,7 @@ public:
             .normal_offset = compiler.input_link("Normal"),
             .tangent_offset = tangent_offset,
             .coat_normal_offset = compiler.input_link("CoatNormal"),
-            ._pad = {0u},
+            .flags = principled_flags(),
             .specular_tint = compiler.input_float3("SpecularTint"),
             .specular_ior_level = compiler.input_float("SpecularIORLevel"),
             .anisotropic = compiler.input_float("Anisotropic"),

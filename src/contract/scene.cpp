@@ -314,7 +314,8 @@ template<typename Id>
                           curves.curve_first_key[curve + 1u])
                     : curves.keys.size();
             if (begin >= end || end > curves.keys.size() ||
-                end - begin < 2u) {
+                end - begin < (curve_uses_four_controls(curves.basis) ? 4u : 2u) ||
+                (curve_uses_independent_spans(curves.basis) && (end - begin) % 4u != 0u)) {
                 diagnose(
                     SceneDiagnosticCode::invalid_mesh,
                     "curve geometry '" + curves.name +
@@ -336,6 +337,16 @@ template<typename Id>
                 "curve geometry '" + curves.name +
                     "' contains a non-finite key or negative radius");
         }
+        if (!curves.orientation_normals.empty() &&
+            (curves.shape != CurveShape::ribbon ||
+             curves.orientation_normals.size() != curves.keys.size() ||
+             std::any_of(curves.orientation_normals.begin(), curves.orientation_normals.end(),
+                         [](const auto &n) noexcept {
+                             return !std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z);
+                         }))) {
+            diagnose(SceneDiagnosticCode::invalid_mesh,
+                     "invalid ribbon orientation controls in curve geometry '" + curves.name + "'");
+        }
         const auto curve_count = curves.curve_first_key.size();
         const auto validate_count =
             [&](std::string_view attribute,
@@ -353,8 +364,9 @@ template<typename Id>
         validate_count(
             "material slot", curves.curve_material_slots.size(),
             curve_count);
-        for (const auto &[name, values] : curves.uv_layers) {
-            if (values.size() != curve_count) {
+        const auto validate_uv = [&](const auto &name, const auto &values,
+                                     std::size_t count) {
+            if (values.size() != count) {
                 diagnose(
                     SceneDiagnosticCode::invalid_mesh,
                     "curve geometry '" + curves.name +
@@ -373,6 +385,18 @@ template<typename Id>
                         "' contains a non-finite UV coordinate in layer '" +
                         name + "'");
             }
+        };
+        for (const auto &[name, values] : curves.uv_layers) {
+            validate_uv(name, values, curve_count);
+        }
+        for (const auto &[name, layer] : curves.key_uv_layers) {
+            if (curves.uv_layers.contains(name)) {
+                diagnose(SceneDiagnosticCode::invalid_mesh,
+                    "curve geometry '" + curves.name +
+                        "' has a UV layer on both the curve and key domains: '" +
+                        name + "'");
+            }
+            validate_uv(name, layer.values, curves.keys.size());
         }
         for (const auto &[name, values] : curves.color_attributes) {
             if (values.size() != curve_count) {
@@ -398,7 +422,8 @@ template<typename Id>
             }
         }
         if (curves.default_uv_layer &&
-            !curves.uv_layers.contains(*curves.default_uv_layer)) {
+            !curves.uv_layers.contains(*curves.default_uv_layer) &&
+            !curves.key_uv_layers.contains(*curves.default_uv_layer)) {
             diagnose(
                 SceneDiagnosticCode::invalid_mesh,
                 "curve geometry '" + curves.name +
@@ -712,6 +737,13 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     changes |= change_bit(SceneChange::lights);
                 } else if constexpr (std::is_same_v<T, SetWorldShader>) {
                     candidate.world_shader = operation.id;
+                    if (operation.lighting) {
+                        const auto &settings = *operation.lighting;
+                        candidate.world_visibility_mask = settings.visibility_mask;
+                        candidate.world_cast_shadow = settings.cast_shadow;
+                        candidate.world_diffuse = settings.diffuse;
+                        candidate.world_specular = settings.specular;
+                    }
                     changes |= change_bit(SceneChange::world);
                 } else if constexpr (
                     std::is_same_v<T, SetEnvironment>) {

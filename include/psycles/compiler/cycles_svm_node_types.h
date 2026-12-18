@@ -1146,7 +1146,11 @@ struct SVMNodePrincipledBsdfData {
   SVMStackOffset normal_offset;
   SVMStackOffset tangent_offset;
   SVMStackOffset coat_normal_offset;
-  uint8_t _pad[1];
+  // Uses the former padding byte. Zero retains the Cycles defaults.
+  static constexpr uint8_t alpha_transmission = 1u;
+  static constexpr uint8_t metal_constant_color = 2u;
+  static constexpr uint8_t specular_rgb_f0 = 4u;
+  uint8_t flags{};
   /* Specular. */
   SVMInputFloat3 specular_tint;
   SVMInputFloat specular_ior_level;

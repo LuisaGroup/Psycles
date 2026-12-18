@@ -3,6 +3,9 @@
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
 
+#include "virtual_texture_cache_mipmap.h"
+#include "detail/vt_source_blocks.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -40,6 +43,26 @@ read_scene_image_file_bytes(std::string_view source_path);
 probe_scene_image_info_from_file(
     std::string_view source_path,
     std::string_view filename_hint);
+
+[[nodiscard]] bool is_exr_path(std::string_view path) noexcept;
+
+// Preserve authored linear BC levels on devices without a block-copy path
+// and when the caller requests decoded textures.
+[[nodiscard]] VtSourceBlocks scene_image_blocks(
+    std::span<const std::uint8_t> encoded,
+    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    std::uint32_t texture_limit) noexcept;
+[[nodiscard]] bool decode_scene_blocks(
+    std::span<const std::uint8_t> encoded, const VtSourceBlocks &source,
+    bool mipmaps, std::vector<std::uint8_t> &bytes, std::vector<float> &floats,
+    std::vector<VtUnorm8MipLevel> &byte_tail, std::vector<VtFloat4MipLevel> &float_tail);
+
+// Both direct uploads and VT must apply identical color and alpha operations
+// to every authored level. Call only for a complete native chain.
+[[nodiscard]] bool read_scene_native_mips(
+    std::string_view source_path, const io::ProbedImageInfo &probe,
+    contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
+    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail);
 
 [[nodiscard]] std::optional<CompactDecodedImage>
 decode_scene_image_gray8(

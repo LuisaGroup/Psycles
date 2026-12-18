@@ -1,4 +1,5 @@
 #include "scene/scene_geometry_upload.h"
+#include "scene/scene_light_links.h"
 #include "scene/scene_images_upload.h"
 #include "scene/scene_instances_upload.h"
 #include "scene/scene_lights_upload.h"
@@ -6,6 +7,8 @@
 
 #include "cycles_shader_identity.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/optional_light_passes.h"
+#include "detail/indexed_quads.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"
@@ -22,7 +25,8 @@ namespace detail {
 CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const LuisaPathTracerOptions &options,
-    const contract::SceneSnapshot &snapshot) {
+    const contract::SceneSnapshot &snapshot,
+    const contract::RenderSettings &initial_render) {
     CompiledSceneDataResult result;
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
@@ -69,11 +73,6 @@ CompiledSceneDataResult compile_scene_data(
     auto &data = state.data;
     data->device = luisa::compute::Device{device.impl_shared()};
     data->tuning = options.tuning;
-    if (options.scheduler == LuisaPathScheduler::wavefront_staged ||
-        options.scheduler == LuisaPathScheduler::wavefront_graph ||
-        options.scheduler == LuisaPathScheduler::wavefront) {
-        data->ooc_post_geometry_reserve = post_geometry_reserve(options.wavefront_frame_capacity);
-    }
     const std::uint32_t eff_aniso =
         (options.virtual_texture_cache.enabled &&
          options.virtual_texture_cache.ptex_max_anisotropy != 8u)
@@ -213,6 +212,26 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata =
             VolumeSceneMetadataComponent{}.analyze(snapshot, volume_materials);
     }
+    const bool wavefront = options.scheduler == LuisaPathScheduler::wavefront_staged ||
+                           options.scheduler == LuisaPathScheduler::wavefront_graph ||
+                           options.scheduler == LuisaPathScheduler::wavefront;
+    const auto frames = wavefront ? options.wavefront_frame_capacity : 0u;
+    data->ooc_post_geometry_reserve = post_geometry_reserve(frames);
+    if (options.ooc_accel_cache.enabled && initial_render.full_extent.width &&
+        initial_render.full_extent.height) {
+        const auto window = effective_window(initial_render);
+        const auto pixels = std::uint64_t{window.width} * window.height;
+        // Kernels use 32-bit dispatch indices. Avoid overflowing the estimate
+        // even for an invalid extent that has not reached session validation.
+        const auto film = plan_film_storage(
+            std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
+            optional_light_passes() && options.scheduler == LuisaPathScheduler::wavefront_staged,
+            data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u,
+            light_pass_buffer_count);
+        data->ooc_post_geometry_reserve = post_geometry_reserve(frames, film.bytes());
+        LUISA_INFO("OOC render memory: pixels={} film_bytes={} wavefront_frames={} reserve_bytes={}",
+                   film.pixels, film.bytes(), frames, data->ooc_post_geometry_reserve);
+    }
     for (const auto &vobj : data->volume_metadata.objects) {
         state.volume_object_instances.emplace(vobj.instance);
     }
@@ -291,14 +310,40 @@ CompiledSceneDataResult compile_scene_data(
     const auto fixed_geometry_slots =
         (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
         geometry_bindless_stride;
-    const auto bindless_slots =
-        std::max<std::size_t>(fixed_geometry_slots, 1u);
+    auto bindless_slots = std::max<std::size_t>(fixed_geometry_slots, 1u);
+    if (std::any_of(snapshot.geometries.begin(), snapshot.geometries.end(),
+                    [](const auto &g) { return bool(g.second.refinement); })) {
+        data->indexed_quads = std::make_shared<IndexedQuads>();
+        data->indexed_quads->first_slot = static_cast<std::uint32_t>(bindless_slots);
+        bindless_slots += IndexedQuads::heap_slots;
+    }
     data->heap = data->device.create_bindless_array(bindless_slots);
     data->geometries.reserve(snapshot.geometries.size());
     state.uploads.reserve(snapshot.geometries.size());
     state.next_attribute_slot = static_cast<std::uint32_t>(fixed_geometry_slots);
 
+    LightLinkUpload links;
+    const auto &identities = data->cycles_svm->object_identities;
+    if (!links.build(snapshot, identities)) {
+        diagnose(result.diagnostics, "Light linking table exceeds addressable GPU memory.");
+        return result;
+    }
     state.stream.emplace(data->device.create_stream());
+    data->light_link_object_count = identities.object_count;
+    if (!links.words.empty()) {
+        data->has_receiver_links = links.receivers;
+        data->has_shadow_links = links.shadows;
+        data->light_link_table.emplace(
+            data->device.create_buffer<luisa::uint>(links.words.size()));
+        *state.stream << data->light_link_table->copy_from(links.words.data());
+        LUISA_INFO("Light links: receivers={}, shadows={}, bytes={}",
+                   links.receivers, links.shadows, links.words.size() * sizeof(luisa::uint));
+    }
+    if (!links.contributions.empty()) {
+        data->light_contributions.emplace(
+            data->device.create_buffer<luisa::float2>(links.contributions.size()));
+        *state.stream << data->light_contributions->copy_from(links.contributions.data());
+    }
     *state.stream << data->cycles_bsdf_table_buffer.copy_from(
                          luisa::span{cycles_bsdf_values});
     state.ambient_occlusion_scene->upload_distance(
@@ -342,9 +387,14 @@ CompiledSceneDataResult compile_scene_data(
 
 contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
     const SceneSnapshot &snapshot) {
+    return compile_scene(snapshot, contract::RenderSettings{});
+}
+
+contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
+    const SceneSnapshot &snapshot, const contract::RenderSettings &initial_render) {
     contract::SceneCompilation result;
     auto compiled = detail::compile_scene_data(
-        luisa::compute::Device{_device.impl_shared()}, _options, snapshot);
+        luisa::compute::Device{_device.impl_shared()}, _options, snapshot, initial_render);
     result.diagnostics = std::move(compiled.diagnostics);
     if (!result.diagnostics.empty() || !compiled.data) {
         return result;

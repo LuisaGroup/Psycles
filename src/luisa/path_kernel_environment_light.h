@@ -32,8 +32,7 @@ class EnvironmentLightComponent {
         Float3 reference,
         Float2 random,
         Float selection_pdf,
-        UInt portal_offset,
-        UInt portal_count)
+        const Var<RenderKernelParameters> &parameters)
         const noexcept = 0;
 
     [[nodiscard]] virtual Float3
@@ -68,8 +67,7 @@ class EnvironmentLightComponent {
         Float3 reference,
         Float3 direction,
         Float selection_pdf,
-        UInt portal_offset,
-        UInt portal_count)
+        const Var<RenderKernelParameters> &parameters)
         const noexcept = 0;
 };
 

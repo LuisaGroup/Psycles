@@ -107,6 +107,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_voronoi.cpp
     src/luisa/cycles_gabor.cpp
     src/luisa/curve_ribbon_component.cpp
+    src/luisa/curve_intersection.cpp
     src/luisa/heterogeneous_volume_candidate.cpp
     src/luisa/heterogeneous_volume_collision.cpp
     src/luisa/heterogeneous_volume_guiding.cpp
@@ -225,7 +226,9 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_scene.cpp
     src/luisa/scene/scene_images_upload.cpp
     src/luisa/scene/scene_geometry_upload.cpp
+    src/luisa/scene/scene_indexed_quads.cpp
     src/luisa/scene/scene_caustics_upload.cpp
+    src/luisa/scene/scene_accel.cpp
     src/luisa/scene/scene_instances_upload.cpp
     src/luisa/scene/scene_lights_upload.cpp
     src/luisa/scene/scene_delta_sync.cpp

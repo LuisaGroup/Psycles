@@ -57,6 +57,9 @@ inline constexpr std::uint32_t
     flag_caustic_receiver_parent = 1u << 26u;
 inline constexpr std::uint32_t
     flag_caustic_caster_chain = 1u << 27u;
+// Once the path loses the film-to-ray mapping, subsequent specular or
+// transparent continuations cannot restore it. This bit survives suspension.
+inline constexpr std::uint32_t flag_uncorrelated_footprint = 1u << 28u;
 inline constexpr std::uint32_t flag_any_pass =
     flag_surface_pass | flag_volume_pass;
 
@@ -92,6 +95,8 @@ struct Limits {
     luisa::compute::UInt maximum_glossy;
     luisa::compute::UInt maximum_transmission;
     luisa::compute::UInt maximum_transparent;
+    // Host specialization. The normal Cycles path emits no additional ALU.
+    std::uint32_t surface_reflection_limit{};
 };
 
 struct VolumeTransition {
@@ -329,6 +334,14 @@ inline void apply_shader_state(
         transmission &
             (surface_state.transmission_bounce >=
              limits.maximum_transmission));
+
+    if (limits.surface_reflection_limit != 0u) {
+        const auto reflected =
+            surface_state.diffuse_bounce + surface_state.glossy_bounce;
+        surface_state.flag |= select(
+            0u, flag_terminate_after_transparent,
+            reflected >= limits.surface_reflection_limit);
+    }
 
     surface_state.visibility |= select(
         0u,

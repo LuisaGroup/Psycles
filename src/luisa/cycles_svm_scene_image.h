@@ -41,10 +41,17 @@ struct CyclesSvmGeometrySceneImage {
   std::map<contract::LightId, std::uint32_t>
       light_attribute_geometry_indices;
   std::optional<std::uint32_t> background_attribute_geometry_index;
+  // The builder produces linear tables in the same sparse primitive domain.
+  // Only after object finalization may device upload pack these into index
+  // pairs and a directory. Each decoded live shader retains its complete
+  // Cycles decoration, including SHADER_CAST_SHADOW/SMOOTH_NORMAL.
+  bool triangle_pairs{};
+    // Physical layout of each value table after object and attribute offsets
+    // have been finalized. Descriptor offsets always stay in logical units.
+    bool packed_float{};
+    bool packed_float2{};
+    bool packed_float3{};
   std::vector<compiler::cycles_svm::packed_uint3> triangle_vertex_indices;
-  // Cycles DeviceScene::tri_shader, in the same sparse global primitive
-  // domain as triangle_vertex_indices. Every live entry contains the raw
-  // Scene::shaders index plus SHADER_CAST_SHADOW/SMOOTH_NORMAL decoration.
   std::vector<std::uint32_t> triangle_shaders;
   std::vector<compiler::cycles_svm::KernelCurve> curves;
   std::vector<CyclesSvmVolumeGridGpu> volume_grids;

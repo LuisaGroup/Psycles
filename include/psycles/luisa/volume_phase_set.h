@@ -36,6 +36,7 @@ struct VolumePhaseSetEvaluation {
 
 struct VolumePhaseSetSample {
     Float3 direction;
+    // Marginal direction density for MIS, including all active closures.
     Float pdf;
     Float sampled_roughness;
     Float selection_rescaled;
@@ -57,6 +58,14 @@ class VolumePhaseSet final : public VolumePhaseCollector {
     luisa::compute::Local<luisa::float4> _weights;
     UInt _count;
     UInt _allocated;
+
+    struct SampledComponent {
+        Expr<std::uint32_t> index;
+        Expr<float> pdf;
+    };
+
+    [[nodiscard]] VolumePhaseSetEvaluation evaluate_mixture(
+        Float cosine, const SampledComponent *sampled = nullptr) const noexcept;
 
   public:
     explicit VolumePhaseSet(std::size_t capacity) noexcept;

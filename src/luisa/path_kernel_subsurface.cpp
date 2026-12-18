@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_subsurface.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_subsurface_intersection.h"
 #include "path_kernel_triangle_geometry.h"
@@ -425,7 +426,27 @@ public:
                 path.rng_hash ^ local_intersection_scramble,
                 rng_offset,
                 path.sample_index);
-            if (scene->primary_to_subsurface_local_buffer.has_value() &&
+            if (scene->indexed_quads) {
+                indexed::visit_subsurface(*scene, probe, pending_hit.instance, path.ray_source_object,
+                    [&](Expr<luisa::uint> primary, Expr<luisa::uint>, Expr<luisa::uint> tri,
+                        Expr<float> t, Expr<luisa::float2> bary) {
+                        Bool duplicate = false;
+                        for (auto i = 0u; i < maximum_hits; ++i) {
+                            duplicate |= (i < min(hit_count, maximum_hits)) & (hit_distances[i] == t);
+                        }
+                        $if(!duplicate) {
+                            hit_count += 1u;
+                            UInt record = hit_count - 1u;
+                            $if(hit_count > maximum_hits) { record = lcg_step(lcg_state) % hit_count; };
+                            $if(record < maximum_hits) {
+                                hit_instances[record] = primary;
+                                hit_primitives[record] = tri;
+                                hit_barycentrics[record] = bary;
+                                hit_distances[record] = t;
+                            };
+                        };
+                    });
+            } else if (scene->primary_to_subsurface_local_buffer.has_value() &&
                 scene->traversal_object_instance_buffer.has_value()) {
                 const UInt entry_primary_instance = pending_hit.instance;
                 UInt entry_local_instance = surface_ray::invalid_primitive;

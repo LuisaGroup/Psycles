@@ -6,6 +6,7 @@
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/scene.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
@@ -1331,7 +1332,7 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
   };
 
   const bool has_batch_copy =
-      (device.impl()->query("vk_batch_copy_cmd") == "1");
+      execution_policy(device).properties.batch_copy_cmd;
   struct ConfigCase {
     const char *label;
     std::uint64_t budget;

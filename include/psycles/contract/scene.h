@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include <psycles/contract/quad_refinement.h>
 #include <psycles/contract/shader_graph.h>
 #include <psycles/core/id.h>
 #include <psycles/core/math.h>
@@ -162,7 +163,8 @@ struct MaterialDesc {
 enum class ImageColorSpace : std::uint8_t {
     data,
     linear,
-    srgb
+    srgb,
+    acescg
 };
 
 enum class ImageAlphaType : std::uint8_t {
@@ -183,6 +185,9 @@ struct ImageUdimTileDesc {
 
 struct ImageUdimDesc {
     std::vector<ImageUdimTileDesc> tiles;
+    // Optional scene-linear sampler result for a hole in a sparse tile set.
+    // Unspecified retains the ordinary missing-image diagnostic color.
+    std::optional<Vec4f> missing_value;
 
     [[nodiscard]] bool empty() const noexcept { return tiles.empty(); }
 };
@@ -202,6 +207,9 @@ struct ImageDesc {
     bool load_failed{};
     // Optional UDIM tile mapping (designed to map onto VirtualTextureCache).
     std::optional<ImageUdimDesc> udim;
+    // In some archives texture row 0 corresponds to V=0. Resolve UDIM
+    // coordinates first so this does not reflect the entire tile grid.
+    bool first_row_at_v_zero{false};
 };
 
 enum class MeshAttributeDomain : std::uint8_t {
@@ -329,6 +337,9 @@ struct TriangleMeshDesc {
     std::vector<VolumeGridDesc> volume_grids;
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
     std::optional<CyclesMeshCompatMeta> cycles_compat;
+    // When set, positions and triangles are the control cage, and only the
+    // evaluated finite quads may be traced. Shared across snapshot copies.
+    std::shared_ptr<const QuadRefinement> refinement;
 };
 
 // Cycles keeps legacy particle hair as an independent Geometry rather than
@@ -344,14 +355,46 @@ enum class CurveShape : std::uint8_t {
 
 enum class CurveBasis : std::uint8_t {
     catmull_rom,
-    bspline
+    bspline,
+    // Four independent cardinal controls per source polynomial knot span.
+    // The strand, material, segment count and subdivision level are retained.
+    bspline_spans,
+    // OpenUSD nonperiodic Catmull-Rom has two authored exterior controls.
+    // Cycles catmull_rom instead clamps the endpoints of the visible keys.
+    catmull_rom_nonperiodic,
+    linear,
+    // Four keys per cubic Bezier span, in [out handle, start, end, in
+    // handle] order. This keeps the two visible keys at +1 and +2 for
+    // segment attributes. A shared endpoint is repeated at the next span.
+    bezier_spans
 };
+
+[[nodiscard]] constexpr bool curve_uses_independent_spans(CurveBasis basis) noexcept {
+    return basis == CurveBasis::bspline_spans || basis == CurveBasis::bezier_spans;
+}
+
+[[nodiscard]] constexpr bool curve_basis_is_bspline(CurveBasis basis) noexcept {
+    return basis == CurveBasis::bspline || basis == CurveBasis::bspline_spans;
+}
+
+[[nodiscard]] constexpr bool curve_uses_four_controls(CurveBasis basis) noexcept {
+    return curve_uses_independent_spans(basis) || basis == CurveBasis::bspline ||
+           basis == CurveBasis::catmull_rom_nonperiodic;
+}
 
 struct CyclesCurveCompatMeta {
     // Curves and curve segments occupy independent Cycles primitive spaces;
     // neither offset may be reconstructed from triangle primitive offsets.
     std::optional<std::uint32_t> curve_offset;
     std::optional<std::uint32_t> segment_offset;
+};
+
+// Curve-domain UVs are constant along a strand. A key-domain layer can
+// instead vary linearly between knots or follow the position basis.
+struct CurveKeyUvLayer {
+    enum class Interpolation : std::uint8_t { linear, basis };
+    Interpolation interpolation{Interpolation::linear};
+    std::vector<Vec2f> values;
 };
 
 struct CurveGeometryDesc {
@@ -374,6 +417,7 @@ struct CurveGeometryDesc {
     // address the same immutable values by layer name.
     std::optional<std::string> default_uv_layer;
     std::map<std::string, std::vector<Vec2f>, std::less<>> uv_layers;
+    std::map<std::string, CurveKeyUvLayer, std::less<>> key_uv_layers;
     // Named emitter CORNER/BYTE_COLOR attributes are projected by Blender's
     // particle system to one scene-linear value per strand, exactly as
     // Cycles stores ATTR_ELEMENT_CURVE. These are raw geometry attributes;
@@ -386,6 +430,18 @@ struct CurveGeometryDesc {
     std::vector<float> random;
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
     std::optional<CyclesCurveCompatMeta> cycles_compat;
+    // An oriented ribbon sweeps its width along normal x tangent. An empty
+    // array retains the Cycles camera-facing ribbon or round cross section.
+    std::vector<Vec3f> orientation_normals;
+    // Varying widths interpolate between visible knots, even when the
+    // centerline and vertex attributes are cubic.
+    bool linear_radii{};
+    // Some interchange formats request ray-facing normals on round fibers.
+    // This never changes their intersection distance or their silhouettes.
+    bool ray_facing_normals{};
+    // Oriented USD ribbons can interpolate normals between knots even
+    // when position and radius are cubic.
+    bool linear_normals{};
 };
 
 struct MotionTransformKey {
@@ -446,6 +502,15 @@ inline constexpr auto all_ray_visibility =
     visibility_bit(RayVisibility::shadow) |
     visibility_bit(RayVisibility::volume_scatter);
 
+// Illumination and shadow membership are independent of camera visibility.
+// Share the (usually empty) exclusions across placements with the same links.
+struct InstanceLightLinks {
+    std::vector<LightId> excluded_lights;
+    std::vector<LightId> excluded_shadow_lights;
+    bool exclude_world{};
+    bool exclude_world_shadow{};
+};
+
 struct InstanceDesc {
     std::string name;
     GeometryId geometry;
@@ -486,6 +551,7 @@ struct InstanceDesc {
     float shadow_terminator_shading_offset{};
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
     std::optional<CyclesInstanceCompatMeta> cycles_compat;
+    std::shared_ptr<const InstanceLightLinks> light_links;
 };
 
 enum class CameraProjection : std::uint8_t {
@@ -504,6 +570,41 @@ struct CameraSensor {
     float lens_mm{};
     float width_mm{};
     float height_mm{};
+};
+
+// Projection defines the ideal gate. The optional camera model changes how a
+// sensor sample generates a ray, independently of aperture sampling.
+enum class CameraModelKind : std::uint8_t {
+    standard,
+    classic_3de
+};
+
+struct Classic3DECoefficients {
+    // Focal length divided by half the original physical film diagonal.
+    // Independent of gate fit, raster size and render window.
+    float focal_over_radius{1.0f};
+    float distortion{};
+    float anamorphic_squeeze{1.0f};
+    float curvature_x{};
+    float curvature_y{};
+    float quartic{};
+
+    [[nodiscard]] constexpr bool is_identity() const noexcept {
+        return distortion == 0.0f && curvature_x == 0.0f &&
+               curvature_y == 0.0f && quartic == 0.0f;
+    }
+};
+
+struct CameraModelDesc {
+    CameraModelKind kind{CameraModelKind::standard};
+    Classic3DECoefficients classic_3de{};
+
+    [[nodiscard]] constexpr CameraModelKind effective_kind() const noexcept {
+        if (kind == CameraModelKind::classic_3de && classic_3de.is_identity()) {
+            return CameraModelKind::standard;
+        }
+        return kind;
+    }
 };
 
 struct CameraDesc {
@@ -534,6 +635,7 @@ struct CameraDesc {
     // representation by leaving this absent.
     std::optional<CameraSensor> sensor;
     Vec2f pixel_aspect{1.0f, 1.0f};
+    CameraModelDesc model;
 };
 
 enum class LightType : std::uint8_t {
@@ -541,7 +643,10 @@ enum class LightType : std::uint8_t {
     spot,
     area,
     distant,
-    background
+    background,
+    // Finite, outward emitting lateral surface. Local X length = size,
+    // local Y/Z radius = size_y. The affine transform is applied in full.
+    cylinder
 };
 
 struct CyclesLightCompatMeta {
@@ -581,6 +686,9 @@ struct LightDesc {
     bool is_caustics_receiver{};
     bool hidden_in_primary_tlas{};
     bool is_caustics_light{};
+    // Opaque light geometry terminates camera rays after emission. Analytic
+    // lights keep their usual additive hit behavior unless explicitly set.
+    bool opaque_to_camera{};
     // CyclesLightSettings::max_bounces. This limits NEE selection of lamp
     // emitters; it does not hide a lamp reached by forward path tracing.
     std::uint32_t max_bounces{1024u};
@@ -597,6 +705,8 @@ struct LightDesc {
     float shadow_terminator_geometry_offset{0.1f};
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
     std::optional<CyclesLightCompatMeta> cycles_compat;
+    float diffuse{1.0f};
+    float specular{1.0f};
 };
 
 struct EnvironmentSunDesc {
@@ -748,6 +858,8 @@ struct SceneSnapshot {
     // categories.
     std::uint32_t world_visibility_mask{all_ray_visibility};
     bool world_cast_shadow{true};
+    float world_diffuse{1.f};
+    float world_specular{1.f};
     // CyclesWorldSettings::max_bounces follows the same inclusive NEE limit
     // as analytic lamps.
     std::uint32_t world_max_bounces{1024u};
@@ -950,8 +1062,16 @@ struct UpsertLight {
 struct RemoveLight {
     LightId id;
 };
+struct WorldLightSettings {
+    std::uint32_t visibility_mask{all_ray_visibility};
+    bool cast_shadow{true};
+    float diffuse{1.f};
+    float specular{1.f};
+};
 struct SetWorldShader {
     std::optional<MaterialId> id;
+    // Shader-only edits preserve the current ray and lighting settings.
+    std::optional<WorldLightSettings> lighting{};
 };
 struct SetEnvironment {
     std::optional<EnvironmentDesc> value;

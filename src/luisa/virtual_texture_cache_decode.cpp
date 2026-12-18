@@ -5,8 +5,10 @@
 #include "path_tracer_image_decode.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache_mipmap.h"
+#include <luisa/core/logging.h>
 
 #include <psycles/core/parallel.h>
+#include <psycles/io/image_path.h>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <utility>
@@ -38,6 +41,34 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
   DecodedSourcePayload out;
   if (src.is_ptex) {
     out.ok = true;
+    return out;
+  }
+  if (src.blocks.levels) {
+    out.ok = decode_scene_blocks(src.encoded_data, src.blocks, build_mips,
+                                 out.unorm8_pixels, out.float_pixels,
+                                 out.unorm8_mips, out.float4_mips);
+    out.width = src.blocks.width;
+    out.height = src.blocks.height;
+    out.decoded_bytes = out.unorm8_pixels.size() + out.float_pixels.size() * sizeof(float);
+    for (const auto &l : out.unorm8_mips) { out.decoded_bytes += l.rgba.size(); }
+    for (const auto &l : out.float4_mips) { out.decoded_bytes += l.rgba.size() * sizeof(float); }
+    return out;
+  }
+  if (build_mips && src.probed_info.native_mip_count > 1u) {
+    io::DecodedImageRgba base;
+    // A source modified or corrupted after the metadata probe must not
+    // silently publish generated pixels under an authored-level cache key.
+    if (!read_scene_native_mips(src.source_path, src.probed_info,
+                                src.alpha_type, src.color_space, base, out.float4_mips))
+      return out;
+    out.ok = true;
+    out.width = base.width;
+    out.height = base.height;
+    out.float_pixels = std::move(base.float_pixels);
+    out.decoded_bytes = out.float_pixels.size() * sizeof(float);
+    for (const auto &level : out.float4_mips) {
+      out.decoded_bytes += level.rgba.size() * sizeof(float);
+    }
     return out;
   }
   std::optional<std::vector<std::uint8_t>> disk_bytes;
@@ -101,6 +132,230 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 }
 
 } // namespace
+
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+bool vt_read_native_exr_page(
+    io::NativeExrReader &reader,
+    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    std::uint32_t level, std::uint32_t tile_x, std::uint32_t tile_y,
+    std::uint32_t extension, std::uint32_t side, std::uint32_t border,
+    std::span<std::uint8_t> dst) {
+  const auto &probe = reader.probe();
+  if (level >= probe.native_mip_count || level >= 32u || side > 128u ||
+      border >= side || side - border <= border || dst.size() != side * side * 4u * sizeof(float)) {
+    return false;
+  }
+  const auto logical = side - 2u * border;
+  std::array<std::int32_t, 128u> xs{}, ys{};
+  std::array<bool, 128u> clip_x{}, clip_y{};
+  bool clipped = false;
+  const auto map_axis = [&](auto &coords, auto &clip, std::uint32_t tile, std::uint32_t size) {
+    const auto extent = std::max(1u, size >> level);
+    const auto start = static_cast<std::uint64_t>(tile) * logical;
+    if (start >= extent || extent > INT32_MAX / 2u) return false;
+    for (std::uint32_t i = 0; i < side; ++i) {
+      const auto coord = static_cast<std::int32_t>(start + i) - static_cast<std::int32_t>(border);
+      const auto index = vt_wrap_index(coord, static_cast<std::int32_t>(extent), extension);
+      clip[i] = index < 0;
+      clipped |= clip[i];
+      coords[i] = clip[i] ? std::clamp(coord, 0, static_cast<int>(extent - 1u)) : index;
+    }
+    return true;
+  };
+  if (!map_axis(xs, clip_x, tile_x, probe.width) ||
+      !map_axis(ys, clip_y, tile_y, probe.height)) return false;
+
+  io::DecodedImageRgba page;
+  if (!reader.read(level, std::span{xs}.first(side), std::span{ys}.first(side), page)) {
+    return false;
+  }
+  apply_scene_image_alpha(page, alpha, color);
+  // Clipped texels must remain transparent even for an alpha-ignored source.
+  if (clipped) {
+    for (std::uint32_t y = 0; y < side; ++y) {
+      for (std::uint32_t x = 0; x < side; ++x) {
+        if (clip_y[y] || clip_x[x]) {
+          std::fill_n(page.float_pixels.data() + (y * side + x) * 4u, 4u, 0.0f);
+        }
+      }
+    }
+  }
+  std::memcpy(dst.data(), page.float_pixels.data(), dst.size());
+  return true;
+}
+#endif
+
+void VirtualTextureCache::Impl::warm_native_pages() {
+  const auto t0 = std::chrono::steady_clock::now();
+  VtNativePages input(0u);
+  if (!input.open(io::image_path_from_utf8(_options.native_warm_file),
+                  _options.native_pack_limit_bytes, true)) {
+    LUISA_WARNING("VT could not open the warm EXR pack, using source tiles.");
+    return;
+  }
+  // Map immutable file keys to this scene. Lookup order or an added texture
+  // can move every page ID without invalidating a single encoded page.
+  std::unordered_map<VtNativeKey, std::size_t, VtNativeKeyHash> bases;
+  for (std::size_t i = 0; i < _pages.size();) {
+    const auto &pm = _pages[i];
+    const auto step = static_cast<std::size_t>(pm.tiles_x) * pm.tiles_y;
+    if (pm.is_ptex || pm.tile_x || pm.tile_y || !step || step > _pages.size() - i) {
+      ++i;
+      continue;
+    }
+    if (native_page_source(_sources[pm.source_index])) {
+      auto key = _page_prepack_keys[i];
+      key.image.compression = 0u;
+      bases.emplace(vt_native_key(key), i);
+    }
+    i += step;
+  }
+  std::vector<std::uint32_t> ids;
+  for (const auto &[offset, key] : input.ordered_pages()) {
+    auto base_key = key;
+    base_key[5] = 0;
+    auto found = bases.find(base_key);
+    if (found == bases.end()) continue;
+    const auto &base = _pages[found->second];
+    const auto x = key[5] >> 32, y = key[5] & UINT64_C(0xffffffff);
+    if (x >= base.tiles_x || y >= base.tiles_y) continue;
+    const auto index = found->second + y * base.tiles_x + x;
+    auto expected = _page_prepack_keys[index];
+    expected.image.compression = 0u;
+    if (key == vt_native_key(expected)) ids.push_back(static_cast<std::uint32_t>(index));
+  }
+
+  constexpr std::size_t batch = 128;
+  const auto values = static_cast<std::size_t>(_physical_tile_size) * _physical_tile_size * 4u;
+  std::vector<float> raw(batch * values);
+  std::vector<std::vector<std::uint8_t>> blocks(batch);
+  std::size_t ready = 0;
+  for (std::size_t begin = 0; begin < ids.size(); begin += batch) {
+    const auto n = std::min(batch, ids.size() - begin);
+    for (std::size_t i = 0; i < n; ++i) {
+      const auto id = ids[begin + i];
+      auto key = _page_prepack_keys[id];
+      key.image.compression = 0u;
+      auto *dst = reinterpret_cast<std::uint8_t *>(raw.data() + i * values);
+      blocks[i].clear();
+      if (input.get(id, key, {dst, values * sizeof(float)}) != VtNativePages::Hit::disk) continue;
+      blocks[i].resize(vt_tile_format_bytes(_physical_tile_size, _pages[id].format) +
+          (vt_native_has_range(_page_prepack_keys[id]) ? vt_range_bytes : 0u));
+    }
+    psycles::parallel_for(n, [&](std::size_t i) {
+      if (blocks[i].empty()) return;
+      const auto format = _pages[ids[begin + i]].format;
+      auto *src = raw.data() + i * values;
+      if (format == VtTileFormat::float4) std::memcpy(blocks[i].data(), src, values * sizeof(float));
+      else if (!vt_encode_native_page({src, values}, _physical_tile_size, format, blocks[i],
+                                      vt_native_has_range(_page_prepack_keys[ids[begin + i]])))
+        blocks[i].clear();
+    });
+    for (std::size_t i = 0; i < n; ++i) {
+      if (blocks[i].empty()) continue;
+      const auto id = ids[begin + i];
+      _native_pages->put(id, _page_prepack_keys[id], blocks[i]);
+      ++ready;
+    }
+  }
+  const auto ms = std::chrono::duration<double, std::milli>(
+      std::chrono::steady_clock::now() - t0).count();
+  LUISA_INFO("VT EXR prepared before sampling: indexed={} match={} prepared={} bytes={} ms={:.3f}",
+             input.indexed(), ids.size(), ready, _native_pages->bytes(), ms);
+}
+
+std::vector<VtTileFormat> VirtualTextureCache::Impl::prepare_native_formats() {
+  std::vector<VtTileFormat> formats;
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+  const auto start = std::chrono::steady_clock::now();
+  const auto path = io::image_path_from_utf8(_options.native_bc_catalog);
+  struct Record {
+    VtNativeKey key;
+    std::uint64_t format;
+    std::uint64_t hash;
+  };
+  static_assert(sizeof(Record) == 64u);
+  constexpr std::uint64_t version = 0x565452414e474501ull;
+  const auto checksum = [](const Record &r) {
+    return luisa::hash64(r.key.data(), sizeof(r.key), version ^ r.format);
+  };
+  std::unordered_map<VtNativeKey, VtTileFormat, VtNativeKeyHash> existing;
+  std::ifstream file{path, std::ios::binary};
+  if (file) {
+    Record record{};
+    while (file.read(reinterpret_cast<char *>(&record), sizeof(record))) {
+      if (record.hash != checksum(record) || record.format >= kVtTileFormatCount) continue;
+      const auto format = static_cast<VtTileFormat>(record.format);
+      if (format == VtTileFormat::bc4 || format == VtTileFormat::bc7 ||
+          format == VtTileFormat::bc6h || format == VtTileFormat::float1 ||
+          format == VtTileFormat::float4) existing.emplace(record.key, format);
+    }
+    file.close();
+  }
+  formats.resize(_sources.size(), VtTileFormat::float4);
+  std::vector<std::size_t> pending;
+  const auto key_for = [&](std::size_t i) {
+    VtPrepackedPageKey page{};
+    page.image.source = _sources[i].identity_key;
+    return vt_native_key(page);
+  };
+  for (std::size_t i = 0; i < _sources.size(); ++i) {
+    if (!native_page_source(_sources[i])) continue;
+    if (const auto it = existing.find(key_for(i)); it != existing.end()) {
+      formats[i] = it->second;
+    } else {
+      pending.push_back(i);
+    }
+    ++_stats.native_format_sources;
+  }
+  LUISA_INFO("VT native BC ranges: sources={} full_scans={}", _stats.native_format_sources, pending.size());
+  std::atomic<std::uint32_t> failed{}, done{};
+  std::vector<std::uint8_t> success(pending.size());
+  // Limit concurrent band scratch, with no work done on cache hits.
+  psycles::parallel_for(pending.size(), [&](std::size_t j) {
+    const auto i = pending[j];
+    const auto &source = _sources[i];
+    VtNativeRange range{};
+    const bool ok = io::visit_exr_native_bands(io::image_path_from_utf8(source.source_path),
+        source.probed_info, [&](io::DecodedImageRgba &band) {
+          apply_scene_image_alpha(band, source.alpha_type, source.color_space);
+          range.inspect(band.float_pixels);
+          return true;
+        });
+    if (ok) {
+      formats[i] = range.format();
+      success[j] = 1u;
+    } else {
+      ++failed;
+    }
+    const auto count = ++done;
+    if ((count & 255u) == 0u) LUISA_INFO("VT native BC scanned {}/{}", count, pending.size());
+  }, std::min<std::size_t>(12u, psycles::default_parallel_threads()));
+  if (!pending.empty()) {
+    VtNativeOutput out;
+    bool published = false;
+    if (out.open(path)) {
+      for (std::size_t j = 0; j < pending.size(); ++j) {
+        if (!success[j]) continue;
+        const auto i = pending[j];
+        Record r{key_for(i), static_cast<std::uint64_t>(formats[i]), 0u};
+        if (!r.key[2]) continue;
+        r.hash = checksum(r);
+        out.stream.write(reinterpret_cast<const char *>(&r), sizeof(r));
+      }
+      published = out.publish();
+    }
+    if (!published) LUISA_WARNING("VT retained existing catalog. New ranges apply to this render only.");
+  }
+  _stats.native_format_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  if (failed.load()) LUISA_WARNING("VT native BC retaining float4 for {} incomplete scans", failed.load());
+  LUISA_INFO("VT native BC classification ms={:.3f}", _stats.native_format_ms);
+#else
+  LUISA_WARNING("VT native BC unavailable without OpenImageIO.");
+#endif
+  return formats;
+}
 
 void VirtualTextureCache::Impl::apply_decoded_source_payload(
     SourceImageEntry &src,
@@ -223,7 +478,9 @@ void VirtualTextureCache::Impl::enqueue_bg_decode(std::uint32_t source_index) no
     return;
   }
   const auto &src = _sources[source_index];
-  if (src.decoded || src.load_failed || src.is_ptex ||
+  if (src.decoded || src.load_failed || src.is_ptex || src.copy_blocks ||
+      native_page_source(src) ||
+      (regular_pack_enabled() && _native_pages->reading()) ||
       (src.encoded_data.empty() && src.source_path.empty())) {
     return;
   }
@@ -310,10 +567,15 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
 }
 
 void VirtualTextureCache::Impl::trim_host_decoded_cache(
-    std::span<const std::uint32_t> protected_sources) noexcept {
-  const auto budget = _options.host_decoded_cache_budget_bytes;
-  if (budget == 0ull || _host_decoded_bytes <= budget) {
+    std::span<const std::uint32_t> protected_sources,
+    std::uint64_t incoming_bytes) noexcept {
+  const auto limit = _options.host_decoded_cache_budget_bytes;
+  if (limit == 0ull) {
     return;
+  }
+  const auto budget = limit - std::min(limit, incoming_bytes);
+  if (_native_pages) {
+    _native_pages->shrink_to(budget - std::min(budget, _host_decoded_bytes));
   }
   while (_host_decoded_bytes > budget) {
     std::uint32_t victim = std::numeric_limits<std::uint32_t>::max();

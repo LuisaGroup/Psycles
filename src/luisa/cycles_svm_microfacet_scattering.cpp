@@ -91,22 +91,41 @@ template<MicrofacetDistribution Distribution>
       squared_alpha_tangent);
 }
 
-template<MicrofacetDistribution Distribution>
-[[nodiscard]] Float microfacet_distribution(Expr<float> alpha_squared,
-                                            Expr<float> cosine_half) noexcept {
+template<MicrofacetDistribution Distribution, typename Closure>
+[[nodiscard]] Float microfacet_distribution(
+    const KernelGlobals &kernel_globals, const Closure &closure,
+    Expr<float> alpha_squared, Expr<float> cosine_half,
+    Expr<luisa::float3> half_vector, bool local_frame = false) noexcept {
   const auto cosine_half_squared = min(square(cosine_half), 1.0f);
-  const auto one_minus_cosine_half_squared =
-      1.0f - cosine_half_squared;
+  Float sine_half_squared = 1.0f - cosine_half_squared;
+  if constexpr (Distribution == MicrofacetDistribution::ggx) {
+    using Usage = compiler::cycles_svm::ClosureUsage;
+    if (kernel_globals.closure_usage().has_fresnel(Usage::fresnel_turquin_schlick)) {
+      // At the minimum Preview Surface alpha, a one-ulp error in N.H
+      // is significant relative to alpha squared. Retain the transverse
+      // components in both light evaluation and BSDF sampling.
+      const auto stable_sine_squared = [&]() -> Float {
+        if (local_frame) {
+          return square(half_vector.x) + square(half_vector.y);
+        }
+        const auto perpendicular = cross(closure.common.N, half_vector);
+        return dot(perpendicular, perpendicular);
+      };
+      sine_half_squared = select(sine_half_squared, stable_sine_squared(),
+          closure.param.fresnel_type ==
+              static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick));
+    }
+  }
   if constexpr (Distribution == MicrofacetDistribution::beckmann) {
     return 1.0f /
-           (exp(one_minus_cosine_half_squared /
+           (exp(sine_half_squared /
                 (cosine_half_squared * alpha_squared)) *
             sample_mapping::pi * alpha_squared *
             square(cosine_half_squared));
   } else {
     return alpha_squared /
            (sample_mapping::pi *
-            square(one_minus_cosine_half_squared +
+            square(sine_half_squared +
                    alpha_squared * cosine_half_squared));
   }
 }
@@ -178,7 +197,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
           const auto alpha_squared =
               microfacet.alpha_x * microfacet.alpha_y;
           distribution = microfacet_distribution<Distribution>(
-              alpha_squared, cosine_normal_half);
+              kernel_globals, closure, alpha_squared,
+              cosine_normal_half, half_vector);
           lambda_incoming = microfacet_lambda<Distribution>(
               alpha_squared, cosine_incoming);
           lambda_outgoing = microfacet_lambda<Distribution>(
@@ -253,7 +273,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
         const auto alpha_squared =
             microfacet.alpha_x * microfacet.alpha_y;
         distribution = microfacet_distribution<Distribution>(
-            alpha_squared, cosine_normal_half);
+            kernel_globals, closure, alpha_squared,
+            cosine_normal_half, half_vector);
         lambda_incoming = microfacet_lambda<Distribution>(
             alpha_squared, cosine_incoming);
         lambda_outgoing = microfacet_lambda<Distribution>(
@@ -406,7 +427,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
               const auto alpha_squared =
                   microfacet.alpha_x * microfacet.alpha_y;
               distribution = microfacet_distribution<Distribution>(
-                  alpha_squared, local_half.z);
+                  kernel_globals, closure, alpha_squared,
+                  local_half.z, local_half, true);
               lambda_outgoing = microfacet_lambda<Distribution>(
                   alpha_squared, cosine_outgoing);
               lambda_incoming = microfacet_lambda<Distribution>(
@@ -490,7 +512,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
             const auto alpha_squared =
                 microfacet.alpha_x * microfacet.alpha_y;
             distribution = microfacet_distribution<Distribution>(
-                alpha_squared, local_half.z);
+                kernel_globals, closure, alpha_squared,
+                local_half.z, local_half, true);
             lambda_outgoing = microfacet_lambda<Distribution>(
                 alpha_squared, cosine_outgoing);
             lambda_incoming = microfacet_lambda<Distribution>(
@@ -626,7 +649,8 @@ template<MicrofacetDistribution Distribution>
       const Float cnh = dot(closure.common.N, h_k);
       $if((cnh > 0.0f) & (chi > 0.0f) & (cho < 0.0f)) {
         const Float d_k =
-            microfacet_distribution<Distribution>(alpha_squared, cnh);
+            microfacet_distribution<Distribution>(
+                kernel_globals, closure, alpha_squared, cnh, h_k);
         const Float t_k = microfacet_fresnel_spectral(
                               kernel_globals, closure, chi,
                               spectrum.constant(eta_k), spectrum, swl,
@@ -721,7 +745,8 @@ template<MicrofacetDistribution Distribution>
           const auto alpha_squared =
               microfacet.alpha_x * microfacet.alpha_y;
           distribution = microfacet_distribution<Distribution>(
-              alpha_squared, cosine_normal_half);
+              kernel_globals, closure, alpha_squared,
+              cosine_normal_half, half_vector);
           lambda_incoming = microfacet_lambda<Distribution>(
               alpha_squared, cosine_incoming);
           lambda_outgoing = microfacet_lambda<Distribution>(
@@ -835,7 +860,8 @@ template<MicrofacetDistribution Distribution>
                 const auto alpha_squared =
                     microfacet.alpha_x * microfacet.alpha_y;
                 distribution = microfacet_distribution<Distribution>(
-                    alpha_squared, cosine_normal_half);
+                    kernel_globals, closure, alpha_squared,
+                    cosine_normal_half, half_vector);
                 lambda_incoming = microfacet_lambda<Distribution>(
                     alpha_squared, cosine_incoming);
                 lambda_outgoing = microfacet_lambda<Distribution>(
@@ -936,7 +962,8 @@ template<MicrofacetDistribution Distribution>
         const auto alpha_squared =
             microfacet.alpha_x * microfacet.alpha_y;
         distribution = microfacet_distribution<Distribution>(
-            alpha_squared, cosine_normal_half);
+            kernel_globals, closure, alpha_squared,
+            cosine_normal_half, half_vector);
         lambda_incoming = microfacet_lambda<Distribution>(
             alpha_squared, cosine_incoming);
         lambda_outgoing = microfacet_lambda<Distribution>(
@@ -1107,7 +1134,8 @@ template<MicrofacetDistribution Distribution>
               const auto alpha_squared =
                   microfacet.alpha_x * microfacet.alpha_y;
               distribution = microfacet_distribution<Distribution>(
-                  alpha_squared, local_half.z);
+                  kernel_globals, closure, alpha_squared,
+                  local_half.z, local_half, true);
               lambda_outgoing = microfacet_lambda<Distribution>(
                   alpha_squared, cosine_outgoing);
               lambda_incoming = microfacet_lambda<Distribution>(
@@ -1213,7 +1241,8 @@ template<MicrofacetDistribution Distribution>
                 const auto alpha_squared =
                     microfacet.alpha_x * microfacet.alpha_y;
                 distribution = microfacet_distribution<Distribution>(
-                    alpha_squared, local_half.z);
+                    kernel_globals, closure, alpha_squared,
+                    local_half.z, local_half, true);
                 lambda_outgoing = microfacet_lambda<Distribution>(
                     alpha_squared, cosine_outgoing);
                 lambda_incoming = microfacet_lambda<Distribution>(
@@ -1350,7 +1379,8 @@ template<MicrofacetDistribution Distribution>
               const auto alpha_squared =
                   microfacet.alpha_x * microfacet.alpha_y;
               distribution = microfacet_distribution<Distribution>(
-                  alpha_squared, local_half.z);
+                  kernel_globals, closure, alpha_squared,
+                  local_half.z, local_half, true);
               lambda_outgoing = microfacet_lambda<Distribution>(
                   alpha_squared, cosine_outgoing);
               lambda_incoming = microfacet_lambda<Distribution>(

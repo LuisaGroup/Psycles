@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,6 +83,8 @@ struct ProbedImageInfo {
     std::uint8_t bit_depth{8u};
     bool is_floating_point{false};
     bool has_alpha{false};
+    // Includes the base. Zero means use the normal generated mip chain.
+    std::uint8_t native_mip_count{};
 };
 
 [[nodiscard]] bool write_ppm(
@@ -95,6 +99,48 @@ struct ProbedImageInfo {
     const std::filesystem::path &path);
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
+// Open a local EXR without buffering its payload. A single, flat, tiled
+// image with a complete halving chain is eligible for native mip sampling.
+[[nodiscard]] bool probe_exr_file(
+    const std::filesystem::path &path,
+    ProbedImageInfo &info,
+    std::string *error = nullptr);
+
+// Validate the chain again against the header probe before publishing any
+// pixels. The result contains linear floating-point samples in file space.
+[[nodiscard]] bool read_exr_native_mips(
+    const std::filesystem::path &path,
+    const ProbedImageInfo &expected,
+    std::vector<DecodedImageRgba> &levels,
+    std::string *error = nullptr);
+
+// Inspect all authored levels in bounded tile bands. Returning false from
+// visit stops the inspection and reports failure. The band storage is reused.
+[[nodiscard]] bool visit_exr_native_bands(
+    const std::filesystem::path &path, const ProbedImageInfo &expected,
+    const std::function<bool(DecodedImageRgba &)> &visit);
+
+// Reuse a validated file handle across sparse requests. One reader is owned
+// by a single worker for the duration of its batch, never shared across scenes.
+class NativeExrReader {
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+    ProbedImageInfo info;
+public:
+    NativeExrReader(const std::filesystem::path &path, const ProbedImageInfo &expected);
+    ~NativeExrReader();
+    [[nodiscard]] const ProbedImageInfo &probe() const noexcept { return info; }
+
+    // X/Y coordinates may repeat or be disjoint, e.g. at repeat seams.
+    [[nodiscard]] bool read(std::uint32_t level, std::span<const std::int32_t> xs,
+                            std::span<const std::int32_t> ys, DecodedImageRgba &image);
+};
+
+// Read an explicit in-memory mip chain without synthesizing lower levels.
+[[nodiscard]] bool decode_image_mip_levels(
+    std::span<const std::uint8_t> encoded, std::string_view filename_hint,
+    std::span<DecodedImageRgba> levels, std::string *error = nullptr);
+
 // Probes image dimensions and native channel storage from encoded memory
 // without decoding pixel payloads.
 [[nodiscard]] bool probe_image_info(

@@ -7,6 +7,31 @@
 
 namespace psycles::luisa_backend::detail {
 
+namespace {
+
+// LDPK Classic 3DE, equations 28-29. The sensor point is distorted, the
+// pinhole direction is undistorted. This is a coordinate remap only, so it
+// contributes neither a lens throughput term nor a path sampling PDF.
+[[nodiscard]] Float3 classic_3de_direction(
+    const Var<RenderKernelParameters> &parameters, Float3 point) noexcept {
+    const auto film = parameters.camera_film;
+    const auto k = parameters.camera_distortion;
+    const Float2 xy = point.xy() * (film.x / point.z);
+    const Float2 sq = xy * xy;
+    const Float r2 = sq.x + sq.y;
+    const Float radial = r2 * (k.x + k.y * r2);
+    return make_float3(point.x * (1.0f + (radial + k.z * sq.y) * film.y),
+                       point.y * (1.0f + radial + k.w * sq.x), point.z);
+}
+
+struct ProjectedRay {
+    Float3 direction;
+    Float3 near_offset;
+    Float z_inverse;
+};
+
+}// namespace
+
 CameraDimensionSample sample_camera_dimensions(
     const SamplerInstance *sampler,
     const Var<RenderKernelParameters> &parameters,
@@ -58,7 +83,8 @@ CameraRaySample construct_camera_ray(
     bool depth_of_field,
     std::uint32_t aperture_blades,
     float aperture_rotation,
-    const SafeNormalizeCallable &safe_normalize) noexcept {
+    const SafeNormalizeCallable &safe_normalize,
+    contract::CameraModelKind model) noexcept {
     const Float jitter_x = pixel_filter::sample(filter_table, sample.filter_sample.x);
     const Float jitter_y = pixel_filter::sample(filter_table, sample.filter_sample.y);
     Float3 origin = make_float3(0.0f);
@@ -84,6 +110,33 @@ CameraRaySample construct_camera_ray(
                 aperture_rotation);
             lens.x *= parameters.camera_inv_aperture_ratio;
             lens *= parameters.camera_aperture_radius;
+        }
+        if (projection == CameraProjection::perspective &&
+            model == contract::CameraModelKind::classic_3de) {
+            // Reuse the aperture and time samples at the exact neighboring
+            // film positions. Subtract relative offsets before adding a
+            // potentially large world translation.
+            const Float3 pupil = make_float3(lens, 0.0f);
+            const auto project = [&](Float3 point) noexcept -> ProjectedRay {
+                Float3 local = classic_3de_direction(parameters, point);
+                if (depth_of_field) {
+                    local = local * (parameters.camera_focal_distance / local.z) - pupil;
+                }
+                const Float inv_z = 1.0f / normalize(local).z;
+                const Float3 dir = normalize(cycles_transform::direction(camera_to_world, local));
+                return {dir, dir * (parameters.camera_near * inv_z), inv_z};
+            };
+            const auto center = project(Pcamera);
+            const auto dx = project(cycles_transform::perspective(
+                parameters.camera_raster_to_camera, raster + make_float3(1.0f, 0.0f, 0.0f)));
+            const auto dy = project(cycles_transform::perspective(
+                parameters.camera_raster_to_camera, raster + make_float3(0.0f, 1.0f, 0.0f)));
+            origin = cycles_transform::point(camera_to_world, pupil) + center.near_offset;
+            dP = 0.5f * (length(dx.near_offset - center.near_offset) +
+                         length(dy.near_offset - center.near_offset));
+            dD = 0.5f * (length(dx.direction - center.direction) +
+                         length(dy.direction - center.direction));
+            return {make_ray(origin, center.direction, 0.0f, tmax * center.z_inverse), dP, dD};
         }
         if (projection == CameraProjection::perspective) {
             direction = Pcamera;
@@ -146,7 +199,10 @@ CameraRaySample construct_camera_ray(
         dP = parameters.camera_near * dD;
     }
     auto ray = make_ray(origin, direction, 0.0f, tmax);
-    return {std::move(ray), dP, dD};
+    // Scale after projecting the one-pixel offsets to avoid subtracting
+    // nearly identical normalized vectors at high resolution and high spp.
+    const auto scale = parameters.camera_differential_scale;
+    return {std::move(ray), dP * scale, dD * scale};
 }
 
 }// namespace psycles::luisa_backend::detail

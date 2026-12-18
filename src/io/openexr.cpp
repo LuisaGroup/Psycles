@@ -1,4 +1,5 @@
 #include <psycles/io/image.h>
+#include <psycles/io/image_path.h>
 
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/filesystem.h>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -117,31 +119,8 @@ void expand_rgba(
     }
 }
 
-}// namespace
-
-bool probe_image_info(
-    std::span<const std::uint8_t> encoded,
-    std::string_view filename_hint,
-    ProbedImageInfo &info,
-    std::string *error) {
-    info = {};
-    if (error != nullptr) {
-        error->clear();
-    }
-    if (encoded.empty()) {
-        return fail("the encoded image payload is empty", error);
-    }
-
-    OIIO::Filesystem::IOMemReader reader{
-        encoded.data(), encoded.size()};
-    auto input = OIIO::ImageInput::open(
-        std::string{filename_hint}, nullptr, &reader);
-    if (!input) {
-        return fail(
-            "OpenImageIO could not identify the encoded image",
-            error);
-    }
-    const auto specification = input->spec();
+bool probe_spec(const OIIO::ImageSpec &specification, ProbedImageInfo &info,
+                std::string *error) {
     if (specification.width <= 0 ||
         specification.height <= 0 ||
         specification.nchannels <= 0) {
@@ -202,29 +181,9 @@ bool probe_image_info(
     return true;
 }
 
-bool decode_image_rgba(
-    std::span<const std::uint8_t> encoded,
-    std::string_view filename_hint,
-    DecodedImageRgba &image,
-    std::string *error) {
-    image = {};
-    if (error != nullptr) {
-        error->clear();
-    }
-    if (encoded.empty()) {
-        return fail("the encoded image payload is empty", error);
-    }
-
-    OIIO::Filesystem::IOMemReader reader{
-        encoded.data(), encoded.size()};
-    auto input = OIIO::ImageInput::open(
-        std::string{filename_hint}, nullptr, &reader);
-    if (!input) {
-        return fail(
-            "OpenImageIO could not identify the encoded image",
-            error);
-    }
-    const auto specification = input->spec();
+bool decode_level(OIIO::ImageInput &input, int level,
+                  const OIIO::ImageSpec &specification,
+                  DecodedImageRgba &image, std::string *error) {
     if (specification.width <= 0 ||
         specification.height <= 0 ||
         specification.nchannels <= 0) {
@@ -239,6 +198,10 @@ bool decode_image_rgba(
             std::numeric_limits<std::size_t>::max() / 4u) {
         return fail("the encoded image is too large", error);
     }
+    if (specification.deep || specification.depth != 1 ||
+        width * height > std::numeric_limits<std::size_t>::max() / (4u * sizeof(float))) {
+        return fail("expected a flat, addressable 2D texture", error);
+    }
     const auto pixel_count = width * height;
     const auto source_channels =
         std::min(specification.nchannels, 4);
@@ -252,11 +215,11 @@ bool decode_image_rgba(
         std::vector<std::uint8_t> source_pixels(
             pixel_count *
             static_cast<std::size_t>(source_channels));
-        if (!input->read_image(
-                0, 0, 0, source_channels,
+        if (!input.read_image(
+                0, level, 0, source_channels,
                 OIIO::TypeDesc::UINT8,
                 source_pixels.data())) {
-            auto message = input->geterror();
+            auto message = input.geterror();
             return fail(
                 message.empty()
                     ? "OpenImageIO could not read the encoded image"
@@ -276,11 +239,11 @@ bool decode_image_rgba(
         std::vector<float> source_pixels(
             pixel_count *
             static_cast<std::size_t>(source_channels));
-        if (!input->read_image(
-                0, 0, 0, source_channels,
+        if (!input.read_image(
+                0, level, 0, source_channels,
                 OIIO::TypeDesc::FLOAT,
                 source_pixels.data())) {
-            auto message = input->geterror();
+            auto message = input.geterror();
             return fail(
                 message.empty()
                     ? "OpenImageIO could not read the encoded image"
@@ -296,6 +259,269 @@ bool decode_image_rgba(
             1.0f);
     }
     return true;
+}
+
+// No pixel reads here. An unsupported channel layout, ripmap, cropped data
+// window or partial chain leaves the base image on the generated-mip path.
+std::uint8_t native_level_count(OIIO::ImageInput &input, const OIIO::ImageSpec &base) {
+    if (base.nchannels < 1 || base.nchannels > 4 ||
+        base.tile_width <= 0 || base.tile_height <= 0 ||
+        base.get_int_attribute("oiio:subimages", 1) != 1 ||
+        base.get_int_attribute("openexr:levelmode", 1) != 1 ||
+        base.alpha_channel != (base.nchannels == 4 || base.nchannels == 2 ? base.nchannels - 1 : -1)) {
+        return 0;
+    }
+    for (int c = 0; c < base.nchannels; ++c) {
+        const auto type = base.channelformat(c);
+        if (type != OIIO::TypeDesc::HALF && type != OIIO::TypeDesc::FLOAT) return 0;
+    }
+    int w = base.width;
+    int h = base.height;
+    std::uint8_t count = 0;
+    for (;;) {
+        OIIO::ImageSpec level;
+        if (!input.seek_subimage(0, count, level) ||
+            level.deep || level.depth != 1 || level.width != w || level.height != h ||
+            level.x != 0 || level.y != 0 || level.full_x != 0 || level.full_y != 0 ||
+            level.full_width != w || level.full_height != h ||
+            level.nchannels != base.nchannels || level.alpha_channel != base.alpha_channel ||
+            level.channelnames != base.channelnames || level.format != base.format ||
+            level.channelformats != base.channelformats) return 0;
+        ++count;
+        if (w == 1 && h == 1) break;
+        w = std::max(w >> 1, 1);
+        h = std::max(h >> 1, 1);
+    }
+    if (count < 2 || input.seek_subimage(0, count) || input.seek_subimage(1, 0)) return 0;
+    return count;
+}
+
+bool probe_local_exr(OIIO::ImageInput &input, ProbedImageInfo &info, std::string *error) {
+    if (std::string_view{input.format_name()} != "openexr")
+        return fail("expected an OpenEXR file", error);
+    const auto spec = input.spec();
+    if (!probe_spec(spec, info, error)) return false;
+    info.native_mip_count = native_level_count(input, spec);
+    return true;
+}
+
+}// namespace
+
+bool probe_image_info(
+    std::span<const std::uint8_t> encoded,
+    std::string_view filename_hint,
+    ProbedImageInfo &info,
+    std::string *error) {
+    info = {};
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (encoded.empty()) {
+        return fail("the encoded image payload is empty", error);
+    }
+
+    OIIO::Filesystem::IOMemReader reader{
+        encoded.data(), encoded.size()};
+    auto input = OIIO::ImageInput::open(
+        std::string{filename_hint}, nullptr, &reader);
+    if (!input) {
+        return fail(
+            "OpenImageIO could not identify the encoded image",
+            error);
+    }
+    return probe_spec(input->spec(), info, error);
+}
+
+bool probe_exr_file(const std::filesystem::path &path, ProbedImageInfo &info, std::string *error) {
+    info = {};
+    if (error) error->clear();
+    auto input = OIIO::ImageInput::open(image_read_name(path));
+    if (!input) return fail("cannot open EXR file " + image_path_utf8(path) + ": " + OIIO::geterror(), error);
+    return probe_local_exr(*input, info, error);
+}
+
+static bool open_native_exr(
+    const std::filesystem::path &path, const ProbedImageInfo &expected,
+    OIIO::ImageInput::unique_ptr &input, std::string *error) {
+    if (expected.native_mip_count < 2) return fail("no complete native mip chain", error);
+    input = OIIO::ImageInput::open(image_read_name(path));
+    if (!input) return fail("cannot open EXR file " + image_path_utf8(path) + ": " + OIIO::geterror(), error);
+    ProbedImageInfo actual;
+    if (!probe_local_exr(*input, actual, error)) return false;
+    if (actual.native_mip_count != expected.native_mip_count ||
+        actual.width != expected.width || actual.height != expected.height ||
+        actual.channels != expected.channels || actual.bit_depth != expected.bit_depth ||
+        actual.has_alpha != expected.has_alpha || actual.storage != DecodedImageStorage::float32 ||
+        expected.storage != actual.storage || !actual.is_floating_point) {
+        return fail("EXR layout changed after probe: " + image_path_utf8(path), error);
+    }
+    return true;
+}
+
+bool visit_exr_native_bands(
+    const std::filesystem::path &path, const ProbedImageInfo &expected,
+    const std::function<bool(DecodedImageRgba &)> &visit) {
+    OIIO::ImageInput::unique_ptr input;
+    if (!visit || !open_native_exr(path, expected, input, nullptr)) return false;
+    DecodedImageRgba band{};
+    band.storage = DecodedImageStorage::float32;
+    std::vector<float> pixels;
+    for (int level = 0; level < expected.native_mip_count; ++level) {
+        OIIO::ImageSpec s;
+        if (!input->seek_subimage(0, level, s) ||
+            s.tile_width <= 0 || s.tile_height <= 0 || s.tile_depth != 1) return false;
+        for (int y = 0; y < s.height;) {
+            const int end = y + std::min(s.tile_height, s.height - y);
+            const auto count = static_cast<std::size_t>(s.width) * (end - y);
+            if (count > (4u << 20u)) return false;
+            band.width = static_cast<std::uint32_t>(s.width);
+            band.height = static_cast<std::uint32_t>(end - y);
+            band.float_pixels.resize(count * 4u);
+            if (s.nchannels != 4) pixels.resize(count * static_cast<std::size_t>(s.nchannels));
+            auto *dest = s.nchannels == 4 ? band.float_pixels.data() : pixels.data();
+            if (!input->read_tiles(0, level, 0, s.width, y, end, s.z, s.z + 1, 0, s.nchannels,
+                                   OIIO::TypeDesc::FLOAT, dest)) return false;
+            if (s.nchannels != 4)
+                expand_rgba<float, float>(pixels, s.nchannels, band.float_pixels, 1.0f);
+            if (!visit(band)) return false;
+            y = end;
+        }
+    }
+    return true;
+}
+
+struct NativeExrReader::Impl {
+    OIIO::ImageInput::unique_ptr input;
+    OIIO::ImageSpec spec;
+    int last_level = -1;
+    std::vector<float> tile, pixels;
+};
+
+NativeExrReader::NativeExrReader(const std::filesystem::path &path,
+                                 const ProbedImageInfo &expected)
+    : impl{std::make_unique<Impl>()}, info{expected} {
+    if (!open_native_exr(path, expected, impl->input, nullptr)) impl.reset();
+}
+NativeExrReader::~NativeExrReader() = default;
+
+bool NativeExrReader::read(
+    std::uint32_t level, std::span<const std::int32_t> xs, std::span<const std::int32_t> ys,
+    DecodedImageRgba &image) {
+    if (!impl || level >= info.native_mip_count || xs.empty() || ys.empty() ||
+        xs.size() > UINT32_MAX || ys.size() > UINT32_MAX ||
+        xs.size() > std::vector<float>{}.max_size() / 4u / ys.size()) return false;
+    const auto &input = impl->input;
+    auto &spec = impl->spec;
+    if (impl->last_level != static_cast<int>(level)) {
+        impl->last_level = -1;
+        if (!input->seek_subimage(0, static_cast<int>(level), spec) ||
+            spec.tile_width <= 0 || spec.tile_height <= 0 || spec.tile_depth != 1) return false;
+        impl->last_level = static_cast<int>(level);
+    }
+
+    // Group destination indices by tile, including disjoint wrap-around
+    // footprints. A single scratch tile suffices for the entire request.
+    using Groups = std::map<int, std::vector<std::size_t>>;
+    const auto group = [](auto coords, int extent, int tile, Groups &groups) {
+        for (std::size_t i = 0; i < coords.size(); ++i) {
+            const auto c = coords[i];
+            if (c < 0 || c >= extent) return false;
+            groups[(c / tile) * tile].push_back(i);
+        }
+        return true;
+    };
+    Groups columns, rows;
+    if (!group(xs, spec.width, spec.tile_width, columns) ||
+        !group(ys, spec.height, spec.tile_height, rows)) return false;
+    const auto channels = static_cast<std::size_t>(spec.nchannels);
+    const auto tile_width = static_cast<std::size_t>(spec.tile_width);
+    if (tile_width > std::vector<float>{}.max_size() / channels / spec.tile_height) return false;
+    auto &tile = impl->tile;
+    auto &pixels = impl->pixels;
+    tile.resize(tile_width * spec.tile_height * channels);
+    pixels.resize(xs.size() * ys.size() * channels);
+    for (const auto &[y0, y_indices] : rows) {
+        for (const auto &[x0, x_indices] : columns) {
+            if (!input->read_tile(x0, y0, spec.z, OIIO::TypeDesc::FLOAT, tile.data())) return false;
+            for (const auto y : y_indices) {
+                const auto row = static_cast<std::size_t>(ys[y] - y0) * tile_width;
+                for (const auto x : x_indices) {
+                    const auto src = (row + static_cast<std::size_t>(xs[x] - x0)) * channels;
+                    const auto dst = (y * xs.size() + x) * channels;
+                    std::copy_n(tile.data() + src, channels, pixels.data() + dst);
+                }
+            }
+        }
+    }
+    image = {};
+    image.width = static_cast<std::uint32_t>(xs.size());
+    image.height = static_cast<std::uint32_t>(ys.size());
+    image.storage = DecodedImageStorage::float32;
+    image.float_pixels.resize(xs.size() * ys.size() * 4u);
+    expand_rgba<float, float>(pixels, spec.nchannels, image.float_pixels, 1.0f);
+    return true;
+}
+
+bool read_exr_native_mips(
+    const std::filesystem::path &path, const ProbedImageInfo &expected,
+    std::vector<DecodedImageRgba> &levels, std::string *error) {
+    levels.clear();
+    if (error) error->clear();
+    OIIO::ImageInput::unique_ptr input;
+    if (!open_native_exr(path, expected, input, error)) return false;
+    std::vector<DecodedImageRgba> decoded(expected.native_mip_count);
+    for (int level = 0; level < expected.native_mip_count; ++level) {
+        OIIO::ImageSpec spec;
+        if (!input->seek_subimage(0, level, spec)) return fail("missing EXR mip level", error);
+        if (!decode_level(*input, level, spec, decoded[static_cast<std::size_t>(level)], error))
+            return false;
+    }
+    levels = std::move(decoded);
+    return true;
+}
+
+bool decode_image_mip_levels(
+    std::span<const std::uint8_t> encoded, std::string_view filename_hint,
+    std::span<DecodedImageRgba> levels, std::string *error) {
+    if (levels.empty() || levels.size() > 32u) {
+        return fail("invalid mip count", error);
+    }
+    if (error != nullptr) {
+        error->clear();
+    }
+    if (encoded.empty()) {
+        return fail("the encoded image payload is empty", error);
+    }
+
+    OIIO::Filesystem::IOMemReader reader{
+        encoded.data(), encoded.size()};
+    auto input = OIIO::ImageInput::open(
+        std::string{filename_hint}, nullptr, &reader);
+    if (!input) {
+        return fail(
+            "OpenImageIO could not identify the encoded image",
+            error);
+    }
+    if (!decode_level(*input, 0, input->spec(), levels.front(), error)) { return false; }
+    for (int i = 1; i < static_cast<int>(levels.size()); ++i) {
+        OIIO::ImageSpec spec;
+        if (!input->seek_subimage(0, i, spec)) {
+            return fail("missing encoded mip level", error);
+        }
+        if (!decode_level(*input, i, spec, levels[static_cast<std::size_t>(i)], error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decode_image_rgba(
+    std::span<const std::uint8_t> encoded,
+    std::string_view filename_hint,
+    DecodedImageRgba &image,
+    std::string *error) {
+    image = {};
+    return decode_image_mip_levels(encoded, filename_hint, {&image, 1u}, error);
 }
 
 bool decode_image_rgba8(

@@ -1,5 +1,7 @@
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
+#include "usd_basis_curves.h"
+
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/compiler/usd_material_frontend.h>
 #include <psycles/io/image.h>
@@ -12,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <sstream>
 #include <utility>
 
@@ -142,6 +145,176 @@ constexpr float k_deg_to_rad = 3.14159265358979323846f / 180.0f;
         if (const auto *s = std::get_if<std::string>(&it->second)) return *s;
     }
     return std::nullopt;
+}
+
+// Resolve the key, knot and strand domains independently. Values and optional
+// indices borrow their storage from the stage for the duration of the import.
+template<typename T>
+struct UsdaCurveChannel {
+    enum class Domain { constant, uniform, vertex, varying };
+    Domain domain{Domain::constant};
+    std::span<const T> values;
+    std::span<const std::int64_t> indices;
+
+    [[nodiscard]] bool read(const UsdaPrim &source, const UsdaProperty &prop,
+                            std::size_t strands, std::size_t points, std::size_t varying,
+                            bool single_width = false) {
+        const bool primvar = prop.name.starts_with("primvars:");
+        const auto mode = prop_meta_string(prop, "interpolation").value_or(
+            primvar ? "constant" : "vertex");
+        if (const auto it = prop.metadata.find("elementSize"); it != prop.metadata.end()) {
+            const auto *size = std::get_if<std::int64_t>(&it->second);
+            if (!size || *size != 1) { return false; }
+        }
+        if (prop.array) {
+            const auto *array = std::get_if<std::vector<T>>(&*prop.array);
+            if (!array) { return false; }
+            values = *array;
+        } else if (prop.scalar) {
+            const auto *value = std::get_if<T>(&*prop.scalar);
+            if (!value) { return false; }
+            values = {value, 1u};
+        } else {
+            return false;
+        }
+        if (primvar) {
+            if (const auto *idx = source.find_property(prop.name + ":indices")) {
+                const auto *map = idx->array
+                    ? std::get_if<std::vector<std::int64_t>>(&*idx->array) : nullptr;
+                if (!map || map->empty()) { return false; }
+                for (const auto index : *map) {
+                    if (index < 0 || static_cast<std::size_t>(index) >= values.size()) { return false; }
+                }
+                indices = *map;
+            }
+        }
+        const auto size = indices.empty() ? values.size() : indices.size();
+        if (mode == "constant" || (single_width && mode == "vertex" && size == 1u)) {
+            return size == 1u;
+        }
+        if (mode == "uniform") { domain = Domain::uniform; return size == strands; }
+        if (mode == "varying") { domain = Domain::varying; return size == varying; }
+        if (mode == "vertex") { domain = Domain::vertex; return size == points; }
+        return false;
+    }
+
+    [[nodiscard]] bool at_knots() const { return domain == Domain::varying; }
+    [[nodiscard]] bool per_key() const { return at_knots() || domain == Domain::vertex; }
+
+    [[nodiscard]] T at(std::size_t strand, std::size_t key, std::size_t knot) const {
+        const auto index = domain == Domain::constant ? 0u : domain == Domain::uniform ? strand :
+                           domain == Domain::vertex ? key : knot;
+        return values[indices.empty() ? index : static_cast<std::size_t>(indices[index])];
+    }
+};
+
+[[nodiscard]] bool read_usda_curve_controls(
+    const UsdaStage &stage, const UsdaPrim &prim, CurveGeometryDesc &curve,
+    std::vector<std::string> &diagnostics) {
+    const auto reject = [&](const std::string &message) {
+        diagnostics.push_back("BasisCurves '" + prim.path + "' " + message);
+        return false;
+    };
+    const auto *pts = prim.find_property("points");
+    const auto *cnt = prim.find_property("curveVertexCounts");
+    const auto *points = pts && pts->array ? std::get_if<std::vector<Vec3f>>(&*pts->array) : nullptr;
+    const auto *counts = cnt && cnt->array
+        ? std::get_if<std::vector<std::int64_t>>(&*cnt->array) : nullptr;
+    if (!points || !counts) { return reject("missing points or counts"); }
+    const auto layout = basis_curves::layout(
+        prop_string(prim, "type").value_or("cubic"),
+        prop_string(prim, "basis").value_or("bezier"),
+        prop_string(prim, "wrap").value_or("nonperiodic"), *counts, points->size());
+    if (!layout) { return reject("invalid or unsupported curve basis, wrap or topology"); }
+    curve.basis = layout->basis;
+
+    // Only constant primvars can be inherited. Look up the indices at the
+    // same prim that supplied the value, including on an ancestor.
+    std::map<std::string_view, const UsdaPrim *> sources;
+    for (const auto *p = &prim; p;) {
+        for (const auto &[name, prop] : p->properties) {
+            if (!name.starts_with("primvars:") || name.ends_with(":indices")) { continue; }
+            if (p != &prim && prop_meta_string(prop, "interpolation").value_or("constant") !=
+                                  "constant") { continue; }
+            sources.try_emplace(name, p);
+        }
+        const auto slash = p->path.rfind('/');
+        if (!slash || slash == std::string::npos) { break; }
+        p = stage.find_prim(std::string_view{p->path}.substr(0u, slash));
+    }
+    const auto read = [&](auto &out, std::string_view name, bool width) {
+        const auto it = sources.find("primvars:" + std::string{name});
+        const auto *owner = it == sources.end() ? &prim : it->second;
+        const auto *prop = owner->find_property(it == sources.end() ? name : it->first);
+        return !prop || out.read(*owner, *prop, counts->size(), points->size(), layout->varying, width);
+    };
+    UsdaCurveChannel<double> widths;
+    UsdaCurveChannel<Vec3f> normals;
+    if (!read(widths, "widths", true)) { return reject("invalid or unsupported curve widths"); }
+    if (!read(normals, "normals", false)) { return reject("invalid or unsupported curve normals"); }
+    std::map<std::string, UsdaCurveChannel<Vec2f>> uvs;
+    for (const auto &[path, owner] : sources) {
+        const auto &prop = *owner->find_property(path);
+        if (prop.type_name != "float2" && prop.type_name != "float2[]" &&
+            prop.type_name != "texCoord2f" && prop.type_name != "texCoord2f[]") { continue; }
+        auto &uv = uvs[std::string{path.substr(9u)}];
+        if (!uv.read(*owner, prop, counts->size(), points->size(), layout->varying)) {
+            return reject("invalid or unsupported " + prop.name);
+        }
+    }
+    for (const auto name : {"st", "uv", "UVMap"}) {
+        if (uvs.contains(name)) { curve.default_uv_layer = name; break; }
+    }
+    std::size_t first{}, first_knot{};
+    bool oriented{};
+    const auto min_pts = layout->minimum_points();
+    for (std::size_t strand = 0; strand < counts->size(); ++strand) {
+        const auto n = static_cast<std::size_t>((*counts)[strand]);
+        if (n >= min_pts) {
+            if (layout->key_count(n) >
+                std::numeric_limits<std::uint32_t>::max() - curve.keys.size()) {
+                return reject("curve geometry exceeds uint32 key indexing");
+            }
+            curve.curve_first_key.push_back(static_cast<std::uint32_t>(curve.keys.size()));
+            curve.curve_material_slots.push_back(0u);
+            layout->visit_keys(n, [&](std::size_t key, std::size_t varying) {
+                const auto point = first + key;
+                const auto knot = first_knot + varying;
+                const auto p = (*points)[point];
+                const auto width = widths.values.empty() ? 1.f
+                    : static_cast<float>(widths.at(strand, point, knot));
+                curve.keys.push_back({p.x, p.y, p.z, width * 0.5f});
+                if (!normals.values.empty()) {
+                    const auto normal = normals.at(strand, point, knot);
+                    oriented |= normal.x != 0.f || normal.y != 0.f || normal.z != 0.f;
+                    curve.orientation_normals.push_back(normal);
+                }
+            });
+            if (!layout->finish_strand(curve)) {
+                return reject("non-finite pinned curve endpoint");
+            }
+            for (const auto &[name, uv] : uvs) {
+                if (!uv.per_key()) {
+                    curve.uv_layers[name].push_back(uv.at(strand, 0u, 0u));
+                    continue;
+                }
+                auto &layer = curve.key_uv_layers[name];
+                if (!uv.at_knots()) { layer.interpolation = CurveKeyUvLayer::Interpolation::basis; }
+                layout->visit_keys(n, [&](std::size_t key, std::size_t varying) {
+                    const auto knot = first_knot + varying;
+                    layer.values.push_back(uv.at(strand, first + key, knot));
+                });
+            }
+        }
+        first += n;
+        first_knot += layout->varying_count(n);
+    }
+    if (curve.curve_first_key.empty()) { return reject("no valid strands"); }
+    if (!oriented) { curve.orientation_normals.clear(); }
+    curve.shape = basis_curves::shape(curve.basis, oriented);
+    curve.linear_radii = widths.at_knots() && curve.basis != CurveBasis::linear;
+    curve.linear_normals = oriented && normals.at_knots() && curve.basis != CurveBasis::linear;
+    return true;
 }
 
 [[nodiscard]] Mat4f eval_local_xform(const UsdaPrim &prim) noexcept {
@@ -617,46 +790,15 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
     auto build_curve_geometry = [&](
         const UsdaPrim &prim,
         MaterialId bound_mat) -> std::optional<GeometryId> {
-        const auto *pts_prop = prim.find_property("points");
-        const auto *cnt_prop = prim.find_property("curveVertexCounts");
-        if (pts_prop == nullptr || !pts_prop->array ||
-            cnt_prop == nullptr || !cnt_prop->array) {
-            out.diagnostics.push_back(
-                "BasisCurves '" + prim.path + "' missing points or counts");
-            return std::nullopt;
-        }
-        const auto *pts = std::get_if<std::vector<Vec3f>>(&*pts_prop->array);
-        const auto *counts =
-            std::get_if<std::vector<std::int64_t>>(&*cnt_prop->array);
-        if (pts == nullptr || counts == nullptr) return std::nullopt;
-
-        const auto *w_prop = prim.find_property("widths");
-        const std::vector<double> *widths =
-            (w_prop != nullptr && w_prop->array)
-                ? std::get_if<std::vector<double>>(&*w_prop->array)
-                : nullptr;
-        const float default_w = prop_float(prim, "widths").value_or(0.02f);
-
         CurveGeometryDesc curve;
         curve.name = prim.name;
-        curve.shape = CurveShape::ribbon;
-        curve.subdivisions = 2u;
         curve.material_slots.push_back(bound_mat);
-        curve.curve_material_slots.assign(counts->size(), 0u);
-        curve.keys.reserve(pts->size());
-        for (std::size_t i = 0u; i < pts->size(); ++i) {
-            const float w = (widths != nullptr && i < widths->size())
-                                ? static_cast<float>((*widths)[i])
-                                : default_w;
-            curve.keys.push_back({(*pts)[i].x, (*pts)[i].y, (*pts)[i].z,
-                                  std::max(w * 0.5f, 1.0e-4f)});
+        if (!read_usda_curve_controls(stage, prim, curve, out.diagnostics)) {
+            ++out.stats.unsupported_curves;
+            return std::nullopt;
         }
-        std::uint32_t offset = 0u;
-        for (const auto c : *counts) {
-            curve.curve_first_key.push_back(offset);
-            offset += static_cast<std::uint32_t>(std::max<std::int64_t>(c, 0));
-        }
-
+        out.stats.emitted_curves += curve.curve_first_key.size();
+        ++out.stats.emitted_curve_geometries;
         const GeometryId gid{_next_id++};
         delta.emplace<UpsertCurveGeometry>(gid, std::move(curve));
         _geometry_ids.emplace(prim.path, gid);

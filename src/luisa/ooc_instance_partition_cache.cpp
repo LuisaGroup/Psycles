@@ -1,5 +1,6 @@
 #include "detail/triangle_self_map.h"
 #include "ooc_instance_partition_cache.h"
+#include "path_light_links.h"
 #include <psycles/luisa/device_execution.h>
 #include "detail/partition_heat.h"
 #include "ooc_partition_proxy_bvh.h"
@@ -279,6 +280,7 @@ std::string OocInstancePartitionStats::stats_json() const {
 }
 
 struct OocInstancePartitionCache::Impl {
+  std::weak_ptr<const LuisaSceneData> shadow_scene;
   // Observations are grouped by the service call that read the demand buffer.
   // A re-request counts even if that service could not admit the requested page.
   struct ServiceMetrics {
@@ -2187,13 +2189,20 @@ void OocInstancePartitionCache::emit_trace_closest_step(
   resolve_winner();
 }
 
+void OocInstancePartitionCache::bind_shadow_scene(
+    std::weak_ptr<const LuisaSceneData> owner) noexcept {
+  _impl->shadow_scene = std::move(owner);
+}
+
 OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_step(
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<luisa::uint> visibility_mask,
     luisa::compute::Expr<luisa::uint> source_object,
     luisa::compute::Expr<luisa::uint> source_primitive,
     luisa::compute::UInt4 &tested_lo,
-    luisa::compute::UInt4 &tested_hi) const noexcept {
+    luisa::compute::UInt4 &tested_hi,
+    luisa::compute::Expr<luisa::uint> light_object) const noexcept {
+  const auto shadow_scene = _impl->shadow_scene.lock();
   using namespace luisa::compute;
   const auto ray_orig = ray->origin();
   const auto ray_dir = ray->direction();
@@ -2218,7 +2227,7 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
                   .on_surface_candidate(
                       [&](SurfaceCandidate &cand) noexcept {
                         const auto ch = cand.hit();
-                        const auto commit_visible = [&] {
+                        const auto check_source = [&] {
                           $if(!is_part_src) {
                             cand.commit();
                             cand.terminate();
@@ -2231,6 +2240,16 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
                               cand.terminate();
                             };
                           };
+                        };
+                        const auto commit_visible = [&] {
+                          if (shadow_scene) {
+                            const auto tpl = _impl->mapped_banks
+                                ? _impl->slots[k].host_hits->read(ch->inst * 4u).z
+                                : _impl->slots[k].accel->instance_user_id(ch->inst);
+                            $if(!excluded_shadow_instance(*shadow_scene, light_object, tpl)) {
+                              check_source();
+                            };
+                          } else { check_source(); }
                         };
                         if (_impl->paged() && !_impl->use_bank_mask) {
                           $if((ch->inst - base) < span) { commit_visible(); };
@@ -2363,14 +2382,15 @@ void OocInstancePartitionCache::emit_trace_shadow_any_blocking(
     luisa::compute::Expr<luisa::uint> source_primitive,
     luisa::compute::Bool &occluded,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
-        &part_wait_resident) const noexcept {
+        &part_wait_resident,
+    luisa::compute::Expr<luisa::uint> light_object) const noexcept {
   using namespace luisa::compute;
   UInt4 tested_lo = make_uint4(0u);
   UInt4 tested_hi = make_uint4(0u);
   $loop {
     const auto step = emit_trace_shadow_any_step(
         ray, visibility_mask, source_object, source_primitive,
-        tested_lo, tested_hi);
+        tested_lo, tested_hi, light_object);
     $if(step.occluded) {
       occluded = true;
       $break;

@@ -291,7 +291,8 @@ intersect_area(
     luisa::compute::Float3 axis_z,
     luisa::compute::Bool ellipse,
     luisa::compute::Expr<AreaLightParameters> spread,
-    luisa::compute::Bool normalize_power) noexcept {
+    luisa::compute::Bool normalize_power,
+    luisa::compute::Bool opaque_backface = false) noexcept {
     using namespace luisa::compute;
     namespace sampling =
         analytic_light_sampling;
@@ -316,8 +317,9 @@ intersect_area(
         inside_rectangle &
         (!ellipse |
          (u * u + v * v <= 0.25f));
+    const auto front = direction_normal < 0.0f;
     const auto valid =
-        (direction_normal < 0.0f) &
+        (front | (opaque_backface & (direction_normal > 0.0f))) &
         (distance > ray_minimum) &
         (distance < ray_maximum) &
         inside_shape &
@@ -325,7 +327,8 @@ intersect_area(
 
     Float conditional_pdf = 0.0f;
     Float evaluation_factor = 0.0f;
-    $if (valid) {
+    // The back of a camera-opaque panel has zero emission and zero PDF.
+    $if (valid & front) {
         const AreaLightSampling
             area_sampling;
         const auto evaluation =

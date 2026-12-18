@@ -1,0 +1,206 @@
+#include "../src/frontend_usd/adaptive_subdivision.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+using namespace psycles;
+using namespace psycles::frontend_usd;
+
+namespace {
+
+void check(bool b, const char *what) {
+    if (!b) { throw std::runtime_error{what}; }
+}
+
+struct Cage {
+    // Deliberately asymmetric, with a separate U tile per face.
+    std::array<Vec3f, 8> points{{
+        {-1,-1,-1}, {1,-1,-1}, {1,1,-1}, {-1,1,-1},
+        {-.8f,-1,.6f}, {.6f,-1,1}, {.3f,1,1.2f}, {-1,1,.5f}}};
+    std::array<int, 6> counts{4,4,4,4,4,4};
+    std::array<int, 24> ids{
+        3,2,1,0, 4,5,6,7, 0,1,5,4, 1,2,6,5, 2,3,7,6, 3,0,4,7};
+    std::array<Vec2f, 24> uv{};
+    std::array<int, 24> uv_ids{};
+    std::array<unsigned, 6> faces{31,42,59,78,153,192};
+
+    Cage() {
+        for (std::size_t i = 0; i < uv.size(); ++i) {
+            const auto j = i % 4;
+            uv[i] = {static_cast<float>(2*(i/4) + (j == 1 || j == 2)), j > 1 ? 1.f : 0.f};
+            uv_ids[i] = static_cast<int>(53 + i);
+        }
+    }
+    CatmullClarkInput mesh() const {
+        CatmullClarkInput in;
+        in.positions = points;
+        in.face_vertex_counts = counts;
+        in.face_vertex_indices = ids;
+        in.face_ptex_ids = faces;
+        in.corner_uvs = uv;
+        return in;
+    }
+};
+
+CatmullClarkOutput evaluate(const CatmullClarkInput &mesh, const AdaptiveSubdivision &settings,
+                            bool closed = true) {
+    std::string error;
+    CatmullClarkOutput out;
+    AdaptiveSubdivisionStats stats;
+    if (!tessellate_catmull_clark(mesh, settings, out, stats, error)) {
+        throw std::runtime_error{error};
+    }
+    check(stats.meshes == 1 && stats.triangles > 0, "no surface");
+    check(stats.triangles == out.face_source_indices.size() &&
+          3 * stats.triangles == out.face_vertex_indices.size(), "invalid topology sizes");
+    std::map<std::pair<unsigned, unsigned>, std::pair<int, int>> uses;
+    for (std::size_t f = 0; f < out.face_source_indices.size(); ++f) {
+        const auto parent = out.face_source_indices[f];
+        check(parent < mesh.face_ptex_ids.size() && out.face_ptex_ids[f] == mesh.face_ptex_ids[parent],
+              "lost face identity");
+        for (int k : settings.holes) { check(parent != static_cast<unsigned>(k), "hole filled"); }
+        for (std::size_t j = 0; j < 3; ++j) {
+            const auto c = 3*f+j;
+            const auto v = out.face_vertex_indices[c], w = out.face_vertex_indices[3*f+(j+1)%3];
+            check(v < out.positions.size() && v != w, "invalid triangle");
+            auto &u = uses[std::minmax(v,w)];
+            ++u.first;
+            u.second += v < w ? 1 : -1;
+            const auto n = out.corner_normals.at(c);
+            check(std::abs(n.x*n.x+n.y*n.y+n.z*n.z-1.f) < 1e-4f, "bad limit normal");
+            if (!mesh.corner_uvs.empty()) {
+                const auto uv = out.corner_uvs.at(c);
+                const auto offset = static_cast<float>(parent * 2u);
+                check(uv.x >= offset-1e-5f && uv.x <= offset+1.00001f &&
+                      uv.y >= -1e-5f && uv.y <= 1.00001f, "crossed UV seam");
+            }
+        }
+    }
+    if (closed) {
+        for (const auto &[edge, use] : uses) {
+            check(use.first == 2 && !use.second, "crack, duplicate edge or winding error");
+        }
+        check(out.positions.size() + stats.triangles == uses.size() + 2, "Euler characteristic");
+    }
+    return out;
+}
+
+void test_inflected_edge() {
+    // A regular B-spline span whose midpoint lies exactly on its chord. The
+    // two opposite bends must both survive tessellation of the shared edge.
+    std::vector<Vec3f> points;
+    std::vector<int> ids;
+    std::vector<int> counts;
+    std::vector<unsigned> faces;
+    for (int j = 0; j <= 4; ++j) {
+        for (int i = 0; i <= 5; ++i) {
+            points.push_back({float(i)-2.5f, (i & 1) ? -1.f : 1.f, float(j)-2.f});
+            if (i < 5 && j < 4) {
+                const int k = j*6+i;
+                ids.insert(ids.end(), {k, k+1, k+7, k+6});
+                counts.push_back(4);
+                faces.push_back(static_cast<unsigned>(faces.size()));
+            }
+        }
+    }
+    CatmullClarkInput in;
+    in.positions = points;
+    in.face_vertex_counts = counts;
+    in.face_vertex_indices = ids;
+    in.face_ptex_ids = faces;
+    Mat4f xf;
+    xf.elements[14] = -5.f;
+    AdaptiveSubdivision view;
+    view.view = {Mat4f{}, 500.f, .001f, .7f};
+    view.placements = std::span{&xf, 1u};
+    view.pixel_error = .25f;
+    const auto mesh = evaluate(in, view, false);
+    std::map<float, float> samples;
+    for (auto p : mesh.positions) {
+        if (std::abs(p.z) < 1.e-5f && std::abs(p.x) <= .50001f) { samples[p.x] = p.y; }
+    }
+    check(samples.size() > 2, "inflected limit edge collapsed to a line");
+    const auto exact = [](float t) { return (1.f - 6.f*t*t + 4.f*t*t*t) / 3.f; };
+    for (auto a = samples.begin(), b = std::next(a); b != samples.end(); ++a, ++b) {
+        const float t = (a->first + b->first)*.5f + .5f;
+        const float error = exact(t) - .5f*(a->second+b->second);
+        const float dx = b->first-a->first, dy = b->second-a->second;
+        check(100.f*std::abs(error)*dx/std::hypot(dx, dy) < view.pixel_error + .001f,
+              "inflected edge exceeds projected tolerance");
+    }
+}
+
+void test() {
+    test_inflected_edge();
+    Cage cage;
+    auto mesh = cage.mesh();
+    Mat4f near_xf, far_xf;
+    near_xf.elements[14] = -3.5f;
+    near_xf.elements[0] = 1.6f;
+    far_xf.elements[14] = -150.f;
+    const std::array placements{far_xf, near_xf};
+    AdaptiveSubdivision s;
+    s.view = {Mat4f{}, 450.f, 0.001f, .7f};
+    s.placements = placements;
+    s.pixel_error = .35f;
+    s.uv_indices = cage.uv_ids;
+    s.face_varying_linear = "all";
+    const auto both = evaluate(mesh, s);
+    s.placements = std::span{&far_xf, 1u};
+    const auto far = evaluate(mesh, s);
+    s.placements = std::span{&near_xf, 1u};
+    const auto near = evaluate(mesh, s);
+    check(far.positions.size() < near.positions.size(), "camera distance had no effect");
+    check(near.positions == both.positions && near.face_vertex_indices == both.face_vertex_indices,
+          "prototype did not take the highest required rate");
+    s.view.focal_pixels *= 2;
+    check(evaluate(mesh, s).positions.size() > near.positions.size(), "film size had no effect");
+    s.view.focal_pixels *= .5f;
+    mesh.is_left_handed = true;
+    const auto reversed = evaluate(mesh, s);
+    check(reversed.positions == near.positions, "handedness changed the surface");
+    for (std::size_t i = 0; i < near.corner_normals.size(); ++i) {
+        const auto a = near.corner_normals[i], b = reversed.corner_normals[i];
+        check(a.x == -b.x && a.y == -b.y && a.z == -b.z, "incorrect left-handed normal");
+    }
+    mesh.is_left_handed = false;
+    const std::array crease{4,5,6,7,4};
+    const std::array length{5};
+    const std::array weights{2.5f};
+    const std::array segment_weights{2.5f,2.5f,2.5f,2.5f};
+    mesh.crease_indices = crease;
+    mesh.crease_lengths = length;
+    mesh.crease_sharpnesses = weights;
+    const auto sharp = evaluate(mesh, s);
+    check(sharp.positions != near.positions, "crease ignored");
+    mesh.crease_sharpnesses = segment_weights;
+    check(evaluate(mesh, s).positions == sharp.positions, "per-edge sharpness mismatch");
+    const std::array holes{2};
+    s.holes = holes;
+    evaluate(mesh, s, false);
+    mesh.crease_lengths = holes;
+    std::string why;
+    CatmullClarkOutput bad;
+    AdaptiveSubdivisionStats stats;
+    check(!tessellate_catmull_clark(mesh, s, bad, stats, why) && !why.empty(),
+          "invalid crease array accepted");
+    std::cout << "OpenSubdiv adaptive tests passed. Near/far triangles "
+              << near.face_vertex_counts.size() << '/' << far.face_vertex_counts.size() << '\n';
+}
+
+} // namespace
+
+int main() try {
+    test();
+    return 0;
+} catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

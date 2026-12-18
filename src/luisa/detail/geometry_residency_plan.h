@@ -2,17 +2,37 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <limits>
+#include <string_view>
+#include <tuple>
 
 namespace psycles::luisa_backend::detail {
 
-// Headroom heuristic for optional BLAS admission, never a request to
-// allocate additional paths. Leave the existing 1.5 GiB for remaining
-// scene state, plus room for coroutine, shadow and sorting storage.
+// A missing override enables the budgeted policy. Resolve it at upload,
+// where we know whether mapped geometry can actually be allocated.
+[[nodiscard]] constexpr bool host_geometry_enabled(const char *setting) noexcept {
+  return !setting || std::string_view{setting} == "1";
+}
+
+// Once geometry has been uploaded, only measured savings and the live OS
+// allowance count. Reserve the scene's remaining allocations before BLAS.
+[[nodiscard]] constexpr bool fits_resident_blas(
+    std::uint64_t credit_needed, std::uint64_t credit_granted, std::uint64_t incoming,
+    std::uint64_t headroom, std::uint64_t scene_reserve) noexcept {
+  return credit_needed <= credit_granted && scene_reserve <= headroom &&
+         incoming <= headroom - scene_reserve;
+}
+
+// Optional geometry and BLAS admission must leave room for the film,
+// coroutine frames, shadow and sorting queues. Retain the legacy floor for
+// small or unknown films. The VT atlas has already been charged at this point.
 [[nodiscard]] constexpr std::uint64_t post_geometry_reserve(
-    std::uint32_t wavefront_frames) noexcept {
-  return (1536ull << 20u) + std::uint64_t{wavefront_frames} * 3072u;
+    std::uint32_t wavefront_frames, std::uint64_t film_bytes = 0u) noexcept {
+  const auto queues = std::uint64_t{wavefront_frames} * 3072u;
+  const auto post = std::max<std::uint64_t>(1536ull << 20u, film_bytes);
+  return queues + std::min(post, UINT64_MAX - queues);
 }
 
 struct GeometryResidencyPlan {
@@ -22,9 +42,8 @@ struct GeometryResidencyPlan {
   std::uint64_t local_bytes{};
 };
 
-// Consider complete immutable arrays in descending byte order. Equal-size
-// arrays are placed together so a single stored threshold describes the
-// actual allocation and upload decision. Never change an array's contents.
+// Fast path for complete immutable arrays. Try a size threshold first,
+// moving equally sized arrays together without changing their contents.
 template<std::size_t N>
 [[nodiscard]] constexpr GeometryResidencyPlan plan_geometry_residency(
     std::array<std::uint64_t, N> sizes, std::uint64_t blas_deficit,
@@ -59,7 +78,60 @@ template<std::size_t N>
 struct GeometryAccessPlan {
   GeometryResidencyPlan placement;
   bool keep_candidate_local{};
+  // A mask can split equal-size arrays and protect frequently accessed data.
+  std::uint64_t subset{};
+
+  template<std::size_t N>
+  [[nodiscard]] constexpr std::uint64_t mapped_tables(
+      const std::array<std::uint64_t, N> &post_hit, std::uint64_t candidate) const noexcept {
+    static_assert(N < 64);
+    if (subset || !placement.host_threshold) { return subset; }
+    std::uint64_t mask = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+      if (post_hit[i] >= placement.host_threshold) { mask |= 1ull << i; }
+    }
+    if (!keep_candidate_local && candidate >= placement.host_threshold) { mask |= 1ull << N; }
+    return mask;
+  }
 };
+
+// A single large array can exceed the host allowance while a combination
+// of smaller arrays fits. Equal-size arrays may also have to be split.
+// Search only under real pressure after the threshold policies. There are
+// 15 table types in the current scene layout, independent of mesh count.
+template<std::size_t N>
+[[nodiscard]] constexpr GeometryAccessPlan plan_table_subset(
+    const std::array<std::uint64_t, N> &post_hit, std::uint64_t candidate,
+    std::uint64_t total, std::uint64_t required, std::uint64_t target,
+    std::uint64_t host, bool prefer_candidate) noexcept {
+  static_assert(N < 64);
+  auto best = GeometryAccessPlan{{0, 0, total}};
+  const auto score = [&](std::uint64_t bytes, std::uint64_t mask) {
+    // First try to fund BLAS admission. Then prefer local intersection
+    // data, fewer host bytes and fewer separate allocations, in that order.
+    return std::tuple{bytes < target, prefer_candidate && (mask & (1ull << N)),
+                      bytes, std::popcount(mask), mask};
+  };
+  const auto search = [&](auto &&self, std::size_t i, std::uint64_t remaining,
+                          std::uint64_t bytes, std::uint64_t mask) constexpr -> void {
+    if (bytes + remaining < required) { return; }
+    if (bytes >= required) {
+      if (!best.subset || score(bytes, mask) < score(best.placement.mapped_bytes, best.subset)) {
+        const auto keep = candidate && prefer_candidate && !(mask & (1ull << N));
+        best = {{0, bytes, total - bytes}, keep, mask};
+      }
+      if (bytes >= target) { return; }
+    }
+    if (i > N) { return; }
+    const auto size = i == N ? candidate : post_hit[i];
+    self(self, i + 1u, remaining - size, bytes, mask);
+    if (size && size <= host - bytes) {
+      self(self, i + 1u, remaining - size, bytes + size, mask | (1ull << i));
+    }
+  };
+  search(search, 0u, total, 0u, 0u);
+  return best;
+}
 
 // Classify by use before size. Random control data is fetched for every
 // procedural candidate (including misses). Reserve it ahead of post-hit
@@ -82,6 +154,93 @@ template<std::size_t N>
   std::copy(post_hit.begin(), post_hit.end(), all.begin());
   all.back() = candidate;
   return {plan_geometry_residency(all, deficit, local, host, retain_local), false};
+}
+
+// BLAS admission and immutable shading data consume the same device heap.
+// Even when every BLAS is within its cache budget, allocating all the
+// post-hit data on the device can exceed the remaining physical budget.
+template<std::size_t N>
+[[nodiscard]] constexpr GeometryAccessPlan plan_scene_access(
+    const std::array<std::uint64_t, N> &post_hit, std::uint64_t candidate,
+    std::uint64_t deficit, std::uint64_t local, std::uint64_t host,
+    bool retain_local, bool prefer_candidate) noexcept {
+  auto bytes = candidate;
+  for (const auto size : post_hit) {
+    if (size > UINT64_MAX - bytes) { return {}; }
+    bytes += size;
+  }
+  const auto shortfall = bytes - std::min(bytes, local);
+  const auto target = std::max(deficit, shortfall);
+  auto plan = plan_geometry_access(post_hit, candidate, target, local, host,
+                                   retain_local, prefer_candidate);
+  if (!plan.placement.host_threshold && deficit > shortfall && shortfall) {
+    // The full BLAS set may be too large to admit. Keep normal mesh paging
+    // and still make the scene tables fit. Admission rechecks actual credit.
+    plan = plan_geometry_access(post_hit, candidate, shortfall, local, host,
+                                retain_local, prefer_candidate);
+  }
+  if (!plan.placement.host_threshold && shortfall && shortfall <= host) {
+    // The normal admission heuristic leaves small arrays local. If these
+    // alone exceed the remaining heap, declining the entire plan would
+    // put *all* the large arrays back on that heap. Relax the size floor
+    // only for a real shortfall, never for optional BLAS credit alone.
+    std::array<std::uint64_t, N + 1> sizes{};
+    std::copy(post_hit.begin(), post_hit.end(), sizes.begin());
+    sizes.back() = candidate;
+    std::sort(sizes.begin(), sizes.end());
+    std::uint64_t mapped = 0;
+    for (auto i = sizes.size(); i > 0;) {
+      const auto size = sizes[--i];
+      if (!size || size > host - mapped) { break; }
+      mapped += size;
+      if (i && sizes[i - 1] == size) { continue; }
+      if (mapped >= shortfall) {
+        plan = {{size, mapped, bytes - mapped}, false};
+        break;
+      }
+    }
+    if (!plan.placement.host_threshold) {
+      return plan_table_subset(post_hit, candidate, bytes, shortfall, target, host, prefer_candidate);
+    }
+  }
+  // A feasible threshold can still spill the intersection table solely
+  // because the other tables are small or tied. Only reconsider a spill
+  // under actual pressure. The subset score keeps BLAS admission first.
+  if (retain_local && prefer_candidate && shortfall && candidate <= local &&
+      plan.placement.host_threshold && !plan.keep_candidate_local &&
+      candidate >= plan.placement.host_threshold) {
+    const auto alternative = plan_table_subset(post_hit, candidate, bytes, shortfall,
+                                               target, host, true);
+    if (alternative.keep_candidate_local) { return alternative; }
+  }
+  return plan;
+}
+
+// A single field ordering drives both accounting and upload. Field identity
+// is the vector object, not its size or its data pointer (empty vectors can
+// share a null pointer). No address survives a move of the scene image.
+template<class Image, class Project>
+[[nodiscard]] auto post_hit_tables(const Image &image, Project project) {
+  const auto &a = image.attributes;
+  return std::array{
+      project(a.attribute_map), project(a.attributes_float), project(a.attributes_float2),
+      project(a.attributes_float3), project(a.attributes_float4), project(a.attributes_uchar4),
+      project(a.attributes_normal), project(a.tri_verts), project(a.points),
+      project(image.triangle_vertex_indices), project(image.triangle_shaders),
+      project(image.curves), project(image.volume_grids), project(image.volume_voxel_data)};
+}
+
+template<class Image>
+[[nodiscard]] auto mapped_geometry_tables(const Image &image, std::uint64_t mask) {
+  const auto tables = post_hit_tables(image, [](const auto &v) -> const void * { return &v; });
+  const void *candidate = &image.attributes.curve_keys;
+  return [tables, candidate, mask](const auto &source) noexcept {
+    if (!mask) { return false; }
+    const void *field = &source;
+    if (field == candidate) { return (mask & (1ull << tables.size())) != 0; }
+    const auto it = std::find(tables.begin(), tables.end(), field);
+    return it != tables.end() && (mask & (1ull << (it - tables.begin())));
+  };
 }
 
 } // namespace psycles::luisa_backend::detail

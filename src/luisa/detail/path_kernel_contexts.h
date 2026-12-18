@@ -110,6 +110,9 @@ struct PathSampleContext {
     Float ray_dD;
     UInt ray_source_object;
     UInt ray_source_primitive;
+  // Transparent boundaries and analytic light hits must not replace the
+  // last scattering receiver. Unlinked paths never consume this value.
+  UInt light_receiver_object;
     Float3 radiance;
     SampledSpectrum throughput;
     WavefrontSpectrumState spectrum_state{};
@@ -433,12 +436,37 @@ struct SurfaceShadingState {
         const SurfaceQuery &query) const noexcept;
 };
 
+// A direction sampled locally for a shadow-linked light must use the
+// same linked visibility test as the light's own directional proposal.
+// This state lives in the shading invocation, never in a path queue.
+struct LinkedLightDirection {
+    Bool active{false};
+    Bool sample_bsdf{false};
+    // Probability of keeping our proposal if both directions are valid.
+  Float candidate_probability{1.0f};
+    Float keep_probability{1.0f};
+    Bool valid{false};
+    Bool use_delta{false};
+    Float3 direction{make_float3(0.0f, 0.0f, 1.0f)};
+    SurfaceEvaluation scatter;
+
+    explicit LinkedLightDirection(const SpectrumInstance *spectrum, bool dispersive) noexcept
+        : scatter{SurfaceEvaluation::zero(spectrum, dispersive)} {}
+
+    void accept_hit() noexcept {
+        keep_probability = candidate_probability;
+        use_delta = sample_bsdf &
+                    ((scatter.events & static_cast<unsigned>(contract::event_singular)) != 0u);
+    }
+};
+
 struct DirectLightingContext {
     PathBounceContext &bounce;
     SurfaceGeometryContext &surface;
     SurfaceShadingState &shading;
     Bool opaque_upper_hemisphere_only{false};
     Float3 opaque_upper_hemisphere_normal{make_float3(0.0f)};
+    std::optional<LinkedLightDirection> linked{};
 };
 
 // Cycles' LightSample-equivalent state after one emitter-specific proposal

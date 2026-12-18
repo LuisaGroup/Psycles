@@ -1,3 +1,4 @@
+#include "detail/indexed_quad_access.h"
 #include "path_kernel_triangle_primitive.h"
 
 #include "cycles_shader_identity.h"
@@ -28,13 +29,26 @@ public:
         scene->instance_buffer->read(resolved_instance_id);
     Var<GeometryGpu> geometry =
         scene->geometry_buffer->read(instance.geometry_index);
-    Var<Triangle> triangle =
-        scene->heap->buffer<Triangle>(geometry.bindless_base)
-            .read(resolved_primitive_id);
-    UInt material_slot = _material->triangle_material_slot(
-        scene, geometry, resolved_primitive_id);
-    Bool smooth = scene->heap->buffer<luisa::uint>(geometry.bindless_base + 8u)
-                      .read(resolved_primitive_id) != 0u;
+    Var<Triangle> triangle;
+    UInt material_slot;
+    Bool smooth;
+    const auto dense = [&] {
+      triangle = scene->heap->buffer<Triangle>(geometry.bindless_base).read(resolved_primitive_id);
+      material_slot = _material->triangle_material_slot(scene, geometry, resolved_primitive_id);
+      smooth = scene->heap->buffer<luisa::uint>(geometry.bindless_base + 8u)
+                   .read(resolved_primitive_id) != 0u;
+    };
+    if (scene->indexed_quads) {
+      $if((geometry.cycles_primitive_offset & IndexedQuads::tag) != 0u) {
+        const auto ids = indexed::triangle(*scene, geometry.cycles_primitive_offset + resolved_primitive_id);
+        triangle.i0 = ids.x;
+        triangle.i1 = ids.y;
+        triangle.i2 = ids.z;
+        material_slot = 0u;
+        smooth = true;
+      }
+      $else { dense(); };
+    } else { dense(); }
 
     auto material = _material->emit(scene, resolved_instance_id, instance,
                                     geometry, material_slot, smooth);

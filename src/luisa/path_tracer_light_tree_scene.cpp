@@ -1,5 +1,6 @@
 #include "path_tracer_light_tree_scene.h"
 
+#include "cylinder_light_geometry.h"
 #include "path_tracer_scene_geometry.h"
 
 #include <algorithm>
@@ -292,6 +293,8 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
             area = light.radius > 0.0f
                        ? 4.0f * light_tree_pi * light.radius * light.radius
                        : 4.0f;
+        } else if (type == contract::LightType::cylinder) {
+            area = cylinder_light::side_area(light);
         } else if (type == contract::LightType::area) {
             area = std::abs(light.size_u * light.size_v);
             if ((light.flags & light_flag_ellipse) != 0u) {
@@ -319,6 +322,20 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
             add(position, subtract(half_v, half_u)),
             subtract(position, add(half_u, half_v))};
         measure.bounds = bounds_from_points(corners);
+        strength = multiply(strength, 1.0f / light_tree_pi);
+    } else if (type == contract::LightType::cylinder) {
+        const auto extent = [&](float x, float y, float z) noexcept {
+            return 0.5f * light.size_u * std::abs(x) +
+                   std::hypot(light.size_v * y, light.radius * z);
+        };
+        const auto radius = Vec3f{extent(axis_x.x, axis_y.x, axis_z.x),
+                                  extent(axis_x.y, axis_y.y, axis_z.y),
+                                  extent(axis_x.z, axis_y.z, axis_z.z)};
+        const std::array points{
+            subtract(position, radius), add(position, radius)};
+        measure.bounds = bounds_from_points(points);
+        measure.orientation.theta_o = light_tree_pi;
+        measure.orientation.theta_e = light_tree_half_pi;
         strength = multiply(strength, 1.0f / light_tree_pi);
     } else if (type == contract::LightType::point) {
         measure.orientation.theta_o = light_tree_pi;

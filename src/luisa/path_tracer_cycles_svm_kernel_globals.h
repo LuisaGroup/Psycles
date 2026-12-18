@@ -48,6 +48,10 @@ class PathCyclesSvmKernelGlobals final
       public cycles_svm::AmbientOcclusionServices {
 
   private:
+    [[nodiscard]] Float4 kernel_image_interp_resolved(
+        cycles_svm::ShaderData &shader_data,
+        Expr<std::int32_t> binding,
+        const cycles_svm::Dual2 &uv) const noexcept;
     std::shared_ptr<LuisaSceneData> _scene;
     const Var<RenderKernelParameters> &_parameters;
     CameraProjection _camera_projection;

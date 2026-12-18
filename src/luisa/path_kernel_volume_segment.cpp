@@ -771,6 +771,9 @@ class PathVolumeSegmentStageImpl final
                 ray_dD,
                 result_phase
                     .sampled_roughness);
+            if (invocation.config.scene->has_receiver_links) {
+                sample.light_receiver_object = stack.entry(0u).object;
+            }
             ray_source_object =
                 surface_ray::invalid_primitive;
             ray_source_primitive =

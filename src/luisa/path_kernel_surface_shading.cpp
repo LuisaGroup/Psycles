@@ -6,6 +6,7 @@
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_sampler.h>
+#include <psycles/luisa/cycles_transform.h>
 #include <psycles/luisa/cycles_svm.h>
 
 #include <utility>
@@ -341,6 +342,31 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 // still records three atomic fetch_add operations in atomic
                 // film mode for rejected alpha/single-pass lanes.
                 $if(writes_normal) {
+                    // The non-antialiased data pass is written once. Later
+                    // samples (including subsequent batches) do not dilute Z.
+                    // A transparent hit below the pass threshold has not
+                    // claimed the pixel, so the next surface is still eligible.
+                    if (config.camera_depth_pass) {
+                        $if(sample.sample_index == 0u) {
+                            // Psycles cameras look down local -Z. Using the
+                            // actual world-space hit also handles near clipping
+                            // and the offset aperture of a thin lens.
+                            const Float depth = config.camera_projection == CameraProjection::panorama
+                                ? length(point.position - kernel_parameters.camera_transform[3u].xyz())
+                                : -cycles_transform::point(kernel_parameters.camera_inverse_transform,
+                                                           point.position).z;
+                            if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
+                                if (config.diagnostic_aovs_enabled) {
+                                    invocation.diagnostic_aovs.atomic(invocation.pixel * 2u).w.fetch_add(depth);
+                                } else {
+                                    invocation.diagnostic_aovs.atomic(invocation.pixel >> 2u)
+                                        [invocation.pixel & 3u].fetch_add(depth);
+                                }
+                            } else {
+                                invocation.diagnostic_geom_normal_sum.w += depth;
+                            }
+                        };
+                    }
                     sample.accumulate_normal_pass(aov.normal);
                     if (config.diagnostic_aovs_enabled) {
                         sample.accumulate_diagnostic_aovs(

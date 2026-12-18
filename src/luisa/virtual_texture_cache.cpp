@@ -3,13 +3,17 @@
 #include "virtual_texture_cache.h"
 #include "detail/cache_queue_trace.h"
 #include "detail/virtual_texture_cache_detail.h"
+#include "detail/virtual_texture_budget.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
+#include "cycles_shader_identity.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache_bc.h"
 
 #include <psycles/core/parallel.h>
+#include <luisa/runtime/rhi/device_memory_info.h>
+#include <psycles/io/image_path.h>
 
 #include <algorithm>
 #include <array>
@@ -44,11 +48,8 @@ namespace {
 
 using namespace luisa::compute;
 
-[[nodiscard]] std::uint32_t next_power_of_two_u32(std::uint32_t v) noexcept {
-  if (v <= 1u) {
-    return 1u;
-  }
-  return std::bit_ceil(v);
+[[nodiscard]] std::uint32_t atlas_axis_limit(bool high_precision, std::uint32_t side) noexcept {
+  return std::max((high_precision ? 4096u : 8192u) / side, 1u);
 }
 
 void collect_block_image_ids(
@@ -92,23 +93,14 @@ void init_pool_geometry(
   if (capacity == 0u) {
     return;
   }
-  const std::uint32_t max_dim = pool.is_high_precision ? 4096u : 8192u;
-  const std::uint32_t max_tiles_axis = std::max(max_dim / tile_size, 1u);
+  const auto max_tiles_axis = atlas_axis_limit(pool.is_high_precision, tile_size);
   const std::uint32_t max_tiles_per_atlas = max_tiles_axis * max_tiles_axis;
 
   const std::uint32_t num_atlases =
       (capacity + max_tiles_per_atlas - 1u) / max_tiles_per_atlas;
   if (num_atlases == 1u) {
-    const auto approx_x = static_cast<std::uint32_t>(
-        std::ceil(std::sqrt(static_cast<double>(capacity))));
-    auto tiles_x = std::min(next_power_of_two_u32(approx_x), max_tiles_axis);
-    auto tiles_y =
-        std::clamp((capacity + tiles_x - 1u) / tiles_x, 1u, max_tiles_axis);
-    while (tiles_x * tiles_y < capacity && tiles_x < max_tiles_axis) {
-      tiles_x *= 2u;
-      tiles_y =
-          std::clamp((capacity + tiles_x - 1u) / tiles_x, 1u, max_tiles_axis);
-    }
+    const auto tiles_x = vt_atlas_columns(capacity, max_tiles_axis);
+    const auto tiles_y = (capacity + tiles_x - 1u) / tiles_x;
     pool.atlas_tiles_x = tiles_x;
     pool.atlas_tiles_x_log2 = static_cast<std::uint32_t>(std::countr_zero(tiles_x));
     pool.atlas_tiles_x_mask = tiles_x - 1u;
@@ -1536,6 +1528,16 @@ std::set<contract::ImageId> collect_shader_routine_image_ids(
   return result;
 }
 
+std::set<contract::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
+  if (!scene.world_surface || !scene.cycles_svm ||
+      scene.world_surface->cycles_shader_index == cycles_shader_identity::invalid_index) {
+    return {};
+  }
+  const std::array<std::uint32_t, 1u> shaders{scene.world_surface->cycles_shader_index};
+  return collect_shader_routine_image_ids(scene.cycles_svm->compilation, shaders,
+                                          compiler::cycles_svm::SHADER_TYPE_SURFACE);
+}
+
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
     std::shared_ptr<LuisaSceneData> scene,
     Stream &stream,
@@ -1749,9 +1751,27 @@ VirtualTextureCache::Impl::Impl(
         entry.probed_info.has_alpha = pm.has_alpha;
       }
     }
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    // Eligibility is immutable for this layout. In particular a preflight
+    // pass must not change the representation of a compressed slot.
+    entry.sparse_native = can_page_native(entry);
+#endif
+    if (!entry.is_ptex && !entry.load_failed && !entry.encoded_data.empty()) {
+      entry.blocks = scene_image_blocks(entry.encoded_data, entry.alpha_type,
+                                        entry.color_space, entry.texture_limit);
+      if (entry.blocks.width != entry.width || entry.blocks.height != entry.height) {
+        entry.blocks = {};
+      }
+    }
     entry.identity_key = vt_make_source_identity_key(
         entry.encoded_data, entry.width, entry.height, entry.storage,
-        entry.alpha_type, entry.color_space, entry.source_path);
+        entry.alpha_type, entry.color_space, entry.source_path,
+        luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+            ? entry.probed_info.native_mip_count : std::uint8_t{0});
+    if (entry.blocks.levels && luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+      // Previous versions synthesized the entire tail from level zero.
+      entry.identity_key.content_hash_hi ^= 0xe673bc29ad921ab1ull;
+    }
     _sources.push_back(std::move(entry));
   }
   const auto sources_ready = InitClock::now();
@@ -1811,6 +1831,59 @@ VirtualTextureCache::Impl::Impl(
     }
   }
 
+  const bool adaptive_bc = _options.native_adaptive_bc &&
+                           _options.native_bc_catalog.empty() && supports_batch_copy;
+  if (_options.native_adaptive_bc && !supports_batch_copy)
+    LUISA_WARNING("Native BC unavailable without batch texture copies, retaining EXR precision.");
+  std::vector<VtTileFormat> native_formats;
+  if (!_options.native_bc_catalog.empty()) {
+    if (supports_batch_copy) {
+      native_formats = prepare_native_formats();
+    } else {
+      LUISA_WARNING("VT native BC needs batch texture copies, retaining native precision.");
+    }
+  }
+  // BC guards must start on block boundaries. Select the larger guard
+  // only if an actual binding can reuse compressed texels unchanged.
+  if (_options.copy_source_blocks && supports_batch_copy &&
+      _options.prepack_mode == LuisaVirtualTexturePrepackMode::off) {
+    for (std::size_t i = 0; i < svm_image_handles.size(); ++i) {
+      const auto &h = svm_image_handles[i];
+      const auto flags = svm_image_bindings[i].sampler;
+      if (h.nishita ||
+          (flags & (cycles_svm_image_load_failed_flag | cycles_svm_image_ptex_flag))) {
+        continue;
+      }
+      const auto ext = (flags & cycles_svm_image_extension_mask) >>
+                       cycles_svm_image_extension_shift;
+      if (ext != 0u && ext != 2u) { continue; }
+      const auto it = _id_to_source.find(h.resource_id);
+      if (it == _id_to_source.end()) { continue; }
+      auto &src = _sources[it->second];
+      const auto required = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+                                ? src.blocks.levels : 1u;
+      if (src.force_direct || !src.blocks.levels ||
+          src.blocks.aligned_levels < required) { continue; }
+      if (ext == 0u) {
+        src.block_repeat = true;
+      } else {
+        // UDIM tiles extend at their own boundary. A cubic reconstruction
+        // there needs a synthesized edge strip. All filters of a particular
+        // (image, wrap) pair share a page range, so one such use opts it out.
+        const auto filter = flags & cycles_svm_image_interpolation_mask;
+        src.block_extend |= filter <= 1u;
+        src.cubic_extend |= filter > 1u;
+      }
+    }
+    for (auto &src : _sources) {
+      src.block_extend &= !src.cubic_extend;
+      src.copy_blocks = src.block_repeat || src.block_extend;
+      if (src.copy_blocks) {
+        _tile_border = 4u;
+        _logical_tile_size = _physical_tile_size - 2u * _tile_border;
+      }
+    }
+  }
   const auto T = _logical_tile_size;
   struct PendingVirtualRange {
     std::uint32_t source_index{};
@@ -1901,7 +1974,8 @@ VirtualTextureCache::Impl::Impl(
     if (src.force_direct) {
       desc.mip_count =
           luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
-              ? vt_compute_mip_count(src.width, src.height)
+              ? (src.blocks.levels ? src.blocks.levels
+                                   : vt_compute_mip_count(src.width, src.height))
               : 1u;
       continue;
     }
@@ -1917,9 +1991,27 @@ VirtualTextureCache::Impl::Impl(
     if (const auto it = range_lookup.find(dedup_key); it != range_lookup.end()) {
       handle_range_ref[i] = it->second;
     } else {
-      const VtTileFormat fmt = vt_select_tile_format(
+      auto fmt = vt_select_tile_format(
           _compression_mode, src.probed_info, src.alpha_type, src.color_space,
           ext & 0x3u, supports_batch_copy);
+      if (src.blocks.levels) {
+        const bool copy = src.can_copy_blocks(ext & 3u);
+        fmt = src.blocks.format == VtSourceBlocks::Format::bc7_unorm
+                  ? (copy ? VtTileFormat::bc7 : VtTileFormat::rgba8)
+                  : (copy ? VtTileFormat::bc6h : VtTileFormat::float4);
+      } else if (adaptive_bc && native_page_source(src)) {
+        // A single plane may be replicated into RGB only for gray-preserving
+        // transforms. Clip extension needs the border's transparent alpha.
+        const bool scalar = src.probed_info.channels == 1u &&
+            !src.probed_info.has_alpha && (ext & 3u) != 1u &&
+            src.color_space == contract::ImageColorSpace::data;
+        fmt = scalar ? VtTileFormat::bc4 : VtTileFormat::bc7;
+      } else if (!native_formats.empty() && native_page_source(src)) {
+        fmt = native_formats[src_it->second];
+        // Single-channel and BC6H sampling synthesize alpha=1. A clip border
+        // instead needs transparent black, so retain a four-channel format.
+        if ((ext & 0x3u) == 1u && fmt != VtTileFormat::bc7) fmt = VtTileFormat::float4;
+      }
       auto &vec = ranges_by_format[static_cast<std::size_t>(fmt)];
       const std::size_t idx = vec.size();
       vec.push_back(PendingVirtualRange{
@@ -1943,6 +2035,7 @@ VirtualTextureCache::Impl::Impl(
   const bool use_mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
   std::array<std::vector<PendingRangeAlloc>, kVtTileFormatCount>
       allocs_by_format;
+  std::array<std::uint32_t, kVtTileFormatCount> world_pages{};
   std::array<std::uint32_t, kVtTileFormatCount> pool_index_by_format{};
   pool_index_by_format.fill(std::numeric_limits<std::uint32_t>::max());
 
@@ -2060,8 +2153,14 @@ VirtualTextureCache::Impl::Impl(
         }
         continue;
       }
+      const bool with_range = adaptive_bc && native_page_source(src);
+      pool.has_native_ranges |= with_range;
+      pool.has_source_blocks |= src.can_copy_blocks(pr.extension);
+      const auto tag = static_cast<std::uint8_t>(
+          disk_comp | (with_range ? vt_native_range_flag : 0u));
       const std::uint32_t mip_count =
-          use_mips ? vt_compute_mip_count(src.width, src.height) : 1u;
+          !use_mips ? 1u : src.blocks.levels ? src.blocks.levels
+                                             : vt_compute_mip_count(src.width, src.height);
       max_mip_count = std::max(max_mip_count, mip_count);
       allocs[r] = PendingRangeAlloc{
           .mip_table_offset = static_cast<std::uint32_t>(_mip_levels.size()),
@@ -2085,7 +2184,7 @@ VirtualTextureCache::Impl::Impl(
             .extension = pr.extension,
             .physical_tile_size = _physical_tile_size,
             .tile_border = _tile_border,
-            .compression = disk_comp,
+            .compression = tag,
             .mip_level = m};
         for (std::uint32_t ty = 0u; ty < mty; ++ty) {
           const std::uint32_t block_row =
@@ -2109,6 +2208,11 @@ VirtualTextureCache::Impl::Impl(
             ++page_cursor;
           }
         }
+      }
+      // Count each distinct VT page range, including its actual mip tail.
+      // Repeated shader bindings to the same range cost no extra slots.
+      if (probed_images[pr.source_index].used_by_world) {
+        world_pages[fi] += page_cursor - allocs[r].base_page_offset;
       }
     }
     pool.page_end = page_cursor;
@@ -2143,6 +2247,8 @@ VirtualTextureCache::Impl::Impl(
   for (const auto &s : _sources) {
     if (!s.load_failed && !s.force_direct) {
       ++_stats.virtual_images;
+      _stats.source_bc_images += s.blocks.levels != 0u;
+      _stats.source_bc_direct += s.copy_blocks;
     }
   }
   _stats.physical_tile_size = _physical_tile_size;
@@ -2152,92 +2258,58 @@ VirtualTextureCache::Impl::Impl(
   _stats.active_compression_mode = _compression_mode;
 
   const auto cpu_ready = InitClock::now();
-  // Partition GPU budget proportionally across all active format pools.
-  // Isotropic dual-mip sampling requires at least 2 slots in a pool to hold mip0/mip1 simultaneously.
-  const std::uint64_t min_pool_slots =
-      (_options.mip_mode != LuisaTextureMipMode::mip0) ? 2ull : 1ull;
-  std::vector<std::uint32_t> pool_caps(_pools.size(), 0u);
-  if (_pools.size() == 1u) {
-    const auto &pc = _pools[0u].config;
-    pool_caps[0u] = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-        pc.virtual_pages,
-        std::max<std::uint64_t>(
-            min_pool_slots, options.gpu_cache_budget_bytes / pc.tile_bytes)));
-  } else if (!_pools.empty()) {
-    const std::size_t n_pools = _pools.size();
-    std::vector<std::uint64_t> demand_bytes(n_pools, 0ull);
-    std::uint64_t total_demand_bytes = 0ull;
-    for (std::size_t p = 0u; p < n_pools; ++p) {
-      demand_bytes[p] =
-          static_cast<std::uint64_t>(_pools[p].config.virtual_pages) *
-          _pools[p].config.tile_bytes;
-      total_demand_bytes += demand_bytes[p];
-    }
-    if (options.gpu_cache_budget_bytes >= total_demand_bytes) {
-      for (std::size_t p = 0u; p < n_pools; ++p) {
-        pool_caps[p] = _pools[p].config.virtual_pages;
-      }
-    } else {
-      std::vector<std::uint64_t> min_tiles(n_pools, 1ull);
-      std::uint64_t total_floor_bytes = 0ull;
-      for (std::size_t p = 0u; p < n_pools; ++p) {
-        const std::uint64_t tb = _pools[p].config.tile_bytes;
-        const std::uint64_t vp = _pools[p].config.virtual_pages;
-        const std::uint64_t pool_share_cap =
-            (options.gpu_cache_budget_bytes / (4ull * n_pools)) /
-            std::max<std::uint64_t>(1ull, tb);
-        const std::uint64_t f = std::min<std::uint64_t>(
-            vp, std::max<std::uint64_t>(
-                    min_pool_slots,
-                    std::min<std::uint64_t>(2048ull, pool_share_cap)));
-        min_tiles[p] = f;
-        total_floor_bytes += f * tb;
-      }
-      if (total_floor_bytes > options.gpu_cache_budget_bytes) {
-        total_floor_bytes = 0ull;
-        for (std::size_t p = 0u; p < n_pools; ++p) {
-          min_tiles[p] = 1ull;
-          total_floor_bytes += _pools[p].config.tile_bytes;
-        }
-      }
-      const std::uint64_t remaining_budget =
-          options.gpu_cache_budget_bytes > total_floor_bytes
-              ? options.gpu_cache_budget_bytes - total_floor_bytes
-              : 0ull;
-      std::vector<std::uint64_t> rem_demand(n_pools, 0ull);
-      std::uint64_t total_rem_demand = 0ull;
-      for (std::size_t p = 0u; p < n_pools; ++p) {
-        const std::uint64_t floor_b = min_tiles[p] * _pools[p].config.tile_bytes;
-        rem_demand[p] =
-            demand_bytes[p] > floor_b ? demand_bytes[p] - floor_b : 0ull;
-        total_rem_demand += rem_demand[p];
-      }
-      for (std::size_t p = 0u; p < n_pools; ++p) {
-        const std::uint64_t tb = _pools[p].config.tile_bytes;
-        const std::uint64_t vp = _pools[p].config.virtual_pages;
-        std::uint64_t pool_budget = min_tiles[p] * tb;
-        if (total_rem_demand > 0ull && remaining_budget > 0ull) {
-          const double ratio = static_cast<double>(rem_demand[p]) /
-                               static_cast<double>(total_rem_demand);
-          pool_budget += static_cast<std::uint64_t>(
-              static_cast<double>(remaining_budget) * ratio);
-        }
-        pool_budget = std::min(pool_budget, demand_bytes[p]);
-        const std::uint64_t min_slots = std::min<std::uint64_t>(min_pool_slots, vp);
-        pool_caps[p] = static_cast<std::uint32_t>(
-            std::clamp<std::uint64_t>(pool_budget / tb, min_slots, vp));
-      }
-    }
+  // Both mip levels can be sampled by one suspended path. Include atlas
+  // row padding and all per-slot range transforms in the same byte budget.
+  std::vector<VtPoolDemand> demands;
+  demands.reserve(_pools.size());
+  for (const auto &pr : _pools) {
+    const auto &pc = pr.config;
+    demands.push_back({pc.virtual_pages, pc.tile_bytes, pc.slot_bytes() - pc.tile_bytes,
+                       atlas_axis_limit(pc.is_high_precision, _physical_tile_size), 0u,
+                       world_pages[static_cast<std::size_t>(pc.format)]});
+  }
+  const auto plan = vt_plan_pools(std::move(demands), options.gpu_cache_budget_bytes,
+                                  _options.mip_mode == LuisaTextureMipMode::mip0 ? 1u : 2u);
+  const auto &pool_caps = plan.slots;
+  if (plan.minimum_bytes > options.gpu_cache_budget_bytes) {
+    LUISA_WARNING("VT budget of {} bytes cannot hold the minimum sampling set of {} bytes.",
+                  options.gpu_cache_budget_bytes, plan.minimum_bytes);
   }
 
   std::uint32_t next_bindless_slot = 0u;
+  const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
+  std::size_t decode_words = 0;
   std::uint32_t epoch_cursor = 0u;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     auto &pc = _pools[p].config;
+    if (const auto used = world_pages[static_cast<std::size_t>(pc.format)]) {
+      LUISA_INFO("VT world texture pool: format={} world_pages={} virtual_pages={} capacity={}",
+                 vt_tile_format_name(pc.format), used, pc.virtual_pages, pool_caps[p]);
+    }
     init_pool_geometry(_device, pc, _physical_tile_size, pool_caps[p],
                        pc.virtual_pages, next_bindless_slot);
     pc.epoch_offset = epoch_cursor;
     epoch_cursor += pool_caps[p];
+    if (pc.has_native_ranges) {
+      pc.decode_offset = static_cast<std::uint32_t>(total_pages + decode_words);
+      decode_words += static_cast<std::size_t>(pc.capacity) * vt_range_words;
+      LUISA_ASSERT(total_pages + decode_words <= UINT32_MAX,
+                   "Native VT transforms exceed the page table address space.");
+    }
+  }
+  if (decode_words) {
+    // Ranges belong to physical slots. Fixed byte textures may share the
+    // very same atlas, so only the transformed image descriptors opt in.
+    std::size_t images = 0;
+    for (auto &d : _descs) {
+      if ((d.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) == vt_desc_flag_virtual &&
+          vt_native_has_range(_page_prepack_keys[d.page_table_offset])) {
+        d.decode_offset = _pools[d.pool_index].config.decode_offset;
+        ++images;
+      }
+    }
+    LUISA_INFO("VT native adaptive BC: bindings={} resident_range_bytes={}",
+               images, decode_words * sizeof(luisa::uint));
   }
 
   std::uint64_t b4_weighted_tb = 0ull;
@@ -2246,6 +2318,18 @@ VirtualTextureCache::Impl::Impl(
   std::uint64_t f4_weight_sum = 0ull;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     const auto &pc = _pools[p].config;
+    // Pools are disjoint. A spare byte or block-compressed slot cannot
+    // satisfy a floating-point request. Count each physical source once,
+    // even with several wrap modes or many sampler descriptors.
+    const auto &ranges = ranges_by_format[static_cast<std::size_t>(pc.format)];
+    std::vector<std::uint32_t> sources;
+    sources.reserve(ranges.size());
+    for (const auto &range : ranges)
+      sources.push_back(static_cast<std::uint32_t>(range.source_index));
+    std::sort(sources.begin(), sources.end());
+    const auto count = std::unique(sources.begin(), sources.end()) - sources.begin();
+    _stats.working_sets.push_back({static_cast<std::uint32_t>(count),
+                                   pc.virtual_pages, pc.capacity});
     if (p > 0u) {
       _stats.pool_summary += ",";
     }
@@ -2330,18 +2414,25 @@ VirtualTextureCache::Impl::Impl(
   _ptex_const_faces_buffer =
       _device.create_buffer<luisa::float4>(_ptex_const_faces.size());
 
-  const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
   const auto bitset_words = (total_pages + 31u) / 32u;
   const auto total_slots = std::max<std::uint32_t>(epoch_cursor, 1u);
-  _page_table = _device.create_buffer<luisa::uint>(total_pages);
+  _page_table = _device.create_buffer<luisa::uint>(total_pages + decode_words);
   _miss_bitset = _device.create_buffer<luisa::uint>(bitset_words);
   _slot_epoch = _device.create_buffer<luisa::uint>(total_slots);
   _current_epoch = _device.create_buffer<luisa::uint>(cfg_count);
   _demand_hist = _device.create_buffer<luisa::uint>(total_pages);
+  _demand_id_limit = vt_demand_id_limit(total_pages, std::getenv("PSYCLES_VT_DEMAND_IDS"));
   _aux_demand_hist = _device.create_buffer<luisa::uint>(total_pages);
 
   _copy_queue_mode = _options.copy_queue_mode;
-  _supports_stream_signal_event = supports_batch_copy;
+  // A batched texture copy says nothing about list-end timeline signals.
+  // Older execution_info.v1 providers can still use normal stream events.
+  _supports_stream_signal_event = []<typename T>(const T &properties) {
+    if constexpr (requires { properties.stream_signal_event_cmd; }) {
+      return properties.stream_signal_event_cmd;
+    }
+    return false;
+  }(capabilities);
   switch (_copy_queue_mode) {
     case LuisaVirtualTextureCopyQueueMode::off:
       break;
@@ -2491,7 +2582,7 @@ VirtualTextureCache::Impl::Impl(
     max_meta_cap = std::max(max_meta_cap, mt_cap);
   }
   const std::size_t pt_update_cap =
-      std::max<std::size_t>(2u * total_slots, 1u);
+      std::max<std::size_t>(2ull * total_slots + decode_words, 1u);
 
   if (_pinned_ext != nullptr) {
     const bool use_wb_cached = _tuning.vt_staging_host_cached;
@@ -2731,7 +2822,7 @@ VirtualTextureCache::Impl::Impl(
       _ptex_faces.size() * sizeof(VtPtexFaceGpu) +
       _ptex_mips.size() * sizeof(VtPtexMipGpu) +
       _ptex_const_faces.size() * sizeof(luisa::float4) +
-      (total_pages * 3u + bitset_words + total_slots + cfg_count) *
+      (total_pages * 3u + bitset_words + total_slots + cfg_count + decode_words) *
           sizeof(luisa::uint);
   const std::uint64_t sync_rb_bytes =
       (total_pages * 2u + bitset_words + total_slots) * sizeof(luisa::uint);
@@ -2782,7 +2873,7 @@ VirtualTextureCache::Impl::Impl(
          << _ptex_faces_buffer.copy_from(luisa::span{_ptex_faces})
          << _ptex_mips_buffer.copy_from(luisa::span{_ptex_mips})
          << _ptex_const_faces_buffer.copy_from(luisa::span{_ptex_const_faces})
-         << _page_table.copy_from(luisa::span{_host_page_table})
+         << _page_table.view(0u, _host_page_table.size()).copy_from(luisa::span{_host_page_table})
          << _miss_bitset.copy_from(luisa::span{_host_miss_bitset})
          << _slot_epoch.copy_from(luisa::span{_host_slot_epoch})
          << _current_epoch.copy_from(luisa::span{_host_current_epoch})
@@ -2790,6 +2881,22 @@ VirtualTextureCache::Impl::Impl(
          << _aux_demand_hist.copy_from(luisa::span{_host_aux_demand_hist});
 
   _clear_u32_shader = vt_clear::compile(_device);
+  _aux_pair_words = vt_aux_pair_words(total_pages, std::getenv("PSYCLES_VT_AUX_PAIRS"));
+  if (_aux_pair_words != 0u) {
+    _collect_aux_pairs_shader = _device.compile<1>(
+        [](BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
+           UInt capacity) noexcept {
+          const auto page = dispatch_x();
+          const auto count = histogram.read(page);
+          $if(count != 0u) {
+            const auto index = pairs.atomic(0u).fetch_add(1u);
+            $if(index < capacity) {
+              pairs.write(1u + index * 2u, page);
+              pairs.write(2u + index * 2u, count);
+            };
+          };
+        });
+  }
 
   bool need_b4_shader = false;
   bool need_f4_shader = false;
@@ -2858,22 +2965,22 @@ VirtualTextureCache::Impl::Impl(
   if (!_pages.empty()) {
     _sample_linear_repeat.emplace(record_linear_repeat_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        "vt_sample_linear_repeat"));
+        decode_words != 0u, "vt_sample_linear_repeat"));
     _sample_linear_any_ext.emplace(record_linear_any_ext_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        "vt_sample_linear_any_ext"));
+        decode_words != 0u, "vt_sample_linear_any_ext"));
     _sample_general.emplace(record_general_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        "vt_sample_general"));
+        "vt_sample_general", decode_words != 0u));
     _preflight_demand_callable.emplace(record_preflight_demand_callable(
         _logical_tile_size, "vt_preflight_demand"));
     if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
       _sample_mip_linear_repeat.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
-          "vt_sample_mip_linear_repeat"));
+          "vt_sample_mip_linear_repeat", decode_words != 0u));
       _sample_mip_general.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, false,
-          "vt_sample_mip_general"));
+          "vt_sample_mip_general", decode_words != 0u));
       _preflight_mip_demand_callable.emplace(
           record_preflight_mip_demand_callable(
               _logical_tile_size, "vt_preflight_mip_demand"));
@@ -2972,6 +3079,41 @@ VirtualTextureCache::Impl::Impl(
         init_ms(before_sync, ready), init_ms(init_start, ready));
   }
   init_ptex_reuse(*this);
+  const bool regular = _options.pack_regular_images && !_options.native_page_file.empty() &&
+      _options.prepack_mode == LuisaVirtualTexturePrepackMode::off;
+  const bool native = std::any_of(_sources.begin(), _sources.end(), native_page_source);
+  if (_options.enable_async_worker && !_options.native_page_file.empty()) {
+    LUISA_WARNING("VT demand packs require synchronous cache service, using source images.");
+  }
+  if (!_options.enable_async_worker && (regular || native)) {
+    const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>();
+    const auto available = memory ? memory->system_available_bytes.value_or(0u) : 0u;
+    const bool pressure = std::any_of(_pools.begin(), _pools.end(),
+        [](const auto &p) { return p.config.eviction_possible; });
+    const auto budget = vt_native_budget(_options.host_decoded_cache_budget_bytes, available,
+        _options.gpu_cache_budget_bytes, _options.native_page_limit_bytes, native && pressure);
+    if (budget || !_options.native_page_file.empty()) {
+      const auto ceiling = budget ? vt_native_reuse_limit(
+          _options.host_decoded_cache_budget_bytes, available, _options.native_page_limit_bytes) : 0u;
+      _native_pages = std::make_unique<VtNativePages>(budget, ceiling);
+      const auto open_start = InitClock::now();
+      // Opening independent immutable packs is safe by default. Respect
+      // an explicit serial compile and fall back to it on unknown RAM.
+      const bool parallel_packs = parallel_probe || !std::getenv("PSYCLES_PARALLEL_COMPILE");
+      if (!_options.native_page_file.empty() &&
+          !_native_pages->open(io::image_path_from_utf8(_options.native_page_file),
+                               _options.native_pack_limit_bytes, false, regular,
+                               parallel_packs ? probe_limit : 1u, available / 16u)) {
+        LUISA_WARNING("VT demand pack unavailable, reading source tiles on demand.");
+      }
+      LUISA_INFO("VT native EXR pages: host_budget={} available={} recording={} indexed={} "
+                 "regular={} reuse_limit={} open_ms={:.3f} scan_width={}",
+                 budget, available, _native_pages->writing(), _native_pages->indexed(), regular, ceiling,
+                 init_ms(open_start, InitClock::now()), _native_pages->scan_width());
+      if (!_options.native_warm_file.empty() && _native_pages->indexed() == 0u)
+        warm_native_pages();
+    }
+  }
   // All page descriptions are final. Start last so a constructor failure
   // cannot destroy the Ptex context underneath a background reader.
   if (const auto *file = std::getenv("PSYCLES_VT_HINTS_IN"); file && *file) {
@@ -3002,52 +3144,85 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
 
   if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
       _prepack_disk && _prepack_disk->enabled()) {
-    std::vector<std::size_t> img_first_pages;
-    VtPrepackedImageKey prev_img{};
-    bool has_prev = false;
-    std::vector<std::uint32_t> sources_to_decode;
+    // A disk file holds one mip/extension of one source. Collect missing
+    // files by source so we only decode the image once, even for many mips.
+    std::vector<std::vector<std::size_t>> missing(_sources.size());
     for (std::size_t pid = 0u; pid < _pages.size(); ++pid) {
-      const auto &img_key = _page_prepack_keys[pid].image;
-      if (has_prev && img_key == prev_img) {
-        continue;
-      }
-      has_prev = true;
-      prev_img = img_key;
-      img_first_pages.push_back(pid);
       const auto &pm = _pages[pid];
       if (pm.is_ptex) {
         continue;
       }
-      if (!_prepack_disk->has_valid_file(img_key, pm.tiles_x, pm.tiles_y)) {
-        const auto &src = _sources[pm.source_index];
-        if (!src.decoded && !src.load_failed &&
-            std::find(sources_to_decode.begin(), sources_to_decode.end(),
-                      pm.source_index) == sources_to_decode.end()) {
-          sources_to_decode.push_back(pm.source_index);
+      const auto &key = _page_prepack_keys[pid].image;
+      if (pid != 0u && _page_prepack_keys[pid - 1u].image == key) {
+        continue;
+      }
+      if (!_prepack_disk->has_valid_file(key, pm.tiles_x, pm.tiles_y)) {
+        missing[pm.source_index].push_back(pid);
+      }
+    }
+
+    // Keep parallel decoding within the decoded-image budget. An oversized
+    // source runs alone. A zero budget retains the unlimited-cache behavior.
+    const auto limit = _options.host_decoded_cache_budget_bytes;
+    std::vector<std::uint32_t> batch;
+    std::uint64_t bytes = 0u;
+    auto flush = [&]() noexcept {
+      if (batch.empty()) {
+        return;
+      }
+      trim_host_decoded_cache(batch, bytes);
+      std::vector<std::uint32_t> undecoded;
+      for (const auto index : batch) {
+        if (!_sources[index].decoded) {
+          undecoded.push_back(index);
         }
       }
-    }
-    if (!sources_to_decode.empty()) {
-      decode_sources_batch(sources_to_decode);
-    }
-    for (const auto pid : img_first_pages) {
-      const auto &pm = _pages[pid];
-      if (pm.is_ptex) {
-        continue;
-      }
-      const auto &img_key = _page_prepack_keys[pid].image;
-      if (!_prepack_disk->has_valid_file(img_key, pm.tiles_x, pm.tiles_y)) {
-        const auto &src = _sources[pm.source_index];
-        if (src.decoded && !src.load_failed) {
+      decode_sources_batch(undecoded);
+      for (const auto index : batch) {
+        const auto &src = _sources[index];
+        if (!src.decoded || src.load_failed) {
+          continue;
+        }
+        for (const auto pid : missing[index]) {
+          const auto &pm = _pages[pid];
+          const auto &key = _page_prepack_keys[pid].image;
+          if (_prepack_disk->has_valid_file(key, pm.tiles_x, pm.tiles_y)) {
+            continue;
+          }
           const auto mv = source_mip_view(src, pm.mip_level);
           if (_prepack_disk->ensure_image_file(
-                  img_key, mv.unorm8_pixels, mv.float_pixels,
-                  pm.tiles_x, pm.tiles_y, _gpu_bc.get())) {
+                  key, mv.unorm8_pixels, mv.float_pixels, pm.tiles_x, pm.tiles_y,
+                  _gpu_bc.get())) {
             ++_stats.prepack_disk_writes;
           }
         }
       }
+      batch.clear();
+      bytes = 0u;
+    };
+    for (std::uint32_t i = 0u; i < missing.size(); ++i) {
+      const auto &src = _sources[i];
+      if (missing[i].empty() || src.load_failed) {
+        continue;
+      }
+      const auto levels = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+                              ? (src.blocks.levels ? src.blocks.levels
+                                                   : vt_compute_mip_count(src.width, src.height))
+                              : 1u;
+      const auto stride = src.storage == io::DecodedImageStorage::unorm8 ? 4u : 16u;
+      std::uint64_t size = 0u;
+      for (std::uint32_t m = 0u; m < levels; ++m) {
+        size += static_cast<std::uint64_t>(vt_mip_extent(src.width, m)) *
+                vt_mip_extent(src.height, m) * stride;
+      }
+      if (limit && (bytes >= limit || size > limit - bytes)) {
+        flush();
+      }
+      batch.push_back(i);
+      bytes += size;
     }
+    flush();
+    trim_host_decoded_cache(std::span<const std::uint32_t>{});
   } else {
     std::vector<std::uint32_t> all_virtual_sources;
     for (std::uint32_t si = 0u; si < _sources.size(); ++si) {
@@ -3075,6 +3250,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
          base += kWarmBatch) {
       const std::size_t count = std::min(kWarmBatch, _pages.size() - base);
       scratch.resize(count * max_tb);
+      std::array<std::uint8_t, kWarmBatch> skipped{};
       psycles::parallel_for(count, [&](std::size_t off) {
         const std::size_t pid = base + off;
         const auto &pm = _pages[pid];
@@ -3101,6 +3277,10 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
                   std::span<std::uint8_t>{dst, tb}, nullptr, &pack_err)) {
             record_fatal_error(pack_err);
           }
+        } else if (!src.decoded || src.load_failed) {
+          // A failed disk read with an evicted source is an ordinary demand
+          // miss. Do not cache texels built from an empty pixel buffer.
+          skipped[off] = 1u;
         } else {
           const auto mv = source_mip_view(src, pm.mip_level);
           vt_pack_tile_formatted(
@@ -3110,6 +3290,9 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
         }
       });
       for (std::size_t off = 0u; off < count; ++off) {
+        if (skipped[off]) {
+          continue;
+        }
         const std::size_t pid = base + off;
         const std::size_t tb =
             _pools[_pages[pid].pool_index].config.tile_bytes;
@@ -3187,6 +3370,9 @@ void VirtualTextureCache::Impl::register_timeline_labels_if_active() const noexc
   if (_clear_u32_shader) { lbl("shader", _clear_u32_shader.handle(), "vt_clear_u32"); }
   if (_upload_byte4_shader) { lbl("shader", _upload_byte4_shader.handle(), "vt_upload_byte4"); }
   if (_upload_float4_shader) { lbl("shader", _upload_float4_shader.handle(), "vt_upload_float4"); }
+  if (_collect_aux_pairs_shader) {
+    lbl("shader", _collect_aux_pairs_shader.handle(), "vt_collect_aux_pairs");
+  }
   if (_apply_page_table_updates_shader) {
     lbl("shader", _apply_page_table_updates_shader.handle(), "vt_apply_pt_or_epoch");
   }
@@ -3297,6 +3483,24 @@ void VirtualTextureCache::Impl::encode_wavefront_filter_ready(
              .dispatch(ctx.frame_count);
 }
 
+std::uint32_t VirtualTextureCache::Impl::encode_wavefront_demand(
+    CommandList &cmd,
+    const coro::WavefrontCoroExtensionDispatchContext &ctx,
+    const CollectShader &collect_shader) noexcept {
+  const auto pages = static_cast<luisa::uint>(_pages.size());
+  const bool ids = ctx.frame_count <= _demand_id_limit;
+  if (!ids) { cmd << clear_u32(_demand_hist, pages); }
+  cmd << collect_shader(ctx.frame_buffer, ctx.frame_indices, _demand_hist,
+                        ctx.frame_capacity, ctx.frame_count)
+             .dispatch(ctx.frame_count);
+  ++_wf_collects;
+  _wf_id_collects += ids;
+  _wf_collect_frames += ctx.frame_count;
+  _wf_dense_bytes += sizeof(luisa::uint) * pages;
+  _wf_demand_bytes += sizeof(luisa::uint) * (ids ? ctx.frame_count : pages);
+  return ids ? ctx.frame_count : 0u;
+}
+
 void VirtualTextureCache::Impl::dispatch_wavefront_collect(
     const coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) noexcept {
@@ -3308,12 +3512,7 @@ void VirtualTextureCache::Impl::dispatch_wavefront_collect(
   CommandList fallback_collect_cmd;
   CommandList *active_cmd =
       ctx.command_list != nullptr ? ctx.command_list : &fallback_collect_cmd;
-  const auto total_pages = static_cast<luisa::uint>(_pages.size());
-  *active_cmd
-      << clear_u32(_demand_hist, total_pages)
-      << collect_shader(ctx.frame_buffer, ctx.frame_indices, _demand_hist,
-                        ctx.frame_capacity, ctx.frame_count)
-             .dispatch(ctx.frame_count);
+  const auto demand_id_count = encode_wavefront_demand(*active_cmd, ctx, collect_shader);
   if (ctx.command_list == nullptr) {
     ctx.stream << fallback_collect_cmd.commit();
   }
@@ -3323,10 +3522,10 @@ void VirtualTextureCache::Impl::dispatch_wavefront_collect(
         .queued_fault_frames = ctx.frame_count,
         .snapshot = ctx.scheduler_snapshot};
     service_misses_impl(ctx.stream, MissSource::wavefront_demand,
-                        ctx.command_list, &prof_ctx);
+                        ctx.command_list, &prof_ctx, demand_id_count);
   } else {
     service_misses_impl(ctx.stream, MissSource::wavefront_demand,
-                        ctx.command_list, nullptr);
+                        ctx.command_list, nullptr, demand_id_count);
   }
 }
 
@@ -3429,7 +3628,8 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
         }
         return binding_ptr->read<luisa::uint>(frame);
       };
-      Kernel1D collect = [total_pages, emit_read_page_id](
+      const auto id_limit = self->_impl->_demand_id_limit;
+      Kernel1D collect = [total_pages, emit_read_page_id, id_limit](
                              ByteBufferVar storage, BufferUInt indices,
                              BufferUInt demand_hist, UInt capacity,
                              UInt n) noexcept {
@@ -3437,6 +3637,14 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
         $if(x >= n) { $return(); };
         const auto idx = indices.read(x);
         const auto page_id = emit_read_page_id(storage, idx, capacity);
+        if (id_limit != 0u) {
+          $if(n <= id_limit) {
+            // Every dispatched lane writes, including invalid IDs. The host
+            // discards invalid IDs so the reused prefix never needs clearing.
+            demand_hist.write(x, page_id);
+            $return();
+          };
+        }
         $if(page_id < total_pages) {
           demand_hist.atomic(page_id).fetch_add(1u);
         };
@@ -3492,6 +3700,9 @@ VirtualTextureCache::Impl::~Impl() noexcept {
   }
   stop_async_worker();
   stop_bg_decode_workers();
+  if (_native_pages && _native_pages->writing() && _native_pages->disk_writes && !has_fatal_error()) {
+    if (!_native_pages->publish()) LUISA_WARNING("VT could not publish demand pack.");
+  }
   if (_use_copy_stream && _copy_stream) {
     _copy_stream.synchronize();
   }
@@ -3669,7 +3880,7 @@ std::uint32_t VirtualTextureCache::Impl::evict_pages_below_mip_for_test(
   std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
   std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
   std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
-  stream << _page_table.copy_from(luisa::span{_host_page_table})
+  stream << _page_table.view(0u, _host_page_table.size()).copy_from(luisa::span{_host_page_table})
          << clear_u32(_miss_bitset, bitset_words)
          << clear_u32(_demand_hist, total_pages)
          << clear_u32(_aux_demand_hist, total_pages)
@@ -3702,6 +3913,7 @@ void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
     src.decoded_bytes = 0u;
   }
   _host_decoded_bytes = 0u;
+  if (_native_pages) _native_pages->clear_memory();
   if (_ptex_reuse) {
     _stats.host_allocated_vt_bytes -= _ptex_reuse->allocated_bytes;
     _ptex_reuse.reset();
@@ -3723,7 +3935,7 @@ void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
   std::fill(_host_miss_bitset.begin(), _host_miss_bitset.end(), 0u);
   std::fill(_host_demand_hist.begin(), _host_demand_hist.end(), 0u);
   std::fill(_host_aux_demand_hist.begin(), _host_aux_demand_hist.end(), 0u);
-  stream << _page_table.copy_from(luisa::span{_host_page_table})
+  stream << _page_table.view(0u, _host_page_table.size()).copy_from(luisa::span{_host_page_table})
          << clear_u32(_miss_bitset, bitset_words)
          << clear_u32(_demand_hist, total_pages)
          << clear_u32(_aux_demand_hist, total_pages)

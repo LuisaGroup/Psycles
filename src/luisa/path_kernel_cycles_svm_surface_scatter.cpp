@@ -343,7 +343,8 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
       .maximum_diffuse = parameters.max_diffuse_bounces,
       .maximum_glossy = parameters.max_glossy_bounces,
       .maximum_transmission = parameters.max_transmission_bounces,
-      .maximum_transparent = parameters.transparent_max_bounces};
+      .maximum_transparent = parameters.transparent_max_bounces,
+      .surface_reflection_limit = config.surface_reflection_limit};
   const auto path_state = [&] noexcept -> path::State {
     return {.flag = sample.path_flags,
             .visibility = sample.cycles_path_visibility,
@@ -429,6 +430,11 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
         sample.throughput.terminate_secondary();
       };
     }
+    if (config.scene->has_receiver_links) {
+      $if(!transparent) {
+        sample.light_receiver_object = context.surface.cycles_object_index;
+      };
+    }
     sample.ray_source_object = context.surface.traversal_source_object();
     sample.ray_source_primitive = context.surface.cycles_primitive_index;
     if (config.volume_state) {
@@ -478,7 +484,8 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
       .maximum_diffuse = parameters.max_diffuse_bounces,
       .maximum_glossy = parameters.max_glossy_bounces,
       .maximum_transmission = parameters.max_transmission_bounces,
-      .maximum_transparent = parameters.transparent_max_bounces};
+      .maximum_transparent = parameters.transparent_max_bounces,
+      .surface_reflection_limit = config.surface_reflection_limit};
   const auto trace = [&](path_trace_schema::EventSlot slot, Float3 value) noexcept {
     sample.trace_write_event(context.bounce.path_step, slot, value);
   };
@@ -672,6 +679,11 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         }
         // Traversal has already replaced Cycles' isect with this hit. The
         // split source-identity representation commits that same identity here.
+        if (config.scene->has_receiver_links) {
+          $if(!transparent) {
+            sample.light_receiver_object = context.surface.cycles_object_index;
+          };
+        }
         sample.ray_source_object = context.surface.traversal_source_object();
         sample.ray_source_primitive = context.surface.cycles_primitive_index;
         if (config.path_trace_enabled) {

@@ -1,8 +1,24 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
+namespace psycles::contract {
+struct TriangleMeshDesc;
+}
+
 namespace psycles::luisa_backend::detail {
 
 struct GeometryUpload;
+struct GeometryAttributeResidency;
+
+// A named MikkTSpace frame is derived from the UV layer selected by
+// the shader. A frontend need not serialize placeholder tangents.
+void append_cycles_named_uv_layers(
+    GeometryUpload &upload,
+    const contract::TriangleMeshDesc &geometry,
+    const GeometryAttributeResidency &residency,
+    std::vector<std::string> &diagnostics);
 
 // Rebuild the current corner tangent attributes from the current positions,
 // normals, topology, and raw UV layers. The implementation is the same

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_internal.h"
+#include "curve_ribbon_component.h"
+#include "detail/packed_geometry_access.h"
 
 #include <cstdio>
 #include <memory>
@@ -261,6 +263,8 @@ template <typename T>
   return du.dy * (f1 - f0);
 }
 
+namespace compact = ::psycles::luisa_backend::detail::packed_geometry;
+
 struct SurfaceAttrSpec {
   bool may_obj_mesh{false};
   bool may_vertex{false};
@@ -272,6 +276,9 @@ struct SurfaceAttrSpec {
   bool may_byte{false};
   bool may_float4{true};
   bool is_rec709{true};
+  bool may_cubic_uv{false};
+  bool triangle_pairs{false};
+  bool packed_values{false};
 
   [[nodiscard]] std::uint32_t key() const noexcept {
     std::uint32_t k = 0u;
@@ -285,6 +292,9 @@ struct SurfaceAttrSpec {
     if (may_byte) { k |= 1u << 7u; }
     if (may_float4) { k |= 1u << 8u; }
     if (is_rec709) { k |= 1u << 9u; }
+    if (may_cubic_uv) { k |= 1u << 10u; }
+    if (triangle_pairs) { k |= 1u << 11u; }
+    if (packed_values) { k |= 1u << 12u; }
     return k;
   }
 };
@@ -309,7 +319,10 @@ make_surface_attr_spec(const SurfaceAttributeSummary &summary,
       0u;
   spec.has_curves = summary.has_curves;
   spec.has_points = summary.has_points;
-  if constexpr (std::is_same_v<T, luisa::float3>) {
+  if constexpr (std::is_same_v<T, luisa::float2>) {
+    spec.may_cubic_uv = summary.has_curves &&
+        (summary.element_mask & static_cast<std::uint32_t>(ATTR_ELEMENT_CUBIC_MASK)) != 0u;
+  } else if constexpr (std::is_same_v<T, luisa::float3>) {
     spec.may_normal =
         (summary.element_mask &
          static_cast<std::uint32_t>(ATTR_ELEMENT_IS_NORMAL)) != 0u;
@@ -393,7 +406,8 @@ emit_triangle_attribute(const Fetchers &fetchers, const SurfaceAttrSpec &spec,
 
 template <typename T, bool derivatives, typename Fetchers>
 [[nodiscard]] DualValue<T>
-emit_curve_attribute(const Fetchers &fetchers, Expr<std::uint32_t> prim_type,
+emit_curve_attribute(const Fetchers &fetchers, const SurfaceAttrSpec &spec,
+                     Expr<std::uint32_t> prim_type,
                      Expr<std::uint32_t> prim, Expr<float> u,
                      const Differential &du, Expr<std::uint32_t> element,
                      Expr<std::int32_t> offset) noexcept {
@@ -411,6 +425,30 @@ emit_curve_attribute(const Fetchers &fetchers, Expr<std::uint32_t> prim_type,
     if constexpr (derivatives) {
       result.dx = curve_attribute_dfdx<T>(du, f0, f1);
       result.dy = curve_attribute_dfdy<T>(du, f0, f1);
+    }
+    if constexpr (std::is_same_v<T, luisa::float2>) {
+      if (spec.may_cubic_uv) {
+        $if ((element & static_cast<unsigned>(ATTR_ELEMENT_CUBIC_MASK)) != 0u) {
+          // Vertex primvars use the position basis at the actual ribbon hit.
+          // Keep endpoint clamping local to this strand, including across chunks.
+          namespace ribbon = psycles::luisa_backend::detail;
+          const Int before = max(curve.first_key, k0 - 1);
+          const Int after = min(curve.first_key + curve.num_keys - 1, k1 + 1);
+          const auto fm = fetchers.fetch_attr(element, offset + before);
+          const auto fp = fetchers.fetch_attr(element, offset + after);
+          const ribbon::CurveControlPoints values{
+              make_float4(fm, 0.0f, 0.0f), make_float4(f0, 0.0f, 0.0f),
+              make_float4(f1, 0.0f, 0.0f), make_float4(fp, 0.0f, 0.0f)};
+          const Bool bspline = (element & static_cast<unsigned>(ATTR_ELEMENT_IS_BSPLINE)) != 0u;
+          const auto basis = ribbon::make_curve_ribbon_component();
+          result.val = basis->evaluate(values, u, bspline).xy();
+          if constexpr (derivatives) {
+            const Float2 tangent = basis->derivative(values, u, bspline).xy();
+            result.dx = du.dx * tangent;
+            result.dy = du.dy * tangent;
+          }
+        };
+      }
     }
   }
   $elif((element & static_cast<std::uint32_t>(ATTR_ELEMENT_CURVE)) != 0u) {
@@ -449,7 +487,7 @@ template <typename T, bool derivatives, typename Fetchers>
       if (spec.has_curves) {
         $if((prim_type & primitive_curve) != 0u) {
           result = emit_curve_attribute<T, derivatives>(
-              fetchers, prim_type, prim, u, du, element, offset);
+              fetchers, spec, prim_type, prim, u, du, element, offset);
         }
         $else {
           if (spec.has_points) {
@@ -499,14 +537,15 @@ template <typename T> struct KernelGlobalsFetchers {
     } else if constexpr (std::is_same_v<T, luisa::float2>) {
       return kernel_globals.attribute_float2(offset);
     } else if constexpr (std::is_same_v<T, luisa::float3>) {
-      Float3 result =
-          packed_float3_value(kernel_globals.attribute_float3(offset));
-      if (spec.may_normal) {
-        $if((element & static_cast<std::uint32_t>(ATTR_ELEMENT_IS_NORMAL)) !=
-            0u) {
-          result = decode_packed_normal(kernel_globals.attribute_normal(offset));
-        };
+      if (!spec.may_normal) {
+        return packed_float3_value(kernel_globals.attribute_float3(offset));
       }
+      // An offset into the normal table is not a valid float3 index.
+      Float3 result;
+      $if((element & static_cast<std::uint32_t>(ATTR_ELEMENT_IS_NORMAL)) != 0u) {
+        result = decode_packed_normal(kernel_globals.attribute_normal(offset));
+      }
+      $else { result = packed_float3_value(kernel_globals.attribute_float3(offset)); };
       return result;
     } else {
       static_assert(std::is_same_v<T, luisa::float4>);
@@ -592,13 +631,18 @@ template <typename T, bool derivatives> struct CachedSurfaceAttrCallable {
          const AttributeDescriptor &descriptor) const noexcept = 0;
 };
 
-template <typename T, bool derivatives, bool HasTri, bool HasCurve,
+enum class TriMode { none, linear, paired };
+
+template <typename T, bool derivatives, TriMode triangles, bool HasCurve,
           int DataMode>
 struct TypedSurfaceAttrCallable final
     : CachedSurfaceAttrCallable<T, derivatives> {
   using DataInfo = DataBufTuple<T, DataMode>;
-  using TriTuple =
-      std::conditional_t<HasTri, std::tuple<Buffer<packed_uint3>>, std::tuple<>>;
+  using TriTuple = std::conditional_t<
+      triangles == TriMode::paired,
+      std::tuple<Buffer<packed_uint3>, Buffer<std::uint32_t>>,
+      std::conditional_t<triangles == TriMode::linear,
+                         std::tuple<Buffer<packed_uint3>>, std::tuple<>>>;
   using CurveTuple =
       std::conditional_t<HasCurve, std::tuple<Buffer<KernelCurve>>, std::tuple<>>;
   using DataTuple = typename DataInfo::type;
@@ -614,7 +658,7 @@ struct TypedSurfaceAttrCallable final
   using CallableType = CallableFromTupleT<Ret, AllArgsTuple>;
 
   static constexpr std::size_t idx_tri = 0u;
-  static constexpr std::size_t idx_curve = idx_tri + (HasTri ? 1u : 0u);
+  static constexpr std::size_t idx_curve = idx_tri + std::tuple_size_v<TriTuple>;
   static constexpr std::size_t idx_data0 = idx_curve + (HasCurve ? 1u : 0u);
   static constexpr std::size_t num_data_bufs = std::tuple_size_v<DataTuple>;
   static constexpr std::size_t idx_core = idx_data0 + num_data_bufs;
@@ -624,10 +668,14 @@ struct TypedSurfaceAttrCallable final
 
   template <typename RefTuple> struct BufferFetchers {
     RefTuple &refs;
+    bool packed;
 
     [[nodiscard]] UInt3
     triangle_vertex_indices(Expr<std::uint32_t> prim) const noexcept {
-      if constexpr (HasTri) {
+      if constexpr (triangles == TriMode::paired) {
+        return compact::triangle(std::get<idx_tri>(refs),
+                                 std::get<idx_tri + 1u>(refs), prim);
+      } else if constexpr (triangles == TriMode::linear) {
         const auto v = std::get<idx_tri>(refs).read(prim);
         return make_uint3(v.x, v.y, v.z);
       } else {
@@ -649,20 +697,29 @@ struct TypedSurfaceAttrCallable final
                                     Expr<std::int32_t> offset) const noexcept {
       const UInt uoffset = offset.cast<std::uint32_t>();
       if constexpr (std::is_same_v<T, float>) {
+        if (packed) { return compact::scalar(std::get<idx_data0>(refs), uoffset); }
         return std::get<idx_data0>(refs).read(uoffset);
       } else if constexpr (std::is_same_v<T, luisa::float2>) {
+        if (packed) { return compact::vector2(std::get<idx_data0>(refs), uoffset); }
         const auto v = std::get<idx_data0>(refs).read(uoffset);
         return make_float2(v.x, v.y);
       } else if constexpr (std::is_same_v<T, luisa::float3>) {
-        Float3 result = packed_float3_value(std::get<idx_data0>(refs).read(uoffset));
+        const auto vector = [&](Expr<std::uint32_t> index) -> Float3 {
+          const auto &table = std::get<idx_data0>(refs);
+          if (packed) { return packed_float3_value(compact::vector3(table, index)); }
+          return packed_float3_value(table.read(index));
+        };
         if constexpr (DataMode == 1) {
-          $if((element & static_cast<std::uint32_t>(ATTR_ELEMENT_IS_NORMAL)) !=
-              0u) {
-            result =
-                decode_packed_normal(std::get<idx_data0 + 1u>(refs).read(uoffset));
+          // The two tables have independent lengths. Keep the existing linear
+          // fetch and overwrite, but never index one with the other's offset.
+          const auto normal = (element & static_cast<std::uint32_t>(ATTR_ELEMENT_IS_NORMAL)) != 0u;
+          Float3 result = vector(select(uoffset, 0u, normal));
+          $if(normal) {
+            result = decode_packed_normal(std::get<idx_data0 + 1u>(refs).read(uoffset));
           };
+          return result;
         }
-        return result;
+        return vector(uoffset);
       } else {
         static_assert(std::is_same_v<T, luisa::float4>);
         if constexpr (DataMode == 0) {
@@ -721,7 +778,7 @@ struct TypedSurfaceAttrCallable final
             du = {.dx = du_dv.x, .dy = du_dv.y};
             dv = {.dx = du_dv.z, .dy = du_dv.w};
           }
-          BufferFetchers<decltype(refs)> fetchers{refs};
+          BufferFetchers<decltype(refs)> fetchers{refs, spec.packed_values};
           auto value = emit_primitive_surface_attribute_body<T, derivatives>(
               fetchers, spec, sd_type, sd_prim, uv.x, uv.y, du, dv, desc_elem,
               desc_offset);
@@ -753,7 +810,11 @@ struct TypedSurfaceAttrCallable final
   invoke(const SurfaceAttributeBuffers &bufs, const ShaderData &shader_data,
          const AttributeDescriptor &descriptor) const noexcept override {
     auto tri_args = [&]() noexcept {
-      if constexpr (HasTri) {
+      if constexpr (triangles == TriMode::paired) {
+        return std::make_tuple(
+            Expr<Buffer<packed_uint3>>{*bufs.triangle_index_buffer},
+            Expr<Buffer<std::uint32_t>>{*bufs.triangle_directory});
+      } else if constexpr (triangles == TriMode::linear) {
         return std::make_tuple(
             Expr<Buffer<packed_uint3>>{*bufs.triangle_index_buffer});
       } else {
@@ -845,61 +906,70 @@ struct TypedSurfaceAttrCallable final
   }
 };
 
-template <typename T, bool derivatives, bool HasTri, bool HasCurve>
+template <typename T, bool derivatives, TriMode triangles, bool HasCurve>
 [[nodiscard]] std::unique_ptr<CachedSurfaceAttrCallable<T, derivatives>>
 build_entry_for_data_mode(const SurfaceAttrSpec &spec) noexcept {
   if constexpr (std::is_same_v<T, float> || std::is_same_v<T, luisa::float2>) {
     return std::make_unique<
-        TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 0>>(spec);
+        TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 0>>(spec);
   } else if constexpr (std::is_same_v<T, luisa::float3>) {
     if (spec.may_normal) {
       return std::make_unique<
-          TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 1>>(spec);
+          TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 1>>(spec);
     }
     return std::make_unique<
-        TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 0>>(spec);
+        TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 0>>(spec);
   } else {
     static_assert(std::is_same_v<T, luisa::float4>);
     if (!spec.may_byte) {
       return std::make_unique<
-          TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 0>>(spec);
+          TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 0>>(spec);
     }
     if (!spec.may_float4) {
       if (spec.is_rec709) {
         return std::make_unique<
-            TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 1>>(spec);
+            TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 1>>(spec);
       }
       return std::make_unique<
-          TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 2>>(spec);
+          TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 2>>(spec);
     }
     if (spec.is_rec709) {
       return std::make_unique<
-          TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 3>>(spec);
+          TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 3>>(spec);
     }
     return std::make_unique<
-        TypedSurfaceAttrCallable<T, derivatives, HasTri, HasCurve, 4>>(spec);
+        TypedSurfaceAttrCallable<T, derivatives, triangles, HasCurve, 4>>(spec);
   }
 }
 
 template <typename T, bool derivatives>
 [[nodiscard]] std::unique_ptr<CachedSurfaceAttrCallable<T, derivatives>>
 build_cached_surface_attr_callable(const SurfaceAttrSpec &spec) noexcept {
+  if (spec.triangle_pairs) {
+    if (spec.has_curves) {
+      return build_entry_for_data_mode<T, derivatives, TriMode::paired, true>(spec);
+    }
+    return build_entry_for_data_mode<T, derivatives, TriMode::paired, false>(spec);
+  }
   if (spec.may_vertex) {
     if (spec.has_curves) {
-      return build_entry_for_data_mode<T, derivatives, true, true>(spec);
+      return build_entry_for_data_mode<T, derivatives, TriMode::linear, true>(spec);
     }
-    return build_entry_for_data_mode<T, derivatives, true, false>(spec);
+    return build_entry_for_data_mode<T, derivatives, TriMode::linear, false>(spec);
   }
   if (spec.has_curves) {
-    return build_entry_for_data_mode<T, derivatives, false, true>(spec);
+    return build_entry_for_data_mode<T, derivatives, TriMode::none, true>(spec);
   }
-  return build_entry_for_data_mode<T, derivatives, false, false>(spec);
+  return build_entry_for_data_mode<T, derivatives, TriMode::none, false>(spec);
 }
 
 template <typename T>
 [[nodiscard]] bool
 has_required_surface_attr_buffers(const SurfaceAttributeBuffers &bufs,
                                   const SurfaceAttrSpec &spec) noexcept {
+  if (spec.triangle_pairs && (!bufs.triangle_directory || !*bufs.triangle_directory)) {
+    return false;
+  }
   if (spec.may_vertex &&
       (!bufs.triangle_index_buffer || !(*bufs.triangle_index_buffer))) {
     return false;
@@ -962,7 +1032,15 @@ template <typename T, bool derivatives>
     return zero_dual_value<T>();
   }
   if (auto bufs = kernel_globals.surface_attribute_buffers()) {
-    const auto spec = make_surface_attr_spec<T>(summary, bufs->is_rec709);
+    auto spec = make_surface_attr_spec<T>(summary, bufs->is_rec709);
+    spec.triangle_pairs = spec.may_vertex && bufs->triangle_directory != nullptr;
+    if constexpr (std::is_same_v<T, float>) {
+      spec.packed_values = bufs->packed_float;
+    } else if constexpr (std::is_same_v<T, luisa::float2>) {
+      spec.packed_values = bufs->packed_float2;
+    } else if constexpr (std::is_same_v<T, luisa::float3>) {
+      spec.packed_values = bufs->packed_float3;
+    }
     if (has_required_surface_attr_buffers<T>(*bufs, spec)) {
       const auto &cached =
           get_cached_surface_attr_callable<T, derivatives>(spec);

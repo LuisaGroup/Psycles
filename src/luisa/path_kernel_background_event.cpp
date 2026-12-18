@@ -1,4 +1,5 @@
 #include "path_kernel_builder.h"
+#include "path_light_links.h"
 #include "path_kernel_environment_light.h"
 #include "virtual_texture_cache.h"
 
@@ -57,9 +58,13 @@ class BackgroundEventStageImpl final
             config.light_transport
                 .forward_light_weight;
 
-        const auto world_visible =
+        Bool world_visible =
             (scene->world_visibility_mask &
              traversal_ray_visibility) != 0u;
+        if (scene->has_receiver_links) {
+            world_visible &= !excludes_light_path(*scene, scene->cycles_background_object_index,
+                                                 sample.light_receiver_object, false);
+        }
         const bool spectral = sample.is_spectral();
         Float environment_weight = 1.0f;
         Float3 environment_radiance = make_float3(0.0f);
@@ -75,7 +80,14 @@ class BackgroundEventStageImpl final
                 Bool competing =
                     (path_depth > 0u) &
                     (!mis_competition_skipped);
-                $if(competing) {
+                Bool linked_delta = false;
+                if (config.next_event_estimation && scene->has_shadow_links &&
+                    (scene->cycles_background_shader_flags & cycles_svm::shader_use_mis) != 0u) {
+                    linked_delta = (path_depth > 0u) &
+                        ((path_flags & cycles_path_state::flag_singular) != 0u) &
+                        uses_linked_shadows(*scene, scene->cycles_background_object_index);
+                }
+                $if(competing | linked_delta) {
                     Float environment_selection_pdf =
                         scene->light_selection_pdf;
                     if (config.use_light_tree) {
@@ -97,17 +109,25 @@ class BackgroundEventStageImpl final
                                 ray->origin(),
                                 ray->direction(),
                                 environment_selection_pdf,
-                                invocation.parameters
-                                    .analytic_light_count,
-                                invocation.parameters
-                                    .portal_count);
+                                invocation.parameters);
                     environment_weight =
                         forward_light_weight(
                             previous_bsdf_pdf,
                             environment_pdf,
                             competing,
                             environment_pdf > 0.0f);
+                    if (config.next_event_estimation && scene->has_shadow_links) {
+                        $if((environment_pdf > 0.f) &
+                            uses_linked_shadows(*scene, scene->cycles_background_object_index)) {
+                            environment_weight = 0.f;
+                        };
+                    }
                 };
+            }
+            if (scene->light_contributions) {
+                environment_weight *= forward_light_contribution(
+                    *scene, scene->cycles_background_object_index,
+                    sample.cycles_path_visibility, path_flags);
             }
             if (spectral) {
                 *environment_radiance_spec = sample.spectrum_from_eval(

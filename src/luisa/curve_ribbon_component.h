@@ -13,11 +13,19 @@ namespace psycles::luisa_backend::detail {
 inline constexpr std::uint32_t curve_subdivision_level_mask = 0x0fu;
 inline constexpr std::uint32_t curve_basis_bspline_flag = 1u << 4u;
 
+struct CurveNormalKeys {
+    luisa::compute::Float4 before;
+    luisa::compute::Float4 begin;
+    luisa::compute::Float4 end;
+    luisa::compute::Float4 after;
+};
+
 struct CurveControlPoints {
     luisa::compute::Float4 before;
     luisa::compute::Float4 begin;
     luisa::compute::Float4 end;
     luisa::compute::Float4 after;
+    std::optional<CurveNormalKeys> orientation{};
 };
 
 struct CurveRibbonIntersection {

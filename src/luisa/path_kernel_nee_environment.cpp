@@ -38,7 +38,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
         $if(selected_light.kind ==
             static_cast<std::uint32_t>(
                 sampling::LightDistributionEmitterKind::environment)) {
-            const auto light =
+            auto light =
                 _environment_light
                     ->from_position(
                         config.scene,
@@ -47,10 +47,24 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                         light_sample.xy(),
                         selected_light
                             .selection_pdf,
-                        sample.invocation.parameters
-                            .analytic_light_count,
-                        sample.invocation.parameters
-                            .portal_count);
+                        sample.invocation.parameters);
+            if (_context.linked) {
+                auto &p = *_context.linked;
+                $if(p.valid) {
+                    const auto pdf = _environment_light->from_direction(
+                        config.scene, *config.background_sampling,
+                        surface.hit_position, p.direction, selected_light.selection_pdf,
+                        sample.invocation.parameters);
+                    $if(pdf > 0.f) {
+                        p.accept_hit();
+                        $if(p.sample_bsdf) {
+                            light.direction = p.direction;
+                            light.pdf = pdf;
+                            light.valid = true;
+                        };
+                    };
+                };
+            }
             const auto reached_max_bounces =
                 cycles_light::select_reached_max_bounces(
                     sample.path_depth,

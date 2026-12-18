@@ -39,6 +39,7 @@ sample_camera_dimensions(
     bool depth_of_field,
     std::uint32_t aperture_blades,
     float aperture_rotation,
-    const SafeNormalizeCallable &safe_normalize) noexcept;
+    const SafeNormalizeCallable &safe_normalize,
+    contract::CameraModelKind model = contract::CameraModelKind::standard) noexcept;
 
 }// namespace psycles::luisa_backend::detail

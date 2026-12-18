@@ -36,10 +36,44 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   }
   for (const auto kind : {PassKind::normal, PassKind::albedo,
                           PassKind::denoising_normal, PassKind::denoising_albedo,
-                          PassKind::diffuse_direct, PassKind::diffuse_indirect,
-                          PassKind::geometric_normal, PassKind::object_id}) {
+                          PassKind::diffuse_direct, PassKind::diffuse_indirect}) {
     const std::array passes{combined_pass.front(), PassRequest{.kind = kind}};
     if (d::normal_albedo_slots(pixels, true, passes) != pixels) { return false; }
+  }
+  for (const auto kind : {PassKind::geometric_normal, PassKind::object_id,
+                          PassKind::depth, PassKind::sample_count}) {
+    const std::array passes{combined_pass.front(), PassRequest{.kind = kind}};
+    if (d::normal_albedo_slots(pixels, true, passes) != 1u ||
+        d::normal_albedo_slots(pixels, false, passes) != pixels) { return false; }
+  }
+  const std::array z{combined_pass.front(), PassRequest{.kind = PassKind::depth}};
+  const auto scalar = d::diagnostic_pass_storage(true, z);
+  const auto legacy = d::diagnostic_pass_storage(false, z);
+  if (scalar.vectors || !scalar.depth || !legacy.vectors || !legacy.depth ||
+      d::diagnostic_pass_storage(true, combined_pass).slots(33) != 1) return false;
+  for (const auto count : {1u, 3u, 4u, 5u, 17u, 4096u * 2160u}) {
+    if (scalar.slots(count) != (count + 3) / 4 || legacy.slots(count) != 2u * count)
+      return false;
+    for (const auto kind : {PassKind::geometric_normal, PassKind::object_id}) {
+      const std::array extra{PassRequest{.kind = kind}, z.back()};
+      const auto packed = d::diagnostic_pass_storage(true, extra);
+      if (!packed.vectors || !packed.depth || packed.slots(count) != 2u * count)
+        return false;
+    }
+  }
+  // Device reservations and session allocations must agree for a full
+  // image, the final partial vector and a one-pixel window.
+  for (const std::uint64_t n : {1ull, 33ull, 4096ull * 2160ull}) {
+    const auto check = [n](const auto &passes, bool optional, bool volumes) {
+      return d::plan_film_storage(n, passes, optional, volumes,
+                                  d::light_pass_buffer_count).bytes();
+    };
+    const std::array counts{z[0], PassRequest{.kind = PassKind::sample_count}};
+    const auto tail = ((n + 3u) / 4u) * 16u;
+    if (check(z, false, false) != 340u * n ||
+        check(z, true, false) != 20u * n + tail + 72u ||
+        check(z, true, true) != 84u * n + tail + 48u ||
+        check(counts, true, false) != 20u * n + 88u) return false;
   }
   if (!d::optional_light_passes()) { return true; }
 
@@ -82,6 +116,35 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   auto denoised = device.create_buffer<unsigned>(denoised_slots);
   auto intermediate = device.create_buffer<unsigned>(denoised_slots);
   auto resolved = device.create_buffer<float>(4u);
+  // Guard both the sentinel and its backing allocation. Include one-pixel
+  // windows: full guiding storage always has several slots even then.
+  for (const auto count : {1u, pixels}) {
+    for (const auto present : {false, true}) {
+      const auto active_raw = count * d::volume_guiding::raw_pixel_stride;
+      const auto active_filtered = count * d::volume_guiding::denoised_pixel_stride;
+      std::array<luisa::float4, pixels * d::volume_guiding::raw_pixel_stride> seed_raw;
+      std::array<unsigned, denoised_slots> seed, tmp{}, out{};
+      seed_raw.fill(luisa::make_float4(17.f));
+      seed.fill(17u);
+      const auto nr = present ? active_raw : 1u;
+      const auto nf = present ? active_filtered : 1u;
+      stream << raw.copy_from(seed_raw.data()) << denoised.copy_from(seed.data())
+             << intermediate.copy_from(seed.data())
+             << accessor->clear_film(combined, normal, albedo, light, counts, raw.view(0u, nr),
+                                     denoised.view(0u, nf), intermediate.view(0u, nf),
+                                     trace, diagnostic, count, 1u, 2u * count).dispatch(2u * count)
+             << raw.copy_to(seed_raw.data()) << denoised.copy_to(out.data())
+             << intermediate.copy_to(tmp.data()) << synchronize();
+      for (auto i = 0u; i < seed_raw.size(); ++i) {
+        if (seed_raw[i].x != (present && i < active_raw ? 0.f : 17.f)) { return false; }
+      }
+      for (auto i = 0u; i < out.size(); ++i) {
+        if (out[i] != (present && i < active_filtered ? 0u : 17u) || tmp[i] != out[i]) {
+          return false;
+        }
+      }
+    }
+  }
   std::array<luisa::float4, pixels> guard;
   guard.fill(luisa::make_float4(-1.f));
   for (const auto &[count, slots] : {std::pair{pixels, 1u}, std::pair{pixels, pixels},

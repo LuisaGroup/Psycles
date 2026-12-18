@@ -1,4 +1,6 @@
 #include "cycles_shader_identity.h"
+#include "detail/indexed_quad_traversal.h"
+#include "detail/geometry_residency_plan.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_scene_geometry.h"
 
@@ -31,6 +33,439 @@ void require(bool condition, std::string_view message) {
   if (!condition) {
     std::cerr << message << '\n';
     std::exit(EXIT_FAILURE);
+  }
+}
+
+// Exercise the production DSL fetchers with both kinds of index and shader
+// block, odd sizes, nonzero bases, and deltas at the 16-bit boundary. Mix
+// block types within a single dispatch group to catch lane-dependent errors.
+void test_packed_shader_indices(Device &device) {
+  namespace tp = psycles::luisa_backend::detail::triangle_packing;
+  constexpr auto count = 131087u;
+  std::vector<tp::Triple> indices(count);
+  std::vector<std::uint32_t> materials(count);
+  for (auto i = 0u; i < count; ++i) {
+    const auto block = i >> tp::block_bits;
+    const auto base = 113u * block + 37u;
+    indices[i] = {base + (i & 63u), base + 65535u,
+                  block % 3u ? base : (0xf0030000u ^ (i * 27077u))};
+    materials[i] = block % 5u ? tp::inline_shader | block : i;
+  }
+  auto packed = indices;
+  auto directory = materials;
+  tp::Stats stats;
+  require(tp::encode(packed, directory, stats) && stats.extended_blocks &&
+              stats.relative_blocks && stats.mixed_shaders,
+          "packed triangle test did not exercise all layouts");
+  auto pairs = device.create_buffer<tp::Triple>(packed.size());
+  auto headers = device.create_buffer<std::uint32_t>(directory.size());
+  auto output = device.create_buffer<luisa::uint4>(count);
+  Kernel1D kernel = [&](BufferUInt4 out) noexcept {
+    // 257 is coprime to count. Adjacent lanes touch different blocks.
+    const UInt i = (dispatch_x() * 257u) % count;
+    const auto v = packed_geometry::triangle(pairs, headers, i);
+    const auto m = packed_geometry::shader(headers, i);
+    out.write(i, make_uint4(v.x, v.y, v.z, m));
+  };
+  auto stream = device.create_stream();
+  auto shader = device.compile(kernel);
+  std::vector<luisa::uint4> result(count);
+  stream << pairs.copy_from(packed.data()) << headers.copy_from(directory.data())
+         << shader(output).dispatch(count) << output.copy_to(result.data()) << synchronize();
+  for (auto i = 0u; i < count; ++i) {
+    const auto &v = result[i];
+    require(v.x == indices[i].x && v.y == indices[i].y && v.z == indices[i].z &&
+                v.w == materials[i],
+            "packed triangle or shader index differs from original 32-bit value");
+  }
+}
+
+// Check the same bindless readers as procedural intersection and shading.
+// Start at a nonzero page boundary and exercise both escape and compact
+// records within a warp. Compare integers so no floating-point tolerance
+// can hide a flipped bit or a wrong normal/UV address.
+void test_packed_vertices(Device &device, bool split) {
+  namespace vp = psycles::luisa_backend::detail::vertex_packing;
+  constexpr auto count = 65573u;
+  constexpr auto page = 2u * IndexedQuads::page_size;
+  std::vector<vp::Word> positions(count), tangents(count), texcoords((count + 1u) / 2u);
+  for (auto i = 0u; i < count; ++i) {
+    const auto group = i >> vp::group_bits;
+    const auto flip = unsigned((group % 3u) == 0u && (i & 1u)) << 31u;
+    positions[i] = {(0x3f801234u + i * 117u) ^ flip, 0x40001234u + i * 201u,
+                    0x3e880001u + i * 137u, i * 0xabcf9137u};
+    auto &st = texcoords[i / 2u];
+    st[(i & 1u) * 2u] = (0x3f900000u - i * 7u) ^ flip;
+    st[(i & 1u) * 2u + 1u] = (0x3ee11334u + i * 37u) ^ (group % 5u == 0u ? flip : 0u);
+    auto &t = tangents[i];
+    t = positions[i];
+    t[3] = group ^ 0xdead0000u;
+    const auto sign = (i & 1u) << 31u;
+    // Include zero shifts, the uppermost high bit, a partial group,
+    // negative zero and full words across the 64/80-bit boundary.
+    switch (group % 5u) {
+      case 0u: t[0] = sign; t[2] ^= sign; break;
+      case 1u: t[0] = t[1] = t[2] = sign; break;
+      case 2u: t[0] = t[2] = sign; t[1] = (i & 1u) * 65535u; break;
+      case 3u: t[0] = t[2] = sign; t[1] = (i & 1u) * 65536u; break;
+    }
+  }
+  vp::Stats pos_stats, uv_stats, frame_stats;
+  const auto xyz = vp::encode<false, vp::Word>(positions, pos_stats);
+  const auto uv = vp::encode<true, vp::Word>(texcoords, uv_stats, split);
+  const auto frames = vp::encode_field<vp::Field::tangent, vp::Word>(tangents, frame_stats, true);
+  require(uv_stats.spills > uv_stats.short_spills && (uv_stats.short_spills > 0u) == split,
+          "UV tail modes missing");
+  require(frame_stats.short_spills && frame_stats.short_spills < frame_stats.spills &&
+              frame_stats.spills < frame_stats.blocks, "tangent tail modes missing");
+  bool rejected = false;
+  auto invalid = std::array<vp::Word, 2>{tangents[0], tangents[vp::group_size]};
+  try {
+    vp::Stats ignored;
+    (void)vp::encode_field<vp::Field::tangent, vp::Word>(invalid, ignored, true);
+  } catch (const std::logic_error &) { rejected = true; }
+  require(rejected, "frame packing accepted a group with multiple owners");
+  require(pos_stats.spills && pos_stats.spills < pos_stats.blocks &&
+              uv_stats.spills && uv_stats.spills < uv_stats.blocks,
+          "vertex test did not exercise both block formats");
+  auto scene = std::make_shared<LuisaSceneData>();
+  scene->device = Device{device.impl_shared()};
+  scene->indexed_quads = std::make_shared<IndexedQuads>();
+  auto &layout = *scene->indexed_quads;
+  layout.first_slot = 1u;
+  layout.packed_positions = true;
+  layout.packed_uv = true;
+  layout.split_uv = split;
+  layout.packed_frames = layout.split_frames = true;
+  scene->heap = device.create_bindless_array(IndexedQuads::heap_slots + 1u);
+  auto pos = device.create_buffer<luisa::uint4>(xyz.size());
+  auto st = device.create_buffer<luisa::uint4>(uv.size());
+  scene->heap.emplace_on_update(layout.slot(IndexedQuads::position_normal) + 2u, pos);
+  scene->heap.emplace_on_update(layout.slot(IndexedQuads::uv) + 1u, st);
+  auto frame_data = device.create_buffer<luisa::uint4>(frames.size());
+  scene->heap.emplace_on_update(layout.slot(IndexedQuads::tangent) + 2u, frame_data);
+  // Force a fully wide page, with an odd owner count and a partial
+  // final uint4. Bind it at the last addressable vertex page.
+  constexpr auto last = IndexedQuads::page_count - 1u;
+  constexpr auto padded = (count + vp::group_size - 1u) & ~(vp::group_size - 1u);
+  std::vector<vp::Word> alternate(padded);
+  for (auto i = 0u; i < padded; ++i) {
+    const auto sign = (i & 1u) << 31u;
+    alternate[i] = {sign, sign ^ 0x3f800000u, sign ^ 0x40000000u, i / vp::group_size + 177u};
+  }
+  vp::Stats overflow;
+  auto tight = vp::encode_field<vp::Field::tangent, vp::Word>(alternate, overflow, true);
+  require(vp::replace_with_xyz_if_smaller_or_equal<vp::Word, vp::Field::tangent>(alternate, tight),
+          "wide frame page should keep XYZ");
+  require(tight.size() == ((padded + padded / vp::group_size) * 3u + 3u) / 4u,
+          "XYZ frame length with a partial final word");
+  auto tight_data = device.create_buffer<luisa::uint4>(tight.size());
+  scene->heap.emplace_on_update(layout.slot(IndexedQuads::tangent) + last, tight_data);
+  if (split) { layout.xyz_frame_pages[last / 32u] = 1u << (last & 31u); }
+  Kernel1D kernel = [&](BufferUInt4 out, BufferUInt2 coordinates, BufferUInt4 frame_out) noexcept {
+    const UInt i = (dispatch_x() * 257u) % count;
+    const UInt id = i + page;
+    const auto p = indexed::vertex_position(*scene, id);
+    const auto n = indexed::vertex_normal(*scene, id);
+    const auto v = indexed::vertex_uv(*scene, id);
+    UInt frame_id = id;
+    if (split) { frame_id = select(id, last * IndexedQuads::page_size + i, (i & 1u) != 0u); }
+    const auto owner_first = (i & 2u) != 0u;
+    const auto t = indexed::packed_frame(*scene, frame_id, owner_first);
+    const auto u = indexed::packed_frame(*scene, frame_id, !owner_first);
+    const auto value = select(t, u, owner_first);
+    frame_out.write(i, make_uint4(value.x, value.y, value.z, select(u.w, t.w, owner_first)));
+    out.write(i, make_uint4(p.x.as<luisa::uint>(), p.y.as<luisa::uint>(), p.z.as<luisa::uint>(), n));
+    coordinates.write(i, make_uint2(v.x.as<luisa::uint>(), v.y.as<luisa::uint>()));
+  };
+  auto shader = device.compile(kernel);
+  auto stream = device.create_stream();
+  auto output = device.create_buffer<luisa::uint4>(count);
+  auto st_output = device.create_buffer<luisa::uint2>(count);
+  std::vector<vp::Word> result(count);
+  std::vector<luisa::uint2> st_result(count);
+  auto frame_output = device.create_buffer<luisa::uint4>(count);
+  std::vector<vp::Word> decoded(count);
+  stream << pos.copy_from(xyz.data()) << st.copy_from(uv.data())
+         << frame_data.copy_from(frames.data()) << tight_data.copy_from(tight.data()) << scene->heap.update()
+         << shader(output, st_output, frame_output).dispatch(count) << frame_output.copy_to(decoded.data())
+         << output.copy_to(result.data()) << st_output.copy_to(st_result.data()) << synchronize();
+  for (auto i = 0u; i < count; ++i) {
+    require(decoded[i] == (split && (i & 1u) ? alternate[i] : tangents[i]),
+            "indexed tangent or generated coordinate owner changed");
+  }
+  require(result == positions, "indexed position or packed normal changed");
+  for (auto i = 0u; i < count; ++i) {
+    const auto &v = texcoords[i / 2u];
+    require(st_result[i].x == v[(i & 1u) * 2u] && st_result[i].y == v[(i & 1u) * 2u + 1u],
+            "indexed UV changed");
+  }
+}
+
+// Two leaves occupy exactly three words. Begin at the last word of
+// a page so the first box straddles two different bindless buffers.
+void test_packed_leaf_bounds(Device &device, IndexedQuads::LeafFormat format) {
+  const bool mixed = format == IndexedQuads::LeafFormat::adaptive;
+  const bool delta = format != IndexedQuads::LeafFormat::xyz;
+  constexpr auto last = IndexedQuads::leaf_page_count - 1u;
+  namespace vp = psycles::luisa_backend::detail::vertex_packing;
+  constexpr auto count = 4096u;
+  constexpr auto page = IndexedQuads::page_size;
+  constexpr auto crossing = (page - 1u) / 3u * 2u;
+  static_assert(crossing + crossing / 2u == page - 1u);
+  // Exercise an unaligned XYZ pair and a delta field on a nonzero page.
+  const auto first = delta ? page / 2u : crossing;
+  std::vector<std::uint32_t> flat(count * 6u);
+  for (auto j = 0u; j < flat.size(); ++j) {
+    const auto sign = delta && ((j / 48u) & 3u) != 0u ? (j % 3u) & 1u : j & 1u;
+    flat[j] = (0x3f000000u + 139u * j) | (sign << 31u);
+  }
+  flat[1] = 0x80000000u;
+  flat[2] = 0u;
+  auto scene = std::make_shared<LuisaSceneData>();
+  scene->device = Device{device.impl_shared()};
+  scene->indexed_quads = std::make_shared<IndexedQuads>();
+  auto &layout = *scene->indexed_quads;
+  layout.first_slot = 1u;
+  layout.leaf_format = format;
+  auto alternate = flat;
+  std::vector<vp::Word> dense;
+  std::vector<vp::Word> encoded;
+  if (delta) {
+    std::vector<vp::Word> ends(count * 2u);
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+      std::copy_n(flat.begin() + 3u * i, 3u, ends[i].begin());
+    }
+    vp::Stats stats;
+    encoded = vp::encode_field<vp::Field::bounds, vp::Word>(ends, stats);
+    require(stats.blocks == count / 8u && stats.spills && stats.spills < stats.blocks,
+            "delta leaf fixture needs narrow and raw coordinates");
+    require(encoded.size() == stats.blocks * 9u + stats.spills * 4u, "delta leaf size");
+    if (mixed) {
+      // Send adjacent lanes to different formats, including the last
+      // addressable page. Exercise both sides of the actual size decision.
+      require(!vp::replace_with_xyz_if_smaller_or_equal<vp::Word>(ends, encoded), "compact delta page rejected");
+      for (std::size_t j = 0; j < alternate.size(); ++j) {
+        alternate[j] = (flat[j] & 0x7fffffffu) | (static_cast<std::uint32_t>(j & 1u) << 31u);
+        ends[j / 3u][j % 3u] = alternate[j];
+      }
+      vp::Stats overflow;
+      dense = vp::encode_field<vp::Field::bounds, vp::Word>(ends, overflow);
+      require(overflow.blocks == overflow.spills && vp::replace_with_xyz_if_smaller_or_equal<vp::Word>(ends, dense),
+              "wide leaf page failed to select XYZ");
+      require(dense.size() == alternate.size() / 4u, "wide page was expanded");
+      layout.xyz_pages = 1u << last;
+    }
+  }
+  scene->heap = device.create_bindless_array(IndexedQuads::heap_slots + 1u);
+  const auto slot = layout.slot(IndexedQuads::leaf_bounds);
+  auto head = device.create_buffer<luisa::uint4>(mixed ? dense.size() : (delta ? 1u : page));
+  auto tail = device.create_buffer<luisa::uint4>(delta ? encoded.size() : flat.size() / 4u - 1u);
+  scene->heap.emplace_on_update(mixed ? slot + last : slot, head);
+  scene->heap.emplace_on_update(slot + 1u, tail);
+  Kernel1D kernel = [&](BufferUInt4 output) noexcept {
+    const UInt i = (dispatch_x() * 257u) % count;
+    UInt index = first + i;
+    if (mixed) { index = select(index, last * (page / 2u) + i, (i & 1u) != 0u); }
+    const UInt payload = select(63u, 127u, (index & 8u) != 0u);
+    const auto group = indexed::leaf_block(*scene, index);
+    const auto box = indexed::read_leaf(*scene, index, payload, index & 7u, group);
+    output.write(i * 2u, make_uint4(box.lo.x.as<luisa::uint>(), box.lo.y.as<luisa::uint>(),
+                                    box.lo.z.as<luisa::uint>(), box.remap));
+    output.write(i * 2u + 1u, make_uint4(box.hi.x.as<luisa::uint>(), box.hi.y.as<luisa::uint>(),
+                                         box.hi.z.as<luisa::uint>(), 0u));
+  };
+  auto shader = device.compile(kernel);
+  auto stream = device.create_stream();
+  auto output = device.create_buffer<luisa::uint4>(2u * count);
+  std::vector<std::uint32_t> result(count * 8u);
+  if (delta) {
+    if (mixed) { stream << head.copy_from(dense.data()); }
+    stream << tail.copy_from(encoded.data());
+  } else {
+    stream << head.view(page - 1u, 1u).copy_from(flat.data()) << tail.copy_from(flat.data() + 4u);
+  }
+  stream << scene->heap.update() << shader(output).dispatch(count)
+         << output.copy_to(result.data()) << synchronize();
+  for (auto i = 0u; i < count; ++i) {
+    const auto &expected = mixed && (i & 1u) ? alternate : flat;
+    for (auto j = 0u; j < 6u; ++j) {
+      require(result[8u * i + j + (j >= 3u)] == expected[6u * i + j], "indexed leaf coordinate changed");
+    }
+    const auto index = first + i;
+    const auto remap = (index & 8u) ? (index & 7u) * 2u + 1u : 0u;
+    require(result[8u * i + 3u] == remap, "indexed leaf permutation changed");
+  }
+}
+
+// Each block is a different ray's candidate. Cover every eight-leaf
+// mask and every tail length, with direct and reordered source quads.
+// Check the full hit stream as well as an early shadow termination.
+void test_indexed_leaf_mask(Device &device, bool packed) {
+  using Layout = IndexedQuads;
+  using Word = std::array<std::uint32_t, 4>;
+  constexpr auto blocks = (256u + 64u) * 2u;
+  constexpr auto stride = 65u;
+  constexpr auto rays = blocks * 4u;
+  auto scene = std::make_shared<LuisaSceneData>();
+  scene->device = Device{device.impl_shared()};
+  scene->indexed_quads = std::make_shared<Layout>();
+  auto &layout = *scene->indexed_quads;
+  layout.first_slot = 1u;
+  layout.use_leaf_mask = true;
+  if (packed) { layout.leaf_format = Layout::LeafFormat::xyz; }
+  scene->heap = device.create_bindless_array(Layout::heap_slots + 1u);
+  std::vector<std::array<std::uint32_t, 2>> metadata(blocks);
+  std::vector<Word> indices(blocks * 64u), positions(blocks * 64u * 4u), maps(blocks * 16u + 2u);
+  std::vector<std::uint32_t> bounds;
+  std::vector<Word> expected(rays * stride);
+  const auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
+  for (auto b = 0u; b < blocks; ++b) {
+    const auto mask = b < 512u ? b / 2u : 255u;
+    const auto n = b < 512u ? 64u : (b - 512u) / 2u + 1u;
+    const bool reversed = (b & 1u) != 0u;
+    const auto link = b * 16u + (packed ? 2u : 1u);
+    metadata[b] = {0u, packed ? quad_packing::pack_leaf_block(n, reversed, link) : n};
+    for (auto l = 0u; l < 8u; ++l) {
+      const bool hit = (mask & (1u << l)) != 0u;
+      const auto x = hit ? 0.f : 4.f;
+      bounds.insert(bounds.end(), {bits(x - 1), bits(-1), bits(1)});
+      if (!packed) { bounds.push_back(reversed ? link + 1u + 2u * l : 0u); }
+      bounds.insert(bounds.end(), {bits(x + 1), bits(1), bits(129)});
+      if (!packed) { bounds.push_back(0u); }
+      for (auto i = l * 8u; i < (l + 1u) * 8u && i < n; ++i) {
+        const auto original = reversed ? n - 1u - i : i;
+        const auto q = b * 64u + original;
+        maps[link + i / 4u][i % 4u] = q;
+        const auto v = q * 4u;
+        indices[q] = {v, v + 1u, v + 2u, v + 3u};
+        const auto z = bits(2.f * static_cast<float>(original + 1u));
+        positions[v] = {bits(x - 1), bits(-1), z};
+        positions[v + 1u] = {bits(x + 1), bits(-1), z};
+        positions[v + 2u] = {bits(x + 1), bits(1), z};
+        positions[v + 3u] = {bits(x - 1), bits(1), z};
+        if (!hit) { continue; }
+        for (auto mode = 0u; mode < 4u; ++mode) {
+          const auto start = (b * 4u + mode) * stride;
+          auto &count = expected[start][0];
+          if (mode >= 2u && count >= 3u) { continue; }
+          const auto tri = 2u * original + (mode & 1u);
+          expected[start + ++count] = {tri, bits(static_cast<float>(original + 1u)),
+                                       bits(mode & 1u ? .5f : .25f), bits(.25f)};
+        }
+      }
+    }
+  }
+  layout.blocks = device.create_buffer<luisa::uint2>(blocks);
+  auto stream = device.create_stream();
+  stream << layout.blocks.copy_from(metadata.data());
+  const auto bind = [&](Layout::Field field, const auto &data) {
+    auto &buffer = layout.pages.emplace_back(device.create_buffer<luisa::uint4>(
+        data.size() * sizeof(data[0]) / sizeof(luisa::uint4)));
+    stream << buffer.copy_from(data.data());
+    scene->heap.emplace_on_update(layout.slot(field), buffer);
+  };
+  bind(Layout::position_normal, positions);
+  bind(Layout::indices, indices);
+  bind(Layout::leaf_order, maps);
+  bind(Layout::leaf_bounds, bounds);
+  Kernel1D kernel = [&](BufferUInt4 output) noexcept {
+    const UInt i = dispatch_x();
+    const auto base = Layout::tag + (i >> 2u) * 128u;
+    const auto y = select(-.5f, .5f, (i & 1u) != 0u);
+    const auto ray = make_ray(make_float3(0.f, y, 0.f), make_float3(0.f, 0.f, 2.f), 0.f, 65.f);
+    UInt count = 0u;
+    indexed::visit_block(*scene, ray, base, 0u,
+        [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &stop) {
+          count += 1u;
+          output.write(i * stride + count, make_uint4(tri, t.as<luisa::uint>(),
+                       bary.x.as<luisa::uint>(), bary.y.as<luisa::uint>()));
+          stop = ((i & 2u) != 0u) & (count >= 3u);
+        });
+    output.write(i * stride, make_uint4(count, 0u, 0u, 0u));
+  };
+  auto shader = device.compile(kernel);
+  auto output = device.create_buffer<luisa::uint4>(expected.size());
+  std::vector<Word> result(expected.size());
+  stream << scene->heap.update() << output.copy_from(result.data()) << shader(output).dispatch(rays)
+         << output.copy_to(result.data()) << synchronize();
+  require(result == expected, "indexed leaf mask changed a hit, order, distance, barycentrics or stop");
+}
+
+void test_mapped_table_identity() {
+  CyclesSvmGeometrySceneImage image;
+  auto &a = image.attributes;
+  a.attributes_float4.resize(2u);
+  a.points.resize(2u);
+  a.curve_keys.resize(2u);
+  const auto bytes = [](const auto &v) -> std::uint64_t { return v.size() * sizeof(v[0]); };
+  const auto sizes = post_hit_tables(image, bytes);
+  const auto one = bytes(a.curve_keys);
+  const auto plan = plan_scene_access(sizes, one, 0u, 2u * one, one, true, true);
+  const auto mask = plan.mapped_tables(sizes, one);
+  const auto verify = [&](const auto &data) {
+    const auto mapped = mapped_geometry_tables(data, mask);
+    const auto &tables = data.attributes;
+    require(mapped(tables.points) != mapped(tables.attributes_float4) &&
+                !mapped(tables.curve_keys) && !mapped(tables.attributes_float),
+            "same-size arrays did not retain distinct placement");
+    for (std::size_t i = 0; i <= sizes.size(); ++i) {
+      const auto single = mapped_geometry_tables(data, 1ull << i);
+      const auto flags = post_hit_tables(data, single);
+      for (std::size_t j = 0; j < flags.size(); ++j) {
+        require(flags[j] == (i == j), "host mapping selected another field");
+      }
+      require(single(tables.curve_keys) == (i == sizes.size()), "curve key host bit changed");
+    }
+  };
+  verify(image);
+  const auto moved = std::move(image);
+  verify(moved);
+}
+
+void test_segmented_object_storage(Device &device) {
+  auto stream = device.create_stream();
+  CyclesSvmObjectRuntime objects;
+  objects.object_buffer = device.create_buffer<KernelObject>(3u);
+  objects.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(3u));
+  objects.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(1u));
+  objects.object_flag_buffer = device.create_buffer<luisa::uint>(7u);
+  require(objects.contiguous_objects() == nullptr, "exposed partial object storage");
+  objects.image.objects.resize(7u);
+  objects.image.object_flags.resize(7u);
+  for (auto i = 0u; i < 7u; ++i) {
+    auto &o = objects.image.objects[i];
+    o.tfm.x.w = 1.f + i;
+    o.itfm.y.w = -4.f - i;
+    o.attribute_map_offset = 137u + i;
+    objects.image.object_flags[i] = 10u * i;
+  }
+  Kernel1D read = [&](BufferFloat4 output) noexcept {
+    const UInt index = dispatch_x();
+    const auto o = objects.read_object(index);
+    output.write(index, make_float4(o.tfm.x.w, o.itfm.y.w,
+                                    cast<float>(o.attribute_map_offset),
+                                    cast<float>(objects.object_flag_buffer->read(index))));
+  };
+  auto shader = device.compile(read);
+  auto output = device.create_buffer<luisa::float4>(7u);
+  std::array<luisa::float4, 7> values{};
+  for (auto pass = 0u; pass < 2u; ++pass) {
+    if (pass) {
+      objects.image.objects[3u].tfm.x.w = -9.f;
+      objects.image.objects[6u].attribute_map_offset = 5u;
+      objects.image.object_flags[6u] = 4u;
+    }
+    objects.update_objects(stream);
+    stream << shader(output).dispatch(7u)
+           << output.copy_to(luisa::span{values}) << synchronize();
+    for (auto i = 0u; i < values.size(); ++i) {
+      const auto &o = objects.image.objects[i];
+      const auto &v = values[i];
+      require(v.x == o.tfm.x.w && v.y == o.itfm.y.w &&
+                  v.z == o.attribute_map_offset && v.w == objects.image.object_flags[i],
+              "object data or delta crossed a storage boundary incorrectly");
+    }
   }
 }
 
@@ -403,6 +838,23 @@ void test_runtime(Device &device) {
           "runtime object image did not retain finalized mesh state");
   verify_kernel_object_shader_view(device, stream, objects.object_buffer,
                                    objects.image.objects[0u]);
+
+  // Emulate a table initialized directly in mapped storage. The upload
+  // must preserve it while still restoring an unrelated device buffer.
+  auto &g = *installed_geometry;
+  const auto tables = post_hit_tables(g.image, [](const auto &v) -> const void * { return &v; });
+  const auto pos = std::find(tables.begin(), tables.end(), &g.image.triangle_shaders);
+  require(pos != tables.end(), "shader table is not in the geometry plan");
+  g.host_mapped_tables = 1ull << (pos - tables.begin());
+  const std::vector<luisa::uint> sentinel(4u, 0x17197b81u);
+  const std::vector<packed_uint3> empty(4u);
+  stream << g.triangle_shader_buffer.copy_from(sentinel.data())
+         << g.triangle_index_buffer.copy_from(empty.data()) << synchronize();
+  upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
+  const auto restored = download(stream, g.triangle_index_buffer);
+  require(download(stream, g.triangle_shader_buffer) == sentinel &&
+              restored[3u].y == 2u && restored[3u].z == 1u,
+          "geometry upload ignored the stored per-table placement");
 }
 
 void test_geometry_feature_projection(Device &device) {
@@ -464,6 +916,16 @@ int main(int argc, char **argv) {
   const auto backend = std::string_view{argc > 1 ? argv[1] : "fallback"};
   Context context{argv[0]};
   auto device = context.create_device(backend);
+  test_packed_shader_indices(device);
+  test_packed_vertices(device, false);
+  test_packed_vertices(device, true);
+  test_packed_leaf_bounds(device, IndexedQuads::LeafFormat::xyz);
+  test_packed_leaf_bounds(device, IndexedQuads::LeafFormat::delta);
+  test_packed_leaf_bounds(device, IndexedQuads::LeafFormat::adaptive);
+  test_indexed_leaf_mask(device, false);
+  test_indexed_leaf_mask(device, true);
+  test_mapped_table_identity();
+  test_segmented_object_storage(device);
   test_runtime(device);
   test_geometry_feature_projection(device);
   return EXIT_SUCCESS;

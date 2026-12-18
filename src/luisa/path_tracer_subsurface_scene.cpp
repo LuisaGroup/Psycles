@@ -1,3 +1,4 @@
+#include "detail/indexed_quads.h"
 #include "path_tracer_subsurface_scene.h"
 
 #include "path_tracer_scene_geometry.h"
@@ -72,6 +73,12 @@ void SubsurfaceSceneComponent::append_triangle_instance(
     // the complete object BLAS. Retain programmable candidates for reservoir
     // and self filtering, and map the compact TLAS instance back to the
     // primary instance ordinal through its user id.
+    if (scene->indexed_quads && scene->indexed_quads->primitives.at(geometry_index)) {
+        scene->subsurface_accel->emplace_back(
+            scene->indexed_quads->primitives[geometry_index], to_luisa(transform),
+            static_cast<std::uint8_t>(1u << (local_instance & 7u)), primary_instance);
+        return;
+    }
     scene->subsurface_accel->emplace_back(
         scene->geometries[geometry_index].mesh,
         to_luisa(transform),

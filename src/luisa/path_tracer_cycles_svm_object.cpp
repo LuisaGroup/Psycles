@@ -340,7 +340,10 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
         &resource_geometry_indices) {
   const auto start = std::chrono::steady_clock::now();
   const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
-  const bool cache_bounds = fast && std::string_view{fast} == "1";
+  // The local mesh/key image is immutable for this compilation. Sharing a
+  // prototype must not turn its bounds computation into a per-placement scan.
+  const bool cache_bounds = fast ? std::string_view{fast} == "1"
+                                 : snapshot.instances.size() > 1u;
   if (!object_identities.valid) {
     return reject("Cycles object image received an invalid object domain");
   }
@@ -530,7 +533,8 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
       }
       const auto &upload = mesh_uploads[resource->second];
       geometry = geometry_record(
-          *attributes, upload.positions.size(), upload.triangles.size(),
+          *attributes, upload.positions.size(),
+          mesh->second.refinement ? 2u * mesh->second.refinement->quad_count() : upload.triangles.size(),
           PRIMITIVE_TRIANGLE, plan.transform_applied,
           (upload.attribute_domains & geometry_normal_corner) != 0u,
           geometry_volumes.at(instance.geometry),
@@ -690,7 +694,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
   }
   result.valid = true;
   if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
-      cache_bounds || (trace && std::string_view{trace} == "1")) {
+      (fast && cache_bounds) || (trace && std::string_view{trace} == "1")) {
     const auto elapsed = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
     LUISA_INFO("[SVM] fast={} objects_ms={:.2f} cached_bounds={} "

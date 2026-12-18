@@ -28,7 +28,8 @@ namespace {
 
 [[nodiscard]] std::uint32_t base_element(AttributeElement element) noexcept {
   constexpr auto qualifiers = static_cast<std::uint32_t>(
-      ATTR_ELEMENT_IS_MOTION | ATTR_ELEMENT_IS_NORMAL | ATTR_ELEMENT_IS_BYTE);
+      ATTR_ELEMENT_IS_MOTION | ATTR_ELEMENT_IS_NORMAL | ATTR_ELEMENT_IS_BYTE |
+      ATTR_ELEMENT_CUBIC_MASK);
   return static_cast<std::uint32_t>(element) & ~qualifiers;
 }
 
@@ -97,6 +98,13 @@ template <typename T>
     return false;
   }
   const auto count = element_count(geometry, source.element);
+  const auto cubic = source.element & ATTR_ELEMENT_CUBIC_MASK;
+  if (cubic && (cubic == ATTR_ELEMENT_CUBIC_MASK ||
+                base_element(source.element) != ATTR_ELEMENT_CURVE_KEY ||
+                source.type != NODE_ATTR_FLOAT2)) {
+    diagnostic = label(geometry) + " has an invalid curve UV interpolation";
+    return false;
+  }
   if (!count) {
     diagnostic = label(geometry) +
                  " has an attribute element outside its primitive domain";

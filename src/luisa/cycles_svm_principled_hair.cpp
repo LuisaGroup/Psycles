@@ -7,6 +7,7 @@
 #include "cycles_svm_microfacet.h"
 #include "cycles_svm_simple_closure.h"
 
+#include <psycles/compiler/cycles_svm_hair.h>
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 
@@ -140,6 +141,17 @@ read_principled_hair_node(Cursor &cursor) noexcept {
           stack_load_input_float3(stack, node.tint_x, node.tint_y, node.tint_z);
       sigma = melanin_sigma + bsdf_principled_hair_sigma_from_reflectance(
                                   tint, radial_roughness);
+    };
+    $case(static_cast<std::uint32_t>(standard_hair)) {
+      // Standard Hair uses a concentration, not a bounded reflectance.
+      const auto density = stack_load_input_float(stack, node.melanin);
+      const auto randomness = stack_load_input_float(stack, node.random_color);
+      const auto pigment = square(max(0.f, density * (1.f + (2.f * random - 1.f) * randomness)));
+      const auto redness = clamp(stack_load_input_float(stack, node.melanin_redness), 0.f, 1.f);
+      const auto base = stack_load_input_float3(stack, node.color_x, node.color_y, node.color_z);
+      sigma = bsdf_principled_hair_sigma_from_reflectance(base, max(.01f, radial_roughness)) +
+              (pigment * (1.f - redness)) * make_float3(2.205616f, 3.669008f, 7.21168f) +
+              (pigment * redness) * make_float3(1.496f, 3.2f, 8.4f);
     };
     $case(static_cast<std::uint32_t>(NODE_PRINCIPLED_HAIR_REFLECTANCE)) {
       const auto color = stack_load_input_float3(stack, node.color_x,
@@ -358,6 +370,17 @@ void node_principled_hair(const KernelGlobals &kernel_globals, Cursor &cursor,
     $if(allocation.valid) {
       chiang_setup(shader_data, allocation, sigma, roughness, radial_roughness,
                    stack_load_input_float(stack, node.coat), alpha, ior);
+      $if(node.parametrization == static_cast<unsigned>(standard_hair)) {
+        auto &pool = *shader_data.closure;
+        const Bool extra = pool.allocate_extra(
+            allocation, 1u, ClosurePool::ExtraPayload::chiang_tints);
+        $if(extra) {
+          pool.set_chiang_hair_tints(allocation.index, {
+              .reflection = stack_load_float3(stack, node.R),
+              .transmission = stack_load_float3(stack, node.TT),
+              .secondary = stack_load_float3(stack, node.TRT)});
+        };
+      };
     };
   }
   $else {

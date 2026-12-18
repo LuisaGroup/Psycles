@@ -261,7 +261,7 @@ public:
             const auto cprim = inst.cycles_primitive_offset + rec.primitive_id;
             const auto indices = ctx.kg_caster.triangle_vertex_indices(cprim);
             const auto obj =
-                scene->cycles_svm->objects->object_buffer->read(out_cobj);
+                scene->cycles_svm->objects->read_object(out_cobj);
             const auto obj_flag =
                 scene->cycles_svm->objects->object_flag_buffer->read(out_cobj);
             const auto pos_offset = obj.position_offset.cast<unsigned>();

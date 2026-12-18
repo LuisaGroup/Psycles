@@ -509,9 +509,7 @@ svm::ClosurePool::Options closure_pool_options_for_kg(
           .may_have_positive_exponent =
               usage.has_fresnel(abi::ClosureUsage::fresnel_positive_exponent),
           .may_have_extra_fresnel =
-              usage.has_fresnel(abi::ClosureUsage::fresnel_conductor |
-                                abi::ClosureUsage::fresnel_f82_tint |
-                                abi::ClosureUsage::fresnel_generalized_schlick),
+              usage.has_fresnel(abi::ClosureUsage::fresnel_extra),
           .spectral_dim = spectral_dim};
 }
 
@@ -703,7 +701,7 @@ MnTraceHit trace_mnee_surface(
   };
   auto query =
       scene->accel->traverse(ray, {.visibility_mask = 0xffu})
-          .on_surface_candidate([&](SurfaceCandidate &candidate) noexcept {
+          .on_surface_candidate([&](auto &candidate) noexcept {
             const auto h = candidate.hit();
             const auto skipped0 =
                 (h->inst == skip_inst0) & (h->prim == skip_prim0);
@@ -729,7 +727,7 @@ MnTraceHit trace_mnee_surface(
     committed =
         std::move(query)
             .on_procedural_candidate(
-                [&](luisa::compute::ProceduralCandidate &candidate) noexcept {
+                [&](auto &candidate) noexcept {
                   const auto h = candidate.hit();
                   const auto instance = scene->instance_buffer->read(h->inst);
                   const auto geom_idx = instance.geometry_index;
@@ -1403,6 +1401,11 @@ LightFactorResult evaluate_light_factor(
     out.ok = area_hit.valid;
     scalar_eval_over_pdf =
         area_hit.evaluation_factor / max(task.light_area_pdf, 1.0e-20f);
+  }
+  $elif(light.type == static_cast<std::uint32_t>(LightType::cylinder)) {
+    out.ok = dot(-light_basis.last_wo, task.light_normal) > 0.0f;
+    scalar_eval_over_pdf = analytic_light_sampling::inverse_pi /
+                           max(task.light_area_pdf, 1.0e-20f);
   }
   $elif(is_distant) {
     const auto half_angle = 0.5f * max(light.angle, 0.0f);

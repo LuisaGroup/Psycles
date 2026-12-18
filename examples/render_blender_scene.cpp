@@ -28,6 +28,7 @@
 #include <yyjson.h>
 
 #include "render_device_cli.h"
+#include "render_memory_telemetry.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -49,6 +50,52 @@ template<typename T>
     }
     return result;
 }
+
+[[nodiscard]] std::optional<psycles::contract::PixelWindow>
+parse_crop(std::string_view text) {
+    psycles::contract::PixelWindow region{};
+    for (auto *field : {&region.x, &region.y, &region.width, &region.height}) {
+        const auto comma = text.find(',');
+        if ((comma == std::string_view::npos) != (field == &region.height)) {
+            return std::nullopt;
+        }
+        const auto value = parse_unsigned<std::uint32_t>(text.substr(0, comma));
+        if (!value) { return std::nullopt; }
+        *field = *value;
+        if (comma != std::string_view::npos) { text.remove_prefix(comma + 1u); }
+    }
+    if (!region.width || !region.height) { return std::nullopt; }
+    return region;
+}
+
+// Preserve the film extent and raster origin through sampling. Only the
+// output sink uses crop-local coordinates and allocates crop-sized images.
+class FrameOutput final : public psycles::contract::OutputSink {
+    psycles::contract::PixelWindow window{};
+
+public:
+    psycles::io::MemoryOutputSink images;
+
+    void begin(const psycles::contract::RenderSettings &settings) override {
+        window = settings.window;
+        if (!window.width) { return images.begin(settings); }
+        auto local = settings;
+        local.full_extent = {window.width, window.height};
+        local.window = {};
+        images.begin(local);
+    }
+
+    void write(const psycles::contract::PassTile &tile) override {
+        if (!window.width) { return images.write(tile); }
+        auto local = tile;
+        local.full_extent = {window.width, window.height};
+        local.window.x -= window.x;
+        local.window.y -= window.y;
+        images.write(local);
+    }
+
+    void end(bool cancelled) override { images.end(cancelled); }
+};
 
 class MemoryPathTraceSink final
     : public psycles::luisa_backend::LuisaPathTraceSink {
@@ -222,6 +269,11 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     psycles::luisa_backend::LuisaVirtualTextureCacheOptions vt_options{};
+    bool trace_vram = false;
+    bool combined_only = false;
+    bool depth_pass = false;
+    std::optional<psycles::contract::PixelWindow> crop;
+    std::uint32_t required_free_mib = 0u;
     psycles::luisa_backend::LuisaOocAccelCacheOptions ooc_accel_options{};
     auto direct_texture_mip_mode =
         psycles::luisa_backend::LuisaTextureMipMode::mip0;
@@ -250,6 +302,33 @@ int main(int argc, char **argv) {
         if (device_arg == Parse::handled) continue;
         if (arg == "-h" || arg == "--help") {
             show_help = true;
+            continue;
+        }
+        if (arg == "--crop") {
+            if (++i >= argc || !(crop = parse_crop(argv[i]))) {
+                std::cerr << "error: --crop expects x,y,width,height with a positive extent\n";
+                return EXIT_FAILURE;
+            }
+            continue;
+        }
+        if (arg == "--depth-pass") {
+            depth_pass = true;
+            continue;
+        }
+        if (arg == "--combined-only") {
+            combined_only = true;
+            continue;
+        }
+        if (arg == "--vram-trace") {
+            trace_vram = true;
+            continue;
+        }
+        if (arg == "--require-free-vram-mib") {
+            if (++i >= argc ||
+                !(required_free_mib = parse_unsigned<std::uint32_t>(argv[i]).value_or(0u))) {
+                std::cerr << "error: expected a positive MiB count for --require-free-vram-mib\n";
+                return EXIT_FAILURE;
+            }
             continue;
         }
         if (arg == "--virtual-texture-cache") {
@@ -1033,6 +1112,11 @@ int main(int argc, char **argv) {
                    "[wavefront-frame-capacity=1048576] "
                    "[surface-closure-count-histogram.json|-]\n"
                    "  --backend <name>          Alternative to the positional backend.\n"
+                << "  --combined-only           Omit default auxiliary passes\n"
+              << "  --depth-pass              Include camera Z in the linear EXR\n"
+                << "  --crop x,y,w,h            Render a window of the full frame (top left origin)\n"
+                << "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
+                << "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"
                 << psycles::examples::device_help;
       return show_help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
@@ -1142,6 +1226,11 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
         height = *value;
+    }
+    if (crop && (crop->x >= width || crop->y >= height ||
+                 crop->width > width - crop->x || crop->height > height - crop->y)) {
+        std::cerr << "error: --crop exceeds the full frame\n";
+        return EXIT_FAILURE;
     }
     if (argc > 6) {
         auto value = parse_unsigned<std::uint32_t>(argv[6]);
@@ -1435,6 +1524,18 @@ int main(int argc, char **argv) {
 
     const auto device_begin = std::chrono::steady_clock::now();
     auto device = devices.create_device(argv[0]);
+    std::optional<psycles::examples::VramPeakMonitor> memory;
+    if (trace_vram || required_free_mib != 0u) {
+        memory.emplace(device, trace_vram ? output : std::filesystem::path{}, true);
+        const auto start = memory->sample_now();
+        std::cout << "PSYCLES_VRAM start_mib=" << start.vram_usage_mib
+                  << " budget_mib=" << start.vram_budget_mib << std::endl;
+        if (required_free_mib != 0u &&
+            (!start.has_vram || start.vram_budget_mib - start.vram_usage_mib < required_free_mib)) {
+            std::cerr << "error: insufficient or unknown local memory budget before upload\n";
+            return EXIT_FAILURE;
+        }
+    }
     const auto device_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       device_begin)
@@ -1471,23 +1572,8 @@ int main(int argc, char **argv) {
         .build_light_tree = imported.integrator.use_light_tree};
     psycles::luisa_backend::apply_psycles_env_overrides(backend_options);
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
-        std::move(device), std::move(backend_options)};
-    const auto compile_begin = std::chrono::steady_clock::now();
-    auto compilation = renderer.compile_scene(*imported.scene);
-    if (!compilation.ok()) {
-        for (const auto &diagnostic : compilation.diagnostics) {
-            std::cerr << "error: " << diagnostic.message << '\n';
-        }
-        return EXIT_FAILURE;
-    }
-    const auto compile_seconds =
-      std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                    compile_begin)
-            .count();
-    emit_phase("scene_compiled",
-               "compile_scene_s=" + std::to_string(compile_seconds));
-
-    const psycles::contract::RenderSettings settings{
+        luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};
+    psycles::contract::RenderSettings settings{
         .full_extent = {.width = width, .height = height},
       .window =
           sample_chunk_output && !probe_full_frame
@@ -1495,7 +1581,7 @@ int main(int argc, char **argv) {
                             .y = height - 1u - path_trace_y,
                             .width = 1u,
                             .height = 1u}
-                      : psycles::contract::PixelWindow{},
+                      : crop.value_or(psycles::contract::PixelWindow{}),
         .seed = imported.seed,
       .transparent_background = imported.transparent_background,
         .pixel_filter = imported.pixel_filter,
@@ -1562,6 +1648,34 @@ int main(int argc, char **argv) {
              .name = "VolumeInd",
              .light_group = {},
              .channels = 3u}}};
+  if (combined_only) {
+    settings.passes.resize(1u);
+  }
+  if (depth_pass) {
+    settings.passes.push_back({.kind = psycles::contract::PassKind::depth,
+                               .name = "Depth", .channels = 1u});
+  }
+
+    const auto compile_begin = std::chrono::steady_clock::now();
+    auto compilation = renderer.compile_scene(*imported.scene, settings);
+    if (memory) {
+        const auto current = memory->sample_now();
+        std::cout << "PSYCLES_VRAM compiled_mib=" << current.vram_usage_mib
+                  << " peak_mib=" << memory->peak_vram_mib() << std::endl;
+    }
+    if (!compilation.ok()) {
+        for (const auto &diagnostic : compilation.diagnostics) {
+            std::cerr << "error: " << diagnostic.message << '\n';
+        }
+        return EXIT_FAILURE;
+    }
+    const auto compile_seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                    compile_begin)
+            .count();
+    emit_phase("scene_compiled",
+               "compile_scene_s=" + std::to_string(compile_seconds));
+
   emit_phase("session_compile_pso_begin");
   const auto session_begin = std::chrono::steady_clock::now();
   auto session = renderer.create_session(*compilation.scene, settings);
@@ -1677,7 +1791,8 @@ int main(int argc, char **argv) {
               << " s: " << *sample_chunk_output << '\n';
         return EXIT_SUCCESS;
     }
-    psycles::io::MemoryOutputSink sink;
+    FrameOutput frame;
+    const auto &sink = frame.images;
 #ifdef _WIN32
     const bool print_render_utilization = [] {
       const auto *raw = std::getenv("PSYCLES_PRINT_RENDER_UTILIZATION");
@@ -1812,7 +1927,7 @@ int main(int argc, char **argv) {
     };
     if (host_progressive_chunk_samples.has_value() &&
         *host_progressive_chunk_samples < sample_count) {
-        psycles::io::MemoryOutputSink chunk_sink;
+        FrameOutput chunk_sink;
         for (std::uint32_t offset = 0u; offset < sample_count;) {
             const auto step = std::min(*host_progressive_chunk_samples,
                                        sample_count - offset);
@@ -1822,7 +1937,7 @@ int main(int argc, char **argv) {
                      .count = step,
                      .offset = 0u,
                      .total = samples},
-                    is_last ? sink : chunk_sink)) {
+                    is_last ? frame : chunk_sink)) {
                 render_ok = false;
                 break;
             }
@@ -1835,7 +1950,7 @@ int main(int argc, char **argv) {
              .count = sample_count,
              .offset = 0u,
              .total = samples},
-            sink);
+            frame);
         if (render_ok) {
             accumulate_chunk_timings();
         }
@@ -1924,7 +2039,7 @@ int main(int argc, char **argv) {
   const auto *combined = sink.find(psycles::contract::PassKind::combined);
   const auto *normal = sink.find(psycles::contract::PassKind::normal);
   const auto *albedo = sink.find(psycles::contract::PassKind::albedo);
-  if (combined == nullptr || normal == nullptr || albedo == nullptr) {
+  if (combined == nullptr || (!combined_only && (normal == nullptr || albedo == nullptr))) {
         return EXIT_FAILURE;
     }
     const auto output_begin = std::chrono::steady_clock::now();
@@ -1943,8 +2058,8 @@ int main(int argc, char **argv) {
   const auto normal_path = std::filesystem::path{stem.string() + "-normal.pfm"};
   const auto albedo_path = std::filesystem::path{stem.string() + "-albedo.pfm"};
     if (!psycles::io::write_pfm(*combined, combined_path) ||
-        !psycles::io::write_pfm(*normal, normal_path) ||
-        !psycles::io::write_pfm(*albedo, albedo_path)) {
+        (!combined_only && (!psycles::io::write_pfm(*normal, normal_path) ||
+                            !psycles::io::write_pfm(*albedo, albedo_path)))) {
         return EXIT_FAILURE;
     }
     constexpr std::array component_passes{
@@ -1972,13 +2087,15 @@ int main(int argc, char **argv) {
             std::string_view{"volume-direct"}},
       std::pair{psycles::contract::PassKind::volume_indirect,
             std::string_view{"volume-indirect"}}};
-    for (const auto &[kind, suffix] : component_passes) {
+    if (!combined_only) {
+      for (const auto &[kind, suffix] : component_passes) {
         const auto *pass = sink.find(kind);
-    const auto path = std::filesystem::path{stem.string() + "-" +
-                                            std::string{suffix} + ".pfm"};
-    if (pass == nullptr || !psycles::io::write_pfm(*pass, path)) {
-            return EXIT_FAILURE;
+        const auto path = std::filesystem::path{stem.string() + "-" +
+                                               std::string{suffix} + ".pfm"};
+        if (pass == nullptr || !psycles::io::write_pfm(*pass, path)) {
+          return EXIT_FAILURE;
         }
+      }
     }
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
@@ -2005,7 +2122,8 @@ int main(int argc, char **argv) {
         << imported.scene->materials.size() << " materials in "
         << compile_seconds << " s\n"
         << "Luisa shader JIT completed in " << session_seconds << " s\n"
-        << "Rendered " << width << 'x' << height << " at " << sample_count
+        << "Rendered " << combined->extent.width << 'x' << combined->extent.height
+        << " at " << sample_count
         << " spp from absolute sample range [" << sample_first << ", "
         << sample_first + sample_count << ") of " << samples << " in "
         << render_seconds << " s: " << output << '\n';
@@ -2015,10 +2133,12 @@ int main(int argc, char **argv) {
                   << " s (render call "
                   << session_timings->render_call_seconds << " s)\n";
     }
+    std::cout << "Linear Combined: " << combined_path << '\n';
+    if (!combined_only) {
+      std::cout << "Linear Normal:   " << normal_path << '\n'
+                << "Linear Albedo:   " << albedo_path << '\n';
+    }
     std::cout
-        << "Linear Combined: " << combined_path << '\n'
-        << "Linear Normal:   " << normal_path << '\n'
-        << "Linear Albedo:   " << albedo_path << '\n'
         << (path_trace_output
                 ? "Path trace:      " + path_trace_output->string() + "\n"
                 : std::string{})

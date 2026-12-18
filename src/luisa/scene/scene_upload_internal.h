@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
@@ -48,8 +49,11 @@ struct SceneDeltaHostState {
     LuisaPathTracerOptions options{};
     bool apply_static_mesh_bvh{false};
     bool has_partitioned_instances{false};
-    std::map<contract::InstanceId, InstanceDeltaRecord> instances;
+    // Both upload and delta validation walk SceneSnapshot's ordered instance
+    // map. Keep that order and the IDs without duplicating the tree.
+    std::vector<std::pair<contract::InstanceId, InstanceDeltaRecord>> instances;
     luisa::vector<InstanceGpu> instance_gpu;
+    bool instances_mapped{};
     luisa::vector<EmissiveTriangleGpu> emissive_triangles;
     luisa::vector<EmissiveTriangleGeometryGpu> emissive_triangle_geometries;
     bool emissive_triangle_geometry_has_packed_meta{true};
@@ -117,6 +121,7 @@ struct CompiledSceneDataResult {
 [[nodiscard]] CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const LuisaPathTracerOptions &options,
-    const contract::SceneSnapshot &snapshot);
+    const contract::SceneSnapshot &snapshot,
+    const contract::RenderSettings &initial_render = {});
 
 }// namespace psycles::luisa_backend::detail

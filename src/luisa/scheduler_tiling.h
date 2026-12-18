@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -133,6 +134,32 @@ struct PixelSampleDispatchPlan {
         .pixel_count = pixels,
         .sample_count = samples,
         .work_count = static_cast<std::uint32_t>(work)};
+  }
+
+  // A film may exceed the 32-bit work index of a single dispatch. Consume
+  // whole sample planes, preserving the absolute sample range and executing
+  // the guiding filter only at the integrator's original milestone.
+  template<typename Milestone>
+  [[nodiscard]] static constexpr std::optional<Milestone>
+  take_batch(std::span<Milestone> &pending, std::uint64_t pixels) noexcept {
+    constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
+    if (pending.empty() || pixels == 0u || pixels > limit) {
+      return std::nullopt;
+    }
+    auto &front = pending.front();
+    if (front.count == 0u || front.first > limit - front.count) {
+      return std::nullopt;
+    }
+    auto batch = front;
+    if (make(static_cast<std::uint32_t>(pixels), batch.count)) {
+      pending = pending.subspan(1u);
+    } else {
+      batch.count = static_cast<std::uint32_t>(limit / pixels);
+      batch.filter_volume_guiding = false;
+      front.first += batch.count;
+      front.count -= batch.count;
+    }
+    return batch;
   }
 
   [[nodiscard]] constexpr std::optional<PixelSampleDispatchIndex>
