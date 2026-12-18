@@ -1,9 +1,16 @@
 #include "path_tracer_volume_majorant_scene.h"
 
 #include "cycles_shader_identity.h"
+#include "cycles_svm_internal.h"
+#include "detail/svm_compilation_policy.h"
+#include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_volume.h"
 
 #include <luisa/core/logging.h>
+#include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/cycles_noise.h>
+#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/luisa/cycles_svm_translator.h>
 #include <psycles/luisa/volume_majorant_prepass.h>
 
 #include <algorithm>
@@ -19,6 +26,183 @@
 
 namespace psycles::luisa_backend::detail {
 namespace {
+
+// 128-thread groups balance block-launch overhead against register/LDS-free
+// occupancy for the density bake (swept against 64 and 256).
+inline constexpr std::uint32_t kVolumeMajorantEvalBlockSize = 128u;
+
+namespace abi = compiler::cycles_svm;
+namespace svm = cycles_svm;
+
+// Bit-exact equivalent of
+// cycles_sampler::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
+// The first three reversed-bit Sobol direction tables satisfy exact GF(2)
+// recurrences (verified against all 64 table entries):
+//   d1[k] = d1[k-1] ^ (d1[k-1] << 1)              (k >= 1, d1[0] = 1)
+//   d2[k] = d2[k-3] ^ (d2[k-4] << 2) ^ (d2[k-4] << 4) (k >= 4, {1,3,6,9})
+// Evaluating them while scanning MSB->LSB avoids Constant<uint> dynamic reads,
+// which DXIL lowers to two 32-deep OpSelect chains per dimension per sample.
+[[nodiscard]] Float3 majorant_sobol_sample_3d(UInt index) noexcept {
+    using namespace cycles_sampler;
+    // hash_hp_uint(0u) with dimension_set = 0 and seed = 0.
+    constexpr std::uint32_t seed = 0xe6fe3bebu;
+    index = reversed_bit_owen(reverse_bits(index), seed ^ 0xcaa726acu);
+
+    UInt r1 = 0u, r2 = 0u;
+    UInt v1 = 0x00000001u;
+    UInt c0 = 0x00000001u, c1 = 0x00000003u, c2 = 0x00000006u, c3 = 0x00000009u;
+    UInt scan = index;
+    // 32 flat straight-line steps (no nested host loops, no device loop).
+    for (std::uint32_t k = 0u; k < 32u; ++k) {
+        const UInt bit = scan >> 31u;
+        scan <<= 1u;
+        const UInt mask = 0u - bit;
+        r1 ^= v1 & mask;
+        r2 ^= c0 & mask;
+        v1 ^= (v1 << 1u);
+        const UInt next = c1 ^ (c0 << 2u) ^ (c0 << 4u);
+        c0 = c1;
+        c1 = c2;
+        c2 = c3;
+        c3 = next;
+    }
+
+    const UInt s0 = reverse_bits(reversed_bit_owen(
+        reverse_bits(index), seed ^ 0x9e78e391u));
+    const UInt s1 = reverse_bits(reversed_bit_owen(r1, seed ^ 0x67c33241u));
+    const UInt s2 = reverse_bits(reversed_bit_owen(r2, seed ^ 0x78c395c5u));
+    return make_float3(
+               cast<float>(s0), cast<float>(s1), cast<float>(s2)) *
+           (1.0f / 4294967808.0f);
+}
+
+[[nodiscard]] bool is_literal_u64(
+    Expr<luisa::ulong> expr, std::uint64_t target) noexcept {
+    const auto *raw = expr.expression();
+    if (raw == nullptr || raw->tag() != luisa::compute::Expression::Tag::LITERAL) {
+        return false;
+    }
+    const auto &val = static_cast<const luisa::compute::LiteralExpr *>(raw)->value();
+    if (const auto *u = luisa::get_if<luisa::ulong>(&val)) {
+        return *u == target;
+    }
+    if (const auto *s = luisa::get_if<luisa::slong>(&val)) {
+        return *s == static_cast<luisa::slong>(target);
+    }
+    if (const auto *u32 = luisa::get_if<luisa::uint>(&val)) {
+        return *u32 == target;
+    }
+    return false;
+}
+
+[[nodiscard]] Float3 apply_w2o_rows(
+    Expr<luisa::float4> r0, Expr<luisa::float4> r1, Expr<luisa::float4> r2,
+    Expr<luisa::float3> p) noexcept {
+    return make_float3(
+        dot(make_float3(r0.x, r0.y, r0.z), p) + r0.w,
+        dot(make_float3(r1.x, r1.y, r1.z), p) + r1.w,
+        dot(make_float3(r2.x, r2.y, r2.z), p) + r2.w);
+}
+
+// Per-cell cached KernelGlobals for the majorant density bake. On DXIL, the
+// generic cycles_find_attribute / cycles_obj_inv_pos* Callables are inlined
+// only after XIR LICM, leaving the attribute-map $while walk and 12 scalar
+// object/attribute loads inside every one of the 16 density samples. Serving
+// these loop-invariant values from registers removes all per-sample table
+// walks and object/attribute reloads while preserving exact Cycles semantics.
+class MajorantCellKernelGlobals final
+    : public svm::detail::DelegatingKernelGlobals {
+  private:
+    UInt _attribute_map_offset;
+    UInt2 _generated_lookup;
+    Float4 _w2o_r0, _w2o_r1, _w2o_r2;
+    Float _volume_density;
+
+  public:
+    MajorantCellKernelGlobals(
+        const svm::KernelGlobals &inner,
+        Expr<std::uint32_t> attribute_map_offset,
+        Expr<luisa::uint2> generated_lookup,
+        Expr<luisa::float4> w2o_r0,
+        Expr<luisa::float4> w2o_r1,
+        Expr<luisa::float4> w2o_r2,
+        Expr<float> volume_density) noexcept
+        : DelegatingKernelGlobals{inner},
+          _attribute_map_offset{attribute_map_offset},
+          _generated_lookup{generated_lookup},
+          _w2o_r0{w2o_r0}, _w2o_r1{w2o_r1}, _w2o_r2{w2o_r2},
+          _volume_density{volume_density} {}
+
+    [[nodiscard]] std::optional<svm::SurfaceAttributeBuffers>
+    surface_attribute_buffers() const noexcept override {
+        auto bufs = _inner.surface_attribute_buffers();
+        if (bufs) {
+            // Route find_attribute() / find_attribute_from_base_offset() onto
+            // the generic path (which uses our register-cached
+            // object_attribute_map_offset / find_attribute_map_offset instead
+            // of the outlined $while-walk Callables), while keeping is_rec709
+            // and all surface/voxel attribute buffers intact for
+            // primitive_surface_attribute_impl().
+            bufs->object_buffer = nullptr;
+            bufs->attribute_map_buffer = nullptr;
+        }
+        return bufs;
+    }
+
+    [[nodiscard]] UInt object_attribute_map_offset(
+        Expr<std::uint32_t> object) const noexcept override {
+        static_cast<void>(object);
+        return _attribute_map_offset;
+    }
+
+    [[nodiscard]] std::optional<luisa::compute::UInt2>
+    find_attribute_map_offset(
+        Expr<std::uint32_t> start_offset,
+        Expr<luisa::ulong> id) const noexcept override {
+        if (is_literal_u64(id, abi::ATTR_STD_GENERATED_TRANSFORM)) {
+            return _generated_lookup;
+        }
+        return _inner.find_attribute_map_offset(start_offset, id);
+    }
+
+    [[nodiscard]] Float3 object_inverse_position_transform_if_object(
+        const svm::ShaderData &shader_data,
+        Expr<luisa::float3> value) const noexcept override {
+        Float3 out = value;
+        $if(shader_data.object != svm::object_none) {
+            out = apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value);
+        };
+        return out;
+    }
+
+    [[nodiscard]] svm::Dual3 object_inverse_position_transform_if_object_derivative(
+        const svm::ShaderData &shader_data,
+        const svm::Dual3 &value) const noexcept override {
+        svm::Dual3 out = value;
+        $if(shader_data.object != svm::object_none) {
+            out.val = apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value.val);
+            out.dx = make_float3(
+                dot(_w2o_r0.xyz(), value.dx), dot(_w2o_r1.xyz(), value.dx),
+                dot(_w2o_r2.xyz(), value.dx));
+            out.dy = make_float3(
+                dot(_w2o_r0.xyz(), value.dy), dot(_w2o_r1.xyz(), value.dy),
+                dot(_w2o_r2.xyz(), value.dy));
+        };
+        return out;
+    }
+
+    [[nodiscard]] Float3 object_inverse_position_transform(
+        const svm::ShaderData &shader_data,
+        Expr<luisa::float3> value) const noexcept override {
+        static_cast<void>(shader_data);
+        return apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value);
+    }
+
+    [[nodiscard]] std::optional<Float> object_volume_density(
+        Expr<std::uint32_t> object) const noexcept override {
+        return select(1.0f, _volume_density, object != svm::object_none);
+    }
+};
 
 [[nodiscard]] std::optional<VolumeMajorantBounds>
 object_bounds(
@@ -212,6 +396,190 @@ validate_local_hierarchy(
 }
 
 }// namespace
+
+std::uint32_t volume_majorant_eval_block_size() noexcept {
+    return kVolumeMajorantEvalBlockSize;
+}
+
+VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const Var<RenderKernelParameters> &parameters,
+    const VolumeStackEntry &entry,
+    const VolumeMajorantGrid &grid,
+    UInt cell_index,
+    bool grid_in_object_space) noexcept {
+    const auto resolution = grid.resolution;
+    luisa::compute::UInt3 coordinate;
+    $if((resolution & (resolution - 1u)) == 0u) {
+        const UInt shift = ctz(resolution);
+        coordinate = make_uint3(
+            cell_index & (resolution - 1u),
+            (cell_index >> shift) & (resolution - 1u),
+            cell_index >> (shift + shift));
+    } $else {
+        const auto xy = cell_index / resolution;
+        coordinate = make_uint3(
+            cell_index % resolution, xy % resolution, xy / resolution);
+    };
+    const auto inv_res = 1.0f / cast<float>(resolution);
+    const auto cell_size = (grid.maximum - grid.minimum) * inv_res;
+    const auto cell_minimum = grid.minimum +
+        make_float3(cast<float>(coordinate.x), cast<float>(coordinate.y),
+                    cast<float>(coordinate.z)) * cell_size;
+    const auto padding = cell_size * volume_majorant_voxel_padding;
+    const auto sample_minimum = cell_minimum - padding;
+    const auto sample_size = cell_size + 2.0f * padding;
+
+    const Bool has_object = entry.object != svm::object_none;
+    const auto obj = scene->cycles_svm->objects->object_buffer->read(
+        select(0u, entry.object, has_object));
+    UInt shader_flags = def(0u);
+    $if(entry.shader != ~0u) {
+        shader_flags = (*scene->cycles_svm->kernel_shader_buffer)
+                           ->read(entry.shader & svm::shader_mask)
+                           .flags.cast<unsigned>();
+    };
+    UInt object_flags = def(0u);
+    $if(has_object) {
+        object_flags =
+            scene->cycles_svm->objects->object_flag_buffer->read(entry.object);
+    };
+
+    Bool homogeneous =
+        (shader_flags & static_cast<unsigned>(abi::SD_HETEROGENEOUS_VOLUME)) == 0u;
+    $if(homogeneous &
+        ((shader_flags & static_cast<unsigned>(abi::SD_NEED_VOLUME_ATTRIBUTES)) != 0u) &
+        has_object) {
+        homogeneous =
+            (object_flags & static_cast<unsigned>(abi::SD_OBJECT_HAS_VOLUME_ATTRIBUTES)) == 0u;
+    };
+    const auto samples = select(volume_majorant_samples_per_cell, 1u, homogeneous);
+
+    Bool transform = false;
+    $if(has_object) {
+        if (grid_in_object_space) {
+            transform = true;
+        } else {
+            transform = (object_flags &
+                         static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u;
+        }
+    };
+
+    const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
+        return svm::detail::transform_from_rows(
+            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
+            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
+            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+    };
+    const auto identity = make_float4x4(1.0f);
+    luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
+    $if(has_object) {
+        object_to_world = unpack(obj.tfm);
+        world_to_object = unpack(obj.itfm);
+    };
+
+    const PathCyclesSvmKernelGlobals kg{
+        scene,
+        parameters,
+        scene->camera.projection,
+        true,
+        true,
+        PathCyclesSvmShaderDomain::all_shaders,
+        {},
+        false,
+        nullptr,
+        nullptr,
+        nullptr};
+    // Precompute the generated-transform attribute lookup once per cell instead
+    // of walking attribute_map_buffer on every sample.
+    UInt2 generated_lookup = def(make_uint2(0u, 0u));
+    $if(has_object) {
+        if (const auto res = kg.find_attribute_map_offset(
+                obj.attribute_map_offset,
+                static_cast<luisa::ulong>(abi::ATTR_STD_GENERATED_TRANSFORM))) {
+            generated_lookup = *res;
+        }
+    };
+
+    const MajorantCellKernelGlobals cached_kg{
+        kg, obj.attribute_map_offset, generated_lookup,
+        make_float4(obj.itfm.x.x, obj.itfm.x.y, obj.itfm.x.z, obj.itfm.x.w),
+        make_float4(obj.itfm.y.x, obj.itfm.y.y, obj.itfm.y.z, obj.itfm.y.w),
+        make_float4(obj.itfm.z.x, obj.itfm.z.y, obj.itfm.z.z, obj.itfm.z.w),
+        obj.volume_density};
+
+    const svm::PathState state{svm::path_ray_visibility_camera, 0u};
+    const svm::TransformState transforms{
+        parameters.camera_transform, parameters.camera_inverse_transform,
+        object_to_world, world_to_object};
+    const auto usage =
+        scene->cycles_svm->compilation.table.usage_for(abi::SHADER_TYPE_VOLUME);
+    const auto strategy = svm_compilation_policy(scene->device).strategy;
+
+    svm::ClosurePool closures{0u};
+    auto sd = setup_cycles_svm_volume_shader_data(
+        sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
+    sd.flag = svm::shader_data_is_volume_shader_eval;
+    sd.lcg_state = cycles_noise::hash_uint3(cell_index ^ 0x15b4f88du, 0u, 0u);
+
+    Float minimum = std::numeric_limits<float>::max();
+    Float maximum = -std::numeric_limits<float>::max();
+    UInt sample = 0u;
+    const auto base_index = cell_index * samples;
+    $while(sample < samples) {
+        const auto random = majorant_sobol_sample_3d(base_index + sample);
+        Float3 position = sample_minimum + random * sample_size;
+        $if(transform) {
+            position = (object_to_world * make_float4(position, 1.0f)).xyz();
+        };
+        sd.P = position;
+        closures.set_left(0u);
+        sd.closure_transparent_extinction = make_float3(0.0f);
+        sd.closure_emission_background = make_float3(0.0f);
+        $if(entry.shader != ~0u) {
+            sd.object = entry.object;
+            sd.shader = entry.shader;
+            sd.flag = (sd.flag & ~static_cast<unsigned>(abi::SD_SHADER_FLAGS)) |
+                      shader_flags;
+            sd.object_flag =
+                (sd.object_flag & ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS)) |
+                select(0u, object_flags, has_object);
+            svm::translate_svm_nodes_assume_valid(
+                with_cycles_svm_tuning(
+                    *scene,
+                    svm::SvmTranslationRequest{
+                        .kernel_globals = cached_kg,
+                        .table = scene->cycles_svm->compilation.table,
+                        .words = *scene->cycles_svm->word_buffer,
+                        .shader_type = abi::SHADER_TYPE_VOLUME,
+                        .kernel_features = scene->cycles_svm->kernel_features,
+                        .node_feature_mask =
+                            svm::kernel_feature_node_mask_volume &
+                            ~svm::kernel_feature_node_light_path,
+                        .node_types_used = usage.node_types_used,
+                        .transform_state = transforms,
+                        .shader_data = sd,
+                        .path_state = state,
+                        .stack_size = std::max<std::size_t>(
+                            1u, usage.peak_stack_usage),
+                        .noise_usage = usage.noise_usage,
+                        .max_groups_per_outlined_chunk = std::size_t{0u}}),
+                strategy);
+        };
+        const auto sigma = max(
+            max(sd.closure_transparent_extinction.x,
+                max(sd.closure_transparent_extinction.y,
+                    sd.closure_transparent_extinction.z)),
+            max(sd.closure_emission_background.x,
+                max(sd.closure_emission_background.y,
+                    sd.closure_emission_background.z)));
+        minimum = min(minimum, sigma);
+        maximum = max(maximum, sigma);
+        sample += 1u;
+    };
+    const auto inv_density = 1.0f / select(1.0f, obj.volume_density, has_object);
+    return {.minimum = minimum * inv_density, .maximum = maximum * inv_density};
+}
 
 VolumeMajorantScenePlan
 VolumeMajorantSceneComponent::plan(
@@ -588,7 +956,7 @@ VolumeMajorantSceneComponent::build(
             luisa::compute::BufferVar<luisa::float2> output,
             Var<RenderKernelParameters> parameters, UInt object, UInt shader,
             Float3 grid_minimum, Float3 grid_maximum, UInt grid_resolution) noexcept {
-        set_block_size(64u, 1u, 1u);
+        set_block_size(volume_majorant_eval_block_size(), 1u, 1u);
         const VolumeStackEntry entry{
             .object = object, .shader = shader,
             .surface_tag = ~0u, .parameter_block = 0u, .instance_id = ~0u,
@@ -596,7 +964,7 @@ VolumeMajorantSceneComponent::build(
         const VolumeMajorantGrid grid{
             .minimum = grid_minimum, .maximum = grid_maximum,
             .object_to_world = make_float4x4(1.0f), .resolution = grid_resolution};
-        const auto extrema = evaluate_cycles_svm_volume_density_cell(
+        const auto extrema = evaluate_volume_majorant_cell_fast(
             scene, parameters, entry, grid, dispatch_x(), true);
         output.write(dispatch_x(), make_float2(extrema.minimum, extrema.maximum));
     };
@@ -606,9 +974,13 @@ VolumeMajorantSceneComponent::build(
     // estimate the extrema; strict FP does not make them a conservative
     // bound. Keep the original estimator and runtime exceedance handling.
     shader_options.enable_fast_math = true;
-    auto shader =
-        scene->device.compile(
-            evaluate, shader_options);
+#ifdef PSYCLES_COST_MODEL_ENABLE
+    evaluate.function()->set_name("volume_majorant_eval");
+#endif
+    auto shader = scene->device.compile(
+        evaluate,
+        with_cost_model_option(
+            scene->device, shader_options, "volume_majorant_eval"));
 
     std::vector<VolumeMajorantHierarchy>
         hierarchies;

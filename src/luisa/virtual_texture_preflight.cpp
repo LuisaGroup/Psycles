@@ -14,6 +14,7 @@
 
 #include <psycles/compiler/cycles_svm_ir.h>
 #include <psycles/luisa/camera_sampling.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_svm_translator.h>
@@ -705,7 +706,9 @@ struct VtPreflightCacheEntry {
     };
   };
 
-  auto shader = scene->device.compile<2>(std::move(kernel), shader_option);
+  auto shader = scene->device.compile<2>(
+      std::move(kernel),
+      with_cost_model_option(scene->device, shader_option, "vt_preflight"));
   if (execution_policy(scene->device).properties.timeline_active &&
       shader.handle() != luisa::compute::invalid_resource_handle) {
     char qbuf[192];

@@ -1,6 +1,7 @@
 #include "virtual_texture_cache_bc.h"
 #include "virtual_texture_cache_formats.h"
 #include "virtual_texture_cache_gpu_bc.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <psycles/core/parallel.h>
 
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
@@ -129,6 +131,36 @@ void require(bool condition, std::string_view message) {
     }
   }
   return hdr;
+}
+
+// Smooth albedo + smooth cutout alpha representative of real texture tiles:
+// locally correlated RGB channels keep BC1/BC3/BC7 above 38 dB PSNR (the
+// adversarial complementary-checkerboard stress tile above targets BC7 mode
+// partitioning, where BC1's single 1D line in RGB space is < 38 dB by design).
+[[nodiscard]] std::vector<std::uint8_t> make_bench_ldr_tile(std::uint32_t P) {
+  std::vector<std::uint8_t> rgba(static_cast<std::size_t>(P) * P * 4u, 0u);
+  for (std::uint32_t y = 0u; y < P; ++y) {
+    for (std::uint32_t x = 0u; x < P; ++x) {
+      const float u = static_cast<float>(x) / static_cast<float>(P);
+      const float v = static_cast<float>(y) / static_cast<float>(P);
+      const float lum = 0.5f + 0.30f * std::sin(u * 10.0f + 0.7f) *
+                                   std::cos(v * 8.0f - 0.3f) +
+                        0.08f * std::sin((u + v) * 18.0f);
+      const float vals[4]{
+          std::clamp(lum * 0.90f + 0.25f * u + 0.05f, 0.0f, 1.0f),
+          std::clamp(lum * 0.88f + 0.20f * v + 0.05f, 0.0f, 1.0f),
+          std::clamp(lum * 0.85f + 0.12f * (u + v) + 0.05f, 0.0f, 1.0f),
+          std::clamp(0.5f + 0.55f * std::sin(u * 7.0f + 0.4f) *
+                                  std::cos(v * 5.0f),
+                     0.0f, 1.0f)};
+      const std::size_t off = (static_cast<std::size_t>(y) * P + x) * 4u;
+      for (int c = 0; c < 4; ++c) {
+        rgba[off + c] = static_cast<std::uint8_t>(
+            std::lround(vals[c] * 255.0f));
+      }
+    }
+  }
+  return rgba;
 }
 
 [[nodiscard]] bool supports_hw_bc_sampling(const Device & /*device*/) noexcept {
@@ -557,6 +589,70 @@ void verify_dsl_legacy_bc_formats(
       require(sw_psnr >= 38.0, "GPU BC5 SW PSNR below 38 dB");
     }
   }
+}
+
+// Shared quality oracle for both the legacy --bench loop and the WP2C
+// psycles_bench driver: returns PSNR (dB) for BC1/3/4/5/7, or mean relative
+// error for BC6H (-1.0 on invalid/non-finite decode).
+[[nodiscard]] double measure_bc_encoded_quality(
+    Device &device, Stream &stream, VtTileFormat fmt, std::uint32_t P,
+    const std::uint8_t *mix_rgba, const std::uint8_t *opaque_rgba,
+    const float *hdr_rgba, const std::uint8_t *enc) noexcept {
+  const bool hw_bc = supports_hw_bc_sampling(device);
+  if (fmt == VtTileFormat::bc6h) {
+    if (!hw_bc) { return 0.0; }
+    const auto dec = hw_decode_image(device, stream, PixelStorage::BC6, P, P, enc);
+    double rel_sum = 0.0;
+    std::size_t n = 0u;
+    for (std::size_t i = 0u; i < static_cast<std::size_t>(P) * P; ++i) {
+      const float dv[3]{dec[i].x, dec[i].y, dec[i].z};
+      for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(dv[c]) || dv[c] < 0.0f) { return -1.0; }
+        rel_sum += std::abs(dv[c] - hdr_rgba[i * 4u + c]) /
+                   std::max(hdr_rgba[i * 4u + c], 0.1f);
+        ++n;
+      }
+    }
+    return rel_sum / static_cast<double>(std::max<std::size_t>(n, 1u));
+  }
+  PixelStorage ps = PixelStorage::BC7;
+  const std::uint8_t *ref = mix_rgba;
+  bool rgb_only = false;
+  if (fmt == VtTileFormat::bc1) {
+    ps = PixelStorage::BC1;
+    ref = opaque_rgba;
+    rgb_only = true;
+  } else if (fmt == VtTileFormat::bc3) {
+    ps = PixelStorage::BC3;
+  } else if (fmt == VtTileFormat::bc4) {
+    ps = PixelStorage::BC4;
+  } else if (fmt == VtTileFormat::bc5) {
+    ps = PixelStorage::BC5;
+  }
+  const auto dec = !hw_bc
+                       ? sw_decode_legacy_bc_rgba8(fmt, P, enc)
+                       : f4_to_rgba8(hw_decode_image(device, stream, ps, P, P, enc));
+  const std::size_t byte_count = static_cast<std::size_t>(P) * P * 4u;
+  if (fmt == VtTileFormat::bc4) {
+    double s = 0.0;
+    for (std::size_t i = 0u; i < byte_count; i += 4u) {
+      const double d = static_cast<double>(ref[i]) - dec[i];
+      s += d * d;
+    }
+    const double mse = s / (static_cast<double>(P) * P);
+    return mse <= 1e-12 ? 99.0 : 10.0 * std::log10((255.0 * 255.0) / mse);
+  }
+  if (fmt == VtTileFormat::bc5) {
+    double s = 0.0;
+    for (std::size_t i = 0u; i < byte_count; i += 4u) {
+      const double dr = static_cast<double>(ref[i + 0u]) - dec[i + 0u];
+      const double da = static_cast<double>(ref[i + 3u]) - dec[i + 1u];
+      s += dr * dr + da * da;
+    }
+    const double mse = s / (static_cast<double>(P) * P * 2.0);
+    return mse <= 1e-12 ? 99.0 : 10.0 * std::log10((255.0 * 255.0) / mse);
+  }
+  return compute_psnr_rgba(ref, dec.data(), byte_count, rgb_only);
 }
 
 [[nodiscard]] double median_of(std::vector<double> vals) {
@@ -1187,63 +1283,8 @@ void run_gpu_bc_benchmark(Device &device, Stream &stream) {
   }
 
   auto measure_quality = [&](VtTileFormat fmt, const std::uint8_t *enc) {
-    const bool hw_bc = supports_hw_bc_sampling(device);
-    if (fmt == VtTileFormat::bc6h) {
-      if (!hw_bc) {
-        return 0.0;
-      }
-      const auto dec =
-          hw_decode_image(device, stream, PixelStorage::BC6, P, P, enc);
-      double rel_sum = 0.0;
-      std::size_t n = 0u;
-      for (std::size_t i = 0u; i < static_cast<std::size_t>(P) * P; ++i) {
-        const float dv[3]{dec[i].x, dec[i].y, dec[i].z};
-        for (int c = 0; c < 3; ++c) {
-          rel_sum += std::abs(dv[c] - hdr_rgba[i * 4u + c]) /
-                     std::max(hdr_rgba[i * 4u + c], 0.1f);
-          ++n;
-        }
-      }
-      return rel_sum / static_cast<double>(n);
-    }
-    PixelStorage ps = PixelStorage::BC7;
-    const std::uint8_t *ref = mix_rgba.data();
-    bool rgb_only = false;
-    if (fmt == VtTileFormat::bc1) {
-      ps = PixelStorage::BC1;
-      ref = opaque_rgba.data();
-      rgb_only = true;
-    } else if (fmt == VtTileFormat::bc3) {
-      ps = PixelStorage::BC3;
-    } else if (fmt == VtTileFormat::bc4) {
-      ps = PixelStorage::BC4;
-    } else if (fmt == VtTileFormat::bc5) {
-      ps = PixelStorage::BC5;
-    }
-    const auto dec =
-        !hw_bc
-            ? sw_decode_legacy_bc_rgba8(fmt, P, enc)
-            : f4_to_rgba8(hw_decode_image(device, stream, ps, P, P, enc));
-    if (fmt == VtTileFormat::bc4) {
-      double s = 0.0;
-      for (std::size_t i = 0u; i < mix_rgba.size(); i += 4u) {
-        const double d = static_cast<double>(ref[i]) - dec[i];
-        s += d * d;
-      }
-      const double mse = s / (static_cast<double>(P) * P);
-      return mse <= 1e-12 ? 99.0 : 10.0 * std::log10((255.0 * 255.0) / mse);
-    }
-    if (fmt == VtTileFormat::bc5) {
-      double s = 0.0;
-      for (std::size_t i = 0u; i < mix_rgba.size(); i += 4u) {
-        const double dr = static_cast<double>(ref[i + 0u]) - dec[i + 0u];
-        const double da = static_cast<double>(ref[i + 3u]) - dec[i + 1u];
-        s += dr * dr + da * da;
-      }
-      const double mse = s / (static_cast<double>(P) * P * 2.0);
-      return mse <= 1e-12 ? 99.0 : 10.0 * std::log10((255.0 * 255.0) / mse);
-    }
-    return compute_psnr_rgba(ref, dec.data(), mix_rgba.size(), rgb_only);
+    return measure_bc_encoded_quality(device, stream, fmt, P, mix_rgba.data(),
+                                      opaque_rgba.data(), hdr_rgba.data(), enc);
   };
 
   auto fmt_name = [](VtTileFormat fmt) -> const char * {
@@ -1395,6 +1436,161 @@ void run_gpu_bc_benchmark(Device &device, Stream &stream) {
       }
     }
   }
+}
+
+namespace {
+
+constexpr std::array<std::pair<std::string_view, VtTileFormat>, 6u>
+    kVtBcBenchFormats{{
+        {"vt_gpu_bc1", VtTileFormat::bc1},
+        {"vt_gpu_bc3", VtTileFormat::bc3},
+        {"vt_gpu_bc4", VtTileFormat::bc4},
+        {"vt_gpu_bc5", VtTileFormat::bc5},
+        {"vt_gpu_bc6h", VtTileFormat::bc6h},
+        {"vt_gpu_bc7", VtTileFormat::bc7},
+    }};
+
+} // namespace
+
+// WP2C psycles_bench entry point for psycles_luisa_vt_bc_tests (returns -1 when
+// neither --benchmark nor --list is present; no exceptions).
+int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (!bench_opt.enabled && !bench_opt.list_only) { return -1; }
+  if (bench_opt.list_only) {
+    for (const auto &[name, fmt] : kVtBcBenchFormats) {
+      static_cast<void>(fmt);
+      std::cout << name << '\n';
+    }
+    return 0;
+  }
+
+  const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
+  Context context{argv[0]};
+  // Volk uses process-global dispatch tables: enumerate device names before
+  // creating a live Vulkan device.
+  const auto names = context.backend_device_names(backend);
+  const std::string device_name =
+      names.empty() ? "unknown" : std::string{names.front()};
+  auto device = context.create_device(backend);
+  auto stream = device.create_stream();
+
+  // scale = logical 256x256 tiles (scale * 4096 4x4 blocks; default 64 ->
+  // 262,144 blocks). VtGpuBcCompressor supports physical tiles up to 128x128,
+  // so each logical 256x256 tile maps to four 128x128 physical tiles (1024
+  // blocks each). At scale = 64 this is 256 physical tiles, matching the
+  // compressor's single-chunk batch size (one 262,144-thread dispatch).
+  constexpr std::uint32_t P = 128u;
+  constexpr std::uint64_t blocks_per_tile = (P / 4u) * (P / 4u);
+  const std::uint32_t scale =
+      std::clamp(bench_opt.scale != 0u ? bench_opt.scale : 64u, 1u, 4096u);
+  const std::uint64_t total_blocks = static_cast<std::uint64_t>(scale) * 4096u;
+  const std::uint32_t phys_tiles =
+      static_cast<std::uint32_t>(total_blocks / blocks_per_tile);
+
+  const auto mix_rgba = make_bench_ldr_tile(P);
+  auto opaque_rgba = mix_rgba;
+  for (std::size_t i = 3u; i < opaque_rgba.size(); i += 4u) {
+    opaque_rgba[i] = 255u;
+  }
+  const auto hdr_rgba = make_hdr_tile(P);
+
+  VtGpuBcCompressor dsl_bc{device, VtGpuBcMode::force_dsl,
+                           VtGpuBcQuality::balanced};
+
+  std::vector<psycles_bench::BenchCaseResult> results;
+  bool all_ok = true;
+  for (const auto &[name, fmt] : kVtBcBenchFormats) {
+    if (!psycles_bench::bench_kernel_selected(bench_opt, name)) { continue; }
+    const std::size_t tile_bytes = vt_tile_format_bytes(P, fmt);
+    const std::uint8_t *u8_ptr =
+        (fmt == VtTileFormat::bc1)
+            ? opaque_rgba.data()
+            : ((fmt == VtTileFormat::bc6h) ? nullptr : mix_rgba.data());
+    const float *f_ptr = (fmt == VtTileFormat::bc6h) ? hdr_rgba.data() : nullptr;
+    std::vector<std::uint8_t> dst(static_cast<std::size_t>(phys_tiles) * tile_bytes, 0u);
+    std::vector<VtGpuBcTileJob> jobs(phys_tiles);
+    for (std::uint32_t i = 0u; i < phys_tiles; ++i) {
+      jobs[i] = VtGpuBcTileJob{
+          .unorm8_pixels = u8_ptr,
+          .float_pixels = f_ptr,
+          .width = P,
+          .height = P,
+          .tile_x = 0u,
+          .tile_y = 0u,
+          .extension = 0u,
+          .physical_tile_size = P,
+          .logical_tile_size = P,
+          .border = 0u,
+          .format = fmt,
+          .dst = dst.data() + static_cast<std::size_t>(i) * tile_bytes,
+          .dst_bytes = tile_bytes};
+    }
+    dsl_bc.warmup(std::span<const VtTileFormat>{&fmt, 1u});
+    auto dispatch_once = [&]() noexcept {
+      static_cast<void>(dsl_bc.compress_batch(jobs));
+    };
+
+    psycles_bench::BenchCaseResult r;
+    r.kernel = std::string{name};
+    r.shape = std::to_string(scale) + "x256x256";
+    // BC6H uses set_block_size(64u); BC1/3/4/5/7 use set_block_size(128u).
+    r.block_size = fmt == VtTileFormat::bc6h ? 64u : 128u;
+    r.dispatch_size =
+        luisa::make_uint3(static_cast<luisa::uint>(total_blocks), 1u, 1u);
+    r.timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+    psycles_bench::run_profile_scope(device, stream, bench_opt, name, dispatch_once);
+    const std::uint64_t in_bytes = total_blocks * 16u;
+    const std::uint64_t out_bytes = static_cast<std::uint64_t>(phys_tiles) * tile_bytes;
+    const double gbps =
+        r.timing.median_ms > 0.0
+            ? static_cast<double>(in_bytes + out_bytes) / (r.timing.median_ms * 1.0e6)
+            : 0.0;
+    r.throughput =
+        r.timing.median_ms > 0.0
+            ? static_cast<double>(total_blocks) / (r.timing.median_ms * 1.0e3)
+            : 0.0;
+    r.unit = "Mblocks/s";
+    r.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+
+    const double first_q = measure_bc_encoded_quality(
+        device, stream, fmt, P, mix_rgba.data(), opaque_rgba.data(),
+        hdr_rgba.data(), dst.data());
+    const double last_q = measure_bc_encoded_quality(
+        device, stream, fmt, P, mix_rgba.data(), opaque_rgba.data(),
+        hdr_rgba.data(),
+        dst.data() + static_cast<std::size_t>(phys_tiles - 1u) * tile_bytes);
+    if (fmt == VtTileFormat::bc6h) {
+      LUISA_INFO("{}: {:.2f} Mblocks/s, {:.2f} GB/s, mean_rel_err(first/last)={:.5f}/{:.5f}",
+                 name, r.throughput, gbps, first_q, last_q);
+    } else {
+      LUISA_INFO("{}: {:.2f} Mblocks/s, {:.2f} GB/s, PSNR(first/last)={:.2f}/{:.2f} dB",
+                 name, r.throughput, gbps, first_q, last_q);
+    }
+    if (bench_opt.skip_verify) {
+      r.verified = false;
+      r.correctness = "PASS";
+    } else {
+      const bool ok =
+          (fmt == VtTileFormat::bc6h)
+              ? (first_q >= 0.0 && first_q < 0.05 && last_q >= 0.0 && last_q < 0.05)
+              : (first_q >= 38.0 && last_q >= 38.0);
+      r.verified = ok;
+      r.correctness = ok ? "PASS" : "FAIL";
+      if (!ok) { all_ok = false; }
+    }
+    results.push_back(std::move(r));
+  }
+
+  psycles_bench::print_bench_summary(results);
+  if (!bench_opt.json_path.empty() &&
+      !psycles_bench::write_bench_json(
+          bench_opt.json_path, device.backend_name(), device_name,
+          "psycles_luisa_vt_bc_tests", results)) {
+    std::cerr << "Failed to write benchmark JSON: " << bench_opt.json_path << '\n';
+    all_ok = false;
+  }
+  return all_ok ? 0 : 1;
 }
 
 } // namespace psycles::vt_bc_test

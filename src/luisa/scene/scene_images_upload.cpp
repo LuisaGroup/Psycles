@@ -7,6 +7,7 @@
 
 #include <psycles/compiler/cycles_nishita.h>
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_nishita.h>
 
 #include <algorithm>
@@ -787,7 +788,12 @@ bool upload_scene_images(SceneUploadBuildState &state,
                     sun_pixels.write(1u, make_float4(values.top_xyz, 1.0f));
                 };
             };
-        auto precompute_shader = data->device.compile(precompute_nishita);
+#ifdef PSYCLES_COST_MODEL_ENABLE
+        precompute_nishita.function()->set_name("nishita_sky_precompute");
+#endif
+        auto precompute_shader = data->device.compile(
+            precompute_nishita,
+            make_cost_model_option(data->device, "nishita_sky_precompute"));
         auto sun_output = data->device.create_buffer<luisa::float4>(2u);
         luisa::vector<luisa::float4> sun_readback(2u);
         const auto precompute =

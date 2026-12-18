@@ -5,6 +5,7 @@
 #include "path_kernel_primitive_material.h"
 
 #include <psycles/core/parallel.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_svm.h>
 
 #include <algorithm>
@@ -594,23 +595,44 @@ public:
               };
             };
 
+        if (fused_bucket_kernel.function()->name().empty()) {
+          fused_bucket_kernel.function()->set_name("surface_sort_fused_bucket");
+        }
+        if (fused_prefix_kernel.function()->name().empty()) {
+          fused_prefix_kernel.function()->set_name("surface_sort_fused_prefix");
+        }
+        if (fused_scatter_kernel.function()->name().empty()) {
+          fused_scatter_kernel.function()->set_name("surface_sort_fused_scatter");
+        }
+        if (fused_single_block_sort_kernel.function()->name().empty()) {
+          fused_single_block_sort_kernel.function()->set_name(
+              "surface_sort_fused_single_block");
+        }
         psycles::parallel_for(4u, [&](std::size_t idx) {
           switch (idx) {
             case 0u:
-              compiled->bucket =
-                  context.device.compile(fused_bucket_kernel, context.shader_option);
+              compiled->bucket = context.device.compile(
+                  fused_bucket_kernel,
+                  with_cost_model_option(context.device, context.shader_option,
+                                         "surface_sort_fused_bucket"));
               break;
             case 1u:
-              compiled->prefix =
-                  context.device.compile(fused_prefix_kernel, context.shader_option);
+              compiled->prefix = context.device.compile(
+                  fused_prefix_kernel,
+                  with_cost_model_option(context.device, context.shader_option,
+                                         "surface_sort_fused_prefix"));
               break;
             case 2u:
-              compiled->scatter =
-                  context.device.compile(fused_scatter_kernel, context.shader_option);
+              compiled->scatter = context.device.compile(
+                  fused_scatter_kernel,
+                  with_cost_model_option(context.device, context.shader_option,
+                                         "surface_sort_fused_scatter"));
               break;
             default:
               compiled->single_block_sort = context.device.compile(
-                  fused_single_block_sort_kernel, context.shader_option);
+                  fused_single_block_sort_kernel,
+                  with_cost_model_option(context.device, context.shader_option,
+                                         "surface_sort_fused_single_block"));
               break;
           }
         });
@@ -671,7 +693,9 @@ public:
           0u,
           high_bit,
           _domain.profile,
-          false};
+          false,
+          with_cost_model_option(context.device, context.shader_option,
+                                 "surface_sort_radix")};
     }
     LUISA_INFO("Psycles {} Handler: boundary={} keys={} "
                "partition_size={} composite_keys={} fused_partition={}.",
@@ -725,17 +749,34 @@ public:
           const auto rank = global_offsets.atomic(k).fetch_add(1u);
           indices_out.write(rank, indices_in.read(slot));
         };
+    if (clear_kernel.function()->name().empty()) {
+      clear_kernel.function()->set_name("surface_sort_bucket_clear");
+    }
+    if (hist_kernel.function()->name().empty()) {
+      hist_kernel.function()->set_name("surface_sort_bucket_hist");
+    }
+    if (scatter_kernel.function()->name().empty()) {
+      scatter_kernel.function()->set_name("surface_sort_bucket_scatter");
+    }
     psycles::parallel_for(3u, [&](std::size_t idx) {
       switch (idx) {
         case 0u:
-          _bucket_clear_shader = _device->compile(clear_kernel, _shader_option);
+          _bucket_clear_shader = _device->compile(
+              clear_kernel, with_cost_model_option(
+                                *_device, _shader_option,
+                                "surface_sort_bucket_clear"));
           break;
         case 1u:
-          _bucket_hist_shader = _device->compile(hist_kernel, _shader_option);
+          _bucket_hist_shader = _device->compile(
+              hist_kernel, with_cost_model_option(
+                                *_device, _shader_option,
+                                "surface_sort_bucket_hist"));
           break;
         default:
-          _bucket_scatter_shader =
-              _device->compile(scatter_kernel, _shader_option);
+          _bucket_scatter_shader = _device->compile(
+              scatter_kernel, with_cost_model_option(
+                                  *_device, _shader_option,
+                                  "surface_sort_bucket_scatter"));
           break;
       }
     });
@@ -933,7 +974,12 @@ public:
         out.write(i, make_uint2(slot, key));
       };
     };
-    _read_keys = context.device.compile(read, context.shader_option);
+    if (read.function()->name().empty()) {
+      read.function()->set_name("main_spatial_ray_sort_verify");
+    }
+    _read_keys = context.device.compile(
+        read, with_cost_model_option(context.device, context.shader_option,
+                                     "main_spatial_ray_sort_verify"));
     _read_keys.set_name("psycles_main_spatial_ray_sort_verify");
   }
 

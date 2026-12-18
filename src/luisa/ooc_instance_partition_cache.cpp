@@ -16,6 +16,7 @@
 
 #include "path_tracer_internal.h"
 
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/surface_ray.h>
 
 #include <luisa/core/logging.h>
@@ -2530,9 +2531,10 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
         auto &emplaced = self->_impl->collect_shader_cache.emplace_back(
             Impl::CollectShaderEntry{
                 .key = key,
-                .shader = ctx.device.compile(collect, ctx.shader_option),
-                .filter_shader =
-                    ctx.device.compile(filter_ready, ctx.shader_option)});
+                .shader = ctx.device.compile(
+                    collect, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_collect")),
+                .filter_shader = ctx.device.compile(
+                    filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_filter_ready"))});
         cached_collect = &emplaced.shader;
         cached_filter = &emplaced.filter_shader;
       }

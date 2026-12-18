@@ -1,3 +1,5 @@
+#include "psycles_kernel_bench_support.h"
+
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
@@ -612,9 +614,360 @@ struct ImageMetrics {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// WP2B-1 benchmark mode: 320x180 x 16 spp MNEE / SMS in srgb and hero_4 on
+// megakernel and wavefront_staged (exercising the spectral caustics queue).
+// ---------------------------------------------------------------------------
+
+namespace bench_detail {
+
+constexpr std::uint32_t kBenchWidth = 320u;
+constexpr std::uint32_t kBenchHeight = 180u;
+constexpr std::uint32_t kDefaultSpp = 16u;
+
+[[nodiscard]] c::SceneSnapshot make_bench_scene() {
+  c::SceneSnapshot scene;
+  scene.world_sampling = c::WorldSampling::none;
+  ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 7u;
+  const c::MaterialId world_mat{10u}, floor_mat{1u}, glass_mat{2u}, gold_mat{3u},
+      thin_film_mat{4u}, vol_mat{5u}, sss_mat{6u};
+  scene.materials.emplace(world_mat, make_world_material(0u));
+  scene.materials.emplace(
+      floor_mat, make_diffuse_material("Floor", {0.55f, 0.55f, 0.55f}, 1u));
+  scene.materials.emplace(
+      glass_mat,
+      make_glass_material("GlassDispersive", {0.98f, 0.99f, 1.0f}, 1.52f, 0.0f,
+                          15.0f, 2u));
+  scene.materials.emplace(
+      gold_mat,
+      make_glossy_material("GoldMirror", {0.96f, 0.78f, 0.42f}, 0.04f, 3u));
+  scene.materials.emplace(thin_film_mat,
+                          make_thin_film_material("ThinFilmDielectric", 4u));
+  scene.materials.emplace(
+      vol_mat, make_het_blackbody_volume_material("HetBlackbodyVol", 5u));
+  scene.materials.emplace(sss_mat, make_rw_sss_material("ChromaticSSS", 6u));
+  scene.world_shader = world_mat;
+
+  const c::GeometryId floor_geo{1u}, glass_geo{2u}, gold_geo{3u}, tf_geo{4u},
+      vol_geo{5u}, sss_geo{6u};
+  scene.geometries.emplace(floor_geo,
+                           make_receiver_plane(16.0f, 0.0f, floor_mat));
+  scene.geometries.emplace(
+      glass_geo,
+      make_smooth_uv_sphere({-0.9f, -0.3f, 0.52f}, 0.50f, 24u, 48u, glass_mat));
+  scene.geometries.emplace(
+      gold_geo, make_concave_cylinder_arc(0.9f, -0.2f, 0.75f, 1.45f, 0.0f,
+                                          0.65f, 48u, gold_mat));
+  scene.geometries.emplace(
+      tf_geo,
+      make_smooth_uv_sphere({0.0f, 0.25f, 0.34f}, 0.34f, 20u, 40u,
+                            thin_film_mat));
+  scene.geometries.emplace(vol_geo,
+                           make_box_mesh(0.50f, 0.50f, 0.50f, vol_mat));
+  scene.geometries.emplace(
+      sss_geo,
+      make_smooth_uv_sphere({1.15f, 1.10f, 0.55f}, 0.48f, 24u, 48u, sss_mat));
+
+  scene.instances.emplace(
+      c::InstanceId{1u},
+      c::InstanceDesc{.geometry = floor_geo,
+                      .is_caustics_receiver = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+  scene.instances.emplace(
+      c::InstanceId{2u},
+      c::InstanceDesc{.geometry = glass_geo,
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
+  scene.instances.emplace(
+      c::InstanceId{3u},
+      c::InstanceDesc{.geometry = gold_geo,
+                      .is_caustics_caster = true,
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
+  scene.instances.emplace(
+      c::InstanceId{4u},
+      c::InstanceDesc{.geometry = tf_geo, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
+  scene.instances.emplace(
+      c::InstanceId{5u},
+      c::InstanceDesc{.geometry = vol_geo,
+                      .transform = make_translation(-1.15f, 1.15f, 0.65f),
+                      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 4u}});
+  scene.instances.emplace(
+      c::InstanceId{6u},
+      c::InstanceDesc{.geometry = sss_geo, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 5u}});
+
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{.projection = c::CameraProjection::perspective,
+                    .transform = make_look_transform(
+                        {0.0f, -4.4f, 2.3f}, {0.0f, 0.2f, 0.45f},
+                        {0.0f, 0.0f, 1.0f}),
+                    .field_of_view = 0.78539816f,
+                    .horizontal_field_of_view = 0.78539816f,
+                    .sensor_fit = c::CameraSensorFit::vertical});
+  scene.active_camera = c::CameraId{1u};
+  scene.lights.emplace(
+      c::LightId{1u},
+      c::LightDesc{.name = "CausticPoint",
+                   .type = c::LightType::point,
+                   .transform = make_translation(0.05f, -2.1f, 2.2f),
+                   .color = {1.0f, 1.0f, 1.0f},
+                   .power = 120.0f,
+                   .size = 0.10f,
+                   .normalize = true,
+                   .is_sphere = true,
+                   .use_mis = true,
+                   .cast_shadow = true,
+                   .visibility_mask = c::all_ray_visibility,
+                   .is_caustics_light = true,
+                   .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 6u}});
+  return scene;
+}
+
+[[nodiscard]] c::RenderSettings make_bench_settings(
+    c::CausticsMethod caustics_method, c::SpectralMode spectral_mode) {
+  c::RenderSettings settings{.full_extent = {kBenchWidth, kBenchHeight},
+                             .seed = 4242u,
+                             .pixel_filter = c::PixelFilter::box,
+                             .filter_width = 1.0f};
+  settings.integrator.spectral_rendering =
+      (spectral_mode != c::SpectralMode::none);
+  settings.integrator.spectral_mode = spectral_mode;
+  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.sms_unbiased = true;
+  settings.integrator.sms_max_trials = 8u;
+  settings.integrator.max_bounces = 8u;
+  settings.integrator.diffuse_bounces = 4u;
+  settings.integrator.glossy_bounces = 8u;
+  settings.integrator.transmission_bounces = 8u;
+  settings.integrator.volume_bounces = 4u;
+  settings.integrator.transparent_max_bounces = 16u;
+  settings.integrator.reflective_caustics = true;
+  settings.integrator.refractive_caustics = true;
+  settings.integrator.sample_clamp_direct = 0.0f;
+  settings.integrator.sample_clamp_indirect = 0.0f;
+  settings.integrator.direct_light_sampling =
+      c::DirectLightSampling::multiple_importance_sampling;
+  settings.passes = {{.kind = c::PassKind::combined, .channels = 4u}};
+  return settings;
+}
+
+struct ConfigSpec {
+  const char *label;
+  b::LuisaPathScheduler scheduler;
+  c::CausticsMethod caustics;
+  c::SpectralMode spectral;
+  const char *cost_root;
+};
+
+[[nodiscard]] int run_benchmarks(Device &device, std::string_view backend,
+                                 const psycles_bench::BenchOptions &bench_opt) {
+  constexpr std::array<ConfigSpec, 8u> kConfigs{{
+      {"mnee_srgb_megakernel", b::LuisaPathScheduler::megakernel,
+       c::CausticsMethod::mnee, c::SpectralMode::none, "path_megakernel"},
+      {"mnee_hero4_megakernel", b::LuisaPathScheduler::megakernel,
+       c::CausticsMethod::mnee, c::SpectralMode::hero4, "path_megakernel"},
+      {"sms_srgb_megakernel", b::LuisaPathScheduler::megakernel,
+       c::CausticsMethod::sms, c::SpectralMode::none, "path_megakernel"},
+      {"sms_hero4_megakernel", b::LuisaPathScheduler::megakernel,
+       c::CausticsMethod::sms, c::SpectralMode::hero4, "path_megakernel"},
+      {"mnee_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+       c::CausticsMethod::mnee, c::SpectralMode::none, "path_wavefront_staged"},
+      {"mnee_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+       c::CausticsMethod::mnee, c::SpectralMode::hero4, "path_wavefront_staged"},
+      {"sms_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+       c::CausticsMethod::sms, c::SpectralMode::none, "path_wavefront_staged"},
+      {"sms_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+       c::CausticsMethod::sms, c::SpectralMode::hero4, "path_wavefront_staged"},
+  }};
+  constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero4_wavefront_staged
+  struct AliasSpec {
+    const char *name;
+    std::size_t config;
+  };
+  constexpr std::array<AliasSpec, 3u> kQueueAliases{{
+      {"caustics_queue_consumer", kCausticQueueConfig},
+      {"caustics_queue_clear_count", kCausticQueueConfig},
+      {"caustics_queue_clear_count_slot", kCausticQueueConfig},
+  }};
+
+  auto stream = device.create_stream();
+  const auto spp = bench_opt.scale != 0u ? bench_opt.scale : kDefaultSpp;
+  const auto scene = std::make_shared<c::SceneSnapshot>(make_bench_scene());
+  std::array<std::optional<psycles_bench::BenchCaseResult>, kConfigs.size()> cache;
+  bool all_ok = true;
+
+  const auto measure_config = [&](std::size_t idx) -> const psycles_bench::BenchCaseResult & {
+    if (cache[idx].has_value()) { return *cache[idx]; }
+    const auto &cfg = kConfigs[idx];
+    b::LuisaPathTracerOptions options{
+        .next_event_estimation = true,
+        .scheduler = cfg.scheduler,
+        .wavefront_frame_capacity =
+            std::max<std::uint32_t>(kBenchWidth * kBenchHeight * 4u, 4096u)};
+    b::LuisaPathTracerBackend renderer{Device{device.impl_shared()}, options};
+    auto compiled = renderer.compile_scene(*scene);
+    if (!compiled.ok()) {
+      for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
+      all_ok = false;
+      cache[idx] = psycles_bench::BenchCaseResult{.kernel = cfg.label,
+                                                  .correctness = "FAIL"};
+      return *cache[idx];
+    }
+    const auto settings = make_bench_settings(cfg.caustics, cfg.spectral);
+    auto session = renderer.create_session(*compiled.scene, settings);
+    if (!session) {
+      std::cerr << "Failed to create kitchen-sink session for " << cfg.label << '\n';
+      all_ok = false;
+      cache[idx] = psycles_bench::BenchCaseResult{.kernel = cfg.label,
+                                                  .correctness = "FAIL"};
+      return *cache[idx];
+    }
+
+    psycles::io::MemoryOutputSink sink;
+    std::optional<double> reference_sum;
+    bool render_ok = true;
+    bool verified_ok = true;
+    auto render_once = [&]() noexcept {
+      // LuisaRenderSession::reset() unconditionally rebuilds the volume
+      // majorant and background-sampling runtimes even when the kernel
+      // signature is unchanged, leaving the cached executor's captured
+      // buffer bindings pointing at freed buffers on heterogeneous-volume
+      // scenes. Re-submitting the unchanged camera clears the film and
+      // resets the sample counters while retaining live executor resources.
+      if (!session->update_camera(
+              scene->cameras.at(*scene->active_camera), settings)) {
+        render_ok = false;
+        return;
+      }
+      sink = psycles::io::MemoryOutputSink{};
+      render_ok = session->render_samples(
+          {.first = 0u, .count = spp, .offset = 0u, .total = spp}, sink);
+      if (!render_ok || bench_opt.skip_verify) { return; }
+      const auto *img = sink.find(c::PassKind::combined);
+      if (img == nullptr || img->channels < 4u ||
+          img->pixels.size() != static_cast<std::size_t>(kBenchWidth) * kBenchHeight * img->channels) {
+        verified_ok = false;
+        return;
+      }
+      const auto metrics = compute_metrics(img->pixels, kBenchWidth, kBenchHeight);
+      const double mean_luma = 0.2126 * metrics.mean[0] + 0.7152 * metrics.mean[1] +
+                               0.0722 * metrics.mean[2];
+      // Finite radiance, positive caustic/direct illumination above the 0.03
+      // ambient world, and no runaway fireflies. Unbiased SMS (unclamped
+      // manifold perturbations) legitimately focuses specular spikes above
+      // 500 luma on isolated receiver pixels.
+      const double max_luma_ceiling =
+          cfg.caustics == c::CausticsMethod::sms ? 5000.0 : 500.0;
+      if (metrics.nan_inf_count != 0u || !(mean_luma > 1.0e-4) ||
+          !(metrics.max_luma > 0.05) || !(metrics.max_luma < max_luma_ceiling)) {
+        std::cerr << cfg.label << " metric gate failed: nan_inf="
+                  << metrics.nan_inf_count << " mean_luma=" << mean_luma
+                  << " max_luma=" << metrics.max_luma << '\n';
+        verified_ok = false;
+        return;
+      }
+      double sum = 0.0;
+      for (std::size_t p = 0u; p < img->pixels.size(); p += img->channels) {
+        sum += static_cast<double>(img->pixels[p]) + img->pixels[p + 1u] +
+               img->pixels[p + 2u];
+      }
+      if (!reference_sum.has_value()) {
+        reference_sum = sum;
+      } else if (std::abs(sum - *reference_sum) > 2.0e-2 * std::max(1.0, std::abs(*reference_sum))) {
+        std::cerr << cfg.label << " checksum drift: sum=" << sum
+                  << " ref=" << *reference_sum << '\n';
+        verified_ok = false;
+      }
+    };
+
+    const auto timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, render_once);
+    if (!render_ok) {
+      std::cerr << "render_samples failed in " << cfg.label << '\n';
+      all_ok = false;
+      verified_ok = false;
+    }
+    psycles_bench::run_profile_scope(device, stream, bench_opt, cfg.label, render_once);
+    if (!render_ok) {
+      all_ok = false;
+      verified_ok = false;
+    }
+
+    psycles_bench::BenchCaseResult r{};
+    r.kernel = cfg.label;
+    r.shape = std::to_string(kBenchWidth) + "x" + std::to_string(kBenchHeight) + "x" +
+              std::to_string(spp);
+    r.block_size = cfg.scheduler == b::LuisaPathScheduler::megakernel
+                       ? 64u
+                       : options.wavefront_execution_block_size;
+    r.dispatch_size = cfg.scheduler == b::LuisaPathScheduler::megakernel
+                          ? luisa::uint3{(kBenchWidth + 7u) / 8u, (kBenchHeight + 7u) / 8u, 1u}
+                          : luisa::uint3{std::min<std::uint32_t>(
+                                             kBenchWidth * kBenchHeight * spp,
+                                             options.wavefront_frame_capacity),
+                                         1u, 1u};
+    r.timing = timing;
+    r.throughput = timing.median_ms > 0.0
+                       ? (static_cast<double>(kBenchWidth) * kBenchHeight * spp) /
+                             (timing.median_ms * 1.0e3)
+                       : 0.0;
+    r.unit = "Msamples/s";
+    r.verified = !bench_opt.skip_verify && verified_ok;
+    r.correctness = (bench_opt.skip_verify || verified_ok) ? "PASS" : "FAIL";
+    r.cost_model_path = psycles_bench::bench_cost_model_path(device, cfg.cost_root);
+    cache[idx] = std::move(r);
+    return *cache[idx];
+  };
+
+  std::vector<psycles_bench::BenchCaseResult> results;
+  for (std::size_t i = 0u; i < kConfigs.size(); ++i) {
+    if (!psycles_bench::bench_kernel_selected(bench_opt, kConfigs[i].label)) { continue; }
+    results.push_back(measure_config(i));
+  }
+  for (const auto &alias : kQueueAliases) {
+    if (!psycles_bench::bench_kernel_selected(bench_opt, alias.name)) { continue; }
+    auto r = measure_config(alias.config);
+    r.kernel = alias.name;
+    r.cost_model_path = psycles_bench::bench_cost_model_path(device, alias.name);
+    results.push_back(std::move(r));
+  }
+
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+    json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend, device.backend_name(),
+        "psycles_luisa_spectral_caustics_kitchen_sink_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to " << bench_opt.json_path << '\n';
+    }
+  }
+  const bool cases_passed = std::all_of(results.begin(), results.end(), [](const auto &r) {
+    return r.correctness == "PASS";
+  });
+  return all_ok && cases_passed && json_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+} // namespace bench_detail
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "mnee_srgb_megakernel\nmnee_hero4_megakernel\n"
+                 "sms_srgb_megakernel\nsms_hero4_megakernel\n"
+                 "mnee_srgb_wavefront_staged\nmnee_hero4_wavefront_staged\n"
+                 "sms_srgb_wavefront_staged\nsms_hero4_wavefront_staged\n"
+                 "caustics_queue_consumer\ncaustics_queue_clear_count\n"
+                 "caustics_queue_clear_count_slot\n";
+    return EXIT_SUCCESS;
+  }
+  if (bench_opt.enabled) {
+    const std::string backend = argc > 1 ? argv[1] : "fallback";
+    Context ctx{argv[0]};
+    Device device = ctx.create_device(backend);
+    return bench_detail::run_benchmarks(device, backend, bench_opt);
+  }
   try {
     const std::string backend = argc > 1 ? argv[1] : "fallback";
     Context ctx{argv[0]};

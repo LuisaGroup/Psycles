@@ -458,50 +458,66 @@ Float3 bsdf_microfacet_estimate_albedo(
     const auto reflection_weight = select(0.0f, 1.0f, reflection);
     const auto transmission_weight = select(0.0f, 1.0f, transmission);
     Float3 result = make_float3(0.0f);
-    Bool handled = false;
 
-    if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
-        $if (closure.param.fresnel_type ==
-             static_cast<std::uint32_t>(MicrofacetFresnel::generalized_schlick)) {
-            const auto fresnel = closure.load_generalized_schlick();
-            result = generalized_schlick_albedo(
-                kernel_globals, wi, closure.common.N, closure.param,
-                fresnel, reflection, transmission);
-            handled = true;
-        };
-    }
-    if (usage.has_fresnel(Usage::fresnel_dielectric)) {
-        $if ((!handled) &
-             (closure.param.fresnel_type ==
-              static_cast<std::uint32_t>(MicrofacetFresnel::dielectric)) &
-             (closure.param.ior > 1.0f)) {
-            const auto fresnel = dielectric_reflection_albedo(
-                kernel_globals, wi, closure.common.N, closure.param);
-            result = make_float3(fresnel * reflection_weight);
-            $if (closure_type::is_glass_microfacet(closure.common.type)) {
-                result += make_float3((1.0f - fresnel) * transmission_weight);
+    const bool has_thin_glass =
+        (usage.surface_closure_mask &
+         Usage::bit(CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID)) != 0ull;
+    const auto emit_fallback = [&]() noexcept {
+        if (has_thin_glass) {
+            $if (closure.common.type ==
+                 closure_type::type_thin_glass_transmission) {
+                result = make_float3(transmission_weight);
+            }
+            $else {
+                if (usage.has_fresnel(Usage::fresnel_dielectric |
+                                      Usage::fresnel_none |
+                                      Usage::fresnel_conductor |
+                                      Usage::fresnel_f82_tint)) {
+                    const auto fresnel = microfacet_fresnel(
+                        kernel_globals, closure, dot(wi, closure.common.N));
+                    result = fresnel.reflectance * reflection_weight +
+                             fresnel.transmittance * transmission_weight;
+                }
             };
-            handled = true;
-        };
-    }
-    if ((usage.surface_closure_mask &
-         Usage::bit(CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID)) != 0ull) {
-        $if ((!handled) &
-             (closure.common.type == closure_type::type_thin_glass_transmission)) {
-            result = make_float3(transmission_weight);
-            handled = true;
-        };
-    }
-
-    if (usage.has_fresnel(Usage::fresnel_dielectric | Usage::fresnel_none |
-                          Usage::fresnel_conductor | Usage::fresnel_f82_tint)) {
-        $if (!handled) {
+        } else if (usage.has_fresnel(Usage::fresnel_dielectric |
+                                     Usage::fresnel_none |
+                                     Usage::fresnel_conductor |
+                                     Usage::fresnel_f82_tint)) {
             const auto fresnel = microfacet_fresnel(
                 kernel_globals, closure, dot(wi, closure.common.N));
             result = fresnel.reflectance * reflection_weight +
                      fresnel.transmittance * transmission_weight;
-        };
-    }
+        }
+    };
+
+    // Dispatch directly on the Fresnel tag instead of a serial !handled chain.
+    $switch (closure.param.fresnel_type) {
+        if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
+            $case(static_cast<std::uint32_t>(
+                MicrofacetFresnel::generalized_schlick)) {
+                const auto fresnel = closure.load_generalized_schlick();
+                result = generalized_schlick_albedo(
+                    kernel_globals, wi, closure.common.N, closure.param,
+                    fresnel, reflection, transmission);
+            };
+        }
+        if (usage.has_fresnel(Usage::fresnel_dielectric)) {
+            $case(static_cast<std::uint32_t>(MicrofacetFresnel::dielectric)) {
+                $if (closure.param.ior > 1.0f) {
+                    const auto fresnel = dielectric_reflection_albedo(
+                        kernel_globals, wi, closure.common.N, closure.param);
+                    result = make_float3(fresnel * reflection_weight);
+                    $if (closure_type::is_glass_microfacet(
+                             closure.common.type)) {
+                        result +=
+                            make_float3((1.0f - fresnel) * transmission_weight);
+                    };
+                }
+                $else { emit_fallback(); };
+            };
+        }
+        $default { emit_fallback(); };
+    };
     return result;
 }
 
@@ -792,9 +808,10 @@ Float3 principled_coat_setup(
 
     Float3 layer_albedo = make_float3(0.0f);
     $if (setup_active) {
+        const auto alpha = clamp(square(roughness), 0.0f, 1.0f);
         MicrofacetParam microfacet{
-            .alpha_x = clamp(square(roughness), 0.0f, 1.0f),
-            .alpha_y = clamp(square(roughness), 0.0f, 1.0f),
+            .alpha_x = alpha,
+            .alpha_y = alpha,
             .ior = ior,
             .energy_scale = 1.0f,
             .fresnel_type =
@@ -951,9 +968,10 @@ void principled_transmission_setup(
         const auto adjusted_ior = select(ior, 1.0f / ior, backfacing);
         const auto adjusted_film_ior =
             select(thin_film_ior, thin_film_ior * adjusted_ior, backfacing);
+        const auto alpha = clamp(square(roughness), 0.0f, 1.0f);
         MicrofacetParam microfacet{
-            .alpha_x = clamp(square(roughness), 0.0f, 1.0f),
-            .alpha_y = clamp(square(roughness), 0.0f, 1.0f),
+            .alpha_x = alpha,
+            .alpha_y = alpha,
             .ior = adjusted_ior,
             .energy_scale = 1.0f,
             .fresnel_type = static_cast<std::uint32_t>(

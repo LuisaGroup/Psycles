@@ -5,6 +5,7 @@
 #include "virtual_texture_cache.h"
 #include "detail/vt_clear_dispatch.h"
 #include "virtual_texture_cache_prepack.h"
+#include "bench_virtual_texture_cache_support.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_camera.h>
@@ -3862,6 +3863,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
 } // namespace
 
 int main(int argc, char **argv) {
+  if (const int rc = psycles::luisa_backend::detail::vt_cache_bench::run_if_requested(argc, argv); rc >= 0) { return rc; }
   try {
     if (argc > 2 && std::string_view{argv[2]} == "bench_disk") {
       run_disk_layout_microbench(argc > 3 ? std::string_view{argv[3]} : "");

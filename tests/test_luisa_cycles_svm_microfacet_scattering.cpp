@@ -2,8 +2,10 @@
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_svm.h>
 
+#include "cycles_svm_microfacet.h"
 #include "cycles_svm_microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +13,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <luisa/luisa-compute.h>
 
@@ -462,11 +466,319 @@ public:
   return valid;
 }
 
+namespace mapping_bench = psycles::luisa_backend::cycles_sample_mapping;
+
+inline constexpr std::uint32_t bench_block_size = 256u;
+inline constexpr std::uint32_t bench_default_scale = 1048576u;
+inline constexpr std::uint32_t bench_output_stride = 8u;
+inline constexpr std::uint32_t bench_label_stride = 2u;
+
+[[nodiscard]] auto scattering_bench_kernel() {
+  return Kernel1D<Buffer<luisa::float4>, Buffer<std::uint32_t>, std::uint32_t>{
+      [](BufferFloat4 output, BufferUInt labels, UInt count) noexcept {
+        set_block_size(bench_block_size);
+        const UInt lane = dispatch_x();
+        $if(lane < count) {
+          std::size_t table_reads = 0u;
+          const ScatteringKernelGlobals kernel_globals{true, table_reads};
+          const Bool is_reference = lane == 0u;
+          const Float u = Float(lane % 1024u) * (1.0f / 1023.0f);
+          const Float v = Float((lane / 1024u) % 256u) * (1.0f / 255.0f);
+          const Float azimuth =
+              Float(lane % 512u) * (6.28318530718f / 512.0f);
+
+          const auto normal = normalize(make_float3(0.2f, -0.3f, 1.0f));
+          const auto tangent = normalize(make_float3(0.9f, 0.2f, -0.1f));
+          const auto basis =
+              mapping_bench::make_orthonormals_tangent(normal, tangent);
+          const auto reference_incoming =
+              normalize(make_float3(0.35f, -0.15f, 0.925f));
+          const auto reference_direct =
+              normalize(make_float3(0.4f, 0.1f, 0.91f));
+          const auto incoming = select(
+              reference_incoming,
+              normalize(make_float3(0.45f * cos(azimuth),
+                                    0.45f * sin(azimuth), 0.78f)),
+              !is_reference);
+          const auto direct = select(
+              reference_direct,
+              normalize(make_float3(0.5f * cos(azimuth + 0.7f),
+                                    0.5f * sin(azimuth + 0.7f), 0.72f)),
+              !is_reference);
+          const auto random = select(
+              make_float3(0.37f, 0.73f, 0.42f),
+              make_float3(0.05f + 0.90f * u, 0.05f + 0.90f * v,
+                          0.05f + 0.90f * (0.5f * (u + v))),
+              !is_reference);
+
+          // Isotropic (even lanes) / anisotropic (odd lanes) roughness sweep.
+          const Float swept_x = 0.04f + 0.86f * u;
+          const Float swept_y =
+              select(swept_x, 0.04f + 0.86f * v, (lane & 1u) != 0u);
+          const device_svm::MicrofacetClosure ggx{
+              .common = {.weight = make_float3(1.0f),
+                         .type = closure::type_microfacet_ggx,
+                         .sample_weight = 1.0f,
+                         .N = normal},
+              .param = {.alpha_x = select(swept_x, 0.22f, is_reference),
+                        .alpha_y = select(swept_y, 0.61f, is_reference),
+                        .ior = select(1.33f + 0.42f * v, 1.45f, is_reference),
+                        .energy_scale =
+                            select(1.0f + 0.25f * u, 1.17f, is_reference),
+                        .fresnel_type = select(
+                            static_cast<std::uint32_t>(
+                                device_svm::MicrofacetFresnel::dielectric),
+                            static_cast<std::uint32_t>(
+                                device_svm::MicrofacetFresnel::none),
+                            is_reference),
+                        .T = basis.tangent},
+              .generalized_schlick = empty_fresnel()};
+          const auto ggx_sample = detail::bsdf_microfacet_ggx_sample(
+              kernel_globals, ggx, normal, incoming, random);
+          const auto ggx_eval = detail::bsdf_microfacet_ggx_eval(
+              kernel_globals, ggx, incoming, direct);
+          const auto ggx_albedo = detail::bsdf_microfacet_estimate_albedo(
+              kernel_globals, ggx, incoming, true, false);
+
+          const device_svm::MicrofacetConductorClosure conductor{
+              .common = {.weight = make_float3(1.0f),
+                         .type = closure::type_microfacet_ggx,
+                         .sample_weight = 1.0f,
+                         .N = normal},
+              .param = {.alpha_x = select(swept_y, 0.25f, is_reference),
+                        .alpha_y = select(swept_x, 0.52f, is_reference),
+                        .ior = 1.45f,
+                        .energy_scale =
+                            select(1.0f + 0.20f * v, 1.11f, is_reference),
+                        .fresnel_type = static_cast<std::uint32_t>(
+                            device_svm::MicrofacetFresnel::conductor),
+                        .T = basis.tangent},
+              .conductor = {
+                  .thin_film = {.thickness = 0.0f, .ior = 1.4f},
+                  .ior = make_float3(0.3f, 0.8f, 1.2f),
+                  .extinction = make_float3(3.0f, 2.0f, 1.5f)}};
+          const auto conductor_random =
+              select(random, make_float3(0.21f, 0.83f, 0.5f), is_reference);
+          const auto conductor_sample = detail::bsdf_microfacet_ggx_sample(
+              kernel_globals, conductor, normal, incoming, conductor_random);
+          const auto conductor_eval = detail::bsdf_microfacet_ggx_eval(
+              kernel_globals, conductor, incoming, direct);
+
+          // Coalesced SoA output: consecutive lanes write consecutive float4
+          // slots (128 B per warp store) rather than 128 B-strided AoS records.
+          output.write(lane + 0u * count,
+                       make_float4(ggx_sample.wo, ggx_sample.pdf));
+          output.write(lane + 1u * count,
+                       make_float4(ggx_sample.value, ggx_sample.eta));
+          output.write(lane + 2u * count,
+                       make_float4(ggx_eval.value, ggx_eval.pdf));
+          output.write(lane + 3u * count,
+                       make_float4(ggx_albedo, ggx.param.energy_scale));
+          output.write(lane + 4u * count, make_float4(conductor_sample.wo,
+                                                      conductor_sample.pdf));
+          output.write(lane + 5u * count, make_float4(conductor_sample.value,
+                                                      conductor_sample.eta));
+          output.write(lane + 6u * count, make_float4(conductor_eval.value,
+                                                      conductor_eval.pdf));
+          output.write(lane + 7u * count,
+                       make_float4(ggx.param.alpha_x, ggx.param.alpha_y,
+                                   ggx.param.ior,
+                                   conductor.param.energy_scale));
+          labels.write(lane + 0u * count, ggx_sample.label);
+          labels.write(lane + 1u * count, conductor_sample.label);
+        };
+      }};
+}
+
+[[nodiscard]] bool all_finite(luisa::float4 v) noexcept {
+  return std::isfinite(v.x) && std::isfinite(v.y) &&
+         std::isfinite(v.z) && std::isfinite(v.w);
+}
+
+[[nodiscard]] bool microfacet_sample_valid(luisa::float4 wo_pdf,
+                                           luisa::float4 value_eta,
+                                           float energy_scale,
+                                           std::uint32_t label) noexcept {
+  if (label == closure::label_none) {
+    return true;
+  }
+  if (!(wo_pdf.w > 0.0f)) {
+    return false;
+  }
+  if ((label & closure::label_reflect) == 0u) {
+    return (label & closure::label_transmit) != 0u;
+  }
+  const float max_value =
+      std::max({value_eta.x, value_eta.y, value_eta.z, 0.0f});
+  return max_value <= energy_scale * wo_pdf.w * 1.01f + 1.0e-5f;
+}
+
+[[nodiscard]] bool verify_scattering_bench(
+    std::string_view backend, std::uint32_t scale,
+    const std::vector<luisa::float4> &actual,
+    const std::vector<std::uint32_t> &labels) noexcept {
+  // Lane 0 replays the authored GGX + Conductor Cycles probes from this test.
+  constexpr luisa::float4 expected_ggx_wo_pdf{
+      0.0441898704f, -0.799224615f, 0.599406004f, 0.48666808f};
+  constexpr luisa::float4 expected_ggx_value{
+      0.544672608f, 0.544672608f, 0.544672608f, 1.0f};
+  constexpr luisa::float4 expected_ggx_eval{
+      0.14115262f, 0.14115262f, 0.14115262f, 0.12210504f};
+  constexpr luisa::float4 expected_conductor_wo_pdf{
+      0.0538457632f, -0.923459888f, 0.379898429f, 0.322688937f};
+  constexpr luisa::float4 expected_conductor_value{
+      0.291490346f, 0.183629915f, 0.107035987f, 1.0f};
+  constexpr luisa::float4 expected_conductor_eval{
+      0.15349865f, 0.0964855254f, 0.0558495298f, 0.157260045f};
+  constexpr auto glossy_label = closure::label_reflect | closure::label_glossy;
+
+  const auto at = [&](std::uint32_t slot,
+                      std::uint32_t lane) -> const luisa::float4 & {
+    return actual[static_cast<std::size_t>(slot) * scale + lane];
+  };
+  const auto label_at = [&](std::uint32_t slot,
+                            std::uint32_t lane) -> std::uint32_t {
+    return labels[static_cast<std::size_t>(slot) * scale + lane];
+  };
+  const bool reference_ok =
+      is_near(at(0u, 0u), expected_ggx_wo_pdf) &&
+      is_near(at(1u, 0u), expected_ggx_value) &&
+      is_near(at(2u, 0u), expected_ggx_eval) &&
+      is_near(at(4u, 0u), expected_conductor_wo_pdf) &&
+      is_near(at(5u, 0u), expected_conductor_value) &&
+      is_near(at(6u, 0u), expected_conductor_eval) &&
+      label_at(0u, 0u) == glossy_label && label_at(1u, 0u) == glossy_label;
+  if (!reference_ok) {
+    std::cerr << "Cycles Microfacet benchmark reference lane mismatch on "
+              << backend << ": ggx_pdf=" << at(0u, 0u).w
+              << ", ggx_value=" << at(1u, 0u).x
+              << ", conductor_pdf=" << at(4u, 0u).w << '\n';
+    return false;
+  }
+  for (std::uint32_t lane = 0u; lane < scale; ++lane) {
+    for (std::uint32_t slot = 0u; slot < bench_output_stride; ++slot) {
+      if (!all_finite(at(slot, lane))) {
+        std::cerr << "Non-finite Microfacet benchmark output at lane " << lane
+                  << " slot " << slot << " on " << backend << '\n';
+        return false;
+      }
+    }
+    const auto &params = at(7u, lane);
+    const auto &albedo_scale = at(3u, lane);
+    if (!microfacet_sample_valid(at(0u, lane), at(1u, lane),
+                                 albedo_scale.w, label_at(0u, lane)) ||
+        !microfacet_sample_valid(at(4u, lane), at(5u, lane),
+                                 params.w, label_at(1u, lane)) ||
+        at(2u, lane).w < 0.0f || at(6u, lane).w < 0.0f ||
+        albedo_scale.x < 0.0f || albedo_scale.x > 1.001f ||
+        params.x < 0.04f || params.y < 0.04f) {
+      std::cerr << "Microfacet benchmark energy/PDF violation at lane "
+                << lane << " on " << backend
+                << ": ggx_pdf=" << at(0u, lane).w
+                << ", ggx_val=" << at(1u, lane).x
+                << ", albedo=" << albedo_scale.x
+                << ", scale=" << albedo_scale.w << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] bool run_benchmark(
+    std::string_view backend, char **argv,
+    const psycles_bench::BenchOptions &bench_opt) {
+  constexpr std::string_view name = "svm_microfacet_scatter";
+  if (!psycles_bench::bench_kernel_selected(bench_opt, name)) {
+    const std::vector<psycles_bench::BenchCaseResult> results{};
+    psycles_bench::print_bench_summary(results);
+    return bench_opt.json_path.empty() ||
+           psycles_bench::write_bench_json(
+               bench_opt.json_path, backend, "unknown",
+               "psycles_luisa_cycles_svm_microfacet_scattering_tests",
+               results);
+  }
+  const std::uint32_t scale =
+      bench_opt.scale != 0u ? bench_opt.scale : bench_default_scale;
+  Context context{argv[0]};
+  const auto names = context.backend_device_names(backend);
+  auto device = context.create_device(backend);
+  auto stream = device.create_stream();
+  auto output = device.create_buffer<luisa::float4>(
+      static_cast<std::size_t>(scale) * bench_output_stride);
+  auto labels = device.create_buffer<std::uint32_t>(
+      static_cast<std::size_t>(scale) * bench_label_stride);
+  auto kernel = scattering_bench_kernel();
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+  kernel.function()->set_name(name);
+#endif
+  auto shader = psycles_bench::compile_bench_kernel(device, name, kernel);
+  if (!shader.compile_ok()) {
+    std::cerr << "Failed to compile " << name << " on " << backend << '\n';
+    return false;
+  }
+
+  const auto dispatch = [&]() noexcept {
+    stream << shader(output, labels, scale).dispatch(scale);
+  };
+  const auto timing =
+      psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch);
+  psycles_bench::run_profile_scope(device, stream, bench_opt, name, dispatch);
+
+  std::vector<luisa::float4> actual(
+      static_cast<std::size_t>(scale) * bench_output_stride);
+  std::vector<std::uint32_t> actual_labels(
+      static_cast<std::size_t>(scale) * bench_label_stride);
+  stream << output.copy_to(luisa::span{actual})
+         << labels.copy_to(luisa::span{actual_labels}) << synchronize();
+  const bool ok =
+      verify_scattering_bench(backend, scale, actual, actual_labels);
+  const bool pass = bench_opt.skip_verify || ok;
+
+  psycles_bench::BenchCaseResult result{};
+  result.kernel = std::string{name};
+  result.shape = std::to_string(scale);
+  result.block_size = bench_block_size;
+  result.dispatch_size = luisa::uint3{scale, 1u, 1u};
+  result.timing = timing;
+  result.throughput = timing.median_ms > 0.0
+                          ? static_cast<double>(scale) /
+                                (timing.median_ms * 1.0e3)
+                          : 0.0;
+  result.unit = "Msamples/s";
+  result.verified = !bench_opt.skip_verify && ok;
+  result.correctness = pass ? "PASS" : "FAIL";
+  result.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+
+  std::vector<psycles_bench::BenchCaseResult> results{std::move(result)};
+  psycles_bench::print_bench_summary(results);
+  bool json_ok = true;
+  if (!bench_opt.json_path.empty()) {
+    json_ok = psycles_bench::write_bench_json(
+        bench_opt.json_path, backend,
+        names.empty() ? "unknown" : std::string{names.front()},
+        "psycles_luisa_cycles_svm_microfacet_scattering_tests", results);
+    if (!json_ok) {
+      std::cerr << "Failed to write benchmark JSON to "
+                << bench_opt.json_path << '\n';
+    }
+  }
+  return pass && json_ok;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+  const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+  if (bench_opt.list_only) {
+    std::cout << "svm_microfacet_scatter\n";
+    return EXIT_SUCCESS;
+  }
   const auto backend =
       std::string_view{argc > 1 ? argv[1] : "fallback"};
+  if (bench_opt.enabled) {
+    return run_benchmark(backend, argv, bench_opt) ? EXIT_SUCCESS
+                                                   : EXIT_FAILURE;
+  }
   return run(backend, argv, true) && run(backend, argv, false)
              ? EXIT_SUCCESS : EXIT_FAILURE;
 }

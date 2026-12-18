@@ -1,3 +1,4 @@
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_nishita.h>
 
 #include <array>
@@ -78,7 +79,13 @@ int main(int argc, char **argv) {
                 1u, make_float4(values.top_xyz, 1.0f));
         };
     };
-    auto precompute_shader = device.compile(precompute);
+#ifdef PSYCLES_COST_MODEL_ENABLE
+    precompute.function()->set_name("probe_nishita_precompute");
+#endif
+    auto precompute_shader = device.compile(
+        precompute,
+        psycles::luisa_backend::make_cost_model_option(
+            device, "probe_nishita_precompute"));
     stream
         << precompute_shader(
                sky,
@@ -161,7 +168,13 @@ int main(int argc, char **argv) {
             index,
             make_float4(rgb, 1.0f));
     };
-    auto evaluate_shader = device.compile(evaluate);
+#ifdef PSYCLES_COST_MODEL_ENABLE
+    evaluate.function()->set_name("probe_nishita_evaluate");
+#endif
+    auto evaluate_shader = device.compile(
+        evaluate,
+        psycles::luisa_backend::make_cost_model_option(
+            device, "probe_nishita_evaluate"));
     std::array<luisa::float4, directions.size()> values{};
     stream << direction_buffer.copy_from(
                   luisa::span{directions})

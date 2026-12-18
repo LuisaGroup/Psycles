@@ -24,32 +24,48 @@ using luisa::compute::Int;
 using luisa::compute::Int4;
 using luisa::compute::make_int4;
 
+// Device inputs are held as immutable SSA expressions rather than DSL Vars so
+// recording never spills them to local allocas inside the neighbor loops.
 struct RuntimeConfiguration {
     std::uint32_t dimensions;
-    UInt feature;
-    UInt metric;
-    Bool normalize;
+    Expr<std::uint32_t> feature;
+    Expr<std::uint32_t> metric;
+    Expr<bool> normalize;
 };
 
 struct FilteredRuntimeConfiguration {
     std::uint32_t dimensions;
-    UInt feature;
-    UInt metric;
-    Bool normalize;
+    Expr<std::uint32_t> feature;
+    Expr<std::uint32_t> metric;
+    Expr<bool> normalize;
     RuntimeFilterOptions filter;
 };
 
 template<typename ConfigurationType>
 struct Parameters {
     ConfigurationType configuration;
-    Float scale;
-    Float detail;
-    Float roughness;
-    Float lacunarity;
-    Float smoothness;
-    Float exponent;
-    Float randomness;
-    Float max_distance;
+    Expr<float> scale;
+    Expr<float> detail;
+    Expr<float> roughness;
+    Expr<float> lacunarity;
+    Expr<float> smoothness;
+    Expr<float> exponent;
+    Expr<float> randomness;
+    Expr<float> max_distance;
+
+    [[nodiscard]] Parameters
+    with_max_distance(Expr<float> value) const noexcept {
+        return Parameters{
+            .configuration = configuration,
+            .scale = scale,
+            .detail = detail,
+            .roughness = roughness,
+            .lacunarity = lacunarity,
+            .smoothness = smoothness,
+            .exponent = exponent,
+            .randomness = randomness,
+            .max_distance = value};
+    }
 };
 
 struct Octave {
@@ -127,8 +143,9 @@ is_distance_feature(const Configuration &configuration) noexcept {
            configuration.feature == compiler::VoronoiFeature::smooth_f1;
 }
 
-[[nodiscard]] Float4 input_coordinate(std::uint32_t dimensions, Float3 vector,
-                                      Float w) noexcept {
+[[nodiscard]] Float4 input_coordinate(std::uint32_t dimensions,
+                                      Expr<float3> vector,
+                                      Expr<float> w) noexcept {
     switch (dimensions) {
         case 1u:
             return make_float4(w, 0.0f, 0.0f, 0.0f);
@@ -143,7 +160,7 @@ is_distance_feature(const Configuration &configuration) noexcept {
 }
 
 [[nodiscard]] Float4 voronoi_position(std::uint32_t dimensions,
-                                      Float4 coordinate) noexcept {
+                                      Expr<float4> coordinate) noexcept {
     switch (dimensions) {
         case 1u:
             return make_float4(0.0f, 0.0f, 0.0f, coordinate.x);
@@ -159,9 +176,9 @@ is_distance_feature(const Configuration &configuration) noexcept {
     }
 }
 
-[[nodiscard]] Float component_sum(Float4 value,
+[[nodiscard]] Float component_sum(Expr<float4> value,
                                   std::uint32_t dimensions) noexcept {
-    auto result = value.x;
+    Float result = value.x;
     if (dimensions >= 2u) {
         result += value.y;
     }
@@ -174,9 +191,9 @@ is_distance_feature(const Configuration &configuration) noexcept {
     return result;
 }
 
-[[nodiscard]] Float component_max(Float4 value,
+[[nodiscard]] Float component_max(Expr<float4> value,
                                   std::uint32_t dimensions) noexcept {
-    auto result = value.x;
+    Float result = value.x;
     if (dimensions >= 2u) {
         result = max(result, value.y);
     }
@@ -189,34 +206,94 @@ is_distance_feature(const Configuration &configuration) noexcept {
     return result;
 }
 
-[[nodiscard]] Float distance_squared(Float4 a, Float4 b,
+[[nodiscard]] Float distance_squared(Expr<float4> a, Expr<float4> b,
                                      std::uint32_t dimensions) noexcept {
     const auto delta = a - b;
     return component_sum(delta * delta, dimensions);
 }
 
-template<typename ConfigurationType>
+enum class VoronoiMetricTag : std::uint32_t {
+    single = 0u,
+    euclidean =
+        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::euclidean) + 1u,
+    manhattan =
+        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::manhattan) + 1u,
+    chebychev =
+        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::chebychev) + 1u,
+    minkowski =
+        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::minkowski) + 1u,
+};
+
+// Hoists the Minkowski outer-root reciprocal (1 / exponent) once per octave
+// so the neighbor loop never recomputes a scalar division per cell.
+struct MinkowskiExponent {
+    Expr<float> value;
+    Expr<float> inverse;
+
+    [[nodiscard]] static MinkowskiExponent
+    make(Expr<float> exponent) noexcept {
+        return MinkowskiExponent{
+            .value = exponent,
+            .inverse = 1.0f / exponent};
+    }
+
+    [[nodiscard]] Float power(Expr<float> x) const noexcept {
+        return pow(x, value);
+    }
+
+    [[nodiscard]] Float root(Expr<float> sum) const noexcept {
+        return pow(sum, inverse);
+    }
+};
+
+[[nodiscard]] Float minkowski_power_sum(
+    Expr<float4> delta, std::uint32_t dimension_count,
+    const MinkowskiExponent &exponent) noexcept {
+    Float sum = exponent.power(delta.x);
+    if (dimension_count >= 2u) {
+        sum += exponent.power(delta.y);
+    }
+    if (dimension_count >= 3u) {
+        sum += exponent.power(delta.z);
+    }
+    if (dimension_count >= 4u) {
+        sum += exponent.power(delta.w);
+    }
+    return sum;
+}
+
+template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
+         typename ConfigurationType>
 [[nodiscard]] Float voronoi_distance(
-    Float4 a, Float4 b,
-    const Parameters<ConfigurationType> &parameters) noexcept {
+    Expr<float4> a, Expr<float4> b,
+    const Parameters<ConfigurationType> &parameters,
+    const MinkowskiExponent &exponent) noexcept {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto delta = abs(a - b);
     if (dimension_count == 1u) {
         return delta.x;
     }
-    const auto minkowski = [&] noexcept {
-        const auto powered = make_float4(
-            pow(delta.x, parameters.exponent),
-            pow(delta.y, parameters.exponent),
-            pow(delta.z, parameters.exponent),
-            pow(delta.w, parameters.exponent));
-        return pow(component_sum(powered, dimension_count),
-                   1.0f / parameters.exponent);
+    const auto euclidean = [&]() noexcept {
+        return sqrt(component_sum(delta * delta, dimension_count));
     };
-    if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
+    const auto minkowski = [&]() noexcept {
+        return exponent.root(
+            minkowski_power_sum(delta, dimension_count, exponent));
+    };
+    if constexpr (Metric != VoronoiMetricTag::single) {
+        if constexpr (Metric == VoronoiMetricTag::euclidean) {
+            return euclidean();
+        } else if constexpr (Metric == VoronoiMetricTag::manhattan) {
+            return component_sum(delta, dimension_count);
+        } else if constexpr (Metric == VoronoiMetricTag::chebychev) {
+            return component_max(delta, dimension_count);
+        } else {
+            return minkowski();
+        }
+    } else if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         switch (parameters.configuration.metric) {
             case compiler::VoronoiDistanceMetric::euclidean:
-                return sqrt(component_sum(delta * delta, dimension_count));
+                return euclidean();
             case compiler::VoronoiDistanceMetric::manhattan:
                 return component_sum(delta, dimension_count);
             case compiler::VoronoiDistanceMetric::chebychev:
@@ -240,7 +317,7 @@ template<typename ConfigurationType>
             return 0.0f;
         }
         if (mask == bit_euclidean) {
-            return sqrt(component_sum(delta * delta, dimension_count));
+            return euclidean();
         }
         if (mask == bit_manhattan) {
             return component_sum(delta, dimension_count);
@@ -256,7 +333,7 @@ template<typename ConfigurationType>
             if ((mask & bit_euclidean) != 0u) {
                 $case(static_cast<std::uint32_t>(
                     compiler::VoronoiDistanceMetric::euclidean)) {
-                    result = sqrt(component_sum(delta * delta, dimension_count));
+                    result = euclidean();
                 };
             }
             if ((mask & bit_manhattan) != 0u) {
@@ -288,7 +365,7 @@ template<typename ConfigurationType>
         $switch (parameters.configuration.metric) {
             $case(static_cast<std::uint32_t>(
                 compiler::VoronoiDistanceMetric::euclidean)) {
-                result = sqrt(component_sum(delta * delta, dimension_count));
+                result = euclidean();
             };
             $case(static_cast<std::uint32_t>(
                 compiler::VoronoiDistanceMetric::manhattan)) {
@@ -311,33 +388,41 @@ template<typename ConfigurationType>
     }
 }
 
-template<typename ConfigurationType>
-[[nodiscard]] Float
-voronoi_distance_bound(Float4 a, Float4 b,
-                       const Parameters<ConfigurationType> &parameters) noexcept {
+template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
+         typename ConfigurationType>
+[[nodiscard]] Float voronoi_distance_bound(
+    Expr<float4> a, Expr<float4> b,
+    const Parameters<ConfigurationType> &parameters,
+    const MinkowskiExponent &exponent) noexcept {
     const auto dimension_count = dimensions(parameters.configuration);
     if (dimension_count == 1u) {
         return abs(a.x - b.x);
     }
-    const auto minkowski_bound = [&] noexcept {
-        const auto delta = abs(a - b);
-        const auto powered = make_float4(
-            pow(delta.x, parameters.exponent),
-            pow(delta.y, parameters.exponent),
-            pow(delta.z, parameters.exponent),
-            pow(delta.w, parameters.exponent));
-        return component_sum(powered, dimension_count);
+    const auto delta = abs(a - b);
+    const auto euclidean_bound = [&]() noexcept {
+        return component_sum(delta * delta, dimension_count);
     };
-    if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
+    const auto minkowski_bound = [&]() noexcept {
+        return minkowski_power_sum(delta, dimension_count, exponent);
+    };
+    if constexpr (Metric != VoronoiMetricTag::single) {
+        if constexpr (Metric == VoronoiMetricTag::euclidean) {
+            return euclidean_bound();
+        } else if constexpr (Metric == VoronoiMetricTag::minkowski) {
+            return minkowski_bound();
+        } else {
+            return voronoi_distance<Metric>(a, b, parameters, exponent);
+        }
+    } else if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         if (parameters.configuration.metric !=
             compiler::VoronoiDistanceMetric::euclidean) {
             if (parameters.configuration.metric ==
                 compiler::VoronoiDistanceMetric::minkowski) {
                 return minkowski_bound();
             }
-            return voronoi_distance(a, b, parameters);
+            return voronoi_distance(a, b, parameters, exponent);
         }
-        return distance_squared(a, b, dimension_count);
+        return euclidean_bound();
     } else if constexpr (std::is_same_v<ConfigurationType,
                                         FilteredRuntimeConfiguration>) {
         constexpr auto bit_euclidean = 1u << static_cast<std::uint32_t>(
@@ -353,21 +438,20 @@ voronoi_distance_bound(Float4 a, Float4 b,
             return 0.0f;
         }
         if (mask == bit_euclidean) {
-            return distance_squared(a, b, dimension_count);
+            return euclidean_bound();
         }
         if (mask == bit_minkowski) {
             return minkowski_bound();
         }
         if ((mask & (bit_euclidean | bit_minkowski)) == 0u) {
-            return voronoi_distance(a, b, parameters);
+            return voronoi_distance(a, b, parameters, exponent);
         }
-        const auto delta = abs(a - b);
         Float result = 0.0f;
         $switch (parameters.configuration.metric) {
             if ((mask & bit_euclidean) != 0u) {
                 $case(static_cast<std::uint32_t>(
                     compiler::VoronoiDistanceMetric::euclidean)) {
-                    result = distance_squared(a, b, dimension_count);
+                    result = euclidean_bound();
                 };
             }
             if ((mask & bit_manhattan) != 0u) {
@@ -395,11 +479,11 @@ voronoi_distance_bound(Float4 a, Float4 b,
         };
         return result;
     } else {
-        Float result;
+        Float result = 0.0f;
         $if (parameters.configuration.metric ==
              static_cast<std::uint32_t>(
                  compiler::VoronoiDistanceMetric::euclidean)) {
-            result = distance_squared(a, b, dimension_count);
+            result = euclidean_bound();
         }
         $elif (parameters.configuration.metric ==
                static_cast<std::uint32_t>(
@@ -407,9 +491,81 @@ voronoi_distance_bound(Float4 a, Float4 b,
             result = minkowski_bound();
         }
         $else {
-            result = voronoi_distance(a, b, parameters);
+            result = voronoi_distance(a, b, parameters, exponent);
         };
         return result;
+    }
+}
+
+void assign_octave(Octave &destination, const Octave &source) noexcept {
+    destination.distance = source.distance;
+    destination.color = source.color;
+    destination.position = source.position;
+}
+
+// Filtered DirectJit shaders with multiple reachable metrics resolve the metric
+// once per octave rather than inside every neighbor cell. Unfiltered runtime
+// evaluation keeps one loop family per feature (Cycles' octave-loop contract).
+template<typename ConfigurationType, typename Function>
+[[nodiscard]] Octave dispatch_octave_metric(
+    const Parameters<ConfigurationType> &parameters,
+    Function &&function) noexcept {
+    if constexpr (std::is_same_v<ConfigurationType,
+                                 FilteredRuntimeConfiguration>) {
+        constexpr auto bit_euclidean = 1u << static_cast<std::uint32_t>(
+            compiler::VoronoiDistanceMetric::euclidean);
+        constexpr auto bit_manhattan = 1u << static_cast<std::uint32_t>(
+            compiler::VoronoiDistanceMetric::manhattan);
+        constexpr auto bit_chebychev = 1u << static_cast<std::uint32_t>(
+            compiler::VoronoiDistanceMetric::chebychev);
+        constexpr auto bit_minkowski = 1u << static_cast<std::uint32_t>(
+            compiler::VoronoiDistanceMetric::minkowski);
+        const auto mask = parameters.configuration.filter.metric_mask & 0xfu;
+        if (mask == 0u || std::has_single_bit(mask)) {
+            return function.template operator()<VoronoiMetricTag::single>();
+        }
+        Octave result;
+        $switch (parameters.configuration.metric) {
+            if ((mask & bit_euclidean) != 0u) {
+                $case(static_cast<std::uint32_t>(
+                    compiler::VoronoiDistanceMetric::euclidean)) {
+                    assign_octave(
+                        result, function.template
+                                    operator()<VoronoiMetricTag::euclidean>());
+                };
+            }
+            if ((mask & bit_manhattan) != 0u) {
+                $case(static_cast<std::uint32_t>(
+                    compiler::VoronoiDistanceMetric::manhattan)) {
+                    assign_octave(
+                        result, function.template
+                                    operator()<VoronoiMetricTag::manhattan>());
+                };
+            }
+            if ((mask & bit_chebychev) != 0u) {
+                $case(static_cast<std::uint32_t>(
+                    compiler::VoronoiDistanceMetric::chebychev)) {
+                    assign_octave(
+                        result, function.template
+                                    operator()<VoronoiMetricTag::chebychev>());
+                };
+            }
+            if ((mask & bit_minkowski) != 0u) {
+                $case(static_cast<std::uint32_t>(
+                    compiler::VoronoiDistanceMetric::minkowski)) {
+                    assign_octave(
+                        result, function.template
+                                    operator()<VoronoiMetricTag::minkowski>());
+                };
+            }
+            $default {
+                luisa::compute::dsl::unreachable(
+                    "invalid Cycles Voronoi distance metric");
+            };
+        };
+        return result;
+    } else {
+        return function.template operator()<VoronoiMetricTag::single>();
     }
 }
 
@@ -455,7 +611,7 @@ void for_each_offset(std::uint32_t dimensions, int radius,
     };
 }
 
-[[nodiscard]] Int4 floor_cell(Float4 coordinate) noexcept {
+[[nodiscard]] Int4 floor_cell(Expr<float4> coordinate) noexcept {
     return make_int4(cast<int>(coordinate.x), cast<int>(coordinate.y),
                      cast<int>(coordinate.z), cast<int>(coordinate.w));
 }
@@ -465,8 +621,9 @@ void for_each_offset(std::uint32_t dimensions, int radius,
                        cast<float>(cell.z), cast<float>(cell.w));
 }
 
-[[nodiscard]] Int4 pcg_hash(Int4 value, std::uint32_t dimensions) noexcept {
-    value = value * 1664525 + 1013904223;
+[[nodiscard]] Int4 pcg_hash(Expr<int4> cell,
+                            std::uint32_t dimensions) noexcept {
+    Int4 value = cell * 1664525 + 1013904223;
     if (dimensions == 2u) {
         value.x += value.y * 1664525;
         value.y += value.x * 1664525;
@@ -505,7 +662,8 @@ void for_each_offset(std::uint32_t dimensions, int radius,
     return value;
 }
 
-[[nodiscard]] Float4 point_hash(Int4 cell, std::uint32_t dimensions) noexcept {
+[[nodiscard]] Float4 point_hash(Expr<int4> cell,
+                                std::uint32_t dimensions) noexcept {
     const auto hash = pcg_hash(cell, dimensions);
     constexpr auto inverse_maximum = 1.0f / static_cast<float>(0x7fffffffu);
     return make_float4(cast<float>(hash.x), cast<float>(hash.y),
@@ -513,7 +671,7 @@ void for_each_offset(std::uint32_t dimensions, int radius,
            inverse_maximum;
 }
 
-[[nodiscard]] Float3 color_hash(Float4 cell_position, Int4 cell,
+[[nodiscard]] Float3 color_hash(Expr<float4> cell_position, Expr<int4> cell,
                                 std::uint32_t dimensions) noexcept {
     if (dimensions == 1u) {
         return cycles_noise::hash_float_to_color(cell_position.x);
@@ -527,9 +685,9 @@ void for_each_offset(std::uint32_t dimensions, int radius,
 
 template<typename ConfigurationType>
 [[nodiscard]] Float4 random_point(
-    Float4 cell_position, Int4 cell, Int4 offset,
+    Expr<float4> cell_position, Expr<int4> neighbor_cell,
+    Expr<float4> offset_float,
     const Parameters<ConfigurationType> &parameters) noexcept {
-    const auto offset_float = float_cell(offset);
     const auto dimension_count = dimensions(parameters.configuration);
     if (dimension_count == 1u) {
         return offset_float + make_float4(cycles_noise::hash_float(
@@ -537,35 +695,46 @@ template<typename ConfigurationType>
                                   parameters.randomness;
     }
     return offset_float +
-           point_hash(cell + offset, dimension_count) *
+           point_hash(neighbor_cell, dimension_count) *
                parameters.randomness;
+}
+
+template<typename ConfigurationType>
+[[nodiscard]] Float4 random_point(
+    Expr<float4> cell_position, Expr<int4> cell, Expr<int4> offset,
+    const Parameters<ConfigurationType> &parameters) noexcept {
+    return random_point(cell_position, cell + offset, float_cell(offset),
+                        parameters);
 }
 
 template<typename ConfigurationType>
 [[nodiscard]] Octave
 voronoi_f1(const Parameters<ConfigurationType> &parameters,
-           Float4 coordinate) noexcept {
+           Expr<float4> coordinate) noexcept {
+    return dispatch_octave_metric(
+        parameters, [&]<VoronoiMetricTag Metric>() noexcept -> Octave {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto cell_position = floor(coordinate);
     const auto local_position = coordinate - cell_position;
     const auto cell = floor_cell(cell_position);
+    const auto exponent = MinkowskiExponent::make(parameters.exponent);
     Float minimum_distance = std::numeric_limits<float>::max();
     Int4 target_offset = make_int4(0);
     Float4 target_position = make_float4(0.0f);
     for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
         const auto point_position =
             random_point(cell_position, cell, offset, parameters);
-        const auto distance_to_point =
-            voronoi_distance_bound(point_position, local_position, parameters);
-        $if (distance_to_point < minimum_distance) {
-            target_offset = offset;
-            minimum_distance = distance_to_point;
-            target_position = point_position;
-        };
+        const auto distance_to_point = voronoi_distance_bound<Metric>(
+            point_position, local_position, parameters, exponent);
+        const Bool better = distance_to_point < minimum_distance;
+        target_offset = select(target_offset, offset, better);
+        target_position = select(target_position, point_position, better);
+        minimum_distance =
+            luisa::compute::min(minimum_distance, distance_to_point);
     });
     Octave octave;
-    octave.distance =
-        voronoi_distance(target_position, local_position, parameters);
+    octave.distance = voronoi_distance<Metric>(
+        target_position, local_position, parameters, exponent);
     if (needs_color(parameters.configuration)) {
         octave.color = color_hash(cell_position + float_cell(target_offset),
                                   cell + target_offset, dimension_count);
@@ -576,16 +745,20 @@ voronoi_f1(const Parameters<ConfigurationType> &parameters,
                              target_position + cell_position);
     }
     return octave;
+        });
 }
 
 template<typename ConfigurationType>
 [[nodiscard]] Octave
 voronoi_f2(const Parameters<ConfigurationType> &parameters,
-           Float4 coordinate) noexcept {
+           Expr<float4> coordinate) noexcept {
+    return dispatch_octave_metric(
+        parameters, [&]<VoronoiMetricTag Metric>() noexcept -> Octave {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto cell_position = floor(coordinate);
     const auto local_position = coordinate - cell_position;
     const auto cell = floor_cell(cell_position);
+    const auto exponent = MinkowskiExponent::make(parameters.exponent);
     Float distance_f1 = std::numeric_limits<float>::max();
     Float distance_f2 = std::numeric_limits<float>::max();
     Int4 offset_f1 = make_int4(0);
@@ -595,23 +768,23 @@ voronoi_f2(const Parameters<ConfigurationType> &parameters,
     for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
         const auto point_position =
             random_point(cell_position, cell, offset, parameters);
-        const auto distance_to_point =
-            voronoi_distance(point_position, local_position, parameters);
-        $if (distance_to_point < distance_f1) {
-            distance_f2 = distance_f1;
-            distance_f1 = distance_to_point;
-            offset_f2 = offset_f1;
-            offset_f1 = offset;
-            position_f2 = position_f1;
-            position_f1 = point_position;
-        }
-        $else {
-            $if (distance_to_point < distance_f2) {
-                distance_f2 = distance_to_point;
-                offset_f2 = offset;
-                position_f2 = point_position;
-            };
-        };
+        const auto distance_to_point = voronoi_distance<Metric>(
+            point_position, local_position, parameters, exponent);
+        const Bool better_f1 = distance_to_point < distance_f1;
+        const Bool better_f2 = distance_to_point < distance_f2;
+        // A new F1 shifts the previous F1 into F2; otherwise F2 takes the
+        // candidate when it beats the previous F2.
+        distance_f2 = select(
+            luisa::compute::min(distance_f2, distance_to_point),
+            distance_f1, better_f1);
+        offset_f2 = select(select(offset_f2, offset, better_f2),
+                           offset_f1, better_f1);
+        position_f2 = select(select(position_f2, point_position, better_f2),
+                             position_f1, better_f1);
+        distance_f1 =
+            luisa::compute::min(distance_f1, distance_to_point);
+        offset_f1 = select(offset_f1, offset, better_f1);
+        position_f1 = select(position_f1, point_position, better_f1);
     });
     Octave octave;
     octave.distance = distance_f2;
@@ -624,39 +797,54 @@ voronoi_f2(const Parameters<ConfigurationType> &parameters,
             voronoi_position(dimension_count, position_f2 + cell_position);
     }
     return octave;
+        });
 }
 
 template<typename ConfigurationType>
 [[nodiscard]] Octave
 voronoi_smooth_f1(const Parameters<ConfigurationType> &parameters,
-                  Float4 coordinate) noexcept {
+                  Expr<float4> coordinate) noexcept {
+    return dispatch_octave_metric(
+        parameters, [&]<VoronoiMetricTag Metric>() noexcept -> Octave {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto cell_position = floor(coordinate);
     const auto local_position = coordinate - cell_position;
     const auto cell = floor_cell(cell_position);
+    const auto exponent = MinkowskiExponent::make(parameters.exponent);
+    // Callers guarantee smoothness != 0 and clamp it to [0, 0.5]; hoist both
+    // smoothness reciprocals out of the (2r+1)^d neighbor loop.
+    const auto half_inverse_smoothness = 0.5f / parameters.smoothness;
+    const auto inverse_correction_scale =
+        1.0f / (1.0f + 3.0f * parameters.smoothness);
     Float smooth_distance = 0.0f;
     Float3 smooth_color = make_float3(0.0f);
     Float4 smooth_position = make_float4(0.0f);
     Float h = -1.0f;
     for_each_offset(dimension_count, 2, [&](Int4 offset) noexcept {
-        const auto point_position =
-            random_point(cell_position, cell, offset, parameters);
-        const auto distance_to_point =
-            voronoi_distance(point_position, local_position, parameters);
+        const auto offset_float = float_cell(offset);
+        const auto neighbor_cell = cell + offset;
+        const auto point_position = random_point(
+            cell_position, neighbor_cell, offset_float, parameters);
+        const auto distance_to_point = voronoi_distance<Metric>(
+            point_position, local_position, parameters, exponent);
         h = select(smoothstep(0.0f, 1.0f,
-                              0.5f + 0.5f * (smooth_distance - distance_to_point) /
-                                         parameters.smoothness),
+                              0.5f + (smooth_distance - distance_to_point) *
+                                         half_inverse_smoothness),
                    1.0f, h == -1.0f);
-        auto correction = parameters.smoothness * h * (1.0f - h);
-        smooth_distance = lerp(smooth_distance, distance_to_point, h) - correction;
-        correction /= 1.0f + 3.0f * parameters.smoothness;
+        const auto correction = parameters.smoothness * h * (1.0f - h);
+        smooth_distance =
+            lerp(smooth_distance, distance_to_point, h) - correction;
+        const auto scaled_correction = correction * inverse_correction_scale;
         if (needs_color(parameters.configuration)) {
-            const auto cell_color = color_hash(cell_position + float_cell(offset),
-                                               cell + offset, dimension_count);
-            smooth_color = lerp(smooth_color, cell_color, h) - correction;
+            const auto cell_color =
+                color_hash(cell_position + offset_float, neighbor_cell,
+                           dimension_count);
+            smooth_color =
+                lerp(smooth_color, cell_color, h) - scaled_correction;
         }
         if (needs_position(parameters.configuration)) {
-            smooth_position = lerp(smooth_position, point_position, h) - correction;
+            smooth_position =
+                lerp(smooth_position, point_position, h) - scaled_correction;
         }
     });
     Octave octave;
@@ -670,18 +858,13 @@ voronoi_smooth_f1(const Parameters<ConfigurationType> &parameters,
                              cell_position + smooth_position);
     }
     return octave;
-}
-
-void assign_octave(Octave &destination, const Octave &source) noexcept {
-    destination.distance = source.distance;
-    destination.color = source.color;
-    destination.position = source.position;
+        });
 }
 
 template<typename ConfigurationType>
 [[nodiscard]] Octave
 evaluate_octave(const Parameters<ConfigurationType> &parameters,
-                Float4 coordinate) noexcept {
+                Expr<float4> coordinate) noexcept {
     if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         switch (parameters.configuration.feature) {
             case compiler::VoronoiFeature::f2:
@@ -807,7 +990,7 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
 template<typename ConfigurationType>
 [[nodiscard]] Float
 distance_to_edge(const Parameters<ConfigurationType> &parameters,
-                 Float4 coordinate) noexcept {
+                 Expr<float4> coordinate) noexcept {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto cell_position = floor(coordinate);
     const auto local_position = coordinate - cell_position;
@@ -829,10 +1012,10 @@ distance_to_edge(const Parameters<ConfigurationType> &parameters,
             random_point(cell_position, cell, offset, parameters) - local_position;
         const auto distance_to_point =
             component_sum(vector_to_point * vector_to_point, dimension_count);
-        $if (distance_to_point < minimum_distance) {
-            minimum_distance = distance_to_point;
-            vector_to_closest = vector_to_point;
-        };
+        const Bool better = distance_to_point < minimum_distance;
+        vector_to_closest = select(vector_to_closest, vector_to_point, better);
+        minimum_distance =
+            luisa::compute::min(minimum_distance, distance_to_point);
     });
     minimum_distance = std::numeric_limits<float>::max();
     for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
@@ -842,11 +1025,14 @@ distance_to_edge(const Parameters<ConfigurationType> &parameters,
         const auto perpendicular_squared =
             component_sum(perpendicular * perpendicular, dimension_count);
         $if (perpendicular_squared > 0.0001f) {
+            // Guarded by perpendicular_squared > 1e-4, so native rsqrt is
+            // strictly in-domain and replaces both sqrt and scalar division.
             const auto distance =
                 component_sum((vector_to_closest + vector_to_point) * perpendicular,
-                              dimension_count) /
-                (2.0f * sqrt(perpendicular_squared));
-            minimum_distance = min(minimum_distance, distance);
+                              dimension_count) *
+                (0.5f * rsqrt(perpendicular_squared));
+            minimum_distance =
+                luisa::compute::min(minimum_distance, distance);
         };
     });
     return minimum_distance;
@@ -870,7 +1056,7 @@ distance_to_edge(const Parameters<ConfigurationType> &parameters,
 template<typename ConfigurationType>
 [[nodiscard]] Float
 n_sphere_radius(const Parameters<ConfigurationType> &parameters,
-                Float4 coordinate) noexcept {
+                Expr<float4> coordinate) noexcept {
     const auto dimension_count = dimensions(parameters.configuration);
     const auto cell_position = floor(coordinate);
     const auto local_position = coordinate - cell_position;
@@ -882,11 +1068,10 @@ n_sphere_radius(const Parameters<ConfigurationType> &parameters,
         for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
             const auto point = random_point(cell_position, cell, offset, parameters);
             const auto distance = abs(point.x - local_position.x);
-            $if (distance < minimum_distance) {
-                minimum_distance = distance;
-                closest_point = point.x;
-                closest_offset = offset.x;
-            };
+            const Bool better = distance < minimum_distance;
+            closest_point = select(closest_point, point.x, better);
+            closest_offset = select(closest_offset, offset.x, better);
+            minimum_distance = min(minimum_distance, distance);
         });
         minimum_distance = std::numeric_limits<float>::max();
         Float closest_neighbor = 0.0f;
@@ -897,10 +1082,10 @@ n_sphere_radius(const Parameters<ConfigurationType> &parameters,
                 const auto point =
                     random_point(cell_position, cell, offset, parameters);
                 const auto distance = abs(closest_point - point.x);
-                $if (distance < minimum_distance) {
-                    minimum_distance = distance;
-                    closest_neighbor = point.x;
-                };
+                closest_neighbor = select(closest_neighbor, point.x,
+                                          distance < minimum_distance);
+                minimum_distance =
+                    luisa::compute::min(minimum_distance, distance);
             };
         });
         return abs(closest_neighbor - closest_point) * 0.5f;
@@ -912,11 +1097,11 @@ n_sphere_radius(const Parameters<ConfigurationType> &parameters,
         const auto point = random_point(cell_position, cell, offset, parameters);
         const auto squared =
             distance_squared(point, local_position, dimension_count);
-        $if (squared < minimum_distance_squared) {
-            minimum_distance_squared = squared;
-            closest_point = point;
-            closest_offset = offset;
-        };
+        const Bool better = squared < minimum_distance_squared;
+        closest_point = select(closest_point, point, better);
+        closest_offset = select(closest_offset, offset, better);
+        minimum_distance_squared =
+            luisa::compute::min(minimum_distance_squared, squared);
     });
     minimum_distance_squared = std::numeric_limits<float>::max();
     Float4 closest_neighbor = make_float4(0.0f);
@@ -926,10 +1111,10 @@ n_sphere_radius(const Parameters<ConfigurationType> &parameters,
             const auto point = random_point(cell_position, cell, offset, parameters);
             const auto squared =
                 distance_squared(closest_point, point, dimension_count);
-            $if (squared < minimum_distance_squared) {
-                minimum_distance_squared = squared;
-                closest_neighbor = point;
-            };
+            closest_neighbor = select(closest_neighbor, point,
+                                      squared < minimum_distance_squared);
+            minimum_distance_squared =
+                luisa::compute::min(minimum_distance_squared, squared);
         };
     });
     return sqrt(distance_squared(closest_neighbor, closest_point,
@@ -940,7 +1125,7 @@ n_sphere_radius(const Parameters<ConfigurationType> &parameters,
 template<typename ConfigurationType>
 [[nodiscard]] Octave
 fractal_distance_feature(const Parameters<ConfigurationType> &parameters,
-                         Float4 coordinate) noexcept {
+                         Expr<float4> coordinate) noexcept {
     if constexpr (std::is_same_v<ConfigurationType,
                                  FilteredRuntimeConfiguration>) {
         if (!parameters.configuration.filter.may_have_detail) {
@@ -965,6 +1150,7 @@ fractal_distance_feature(const Parameters<ConfigurationType> &parameters,
     Octave output;
     const auto zero_input =
         (parameters.detail == 0.0f) | (parameters.roughness == 0.0f);
+    const auto remainder = parameters.detail - floor(parameters.detail);
     const auto iterations = cast<luisa::uint>(ceil(parameters.detail)) + 1u;
     $for (iteration, iterations) {
         const auto octave = evaluate_octave(parameters, coordinate * frequency);
@@ -987,7 +1173,6 @@ fractal_distance_feature(const Parameters<ConfigurationType> &parameters,
             amplitude *= parameters.roughness;
         }
         $else {
-            const auto remainder = parameters.detail - floor(parameters.detail);
             $if (remainder != 0.0f) {
                 maximum_amplitude =
                     lerp(maximum_amplitude, maximum_amplitude + amplitude, remainder);
@@ -1007,7 +1192,7 @@ fractal_distance_feature(const Parameters<ConfigurationType> &parameters,
             };
         };
     };
-    const auto normalize = [&] noexcept {
+    const auto normalize = [&]() noexcept {
         output.distance /= maximum_amplitude * parameters.max_distance;
         if (needs_color(parameters.configuration)) {
             output.color /= maximum_amplitude;
@@ -1036,7 +1221,7 @@ fractal_distance_feature(const Parameters<ConfigurationType> &parameters,
 template<typename ConfigurationType>
 [[nodiscard]] Float
 fractal_distance_to_edge(const Parameters<ConfigurationType> &parameters,
-                         Float4 coordinate) noexcept {
+                         Expr<float4> coordinate) noexcept {
     if constexpr (std::is_same_v<ConfigurationType,
                                  FilteredRuntimeConfiguration>) {
         if (!parameters.configuration.filter.may_have_detail) {
@@ -1105,10 +1290,12 @@ fractal_distance_to_edge(const Parameters<ConfigurationType> &parameters,
 template<typename ConfigurationType>
 [[nodiscard]] Float maximum_distance(
     const Parameters<ConfigurationType> &parameters) noexcept {
-    auto result = 0.5f + 0.5f * parameters.randomness;
+    Float result = 0.5f + 0.5f * parameters.randomness;
     if (dimensions(parameters.configuration) > 1u) {
-        auto extent = make_float4(result);
-        result = voronoi_distance(make_float4(0.0f), extent, parameters);
+        const auto extent = make_float4(result);
+        const auto exponent = MinkowskiExponent::make(parameters.exponent);
+        result = voronoi_distance(
+            make_float4(0.0f), extent, parameters, exponent);
     }
     if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         if (parameters.configuration.feature == compiler::VoronoiFeature::f2) {
@@ -1158,8 +1345,9 @@ template<typename ConfigurationType>
         if (configuration.output != compiler::VoronoiOutput::distance) {
             return make_float4(0.0f);
         }
-        parameters.max_distance = 0.5f + 0.5f * parameters.randomness;
-        return make_float4(fractal_distance_to_edge(parameters, coordinate));
+        return make_float4(fractal_distance_to_edge(
+            parameters.with_max_distance(0.5f + 0.5f * parameters.randomness),
+            coordinate));
     }
     if (configuration.feature == compiler::VoronoiFeature::n_sphere_radius) {
         if (configuration.output != compiler::VoronoiOutput::radius) {
@@ -1171,8 +1359,8 @@ template<typename ConfigurationType>
         configuration.output == compiler::VoronoiOutput::radius) {
         return make_float4(0.0f);
     }
-    parameters.max_distance = maximum_distance(parameters);
-    const auto output = fractal_distance_feature(parameters, coordinate);
+    const auto output = fractal_distance_feature(
+        parameters.with_max_distance(maximum_distance(parameters)), coordinate);
     switch (configuration.output) {
         case compiler::VoronoiOutput::distance:
             return make_float4(output.distance);
@@ -1219,10 +1407,9 @@ evaluate_runtime_dimension(
     $switch (feature) {
         $case(static_cast<std::uint32_t>(
             compiler::VoronoiFeature::distance_to_edge)) {
-            parameters.max_distance =
-                0.5f + 0.5f * parameters.randomness;
-            result.color_distance.w =
-                fractal_distance_to_edge(parameters, coordinate);
+            result.color_distance.w = fractal_distance_to_edge(
+                parameters.with_max_distance(0.5f + 0.5f * parameters.randomness),
+                coordinate);
         };
         $case(static_cast<std::uint32_t>(
             compiler::VoronoiFeature::n_sphere_radius)) {
@@ -1234,9 +1421,9 @@ evaluate_runtime_dimension(
             // present in the base node mask. Valid SVM programs guarantee
             // that multidimensional Smooth F1/4D nodes request the bit.
             if constexpr (DimensionCount == 1u || VoronoiExtraEnabled) {
-                parameters.max_distance = maximum_distance(parameters);
-                const auto output =
-                    fractal_distance_feature(parameters, coordinate);
+                const auto output = fractal_distance_feature(
+                    parameters.with_max_distance(maximum_distance(parameters)),
+                    coordinate);
                 result.color_distance =
                     make_float4(output.color, output.distance);
                 result.position = output.position;
@@ -1298,21 +1485,22 @@ evaluate_runtime_dimension_filtered(
         (DimensionCount == 1u || VoronoiExtraEnabled);
 
     const auto emit_edge = [&]() noexcept {
-        if (filter.may_normalize) {
-            parameters.max_distance = 0.5f + 0.5f * parameters.randomness;
-        }
+        const auto edge_parameters =
+            filter.may_normalize
+                ? parameters.with_max_distance(0.5f + 0.5f * parameters.randomness)
+                : parameters;
         result.color_distance.w =
-            fractal_distance_to_edge(parameters, coordinate);
+            fractal_distance_to_edge(edge_parameters, coordinate);
     };
     const auto emit_radius = [&]() noexcept {
         result.radius = n_sphere_radius(parameters, coordinate);
     };
     const auto emit_dist = [&]() noexcept {
-        if (filter.may_normalize) {
-            parameters.max_distance = maximum_distance(parameters);
-        }
-        const auto output =
-            fractal_distance_feature(parameters, coordinate);
+        const auto dist_parameters =
+            filter.may_normalize
+                ? parameters.with_max_distance(maximum_distance(parameters))
+                : parameters;
+        const auto output = fractal_distance_feature(dist_parameters, coordinate);
         result.color_distance =
             make_float4(output.color, output.distance);
         if (filter.may_need_position) {

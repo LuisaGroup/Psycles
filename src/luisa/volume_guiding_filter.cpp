@@ -1,5 +1,6 @@
 #include "volume_guiding_filter.h"
 
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/volume_guiding.h>
 
 #include <array>
@@ -42,6 +43,44 @@ using FilterYKernel =
              std::uint32_t,
              std::uint32_t>;
 
+inline constexpr std::uint32_t filter_block_x = 32u;
+inline constexpr std::uint32_t filter_block_y = 4u;
+inline constexpr std::uint32_t x_tile_width =
+    filter_block_x + 2u * guiding::filter_radius;
+
+// The Y pass uses 256-thread (32x8) groups over a 32x18 halo tile. Storing
+// decoded RGB as float3 (no unused alpha lane) cuts shared memory to 13.5 KiB
+// per group: seven groups fit in Ada's 100 KiB SMEM carveout, reaching 48
+// warps/SM (100% occupancy) vs 28 warps/SM with 14 KiB float4 tiles.
+inline constexpr std::uint32_t y_block_x = 32u;
+inline constexpr std::uint32_t y_block_y = 8u;
+inline constexpr std::uint32_t y_tile_height =
+    y_block_y + 2u * guiding::filter_radius;
+inline constexpr std::uint32_t y_block_threads = y_block_x * y_block_y;
+inline constexpr std::uint32_t y_tile_texels = y_block_x * y_tile_height;
+static_assert((y_block_x & (y_block_x - 1u)) == 0u);
+static_assert(y_tile_texels > 2u * y_block_threads);
+static_assert(y_tile_texels <= 3u * y_block_threads);
+
+// Bit-exact branchless decode_rgbe: (rgbe >> 24) & 0x1f is in [0, 31], so the
+// unbiased exponent (e - 23) is in [-23, 8] and always normal in IEEE fp32.
+// Constructing 2^(e - 23) directly replaces the exp2 SFU op and rgbe != 0 branch.
+[[nodiscard]] luisa::compute::Float3 decode_rgbe_fast(
+    luisa::compute::Expr<luisa::uint> rgbe) noexcept {
+    const auto scale = luisa::compute::as<luisa::compute::Float>(
+        (((rgbe >> 24u) & 0x1fu) + 104u) << 23u);
+    const auto mag = luisa::compute::make_float3(
+        luisa::compute::cast<float>(rgbe & 0xffu),
+        luisa::compute::cast<float>((rgbe >> 8u) & 0xffu),
+        luisa::compute::cast<float>((rgbe >> 16u) & 0xffu)) *
+        scale;
+    auto bits = luisa::compute::as<luisa::compute::UInt3>(mag);
+    bits.x |= (rgbe & 0x80000000u);
+    bits.y |= (rgbe & 0x40000000u) << 1u;
+    bits.z |= (rgbe & 0x20000000u) << 2u;
+    return luisa::compute::as<luisa::compute::Float3>(bits);
+}
+
 [[nodiscard]] FilterXKernel make_filter_x() {
     const bool snapshot_optical_depth = use_epoch_optical_depth_diagnostic();
     FilterXKernel kernel =
@@ -49,71 +88,102 @@ using FilterYKernel =
            BufferUInt sample_count,
            BufferUInt intermediate,
            UInt width) noexcept {
-        set_block_size(8u, 8u, 1u);
-        const auto coordinate = dispatch_id().xy();
-        const auto pixel =
-            coordinate.y * width + coordinate.x;
-        if (snapshot_optical_depth) {
-            const auto slot = pixel * guiding::raw_pixel_stride + guiding::optical_depth_slot;
-            const auto depth = raw.read(slot);
-            // Only x,y accumulate terminal optical depth and count. The full
-            // image is drained here and the Gaussian taps read only RGB slots.
-            raw.write(slot, make_float4(depth.x, depth.y, depth.x, depth.y));
-        }
-        Float3 scatter = make_float3(0.0f);
-        Float3 transmit = make_float3(0.0f);
-        for (auto tap = 0u;
-             tap < guiding::filter_width;
-             ++tap) {
-            const auto neighbor_x =
-                cast<int>(coordinate.x) +
-                static_cast<int>(tap) -
-                static_cast<int>(
-                    guiding::filter_radius);
-            const auto inside =
-                (neighbor_x >= 0) &
-                (neighbor_x < cast<int>(width));
+        set_block_size(filter_block_x, filter_block_y, 1u);
+        // Pack (scatter.xyz, 1/count) and (transmit.xyz, 0) so each tap is
+        // two conflict-free 128-bit shared loads. 42 * 4 * 32 B = 5.25 KiB.
+        Shared<float4> tile_scatter{x_tile_width * filter_block_y};
+        Shared<float4> tile_transmit{x_tile_width * filter_block_y};
+
+        const auto total_pixels = sample_count.size();
+        const auto local_x = thread_x();
+        const auto local_y = thread_y();
+        const auto base_x = cast<int>(block_x() * filter_block_x) -
+                            static_cast<int>(guiding::filter_radius);
+        const auto base_y = cast<int>(block_y() * filter_block_y) +
+                            cast<int>(local_y);
+
+        const auto stage_texel = [&](Int global_x,
+                                     Int global_y,
+                                     UInt shared_index) noexcept {
+            const auto pixel =
+                cast<uint>(luisa::compute::max(global_y, 0)) * width +
+                cast<uint>(luisa::compute::max(global_x, 0));
+            const Bool inside =
+                (global_x >= 0) & (global_x < cast<int>(width)) &
+                (global_y >= 0) & (pixel < total_pixels);
             $if(inside) {
-                const auto neighbor =
-                    coordinate.y * width +
-                    cast<uint>(neighbor_x);
-                const auto weight =
-                    gaussian[tap] /
-                    cast<float>(
-                        sample_count.read(
-                            neighbor));
-                const auto raw_base =
-                    neighbor *
-                    guiding::
-                        raw_pixel_stride;
-                scatter +=
-                    raw.read(
-                           raw_base +
-                           guiding::
-                               raw_scatter_slot)
-                        .xyz() *
-                    weight;
-                transmit +=
-                    raw.read(
-                           raw_base +
-                           guiding::
-                               raw_transmit_slot)
-                        .xyz() *
-                    weight;
+                const auto count = sample_count.read(pixel);
+                // Hoist 1/count to once per staged texel. Keeping the raw
+                // reciprocal preserves the original count==0 -> +inf result.
+                const auto inv_count = 1.0f / cast<float>(count);
+                const auto raw_base = pixel * guiding::raw_pixel_stride;
+                tile_scatter.write(
+                    shared_index,
+                    make_float4(
+                        raw.read(raw_base + guiding::raw_scatter_slot).xyz(),
+                        inv_count));
+                tile_transmit.write(
+                    shared_index,
+                    make_float4(
+                        raw.read(raw_base + guiding::raw_transmit_slot).xyz(),
+                        0.0f));
+            } $else {
+                // Zero-padding matches skipped out-of-bounds taps without
+                // introducing 0 * inf NaNs when a neighbor has count == 0.
+                tile_scatter.write(shared_index, make_float4(0.0f));
+                tile_transmit.write(shared_index, make_float4(0.0f));
             };
-        }
-        const auto output_base =
-            pixel *
-            guiding::denoised_pixel_stride;
-        intermediate.write(
-            output_base +
-                guiding::denoised_scatter_slot,
-            guiding::encode_rgbe(scatter));
-        intermediate.write(
-            output_base +
-                guiding::denoised_transmit_slot,
-            guiding::encode_rgbe(transmit));
         };
+
+        // One warp per row: lanes 0..31 load columns [0, 32) and lanes 0..9
+        // load the remaining 10 columns. No integer div/mod is needed.
+        const auto shared_row = local_y * x_tile_width;
+        stage_texel(base_x + cast<int>(local_x),
+                    base_y,
+                    shared_row + local_x);
+        $if(local_x < 2u * guiding::filter_radius) {
+            stage_texel(base_x + cast<int>(local_x + filter_block_x),
+                        base_y,
+                        shared_row + local_x + filter_block_x);
+        };
+        sync_block();
+
+        const auto x = block_x() * filter_block_x + local_x;
+        const auto y = block_y() * filter_block_y + local_y;
+        const auto pixel = y * width + x;
+        $if((x < width) & (pixel < total_pixels)) {
+            if (snapshot_optical_depth) {
+                const auto slot =
+                    pixel * guiding::raw_pixel_stride + guiding::optical_depth_slot;
+                const auto depth = raw.read(slot);
+                // Only x,y accumulate terminal optical depth and count. The full
+                // image is drained here and the Gaussian taps read only RGB slots.
+                raw.write(slot, make_float4(depth.x, depth.y, depth.x, depth.y));
+            }
+            Float3 scatter = make_float3(0.0f);
+            Float3 transmit = make_float3(0.0f);
+            const auto shared_base = shared_row + local_x;
+            for (auto tap = 0u;
+                 tap < guiding::filter_width;
+                 ++tap) {
+                const auto s = tile_scatter.read(shared_base + tap);
+                const auto weight = gaussian[tap] * s.w;
+                scatter += s.xyz() * weight;
+                transmit +=
+                    tile_transmit.read(shared_base + tap).xyz() * weight;
+            }
+            const auto output_base = pixel * guiding::denoised_pixel_stride;
+            intermediate.write(
+                output_base + guiding::denoised_scatter_slot,
+                guiding::encode_rgbe(scatter));
+            intermediate.write(
+                output_base + guiding::denoised_transmit_slot,
+                guiding::encode_rgbe(transmit));
+        };
+    };
+#ifdef PSYCLES_COST_MODEL_ENABLE
+    kernel.function()->set_name("volume_guiding_filter_x");
+#endif
     return kernel;
 }
 
@@ -123,60 +193,77 @@ using FilterYKernel =
            BufferUInt denoised,
            UInt width,
            UInt height) noexcept {
-        set_block_size(8u, 8u, 1u);
-        const auto coordinate = dispatch_id().xy();
-        const auto pixel =
-            coordinate.y * width + coordinate.x;
-        Float3 scatter = make_float3(0.0f);
-        Float3 transmit = make_float3(0.0f);
-        for (auto tap = 0u;
-             tap < guiding::filter_width;
-             ++tap) {
-            const auto neighbor_y =
-                cast<int>(coordinate.y) +
-                static_cast<int>(tap) -
-                static_cast<int>(
-                    guiding::filter_radius);
-            const auto inside =
-                (neighbor_y >= 0) &
-                (neighbor_y < cast<int>(height));
-            $if(inside) {
-                const auto neighbor =
-                    cast<uint>(neighbor_y) *
-                        width +
-                    coordinate.x;
+        set_block_size(y_block_x, y_block_y, 1u);
+        // Decode each staged texel once instead of 22 RGBE decodes per pixel.
+        // 32 * 18 * 24 B = 13.5 KiB, well below the 32 KiB HLSL floor.
+        Shared<float3> tile_scatter{y_tile_texels};
+        Shared<float3> tile_transmit{y_tile_texels};
+
+        const auto local_x = thread_x();
+        const auto local_y = thread_y();
+        const auto x = block_x() * y_block_x + local_x;
+        const auto base_y = cast<int>(block_y() * y_block_y) -
+                            static_cast<int>(guiding::filter_radius);
+
+        // Flat 1D staging: 576 texels / 256 threads = two full batches plus a
+        // 64-texel tail (rows 16..17) handled uniformly by warps 0 and 1.
+        // Consecutive lanes always read consecutive pixels (128 B per warp).
+        const auto stage_texel = [&](UInt shared_index) noexcept {
+            const auto global_y =
+                base_y + cast<int>(shared_index / y_block_x);
+            $if((x < width) & (global_y >= 0) &
+                (global_y < cast<int>(height))) {
                 const auto input_base =
-                    neighbor *
-                    guiding::
-                        denoised_pixel_stride;
-                scatter +=
-                    guiding::decode_rgbe(
-                        intermediate.read(
-                            input_base +
-                            guiding::
-                                denoised_scatter_slot)) *
-                    gaussian[tap];
-                transmit +=
-                    guiding::decode_rgbe(
-                        intermediate.read(
-                            input_base +
-                            guiding::
-                                denoised_transmit_slot)) *
-                    gaussian[tap];
+                    (cast<uint>(global_y) * width + x) *
+                    guiding::denoised_pixel_stride;
+                tile_scatter.write(
+                    shared_index,
+                    decode_rgbe_fast(intermediate.read(
+                        input_base + guiding::denoised_scatter_slot)));
+                tile_transmit.write(
+                    shared_index,
+                    decode_rgbe_fast(intermediate.read(
+                        input_base + guiding::denoised_transmit_slot)));
+            } $else {
+                tile_scatter.write(shared_index, make_float3(0.0f));
+                tile_transmit.write(shared_index, make_float3(0.0f));
             };
-        }
-        const auto output_base =
-            pixel *
-            guiding::denoised_pixel_stride;
-        denoised.write(
-            output_base +
-                guiding::denoised_scatter_slot,
-            guiding::encode_rgbe(abs(scatter)));
-        denoised.write(
-            output_base +
-                guiding::denoised_transmit_slot,
-            guiding::encode_rgbe(abs(transmit)));
         };
+
+        const auto tid = local_y * y_block_x + local_x;
+        stage_texel(tid);
+        stage_texel(tid + y_block_threads);
+        $if(tid < y_tile_texels - 2u * y_block_threads) {
+            stage_texel(tid + 2u * y_block_threads);
+        };
+        sync_block();
+
+        const auto y = block_y() * y_block_y + local_y;
+        $if((x < width) & (y < height)) {
+            Float3 scatter = make_float3(0.0f);
+            Float3 transmit = make_float3(0.0f);
+            const auto shared_base = local_y * y_block_x + local_x;
+            for (auto tap = 0u;
+                 tap < guiding::filter_width;
+                 ++tap) {
+                const auto s = shared_base + tap * y_block_x;
+                const auto weight = gaussian[tap];
+                scatter += tile_scatter.read(s) * weight;
+                transmit += tile_transmit.read(s) * weight;
+            }
+            const auto output_base =
+                (y * width + x) * guiding::denoised_pixel_stride;
+            denoised.write(
+                output_base + guiding::denoised_scatter_slot,
+                guiding::encode_rgbe(abs(scatter)));
+            denoised.write(
+                output_base + guiding::denoised_transmit_slot,
+                guiding::encode_rgbe(abs(transmit)));
+        };
+    };
+#ifdef PSYCLES_COST_MODEL_ENABLE
+    kernel.function()->set_name("volume_guiding_filter_y");
+#endif
     return kernel;
 }
 
@@ -187,19 +274,25 @@ VolumeGuidingFilter::VolumeGuidingFilter(
     : _filter_x{
           device.compile(
               make_filter_x(),
-              ShaderOption{
-                  .enable_cache = true,
-                  // The guide is an approximate proposal distribution. Its
-                  // RGBE records have no bit-exact transport contract, so
-                  // serializing IEEE operation order here would spend GPU
-                  // throughput solely to preserve last-bit test fixtures.
-                  .enable_fast_math = true})},
+              with_cost_model_option(
+                  device,
+                  ShaderOption{
+                      .enable_cache = true,
+                      // The guide is an approximate proposal distribution. Its
+                      // RGBE records have no bit-exact transport contract, so
+                      // serializing IEEE operation order here would spend GPU
+                      // throughput solely to preserve last-bit test fixtures.
+                      .enable_fast_math = true},
+                  "volume_guiding_filter_x"))},
       _filter_y{
           device.compile(
               make_filter_y(),
-              ShaderOption{
-                  .enable_cache = true,
-                  .enable_fast_math = true})} {}
+              with_cost_model_option(
+                  device,
+                  ShaderOption{
+                      .enable_cache = true,
+                      .enable_fast_math = true},
+                  "volume_guiding_filter_y"))} {}
 
 void VolumeGuidingFilter::dispatch(
     Stream &stream,
@@ -209,17 +302,30 @@ void VolumeGuidingFilter::dispatch(
     const Buffer<luisa::uint> &denoised,
     std::uint32_t width,
     std::uint32_t height) const {
+    if (width == 0u || height == 0u) {
+        return;
+    }
+    // LuisaCompute's DXIL/SPIR-V prologue early-returns threads outside
+    // dispatch_size. Round each launch up to whole 32x4 (X) / 32x8 (Y) tiles
+    // so every lane participates in cooperative shared staging and
+    // sync_block(); internal guards suppress writes past (width, height).
+    const auto dispatch_width =
+        (width + filter_block_x - 1u) / filter_block_x * filter_block_x;
+    const auto dispatch_height_x =
+        (height + filter_block_y - 1u) / filter_block_y * filter_block_y;
+    const auto dispatch_height_y =
+        (height + y_block_y - 1u) / y_block_y * y_block_y;
     stream
         << _filter_x(raw,
                      sample_count,
                      intermediate,
                      width)
-               .dispatch(width, height)
+               .dispatch(dispatch_width, dispatch_height_x)
         << _filter_y(intermediate,
                      denoised,
                      width,
                      height)
-               .dispatch(width, height);
+               .dispatch(dispatch_width, dispatch_height_y);
 }
 
 }// namespace psycles::luisa_backend::detail

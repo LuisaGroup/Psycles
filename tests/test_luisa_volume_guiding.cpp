@@ -1,13 +1,18 @@
 #include "../src/luisa/volume_guiding_filter.h"
+#include "psycles_kernel_bench_support.h"
 
 #include <psycles/luisa/volume_guiding.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <luisa/luisa-compute.h>
 
@@ -47,13 +52,474 @@ void fail(std::string_view backend,
     std::exit(EXIT_FAILURE);
 }
 
+inline constexpr std::array bench_gaussian{
+    0.0012273699895602f, 0.0084674212370284f, 0.0379843612914121f,
+    0.1108921888487800f, 0.2108379677336155f, 0.2611813817992076f,
+    0.2108379677336155f, 0.1108921888487800f, 0.0379843612914121f,
+    0.0084674212370284f, 0.0012273699895602f};
+
+inline constexpr std::uint32_t bench_block_x = 32u;
+inline constexpr std::uint32_t bench_block_y = 4u;
+inline constexpr std::uint32_t bench_x_tile_width =
+    bench_block_x + 2u * guiding::filter_radius;
+inline constexpr std::uint32_t bench_y_block_x = 32u;
+inline constexpr std::uint32_t bench_y_block_y = 8u;
+inline constexpr std::uint32_t bench_y_tile_height =
+    bench_y_block_y + 2u * guiding::filter_radius;
+inline constexpr std::uint32_t bench_y_block_threads =
+    bench_y_block_x * bench_y_block_y;
+inline constexpr std::uint32_t bench_y_tile_texels =
+    bench_y_block_x * bench_y_tile_height;
+
+[[nodiscard]] Float3 decode_rgbe_fast(Expr<luisa::uint> rgbe) noexcept {
+    const auto scale = as<Float>((((rgbe >> 24u) & 0x1fu) + 104u) << 23u);
+    const auto mag = make_float3(
+        cast<float>(rgbe & 0xffu),
+        cast<float>((rgbe >> 8u) & 0xffu),
+        cast<float>((rgbe >> 16u) & 0xffu)) *
+        scale;
+    auto bits = as<UInt3>(mag);
+    bits.x |= (rgbe & 0x80000000u);
+    bits.y |= (rgbe & 0x40000000u) << 1u;
+    bits.z |= (rgbe & 0x20000000u) << 2u;
+    return as<Float3>(bits);
+}
+
+// Standalone pass kernels matching src/luisa/volume_guiding_filter.cpp.
+// VolumeGuidingFilter::dispatch() submits X+Y together without exposing
+// individual pass handles, so per-pass GPU timings use identical standalone
+// kernels while VolumeGuidingFilter itself emits the canonical cost models.
+[[nodiscard]] Kernel2D<Buffer<luisa::float4>,
+                       Buffer<luisa::uint>,
+                       Buffer<luisa::uint>,
+                       std::uint32_t>
+make_bench_filter_x() {
+    auto kernel = Kernel2D{[](BufferFloat4 raw,
+                              BufferUInt sample_count,
+                              BufferUInt intermediate,
+                              UInt width) noexcept {
+        set_block_size(bench_block_x, bench_block_y, 1u);
+        Shared<float4> tile_scatter{bench_x_tile_width * bench_block_y};
+        Shared<float4> tile_transmit{bench_x_tile_width * bench_block_y};
+
+        const auto total_pixels = sample_count.size();
+        const auto local_x = thread_x();
+        const auto local_y = thread_y();
+        const auto base_x = cast<int>(block_x() * bench_block_x) -
+                            static_cast<int>(guiding::filter_radius);
+        const auto base_y = cast<int>(block_y() * bench_block_y) +
+                            cast<int>(local_y);
+
+        const auto stage_texel = [&](Int global_x,
+                                     Int global_y,
+                                     UInt shared_index) noexcept {
+            const auto pixel =
+                cast<uint>(luisa::compute::max(global_y, 0)) * width +
+                cast<uint>(luisa::compute::max(global_x, 0));
+            const Bool inside =
+                (global_x >= 0) & (global_x < cast<int>(width)) &
+                (global_y >= 0) & (pixel < total_pixels);
+            $if(inside) {
+                const auto inv_count =
+                    1.0f / cast<float>(sample_count.read(pixel));
+                const auto raw_base = pixel * guiding::raw_pixel_stride;
+                tile_scatter.write(
+                    shared_index,
+                    make_float4(
+                        raw.read(raw_base + guiding::raw_scatter_slot).xyz(),
+                        inv_count));
+                tile_transmit.write(
+                    shared_index,
+                    make_float4(
+                        raw.read(raw_base + guiding::raw_transmit_slot).xyz(),
+                        0.0f));
+            } $else {
+                tile_scatter.write(shared_index, make_float4(0.0f));
+                tile_transmit.write(shared_index, make_float4(0.0f));
+            };
+        };
+
+        const auto shared_row = local_y * bench_x_tile_width;
+        stage_texel(base_x + cast<int>(local_x),
+                    base_y,
+                    shared_row + local_x);
+        $if(local_x < 2u * guiding::filter_radius) {
+            stage_texel(base_x + cast<int>(local_x + bench_block_x),
+                        base_y,
+                        shared_row + local_x + bench_block_x);
+        };
+        sync_block();
+
+        const auto x = block_x() * bench_block_x + local_x;
+        const auto y = block_y() * bench_block_y + local_y;
+        const auto pixel = y * width + x;
+        $if((x < width) & (pixel < total_pixels)) {
+            Float3 scatter = make_float3(0.0f);
+            Float3 transmit = make_float3(0.0f);
+            const auto shared_base = shared_row + local_x;
+            for (auto tap = 0u; tap < guiding::filter_width; ++tap) {
+                const auto s = tile_scatter.read(shared_base + tap);
+                const auto weight = bench_gaussian[tap] * s.w;
+                scatter += s.xyz() * weight;
+                transmit += tile_transmit.read(shared_base + tap).xyz() * weight;
+            }
+            const auto output_base = pixel * guiding::denoised_pixel_stride;
+            intermediate.write(output_base + guiding::denoised_scatter_slot,
+                               guiding::encode_rgbe(scatter));
+            intermediate.write(output_base + guiding::denoised_transmit_slot,
+                               guiding::encode_rgbe(transmit));
+        };
+    }};
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+    kernel.function()->set_name("volume_guiding_filter_x");
+#endif
+    return kernel;
+}
+
+[[nodiscard]] Kernel2D<Buffer<luisa::uint>,
+                       Buffer<luisa::uint>,
+                       std::uint32_t,
+                       std::uint32_t>
+make_bench_filter_y() {
+    auto kernel = Kernel2D{[](BufferUInt intermediate,
+                              BufferUInt denoised,
+                              UInt width,
+                              UInt height) noexcept {
+        set_block_size(bench_y_block_x, bench_y_block_y, 1u);
+        Shared<float3> tile_scatter{bench_y_tile_texels};
+        Shared<float3> tile_transmit{bench_y_tile_texels};
+
+        const auto local_x = thread_x();
+        const auto local_y = thread_y();
+        const auto x = block_x() * bench_y_block_x + local_x;
+        const auto base_y = cast<int>(block_y() * bench_y_block_y) -
+                            static_cast<int>(guiding::filter_radius);
+
+        const auto stage_texel = [&](UInt shared_index) noexcept {
+            const auto global_y =
+                base_y + cast<int>(shared_index / bench_y_block_x);
+            $if((x < width) & (global_y >= 0) &
+                (global_y < cast<int>(height))) {
+                const auto input_base =
+                    (cast<uint>(global_y) * width + x) *
+                    guiding::denoised_pixel_stride;
+                tile_scatter.write(
+                    shared_index,
+                    decode_rgbe_fast(intermediate.read(
+                        input_base + guiding::denoised_scatter_slot)));
+                tile_transmit.write(
+                    shared_index,
+                    decode_rgbe_fast(intermediate.read(
+                        input_base + guiding::denoised_transmit_slot)));
+            } $else {
+                tile_scatter.write(shared_index, make_float3(0.0f));
+                tile_transmit.write(shared_index, make_float3(0.0f));
+            };
+        };
+
+        const auto tid = local_y * bench_y_block_x + local_x;
+        stage_texel(tid);
+        stage_texel(tid + bench_y_block_threads);
+        $if(tid < bench_y_tile_texels - 2u * bench_y_block_threads) {
+            stage_texel(tid + 2u * bench_y_block_threads);
+        };
+        sync_block();
+
+        const auto y = block_y() * bench_y_block_y + local_y;
+        $if((x < width) & (y < height)) {
+            Float3 scatter = make_float3(0.0f);
+            Float3 transmit = make_float3(0.0f);
+            const auto shared_base = local_y * bench_y_block_x + local_x;
+            for (auto tap = 0u; tap < guiding::filter_width; ++tap) {
+                const auto s = shared_base + tap * bench_y_block_x;
+                const auto weight = bench_gaussian[tap];
+                scatter += tile_scatter.read(s) * weight;
+                transmit += tile_transmit.read(s) * weight;
+            }
+            const auto output_base =
+                (y * width + x) * guiding::denoised_pixel_stride;
+            denoised.write(output_base + guiding::denoised_scatter_slot,
+                           guiding::encode_rgbe(abs(scatter)));
+            denoised.write(output_base + guiding::denoised_transmit_slot,
+                           guiding::encode_rgbe(abs(transmit)));
+        };
+    }};
+#if defined(PSYCLES_COST_MODEL_ENABLE)
+    kernel.function()->set_name("volume_guiding_filter_y");
+#endif
+    return kernel;
+}
+
+[[nodiscard]] luisa::float3 decode_rgbe_host(std::uint32_t rgbe) noexcept {
+    if (rgbe == 0u) { return {0.0f, 0.0f, 0.0f}; }
+    const auto exponent = static_cast<int>((rgbe >> 24u) & 0x1fu) - 23;
+    const float scale = std::ldexp(1.0f, exponent);
+    auto channel = [&](std::uint32_t bits, std::uint32_t sign_mask) noexcept {
+        const float magnitude = static_cast<float>((rgbe >> bits) & 0xffu) * scale;
+        return ((rgbe >> 24u) & sign_mask) != 0u ? -magnitude : magnitude;
+    };
+    return {channel(0u, 0x80u), channel(8u, 0x40u), channel(16u, 0x20u)};
+}
+
+[[nodiscard]] std::uint32_t encode_rgbe_host(luisa::float3 rgb) noexcept {
+    constexpr int exponent_bias = 15;
+    constexpr int mantissa_bits = 8;
+    const auto absolute = luisa::make_float3(std::abs(rgb.x), std::abs(rgb.y), std::abs(rgb.z));
+    const float maximum_component =
+        std::min(std::max({absolute.x, absolute.y, absolute.z}), 65280.0f);
+    if (!(maximum_component >= 0x1p-24f)) { return 0u; }
+    int exponent =
+        std::max(-exponent_bias - 1,
+                 static_cast<int>((std::bit_cast<std::uint32_t>(maximum_component) >> 23u) & 0xffu) - 127) + 1;
+    float scale = std::ldexp(1.0f, mantissa_bits - exponent);
+    if (static_cast<int>(std::nearbyint(maximum_component * scale)) == (1 << mantissa_bits)) {
+        ++exponent;
+        scale *= 0.5f;
+    }
+    const auto sign_of = [](float v) noexcept -> std::uint32_t {
+        return (std::bit_cast<std::uint32_t>(v) >> 31u) & 1u;
+    };
+    const auto sign_bits = (sign_of(rgb.x) << 7u) | (sign_of(rgb.y) << 6u) | (sign_of(rgb.z) << 5u);
+    const auto quantize = [&](float v) noexcept -> std::uint32_t {
+        return static_cast<std::uint32_t>(std::min(std::nearbyint(v * scale), 255.0f));
+    };
+    const auto exponent_byte = (static_cast<std::uint32_t>(exponent + exponent_bias) & 0x1fu) | sign_bits;
+    return quantize(absolute.x) | (quantize(absolute.y) << 8u) |
+           (quantize(absolute.z) << 16u) | (exponent_byte << 24u);
+}
+
+[[nodiscard]] bool close_rgb(luisa::float3 actual, luisa::float3 expected) noexcept {
+    auto close1 = [](float a, float e) noexcept {
+        return std::isfinite(a) && std::abs(a - e) <= 2.0e-4f + 2.0e-3f * std::abs(e);
+    };
+    return close1(actual.x, expected.x) && close1(actual.y, expected.y) && close1(actual.z, expected.z);
+}
+
+[[nodiscard]] bool verify_filtered_output(
+    const luisa::vector<luisa::uint> &words,
+    const luisa::vector<luisa::float4> &raw,
+    const luisa::vector<luisa::uint> &counts,
+    std::uint32_t width,
+    std::uint32_t height,
+    bool separable_y) noexcept {
+    if (words.size() != static_cast<std::size_t>(width) * height * guiding::denoised_pixel_stride) {
+        return false;
+    }
+    double energy = 0.0;
+    for (const auto word : words) {
+        if (separable_y && (word & 0xe0000000u) != 0u) { return false; }
+        const auto rgb = decode_rgbe_host(word);
+        if (!std::isfinite(rgb.x) || !std::isfinite(rgb.y) || !std::isfinite(rgb.z)) { return false; }
+        energy += static_cast<double>(rgb.x) + rgb.y + rgb.z;
+    }
+    if (!(energy > 0.0) || !std::isfinite(energy)) { return false; }
+
+    // Check separable two-pass RGBE host-oracle parity at sample pixels.
+    const std::array<std::uint32_t, 4u> xs{0u, width / 3u, width * 2u / 3u, width - 1u};
+    const std::array<std::uint32_t, 4u> ys{0u, height / 3u, height * 2u / 3u, height - 1u};
+    for (const auto y : ys) {
+        for (const auto x : xs) {
+            for (auto slot = 0u; slot < 2u; ++slot) {
+                luisa::float3 accum{0.0f, 0.0f, 0.0f};
+                if (!separable_y) {
+                    for (auto tx = 0u; tx < guiding::filter_width; ++tx) {
+                        const int nx = static_cast<int>(x) + static_cast<int>(tx) - static_cast<int>(guiding::filter_radius);
+                        if (nx < 0 || nx >= static_cast<int>(width)) { continue; }
+                        const auto n = static_cast<std::size_t>(y) * width + static_cast<std::size_t>(nx);
+                        const auto base = n * guiding::raw_pixel_stride +
+                                          (slot == 0u ? guiding::raw_scatter_slot : guiding::raw_transmit_slot);
+                        const float w = bench_gaussian[tx] / static_cast<float>(counts[n]);
+                        const auto &v = raw[base];
+                        accum.x += v.x * w;
+                        accum.y += v.y * w;
+                        accum.z += v.z * w;
+                    }
+                } else {
+                    for (auto ty = 0u; ty < guiding::filter_width; ++ty) {
+                        const int ny = static_cast<int>(y) + static_cast<int>(ty) - static_cast<int>(guiding::filter_radius);
+                        if (ny < 0 || ny >= static_cast<int>(height)) { continue; }
+                        luisa::float3 row_accum{0.0f, 0.0f, 0.0f};
+                        for (auto tx = 0u; tx < guiding::filter_width; ++tx) {
+                            const int nx = static_cast<int>(x) + static_cast<int>(tx) - static_cast<int>(guiding::filter_radius);
+                            if (nx < 0 || nx >= static_cast<int>(width)) { continue; }
+                            const auto n = static_cast<std::size_t>(ny) * width + static_cast<std::size_t>(nx);
+                            const auto base = n * guiding::raw_pixel_stride +
+                                              (slot == 0u ? guiding::raw_scatter_slot : guiding::raw_transmit_slot);
+                            const float w = bench_gaussian[tx] / static_cast<float>(counts[n]);
+                            const auto &v = raw[base];
+                            row_accum.x += v.x * w;
+                            row_accum.y += v.y * w;
+                            row_accum.z += v.z * w;
+                        }
+                        const auto quantized_row = decode_rgbe_host(encode_rgbe_host(row_accum));
+                        accum.x += quantized_row.x * bench_gaussian[ty];
+                        accum.y += quantized_row.y * bench_gaussian[ty];
+                        accum.z += quantized_row.z * bench_gaussian[ty];
+                    }
+                    accum = {std::abs(accum.x), std::abs(accum.y), std::abs(accum.z)};
+                }
+                const auto expected = decode_rgbe_host(encode_rgbe_host(accum));
+                const auto index = (static_cast<std::size_t>(y) * width + x) * guiding::denoised_pixel_stride + slot;
+                if (!close_rgb(decode_rgbe_host(words[index]), expected)) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] int run_volume_guiding_benchmark(
+    Device &device,
+    Stream &stream,
+    std::string_view backend,
+    std::string_view device_name,
+    const psycles_bench::BenchOptions &bench_opt) {
+    const auto target_pixels = bench_opt.scale == 0u ? 1920u * 1080u : bench_opt.scale;
+    // Keep 16:9 aspect and 8x8 extent multiples for baseline-comparable
+    // benchmark shapes (the tiled 32x4 kernels guard ragged edges exactly).
+    const auto width = bench_opt.scale == 0u
+        ? 1920u
+        : std::max(8u, (static_cast<std::uint32_t>(std::sqrt(static_cast<double>(target_pixels) * 16.0 / 9.0)) + 7u) & ~7u);
+    const auto height = bench_opt.scale == 0u
+        ? 1080u
+        : std::max(8u, ((target_pixels + width - 1u) / width + 7u) & ~7u);
+    const auto pixels = static_cast<std::size_t>(width) * height;
+
+    luisa::vector<luisa::float4> raw(pixels * guiding::raw_pixel_stride, luisa::make_float4(0.0f));
+    luisa::vector<luisa::uint> sample_count(pixels);
+    for (std::uint32_t y = 0u; y < height; ++y) {
+        for (std::uint32_t x = 0u; x < width; ++x) {
+            const auto pixel = static_cast<std::size_t>(y) * width + x;
+            const auto base = pixel * guiding::raw_pixel_stride;
+            const float fx = static_cast<float>(x) / static_cast<float>(width);
+            const float fy = static_cast<float>(y) / static_cast<float>(height);
+            // Alternate channel signs so benchmark verification also covers
+            // signed RGBE mantissas (not just positive radiance).
+            const float sy = ((x + y) & 1u) != 0u ? -1.0f : 1.0f;
+            const float sz = ((x / 3u + y) & 1u) != 0u ? -1.0f : 1.0f;
+            raw[base + guiding::raw_scatter_slot] = luisa::make_float4(
+                0.25f + fx, (0.5f + 0.5f * fy) * sy,
+                (0.75f + 0.25f * fx * fy) * sz, 0.0f);
+            raw[base + guiding::raw_transmit_slot] = luisa::make_float4(
+                0.5f + 0.5f * fy, (0.25f + 0.5f * fx) * sz,
+                (1.0f - 0.25f * fx * fy) * sy, 0.0f);
+            sample_count[pixel] = pixel % 64u + 1u;
+        }
+    }
+
+    auto raw_buffer = device.create_buffer<luisa::float4>(raw.size());
+    auto count_buffer = device.create_buffer<luisa::uint>(sample_count.size());
+    auto intermediate_buffer = device.create_buffer<luisa::uint>(pixels * guiding::denoised_pixel_stride);
+    auto denoised_buffer = device.create_buffer<luisa::uint>(pixels * guiding::denoised_pixel_stride);
+    stream << raw_buffer.copy_from(luisa::span{raw})
+           << count_buffer.copy_from(luisa::span{sample_count}) << synchronize();
+
+    // Production component emits canonical volume_guiding_filter_{x,y} cost models.
+    VolumeGuidingFilter production_filter{device};
+    production_filter.dispatch(stream, raw_buffer, count_buffer,
+                               intermediate_buffer, denoised_buffer, width, height);
+    stream << synchronize();
+
+    auto filter_x = psycles_bench::compile_bench_kernel(
+        device, "volume_guiding_filter_x", make_bench_filter_x());
+    auto filter_y = psycles_bench::compile_bench_kernel(
+        device, "volume_guiding_filter_y", make_bench_filter_y());
+
+    std::vector<psycles_bench::BenchCaseResult> results;
+    const auto shape = std::to_string(width) + "x" + std::to_string(height);
+    for (const auto pass : {0u, 1u}) {
+        const std::string_view name = pass == 0u ? "volume_guiding_filter_x" : "volume_guiding_filter_y";
+        if (!psycles_bench::bench_kernel_selected(bench_opt, name)) { continue; }
+        // Match VolumeGuidingFilter::dispatch(): launch whole 32x4 (X) / 32x8
+        // (Y) tiles so no lane is clipped by the codegen's dispatch_size
+        // prologue guard before cooperative shared staging.
+        const auto bx = pass == 0u ? bench_block_x : bench_y_block_x;
+        const auto by = pass == 0u ? bench_block_y : bench_y_block_y;
+        const auto dispatch_width =
+            (width + bx - 1u) / bx * bx;
+        const auto dispatch_height =
+            (height + by - 1u) / by * by;
+        auto dispatch_once = [&]() noexcept {
+            if (pass == 0u) {
+                stream << filter_x(raw_buffer, count_buffer, intermediate_buffer, width)
+                              .dispatch(dispatch_width, dispatch_height);
+            } else {
+                stream << filter_y(intermediate_buffer, denoised_buffer, width, height)
+                              .dispatch(dispatch_width, dispatch_height);
+            }
+        };
+        psycles_bench::BenchCaseResult result;
+        result.kernel = std::string{name};
+        result.shape = shape;
+        result.block_size = bx * by;
+        result.dispatch_size = luisa::make_uint3(dispatch_width, dispatch_height, 1u);
+        result.timing = psycles_bench::measure_gpu_kernel(stream, bench_opt, dispatch_once);
+        psycles_bench::run_profile_scope(device, stream, bench_opt, name, dispatch_once);
+
+        auto ok = true;
+        if (!bench_opt.skip_verify) {
+            luisa::vector<luisa::uint> words(pixels * guiding::denoised_pixel_stride);
+            if (pass == 0u) {
+                stream << intermediate_buffer.copy_to(luisa::span{words}) << synchronize();
+            } else {
+                stream << denoised_buffer.copy_to(luisa::span{words}) << synchronize();
+            }
+            ok = verify_filtered_output(words, raw, sample_count, width, height, pass == 1u);
+        }
+        result.verified = !bench_opt.skip_verify && ok;
+        result.correctness = ok ? "PASS" : "FAIL";
+        const double ms = std::max(result.timing.median_ms, 1.0e-9);
+        if (pass == 0u) {
+            // Unique DRAM traffic: 2x float4 raw + uint count read, 2x uint RGBE written per pixel.
+            constexpr double bytes_per_pixel = 2.0 * 16.0 + 4.0 + 2.0 * 4.0;
+            result.throughput = static_cast<double>(pixels) * bytes_per_pixel / (ms * 1.0e-3) / 1.0e9;
+            result.unit = "GB/s";
+        } else {
+            result.throughput = static_cast<double>(pixels) / (ms * 1.0e-3) / 1.0e6;
+            result.unit = "Mpx/s";
+        }
+        result.cost_model_path = psycles_bench::bench_cost_model_path(device, name);
+        if (!ok) {
+            std::cerr << "Cycles VSPG " << name << " output verification failed on " << backend << '\n';
+        }
+        results.emplace_back(std::move(result));
+    }
+
+    psycles_bench::print_bench_summary(results);
+    bool json_ok = true;
+    if (!bench_opt.json_path.empty()) {
+        json_ok = psycles_bench::write_bench_json(
+            bench_opt.json_path, backend, device_name,
+            "psycles_luisa_volume_guiding_tests", results);
+        if (!json_ok) {
+            std::cerr << "Failed to write benchmark JSON to " << bench_opt.json_path << '\n';
+        }
+    }
+    const bool all_passed = std::all_of(results.begin(), results.end(), [](const auto &r) {
+        return r.correctness == "PASS";
+    });
+    return all_passed && json_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 }// namespace
 
 int main(int argc, char **argv) {
+    const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
+    if (bench_opt.list_only) {
+        std::cout << "volume_guiding_filter_x\nvolume_guiding_filter_y\n";
+        return EXIT_SUCCESS;
+    }
     const auto backend =
         std::string_view{
             argc > 1 ? argv[1] : "fallback"};
     Context context{argv[0]};
+    // Volk uses process-global dispatch tables: enumerate device names before
+    // creating a live Vulkan device.
+    const auto names = bench_opt.enabled
+                           ? context.backend_device_names(backend)
+                           : luisa::vector<luisa::string>{};
+    const auto device_name =
+        names.empty() ? std::string_view{"unknown"}
+                      : std::string_view{names.front().c_str(), names.front().size()};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
 
@@ -163,6 +629,10 @@ int main(int argc, char **argv) {
                 << '\n';
             return EXIT_FAILURE;
         }
+    }
+
+    if (bench_opt.enabled) {
+        return run_volume_guiding_benchmark(device, stream, backend, device_name, bench_opt);
     }
 
     constexpr auto width = 4u;

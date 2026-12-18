@@ -7,6 +7,8 @@
 
 #include "path_tracer_internal.h"
 
+#include <psycles/luisa/cost_model.h>
+
 #include <luisa/backends/ext/accel_archive_ext.hpp>
 #include <luisa/core/logging.h>
 #include <luisa/coro/coro_frame_storage.h>
@@ -1701,7 +1703,8 @@ struct OocAccelCache::Impl {
       const auto x = luisa::compute::dispatch_x();
       $if(x < count) { buf.write(x, 0u); };
     };
-    clear_u32_buffer_shader = device.compile(clear_u32);
+    clear_u32_buffer_shader = device.compile(
+        clear_u32, make_cost_model_option(device, "ooc_accel_clear_u32"));
 
     stream << proxy_bounds_gpu.copy_from(luisa::span{proxy_bounds_host})
            << resident_flags_gpu.copy_from(luisa::span{resident_flags_host})
@@ -2525,9 +2528,10 @@ OocAccelCache::make_wavefront_extension_handler() {
         auto &emplaced = self->_impl->collect_shader_cache.emplace_back(
             Impl::CollectShaderEntry{
                 .key = key,
-                .shader = ctx.device.compile(collect, ctx.shader_option),
-                .filter_shader =
-                    ctx.device.compile(filter_ready, ctx.shader_option)});
+                .shader = ctx.device.compile(
+                    collect, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_collect")),
+                .filter_shader = ctx.device.compile(
+                    filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_filter_ready"))});
         cached_collect = &emplaced.shader;
         cached_filter = &emplaced.filter_shader;
       }

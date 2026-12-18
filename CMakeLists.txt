@@ -17,6 +17,8 @@ option(PSYCLES_ENABLE_USD
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
 option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
+option(PSYCLES_COST_MODEL_ENABLE
+    "Enable LuisaCompute shader cost model JSON output to cost_model/" OFF)
 option(PSYCLES_ENABLE_LUISA_FALLBACK
     "Build LuisaCompute's fallback backend for machines without a GPU backend" ON)
 option(PSYCLES_ENABLE_LUISA_SIMD
@@ -480,6 +482,10 @@ if(PSYCLES_ENABLE_LUISA)
             $<INSTALL_INTERFACE:include>)
         target_compile_features(psycles_luisa PUBLIC cxx_std_20)
         target_compile_definitions(psycles_luisa PUBLIC PSYCLES_WITH_LUISA=1)
+        if(PSYCLES_COST_MODEL_ENABLE)
+            target_compile_definitions(psycles_luisa PUBLIC PSYCLES_COST_MODEL_ENABLE=1)
+            message(STATUS "Psycles shader cost model output ENABLED (PSYCLES_COST_MODEL_ENABLE=1)")
+        endif()
         target_link_libraries(psycles_luisa PUBLIC
             Psycles::contract
             luisa::compute)

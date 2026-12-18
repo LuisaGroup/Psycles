@@ -1,4 +1,5 @@
 #include <psycles/luisa/device_execution.h>
+#include <psycles/luisa/cost_model.h>
 #include "path_kernel_direct_light_queue.h"
 
 #include "cycles_wavefront_policy.h"
@@ -134,17 +135,29 @@ private:
     return slot;
   }
 
-
   // Called from a divergent event branch. Count its participating lanes once
   // per warp on backends that support warp votes.
   void record_trace_event(DirectLightQueueTraceCounter counter) const noexcept {
-    if (_warp_size == 32u) {
+    if (_warp_size > 1u) {
       const auto n = luisa::compute::warp_active_count_bits(true);
-      $if(luisa::compute::warp_prefix_count_bits(true) == 0u) {
+      $if(luisa::compute::warp_is_first_active_lane()) {
         _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(n);
       };
     } else {
       _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(1u);
+    }
+  }
+
+  // Called from a divergent cache-miss branch. Slots 4..6 are host-observed
+  // boolean pending-miss flags (!= 0), so elect one lane per warp to signal
+  // instead of racing a non-atomic read against per-lane global atomics.
+  void record_miss_flag(luisa::uint slot) const noexcept {
+    if (_warp_size > 1u) {
+      $if(luisa::compute::warp_is_first_active_lane()) {
+        _count->atomic(slot).fetch_add(1u);
+      };
+    } else {
+      _count->atomic(slot).fetch_add(1u);
     }
   }
 
@@ -337,7 +350,12 @@ public:
     };
     luisa::compute::Kernel1D<luisa::uint> clear_count_slot =
         [this](UInt slot) { _count->write(slot, 0u); };
-    _clear_count_slot = device.compile(clear_count_slot, shader_option);
+    if (clear_count_slot.function()->name().empty()) {
+      clear_count_slot.function()->set_name("shadow_queue_clear_count");
+    }
+    _clear_count_slot = device.compile(
+        clear_count_slot, with_cost_model_option(
+                              device, shader_option, "shadow_queue_clear_count"));
     luisa::compute::Kernel1D<luisa::uint, luisa::uint, luisa::uint>
         set_extent_and_clear_reloc =
             [this](UInt new_extent, UInt write_extent, UInt clear_reloc) {
@@ -411,8 +429,18 @@ public:
         };
         $if(slot < extent) {
           $if(_tokens->read(slot) == token) {
-            const auto index =
-                _scratch_count->atomic(scratch_slot).fetch_add(1u);
+            UInt index = def(0u);
+            if (_warp_size > 1u) {
+              const auto n = luisa::compute::warp_active_count_bits(true);
+              const auto prefix = luisa::compute::warp_prefix_count_bits(true);
+              UInt base = def(0u);
+              $if(luisa::compute::warp_is_first_active_lane()) {
+                base = _scratch_count->atomic(scratch_slot).fetch_add(n);
+              };
+              index = luisa::compute::warp_read_first_active_lane(base) + prefix;
+            } else {
+              index = _scratch_count->atomic(scratch_slot).fetch_add(1u);
+            }
             _indices->write(index, slot);
           };
         };
@@ -424,12 +452,10 @@ public:
     // both lists fit in the existing index allocation without overlapping.
     std::optional<luisa::compute::Kernel1D<luisa::uint, luisa::uint>>
         collect_kernel;
-    if (device.compute_warp_size() == 32u) {
+    if (device.compute_warp_size() > 1u) {
       collect_kernel.emplace([this](UInt live, UInt extent) {
         luisa::compute::set_block_size(256u);
-        luisa::compute::set_warp_size(32u);
         const auto slot = dispatch_x();
-        const auto lane_id = luisa::compute::thread_x() & 31u;
         Bool is_hole = false;
         Bool is_src = false;
         $if(slot < extent) {
@@ -440,20 +466,24 @@ public:
         const auto hole_prefix = luisa::compute::warp_prefix_count_bits(is_hole);
         const auto hole_count = luisa::compute::warp_active_count_bits(is_hole);
         UInt hole_base = 0u;
-        $if((lane_id == 0u) & (hole_count != 0u)) {
-          hole_base = _relocation_counts->atomic(0u).fetch_add(hole_count);
+        $if(luisa::compute::warp_is_first_active_lane()) {
+          $if(hole_count != 0u) {
+            hole_base = _relocation_counts->atomic(0u).fetch_add(hole_count);
+          };
         };
-        hole_base = luisa::compute::warp_read_lane(hole_base, 0u);
+        hole_base = luisa::compute::warp_read_first_active_lane(hole_base);
         $if(is_hole) {
           _indices->write(live + hole_base + hole_prefix, slot);
         };
         const auto src_prefix = luisa::compute::warp_prefix_count_bits(is_src);
         const auto src_count = luisa::compute::warp_active_count_bits(is_src);
         UInt src_base = 0u;
-        $if((lane_id == 0u) & (src_count != 0u)) {
-          src_base = _relocation_counts->atomic(1u).fetch_add(src_count);
+        $if(luisa::compute::warp_is_first_active_lane()) {
+          $if(src_count != 0u) {
+            src_base = _relocation_counts->atomic(1u).fetch_add(src_count);
+          };
         };
-        src_base = luisa::compute::warp_read_lane(src_base, 0u);
+        src_base = luisa::compute::warp_read_first_active_lane(src_base);
         $if(is_src) {
           _indices->write(src_base + src_prefix, slot);
         };
@@ -614,6 +644,32 @@ public:
                   film, evaluator.volume_guiding};
               accumulate_direct_light_to_film(film_acc, task, value);
             };
+        // Warp-aggregate stage-counter updates, recording ballots only for
+        // transitions reachable in this stage (stage/vt/ooc/part are constants).
+        const auto accumulate_stage_counts = [&](UInt next) noexcept {
+          if (_warp_size > 1u) {
+            const bool may_1 = (stage == 0u && vt_enabled);
+            const bool may_2 = (stage == 0u) ||
+                               (stage == 1u && (ooc_enabled || part_enabled)) ||
+                               (stage == 2u && _may_continue_shadow);
+            const bool may_3 = (stage == 1u) || (stage == 2u && vt_enabled);
+            if (may_1 || may_2 || may_3) {
+              UInt c0 = 0u;
+              UInt c1 = 0u;
+              UInt c2 = 0u;
+              if (may_1) { c0 = luisa::compute::warp_active_count_bits(next == 1u); }
+              if (may_2) { c1 = luisa::compute::warp_active_count_bits(next == 2u); }
+              if (may_3) { c2 = luisa::compute::warp_active_count_bits(next == 3u); }
+              $if(luisa::compute::warp_is_first_active_lane()) {
+                if (may_1) { $if(c0 != 0u) { _count->atomic(0u).fetch_add(c0); }; };
+                if (may_2) { $if(c1 != 0u) { _count->atomic(1u).fetch_add(c1); }; };
+                if (may_3) { $if(c2 != 0u) { _count->atomic(2u).fetch_add(c2); }; };
+              };
+            }
+          } else {
+            $if(next != 0u) { _count->atomic(next - 1u).fetch_add(1u); };
+          }
+        };
         $if(x < active_count) {
           if (stage == 1u && _spatial_sort) {
             $if((chain_mode & spatial_chain_flag) != 0u) {
@@ -628,6 +684,19 @@ public:
           const auto write_chunk = [&]<typename T>(std::uint32_t prefix_stride,
                                                    const Var<T> &val) {
             buf.write(slot_byte_offset<T>(cap, prefix_stride, slot), val);
+          };
+          // Film-pass weights are untouched by shade_shadow; load them lazily
+          // at accumulation so they stay out of the traversal/shading live range.
+          const auto load_film_pass_weights = [&](Var<DirectLightTaskCall> &task) noexcept {
+            const auto dg0 = read_chunk.operator()<luisa::float4>(k_stride_diffuse_glossy_0);
+            const auto gyz = read_chunk.operator()<luisa::float2>(stride_glossy_yz());
+            const auto film = read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
+            task.diffuse_weight = dg0.xyz();
+            task.glossy_weight = luisa::compute::make_float3(dg0.w, gyz.x, gyz.y);
+            task.pixel = film.x;
+            task.path_depth = film.y;
+            task.path_flags = film.z;
+            task.path_visibility = film.w;
           };
           if (stage == 0u) {
             Var<DirectLightTaskCall> task;
@@ -721,9 +790,7 @@ public:
               $if(vt_miss != vt_invalid_page) {
                 next = 1u;
                 _vt_cache->record_aux_miss(vt_miss);
-                $if(_count->read(4u) == 0u) {
-                  _count->atomic(4u).fetch_add(1u);
-                };
+                record_miss_flag(4u);
               };
             }
           } else if (stage == 1u) {
@@ -871,18 +938,14 @@ public:
                       record_trace_event(shadow_regular_miss_requests);
                     }
                     _ooc_accel_cache->record_aux_miss(regular_miss);
-                    $if(_count->read(5u) == 0u) {
-                      _count->atomic(5u).fetch_add(1u);
-                    };
+                    record_miss_flag(5u);
                     next = 2u;
                   };
                 }
                 if (part_enabled) {
                   $if(cell_miss != ooc_part_invalid_id) {
                     _ooc_instance_partition_cache->record_aux_miss(cell_miss);
-                    $if(_count->read(6u) == 0u) {
-                      _count->atomic(6u).fetch_add(1u);
-                    };
+                    record_miss_flag(6u);
                     batch_blocked = shadow_result_ooc_miss;
                     next = 2u;
                   };
@@ -893,23 +956,11 @@ public:
               if (fuse_unoccluded_shadow) {
                 $if(batch_count == 0u) {
                   $if(task.volume_bounds_bounce <= shadow_volume_bounds_max) {
-                    const auto dg0 = read_chunk.operator()<luisa::float4>(
-                        k_stride_diffuse_glossy_0);
-                    const auto gyz =
-                        read_chunk.operator()<luisa::float2>(stride_glossy_yz());
-                    const auto film =
-                        read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
                     task.shadow_throughput =
                         read_chunk.operator()<luisa::float4>(
                             k_stride_throughput_and_term)
                             .xyz();
-                    task.diffuse_weight = dg0.xyz();
-                    task.glossy_weight =
-                        luisa::compute::make_float3(dg0.w, gyz.x, gyz.y);
-                    task.pixel = film.x;
-                    task.path_depth = film.y;
-                    task.path_flags = film.z;
-                    task.path_visibility = film.w;
+                    load_film_pass_weights(task);
                     std::optional<DirectLightSpectrumExtension> spec;
                     if (is_spectral()) {
                       spec.emplace(DirectLightSpectrumExtension{
@@ -953,27 +1004,12 @@ public:
             $if(batch_blocked == 0u) {
               $if(batch_count == 0u) {
                 Var<DirectLightTaskCall> task;
-                const auto tv =
-                    read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
+                const auto tv = read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
                 task.volume_bounds_bounce = tv >> 16u;
                 $if(task.volume_bounds_bounce <= shadow_volume_bounds_max) {
-                  const auto dg0 = read_chunk.operator()<luisa::float4>(
-                      k_stride_diffuse_glossy_0);
-                  const auto gyz =
-                      read_chunk.operator()<luisa::float2>(stride_glossy_yz());
-                  const auto film =
-                      read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
                   task.shadow_throughput =
-                      read_chunk.operator()<luisa::float4>(
-                          k_stride_throughput_and_term)
-                          .xyz();
-                  task.diffuse_weight = dg0.xyz();
-                  task.glossy_weight =
-                      luisa::compute::make_float3(dg0.w, gyz.x, gyz.y);
-                  task.pixel = film.x;
-                  task.path_depth = film.y;
-                  task.path_flags = film.z;
-                  task.path_visibility = film.w;
+                      read_chunk.operator()<luisa::float4>(k_stride_throughput_and_term).xyz();
+                  load_film_pass_weights(task);
                   std::optional<DirectLightSpectrumExtension> spec;
                   if (is_spectral()) {
                     spec.emplace(DirectLightSpectrumExtension{
@@ -994,24 +1030,13 @@ public:
               }
               $else {
                 Var<DirectLightTaskCall> task;
-                const auto orig_tmin = read_chunk.operator()<luisa::float4>(
-                    k_stride_ray_origin_tmin);
-                const auto dir_tmax =
-                    read_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax);
-                const auto tv =
-                    read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
-                const auto dg0 = read_chunk.operator()<luisa::float4>(
-                    k_stride_diffuse_glossy_0);
-                const auto gyz =
-                    read_chunk.operator()<luisa::float2>(stride_glossy_yz());
-                const auto film =
-                    read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
-                const auto dtf = read_chunk.operator()<luisa::float4>(
-                    k_stride_diff_time_flags);
-                const auto rng_d =
-                    read_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths);
-                const auto tp = read_chunk.operator()<luisa::uint>(
-                    stride_transm_and_portal());
+                const auto orig_tmin = read_chunk.operator()<luisa::float4>(k_stride_ray_origin_tmin);
+                const auto dir_tmax = read_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax);
+                const auto tv = read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
+                const auto film = read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
+                const auto dtf = read_chunk.operator()<luisa::float4>(k_stride_diff_time_flags);
+                const auto rng_d = read_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths);
+                const auto tp = read_chunk.operator()<luisa::uint>(stride_transm_and_portal());
                 task.ray_origin = orig_tmin.xyz();
                 task.ray_minimum = orig_tmin.w;
                 task.ray_direction = dir_tmax.xyz();
@@ -1019,20 +1044,12 @@ public:
                 task.transparent_depth = (tv & 0xffffu).cast<std::uint16_t>();
                 task.volume_bounds_bounce = tv >> 16u;
                 task.shadow_throughput =
-                    read_chunk.operator()<luisa::float4>(
-                        k_stride_throughput_and_term)
-                        .xyz();
-                task.diffuse_weight = dg0.xyz();
-                task.glossy_weight =
-                    luisa::compute::make_float3(dg0.w, gyz.x, gyz.y);
-                task.pixel = film.x;
+                    read_chunk.operator()<luisa::float4>(k_stride_throughput_and_term).xyz();
                 task.path_depth = film.y;
                 task.path_flags = film.z;
-                task.path_visibility = film.w;
                 task.ray_dP = dtf.x;
                 task.ray_dD = dtf.y;
                 task.ray_time = dtf.z;
-                task.shader_flags = dtf.w.bitcast<luisa::uint>();
                 task.sample_index = rng_d.x;
                 task.rng_hash = rng_d.y;
                 task.rng_offset = rng_d.z;
@@ -1077,9 +1094,7 @@ public:
                   $if(row_vt_missed) {
                     next = 3u;
                     _vt_cache->record_aux_miss(vt_miss);
-                    $if(_count->read(4u) == 0u) {
-                      _count->atomic(4u).fetch_add(1u);
-                    };
+                    record_miss_flag(4u);
                   };
                 }
                 $if(!row_vt_missed) {
@@ -1121,14 +1136,17 @@ public:
                           k_stride_rng_and_depths,
                           def(luisa::compute::make_uint4(
                               task.sample_index, task.rng_hash, task.rng_offset,
-                              rng_d.w)));
+                              (task.diffuse_depth & 0xffffu) |
+                                  (task.glossy_depth << 16u))));
                       next = 2u;
                     }
                     $elif(step.visible) {
+                      load_film_pass_weights(task);
                       accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   } else {
                     $if(step.visible) {
+                      load_film_pass_weights(task);
                       accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   }
@@ -1176,7 +1194,7 @@ public:
               $if(vt_retry) {
                 _tokens->write(slot, retry_tok);
               };
-              if (_warp_size == 32u) {
+              if (_warp_size > 1u) {
                 const auto miss_lanes =
                     luisa::compute::warp_active_count_bits(vt_retry);
                 $if(vt_retry &
@@ -1218,25 +1236,7 @@ public:
                   _count->atomic(stage).fetch_sub(active_count);
                 };
               }
-              if (_warp_size == 32u) {
-                const auto is_leader =
-                    luisa::compute::warp_prefix_count_bits(true) == 0u;
-                const auto c0 =
-                    luisa::compute::warp_active_count_bits(next == 1u);
-                const auto c1 =
-                    luisa::compute::warp_active_count_bits(next == 2u);
-                const auto c2 =
-                    luisa::compute::warp_active_count_bits(next == 3u);
-                $if(is_leader) {
-                  $if(c0 != 0u) { _count->atomic(0u).fetch_add(c0); };
-                  $if(c1 != 0u) { _count->atomic(1u).fetch_add(c1); };
-                  $if(c2 != 0u) { _count->atomic(2u).fetch_add(c2); };
-                };
-              } else {
-                $if(next != 0u) {
-                  _count->atomic(next - 1u).fetch_add(1u);
-                };
-              }
+              accumulate_stage_counts(next);
             };
           };
         } else {
@@ -1246,56 +1246,67 @@ public:
               _count->atomic(stage).fetch_sub(active_count);
             };
             if (!(stage == 2u && !_may_continue_shadow && !vt_enabled)) {
-              if (_warp_size == 32u) {
-                const auto is_leader =
-                    luisa::compute::warp_prefix_count_bits(true) == 0u;
-                const auto c0 =
-                    luisa::compute::warp_active_count_bits(next == 1u);
-                const auto c1 =
-                    luisa::compute::warp_active_count_bits(next == 2u);
-                const auto c2 =
-                    luisa::compute::warp_active_count_bits(next == 3u);
-                $if(is_leader) {
-                  $if(c0 != 0u) { _count->atomic(0u).fetch_add(c0); };
-                  $if(c1 != 0u) { _count->atomic(1u).fetch_add(c1); };
-                  $if(c2 != 0u) { _count->atomic(2u).fetch_add(c2); };
-                };
-              } else {
-                $if(next != 0u) {
-                  _count->atomic(next - 1u).fetch_add(1u);
-                };
-              }
+              accumulate_stage_counts(next);
             }
           };
         }
       });
-      const auto label =
-          luisa::string{"wavefront_aux_"} + luisa::string{stage_name(stage)};
+      if ((*consumer_kernels[stage]).function()->name().empty()) {
+        (*consumer_kernels[stage]).function()->set_name(
+            luisa::string{"shadow_queue_stage_"} +
+            luisa::string{stage_name(stage)});
+      }
       LUISA_INFO("Psycles shadow stage: name='{}' kernel_{:016x} block_size={}.",
                  stage_name(stage),
                  (*consumer_kernels[stage]).function()->function().hash(),
                  execution_block_size);
-      consumer_options[stage] =
-          luisa::compute::coro::detail::coro_scheduler_shader_option(
-              shader_option, label);
+      consumer_options[stage] = with_cost_model_option(
+          device, shader_option,
+          luisa::string{"shadow_queue_stage_"} + luisa::string{stage_name(stage)});
+    }
+    if (initialize.function()->name().empty()) {
+      initialize.function()->set_name("shadow_queue_init");
+    }
+    if (set_extent_and_clear_reloc.function()->name().empty()) {
+      set_extent_and_clear_reloc.function()->set_name("shadow_queue_set_extent");
+    }
+    if ((*gather_kernel).function()->name().empty()) {
+      (*gather_kernel).function()->set_name("shadow_queue_gather");
+    }
+    if ((*collect_kernel).function()->name().empty()) {
+      (*collect_kernel).function()->set_name("shadow_queue_collect_reloc");
+    }
+    if (compact.function()->name().empty()) {
+      compact.function()->set_name("shadow_queue_compact");
     }
     psycles::parallel_for(5u + active_stages, [&](std::size_t idx) {
       switch (idx) {
         case 0u:
-          _initialize = device.compile(initialize, shader_option);
+          _initialize = device.compile(
+              initialize, with_cost_model_option(device, shader_option,
+                                                 "shadow_queue_init"));
           break;
         case 1u:
-          _set_extent_and_clear_reloc =
-              device.compile(set_extent_and_clear_reloc, shader_option);
+          _set_extent_and_clear_reloc = device.compile(
+              set_extent_and_clear_reloc,
+              with_cost_model_option(device, shader_option,
+                                     "shadow_queue_set_extent"));
           break;
         case 2u:
-          _gather = device.compile(*gather_kernel, shader_option);
+          _gather = device.compile(
+              *gather_kernel, with_cost_model_option(device, shader_option,
+                                                     "shadow_queue_gather"));
           break;
         case 3u:
-          _collect_relocations = device.compile(*collect_kernel, shader_option);
+          _collect_relocations = device.compile(
+              *collect_kernel,
+              with_cost_model_option(device, shader_option,
+                                     "shadow_queue_collect_reloc"));
           break;
         case 4u:
-          _compact = device.compile(compact, shader_option);
+          _compact = device.compile(
+              compact, with_cost_model_option(device, shader_option,
+                                              "shadow_queue_compact"));
           break;
         default: {
           const auto stage = idx - 5u;
@@ -1488,7 +1499,7 @@ public:
         _ooc_instance_partition_cache->change_sample_credit(task.sample_index, task.pixel, true);
       }
       tokens.write(slot, token);
-      if (_warp_size == 32u) {
+      if (_warp_size > 1u) {
         const auto c_nonconst =
             luisa::compute::warp_active_count_bits(!is_const_light);
         const auto c_const =

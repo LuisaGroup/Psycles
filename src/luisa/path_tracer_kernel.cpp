@@ -1,4 +1,5 @@
 #include <psycles/luisa/device_execution.h>
+#include <psycles/luisa/cost_model.h>
 #include "cycles_filter_glossy.h"
 #include "curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
@@ -86,10 +87,12 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     if (_options.texture_lod_telemetry.has_value() && _lod_telemetry_pixels &&
         _lod_telemetry_stats) {
         if (!_clear_lod_pixels_shader) {
-            _clear_lod_pixels_shader.emplace(vt_clear::compile<luisa::float4>(_scene->device));
+            _clear_lod_pixels_shader.emplace(vt_clear::compile<luisa::float4>(
+                _scene->device, "lod_telemetry_clear_pixels"));
         }
         if (!_clear_lod_stats_shader) {
-            _clear_lod_stats_shader.emplace(vt_clear::compile(_scene->device));
+            _clear_lod_stats_shader.emplace(vt_clear::compile(
+                _scene->device, "lod_telemetry_clear_stats"));
         }
         const auto px_slots = static_cast<std::uint32_t>(
             std::max<std::size_t>(_lod_telemetry_pixels.size(), 1u));
@@ -704,8 +707,6 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         _sampler = SamplerRegistry::instance().create(
             _scene->device, _stream, signature.sampler);
     }
-    refresh_environment_and_volume_runtime();
-
     const auto target_generation =
         _scene ? _scene->structural_generation : 0u;
     const bool lod_handles_changed =
@@ -719,6 +720,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         (_built_structural_generation != target_generation) ||
         lod_handles_changed;
     if (needs_executor_rebuild) {
+        // Refresh only when the executor is rebuilt: rebuilding these runtime
+        // buffers while reusing an existing executor would leave its captured
+        // buffer bindings pointing at freed resources.
+        refresh_environment_and_volume_runtime();
         initialize_executor(signature, count, /*clear_film_on_build=*/true);
         _kernel_signature = signature;
     } else {

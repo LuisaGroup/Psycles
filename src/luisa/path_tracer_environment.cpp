@@ -7,6 +7,7 @@
 #include <array>
 
 #include <psycles/luisa/background_sampling.h>
+#include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_nishita.h>
 #include <psycles/sampling/background_distribution.h>
 
@@ -275,9 +276,14 @@ build_background_sampling_distribution(
             const auto value = evaluate_background_importance(data, parameters, u, v);
             output.write(coordinate.y * width + coordinate.x, make_float4(value, 1.0f));
         };
+#ifdef PSYCLES_COST_MODEL_ENABLE
+        evaluate_importance.function()->set_name("environment_importance_eval");
+#endif
         auto importance_shader =
             data->device.compile(
-                evaluate_importance);
+                evaluate_importance,
+                make_cost_model_option(
+                    data->device, "environment_importance_eval"));
         stream
             << importance_shader(
                    radiance_buffer, parameters)
