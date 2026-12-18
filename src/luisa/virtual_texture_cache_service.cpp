@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <numeric>
@@ -489,8 +490,34 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
         used_slots < cap ? static_cast<std::size_t>(cap - used_slots) : 0u;
     const bool cache_was_full = (used_slots >= cap);
 
+    // The final list can only shrink during admission. If its upper
+    // bound fits the next free run, ranking victims would be wasted.
+    const auto can_append = [&](std::size_t count) noexcept {
+      if (count > free_slots) { return false; }
+      if (pin_ctx != nullptr) {
+        const auto owners = pin_ctx->slot_inflight_owner;
+        for (std::size_t k = 0u; k < count; ++k) {
+          const auto s = used_slots + k;
+          if (s < owners.size() && owners[s] != PoolRuntime::kInvalidAsyncSlot) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+    const auto upper = std::min<std::size_t>(
+        misses.size() + sec_misses.size(), std::max(1u, max_batch_tiles));
+    const bool rank_slots = !can_append(upper);
+    // With no pins the unallocated suffix alone covers this entire batch.
+    // Count it without inspecting or materializing its slots. Already live
+    // primary slots still need hit and heat updates. Auxiliary collection
+    // changes neither, so it needs no slot reads in this case.
+    const bool append_only = pin_ctx == nullptr && !rank_slots;
+    const auto implicit_free = append_only ? cap - used_slots : 0u;
+    const auto scan_end = append_only ? (is_aux ? 0u : used_slots) : cap;
+
     auto &aux_streak_protected = scratch.aux_streak_protected;
-    if (is_aux) {
+    if (is_aux && !append_only) {
       aux_streak_protected.resize(cap);
       std::fill(aux_streak_protected.begin(), aux_streak_protected.end(),
                 std::uint8_t{0u});
@@ -525,116 +552,127 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
       }
     }
 
-    // The final list can only shrink during admission. If its upper
-    // bound fits the next free run, ranking victims would be wasted.
-    const auto can_append = [&](std::size_t count) noexcept {
-      if (count > free_slots) { return false; }
-      if (pin_ctx != nullptr) {
-        const auto owners = pin_ctx->slot_inflight_owner;
-        for (std::size_t k = 0u; k < count; ++k) {
-          const auto s = used_slots + k;
-          if (s < owners.size() && owners[s] != PoolRuntime::kInvalidAsyncSlot) {
-            return false;
-          }
-        }
-      }
-      return true;
-    };
-    const auto upper = std::min<std::size_t>(
-        misses.size() + sec_misses.size(), std::max(1u, max_batch_tiles));
-    const bool rank_slots = !can_append(upper);
     auto &victims = scratch.victims;
     victims.begin_batch(rank_slots ? upper : 0u);
     auto &updates = scratch.updates;
     updates.clear();
     const bool bypass_soft_pin =
         pin_ctx != nullptr && pin_ctx->is_oldest && pin_ctx->force_oldest_progress;
-    for (std::uint32_t s = 0u; s < cap; ++s) {
-      const bool hard_pinned =
-          pin_ctx != nullptr && s < pin_ctx->slot_inflight_owner.size() &&
-          pin_ctx->slot_inflight_owner[s] != PoolRuntime::kInvalidAsyncSlot;
-      const bool soft_pinned =
-          pin_ctx != nullptr && !bypass_soft_pin &&
-          host_slots[s] != vt_invalid_page &&
-          ((s < pin_ctx->slot_pin_consumer_seq.size() &&
-            pin_ctx->slot_pin_consumer_seq[s] > pin_ctx->retired_consumer_seq) ||
-           (s < pin_ctx->slot_pin_by_aux.size() &&
-            pin_ctx->slot_pin_by_aux[s] != 0u &&
-            s < pin_ctx->slot_pin_aux_seq.size() &&
-            pin_ctx->slot_pin_aux_seq[s] > pin_ctx->retired_aux_seq));
-      const bool pinned = hard_pinned || soft_pinned;
-      const bool slot_epoch_outdated =
-          hard_pinned ||
-          (pin_ctx != nullptr && pin_ctx->has_readback_epoch &&
-           s < pin_ctx->slot_publish_epoch.size() &&
-           pin_ctx->slot_publish_epoch[s] > pin_ctx->readback_publish_epoch);
-      VtVictimSelection::Slot v{};
-      v.slot = s;
-      if (host_slots[s] == vt_invalid_page) {
-        v.tier = 0u;
-        if (!pinned) { victims.add(v); }
-      } else {
-        const auto &meta = slot_meta[s];
-        std::uint32_t updated_hot = meta.hotness;
-        std::uint64_t updated_hit_wf = meta.last_hit_wf;
-        if (slot_epoch_outdated) {
-          v.tier = (is_aux && aux_streak_protected[s] != 0u) ? 4u : 3u;
+    const auto classify = [&]<bool Compact>(
+        std::uint32_t begin, std::uint32_t end, VtVictimSelection &selection,
+        std::vector<PlanningScratch::SlotUpdate> &changes) {
+      for (std::uint32_t s = begin; s < end; ++s) {
+        const bool hard_pinned =
+            pin_ctx != nullptr && s < pin_ctx->slot_inflight_owner.size() &&
+            pin_ctx->slot_inflight_owner[s] != PoolRuntime::kInvalidAsyncSlot;
+        const bool soft_pinned =
+            pin_ctx != nullptr && !bypass_soft_pin &&
+            host_slots[s] != vt_invalid_page &&
+            ((s < pin_ctx->slot_pin_consumer_seq.size() &&
+              pin_ctx->slot_pin_consumer_seq[s] > pin_ctx->retired_consumer_seq) ||
+             (s < pin_ctx->slot_pin_by_aux.size() &&
+              pin_ctx->slot_pin_by_aux[s] != 0u &&
+              s < pin_ctx->slot_pin_aux_seq.size() &&
+              pin_ctx->slot_pin_aux_seq[s] > pin_ctx->retired_aux_seq));
+        const bool pinned = hard_pinned || soft_pinned;
+        const bool slot_epoch_outdated =
+            hard_pinned ||
+            (pin_ctx != nullptr && pin_ctx->has_readback_epoch &&
+             s < pin_ctx->slot_publish_epoch.size() &&
+             pin_ctx->slot_publish_epoch[s] > pin_ctx->readback_publish_epoch);
+        VtVictimSelection::Slot v{};
+        v.slot = s;
+        if (host_slots[s] == vt_invalid_page) {
+          v.tier = 0u;
+          if (!pinned) { selection.add<Compact>(v); }
         } else {
-          const std::uint32_t ep = slot_epoch_read[pool.epoch_offset + s];
-          const bool hit_in_window =
-              (ep != 0u) && ((ep & 1u) == 0u) && (ep > hit_window_lo) &&
-              (ep <= readback_gpu_epoch);
-          const bool fresh_in_window =
-              ((ep & 1u) == 1u) && (ep + 1u > hit_window_lo) &&
-              (ep + 1u <= readback_gpu_epoch) &&
-              (next_wf <= meta.load_wf + 2ull);
-          if (is_aux) {
-            if (aux_streak_protected[s] != 0u) {
-              v.tier = 4u;
-            } else if (hit_in_window || fresh_in_window) {
-              v.tier = 3u;
-            } else if (next_wf <=
-                       std::max(meta.last_hit_wf, meta.load_wf) + 3ull) {
-              v.tier = 2u;
-            } else {
-              v.tier = 1u;
-            }
+          const auto &meta = slot_meta[s];
+          std::uint32_t updated_hot = meta.hotness;
+          std::uint64_t updated_hit_wf = meta.last_hit_wf;
+          if (slot_epoch_outdated) {
+            v.tier = (is_aux && aux_streak_protected[s] != 0u) ? 4u : 3u;
           } else {
-            if (hit_in_window) {
-              updated_hit_wf = next_wf;
-              if (!same_or_stale_readback || meta.last_hit_wf < next_wf) {
-                updated_hot = std::min(meta.hotness + 1u, 32u);
+            const std::uint32_t ep = slot_epoch_read[pool.epoch_offset + s];
+            const bool hit_in_window =
+                (ep != 0u) && ((ep & 1u) == 0u) && (ep > hit_window_lo) &&
+                (ep <= readback_gpu_epoch);
+            const bool fresh_in_window =
+                ((ep & 1u) == 1u) && (ep + 1u > hit_window_lo) &&
+                (ep + 1u <= readback_gpu_epoch) &&
+                (next_wf <= meta.load_wf + 2ull);
+            if (is_aux) {
+              if (aux_streak_protected[s] != 0u) {
+                v.tier = 4u;
+              } else if (hit_in_window || fresh_in_window) {
+                v.tier = 3u;
+              } else if (next_wf <=
+                         std::max(meta.last_hit_wf, meta.load_wf) + 3ull) {
+                v.tier = 2u;
+              } else {
+                v.tier = 1u;
               }
-              v.tier = 3u;
-            } else if (fresh_in_window) {
-              v.tier = 3u;
-            } else if (next_wf <=
-                       std::max(meta.last_hit_wf, meta.load_wf) + 3ull) {
-              if (!same_or_stale_readback && next_wf >= meta.last_hit_wf + 2ull) {
-                updated_hot = (meta.hotness * 3u) / 4u;
-              }
-              v.tier = 2u;
             } else {
-              if (!same_or_stale_readback) {
-                updated_hot = meta.hotness >> 1u;
+              if (hit_in_window) {
+                updated_hit_wf = next_wf;
+                if (!same_or_stale_readback || meta.last_hit_wf < next_wf) {
+                  updated_hot = std::min(meta.hotness + 1u, 32u);
+                }
+                v.tier = 3u;
+              } else if (fresh_in_window) {
+                v.tier = 3u;
+              } else if (next_wf <=
+                         std::max(meta.last_hit_wf, meta.load_wf) + 3ull) {
+                if (!same_or_stale_readback && next_wf >= meta.last_hit_wf + 2ull) {
+                  updated_hot = (meta.hotness * 3u) / 4u;
+                }
+                v.tier = 2u;
+              } else {
+                if (!same_or_stale_readback) {
+                  updated_hot = meta.hotness >> 1u;
+                }
+                v.tier = 1u;
               }
-              v.tier = 1u;
             }
           }
+          if (updated_hot != meta.hotness || updated_hit_wf != meta.last_hit_wf) {
+            changes.push_back({s, updated_hot, updated_hit_wf});
+          }
+          v.hotness = updated_hot;
+          v.initial_demand = meta.initial_demand;
+          v.last_hit_wf = updated_hit_wf;
+          v.load_seq = meta.load_seq;
+          if (!pinned) { selection.add<Compact>(v); }
         }
-        if (updated_hot != meta.hotness || updated_hit_wf != meta.last_hit_wf) {
-          updates.push_back({s, updated_hot, updated_hit_wf});
-        }
-        v.hotness = updated_hot;
-        v.initial_demand = meta.initial_demand;
-        v.last_hit_wf = updated_hit_wf;
-        v.load_seq = meta.load_seq;
-        if (!pinned) { victims.add(v); }
+      }
+    };
+    // Parallel work reads immutable metadata only. Admission, partner hints,
+    // hotness changes and publication remain in the original pool order.
+    const auto workers = rank_slots && pin_ctx == nullptr && cap >= 131072u
+                             ? vt_rank_workers(cap, default_parallel_threads(),
+                                               std::getenv("PSYCLES_VT_PARALLEL_RANK"))
+                             : 1u;
+    if (workers < 2u) {
+      classify.template operator()<false>(0u, scan_end, victims, updates);
+    } else {
+      if (scratch.ranges.size() < workers - 1u) { scratch.ranges.resize(workers - 1u); }
+      parallel_for(workers, [&](std::size_t i) {
+        const auto begin = static_cast<std::uint32_t>(i * cap / workers);
+        const auto end = static_cast<std::uint32_t>((i + 1u) * cap / workers);
+        auto &part = i == 0u ? victims : scratch.ranges[i - 1u].victims;
+        auto &changes = i == 0u ? updates : scratch.ranges[i - 1u].updates;
+        part.begin_range(upper, cap, next_wf);
+        changes.clear();
+        classify.template operator()<true>(begin, end, part, changes);
+      }, workers);
+      for (std::size_t i = 0u; i < workers - 1u; ++i) {
+        const auto &part = scratch.ranges[i];
+        victims.append_range(part.victims);
+        updates.insert(updates.end(), part.updates.begin(), part.updates.end());
       }
     }
 
-    const auto unpinned_safe_count = victims.safe_count();
-    const auto unpinned_total_count = victims.count();
+    const auto unpinned_safe_count = victims.safe_count() + implicit_free;
+    const auto unpinned_total_count = append_only ? cap : victims.count();
     const auto min_progress = vt_min_progress(cap, pool.is_high_precision);
     const bool is_speculative_non_oldest =
         (pin_ctx != nullptr && !pin_ctx->is_oldest);

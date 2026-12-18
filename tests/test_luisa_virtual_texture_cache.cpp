@@ -89,6 +89,11 @@ void test_victim_selection() {
   static_assert(!vt_sync_needs_source_hints(true, 120u, true, true, 99u, 0u));
   static_assert(vt_sync_needs_source_hints(true, 1u, true, false, 0u, 1u));
   static_assert(!vt_sync_needs_source_hints(false, 1u, false, false, 4u, 17u));
+  static_assert(vt_rank_workers(131071u, 8u, nullptr) == 1u);
+  static_assert(vt_rank_workers(131072u, 8u, nullptr) == 2u);
+  static_assert(vt_rank_workers(524288u, 3u, nullptr) == 3u);
+  static_assert(vt_rank_workers(524288u, 16u, nullptr) == 4u);
+  static_assert(vt_rank_workers(524288u, 16u, "0") == 1u);
   using Slot = VtVictimSelection::Slot;
   using Key = std::array<std::uint64_t, 6>;
   // Independent full sort. Vary the final budget after collecting candidates
@@ -108,7 +113,8 @@ void test_victim_selection() {
     return (state >> 8u) % n;
   };
   VtVictimSelection selection;
-  std::vector<std::uint32_t> chosen, expected;
+  std::array<VtVictimSelection, 4> parts;
+  std::vector<std::uint32_t> chosen, merged, expected;
   std::vector<Slot> candidates;
   std::vector<Slot *> hot;
   for (auto batch = 0u; batch < 2048u; ++batch) {
@@ -137,6 +143,12 @@ void test_victim_selection() {
             "VT safe or total victim count");
     auto promote = [aux](auto slot) { return !aux && slot % 3u == 1u; };
     selection.choose(chosen, budget, cap, 5u, aux, promote);
+    for (auto &part : parts) { part.begin_range(upper, cap, 5u); }
+    for (const auto &slot : candidates) { parts[slot.slot * parts.size() / cap].add<true>(slot); }
+    for (std::size_t i = 1u; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
+    require(parts[0].safe_count() == safe && parts[0].count() == candidates.size(),
+            "VT parallel classification changed the admission budget");
+    parts[0].choose(merged, budget, cap, 5u, aux, promote);
     if (!aux) {
       for (auto &v : candidates) {
         if (v.tier >= 2u && v.hotness >= 3u && v.last_hit_wf >= 3u) { hot.push_back(&v); }
@@ -156,7 +168,40 @@ void test_victim_selection() {
     for (auto i = 0u; i < candidates.size() && i < budget; ++i) { expected.push_back(candidates[i].slot); }
     std::sort(chosen.begin(), chosen.end());
     std::sort(expected.begin(), expected.end());
-    require(chosen == expected, "VT admission selected different victims");
+    std::sort(merged.begin(), merged.end());
+    require(chosen == expected && merged == expected, "VT admission selected different victims");
+  }
+
+  // Spill in any range, including after earlier ranges used compact keys.
+  // Large capacity does not require physically allocating the entire pool.
+  constexpr auto largest = std::numeric_limits<std::uint64_t>::max();
+  for (auto wave : std::array<std::uint64_t, 4>{0u, 1023u, 1ull << 31u, largest}) {
+    for (auto spill = 0u; spill < 5u; ++spill) {
+      const auto cap = spill == 4u ? UINT32_MAX : 13u;
+      for (auto &part : parts) { part.begin_range(12u, cap, wave); }
+      selection.begin_batch(12u);
+      for (std::uint32_t i = 0; i < 12u; ++i) {
+        const auto r = i / 3u;
+        const auto slot = i == 11u ? cap - 1u : i;
+        Slot v{slot, 1u, i % 2u ? 32u : 0u, i % 5u, wave, largest - i};
+        if (r == spill && i % 3u == 1u) {
+          if (spill == 1u) { v.hotness = 64u; }
+          else if (spill == 2u) { v.last_hit_wf = largest; }
+          else { v.initial_demand = UINT32_MAX; }
+        }
+        selection.add(v);
+        parts[r].add<true>(v);
+      }
+      for (std::size_t i = 1; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
+      for (auto n = 1u; n <= 12u; ++n) {
+        const auto never = [](auto) { return false; };
+        selection.choose(chosen, n, cap, wave, true, never);
+        parts[0].choose(merged, n, cap, wave, true, never);
+        std::sort(chosen.begin(), chosen.end());
+        std::sort(merged.begin(), merged.end());
+        require(chosen == merged, "VT compact keys lost bits or changed a cold victim on spill");
+      }
+    }
   }
 }
 
