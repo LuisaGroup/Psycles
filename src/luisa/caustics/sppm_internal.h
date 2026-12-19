@@ -45,24 +45,46 @@ LUISA_STRUCT(psycles::luisa_backend::detail::SppmVolumePhoton, position_medium,
 namespace psycles::luisa_backend::detail {
 
 class CausticPhotonMap final : public SppmPass {
+    static constexpr std::uint32_t kGuidingBlockTris = 64u;
+    static constexpr std::uint32_t kGuidingSuperBlocks = 256u;
     enum Counter : unsigned {
         retry, refracted, found_receiver, deposited, reflected, multi, visible,
         gathers, merged, unsupported, volume_through, volume_points, volume_stored,
         volume_visible, volume_gathers, volume_merged, volume_attenuated, volume_multi, counter_count
     };
+    struct GuidingDomainBuffers {
+        Buffer<luisa::uint> photon_block;
+        Buffer<luisa::uint> block_hits;
+        Buffer<luisa::uint> block_emitted;
+        Buffer<luisa::uint> domain_counts;
+        Buffer<float> block_ema;
+        Buffer<float> block_weight;
+        Buffer<float> super_ema;
+        Buffer<float> super_cdf;
+        Buffer<float> block_cdf;
+        Buffer<float> block_prob;
+        Buffer<luisa::float4> totals;
+    };
     using EmitShader = Shader1D<RenderKernelParameters, luisa::uint,
-                                Buffer<luisa::uint>, luisa::uint,
+                                Buffer<luisa::uint>, Buffer<luisa::float2>, luisa::uint,
                                 Buffer<luisa::uint>, Buffer<luisa::uint>, luisa::uint,
-                                luisa::uint, luisa::uint>;
+                                luisa::uint, luisa::uint, luisa::uint>;
     std::shared_ptr<LuisaSceneData> _scene;
     contract::SppmConfig _settings;
     std::uint32_t _photons;
     std::uint32_t _hash_mask;
+    std::uint32_t _ris_candidates;
+    std::uint32_t _block_count{0u};
+    std::uint32_t _super_count{0u};
     bool _needs_clear{true};
+    bool _prior_initialized{false};
     std::optional<Buffer<luisa::float4>> _radiance;
     std::optional<Buffer<luisa::float4>> _volume_radiance;
     std::optional<Buffer<luisa::uint>> _volume_heads;
     std::optional<Buffer<SppmVolumePhoton>> _volume_records;
+    std::optional<Buffer<float>> _prior_weights;
+    std::optional<Buffer<float>> _super_prior;
+    std::array<std::optional<GuidingDomainBuffers>, 2u> _guiding{};
     Buffer<luisa::float2> _progress;
     Buffer<luisa::uint> _matches;
     Buffer<luisa::uint> _heads;
@@ -71,10 +93,15 @@ class CausticPhotonMap final : public SppmPass {
     Buffer<luisa::uint> _retry_a;
     Buffer<luisa::uint> _retry_b;
     Buffer<luisa::uint> _lights;
+    Buffer<luisa::float2> _light_meta;
     std::vector<luisa::uint> _light_indices;
     Shader1D<luisa::uint> _clear;
     Shader1D<> _clear_retry;
     EmitShader _emit;
+    std::optional<Shader1D<RenderKernelParameters>> _init_prior;
+    std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<luisa::uint>, Buffer<float>, luisa::uint>> _reduce_blocks;
+    std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>, luisa::uint>> _build_super_cdf;
+    std::optional<Shader1D<Buffer<float>, Buffer<float>, Buffer<float>, Buffer<float>>> _build_block_cdfs;
 
     [[nodiscard]] UInt hash_cell(luisa::compute::Int3 xyz) const noexcept;
     [[nodiscard]] luisa::compute::Int3 cell(Float3 p) const noexcept;
@@ -87,6 +114,9 @@ class CausticPhotonMap final : public SppmPass {
                                     luisa::compute::UInt4 depth) const noexcept;
     void compile_emitter(const PathKernelConfig &path,
                          const PathKernelExecutorConfig &options);
+    void compile_guiding_kernels(const PathKernelConfig &path,
+                                 const PathKernelExecutorConfig &options);
+    void update_guiding_cdfs(Stream &stream, const RenderKernelParameters &parameters, bool reset);
     void select_emitters(Stream &stream);
 public:
     CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,

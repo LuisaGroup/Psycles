@@ -38,7 +38,8 @@ void CausticPhotonMap::gather_volume(PathSampleContext &sample, Float3 position,
         $if(any(c > hi)) { $continue; };
         UInt id = (*_volume_heads)->read(hash_cell(c));
         $while(id != ~0u) {
-            const auto h = (*_volume_records)->read(id);
+            const auto curr_id = id;
+            const auto h = (*_volume_records)->read(curr_id);
             id = h->incoming_next.w.bitcast<unsigned>();
             const auto p = h->position_medium.xyz();
             const auto delta = p - position;
@@ -50,6 +51,16 @@ void CausticPhotonMap::gather_volume(PathSampleContext &sample, Float3 position,
                 // The eye collision estimator already includes sigma_s and
                 // its sampling PDF. No surface cosine or extra sigma_s.
                 flux += sample.spectrum_canon_from_chunk0(h->flux) * f.value;
+                if (_guiding[1]) {
+                    const auto pb = _guiding[1]->photon_block->read(curr_id);
+                    $if((pb & 0x80000000u) == 0u) {
+                        const auto old_pb = _guiding[1]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
+                        $if((old_pb & 0x80000000u) == 0u) {
+                            _guiding[1]->block_hits->atomic(old_pb & 0x7fffffffu).fetch_add(1u);
+                            _guiding[1]->domain_counts->atomic(0u).fetch_add(1u);
+                        };
+                    };
+                }
                 m += 1u;
             };
         };

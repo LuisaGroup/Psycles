@@ -100,6 +100,10 @@ struct SppmConfig {
     bool volume{false};
     // Zero inherits the surface radius. Each domain has its own photon map.
     float volume_radius{};
+    // Opt-in supply-side streaming RIS candidates per photon (<= 1 disables).
+    std::uint32_t ris_candidates{1u};
+    // Opt-in closed-loop caster-block guiding with area/frustum prior.
+    bool guiding{false};
 
     [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };
@@ -209,6 +213,8 @@ struct PathIntegratorSettings {
     // transmission consumes only the transmission and total limits. Unlike
     // Cycles socket values this is an actual event count. Zero disables it.
     std::uint32_t surface_reflection_limit{};
+    // Opt-in pre-shadow NEE streaming RIS candidates per bounce (<= 1 disables).
+    std::uint32_t nee_ris_candidates{1u};
 };
 
 [[nodiscard]] inline SpectrumConfig effective_spectrum_config(

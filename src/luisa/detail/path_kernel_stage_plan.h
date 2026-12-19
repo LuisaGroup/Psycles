@@ -151,6 +151,7 @@ struct PathKernelConfig {
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     contract::SppmConfig sppm{};
+    std::uint32_t nee_ris_candidates{1u};
     std::shared_ptr<class SppmPass> photon_map{};
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read

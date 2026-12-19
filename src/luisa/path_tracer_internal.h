@@ -773,6 +773,7 @@ struct SessionKernelSignature {
     bool use_light_tree{false};
     contract::DirectLightSampling direct_light_sampling{
         contract::DirectLightSampling::multiple_importance_sampling};
+    std::uint32_t nee_ris_candidates{1u};
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     bool has_filter_glossy{false};

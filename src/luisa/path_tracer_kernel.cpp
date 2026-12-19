@@ -426,6 +426,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .next_event_estimation = next_event_estimation,
         .use_light_tree = use_light_tree,
         .direct_light_sampling = direct_light_sampling,
+        .nee_ris_candidates = std::max(1u, integrator.nee_ris_candidates),
         .reflective_caustics = reflective_caustics,
         .refractive_caustics = refractive_caustics,
         .has_filter_glossy = integrator.filter_glossy > 0.0f,
@@ -596,6 +597,7 @@ void LuisaRenderSession::initialize_executor(
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
         .sppm = signature.sppm,
+        .nee_ris_candidates = signature.nee_ris_candidates,
         .transparent_background = signature.transparent_background,
         .device_features = session_device_features};
 

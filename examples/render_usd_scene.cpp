@@ -563,6 +563,7 @@ struct CliArgs {
     bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     SppmConfig sppm{};
+    std::uint32_t nee_ris_candidates{1u};
     bool sppm_pass{};
     bool sppm_volume_pass{};
     bool save_light_aovs{false};
@@ -642,6 +643,8 @@ void print_usage(const char *argv0) {
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
         << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|sppm> --disable-lights <csv>\n"
         << "  --sppm-photons <per-iteration> --sppm-radius <world units> --sppm-stats --sppm-pass\n"
+        << "  --sppm-ris-candidates <M> --sppm-guiding | --no-sppm-guiding\n"
+        << "  --nee-ris-candidates <M>\n"
         << "  --sppm-volume [--sppm-volume-radius <world units>] [--sppm-volume-pass]\n"
         << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
@@ -1205,6 +1208,28 @@ void print_usage(const char *argv0) {
             args.sppm_pass = true;
         } else if (a == "--sppm-stats") {
             args.sppm.statistics = true;
+        } else if (a == "--sppm-ris-candidates") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &cand = args.sppm.ris_candidates;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, cand);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || cand < 1u || cand > 128u) {
+                std::cerr << "Expected --sppm-ris-candidates in [1, 128]\n";
+                return false;
+            }
+        } else if (a == "--sppm-guiding" || a == "--no-sppm-guiding") {
+            args.sppm.guiding = a == "--sppm-guiding";
+        } else if (a == "--nee-ris-candidates") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &cand = args.nee_ris_candidates;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, cand);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || cand < 1u || cand > 64u) {
+                std::cerr << "Expected --nee-ris-candidates in [1, 64]\n";
+                return false;
+            }
         } else if (a == "--disable-lights") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -2908,6 +2933,7 @@ int main(int argc, char **argv) {
     rset.integrator.use_light_tree = args.use_light_tree;
     rset.integrator.caustics_method = args.caustics_method;
     rset.integrator.sppm = args.sppm;
+    rset.integrator.nee_ris_candidates = args.nee_ris_candidates;
     rset.passes = {PassRequest{
         .kind = PassKind::combined,
         .name = "Combined",

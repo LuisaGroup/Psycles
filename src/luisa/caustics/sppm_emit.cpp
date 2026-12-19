@@ -105,6 +105,76 @@ struct PhotonSampler {
     return v;
 }
 
+[[nodiscard]] svm::TriangleVertices world_triangle_direct(
+    const LuisaSceneData &scene, const Var<CausticsCasterTriangleGpu> &tri,
+    UInt &object_flags) noexcept {
+    const auto instance = scene.instance_buffer->read(tri.instance_id);
+    const auto indices = indexed::triangle(
+        scene, instance.cycles_primitive_offset + tri.primitive_id);
+    const auto obj = scene.cycles_svm->objects->read_object(tri.cycles_object_index);
+    object_flags = scene.cycles_svm->objects->object_flag_buffer->read(tri.cycles_object_index);
+    const auto base = obj.position_offset.cast<unsigned>();
+    svm::TriangleVertices v{
+        indexed::position(scene, base + indices.x),
+        indexed::position(scene, base + indices.y),
+        indexed::position(scene, base + indices.z)};
+    $if((object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
+        const auto &t = obj.tfm;
+        const auto m = svm::detail::transform_from_rows(
+            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
+            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
+            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+        v.v0 = cycles_transform::point(m, v.v0);
+        v.v1 = cycles_transform::point(m, v.v1);
+        v.v2 = cycles_transform::point(m, v.v2);
+    };
+    return v;
+}
+
+// Soft camera-frustum prior with a strictly positive off-frustum floor so
+// off-screen secondary casters remain reachable with zero bias.
+[[nodiscard]] Float camera_frustum_weight(
+    CameraProjection projection, const Var<RenderKernelParameters> &parameters,
+    Float3 p) noexcept {
+    if (projection == CameraProjection::panorama) { return 1.0f; }
+    constexpr float kOffFrustumFloor = 0.015f;
+    const auto clip = parameters.camera_world_to_ndc * make_float4(p, 1.0f);
+    Float weight = kOffFrustumFloor;
+    $if(clip.w > 1.0e-5f) {
+        const auto uv = clip.xy() / clip.w;
+        const auto excess = max(max(-0.20f - uv.x, uv.x - 1.20f),
+                                max(-0.20f - uv.y, uv.y - 1.20f));
+        const auto t = clamp(excess / 0.65f, 0.0f, 1.0f);
+        const auto s = t * t * (3.0f - 2.0f * t);
+        weight = lerp(1.0f, kOffFrustumFloor, s);
+    };
+    return weight;
+}
+
+// Projective screen-pixel solid angle prior (area / pixel_world_width^2),
+// preventing distant horizon triangles (area proportional to z^2) from
+// dominating adaptively subdivided foreground casters while preserving relative
+// area at fixed depth.
+[[nodiscard]] Float triangle_screen_prior(
+    CameraProjection projection, const Var<RenderKernelParameters> &parameters,
+    Float area, Float3 centroid) noexcept {
+    const auto h_px = max(projected_pixel_width(projection, parameters, centroid), 1.0e-6f);
+    const auto px_area = clamp(area / (h_px * h_px), 1.0e-8f, 256.0f);
+    return px_area * camera_frustum_weight(projection, parameters, centroid);
+}
+
+[[nodiscard]] UInt binary_search_cdf(
+    const Buffer<float> &cdf, UInt begin, UInt count, Float u) noexcept {
+    UInt lo = 0u;
+    UInt hi = max(count, 1u) - 1u;
+    $while(lo < hi) {
+        const auto mid = (lo + hi) >> 1u;
+        $if(cdf->read(begin + mid) <= u) { lo = mid + 1u; }
+        $else { hi = mid; };
+    };
+    return lo;
+}
+
 // An unbiased line integral for the photon flux in a kernel support
 // volume uses a uniform distance on the refracted track. Clip against
 // *all* medium bounds. Opaque geometry is tested only up to that point.
@@ -382,6 +452,259 @@ struct IncidentLight {
 
 } // namespace
 
+void CausticPhotonMap::compile_guiding_kernels(
+    const PathKernelConfig &path, const PathKernelExecutorConfig &options) {
+    using namespace luisa::compute;
+    const auto triangle_count = _scene->caustics_caster_triangle_count;
+    const auto block_count = _block_count;
+    const auto super_count = _super_count;
+    if (block_count == 0u || super_count == 0u || !_prior_weights) { return; }
+
+    Kernel1D init_prior = [scene = _scene, triangle_count, block_count,
+                           projection = path.camera_projection,
+                           prior_weights = *_prior_weights](
+                              Var<RenderKernelParameters> parameters) noexcept {
+        set_block_size(kGuidingBlockTris);
+        const auto b = block_x();
+        const auto lane = thread_x();
+        const auto tri_idx = b * kGuidingBlockTris + lane;
+        Float w = 0.0f;
+        $if((b < block_count) & (tri_idx < triangle_count)) {
+            const auto t = (*scene->caustics_caster_triangles)->read(tri_idx);
+            UInt flags = 0u;
+            const auto v = world_triangle_direct(*scene, t, flags);
+            const auto area = 0.5f * length(cross(v.v1 - v.v0, v.v2 - v.v0));
+            const auto centroid = (v.v0 + v.v1 + v.v2) * (1.0f / 3.0f);
+            w = triangle_screen_prior(projection, parameters, max(area, 1.0e-12f), centroid);
+        };
+        Shared<float> sh{kGuidingBlockTris};
+        sh[lane] = w;
+        sync_block();
+        for (std::uint32_t stride = kGuidingBlockTris >> 1u; stride > 0u; stride >>= 1u) {
+            $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+            sync_block();
+        }
+        $if((lane == 0u) & (b < block_count)) {
+            prior_weights->write(b, max(sh[0u], 1.0e-12f));
+        };
+    };
+
+    Kernel1D reduce_blocks = [block_count, super_count,
+                              prior_weights = *_prior_weights](
+                                 BufferFloat block_ema, BufferFloat block_weight,
+                                 BufferUInt block_hits, BufferUInt block_emitted,
+                                 BufferUInt domain_counts, BufferFloat super_ema,
+                                 UInt reset) noexcept {
+        set_block_size(kGuidingSuperBlocks);
+        const auto s = block_x();
+        const auto lane = thread_x();
+        const auto b = s * kGuidingSuperBlocks + lane;
+        Float val = 0.0f;
+        $if(b < block_count) {
+            const auto prior = prior_weights->read(b);
+            $if(reset != 0u) {
+                block_ema.write(b, -1.0f);
+                block_hits.write(b, 0u);
+                block_emitted.write(b, 0u);
+                val = prior;
+            }
+            $else {
+                const auto tot_hits = domain_counts.read(0u).cast<float>();
+                const auto tot_em = domain_counts.read(1u).cast<float>();
+                const auto has_global = (tot_em > 0.0f) & (tot_hits > 0.0f);
+                const auto mean_eta = select(0.0f, tot_hits / max(tot_em, 1.0f), has_global);
+                const auto em = block_emitted.read(b);
+                const auto hits = min(block_hits.read(b), em);
+                const auto prev_ema = block_ema.read(b);
+                Float eta = prev_ema;
+                $if(em > 0u) {
+                    const auto em_f = em.cast<float>();
+                    const auto obs_eta = hits.cast<float>() / em_f;
+                    $if(prev_ema < 0.0f) {
+                        eta = (hits.cast<float>() + 1.0f * mean_eta) / (em_f + 1.0f);
+                    }
+                    $else {
+                        const auto alpha = 0.50f * (em_f / (em_f + 2.0f));
+                        eta = clamp((1.0f - alpha) * prev_ema + alpha * obs_eta, 0.0f, 1.0f);
+                    };
+                };
+                block_ema.write(b, eta);
+                block_hits.write(b, 0u);
+                block_emitted.write(b, 0u);
+                // Unobserved blocks (eta < 0) decay to floor 0 so they never out-weight
+                // observed active blocks; if global tot_hits == 0, fall back to norm_eta = 1.
+                const auto eff_eta = select(0.0f, eta, eta >= 0.0f);
+                const auto norm_eta = select(
+                    1.0f,
+                    clamp(eff_eta / max(mean_eta, 1.0e-5f), 0.0f, 1.0f),
+                    has_global);
+                constexpr float kDefensivePriorFloor = 0.04f;
+                val = prior * (kDefensivePriorFloor + (1.0f - kDefensivePriorFloor) * norm_eta);
+            };
+            block_weight.write(b, val);
+        };
+        Shared<float> sh{kGuidingSuperBlocks};
+        sh[lane] = val;
+        sync_block();
+        for (std::uint32_t stride = kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
+            $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+            sync_block();
+        }
+        $if((lane == 0u) & (s < super_count)) {
+            super_ema.write(s, max(sh[0u], 1.0e-20f));
+        };
+    };
+
+    const std::uint32_t tiles =
+        (super_count + kGuidingSuperBlocks - 1u) / kGuidingSuperBlocks;
+    Kernel1D build_super_cdf = [block_count, super_count, tiles](
+                                   BufferFloat super_ema, BufferFloat super_cdf,
+                                   BufferFloat4 totals, BufferUInt domain_counts,
+                                   UInt reset) noexcept {
+        set_block_size(kGuidingSuperBlocks);
+        const auto lane = thread_x();
+        Shared<float> sh{kGuidingSuperBlocks};
+        Shared<float> s_scalar{2u};
+        $if(lane == 0u) { s_scalar[0u] = 0.0f; };
+        sync_block();
+        $for(tile, tiles) {
+            const auto s = tile * kGuidingSuperBlocks + lane;
+            Float v = 0.0f;
+            $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
+            sh[lane] = v;
+            sync_block();
+            for (std::uint32_t stride = kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
+                $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+                sync_block();
+            }
+            $if(lane == 0u) { s_scalar[0u] = s_scalar[0u] + sh[0u]; };
+            sync_block();
+        };
+        $if(lane == 0u) {
+            const auto total_ema = max(s_scalar[0u], 1.0e-20f);
+            const auto prior_sum = select(totals.read(0u).y, total_ema, reset != 0u);
+            totals.write(0u, make_float4(total_ema, prior_sum, 0.0f, 0.0f));
+            domain_counts.write(0u, 0u);
+            domain_counts.write(1u, 0u);
+            s_scalar[1u] = total_ema;
+            s_scalar[0u] = 0.0f;
+        };
+        sync_block();
+        const auto total_ema = s_scalar[1u];
+        $for(tile, tiles) {
+            const auto s = tile * kGuidingSuperBlocks + lane;
+            Float p = 0.0f;
+            $if(s < super_count) {
+                const auto rem = block_count - s * kGuidingSuperBlocks;
+                const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
+                p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
+                    0.002f * (n_b.cast<float>() / float(block_count));
+            };
+            Float val = p;
+            sh[lane] = val;
+            sync_block();
+            for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
+                Float add = 0.0f;
+                $if(lane >= offset) { add = sh[lane - offset]; };
+                sync_block();
+                val = val + add;
+                sh[lane] = val;
+                sync_block();
+            }
+            const auto base = s_scalar[0u];
+            $if(s < super_count) {
+                const auto cdf = select(min(base + val, 1.0f), 1.0f, s + 1u == super_count);
+                super_cdf.write(s, cdf);
+            };
+            $if(lane == 0u) { s_scalar[0u] = base + sh[kGuidingSuperBlocks - 1u]; };
+            sync_block();
+        };
+    };
+
+    Kernel1D build_block_cdfs = [block_count, super_count](
+                                    BufferFloat block_ema, BufferFloat super_cdf,
+                                    BufferFloat block_cdf, BufferFloat block_prob) noexcept {
+        set_block_size(kGuidingSuperBlocks);
+        const auto s = block_x();
+        const auto lane = thread_x();
+        const auto b = s * kGuidingSuperBlocks + lane;
+        const auto active_super = s < super_count;
+        const auto rem = select(0u, block_count - min(s * kGuidingSuperBlocks, block_count),
+                                active_super);
+        const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
+        Float w = 0.0f;
+        $if(active_super & (lane < n_b)) { w = max(block_ema.read(b), 0.0f); };
+        Float val = w;
+        Shared<float> sh{kGuidingSuperBlocks};
+        sh[lane] = val;
+        sync_block();
+        for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
+            Float add = 0.0f;
+            $if(lane >= offset) { add = sh[lane - offset]; };
+            sync_block();
+            val = val + add;
+            sh[lane] = val;
+            sync_block();
+        }
+        $if(active_super & (lane < n_b)) {
+            const auto s_clamped = min(s, super_count - 1u);
+            const auto p_super = max(
+                super_cdf.read(s_clamped) -
+                    select(0.0f, super_cdf.read(max(s_clamped, 1u) - 1u), s_clamped > 0u),
+                0.0f);
+            const auto sum_w = sh[max(n_b, 1u) - 1u];
+            const auto n_b_f = n_b.cast<float>();
+            const auto inv_nb = 1.0f / n_b_f;
+            const auto has_sum = sum_w > 1.0e-20f;
+            const auto norm_w = select(inv_nb, w / max(sum_w, 1.0e-20f), has_sum);
+            const auto norm_incl = select((lane + 1u).cast<float>() * inv_nb,
+                                          val / max(sum_w, 1.0e-20f), has_sum);
+            const auto cond_p = 0.998f * norm_w + 0.002f * inv_nb;
+            const auto cond_cdf = select(
+                min(0.998f * norm_incl + 0.002f * (lane + 1u).cast<float>() * inv_nb, 1.0f),
+                1.0f, lane + 1u == n_b);
+            block_cdf.write(b, cond_cdf);
+            block_prob.write(b, p_super * cond_p);
+        };
+    };
+
+    _init_prior = _scene->device.compile(init_prior, options.shader_option);
+    _reduce_blocks = _scene->device.compile(reduce_blocks, options.shader_option);
+    _build_super_cdf = _scene->device.compile(build_super_cdf, options.shader_option);
+    _build_block_cdfs = _scene->device.compile(build_block_cdfs, options.shader_option);
+}
+
+void CausticPhotonMap::update_guiding_cdfs(
+    Stream &stream, const RenderKernelParameters &parameters, bool reset) {
+    if (_block_count == 0u || _super_count == 0u) { return; }
+    if (!_prior_initialized || reset) {
+        if (_init_prior) {
+            stream << (*_init_prior)(parameters).dispatch(_block_count * kGuidingBlockTris);
+        }
+        _prior_initialized = true;
+    }
+    const luisa::uint rst = reset ? 1u : 0u;
+    for (const auto &dom : _guiding) {
+        if (!dom) { continue; }
+        if (_reduce_blocks) {
+            stream << (*_reduce_blocks)(dom->block_ema, dom->block_weight,
+                                        dom->block_hits, dom->block_emitted,
+                                        dom->domain_counts, dom->super_ema, rst)
+                          .dispatch(_super_count * kGuidingSuperBlocks);
+        }
+        if (_build_super_cdf) {
+            stream << (*_build_super_cdf)(dom->super_ema, dom->super_cdf,
+                                          dom->totals, dom->domain_counts, rst)
+                          .dispatch(kGuidingSuperBlocks);
+        }
+        if (_build_block_cdfs) {
+            stream << (*_build_block_cdfs)(dom->block_weight, dom->super_cdf,
+                                           dom->block_cdf, dom->block_prob)
+                          .dispatch(_super_count * kGuidingSuperBlocks);
+        }
+    }
+}
+
 void CausticPhotonMap::compile_emitter(
     const PathKernelConfig &path, const PathKernelExecutorConfig &options) {
     using namespace luisa::compute;
@@ -418,10 +741,13 @@ void CausticPhotonMap::compile_emitter(
     shadow.shade_shadow_surface = std::move(local.shade_surface);
     shadow.trace_shadow = std::move(local.trace);
     const auto triangle_count = _scene->caustics_caster_triangle_count;
+    const auto block_count = _block_count;
+    const auto super_count = _super_count;
     const MediumDomain media{*_scene, _settings.volume_radius};
     Kernel1D emitter = [&](Var<RenderKernelParameters> parameters, UInt iteration,
-                           BufferUInt lights, UInt light_count, BufferUInt indices,
-                           BufferUInt out, UInt round, UInt active_count, UInt domain) noexcept {
+                           BufferUInt lights, BufferFloat2 light_meta, UInt light_count,
+                           BufferUInt indices, BufferUInt out, UInt round,
+                           UInt active_count, UInt domain, UInt ris_candidates) noexcept {
         set_block_size(64u);
         UInt id = dispatch_x();
         $if(id >= active_count) { $return(); };
@@ -446,28 +772,197 @@ void CausticPhotonMap::compile_emitter(
         }
         CausticsSpectralContext ctx{eval, task, parameters, false, nullptr, nullptr,
                                     _scene->virtual_texture_cache ? &attempt.vt : nullptr};
-        task.light_index = lights.read(random.index(light_count));
-        const auto l = _scene->light_buffer->read(task.light_index);
-        task.light_cycles_object = l.cycles_object_index;
-        task.light_shader_flags = l.cycles_shader_flags;
-        const auto t = (*_scene->caustics_caster_triangles)->read(random.index(triangle_count));
-        MnTraceHit caster;
-        caster.hit = true;
-        caster.cycles_object = t.cycles_object_index;
-        caster.inst = t.instance_id;
-        caster.prim = t.primitive_id;
-        caster.object_flags = _scene->cycles_svm->objects->object_flag_buffer->read(t.cycles_object_index);
-        const auto v = world_triangle(*_scene, ctx.kg_caster, caster);
-        const auto a = v.v1 - v.v0;
-        const auto b = v.v2 - v.v0;
-        const auto uv = random.pair();
-        caster.bary = make_float2(uv.y, 1.f - uv.y) * sqrt(uv.x);
-        const auto p = v.v0 + caster.bary.x * a + caster.bary.y * b;
-        const auto light = sample_incident(l, p, random.pair());
-        const auto ng = cross(a, b);
-        // Uniform triangle selection followed by a uniform area sample.
-        const auto area_cos = 0.5f * abs(dot(ng, light.wi));
-        Bool valid = (area_cos > 0.f) & (light.factor > 0.f);
+
+        Bool use_guiding = def(false);
+        if (_guiding[0] && _guiding[1]) {
+            use_guiding = def(true);
+        } else if (_guiding[0]) {
+            use_guiding = !volume;
+        } else if (_guiding[1]) {
+            use_guiding = volume;
+        }
+
+        Var<LightGpu> l{};
+        MnTraceHit caster{};
+        svm::TriangleVertices v{};
+        Float3 p = make_float3(0.f);
+        IncidentLight light{};
+        Float3 ng = make_float3(0.f);
+        Float area_cos = 0.f;
+        Float ris_geom_weight = 0.f;
+        UInt win_block = 0u;
+        Bool has_guiding_block = false;
+        Bool valid = false;
+
+        $if((ris_candidates <= 1u) & !use_guiding) {
+            task.light_index = lights.read(random.index(light_count));
+            l = _scene->light_buffer->read(task.light_index);
+            task.light_cycles_object = l.cycles_object_index;
+            task.light_shader_flags = l.cycles_shader_flags;
+            const auto t = (*_scene->caustics_caster_triangles)->read(random.index(triangle_count));
+            caster.hit = true;
+            caster.cycles_object = t.cycles_object_index;
+            caster.inst = t.instance_id;
+            caster.prim = t.primitive_id;
+            caster.object_flags = _scene->cycles_svm->objects->object_flag_buffer->read(t.cycles_object_index);
+            v = world_triangle(*_scene, ctx.kg_caster, caster);
+            const auto a = v.v1 - v.v0;
+            const auto b = v.v2 - v.v0;
+            const auto uv = random.pair();
+            caster.bary = make_float2(uv.y, 1.f - uv.y) * sqrt(uv.x);
+            p = v.v0 + caster.bary.x * a + caster.bary.y * b;
+            light = sample_incident(l, p, random.pair());
+            ng = cross(a, b);
+            // Uniform triangle selection followed by a uniform area sample.
+            area_cos = 0.5f * abs(dot(ng, light.wi));
+            ris_geom_weight = light.factor * area_cos * float(triangle_count) * light_count.cast<float>();
+            valid = (area_cos > 0.f) & (light.factor > 0.f);
+        }
+        $else {
+            // Advance baseline proposal dimensions identically regardless of M
+            // or guiding rejection so scattering dimensions stay clean.
+            random.dimension += 8u;
+            const auto n_cand = max(ris_candidates, 1u);
+            UInt win_light_index = 0u;
+            UInt win_tri_idx = 0u;
+            Float2 win_tri_uv = make_float2(0.f);
+            Float2 win_light_uv = make_float2(0.f);
+            Float win_p_hat = 0.f;
+            Float w_sum = 0.f;
+            Bool has_win = false;
+
+            const auto sample_guiding_block = [&](const GuidingDomainBuffers &g, Float u_s, Float u_b,
+                                                  UInt &out_block, Float &out_p_block, Float &out_s_prior) noexcept {
+                const auto s = binary_search_cdf(g.super_cdf, 0u, super_count, u_s);
+                const auto b_start = s * kGuidingSuperBlocks;
+                const auto n_b = min(UInt{kGuidingSuperBlocks}, block_count - b_start);
+                const auto local_b = binary_search_cdf(g.block_cdf, b_start, n_b, u_b);
+                out_block = min(b_start + local_b, block_count - 1u);
+                out_p_block = g.block_prob->read(out_block);
+                out_s_prior = max(g.totals->read(0u).x, 1.0e-20f);
+            };
+
+            $for(cand, n_cand) {
+                PhotonSampler cand_rng{cycles_noise::hash_uint3(random.key, cand, 0x9e3779b9u)};
+                const auto light_slot = cand_rng.index(light_count);
+                const auto cand_light_idx = lights.read(light_slot);
+                const auto l_c = _scene->light_buffer->read(cand_light_idx);
+                const auto meta_c = light_meta.read(light_slot);
+
+                UInt cand_tri_idx = 0u;
+                UInt cand_block = 0u;
+                Float inv_tri_pdf = float(triangle_count);
+                Float guide_boost = 1.0f;
+
+                $if(use_guiding) {
+                    if (_guiding[0] || _guiding[1]) {
+                        const auto u_hier = cand_rng.pair();
+                        UInt picked_block = 0u;
+                        Float p_block = 1.0f;
+                        Float s_prior = 1.0f;
+                        if (_guiding[0] && _guiding[1]) {
+                            $if(volume) {
+                                sample_guiding_block(*_guiding[1], u_hier.x, u_hier.y,
+                                                     picked_block, p_block, s_prior);
+                            }
+                            $else {
+                                sample_guiding_block(*_guiding[0], u_hier.x, u_hier.y,
+                                                     picked_block, p_block, s_prior);
+                            };
+                        } else if (_guiding[0]) {
+                            sample_guiding_block(*_guiding[0], u_hier.x, u_hier.y,
+                                                 picked_block, p_block, s_prior);
+                        } else {
+                            sample_guiding_block(*_guiding[1], u_hier.x, u_hier.y,
+                                                 picked_block, p_block, s_prior);
+                        }
+                        const auto tri_start = picked_block * kGuidingBlockTris;
+                        const auto m_b = min(UInt{kGuidingBlockTris}, triangle_count - tri_start);
+                        const auto local_tri = cand_rng.index(m_b);
+                        cand_tri_idx = tri_start + local_tri;
+                        cand_block = picked_block;
+                        inv_tri_pdf = m_b.cast<float>() / max(p_block, 1.0e-30f);
+                        const auto prior_b = max((*_prior_weights)->read(picked_block), 1.0e-20f);
+                        guide_boost = max((p_block * s_prior) / prior_b, 1.0e-12f);
+                    }
+                }
+                $else {
+                    cand_tri_idx = cand_rng.index(triangle_count);
+                    cand_block = cand_tri_idx / kGuidingBlockTris;
+                };
+
+                const auto tri_c = (*_scene->caustics_caster_triangles)->read(cand_tri_idx);
+                Bool link_ok = def(true);
+                if (_scene->has_receiver_links) {
+                    link_ok = !excludes_light_path(
+                        *_scene, l_c.cycles_object_index, tri_c.cycles_object_index, false);
+                }
+                Float2 tri_uv_c = make_float2(0.f);
+                Float2 light_uv_c = make_float2(0.f);
+                Float p_hat = 0.f;
+                $if(link_ok) {
+                    UInt flags_c = 0u;
+                    const auto v_c = world_triangle_direct(*_scene, tri_c, flags_c);
+                    const auto a_c = v_c.v1 - v_c.v0;
+                    const auto b_c = v_c.v2 - v_c.v0;
+                    tri_uv_c = cand_rng.pair();
+                    const auto bary_c = make_float2(tri_uv_c.y, 1.f - tri_uv_c.y) * sqrt(tri_uv_c.x);
+                    const auto p_c = v_c.v0 + bary_c.x * a_c + bary_c.y * b_c;
+                    light_uv_c = cand_rng.pair();
+                    const auto light_c = sample_incident(l_c, p_c, light_uv_c);
+                    const auto ng_c = cross(a_c, b_c);
+                    const auto ng_len_c = length(ng_c);
+                    const auto area_c = 0.5f * ng_len_c;
+                    const auto cos_i = clamp(abs(dot(ng_c, light_c.wi)) / max(ng_len_c, 1.0e-12f), 0.f, 1.f);
+                    const auto cand_ok = (area_c > 1.0e-12f) & (cos_i > 0.f) & (light_c.factor > 0.f);
+                    const auto tri_prior_c = triangle_screen_prior(path.camera_projection, parameters, area_c, p_c);
+                    const auto fresnel_proxy = 0.15f + 0.85f * (1.0f - 0.96f * pow(1.0f - cos_i, 5.0f));
+                    p_hat = select(
+                        0.f,
+                        tri_prior_c * cos_i * light_c.factor * meta_c.x * meta_c.y *
+                            fresnel_proxy * guide_boost,
+                        cand_ok);
+                };
+                const auto w_ris = select(0.f, p_hat * inv_tri_pdf * light_count.cast<float>(), p_hat > 0.f);
+                const auto u_coin = (cand_rng.bits() >> 8u).cast<float>() * 0x1p-24f;
+                w_sum += w_ris;
+                $if((w_ris > 0.f) & (!has_win | (u_coin * w_sum < w_ris))) {
+                    has_win = true;
+                    win_light_index = cand_light_idx;
+                    win_tri_idx = cand_tri_idx;
+                    win_tri_uv = tri_uv_c;
+                    win_light_uv = light_uv_c;
+                    win_block = cand_block;
+                    win_p_hat = p_hat;
+                };
+            };
+
+            $if(has_win & (w_sum > 0.f) & (win_p_hat > 0.f)) {
+                task.light_index = win_light_index;
+                l = _scene->light_buffer->read(task.light_index);
+                task.light_cycles_object = l.cycles_object_index;
+                task.light_shader_flags = l.cycles_shader_flags;
+                const auto t = (*_scene->caustics_caster_triangles)->read(win_tri_idx);
+                caster.hit = true;
+                caster.cycles_object = t.cycles_object_index;
+                caster.inst = t.instance_id;
+                caster.prim = t.primitive_id;
+                UInt flags = 0u;
+                v = world_triangle_direct(*_scene, t, flags);
+                caster.object_flags = flags;
+                const auto a = v.v1 - v.v0;
+                const auto b = v.v2 - v.v0;
+                caster.bary = make_float2(win_tri_uv.y, 1.f - win_tri_uv.y) * sqrt(win_tri_uv.x);
+                p = v.v0 + caster.bary.x * a + caster.bary.y * b;
+                light = sample_incident(l, p, win_light_uv);
+                ng = cross(a, b);
+                area_cos = 0.5f * abs(dot(ng, light.wi));
+                ris_geom_weight = (light.factor * area_cos) *
+                                  (w_sum / (n_cand.cast<float>() * win_p_hat));
+                has_guiding_block = use_guiding;
+                valid = (area_cos > 0.f) & (light.factor > 0.f) & (ris_geom_weight > 0.f);
+            };
+        };
         $if(valid) {
             // Sampling a point on each possible first interface must not also
             // start a path on an interface behind it. Include shadow-only
@@ -479,8 +974,7 @@ void CausticPhotonMap::compile_emitter(
                                         task.light_cycles_object, attempt.geometry);
             valid &= !previous.hit & !attempt.missed();
 
-            auto power = emitted_radiance(path, ctx, l) *
-                (light.factor * area_cos * float(triangle_count) * light_count.cast<float>());
+            auto power = emitted_radiance(path, ctx, l) * ris_geom_weight;
             Float3 from = start;
             Float3 dir = light.wi;
             Float distance = light.distance;
@@ -550,6 +1044,7 @@ void CausticPhotonMap::compile_emitter(
                             photon.flux = power.chunk_at(0u);
                             photon.path = depth;
                             _records->write(id, photon);
+                            if (_guiding[0]) { _guiding[0]->photon_block->write(id, win_block & 0x7fffffffu); }
                             count(deposited);
                             $if(task.glossy_depth != 0u) { count(reflected); };
                             $if(task.path_depth > 1u) { count(multi); };
@@ -564,6 +1059,7 @@ void CausticPhotonMap::compile_emitter(
                                 photon.flux = power.chunk_at(0u);
                                 photon.path = make_uint4(depth.xyz(), attempt.medium.y);
                                 (*_volume_records)->write(id, photon);
+                                if (_guiding[1]) { _guiding[1]->photon_block->write(id, win_block & 0x7fffffffu); }
                                 count(volume_stored);
                                 $if(attempt.attenuated) { count(volume_attenuated); };
                                 $if(task.path_depth > 1u) { count(volume_multi); };
@@ -717,6 +1213,20 @@ void CausticPhotonMap::compile_emitter(
             out.write(index, id);
         }
         $else {
+            $if(has_guiding_block) {
+                const auto record_emitted = [&](const GuidingDomainBuffers &g) noexcept {
+                    g.block_emitted->atomic(win_block).fetch_add(1u);
+                    g.domain_counts->atomic(1u).fetch_add(1u);
+                };
+                if (_guiding[0] && _guiding[1]) {
+                    $if(volume) { record_emitted(*_guiding[1]); }
+                    $else { record_emitted(*_guiding[0]); };
+                } else if (_guiding[0]) {
+                    record_emitted(*_guiding[0]);
+                } else if (_guiding[1]) {
+                    record_emitted(*_guiding[1]);
+                }
+            };
             $if(attempt.unsupported) { count(unsupported); };
             $if(volume) {
                 $if(attempt.through) { count(volume_through); };

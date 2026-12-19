@@ -66,11 +66,14 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
       _matches{_scene->device.create_buffer<luisa::uint>(options.render_pixel_count)},
       _heads{_scene->device.create_buffer<luisa::uint>(_hash_mask + 1u)},
       _records{_scene->device.create_buffer<SppmPhoton>(_photons)},
+      _ris_candidates{std::clamp(_settings.ris_candidates, 1u, 128u)},
       _counters{_scene->device.create_buffer<luisa::uint>(counter_count)},
       _retry_a{_scene->device.create_buffer<luisa::uint>(_photons)},
       _retry_b{_scene->device.create_buffer<luisa::uint>(_photons)},
       _lights{_scene->device.create_buffer<luisa::uint>(
-          _scene->light_count + _scene->photon_only_light_count)} {
+          _scene->light_count + _scene->photon_only_light_count)},
+      _light_meta{_scene->device.create_buffer<luisa::float2>(
+          std::max<std::size_t>(1u, _scene->light_count + _scene->photon_only_light_count))} {
     const auto pixels = options.render_pixel_count;
     if (record_pass) {
         _radiance.emplace(_scene->device.create_buffer<luisa::float4>(pixels));
@@ -82,6 +85,28 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
         if (record_volume) {
             _volume_radiance.emplace(_scene->device.create_buffer<luisa::float4>(pixels));
         }
+    }
+    if (_settings.guiding && _scene->caustics_caster_triangle_count > 0u) {
+        _block_count = (_scene->caustics_caster_triangle_count + kGuidingBlockTris - 1u) / kGuidingBlockTris;
+        _super_count = (_block_count + kGuidingSuperBlocks - 1u) / kGuidingSuperBlocks;
+        _prior_weights.emplace(_scene->device.create_buffer<float>(_block_count));
+        _super_prior.emplace(_scene->device.create_buffer<float>(_super_count));
+        const auto alloc_domain = [&]() {
+            return GuidingDomainBuffers{
+                .photon_block = _scene->device.create_buffer<luisa::uint>(_photons),
+                .block_hits = _scene->device.create_buffer<luisa::uint>(_block_count),
+                .block_emitted = _scene->device.create_buffer<luisa::uint>(_block_count),
+                .domain_counts = _scene->device.create_buffer<luisa::uint>(2u),
+                .block_ema = _scene->device.create_buffer<float>(_block_count),
+                .block_weight = _scene->device.create_buffer<float>(_block_count),
+                .super_ema = _scene->device.create_buffer<float>(_super_count),
+                .super_cdf = _scene->device.create_buffer<float>(_super_count),
+                .block_cdf = _scene->device.create_buffer<float>(_block_count),
+                .block_prob = _scene->device.create_buffer<float>(_block_count),
+                .totals = _scene->device.create_buffer<luisa::float4>(2u)};
+        };
+        if (_scene->has_caustics_receivers) { _guiding[0].emplace(alloc_domain()); }
+        if (_settings.volume) { _guiding[1].emplace(alloc_domain()); }
     }
     const float r2 = _settings.initial_radius * _settings.initial_radius;
     Kernel1D clear = [&](UInt reset) noexcept {
@@ -114,6 +139,9 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
     Kernel1D clear_retry = [&]() noexcept { _counters->write(unsigned(retry), 0u); };
     _clear = _scene->device.compile(clear, options.shader_option);
     _clear_retry = _scene->device.compile(clear_retry, options.shader_option);
+    if (_settings.guiding && _block_count > 0u) {
+        compile_guiding_kernels(path, options);
+    }
     compile_emitter(path, options);
 }
 
@@ -126,6 +154,7 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
     stream << _scene->light_buffer.view(0u, count).copy_to(lights.data())
            << synchronize();
     _light_indices.clear();
+    std::vector<luisa::float2> light_meta;
     for (luisa::uint i = 0u; i < count; ++i) {
         const auto &light = lights[i];
         if (i < suffix && (i >= _scene->light_count ||
@@ -136,15 +165,29 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
             throw std::invalid_argument("SPPM requires constant distant or area emitters");
         }
         _light_indices.emplace_back(i);
+        const float luma = std::max(1.0e-6f,
+            (0.2126f * std::abs(light.color.x) +
+             0.7152f * std::abs(light.color.y) +
+             0.0722f * std::abs(light.color.z)) * std::abs(light.power));
+        float sharpness = 1.0f;
+        if (light.type == static_cast<unsigned>(contract::LightType::distant) && light.angle > 0.0f) {
+            sharpness = std::clamp(0.06f / std::max(std::sin(0.5f * light.angle), 0.004f), 1.0f, 3.0f);
+        }
+        light_meta.emplace_back(luma, sharpness);
     }
     if (_light_indices.empty()) {
         throw std::invalid_argument("SPPM found no enabled caustic lights");
     }
-    stream << _lights.view(0u, _light_indices.size()).copy_from(_light_indices.data());
+    stream << _lights.view(0u, _light_indices.size()).copy_from(_light_indices.data())
+           << _light_meta.view(0u, light_meta.size()).copy_from(light_meta.data());
     LUISA_INFO("SPPM photons={} initial_radius={} cells={} lights={} photon_only={} caster_triangles={}",
                _photons, _settings.initial_radius, _hash_mask + 1u,
                _light_indices.size(), _scene->photon_only_light_count,
                _scene->caustics_caster_triangle_count);
+    if (_ris_candidates > 1u || _settings.guiding) {
+        LUISA_INFO("SPPM sampling ris_candidates={} guiding={} caster_blocks={} block_tris={}",
+                   _ris_candidates, _settings.guiding, _block_count, kGuidingBlockTris);
+    }
 }
 
 Int3 CausticPhotonMap::cell(Float3 p) const noexcept {
@@ -227,7 +270,8 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
             $if(any(c > hi)) { $continue; };
             UInt id = _heads->read(hash_cell(c));
             $while(id != ~0u) {
-                const auto h = _records->read(id);
+                const auto curr_id = id;
+                const auto h = _records->read(curr_id);
                 id = h->incoming_next.w.bitcast<unsigned>();
                 const auto r = p - h->position_receiver.xyz();
                 const auto cosine = dot(s.geometric_normal, h->incoming_next.xyz());
@@ -246,6 +290,16 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
                 flux += incoming * f * (1.f / cosine);
                 diff += bs.diffuse_f * h->flux.xyz() / cosine;
                 gloss += bs.glossy_f * h->flux.xyz() / cosine;
+                if (_guiding[0]) {
+                    const auto pb = _guiding[0]->photon_block->read(curr_id);
+                    $if((pb & 0x80000000u) == 0u) {
+                        const auto old_pb = _guiding[0]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
+                        $if((old_pb & 0x80000000u) == 0u) {
+                            _guiding[0]->block_hits->atomic(old_pb & 0x7fffffffu).fetch_add(1u);
+                            _guiding[0]->domain_counts->atomic(0u).fetch_add(1u);
+                        };
+                    };
+                }
                 m += 1u;
             };
         };
@@ -300,10 +354,14 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
     camera.samples = 1u;
     for (std::uint32_t i = 0u; i < dispatch.samples; ++i) {
         camera.sample_first = dispatch.sample_first + i;
+        const bool iter_reset = _needs_clear;
         const auto clear_count = std::max({static_cast<unsigned>(counter_count),
             _hash_mask + 1u, static_cast<unsigned>(_progress.size())});
-        stream << _clear(_needs_clear ? 1u : 0u).dispatch(clear_count);
+        stream << _clear(iter_reset ? 1u : 0u).dispatch(clear_count);
         _needs_clear = false;
+        if (_settings.guiding && _block_count > 0u) {
+            update_guiding_cdfs(stream, camera.parameters, iter_reset);
+        }
         std::array<luisa::uint, counter_count> counters{};
         // Each domain commits only once per photon. A missing volume-shadow
         // page can never replay an already published surface record.
@@ -316,9 +374,9 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
             // weight. Replay the same random stream after the exact page arrives.
             while (pending != 0u) {
                 if (domain != 0u || rounds > 0u) { stream << _clear_retry().dispatch(1u); }
-                stream << _emit(camera.parameters, camera.sample_first, _lights,
+                stream << _emit(camera.parameters, camera.sample_first, _lights, _light_meta,
                                 static_cast<unsigned>(_light_indices.size()), *input, *output,
-                                rounds, pending, domain).dispatch(pending)
+                                rounds, pending, domain, _ris_candidates).dispatch(pending)
                        << _counters.copy_to(counters.data()) << synchronize();
                 if (counters[unsupported]) {
                     throw std::runtime_error("SPPM encountered an unsupported caster closure");
