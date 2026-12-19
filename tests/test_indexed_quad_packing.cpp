@@ -68,21 +68,44 @@ Quad recover(const Block &block, std::uint32_t face) {
 }
 
 void run() {
-    // Descriptor count, implicit order, and the final full block of the
-    // signed SVM range. Preserve word selection for both halves of a leaf.
-    constexpr auto last_start = ((1u << 29u) - block_size) / 4u;
+    constexpr auto half = default_base / triangles_per_block;
+    static_assert(primitive_base(93u, half) == default_base);
+    static_assert(primitive_base(93u, half + 1u) == default_base - triangles_per_block);
+    static_assert(primitive_base(default_base + 1u, 1u) == default_base + 2u);
+    constexpr auto last = primitive_base(128u, 2u * half - 1u);
+    static_assert(last == 128u);
+    static_assert(primitive_base(0u, 2u * half) == 0u);
+    for (auto blocks : {0u, half * 2u - 1u, half * 2u, half * 2u + 1u}) {
+        bool invalid = false;
+        try { (void)primitive_base(129u, blocks); }
+        catch (const std::overflow_error &) { invalid = true; }
+        check(invalid, "overlapping primitive ranges were accepted");
+    }
+    for (auto offset : {0u, 16u, default_base / 2u, quad_limit - index_alignment}) {
+        const auto entry = pack_address(offset) | grid | wide;
+        check((entry & address_mask) * index_alignment == offset, "packed quad address");
+        check((entry & ~address_mask) == (grid | wide), "quad flags changed");
+    }
+    for (auto offset : {1u, 15u, quad_limit, UINT32_MAX}) {
+        bool invalid = false;
+        try { (void)pack_address(offset); }
+        catch (const std::overflow_error &) { invalid = true; }
+        check(invalid, "invalid packed index address was accepted");
+    }
+    // Include the last possible full block and offsets above the old split.
+    constexpr auto last_start = (quad_limit - block_size) / 4u;
     for (std::uint32_t count = 1u; count <= block_size; ++count) {
         check(pack_leaf_block(count, false, 429u) == count - 1u, "implicit leaf order");
-        for (auto base : {0u, 2u, 14u, (1u << 22u) - 2u, last_start}) {
+        for (auto base : {0u, 16u, 1u << 27u, (1u << 22u) - map_alignment, last_start}) {
             const auto code = pack_leaf_block(count, true, base);
             check((code & 63u) + 1u == count && (code >> 6u), "leaf block length");
             for (std::uint32_t i = 0; i < count; ++i) {
-                const auto link = ((code >> 6u) + i / 8u) * 2u - 1u;
+                const auto link = ((code >> 6u) - 1u) * map_alignment + (i / 8u) * 2u + 1u;
                 check(link - 1u + (i % 8u) / 4u == base + i / 4u, "leaf link");
             }
         }
     }
-    for (const auto invalid_base : {1u, 1u << 27u, UINT32_MAX}) {
+    for (const auto invalid_base : {1u, 2u, quad_limit / 4u, UINT32_MAX}) {
         bool bad = false;
         try { (void)pack_leaf_block(3u, true, invalid_base); }
         catch (const std::overflow_error &) { bad = true; }

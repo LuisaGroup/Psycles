@@ -779,6 +779,10 @@ enum NodeImageFlags {
   NODE_IMAGE_COMPRESS_AS_SRGB = 1,
   NODE_IMAGE_ALPHA_UNASSOCIATE = 2,
   NODE_IMAGE_BUMP_SAMPLE = 4,
+  // Implicit Ptex coordinates use the hit's barycentrics. The image
+  // instruction carries a finite-difference step instead of a projection.
+  NODE_IMAGE_PTEX_BUMP_DX = 8,
+  NODE_IMAGE_PTEX_BUMP_DY = 16,
 };
 
 enum NodeEnvironmentProjection : uint {

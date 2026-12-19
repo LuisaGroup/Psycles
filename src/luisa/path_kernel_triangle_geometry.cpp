@@ -28,7 +28,7 @@ public:
         auto &triangle = primitive.triangle;
         if (scene->indexed_quads) {
             Float3 a, b, c, ai, bi, ci;
-            $if((geometry.cycles_primitive_offset & IndexedQuads::tag) != 0u) {
+            $if(indexed::is_primitive(*scene, geometry.cycles_primitive_offset)) {
                 a = indexed::position(*scene, triangle.i0);
                 b = indexed::position(*scene, triangle.i1);
                 c = indexed::position(*scene, triangle.i2);

@@ -3,6 +3,7 @@
 #endif
 #include "sms_subdivision.h"
 
+#include <algorithm>
 #include <bit>
 #include <climits>
 #include <memory>
@@ -63,14 +64,8 @@ void interpolate(const Far::TopologyRefiner &refiner, std::vector<T> &values, bo
     }
 }
 
-} // namespace
-#endif
-
-RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage) {
-#ifndef PSYCLES_SMS_WITH_OPENSUBDIV
-    (void)cage;
-    throw std::runtime_error{"SMS subdivision requires OpenSubdiv or explicit control mode for " + mesh.name};
-#else
+std::unique_ptr<Far::TopologyRefiner>
+create_refiner(const contract::TriangleMeshDesc &mesh, const SubdivisionCage &cage) {
     using Descriptor = Far::TopologyDescriptor;
     const auto fail = [&](const char *message) {
         throw std::runtime_error{std::string{message} + " " + mesh.name};
@@ -114,6 +109,170 @@ RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage)
     uniform.fullTopologyInLastLevel = false;
     refiner->RefineUniform(uniform);
     if (refiner->GetMaxLevel() != static_cast<int>(cage.level)) { fail("incomplete SMS refinement"); }
+    return refiner;
+}
+
+// Map a prototype directly into the camera frame. SMS camera columns
+// specify right, up and negative forward in the same z-up space as instances.
+struct ScreenTransform {
+    std::array<std::array<double, 4>, 3> m{};
+    double near_plane{}, far_plane{}, focal{}, half_x{}, half_y{}, aperture{};
+
+    ScreenTransform(const Mat4f &placement, const contract::CameraDesc &camera,
+                    const SmsLoadOptions::Adaptive &view) {
+        const auto &p = placement.elements, &c = camera.transform.elements;
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                for (int k = 0; k < 3; ++k) {
+                    const double v = double(p[4*j+k]) - (j == 3 ? c[12+k] : 0.f);
+                    m[i][j] += (i == 2 ? -v : v) * c[4*i+k];
+                }
+            }
+        }
+        const auto &s = camera.sensor.value();
+        const auto vertical = camera.sensor_fit == contract::CameraSensorFit::vertical;
+        const auto horizontal = camera.sensor_fit == contract::CameraSensorFit::horizontal ||
+            (!vertical && view.width > view.height);
+        focal = double(horizontal ? view.width : view.height) * s.lens_mm /
+                (vertical ? s.height_mm : s.width_mm);
+        half_x = view.width * 0.5 / focal;
+        half_y = view.height * 0.5 / focal;
+        near_plane = std::max(1.e-7, double(camera.near_clip));
+        far_plane = camera.far_clip;
+        aperture = camera.aperture_radius;
+        if (aperture > 0. && camera.focal_distance > 0.f) {
+            half_x += aperture / camera.focal_distance;
+            half_y += aperture / camera.focal_distance;
+        }
+    }
+
+    struct Point { double x, y, z; };
+    Point transform(Vec3f p) const noexcept {
+        const auto row = [&](int i) {
+            return p.x*m[i][0] + p.y*m[i][1] + p.z*m[i][2] + m[i][3];
+        };
+        return {row(0), row(1), row(2)};
+    }
+
+    unsigned outside(Point p) const noexcept {
+        const double x = p.z * half_x + aperture, y = p.z * half_y + aperture;
+        return (p.z < near_plane) | ((p.z > far_plane) << 1) |
+               ((p.x < -x) << 2) | ((p.x > x) << 3) | ((p.y < -y) << 4) | ((p.y > y) << 5);
+    }
+
+    bool intersects(std::span<const Vec3f> positions) const noexcept {
+        unsigned common = 63;
+        for (const auto &pt : positions) {
+            common &= outside(transform(pt));
+            if (!common) { return true; }
+        }
+        return false;
+    }
+
+    double deviation(Vec3f a, Vec3f b) const noexcept {
+        auto p = transform(a), q = transform(b);
+        // Treat the full primitive as a shared cage. A point pair outside
+        // the gate cannot approach the eye arbitrarily closely by extending
+        // the perspective divide through the camera plane.
+        const auto project = [&](Point r) {
+            const double z = std::max({r.z, near_plane,
+                (std::abs(r.x) - aperture) / half_x, (std::abs(r.y) - aperture) / half_y});
+            return Point{r.x / z, r.y / z, 1. / z};
+        };
+        p = project(p);
+        q = project(q);
+        const double x = p.x - q.x, y = p.y - q.y;
+        return focal * (std::sqrt(x*x + y*y) + aperture * std::abs(p.z - q.z));
+    }
+};
+
+} // namespace
+#endif
+
+unsigned choose_level(const contract::TriangleMeshDesc &mesh,
+                      const SubdivisionCage &cage,
+                      std::span<const Mat4f> placements, const contract::CameraDesc &camera,
+                      const SmsLoadOptions::Adaptive &view, SmsLoadStats &stats) {
+#ifndef PSYCLES_SMS_WITH_OPENSUBDIV
+    throw std::runtime_error{"SMS adaptive subdivision requires OpenSubdiv"};
+#else
+    ++stats.adaptive_evaluated;
+    stats.adaptive_max_level = std::max(stats.adaptive_max_level, cage.level);
+    std::vector<ScreenTransform> views;
+    for (const auto &m : placements) {
+        ScreenTransform transform{m, camera, view};
+        if (transform.intersects(mesh.positions)) { views.push_back(transform); }
+    }
+    if (views.empty()) {
+        ++stats.adaptive_offscreen;
+        return cage.level;
+    }
+    // Evaluate one step with the same boundary and crease rules as the
+    // final mesh. UV seams and per-vertex primvars do not move the surface.
+    SubdivisionCage probe{cage.scheme, 1u, cage.smooth, cage.preserve_edge,
+                          cage.preserve_corner, cage.degrees, cage.indices};
+    auto refiner = create_refiner(mesh, probe);
+    const auto &base = refiner->GetLevel(0);
+    auto refined = mesh.positions;
+    interpolate(*refiner, refined, false);
+    double worst = 0.;
+    const auto compare = [&](Vec3f before, int child) {
+        if (static_cast<std::size_t>(child) >= refined.size()) {
+            throw std::runtime_error{"missing SMS refinement child for " + mesh.name};
+        }
+        for (const auto &v : views) {
+            worst = std::max(worst, v.deviation(before, refined[child]));
+        }
+    };
+    const auto midpoint = [&](int i, int j) {
+        const auto &a = mesh.positions[i], &b = mesh.positions[j];
+        return Vec3f{0.5f*(a.x + b.x), 0.5f*(a.y + b.y), 0.5f*(a.z + b.z)};
+    };
+    for (int i = 0; i < base.GetNumVertices(); ++i) {
+        if (base.GetVertexFaces(i).size()) { compare(mesh.positions[i], base.GetVertexChildVertex(i)); }
+    }
+    for (int i = 0; i < base.GetNumEdges(); ++i) {
+        const auto v = base.GetEdgeVertices(i);
+        compare(midpoint(v[0], v[1]), base.GetEdgeChildVertex(i));
+    }
+    // The diagonal can depart from a bilinear saddle even if vertices
+    // and all four edge midpoints are fixed by the subdivision rules.
+    for (int i = 0; i < base.GetNumFaces(); ++i) {
+        const auto v = base.GetFaceVertices(i);
+        if (v.size() == 4) { compare(midpoint(v[0], v[2]), base.GetFaceChildVertex(i)); }
+    }
+    // Estimate the remaining error for a smooth patch. Each uniform
+    // step halves the edge spacing, so quadratic chord error falls by 4.
+    // Extraordinary vertices need not follow this rate exactly.
+    auto n = cage.level;
+    auto residual = std::ldexp(worst * (4. / 3.), -2 * int(n));
+    while (residual > view.pixel_error) {
+        ++n;
+        if (n > 15u || cage.indices.size() > (std::size_t{INT_MAX} >> (2u * n))) {
+            throw std::runtime_error{"adaptive level exceeds SMS topology index range for " + mesh.name};
+        }
+        residual *= 0.25;
+    }
+    if (n != cage.level) {
+        ++stats.adaptive_raised;
+        stats.adaptive_max_level = std::max(stats.adaptive_max_level, n);
+        const auto faces = std::uint64_t{cage.indices.size()};
+        stats.adaptive_extra_triangles += (faces << (2*n - 1)) - (faces << (2*cage.level - 1));
+    }
+    return n;
+#endif
+}
+
+RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage) {
+#ifndef PSYCLES_SMS_WITH_OPENSUBDIV
+    (void)cage;
+    throw std::runtime_error{"SMS subdivision requires OpenSubdiv or explicit control mode for " + mesh.name};
+#else
+    auto refiner = create_refiner(mesh, cage);
+    const bool fvar = !cage.corner_values.empty();
+    const auto fail = [&](const char *message) {
+        throw std::runtime_error{std::string{message} + " " + mesh.name};
+    };
     interpolate(*refiner, mesh.positions, false);
     for (auto &[_, attr] : mesh.float_attributes) { interpolate(*refiner, attr.values, false); }
     if (!cage.coordinates.empty()) { interpolate(*refiner, cage.coordinates, fvar); }

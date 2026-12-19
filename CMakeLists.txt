@@ -314,10 +314,11 @@ if(PSYCLES_ENABLE_USD)
                     set_property(SOURCE src/frontend_usd/adaptive_subdivision.cpp APPEND PROPERTY
                         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
                     target_compile_definitions(psycles_frontend_usd PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
+                    set(_psycles_usd_has_bfr TRUE)
                     if(PSYCLES_BUILD_TESTS)
                         target_compile_definitions(psycles_usd_face_bindings_tests PRIVATE PSYCLES_TEST_ADAPTIVE=1)
                         add_executable(psycles_usd_adaptive_subdivision_tests tests/test_usd_adaptive_subdivision.cpp)
-                        target_link_libraries(psycles_usd_adaptive_subdivision_tests PRIVATE Psycles::frontend_usd)
+                        target_link_libraries(psycles_usd_adaptive_subdivision_tests PRIVATE Psycles::frontend_usd ${_psycles_ptex_target})
                         set_target_properties(psycles_usd_adaptive_subdivision_tests PROPERTIES
                             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
                         add_test(NAME usd_adaptive_subdivision COMMAND psycles_usd_adaptive_subdivision_tests)
@@ -2697,6 +2698,9 @@ if(PSYCLES_ENABLE_LUISA)
                 add_executable(
                     psycles_render_usd_scene
                     examples/render_usd_scene.cpp)
+                if(_psycles_usd_has_bfr)
+                    target_compile_definitions(psycles_render_usd_scene PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
+                endif()
                 target_link_libraries(
                     psycles_render_usd_scene
                     PRIVATE

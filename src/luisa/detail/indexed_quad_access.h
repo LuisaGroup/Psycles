@@ -28,7 +28,7 @@ using luisa::compute::make_uint3;
     const auto &directory = scene.indexed_quads->packed_indices;
     if (!directory) { return read(scene, Layout::indices, q); }
     const auto entry = directory->read(q >> Layout::block_bits);
-    const auto address = entry.x & quad_packing::address_mask;
+    const auto address = (entry.x & quad_packing::address_mask) * quad_packing::index_alignment;
     const auto local = q & (Layout::block_size - 1u);
     UInt4 result;
     $if((entry.x & quad_packing::grid) == 0u) {
@@ -228,13 +228,18 @@ template<typename Table>
     return make_float2(s.as<float>(), t.as<float>());
 }
 
+[[nodiscard]] inline Bool is_primitive(const LuisaSceneData &scene, Expr<luisa::uint> id) noexcept {
+    const auto first = scene.indexed_quads->primitive_base;
+    return (id - first) < (0x80000000u - first);
+}
+
 [[nodiscard]] inline UInt shader(const LuisaSceneData &scene, Expr<luisa::uint> prim) noexcept {
     const auto &geometry = *scene.cycles_svm->geometry;
     const auto &buffer = geometry.triangle_shader_buffer;
     UInt index = prim;
     if (scene.indexed_quads) {
-        $if((prim & Layout::tag) != 0u) {
-            index = scene.indexed_quads->blocks->read((prim ^ Layout::tag) >> (Layout::block_bits + 1u)).x;
+        $if(is_primitive(scene, prim)) {
+            index = scene.indexed_quads->blocks->read((prim - scene.indexed_quads->primitive_base) >> (Layout::block_bits + 1u)).x;
         };
     }
     if (!geometry.image.triangle_pairs) { return buffer->read(index); }
@@ -253,8 +258,8 @@ template<typename Table>
     };
     if (!scene.indexed_quads) { return dense(); }
     UInt3 result;
-    $if((prim & Layout::tag) != 0u) {
-        const auto q = quad_indices(scene, (prim ^ Layout::tag) >> 1u);
+    $if(is_primitive(scene, prim)) {
+        const auto q = quad_indices(scene, (prim - scene.indexed_quads->primitive_base) >> 1u);
         const auto second = (prim & 1u) != 0u;
         result = make_uint3(q.x, select(q.y, q.z, second), select(q.z, q.w, second)) | Layout::tag;
     }

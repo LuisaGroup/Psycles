@@ -509,9 +509,33 @@ void node_tex_image(Cursor &cursor, Stack &stack,
     }
     return image_w.bitcast<std::int32_t>();
   }();
-  store_image_sample(
-      stack, color_offset, alpha_offset,
-      sample_image(kernel_globals, shader_data, image_id, uv, flags));
+  const auto sample = [&] {
+    return sample_image(kernel_globals, shader_data, image_id, uv, flags);
+  };
+  constexpr auto dx = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DX);
+  constexpr auto dy = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DY);
+  if (const auto f = try_const_uint(flags); f && !(*f & (dx | dy))) {
+    store_image_sample(stack, color_offset, alpha_offset, sample());
+    return;
+  }
+
+  // Offset the same barycentric differentials as the bump basis. Keep
+  // the center's projected UV footprint for texture filtering. Save only
+  // u and v: the lookup must still update VT demand and LOD statistics.
+  const Float center_u = shader_data.u;
+  const Float center_v = shader_data.v;
+  const auto width = projection.bitcast<float>();
+  const auto shift = [&](Expr<float> value, const Differential &d) {
+    return select(value,
+                  value + width * select(d.dy, d.dx, (flags & dx) != 0u),
+                  (flags & (dx | dy)) != 0u);
+  };
+  shader_data.u = shift(center_u, shader_data.du);
+  shader_data.v = shift(center_v, shader_data.dv);
+  const auto value = sample();
+  shader_data.u = center_u;
+  shader_data.v = center_v;
+  store_image_sample(stack, color_offset, alpha_offset, value);
 }
 
 void node_tex_image_box(Cursor &cursor, Stack &stack,

@@ -142,7 +142,11 @@ For scenes using USD volumes, include `--include-volumes`. To preserve the
 native scalar lattice in a dense upload, use `--volume-grid-max-dim 0`.
 The native mode accepts axis permutations and sign changes and rejects
 oblique grids. Check the memory requirement before enabling it. The
-default maximum dimension is 512.
+default maximum dimension is 512. Surface displacement and bump remain
+independent of the photon budget. To evaluate adaptive subdivision and
+the authored displacement network, use `--subdiv-level adaptive`,
+`--subdiv-pixel-error 0.25`, `--subdiv-offscreen auto` and
+`--enable-displacement`.
 
 ## Transport conventions and limits
 

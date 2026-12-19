@@ -60,6 +60,7 @@ inline void vt_complete_pools(std::span<const VtPoolDemand> pools,
     std::size_t index;
     std::uint64_t bytes;
     std::uint32_t limit;
+    std::uint64_t foregone{};
   };
   std::vector<Change> requests, donors;
   std::uint64_t used = 0;
@@ -77,17 +78,22 @@ inline void vt_complete_pools(std::span<const VtPoolDemand> pools,
     // the world alone exceeds its slots and the entire format fits one
     // equal share. Never take from a complete pool or a smaller share.
     const bool world = goal == VtCompletion::world;
-    if (world ? (n < pool.world_pages && full <= fair)
-              : (std::uint64_t{n} * 2u >= pool.pages)) {
+    const bool request = world ? (n < pool.world_pages && full <= fair)
+                               : (std::uint64_t{n} * 2u >= pool.pages);
+    if (request) {
       requests.push_back({i, full - bytes, pool.pages});
-      continue;
+      if (world || bytes <= fair) continue;
     }
-    const auto keep = std::max(pool.minimum, world
-        ? std::max({pool.world_pages, n - n / 2u, pool.fitting_slots(0u, n, fair)})
-        : n - n / 8u);
+    // Even a nearly resident pool can have a large surplus. Let it
+    // contribute only above its fair share and preserve any world pages
+    // already covered. A pool must never finance its own completion.
+    const auto keep = std::max({pool.minimum, (world || request) ? pool.world_pages : 0u,
+        world ? n - n / 2u : n - n / 8u,
+        (world || request) ? pool.fitting_slots(0u, n, fair) : 0u});
     if (keep >= n) continue;
     const auto slack = bytes - pool.resident_bytes(keep);
     if (!slack) continue;
+    if (request) requests.back().foregone = slack;
     donors.push_back({i, slack, keep});
     reclaimable += slack;
   }
@@ -95,19 +101,25 @@ inline void vt_complete_pools(std::span<const VtPoolDemand> pools,
   // Finish the most pools with the available bytes. Use stable ordering
   // for equally sized formats and avoid touching a donor unnecessarily.
   std::stable_sort(requests.begin(), requests.end(),
-                   [](auto a, auto b) { return a.bytes < b.bytes; });
-  if (requests.front().bytes > budget - (used - reclaimable)) return;
+                   [](auto a, auto b) {
+                     return a.bytes + a.foregone < b.bytes + b.foregone;
+                   });
+  bool completed = false;
   for (auto request : requests) {
-    if (request.bytes > budget - (used - reclaimable)) break;
+    if (request.bytes + request.foregone > budget - (used - reclaimable)) break;
+    reclaimable -= request.foregone;
     slots[request.index] = request.limit;
     used += request.bytes;
+    completed = true;
   }
+  if (!completed || used <= budget) return;
   std::stable_sort(donors.begin(), donors.end(),
                    [](auto a, auto b) { return a.bytes > b.bytes; });
   for (auto donor : donors) {
     if (used <= budget) break;
     const auto &pool = pools[donor.index];
     auto &capacity = slots[donor.index];
+    if (capacity == pool.pages) continue;
     const auto before = pool.resident_bytes(capacity);
     const auto target = before - std::min(donor.bytes, used - budget);
     capacity = pool.fitting_slots(donor.limit, capacity, target);

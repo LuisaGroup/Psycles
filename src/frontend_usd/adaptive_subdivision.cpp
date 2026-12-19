@@ -1,4 +1,5 @@
 #include "adaptive_subdivision.h"
+#include "ptex_displacement.h"
 
 #include <psycles/core/parallel.h>
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <limits>
@@ -46,6 +48,100 @@ Vec3f transform(const Mat4f &m, Vec3f p, float w) {
     return {a[0]*p.x + a[4]*p.y + a[8]*p.z + w*a[12],
             a[1]*p.x + a[5]*p.y + a[9]*p.z + w*a[13],
             a[2]*p.x + a[6]*p.y + a[10]*p.z + w*a[14]};
+}
+
+// Object-space half-spaces of the full film gate, enlarged by the
+// aperture, pixel filter, and the maximum object-space displacement.
+// A failed bound can only keep a patch on the adaptive path.
+struct CameraGate {
+    struct Plane {
+        std::array<double, 4> eq{};
+        double margin{};
+
+        bool misses(const Point &lo, const Point &hi) const {
+            double support = eq[3], sum = std::abs(eq[3]);
+            for (int k = 0; k != 3; ++k) {
+                const double term = eq[k] * (eq[k] > 0. ? hi[k] : lo[k]);
+                support += term;
+                sum += std::abs(term);
+            }
+            return support + margin + 32. * std::numeric_limits<float>::epsilon() * sum < 0.;
+        }
+    };
+    std::array<Plane, 5> planes{};
+
+    CameraGate(const SubdivisionView &view, const Mat4f &world, float radius) {
+        const auto &cam = view.world_to_camera.elements;
+        const auto &obj = world.elements;
+        // Pull each camera-space plane back through both transforms.
+        // The norm of its linear part accounts for shear and nonuniform scale.
+        auto plane = [&](int axis, int sign, double slope, double padding) {
+            Plane p;
+            double scale = 0.;
+            for (int k = 0; k < 4; ++k) {
+                const double coeff = sign * static_cast<double>(cam[4*k + axis]) -
+                                     slope * cam[4*k + 2];
+                for (int j = 0; j < 4; ++j) {
+                    p.eq[j] += coeff * obj[4*j + k];
+                    scale = std::max(scale, std::abs(coeff * obj[4*j + k]));
+                }
+            }
+            p.margin = padding + radius * std::hypot(p.eq[0], p.eq[1], p.eq[2]) +
+                       32. * std::numeric_limits<float>::epsilon() * scale;
+            return p;
+        };
+        planes = {plane(0, 1, view.tan_x, view.lens_radius),
+                  plane(0,-1, view.tan_x, view.lens_radius),
+                  plane(1, 1, view.tan_y, view.lens_radius),
+                  plane(1,-1, view.tan_y, view.lens_radius),
+                  plane(2,-1, 0., 0.)};
+    }
+
+    bool overlaps(const Point &lo, const Point &hi) const {
+        return std::none_of(planes.begin(), planes.end(),
+                            [&](const Plane &p) { return p.misses(lo, hi); });
+    }
+};
+
+struct PatchVisibility {
+    std::vector<CameraGate> gates;
+    std::vector<unsigned char> outside;
+
+    PatchVisibility(const AdaptiveSubdivision &s, std::size_t count, float radius) {
+        if (!s.outside_rate || !(s.view.tan_x > 0.f && s.view.tan_y > 0.f) ||
+            !std::isfinite(radius)) { return; }
+        gates.reserve(s.placements.size());
+        for (const auto &world : s.placements) { gates.emplace_back(s.view, world, radius); }
+        outside.resize(count);
+    }
+    bool enabled() const { return !gates.empty(); }
+
+    // The four corners alone do not bound a Catmull-Clark limit surface.
+    // Include every contributing control point, even on adjacent faces.
+    std::span<const Mat4f> visible(const AdaptiveSubdivision &s, const Surface &surface,
+                                    const std::vector<float> &vertices,
+                                    std::vector<Mat4f> &scratch) const {
+        if (!enabled()) { return s.placements; }
+        Point lo, hi;
+        surface.BoundControlPointsFromMesh(vertices.data(), 3, lo.data(), hi.data());
+        if (gates.size() == 1u) {
+            return gates[0].overlaps(lo, hi) ? s.placements : std::span<const Mat4f>{};
+        }
+        scratch.clear();
+        for (std::size_t i = 0; i < gates.size(); ++i) {
+            if (gates[i].overlaps(lo, hi)) { scratch.push_back(s.placements[i]); }
+        }
+        return scratch;
+    }
+};
+
+// When neighboring faces see different subsets of a shared prototype's
+// placements, both faces can raise the edge rate. Publish the maximum before
+// generating any coordinates. No face owns the edge just because it came first.
+void raise_edge(int &value, int wanted) {
+    std::atomic_ref<int> shared{value};
+    auto old = shared.load(std::memory_order_relaxed);
+    while (old < wanted && !shared.compare_exchange_weak(old, wanted, std::memory_order_relaxed)) {}
 }
 
 // Project a geometric deviation in all placements. Use a radial continuation of
@@ -268,19 +364,32 @@ int edge_rate(const AdaptiveSubdivision &settings, const Patches &patches,
     }
 }
 
-bool measure_faces(const AdaptiveSubdivision &settings, const Topology &topology,
+bool measure_faces(const AdaptiveSubdivision &all, PatchVisibility &visibility,
+                   const Topology &topology,
                    Bfr::RefinerSurfaceFactory<> &factory, const Far::TopologyLevel &base,
                    std::vector<Edge> &edges, std::vector<int> &interior,
                    int first, int end, bool preassigned) {
     Patches patches;
+    AdaptiveSubdivision settings = all;
+    std::vector<Mat4f> visible;
     std::vector<Vec3f> corners;
     for (int f = first; f < end; ++f) {
         if (base.IsFaceHole(f)) { continue; }
         if (!factory.InitVertexSurface(f, &patches.position)) { return false; }
-        patches.prepare(topology.vertices);
         const auto map = patches.position.GetParameterization();
         const int n = map.GetFaceSize();
         const auto face_edges = base.GetFaceEdges(f);
+        settings.placements = visibility.visible(all, patches.position, topology.vertices, visible);
+        const int baseline = settings.placements.size() < all.placements.size() ? all.outside_rate : 1;
+        if (settings.placements.empty()) {
+            visibility.outside[static_cast<std::size_t>(f)] = 1u;
+            interior[static_cast<std::size_t>(f)] = std::max(n > 4 ? 2 : 1, baseline);
+            for (int j = 0; j < n; ++j) {
+                raise_edge(edges[static_cast<std::size_t>(face_edges[j])].rate, baseline);
+            }
+            continue;
+        }
+        patches.prepare(topology.vertices);
         Coord uv;
         map.GetCenterCoord(uv.data());
         const Vec3f center = patches.evaluate(uv);
@@ -294,8 +403,11 @@ bool measure_faces(const AdaptiveSubdivision &settings, const Topology &topology
             const auto a = corners[static_cast<std::size_t>(j)];
             const auto b = corners[static_cast<std::size_t>((j+1) % n)];
             auto &edge = edges[static_cast<std::size_t>(face_edges[j])];
-            const bool responsible = preassigned ? (edge.owner == f && edge.rate == 0) : edge.owner < 0;
-            if (responsible) {
+            if (visibility.enabled()) {
+                const int wanted = edge_rate(settings, patches, map, j, a, b);
+                if (!wanted) { return false; }
+                raise_edge(edge.rate, std::max(wanted, baseline));
+            } else if (preassigned ? (edge.owner == f && edge.rate == 0) : edge.owner < 0) {
                 if (!preassigned) { edge.owner = f; }
                 edge.rate = edge_rate(settings, patches, map, j, a, b);
                 if (!edge.rate) { return false; }
@@ -307,12 +419,17 @@ bool measure_faces(const AdaptiveSubdivision &settings, const Topology &topology
         }
         const auto wanted = rate(inner, settings.pixel_error);
         if (!wanted) { return false; }
-        interior[static_cast<std::size_t>(f)] = std::max(n == 4 ? 1 : 2, wanted);
+        // A triangular Catmull-Clark patch can use just its three
+        // limit corners if all three boundary chords and the interior
+        // meet the target. Bfr's general QPoly pattern otherwise inserts
+        // a center fan even for very small triangles.
+        interior[static_cast<std::size_t>(f)] = std::max({n > 4 ? 2 : 1, baseline, wanted});
     }
     return true;
 }
 
-bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
+bool choose_rates(const AdaptiveSubdivision &settings, PatchVisibility &visibility,
+                  const Topology &topology,
                   const Far::TopologyRefiner &refiner, Bfr::RefinerSurfaceFactory<> &factory,
                   std::vector<Edge> &edges, std::vector<int> &interior) {
     const auto &base = refiner.GetLevel(0);
@@ -320,13 +437,13 @@ bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
     constexpr int grain = 4096;
     constexpr int max_ranges = 32;
     if (!settings.parallel_faces || total < grain * 2) {
-        return measure_faces(settings, topology, factory, base, edges, interior, 0, total, false);
+        return measure_faces(settings, visibility, topology, factory, base, edges, interior, 0, total, false);
     }
 
     // The first non-hole face in authored order chooses the edge's rate,
     // including its direction and parameterization. No adjacent face reads
     // that rate until all workers join. Hole-only edges keep rate one.
-    for (int f = 0; f < total; ++f) {
+    for (int f = 0; !visibility.enabled() && f < total; ++f) {
         if (base.IsFaceHole(f)) { continue; }
         const auto ids = base.GetFaceEdges(f);
         for (int j = 0; j < ids.size(); ++j) {
@@ -346,12 +463,12 @@ bool choose_rates(const AdaptiveSubdivision &settings, const Topology &topology,
             const auto offset = [=](std::size_t r) {
                 return static_cast<int>(static_cast<std::uint64_t>(total) * r / static_cast<unsigned>(ranges));
             };
-            valid[i] = measure_faces(settings, topology, local, base, edges, interior,
+            valid[i] = measure_faces(settings, visibility, topology, local, base, edges, interior,
                                      offset(i), offset(i + 1u), true);
         });
     } catch (const std::bad_alloc &) {
         std::fill(edges.begin(), edges.end(), Edge{});
-        return measure_faces(settings, topology, factory, base, edges, interior, 0, total, false);
+        return measure_faces(settings, visibility, topology, factory, base, edges, interior, 0, total, false);
     }
     return std::all_of(valid.begin(), valid.begin() + ranges, [](bool ok) { return ok; });
 }
@@ -370,6 +487,146 @@ struct FaceSamples {
     const char *error{};
 };
 
+#ifdef PSYCLES_HAS_PTEX
+// An edge belongs to all of its incident faces. Increase each edge's rate
+// in a deterministic pass, after measuring the undisplaced limit patches.
+bool refine_displaced_faces(const CatmullClarkInput &mesh, const AdaptiveSubdivision &all,
+                            const PatchVisibility &visibility,
+                            const Topology &topology, const Far::TopologyLevel &base,
+                            Bfr::RefinerSurfaceFactory<> &factory, PtexDisplacementSampler &sampler,
+                            std::vector<Edge> &edges, std::vector<int> &interior) {
+    const int floor = std::max(all.minimum_rate, 1 << std::clamp(mesh.subdiv_level, 0, 4));
+    AdaptiveSubdivision settings = all;
+    std::vector<Mat4f> visible;
+    Patches patches;
+    for (int f = 0; f < base.GetNumFaces(); ++f) {
+        if (base.IsFaceHole(f)) { continue; }
+        const auto face = static_cast<std::size_t>(f);
+        const auto ids = base.GetFaceEdges(f);
+        if (visibility.enabled() && visibility.outside[face]) { continue; }
+        if (ids.size() != 4 || !factory.InitVertexSurface(f, &patches.position)) { return false; }
+        settings.placements = visibility.visible(all, patches.position, topology.vertices, visible);
+        patches.prepare(topology.vertices);
+        const auto map = patches.position.GetParameterization();
+        Coord st;
+        std::array<Vec3f,4> p;
+        for (int j = 0; j != 4; ++j) {
+            map.GetVertexCoord(j, st.data());
+            p[j] = patches.evaluate(st);
+        }
+        map.GetCenterCoord(st.data());
+        const Vec3f center = patches.evaluate(st);
+        // A projected edge spans at most a few pixels in a detailed
+        // displacement field. Relative density follows the same inverse
+        // square root of the error tolerance as the limit-surface test.
+        const float target = std::sqrt(8.f * settings.pixel_error);
+        std::array<float,4> spans{};
+        float maximum = 0.f;
+        for (int j = 0; j != 4; ++j) {
+            const auto a = p[j], b = p[(j+1)%4];
+            const auto chord = diff(b,a);
+            const auto mid = diff(a, scaled(chord,-.5f));
+            spans[j] = projected_error(settings, mid, chord);
+            maximum = std::max(maximum, spans[j]);
+        }
+        float density = 0.f;
+        int resolution = 1;
+        if (maximum > target * floor) {
+            float height_range = 0.f;
+            if (!sampler.footprint(mesh.face_ptex_ids[face], resolution, height_range)) { return false; }
+            // Bound the screen-space height under every object transform.
+            // A zero range still retains the curvature and base grid.
+            const auto n = unit(cross(diff(p[2],p[0]),diff(p[3],p[1])));
+            const float amplitude = projected_error(settings, center, scaled(n, height_range));
+            density = std::sqrt(std::min(amplitude, 1.f)) / target;
+        }
+        interior[face] = std::max(floor, interior[face]);
+        for (int j = 0; j != 4; ++j) {
+            const float needed = std::min(static_cast<float>(resolution), std::ceil(spans[j] * density));
+            if (!std::isfinite(needed) || needed > std::sqrt(static_cast<float>(INT_MAX / 6))) {
+                return false;
+            }
+            auto &edge = edges[static_cast<std::size_t>(ids[j])];
+            edge.rate = std::max({floor, edge.rate, static_cast<int>(needed)});
+        }
+    }
+    return true;
+}
+
+// Tessellation coordinates are per face. Each incident face contributes
+// once per shared point, independently of its triangulation and valence.
+struct DisplacedLimit {
+    struct Sample {
+        Vec3f normal{};
+        float height{};
+        Index count{};
+    };
+    std::vector<Sample> samples;
+
+    static Vec3f add(Vec3f a, Vec3f b) { return {a.x+b.x, a.y+b.y, a.z+b.z}; }
+
+    bool accumulate(PtexDisplacementSampler &sampler, Index id, bool transpose,
+                    const FaceSamples &face, std::size_t size) {
+        samples.resize(size);
+        for (std::size_t i = 0; i < face.points.size(); ++i) {
+            float u = face.coords[2*i], v = face.coords[2*i + 1];
+            if (transpose) { std::swap(u, v); }
+            float height;
+            if (!sampler.evaluate(id,u,v,height)) { return false; }
+            auto &s = samples[face.points[i]];
+            s.normal = add(s.normal,face.normals[i]);
+            s.height += height;
+            ++s.count;
+        }
+        return true;
+    }
+
+    void apply(CatmullClarkOutput &out) {
+        const auto n = out.positions.size();
+        std::vector<Vec3f> moved(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto &s = samples[i];
+            const auto height = s.count ? s.height / static_cast<float>(s.count) : 0.f;
+            moved[i] = add(out.positions[i], scaled(unit(s.normal), height));
+        }
+        std::vector<Sample>{}.swap(samples);
+        // Transport the exact one-sided limit normals through the change
+        // of the local tangent plane. A shared position can have a crease.
+        std::vector<Vec3f> before(n), after(n);
+        const auto &indices = out.face_vertex_indices;
+        for (std::size_t c = 0; c < indices.size(); c += 3) {
+            const auto a = indices[c], b = indices[c+1], d = indices[c+2];
+            const auto area = [&](const auto &p) {
+                return cross(diff(p[b],p[a]), diff(p[d],p[a]));
+            };
+            const auto u = area(out.positions), v = area(moved);
+            for (auto id : {a,b,d}) {
+                before[id] = add(before[id],u);
+                after[id] = add(after[id],v);
+            }
+        }
+        out.positions.swap(moved);
+        for (std::size_t i = 0; i < n; ++i) {
+            before[i] = unit(before[i]);
+            after[i] = unit(after[i]);
+        }
+        for (std::size_t c = 0; c < indices.size(); ++c) {
+            auto &normal = out.corner_normals[c];
+            const auto a = before[indices[c]], b = after[indices[c]];
+            if (dot(a,a) == 0.f || dot(b,b) == 0.f) { continue; }
+            const float cosine = dot(a,b);
+            const auto axis = cross(a,b);
+            if (cosine < -0.99999f) {
+                normal = scaled(b, dot(normal,a) < 0.f ? -1.f : 1.f);
+            } else if (dot(axis,axis) > 0.f) {
+                const auto t = cross(axis,normal);
+                normal = unit(add(add(normal,t),scaled(cross(axis,t),1.f/(1.f+cosine))));
+            }
+        }
+    }
+};
+#endif
+
 } // namespace
 
 bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdivision &settings,
@@ -381,9 +638,12 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     };
     if (!(settings.pixel_error > 0.f) || !std::isfinite(settings.pixel_error) ||
         settings.placements.empty() || !(settings.view.focal_pixels > 0.f) ||
-        !(settings.view.near_clip > 0.f) || mesh.displacement.enabled) {
-        return failed("invalid view or unsupported displacement");
+        !(settings.view.near_clip > 0.f)) {
+        return failed("invalid view");
     }
+#ifndef PSYCLES_HAS_PTEX
+    if (mesh.displacement.enabled) { return failed("Ptex displacement requires Ptex support"); }
+#endif
     Sdc::Options rules;
     if (!scheme_options(mesh, settings, rules)) { return failed("unsupported interpolation rule"); }
     Topology topology;
@@ -396,9 +656,30 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     Bfr::RefinerSurfaceFactory<> factory{*refiner};
     std::vector<Edge> edges(static_cast<std::size_t>(base.GetNumEdges()));
     std::vector<int> interior(mesh.face_vertex_counts.size());
-    if (!choose_rates(settings, topology, *refiner, factory, edges, interior)) {
+    float displacement_radius = 0.f;
+#ifdef PSYCLES_HAS_PTEX
+    PtexDisplacementSampler sampler{mesh.displacement};
+    DisplacedLimit displacement;
+    if (mesh.displacement.enabled) {
+        if (!sampler.open(mesh.ptex_cache)) { return failed("could not open Ptex displacement"); }
+        displacement_radius = sampler.maximum_offset();
+    }
+#endif
+    PatchVisibility visibility{settings, interior.size(), displacement_radius};
+    if (!choose_rates(settings, visibility, topology, *refiner, factory, edges, interior)) {
         return failed("could not evaluate the base faces or represent their tessellation rates");
     }
+    if (settings.minimum_rate > 1) {
+        for (auto &edge : edges) { edge.rate = std::max(edge.rate, settings.minimum_rate); }
+        for (auto &rate : interior) { rate = std::max(rate, settings.minimum_rate); }
+    }
+#ifdef PSYCLES_HAS_PTEX
+    if (mesh.displacement.enabled) {
+        if (!refine_displaced_faces(mesh, settings, visibility, topology, base, factory, sampler, edges, interior)) {
+            return failed("could not determine Ptex displacement sampling rates");
+        }
+    }
+#endif
     // One global index per cage vertex and per shared edge sample. The two
     // orientations of an edge address the same sequence in reverse order.
     std::size_t count = mesh.positions.size();
@@ -437,17 +718,23 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
         const int n = map.GetFaceSize();
         const auto face_edges = base.GetFaceEdges(f);
         face.rates.clear();
+        // Two independent inner rates avoid oversampling narrow quads.
+        const bool separate = mesh.displacement.enabled && n == 4;
+        int u = inner, v = inner;
         for (int j = 0; j < n; ++j) {
             const int boundary_rate = edges[static_cast<std::size_t>(face_edges[j])].rate;
             face.rates.push_back(boundary_rate);
-            inner = std::max(inner, boundary_rate);
+            auto &axis = separate && (j & 1) ? v : u;
+            axis = std::max(axis, boundary_rate);
         }
-        face.different = std::any_of(face.rates.begin(), face.rates.end(), [&](int r) { return r != inner; });
-        face.rates.push_back(inner);
+        face.different = std::any_of(face.rates.begin(), face.rates.end(), [&](int r) { return r != u; });
+        face.rates.push_back(u);
+        if (separate) { face.rates.push_back(v); }
         Bfr::Tessellation tess{map, static_cast<int>(face.rates.size()), face.rates.data()};
         if (!tess.IsValid()) { return "invalid tessellation pattern"; }
-        const auto ncoords = static_cast<std::size_t>(tess.GetNumCoords());
-        const auto facets = static_cast<std::size_t>(tess.GetNumFacets());
+        const bool single_triangle = n == 3 && u == 1;
+        const auto ncoords = single_triangle ? 3u : static_cast<std::size_t>(tess.GetNumCoords());
+        const auto facets = single_triangle ? 1u : static_cast<std::size_t>(tess.GetNumFacets());
         // Bound the extra per-face scratch, including for extreme rates.
         // Oversize faces take the unbounded serial route at publication.
         face.defer = buffered && (ncoords > 64u || facets > 128u);
@@ -456,11 +743,19 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
             facets > INT_MAX - out.face_vertex_counts.size()) { return "triangle index overflow"; }
         face.coords.resize(2u * ncoords);
         face.facets.resize(3u * facets);
-        if (tess.GetCoords(face.coords.data()) != tess.GetNumCoords() ||
-            tess.GetFacets(face.facets.data()) != tess.GetNumFacets()) {
-            return "incomplete tessellation pattern";
+        if (single_triangle) {
+            for (int j = 0; j < 3; ++j) {
+                map.GetVertexCoord(j, face.coords.data() + 2 * j);
+                face.facets[j] = j;
+            }
+            face.boundary_count = 3u;
+        } else {
+            if (tess.GetCoords(face.coords.data()) != tess.GetNumCoords() ||
+                tess.GetFacets(face.facets.data()) != tess.GetNumFacets()) {
+                return "incomplete tessellation pattern";
+            }
+            face.boundary_count = static_cast<std::size_t>(tess.GetNumBoundaryCoords());
         }
-        face.boundary_count = static_cast<std::size_t>(tess.GetNumBoundaryCoords());
         face.positions.resize(ncoords);
         face.normals.resize(ncoords);
         if (textured) { face.uv.resize(ncoords); }
@@ -522,6 +817,13 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
             return failed("inconsistent boundary rate");
         }
         while (index < ncoords) { sample(nullptr); }
+#ifdef PSYCLES_HAS_PTEX
+        if (mesh.displacement.enabled &&
+            !displacement.accumulate(sampler, mesh.face_ptex_ids[static_cast<std::size_t>(f)],
+                                     mesh.transpose_ptex_uvs, face, out.positions.size())) {
+            return failed("invalid displacement sample or Ptex face address");
+        }
+#endif
         for (std::size_t i = 0; i < facets; ++i) {
             const auto *tri = face.facets.data() + i * 3u;
             std::size_t corners[3];
@@ -597,10 +899,14 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     for (int f = first; f < total; ++f) {
         if (interior[static_cast<std::size_t>(f)] && !single(f)) { return false; }
     }
+#ifdef PSYCLES_HAS_PTEX
+    if (mesh.displacement.enabled) { displacement.apply(out); }
+#endif
     ++stats.meshes;
     stats.faces += mesh.face_vertex_counts.size();
     stats.triangles += out.face_vertex_counts.size();
     stats.varying_rate_faces += differing;
+    stats.outside_faces += std::count(visibility.outside.begin(), visibility.outside.end(), 1u);
     stats.max_edge_rate = std::max(stats.max_edge_rate, max_rate);
     return true;
 }

@@ -502,7 +502,10 @@ struct CliArgs {
     bool enable_displacement{false};
     int subdiv_level{-1};
     bool adaptive_subdivision{};
-    float subdivision_pixel_error{0.5f};
+    bool adaptive_offscreen{};
+    float subdivision_pixel_error{0.25f};
+    bool explicit_subdivision{};
+    bool explicit_displacement{};
     bool flat_cage{false};
     bool merge_static_meshes{true};
     bool load_payloads{true};
@@ -627,7 +630,12 @@ void print_usage(const char *argv0) {
         << "  --curves-elements <csv> --instancers-elements <csv>\n"
         << "  --pi-cull-frustum-margin-deg <deg> (APPROX PointInstancer frustum culling)\n"
         << "  --no-pi-spatial-batch --pi-bake-max-tris <n> --pi-patch-target-tris <n> --pi-nested-bake-max-tris <n> --pi-nested-fit-budget --pi-max-instances-per-pi <n>\n"
-        << "  --subdiv-level <auto|adaptive|0|1|2|3> --subdiv-pixel-error <px> --flat-cage --enable-displacement\n"
+        << "  --subdiv-offscreen <auto|adaptive>    outside the full gate (default: auto)\n"
+        << "  --subdiv-level <auto|adaptive|0|1|2|3> --subdiv-pixel-error <px> --flat-cage\n"
+        << "  --enable-displacement | --no-displacement\n"
+#if defined(PSYCLES_HAS_PTEX) && defined(PSYCLES_USD_WITH_OPENSUBDIV)
+        << "  A single named camera with --enable-ptex defaults to adaptive (0.25 px) and displacement.\n"
+#endif
         << "  --debug-material-match <prim-or-material-substring> --debug-material-color <r,g,b> --inspect-prims\n"
         << "  --no-merge --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
@@ -984,13 +992,22 @@ void print_usage(const char *argv0) {
             args.volume_grid_max_dim = static_cast<std::uint32_t>(dim);
         } else if (a == "--enable-ptex") {
             args.enable_ptex = true;
-        } else if (a == "--enable-displacement") {
-            args.enable_displacement = true;
+        } else if (a == "--enable-displacement" || a == "--no-displacement") {
+            args.enable_displacement = a == "--enable-displacement";
+            args.explicit_displacement = true;
         } else if (a == "--subdiv-level") {
+            args.explicit_subdivision = true;
             const auto v = next_val(a);
             if (!v) return false;
             args.adaptive_subdivision = *v == "adaptive";
             args.subdiv_level = (*v == "auto" || args.adaptive_subdivision) ? -1 : std::stoi(*v);
+        } else if (a == "--subdiv-offscreen") {
+            const auto v = next_val(a);
+            if (!v || (*v != "adaptive" && *v != "auto")) {
+                std::cerr << "Expected auto or adaptive for --subdiv-offscreen\n";
+                return false;
+            }
+            args.adaptive_offscreen = *v == "adaptive";
         } else if (a == "--subdiv-pixel-error") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1258,6 +1275,15 @@ void print_usage(const char *argv0) {
         print_usage(argv[0]);
         return false;
     }
+#if defined(PSYCLES_HAS_PTEX) && defined(PSYCLES_USD_WITH_OPENSUBDIV)
+    // Keep unprojected inspection, shared multi-camera geometry and
+    // explicit cage renders independent of camera-dependent tessellation.
+    if (args.enable_ptex && !args.camera.empty() && args.additional_views.empty() &&
+        !args.flat_cage && !args.inspect_prims && args.inspect_ptex_path.empty()) {
+        if (!args.explicit_subdivision) { args.adaptive_subdivision = true; }
+        if (!args.explicit_displacement) { args.enable_displacement = true; }
+    }
+#endif
     if (!args.additional_views.empty() &&
         (args.camera.empty() || args.pi_cull_frustum_margin_deg >= 0.0f || args.enable_displacement ||
          args.adaptive_subdivision || !args.verify_reconcile_json.empty() || args.inspect_prims || !args.inspect_ptex_path.empty())) {
@@ -2594,6 +2620,7 @@ int main(int argc, char **argv) {
     load_opts.enable_displacement = args.enable_displacement;
     load_opts.subdiv_level = args.subdiv_level;
     load_opts.adaptive_subdivision = args.adaptive_subdivision;
+    load_opts.adaptive_offscreen = args.adaptive_offscreen;
     load_opts.film_width = args.width;
     load_opts.film_height = args.height;
     load_opts.subdivision_pixel_error = args.subdivision_pixel_error;

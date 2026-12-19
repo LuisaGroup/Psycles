@@ -112,10 +112,22 @@ def _main() -> None:
         scene = json.loads(
             (output / "scene.json").read_text(encoding="utf-8")
         )
+        linked_name = "Library Relative Image [library.blend]"
+        sys.path.insert(0, str(exporter.parents[1] / "blender_addon"))
+        from psycles.scene_sync import export_depsgraph_memory
+
+        payload, _, _ = export_depsgraph_memory(
+            bpy.context.evaluated_depsgraph_get(), scene=bpy.context.scene
+        )
+        for data in (scene, json.loads(payload)):
+            names = [entry["name"] for entry in data["images"]]
+            assert names.count(linked_name) == 1, names
+            nodes = data["materials"][0]["node_tree"]["nodes"]
+            assert [n["image"] for n in nodes if n.get("image")] == [linked_name]
         exported = [
             image
             for image in scene["images"]
-            if image["name"] == "Library Relative Image"
+            if image["name"] == linked_name
         ]
         if len(exported) != 1:
             raise AssertionError(

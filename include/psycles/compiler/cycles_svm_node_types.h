@@ -729,7 +729,10 @@ static_assert(sizeof(SVMNodeTexGradient) % sizeof(uint) == 0);
 /* NODE_TEX_IMAGE / NODE_TEX_IMAGE_DERIVATIVE */
 struct SVMNodeTexImage {
   int id;
-  uint projection; /* NodeImageProjection */
+  union {
+    uint projection; /* NodeImageProjection */
+    float bump_filter_width; /* NODE_IMAGE_PTEX_BUMP_DX or DY */
+  };
   uint8_t flags;
   SVMStackOffset co;
   SVMStackOffset out_offset;
@@ -1081,6 +1084,10 @@ struct SVMNodeGlassBsdfData {
   SVMInputFloat thin_film_thickness;
   SVMInputFloat thin_film_ior;
   SVMStackOffset normal_offset;
+  // Keep the Cycles payload size, field offsets and default bytes. Optional
+  // color offsets use one-based indexing. Zero means the shared Color only.
+  static constexpr uint8_t reflection_tint = 0u;
+  static constexpr uint8_t transmission_tint = 1u;
   uint8_t _pad[3];
 };
 static_assert(alignof(SVMNodeGlassBsdfData) <= alignof(uint));

@@ -329,6 +329,105 @@ def Xform "World" {
 #endif
 
 #if defined(PSYCLES_HAS_PTEX)
+void test_dense_displaced_cage(const std::filesystem::path &dir) {
+    // A dense, planar YZ cage separates displacement from tessellation
+    // and makes an accidental world-Z displacement easy to detect.
+    constexpr int width = 400, height = 251, faces = width * height;
+    static_assert(faces > 100000);
+    Ptex::String error;
+    auto *writer = Ptex::PtexWriter::open((dir / "height.ptx").string().c_str(),
+        Ptex::mt_quad, Ptex::dt_float, 1, -1, faces, error, true);
+    expect(writer != nullptr, "Ptex displacement writer failed");
+    const float texel = 0.75f;
+    for (int i = 0; i < faces; ++i) {
+        expect(writer->writeConstantFace(i, Ptex::FaceInfo{Ptex::Res{0, 0}}, &texel),
+               "Ptex displacement face write failed");
+    }
+    const bool closed = writer->close(error);
+    writer->release();
+    expect(closed, "Ptex displacement close failed");
+    const auto path = dir / "dense.usda";
+    {
+        std::ofstream out(path);
+        out << R"usd(#usda 1.0
+(
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+def Material "Stone" {
+    token outputs:ri:surface.connect = </Stone/Base.outputs:bxdf_out>
+    token outputs:ri:displacement.connect = </Stone/Displace.outputs:displace>
+    def Shader "Base" {
+        uniform token info:id = "PxrDisneyBsdf"
+        color3f inputs:baseColor = (1,1,1)
+        token outputs:bxdf_out
+    }
+    def Shader "Displace" {
+        uniform token info:id = "PxrDisplace"
+        float inputs:dispAmount = 0.5
+        float inputs:dispScalar.connect = </Stone/Remap.outputs:resultF>
+        token outputs:displace
+    }
+    def Shader "Remap" {
+        uniform token info:id = "PxrDispTransform"
+        float inputs:dispCenter = 0.5
+        int inputs:dispRemapMode = 2
+        float inputs:dispScalar.connect = </Stone/Texture.outputs:resultR>
+        float outputs:resultF
+    }
+    def Shader "Texture" {
+        uniform token info:id = "PxrPtexture"
+        asset inputs:filename = @height.ptx@
+        float outputs:resultR
+    }
+}
+def Mesh "Grid" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    uniform token subdivisionScheme = "catmullClark"
+    rel material:binding = </Stone>
+    point3f[] points = [)usd";
+        for (int y = 0; y <= height; ++y) {
+            for (int x = 0; x <= width; ++x) {
+                out << (x + y == 0 ? "" : ",") << "(0," << x << ',' << y << ')';
+            }
+        }
+        out << "]\n    int[] faceVertexCounts = [4";
+        for (int i = 1; i < faces; ++i) { out << ",4"; }
+        out << "]\n    int[] faceVertexIndices = [";
+        for (int i = 0; i < faces; ++i) {
+            const int p = i + i / width;
+            out << (i ? "," : "") << p << ',' << p + 1 << ',' << p + width + 2
+                << ',' << p + width + 1;
+        }
+        out << "]\n}\n";
+        expect(out.good(), "dense USD write failed");
+    }
+    const auto check = [&](bool enabled, int level, bool flat) {
+        UsdSceneSession usd;
+        UsdLoadOptions opts;
+        opts.merge_static_meshes = false;
+        opts.enable_ptex_textures = true;
+        opts.enable_displacement = enabled;
+        opts.subdiv_level = level;
+        opts.flat_cage = flat;
+        const auto loaded = usd.load_usd_file(path, opts);
+        expect(loaded.ok && usd.snapshot().geometries.size() == 1u, "dense USD import failed");
+        const auto &mesh = usd.snapshot().geometries.begin()->second;
+        expect(mesh.triangles.size() == faces * (level == 1 ? 8u : 2u),
+               "dense cage ignored requested tessellation");
+        expect(!mesh.positions.empty(), "dense cage has no positions");
+        for (const auto &v : mesh.positions) {
+            expect(std::abs(v.x - (enabled ? 0.25f : 0.0f)) < 1.0e-5f,
+                   "dense cage missing Ptex displacement or used the wrong direction");
+        }
+        if (flat) { expect(mesh.normals.values.empty(), "flat cage generated shading normals"); }
+    };
+    check(false, -1, false);
+    check(true, -1, false);
+    check(true, 0, true);
+    check(true, 1, false);
+    std::cout << "[PASS] Dense Ptex displacement and explicit tessellation\n";
+}
+
 void test_partitioned_ptex_face_offsets(const std::filesystem::path &dir,
                                         luisa::compute::Device &device) {
     // The local file has exactly the two coarse faces of one prototype.
@@ -4439,6 +4538,7 @@ def Xform "World"
         }
 
 #if defined(PSYCLES_HAS_PTEX)
+        test_dense_displaced_cage(tmp_dir);
         if (test_partitions) test_partitioned_ptex_face_offsets(tmp_dir, device);
 #endif
 

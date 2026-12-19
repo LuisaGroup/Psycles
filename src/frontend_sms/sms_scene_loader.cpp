@@ -304,7 +304,23 @@ void Import::read_scene() {
         r.fail("unknown camera " + options.camera);
     }
     if (!cameras.empty()) {
-        delta.emplace<SetActiveCamera>(options.camera.empty() ? CameraId{1u} : cameras.at(options.camera));
+        const auto active = options.camera.empty() ? CameraId{1u} : cameras.at(options.camera);
+        delta.emplace<SetActiveCamera>(active);
+        if (!pending_subdivision.empty()) {
+            for (const auto &cmd : delta.commands) {
+                const auto *op = std::get_if<UpsertCamera>(&cmd);
+                if (!op || op->id != active) { continue; }
+                if (op->value.projection != CameraProjection::perspective) {
+                    r.fail("adaptive subdivision requires a perspective camera");
+                }
+                for (auto &refine : pending_subdivision) { refine(op->value); refine = {}; }
+                pending_subdivision.clear();
+                break;
+            }
+        }
+    }
+    if (!pending_subdivision.empty()) {
+        r.fail("adaptive subdivision requires an active camera");
     }
     // Standalone scenes may be followed by an AOV list and render settings.
     if (r.remaining()) {
@@ -374,6 +390,11 @@ SmsLoadResult SmsSceneSession::load_sms_file(const std::filesystem::path &path, 
     try {
         if (!(options.meters_per_unit > 0.f && std::isfinite(options.meters_per_unit))) {
             throw std::runtime_error{"invalid SMS meters per unit"};
+        }
+        if (options.adaptive &&
+            (options.control_mesh_only || !options.adaptive->width || !options.adaptive->height ||
+             !(options.adaptive->pixel_error > 0.f) || !std::isfinite(options.adaptive->pixel_error))) {
+            throw std::runtime_error{"invalid SMS adaptive subdivision options"};
         }
         if (!options.texture_root.empty() && !std::filesystem::is_directory(options.texture_root)) {
             throw std::runtime_error{"invalid SMS texture root"};

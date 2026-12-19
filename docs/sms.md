@@ -39,6 +39,16 @@ host allocations for refined data.
   The remaining supported meshes use ordinary triangles. Indexed mesh
   emitters, moving instances, volume boundaries, partition templates, and
   local AO on indexed objects currently produce a diagnostic.
+* `--subdivision adaptive --subdiv-pixel-error 0.25` uses the indexed
+  representation where possible. Set the full image dimensions and select
+  a perspective camera even for an inspection run. For each subdivided
+  prototype, the importer projects the change after one Catmull-Clark step
+  through all relevant placements and estimates a common refinement level.
+  Each extra step is assumed to reduce smooth-patch chord error by four.
+  This is an estimate, especially near extraordinary vertices. Every mesh
+  keeps at least its authored level, including those outside the camera
+  gate. Inspect the reported extra triangles before allocating the full
+  device scene.
 * `--subdivision control` explicitly selects the control polygons. This changes
   the geometry and should be labeled separately in benchmark results.
 * `--verify-refinement` evaluates the retained topology and checks counts on

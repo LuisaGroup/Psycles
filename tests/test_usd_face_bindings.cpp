@@ -134,6 +134,51 @@ void invalid(const std::string &extra, const std::string &message) {
 }
 
 #ifdef PSYCLES_TEST_ADAPTIVE
+void verify_offscreen_policy(UsdLoadOptions options) {
+    options.adaptive_subdivision = true;
+    options.subdiv_level = 0;
+    options.subdivision_pixel_error = .1f;
+    options.material_purpose = UsdMaterialPurpose::full;
+    options.time_code = 1.;
+    const auto counts = [&](std::string property, bool full = false) {
+        const auto stage = "class \"Proto\" {\n" + mesh() + R"usd(
+}
+def Xform "A" (
+    instanceable = true
+    prepend inherits = </Proto>
+) {
+    double3 xformOp:translate = (6,0,0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+def Xform "B" (
+    instanceable = true
+    prepend inherits = </Proto>
+) {
+    double3 xformOp:translate = (7,0,0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    )usd" + property + "\n}\n";
+        File file(stage);
+        options.adaptive_offscreen = full;
+        UsdSceneSession session;
+        auto result = session.load_usd_file(file.path, options);
+        require(result.ok && result.stats.logical_meshes == 2u, "offscreen prototype failed");
+        const auto &scene = session.snapshot();
+        require(scene.instances.size() == 2u && scene.geometries.size() == 1u,
+                "offscreen override culled or split the prototype");
+        return scene.geometries.begin()->second.triangles.size();
+    };
+    for (const bool merge : {false, true}) {
+        options.merge_static_meshes = merge;
+        const auto coarse = counts("");
+        const auto all = counts("", true);
+        require(coarse == 4u && all > coarse, "offscreen policy did not affect the shared mesh");
+        require(counts("token primvars:psycles:subdivision:offscreen = \"adaptive\"") == all,
+                "late instance did not preserve adaptive tessellation for reflection");
+        require(counts("int primvars:psycles:subdivision:minLevel = 2") == 64u,
+                "late instance minimum was not applied");
+    }
+}
+
 void verify_proxy_batches(UsdLoadOptions options) {
     // Cross a batch boundary. B and C share a material variant. A uses
     // a second variant that collapses both effective bindings to red.
@@ -287,6 +332,7 @@ def Xform "B" (
         int[] indices = [)usd" + std::to_string(face) + "]\n    }\n", "overlapping or out-of-range face index");
     }
 #ifdef PSYCLES_TEST_ADAPTIVE
+    verify_offscreen_policy(opt);
     verify_proxy_batches(opt);
 #endif
 }

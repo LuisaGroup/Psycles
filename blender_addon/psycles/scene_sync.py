@@ -129,7 +129,7 @@ def _export_images_memory(stream: io.BytesIO) -> list[dict[str, Any]]:
         if image.type in {"RENDER_RESULT", "COMPOSITING"}:
             continue
         metadata = {
-            "name": image.name,
+            "name": manifest.image_export_name(image),
             "width": int(image.size[0]),
             "height": int(image.size[1]),
             "source": image.source,
@@ -553,6 +553,7 @@ def export_depsgraph_with_hash(
     curve_geometry_by_source: dict[tuple[Any, ...], int] = {}
     instances: list[dict[str, Any]] = []
     lights: list[dict[str, Any]] = []
+    material_name = manifest.MaterialNames(bpy.data.materials)
     light_shader_indices, material_shader_indices = cycles_shader_indices(depsgraph)
     light_groups = {
         group.name: index for index, group in enumerate(view_layer.lightgroups)
@@ -638,6 +639,7 @@ def export_depsgraph_with_hash(
                     is_viewport=is_viewport,
                     pointiness_cache=pointiness_cache,
                     mesh_cache=mesh_cache,
+                    material_name=material_name,
                     scene=scene,
                 )
                 if geometry_data is not None:
@@ -676,6 +678,7 @@ def export_depsgraph_with_hash(
                     stream,
                     curve_shape,
                     curve_subdivisions,
+                    material_name=material_name,
                     is_viewport=is_viewport,
                 )
                 if curve_geometry is not None:
@@ -709,13 +712,13 @@ def export_depsgraph_with_hash(
     }
     materials = []
     for material in sorted(bpy.data.materials, key=lambda item: item.name):
-        if material.name not in used_material_names:
+        if material_name(material) not in used_material_names:
             continue
         cycles = getattr(material, "cycles", None)
         shader_index = material_shader_indices.get(id_key(material))
         mat_ps = getattr(material, "psycles", None)
         materials.append({
-            "name": material.name,
+            "name": material_name(material),
             "use_transparent_shadow": bool(
                 getattr(material, "use_transparent_shadow", True)
             ),

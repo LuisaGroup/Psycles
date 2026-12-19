@@ -1,6 +1,7 @@
 #pragma once
 
 #include <psycles/contract/scene.h>
+#include <psycles/frontend_sms/sms_scene_loader.h>
 #include <span>
 
 namespace psycles::frontend_sms::detail {
@@ -14,6 +15,15 @@ struct SubdivisionCage {
     std::vector<Vec2f> coordinates;
     std::vector<int> corner_values;
 };
+
+// Keep a uniform level per cage so that connected faces share every edge
+// and all placements continue to use one indexed prototype.
+[[nodiscard]] unsigned choose_level(const contract::TriangleMeshDesc &mesh,
+                                    const SubdivisionCage &cage,
+                                    std::span<const Mat4f> placements,
+                                    const contract::CameraDesc &camera,
+                                    const SmsLoadOptions::Adaptive &view,
+                                    SmsLoadStats &stats);
 
 struct RefinedQuads {
     std::vector<std::array<std::uint32_t, 4>> faces, uv_faces;

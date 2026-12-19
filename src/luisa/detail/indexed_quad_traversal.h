@@ -38,9 +38,13 @@ struct LeafBlock {
     if (scene.indexed_quads->leaf_format == Layout::LeafFormat::adaptive) {
         // Zero is not a valid delta header. A narrow block reserves a
         // positive shift and a wide one has the escape bit set.
-        const auto bit = 1u << (page >> Layout::page_bits);
+        const auto page_index = page >> Layout::page_bits;
+        const auto bit = 1u << (page_index & 31u);
+        const auto pages = scene.indexed_quads->xyz_pages;
+        const auto mask = select(static_cast<unsigned>(pages), static_cast<unsigned>(pages >> 32u),
+                                 page_index >= 32u);
         UInt4 header = make_uint4(0u);
-        $if((scene.indexed_quads->xyz_pages & bit) == 0u) {
+        $if((mask & bit) == 0u) {
             header = read(scene, Layout::leaf_bounds, base);
         };
         return {base, header};
@@ -100,7 +104,8 @@ struct LeafBlock {
         return {xyz(lower), xyz(read(scene, Layout::leaf_bounds, index * 2u + 1u)), lower.w};
     }
     const auto link = payload >> Layout::block_bits;
-    const auto remap = select(0u, (link + local) * 2u - 1u, link != 0u);
+    const auto remap = select(0u, (link - 1u) * quad_packing::map_alignment + local * 2u + 1u,
+                              link != 0u);
     if (scene.indexed_quads->leaf_format == Layout::LeafFormat::delta) {
         return read_delta_leaf(scene, local, remap, group);
     }
@@ -131,7 +136,8 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
     using namespace luisa::compute;
     using luisa::compute::min;
     using luisa::compute::max;
-    const auto first = ((base ^ Layout::tag) >> 1u) + (block << Layout::block_bits);
+    const auto start_quad = (base - scene.indexed_quads->primitive_base) >> 1u;
+    const auto first = start_quad + (block << Layout::block_bits);
     const UInt payload = scene.indexed_quads->blocks->read(first >> Layout::block_bits).y;
     const UInt count = scene.indexed_quads->packed_bounds()
         ? ((payload & (Layout::block_size - 1u)) + 1u) : payload;
@@ -182,7 +188,7 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
                     const auto t = dot(normal, v0) / denom;
                     $if((denom != 0.f) & (t >= ray->t_min()) & (t <= ray->t_max())) {
                         const auto bary = clamp(make_float2(u, v) / det, 0.f, 1.f);
-                        visit((q - ((base ^ Layout::tag) >> 1u)) * 2u + k,
+                        visit((q - start_quad) * 2u + k,
                               t, bary, stop);
                     };
                 };

@@ -39,7 +39,7 @@ public:
                    .read(resolved_primitive_id) != 0u;
     };
     if (scene->indexed_quads) {
-      $if((geometry.cycles_primitive_offset & IndexedQuads::tag) != 0u) {
+      $if(indexed::is_primitive(*scene, geometry.cycles_primitive_offset)) {
         const auto ids = indexed::triangle(*scene, geometry.cycles_primitive_offset + resolved_primitive_id);
         triangle.i0 = ids.x;
         triangle.i1 = ids.y;

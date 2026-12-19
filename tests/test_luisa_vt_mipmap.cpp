@@ -152,6 +152,33 @@ void test_pool_budget() {
   vt_complete_pools(pools, slots, used(slots));
   require(slots == small, "no near-resident pool should preserve proportional budgets");
 
+  // With every format above half residency, the large one is also
+  // a completion candidate. Funding a small pool must still be possible.
+  {
+    std::array mix{VtPoolDemand{1000, 16, 0, 8, 2},
+                   VtPoolDemand{100, 32, 0, 8, 2}};
+    constexpr std::array quota{800u, 88u};
+    constexpr auto budget = 800u * 16u + 88u * 32u;
+    auto result = quota;
+    vt_complete_pools(mix, result, budget);
+    require(result[0] == 768u && result[1] == 100u,
+            "nearly resident donor excluded, or final atlas row ignored");
+    result = quota;
+    mix[0].world_pages = 790u;
+    vt_complete_pools(mix, result, budget);
+    require(result == quota, "a donor lost covered world pages");
+    mix[0].world_pages = 0;
+    mix[1].pages = 88u;
+    vt_complete_pools(mix, result, budget);
+    require(result == quota, "a large pool financed its own completion");
+    mix[0].pages = 808u;
+    vt_complete_pools(mix, result, budget);
+    require(result == quota, "a small shortfall was funded by its own donation");
+    vt_complete_pools(mix, result, budget + 8u * 16u);
+    require(result[0] == 808u && result[1] == 88u,
+            "free space could not complete a large donor");
+  }
+
   // Preserve ordinary quotas when the world is absent, already covered,
   // too large for one share, or the potential donor needs its own slots.
   const VtPoolDemand local{10000, 16, 0, 8, 0};

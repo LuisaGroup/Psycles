@@ -1073,6 +1073,7 @@ if(PSYCLES_BUILD_TESTS)
             ARGUMENTS "${blender_exporter}" ${blender_inspector_args})
         foreach(test IN ITEMS
                 linked_images
+                linked_materials
                 generated_images
                 missing_images
                 particle_hair

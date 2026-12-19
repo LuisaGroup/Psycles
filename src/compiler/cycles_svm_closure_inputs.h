@@ -22,8 +22,11 @@ inline std::span<const std::string_view> closure_input_order(std::string_view ty
   static constexpr std::string_view metallic[]{"BaseColor", "Normal", "SurfaceMixWeight", "EdgeTint",
       "IOR", "Extinction", "Tangent", "Roughness", "Anisotropy", "Rotation",
       "ThinFilmThickness", "ThinFilmIOR"};
+  // Extra optional colors follow the complete Cycles input sequence so
+  // shared-color glass keeps its original stack and instruction order.
   static constexpr std::string_view glass[]{"Color", "Normal", "SurfaceMixWeight", "Roughness",
-                                          "IOR", "ThinFilmThickness", "ThinFilmIOR"};
+                                          "IOR", "ThinFilmThickness", "ThinFilmIOR",
+                                          "ReflectionTint", "TransmissionTint"};
   static constexpr std::string_view refraction[]{"Color", "Normal", "SurfaceMixWeight", "Roughness", "IOR"};
   static constexpr std::string_view toon[]{"Color", "Normal", "SurfaceMixWeight", "Size", "Smooth"};
   static constexpr std::string_view subsurface[]{"Color", "Normal", "SurfaceMixWeight", "Scale",
