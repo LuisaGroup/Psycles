@@ -321,9 +321,9 @@ Bool ClosurePool::allocate_extra(const Allocation &owner,
       } else {
         static_assert(layout::MicrofacetBsdf_fresnel_type == 48u &&
                       layout::MicrofacetBsdf_fresnel == 56u);
-        const auto fresnel_type = load_vec4(owner.index, 3u).x;
-        store_vec4(owner.index, 3u,
-                   make_uint4(fresnel_type, 0u, _count + _left, 0u));
+        // Only word 2 of vec4[3] carries the tail slot index; words 1 & 3 are
+        // padding, so a single scalar store avoids a 4-word read-modify-write.
+        store_word(owner.index, layout::MicrofacetBsdf_fresnel, _count + _left);
       }
       allocated = true;
     }
@@ -357,11 +357,7 @@ void ClosurePool::set_weight(Expr<std::uint32_t> index,
                              Expr<luisa::float3> weight) noexcept {
   static_assert(layout::ShaderClosure_weight == 0u &&
                 layout::ShaderClosure_type == 12u);
-  const auto v0 = load_vec4(index, 0u);
-  store_vec4(index, 0u,
-             make_uint4(weight.x.as<luisa::uint>(),
-                        weight.y.as<luisa::uint>(),
-                        weight.z.as<luisa::uint>(), v0.w));
+  store_float3(index, layout::ShaderClosure_weight, weight);
 }
 
 void ClosurePool::set_weight_and_type(
@@ -379,11 +375,8 @@ void ClosurePool::add_weight(Expr<std::uint32_t> index,
                              Expr<luisa::float3> weight) noexcept {
   static_assert(layout::ShaderClosure_weight == 0u &&
                 layout::ShaderClosure_type == 12u);
-  const auto v0 = load_vec4(index, 0u);
-  store_vec4(index, 0u,
-             make_uint4((v0.x.as<float>() + weight.x).as<luisa::uint>(),
-                        (v0.y.as<float>() + weight.y).as<luisa::uint>(),
-                        (v0.z.as<float>() + weight.z).as<luisa::uint>(), v0.w));
+  store_float3(index, layout::ShaderClosure_weight,
+               load_float3(index, layout::ShaderClosure_weight) + weight);
 }
 
 void ClosurePool::set_sample_weight(Expr<std::uint32_t> index,
@@ -395,22 +388,16 @@ void ClosurePool::add_sample_weight(Expr<std::uint32_t> index,
                                     Expr<float> sample_weight) noexcept {
   static_assert(layout::ShaderClosure_sample_weight == 16u &&
                 layout::ShaderClosure_N == 20u);
-  const auto v1 = load_vec4(index, 1u);
-  store_vec4(
-      index, 1u,
-      make_uint4((v1.x.as<float>() + sample_weight).as<luisa::uint>(), v1.y,
-                 v1.z, v1.w));
+  store_float(index, layout::ShaderClosure_sample_weight,
+              load_float(index, layout::ShaderClosure_sample_weight) +
+                  sample_weight);
 }
 
 void ClosurePool::set_normal(Expr<std::uint32_t> index,
                              Expr<luisa::float3> normal) noexcept {
   static_assert(layout::ShaderClosure_sample_weight == 16u &&
                 layout::ShaderClosure_N == 20u);
-  const auto v1 = load_vec4(index, 1u);
-  store_vec4(index, 1u,
-             make_uint4(v1.x, normal.x.as<luisa::uint>(),
-                        normal.y.as<luisa::uint>(),
-                        normal.z.as<luisa::uint>()));
+  store_float3(index, layout::ShaderClosure_N, normal);
 }
 
 void ClosurePool::set_sample_weight_and_normal(
@@ -536,10 +523,11 @@ void ClosurePool::set_microfacet_param(Expr<std::uint32_t> index,
                         param.ior.as<luisa::uint>(),
                         param.energy_scale.as<luisa::uint>()));
   if (_options.may_have_extra_fresnel) {
-    const auto extra = load_vec4(index, 3u).z;
-    store_vec4(index, 3u, make_uint4(param.fresnel_type, 0u, extra, 0u));
+    // Only word 0 carries fresnel_type; word 2 holds the tail slot written by
+    // allocate_extra() and words 1/3 are unread padding.
+    store_word(index, layout::MicrofacetBsdf_fresnel_type, param.fresnel_type);
   } else {
-    store_vec4(index, 3u, make_uint4(param.fresnel_type, 0u, 0u, 0u));
+    store_word(index, layout::MicrofacetBsdf_fresnel_type, param.fresnel_type);
   }
   if (_options.may_have_anisotropic_microfacet) {
     store_vec4(index, 4u,

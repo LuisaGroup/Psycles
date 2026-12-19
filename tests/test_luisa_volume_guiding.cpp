@@ -70,6 +70,11 @@ inline constexpr std::uint32_t bench_y_block_threads =
     bench_y_block_x * bench_y_block_y;
 inline constexpr std::uint32_t bench_y_tile_texels =
     bench_y_block_x * bench_y_tile_height;
+static_assert((bench_y_block_x & (bench_y_block_x - 1u)) == 0u);
+// The flat staging path recovers the tile row with a shift by 5.
+static_assert(bench_y_block_x == 32u);
+static_assert(bench_y_tile_texels > 2u * bench_y_block_threads);
+static_assert(bench_y_tile_texels <= 3u * bench_y_block_threads);
 
 [[nodiscard]] Float3 decode_rgbe_fast(Expr<luisa::uint> rgbe) noexcept {
     const auto scale = as<Float>((((rgbe >> 24u) & 0x1fu) + 104u) << 23u);
@@ -99,8 +104,20 @@ make_bench_filter_x() {
                               BufferUInt intermediate,
                               UInt width) noexcept {
         set_block_size(bench_block_x, bench_block_y, 1u);
-        Shared<float4> tile_scatter{bench_x_tile_width * bench_block_y};
-        Shared<float4> tile_transmit{bench_x_tile_width * bench_block_y};
+        // Channel-planar Shared<float> tiles: lane local_x reads
+        // shared_row + local_x + tap with +1 float stride, so consecutive
+        // lanes hit distinct banks (zero bank conflicts on every tap). A
+        // float4 tile is 16-byte strided (4-way bank-conflicted) and larger:
+        // 7 * 42 * 4 * 4 B = 4.59 KiB vs 5.25 KiB.
+        constexpr auto bench_x_tile_texels =
+            bench_x_tile_width * bench_block_y;
+        Shared<float> tile_sx{bench_x_tile_texels};
+        Shared<float> tile_sy{bench_x_tile_texels};
+        Shared<float> tile_sz{bench_x_tile_texels};
+        Shared<float> tile_inv_c{bench_x_tile_texels};
+        Shared<float> tile_tx{bench_x_tile_texels};
+        Shared<float> tile_ty{bench_x_tile_texels};
+        Shared<float> tile_tz{bench_x_tile_texels};
 
         const auto total_pixels = sample_count.size();
         const auto local_x = thread_x();
@@ -120,25 +137,37 @@ make_bench_filter_x() {
                 (global_x >= 0) & (global_x < cast<int>(width)) &
                 (global_y >= 0) & (pixel < total_pixels);
             $if(inside) {
-                const auto inv_count =
-                    1.0f / cast<float>(sample_count.read(pixel));
+                const auto count = sample_count.read(pixel);
+                // Hoist 1/count to once per staged texel. Keeping the raw
+                // reciprocal preserves the original count==0 -> +inf result.
+                const auto inv_count = 1.0f / cast<float>(count);
                 const auto raw_base = pixel * guiding::raw_pixel_stride;
-                tile_scatter.write(
-                    shared_index,
-                    make_float4(
-                        raw.read(raw_base + guiding::raw_scatter_slot).xyz(),
-                        inv_count));
-                tile_transmit.write(
-                    shared_index,
-                    make_float4(
-                        raw.read(raw_base + guiding::raw_transmit_slot).xyz(),
-                        0.0f));
+                const auto scatter_raw =
+                    raw.read(raw_base + guiding::raw_scatter_slot);
+                tile_sx.write(shared_index, scatter_raw.x);
+                tile_sy.write(shared_index, scatter_raw.y);
+                tile_sz.write(shared_index, scatter_raw.z);
+                tile_inv_c.write(shared_index, inv_count);
+                const auto transmit_raw =
+                    raw.read(raw_base + guiding::raw_transmit_slot);
+                tile_tx.write(shared_index, transmit_raw.x);
+                tile_ty.write(shared_index, transmit_raw.y);
+                tile_tz.write(shared_index, transmit_raw.z);
             } $else {
-                tile_scatter.write(shared_index, make_float4(0.0f));
-                tile_transmit.write(shared_index, make_float4(0.0f));
+                // Zero-padding matches skipped out-of-bounds taps without
+                // introducing 0 * inf NaNs when a neighbor has count == 0.
+                tile_sx.write(shared_index, 0.0f);
+                tile_sy.write(shared_index, 0.0f);
+                tile_sz.write(shared_index, 0.0f);
+                tile_inv_c.write(shared_index, 0.0f);
+                tile_tx.write(shared_index, 0.0f);
+                tile_ty.write(shared_index, 0.0f);
+                tile_tz.write(shared_index, 0.0f);
             };
         };
 
+        // One warp per row: lanes 0..31 load columns [0, 32) and lanes 0..9
+        // load the remaining 10 columns. No integer div/mod is needed.
         const auto shared_row = local_y * bench_x_tile_width;
         stage_texel(base_x + cast<int>(local_x),
                     base_y,
@@ -158,10 +187,17 @@ make_bench_filter_x() {
             Float3 transmit = make_float3(0.0f);
             const auto shared_base = shared_row + local_x;
             for (auto tap = 0u; tap < guiding::filter_width; ++tap) {
-                const auto s = tile_scatter.read(shared_base + tap);
-                const auto weight = bench_gaussian[tap] * s.w;
-                scatter += s.xyz() * weight;
-                transmit += tile_transmit.read(shared_base + tap).xyz() * weight;
+                const auto index = shared_base + tap;
+                const auto weight =
+                    bench_gaussian[tap] * tile_inv_c.read(index);
+                scatter += make_float3(tile_sx.read(index),
+                                       tile_sy.read(index),
+                                       tile_sz.read(index)) *
+                           weight;
+                transmit += make_float3(tile_tx.read(index),
+                                        tile_ty.read(index),
+                                        tile_tz.read(index)) *
+                            weight;
             }
             const auto output_base = pixel * guiding::denoised_pixel_stride;
             intermediate.write(output_base + guiding::denoised_scatter_slot,
@@ -186,8 +222,17 @@ make_bench_filter_y() {
                               UInt width,
                               UInt height) noexcept {
         set_block_size(bench_y_block_x, bench_y_block_y, 1u);
-        Shared<float3> tile_scatter{bench_y_tile_texels};
-        Shared<float3> tile_transmit{bench_y_tile_texels};
+        // Decode each staged texel once instead of 22 RGBE decodes per pixel.
+        // Six channel-planar Shared<float> arrays: 6 * 576 * 4 B = 13.5 KiB
+        // guaranteed on DXIL and SPIR-V (a float3 tile is 16-byte strided,
+        // i.e. 18 KiB, and 4-way bank-conflicted). Consecutive lanes touch
+        // consecutive words, so every tap is bank-conflict-free.
+        Shared<float> tile_sx{bench_y_tile_texels};
+        Shared<float> tile_sy{bench_y_tile_texels};
+        Shared<float> tile_sz{bench_y_tile_texels};
+        Shared<float> tile_tx{bench_y_tile_texels};
+        Shared<float> tile_ty{bench_y_tile_texels};
+        Shared<float> tile_tz{bench_y_tile_texels};
 
         const auto local_x = thread_x();
         const auto local_y = thread_y();
@@ -195,25 +240,34 @@ make_bench_filter_y() {
         const auto base_y = cast<int>(block_y() * bench_y_block_y) -
                             static_cast<int>(guiding::filter_radius);
 
+        // Flat 1D staging: 576 texels / 256 threads = two full batches plus a
+        // 64-texel tail (rows 16..17) handled uniformly by warps 0 and 1.
+        // Consecutive lanes always read consecutive pixels (128 B per warp).
         const auto stage_texel = [&](UInt shared_index) noexcept {
             const auto global_y =
-                base_y + cast<int>(shared_index / bench_y_block_x);
+                base_y + cast<int>(shared_index >> 5u);
             $if((x < width) & (global_y >= 0) &
                 (global_y < cast<int>(height))) {
                 const auto input_base =
                     (cast<uint>(global_y) * width + x) *
                     guiding::denoised_pixel_stride;
-                tile_scatter.write(
-                    shared_index,
-                    decode_rgbe_fast(intermediate.read(
-                        input_base + guiding::denoised_scatter_slot)));
-                tile_transmit.write(
-                    shared_index,
-                    decode_rgbe_fast(intermediate.read(
-                        input_base + guiding::denoised_transmit_slot)));
+                const auto scatter = decode_rgbe_fast(intermediate.read(
+                    input_base + guiding::denoised_scatter_slot));
+                tile_sx.write(shared_index, scatter.x);
+                tile_sy.write(shared_index, scatter.y);
+                tile_sz.write(shared_index, scatter.z);
+                const auto transmit = decode_rgbe_fast(intermediate.read(
+                    input_base + guiding::denoised_transmit_slot));
+                tile_tx.write(shared_index, transmit.x);
+                tile_ty.write(shared_index, transmit.y);
+                tile_tz.write(shared_index, transmit.z);
             } $else {
-                tile_scatter.write(shared_index, make_float3(0.0f));
-                tile_transmit.write(shared_index, make_float3(0.0f));
+                tile_sx.write(shared_index, 0.0f);
+                tile_sy.write(shared_index, 0.0f);
+                tile_sz.write(shared_index, 0.0f);
+                tile_tx.write(shared_index, 0.0f);
+                tile_ty.write(shared_index, 0.0f);
+                tile_tz.write(shared_index, 0.0f);
             };
         };
 
@@ -231,10 +285,16 @@ make_bench_filter_y() {
             Float3 transmit = make_float3(0.0f);
             const auto shared_base = local_y * bench_y_block_x + local_x;
             for (auto tap = 0u; tap < guiding::filter_width; ++tap) {
-                const auto s = shared_base + tap * bench_y_block_x;
+                const auto index = shared_base + tap * bench_y_block_x;
                 const auto weight = bench_gaussian[tap];
-                scatter += tile_scatter.read(s) * weight;
-                transmit += tile_transmit.read(s) * weight;
+                scatter += make_float3(tile_sx.read(index),
+                                       tile_sy.read(index),
+                                       tile_sz.read(index)) *
+                           weight;
+                transmit += make_float3(tile_tx.read(index),
+                                        tile_ty.read(index),
+                                        tile_tz.read(index)) *
+                            weight;
             }
             const auto output_base =
                 (y * width + x) * guiding::denoised_pixel_stride;

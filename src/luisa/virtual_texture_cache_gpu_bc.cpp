@@ -73,14 +73,38 @@ void compute_block_origin_dsl(
 [[nodiscard]] UInt bc_div255_exact(UInt n) noexcept {
   return (n * 32897u) >> 23u;
 }
+// Compile-time verification over every dividend reachable from the BC1/BC4
+// encoders (palette interpolation and 5/6-bit quantization).
+[[nodiscard]] consteval bool bc_div_formulas_exact() noexcept {
+  for (std::uint32_t n = 0u; n <= 16192u; ++n) {
+    if (n <= 1788u && ((n * 4682u) >> 15u) != n / 7u) { return false; }
+    if (n <= 766u && ((n * 683u) >> 11u) != n / 3u) { return false; }
+    if (n <= 1277u && ((n * 1639u) >> 13u) != n / 5u) { return false; }
+    if (((n * 32897u) >> 23u) != n / 255u) { return false; }
+  }
+  return true;
+}
+static_assert(bc_div_formulas_exact());
 
-// Encodes 16 single-channel texels in [0, 255] as an 8-byte BC4 block (UInt2).
-[[nodiscard]] UInt2 encode_bc4_channel_dsl(const ArrayInt<16> &vals) noexcept {
+// Encodes 16 single-channel texels in [0, 255] packed at bit offset `shift`
+// inside thread-private shared storage `sh_rgba[i * stride + tid]` as an
+// 8-byte BC4 block (UInt2). Device-side `$for` loops keep register pressure low
+// for high occupancy while keeping local-memory allocas at 0 B.
+[[nodiscard]] UInt2 encode_bc4_channel_dsl(
+    const Shared<luisa::uint> &sh_rgba,
+    const UInt &tid,
+    luisa::uint stride,
+    luisa::uint shift) noexcept {
+  auto load_val = [&](const UInt &i) noexcept -> Int {
+    const UInt packed = sh_rgba[i * stride + tid];
+    return cast<int>(shift == 0u ? (packed & 0xffu) : ((packed >> shift) & 0xffu));
+  };
   Int min_v = 255;
   Int max_v = 0;
   $for(i, 16u) {
-    min_v = min(min_v, vals[i]);
-    max_v = max(max_v, vals[i]);
+    const Int v = load_val(i);
+    min_v = min(min_v, v);
+    max_v = max(max_v, v);
   };
 
   UInt2 result = make_uint2(0u, 0u);
@@ -88,51 +112,65 @@ void compute_block_origin_dsl(
     const UInt c = cast<uint>(min_v);
     result = make_uint2(c | (c << 8u), 0u);
   } $else {
-    auto pack_indices = [](const ArrayUInt<16> &idx, UInt a0,
-                           UInt a1) noexcept -> UInt2 {
-      UInt lo16 = 0u;
-      UInt hi32 = 0u;
-      for (std::uint32_t i = 0u; i < 16u; ++i) {
-        const std::uint32_t bit = i * 3u;
-        const UInt k = idx[i] & 0x7u;
-        if (bit < 16u) {
-          lo16 |= (k << bit);
-          if (bit + 3u > 16u) {
-            hi32 |= (k >> (16u - bit));
-          }
-        } else {
-          hi32 |= (k << (bit - 16u));
-        }
-      }
-      return make_uint2(a0 | (a1 << 8u) | ((lo16 & 0xffffu) << 16u), hi32);
+    auto pack_idx = [](UInt &lo16, UInt &hi32, const UInt &i,
+                       const UInt &k) noexcept {
+      // `i` is warp-uniform across the 16-pixel loop, so these branches have
+      // zero intra-warp divergence.
+      $if(i < 5u) {
+        lo16 |= k << (i * 3u);
+      } $elif(i == 5u) {
+        lo16 |= (k & 1u) << 15u;
+        hi32 |= k >> 1u;
+      } $else {
+        hi32 |= k << (i * 3u - 16u);
+      };
     };
 
     // Mode A: 8 interpolated values (a0 > a1).
     Int best_a0 = max_v;
     Int best_a1 = min_v;
-    ArrayInt<8> pal_a;
-    pal_a[0] = best_a0;
-    pal_a[1] = best_a1;
-    for (std::uint32_t i = 1u; i <= 6u; ++i) {
-      const UInt n = (7u - i) * cast<uint>(best_a0) +
-                     i * cast<uint>(best_a1) + 3u;
-      pal_a[i + 1u] = cast<int>(bc_div7_exact(n));
-    }
-    ArrayUInt<16> best_idx;
+    const UInt ua0 = cast<uint>(best_a0);
+    const UInt ua1 = cast<uint>(best_a1);
+    const Int pa0 = best_a0;
+    const Int pa1 = best_a1;
+    const Int pa2 = cast<int>(bc_div7_exact(6u * ua0 + 1u * ua1 + 3u));
+    const Int pa3 = cast<int>(bc_div7_exact(5u * ua0 + 2u * ua1 + 3u));
+    const Int pa4 = cast<int>(bc_div7_exact(4u * ua0 + 3u * ua1 + 3u));
+    const Int pa5 = cast<int>(bc_div7_exact(3u * ua0 + 4u * ua1 + 3u));
+    const Int pa6 = cast<int>(bc_div7_exact(2u * ua0 + 5u * ua1 + 3u));
+    const Int pa7 = cast<int>(bc_div7_exact(1u * ua0 + 6u * ua1 + 3u));
+
+    auto best_of_8 = [](const Int &v,
+                        const Int &p0, const Int &p1, const Int &p2, const Int &p3,
+                        const Int &p4, const Int &p5, const Int &p6, const Int &p7,
+                        UInt &bk, Int &be) noexcept {
+      auto test = [&](const Int &p, std::uint32_t k) noexcept {
+        const Int d = p - v;
+        const Int e = d * d;
+        const Bool closer = e < be;
+        be = ite(closer, e, be);
+        bk = ite(closer, k, bk);
+      };
+      const Int d0 = p0 - v;
+      be = d0 * d0;
+      bk = 0u;
+      test(p1, 1u);
+      test(p2, 2u);
+      test(p3, 3u);
+      test(p4, 4u);
+      test(p5, 5u);
+      test(p6, 6u);
+      test(p7, 7u);
+    };
+
+    UInt best_lo16 = 0u, best_hi32 = 0u;
     UInt best_sse = 0u;
     $for(i, 16u) {
-      const Int v = vals[i];
+      const Int v = load_val(i);
       UInt bk = 0u;
-      Int be = 0x7fffffff;
-      $for(k, 8u) {
-        const Int d = pal_a[k] - v;
-        const Int e = d * d;
-        $if(e < be) {
-          be = e;
-          bk = cast<uint>(k);
-        };
-      };
-      best_idx[i] = bk;
+      Int be = 0;
+      best_of_8(v, pa0, pa1, pa2, pa3, pa4, pa5, pa6, pa7, bk, be);
+      pack_idx(best_lo16, best_hi32, i, bk);
       best_sse += cast<uint>(be);
     };
 
@@ -141,81 +179,75 @@ void compute_block_origin_dsl(
       Int in_min = 255;
       Int in_max = 0;
       $for(i, 16u) {
-        const Int v = vals[i];
-        $if((v > 0) & (v < 255)) {
-          in_min = min(in_min, v);
-          in_max = max(in_max, v);
-        };
+        const Int v = load_val(i);
+        const Bool inside = (v > 0) & (v < 255);
+        in_min = ite(inside, min(in_min, v), in_min);
+        in_max = ite(inside, max(in_max, v), in_max);
       };
       $if(in_min <= in_max) {
         const Int b0 = in_min;
         const Int b1 = in_max;
-        ArrayInt<8> pal_b;
-        pal_b[0] = b0;
-        pal_b[1] = b1;
-        for (std::uint32_t i = 1u; i <= 4u; ++i) {
-          const UInt n = (5u - i) * cast<uint>(b0) +
-                         i * cast<uint>(b1) + 2u;
-          pal_b[i + 1u] = cast<int>(bc_div5_exact(n));
-        }
-        pal_b[6] = 0;
-        pal_b[7] = 255;
-        ArrayUInt<16> idx_b;
+        const UInt ub0 = cast<uint>(b0);
+        const UInt ub1 = cast<uint>(b1);
+        const Int pb2 = cast<int>(bc_div5_exact(4u * ub0 + 1u * ub1 + 2u));
+        const Int pb3 = cast<int>(bc_div5_exact(3u * ub0 + 2u * ub1 + 2u));
+        const Int pb4 = cast<int>(bc_div5_exact(2u * ub0 + 3u * ub1 + 2u));
+        const Int pb5 = cast<int>(bc_div5_exact(1u * ub0 + 4u * ub1 + 2u));
+        UInt lo_b = 0u, hi_b = 0u;
         UInt sse_b = 0u;
         $for(i, 16u) {
-          const Int v = vals[i];
+          const Int v = load_val(i);
           UInt bk = 0u;
-          Int be = 0x7fffffff;
-          $for(k, 8u) {
-            const Int d = pal_b[k] - v;
-            const Int e = d * d;
-            $if(e < be) {
-              be = e;
-              bk = cast<uint>(k);
-            };
-          };
-          idx_b[i] = bk;
+          Int be = 0;
+          best_of_8(v, b0, b1, pb2, pb3, pb4, pb5, Int(0), Int(255), bk, be);
+          pack_idx(lo_b, hi_b, i, bk);
           sse_b += cast<uint>(be);
         };
         $if(sse_b < best_sse) {
           best_sse = sse_b;
           best_a0 = b0;
           best_a1 = b1;
-          $for(i, 16u) { best_idx[i] = idx_b[i]; };
+          best_lo16 = lo_b;
+          best_hi32 = hi_b;
         };
       };
     };
 
-    result = pack_indices(best_idx, cast<uint>(best_a0), cast<uint>(best_a1));
+    const UInt a0 = cast<uint>(best_a0);
+    const UInt a1 = cast<uint>(best_a1);
+    result = make_uint2(a0 | (a1 << 8u) | ((best_lo16 & 0xffffu) << 16u),
+                        best_hi32);
   };
   return result;
 }
 
-// Encodes 16 RGB texels in [0, 255] as an 8-byte opaque 4-color BC1 block.
+// Encodes 16 RGB texels packed in `sh_rgba[i * stride + tid]` as an 8-byte
+// opaque 4-color BC1 block. Thread-private shared pixel staging plus `$for`
+// loops eliminates register pressure and keeps local-memory allocas at 0 B.
 [[nodiscard]] UInt2 encode_bc1_rgb_dsl(
-    const ArrayInt<16> &pr,
-    const ArrayInt<16> &pg,
-    const ArrayInt<16> &pb) noexcept {
+    const Shared<luisa::uint> &sh_rgba,
+    const UInt &tid,
+    luisa::uint stride) noexcept {
+  auto load_rgb_f = [&](const UInt &i) noexcept -> Float3 {
+    const UInt packed = sh_rgba[i * stride + tid];
+    return make_float3(cast<float>(packed & 0xffu),
+                       cast<float>((packed >> 8u) & 0xffu),
+                       cast<float>((packed >> 16u) & 0xffu));
+  };
+
   Int min_r = 255, max_r = 0;
   Int min_g = 255, max_g = 0;
   Int min_b = 255, max_b = 0;
-  ArrayFloat<16> fr, fg, fb;
   Float3 mean = make_float3(0.0f);
   $for(i, 16u) {
-    const Int r = pr[i], g = pg[i], b = pb[i];
-    min_r = min(min_r, r);
-    max_r = max(max_r, r);
-    min_g = min(min_g, g);
-    max_g = max(max_g, g);
-    min_b = min(min_b, b);
-    max_b = max(max_b, b);
-    const Float rf = cast<float>(r);
-    const Float gf = cast<float>(g);
-    const Float bf = cast<float>(b);
-    fr[i] = rf;
-    fg[i] = gf;
-    fb[i] = bf;
-    mean += make_float3(rf, gf, bf);
+    const UInt packed = sh_rgba[i * stride + tid];
+    const Int r = cast<int>(packed & 0xffu);
+    const Int g = cast<int>((packed >> 8u) & 0xffu);
+    const Int b = cast<int>((packed >> 16u) & 0xffu);
+    min_r = min(min_r, r); max_r = max(max_r, r);
+    min_g = min(min_g, g); max_g = max(max_g, g);
+    min_b = min(min_b, b); max_b = max(max_b, b);
+    mean += make_float3(cast<float>(r), cast<float>(g), cast<float>(b));
   };
   mean *= (1.0f / 16.0f);
 
@@ -246,15 +278,13 @@ void compute_block_origin_dsl(
     Float c00 = 0.0f, c01 = 0.0f, c02 = 0.0f;
     Float c11 = 0.0f, c12 = 0.0f, c22 = 0.0f;
     $for(i, 16u) {
-      const Float d0 = fr[i] - mean.x;
-      const Float d1 = fg[i] - mean.y;
-      const Float d2 = fb[i] - mean.z;
-      c00 += d0 * d0;
-      c01 += d0 * d1;
-      c02 += d0 * d2;
-      c11 += d1 * d1;
-      c12 += d1 * d2;
-      c22 += d2 * d2;
+      const Float3 d = load_rgb_f(i) - mean;
+      c00 += d.x * d.x;
+      c01 += d.x * d.y;
+      c02 += d.x * d.z;
+      c11 += d.y * d.y;
+      c12 += d.y * d.z;
+      c22 += d.z * d.z;
     };
     Float3 axis = make_float3(cast<float>(max_r - min_r),
                               cast<float>(max_g - min_g),
@@ -263,19 +293,19 @@ void compute_block_origin_dsl(
     Float3 e1 = mean;
     const Float norm2 = dot(axis, axis);
     $if(norm2 > 1e-6f) {
-      axis /= sqrt(norm2);
-      for (int it = 0; it < 4; ++it) {
+      axis *= rsqrt(norm2);
+      $for(it, 4u) {
         const Float3 nxt = make_float3(
             c00 * axis.x + c01 * axis.y + c02 * axis.z,
             c01 * axis.x + c11 * axis.y + c12 * axis.z,
             c02 * axis.x + c12 * axis.y + c22 * axis.z);
         const Float n2 = dot(nxt, nxt);
-        $if(n2 > 1e-8f) { axis = nxt / sqrt(n2); };
-      }
+        $if(n2 > 1e-8f) { axis = nxt * rsqrt(n2); };
+      };
       Float tmin = 1e30f;
       Float tmax = -1e30f;
       $for(i, 16u) {
-        const Float p = dot(make_float3(fr[i], fg[i], fb[i]) - mean, axis);
+        const Float p = dot(load_rgb_f(i) - mean, axis);
         tmin = min(tmin, p);
         tmax = max(tmax, p);
       };
@@ -284,7 +314,7 @@ void compute_block_origin_dsl(
     };
 
     // 2x 2-bit least-squares refinement matching BC1 4-color weights {0, 1/3, 2/3, 1}.
-    for (int it = 0; it < 2; ++it) {
+    $for(it, 2u) {
       const Float3 diff = e1 - e0;
       const Float len2 = dot(diff, diff);
       $if(len2 > 1e-6f) {
@@ -293,12 +323,10 @@ void compute_block_origin_dsl(
         Float3 rhs0 = make_float3(0.0f);
         Float3 rhs1 = make_float3(0.0f);
         $for(i, 16u) {
-          const Float3 px = make_float3(fr[i], fg[i], fb[i]);
+          const Float3 px = load_rgb_f(i);
           const Float t = clamp(dot(px - e0, diff) * inv_l2, 0.0f, 1.0f);
           const Int k = clamp(cast<int>(round(t * 3.0f)), 0, 3);
-          const Float b = ite(k == 0, 0.0f,
-                              ite(k == 1, 1.0f / 3.0f,
-                                  ite(k == 2, 2.0f / 3.0f, 1.0f)));
+          const Float b = cast<float>(k) * (1.0f / 3.0f);
           const Float a = 1.0f - b;
           a2 += a * a;
           ab += a * b;
@@ -313,7 +341,7 @@ void compute_block_origin_dsl(
           e1 = clamp((-ab * rhs0 + a2 * rhs1) * inv_d, 0.0f, 255.0f);
         };
       };
-    }
+    };
 
     UInt c0 = to_rgb565(cast<int>(round(e0.x)), cast<int>(round(e0.y)),
                         cast<int>(round(e0.z)));
@@ -327,41 +355,64 @@ void compute_block_origin_dsl(
     $if(c0 == c1) {
       out = make_uint2(c0 | (c0 << 16u), 0u);
     } $else {
-      ArrayInt<4> pal_r, pal_g, pal_b;
-      pal_r[0] = unpack_rgb565_r(c0);
-      pal_g[0] = unpack_rgb565_g(c0);
-      pal_b[0] = unpack_rgb565_b(c0);
-      pal_r[1] = unpack_rgb565_r(c1);
-      pal_g[1] = unpack_rgb565_g(c1);
-      pal_b[1] = unpack_rgb565_b(c1);
-      pal_r[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_r[0]) + cast<uint>(pal_r[1]) + 1u));
-      pal_g[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_g[0]) + cast<uint>(pal_g[1]) + 1u));
-      pal_b[2] = cast<int>(bc_div3_exact(2u * cast<uint>(pal_b[0]) + cast<uint>(pal_b[1]) + 1u));
-      pal_r[3] = cast<int>(bc_div3_exact(cast<uint>(pal_r[0]) + 2u * cast<uint>(pal_r[1]) + 1u));
-      pal_g[3] = cast<int>(bc_div3_exact(cast<uint>(pal_g[0]) + 2u * cast<uint>(pal_g[1]) + 1u));
-      pal_b[3] = cast<int>(bc_div3_exact(cast<uint>(pal_b[0]) + 2u * cast<uint>(pal_b[1]) + 1u));
+      const Int pr0 = unpack_rgb565_r(c0);
+      const Int pg0 = unpack_rgb565_g(c0);
+      const Int pb0 = unpack_rgb565_b(c0);
+      const Int pr1 = unpack_rgb565_r(c1);
+      const Int pg1 = unpack_rgb565_g(c1);
+      const Int pb1 = unpack_rgb565_b(c1);
+      const Int pr2 = cast<int>(bc_div3_exact(2u * cast<uint>(pr0) + cast<uint>(pr1) + 1u));
+      const Int pg2 = cast<int>(bc_div3_exact(2u * cast<uint>(pg0) + cast<uint>(pg1) + 1u));
+      const Int pb2 = cast<int>(bc_div3_exact(2u * cast<uint>(pb0) + cast<uint>(pb1) + 1u));
+      const Int pr3 = cast<int>(bc_div3_exact(cast<uint>(pr0) + 2u * cast<uint>(pr1) + 1u));
+      const Int pg3 = cast<int>(bc_div3_exact(cast<uint>(pg0) + 2u * cast<uint>(pg1) + 1u));
+      const Int pb3 = cast<int>(bc_div3_exact(cast<uint>(pb0) + 2u * cast<uint>(pb1) + 1u));
 
       UInt indices = 0u;
       $for(i, 16u) {
-        const Int r = pr[i], g = pg[i], b = pb[i];
+        const UInt packed = sh_rgba[i * stride + tid];
+        const Int r = cast<int>(packed & 0xffu);
+        const Int g = cast<int>((packed >> 8u) & 0xffu);
+        const Int b = cast<int>((packed >> 16u) & 0xffu);
+        const Int dr0 = pr0 - r, dg0 = pg0 - g, db0 = pb0 - b;
+        Int be = dr0 * dr0 + dg0 * dg0 + db0 * db0;
         UInt bk = 0u;
-        Int be = 0x7fffffff;
-        $for(k, 4u) {
-          const Int dr = pal_r[k] - r;
-          const Int dg = pal_g[k] - g;
-          const Int db = pal_b[k] - b;
+        auto test4 = [&](const Int &prk, const Int &pgk, const Int &pbk,
+                         std::uint32_t k) noexcept {
+          const Int dr = prk - r, dg = pgk - g, db = pbk - b;
           const Int e = dr * dr + dg * dg + db * db;
-          $if(e < be) {
-            be = e;
-            bk = cast<uint>(k);
-          };
+          const Bool closer = e < be;
+          be = ite(closer, e, be);
+          bk = ite(closer, k, bk);
         };
-        indices |= (bk << (cast<uint>(i) * 2u));
+        test4(pr1, pg1, pb1, 1u);
+        test4(pr2, pg2, pb2, 2u);
+        test4(pr3, pg3, pb3, 3u);
+        indices |= bk << (i * 2u);
       };
       out = make_uint2(c0 | (c1 << 16u), indices);
     };
   };
   return out;
+}
+
+void stage_block_rgba_dsl(
+    const BufferVar<luisa::uint> &in_tiles,
+    Shared<luisa::uint> &sh_rgba,
+    const UInt &tid,
+    luisa::uint stride,
+    const UInt &P,
+    const UInt &tile_base,
+    const UInt &base_x,
+    const UInt &base_y) noexcept {
+  $for(py, 4u) {
+    const UInt row = tile_base + (base_y + py) * P + base_x;
+    const UInt dst = (py << 2u) * stride + tid;
+    sh_rgba[dst + 0u * stride] = in_tiles.read(row + 0u);
+    sh_rgba[dst + 1u * stride] = in_tiles.read(row + 1u);
+    sh_rgba[dst + 2u * stride] = in_tiles.read(row + 2u);
+    sh_rgba[dst + 3u * stride] = in_tiles.read(row + 3u);
+  };
 }
 
 } // namespace
@@ -525,22 +576,16 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
+        Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
+        const UInt tid = thread_x();
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
         compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
-        ArrayInt<16> pr, pg, pb;
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            pr[i] = cast<int>(packed & 0xffu);
-            pg[i] = cast<int>((packed >> 8u) & 0xffu);
-            pb[i] = cast<int>((packed >> 16u) & 0xffu);
-          }
-        }
-        const UInt2 blk = encode_bc1_rgb_dsl(pr, pg, pb);
+        stage_block_rgba_dsl(in_tiles, sh_rgba, tid, kBcLdrHeavyBlockSize, P,
+                             tile_base, base_x, base_y);
+        const UInt2 blk =
+            encode_bc1_rgb_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize);
         out_blocks.write(gid * 2u + 0u, blk.x);
         out_blocks.write(gid * 2u + 1u, blk.y);
       },
@@ -556,24 +601,18 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
+        Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
+        const UInt tid = thread_x();
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
         compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
-        ArrayInt<16> pr, pg, pb, pa;
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            pr[i] = cast<int>(packed & 0xffu);
-            pg[i] = cast<int>((packed >> 8u) & 0xffu);
-            pb[i] = cast<int>((packed >> 16u) & 0xffu);
-            pa[i] = cast<int>((packed >> 24u) & 0xffu);
-          }
-        }
-        const UInt2 a_blk = encode_bc4_channel_dsl(pa);
-        const UInt2 rgb_blk = encode_bc1_rgb_dsl(pr, pg, pb);
+        stage_block_rgba_dsl(in_tiles, sh_rgba, tid, kBcLdrHeavyBlockSize, P,
+                             tile_base, base_x, base_y);
+        const UInt2 a_blk =
+            encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 24u);
+        const UInt2 rgb_blk =
+            encode_bc1_rgb_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize);
         out_blocks.write(gid * 4u + 0u, a_blk.x);
         out_blocks.write(gid * 4u + 1u, a_blk.y);
         out_blocks.write(gid * 4u + 2u, rgb_blk.x);
@@ -591,20 +630,16 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBc4BlockSize, 1u, 1u);
+        Shared<luisa::uint> sh_rgba{16u * kBc4BlockSize};
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
+        const UInt tid = thread_x();
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
         compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
-        ArrayInt<16> pr;
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            pr[i] = cast<int>(packed & 0xffu);
-          }
-        }
-        const UInt2 blk = encode_bc4_channel_dsl(pr);
+        stage_block_rgba_dsl(in_tiles, sh_rgba, tid, kBc4BlockSize, P,
+                             tile_base, base_x, base_y);
+        const UInt2 blk =
+            encode_bc4_channel_dsl(sh_rgba, tid, kBc4BlockSize, 0u);
         out_blocks.write(gid * 2u + 0u, blk.x);
         out_blocks.write(gid * 2u + 1u, blk.y);
       },
@@ -620,24 +655,20 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
       [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
+        Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
+        const UInt tid = thread_x();
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
         compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
         // Normal maps are swizzled by Cycles / vt_encode_bc5_tile into R (ch0)
         // and A (ch3).
-        ArrayInt<16> pr, pa;
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            pr[i] = cast<int>(packed & 0xffu);
-            pa[i] = cast<int>((packed >> 24u) & 0xffu);
-          }
-        }
-        const UInt2 blk0 = encode_bc4_channel_dsl(pr);
-        const UInt2 blk1 = encode_bc4_channel_dsl(pa);
+        stage_block_rgba_dsl(in_tiles, sh_rgba, tid, kBcLdrHeavyBlockSize, P,
+                             tile_base, base_x, base_y);
+        const UInt2 blk0 =
+            encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 0u);
+        const UInt2 blk1 =
+            encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 24u);
         out_blocks.write(gid * 4u + 0u, blk0.x);
         out_blocks.write(gid * 4u + 1u, blk0.y);
         out_blocks.write(gid * 4u + 2u, blk1.x);
@@ -722,10 +753,10 @@ void VtGpuBcCompressor::ensure_dsl_buffers_locked(
     _dsl_buffers.ldr_in_u32 = _device.create_buffer<luisa::uint>(texels_total);
   }
   if (need_bc6h &&
-      (!_dsl_buffers.bc6h_in_f4 ||
-       _dsl_buffers.bc6h_in_f4.size() < texels_total)) {
-    _dsl_buffers.bc6h_in_f4 =
-        _device.create_buffer<luisa::float4>(texels_total);
+      (!_dsl_buffers.bc6h_in_u2 ||
+       _dsl_buffers.bc6h_in_u2.size() < texels_total)) {
+    _dsl_buffers.bc6h_in_u2 =
+        _device.create_buffer<luisa::uint2>(texels_total);
   }
 }
 
@@ -906,28 +937,102 @@ bool VtGpuBcCompressor::compress_group_dsl_locked(
     _gpu_kernel_ms += gpu_ms;
     _last_gpu_kernel_ms += gpu_ms;
   } else {
-    _host_in_f4.resize(static_cast<std::size_t>(N) * texels);
-    auto pack_tile_f4 = [&](std::size_t t) noexcept {
+    auto float_to_uf16_host = [](float v) noexcept -> std::uint32_t {
+      if (!(v > 0.0f)) {
+        return 0u;
+      }
+      if (v >= 65504.0f) {
+        return 0x7bffu;
+      }
+      std::uint32_t f = 0u;
+      std::memcpy(&f, &v, sizeof(f));
+      const std::uint32_t exp = (f >> 23u) & 0xffu;
+      const std::uint32_t frac = f & 0x7fffffu;
+      const std::int32_t new_exp = static_cast<std::int32_t>(exp) - 127 + 15;
+      if (new_exp >= 31) {
+        return 0x7bffu;
+      }
+      if (new_exp <= 0) {
+        if (new_exp < -10) {
+          return 0u;
+        }
+        const std::uint32_t mant = frac | 0x800000u;
+        const std::uint32_t shift = static_cast<std::uint32_t>(14 - new_exp);
+        std::uint32_t sub = mant >> shift;
+        const std::uint32_t rem = mant & ((1u << shift) - 1u);
+        const std::uint32_t half_way = 1u << (shift - 1u);
+        if (rem > half_way || (rem == half_way && (sub & 1u) != 0u)) {
+          sub += 1u;
+        }
+        return sub;
+      }
+      const std::uint32_t rounded_frac = frac + 0x1000u;
+      if ((rounded_frac & 0x800000u) != 0u) {
+        const std::int32_t e_inc = new_exp + 1;
+        return e_inc >= 31 ? 0x7bffu
+                           : (static_cast<std::uint32_t>(e_inc) << 10u);
+      }
+      return (static_cast<std::uint32_t>(new_exp) << 10u) |
+             (rounded_frac >> 13u);
+    };
+    _host_in_u2.resize(static_cast<std::size_t>(N) * texels);
+    auto pack_tile_u2 = [&](std::size_t t) noexcept {
       const auto &job = *group_jobs[t];
-      luisa::float4 *dst_f4 = _host_in_f4.data() + t * texels;
+      luisa::uint2 *dst_u2 = _host_in_u2.data() + t * texels;
+      const auto w = static_cast<std::int32_t>(job.width);
+      const auto h = static_cast<std::int32_t>(job.height);
+      const auto base_x =
+          static_cast<std::int32_t>(job.tile_x * job.logical_tile_size) -
+          static_cast<std::int32_t>(job.border);
+      const auto base_y =
+          static_cast<std::int32_t>(job.tile_y * job.logical_tile_size) -
+          static_cast<std::int32_t>(job.border);
+      const auto p_i = static_cast<std::int32_t>(P);
+      if (job.float_pixels != nullptr && base_x >= 0 && base_y >= 0 &&
+          base_x + p_i <= w && base_y + p_i <= h) {
+        for (std::int32_t dy = 0; dy < p_i; ++dy) {
+          const auto sy = static_cast<std::size_t>(base_y + dy);
+          const auto sx = static_cast<std::size_t>(base_x);
+          const float *src_row =
+              job.float_pixels +
+              (sy * static_cast<std::size_t>(job.width) + sx) * 4u;
+          luisa::uint2 *dst_row = dst_u2 + static_cast<std::size_t>(dy) * P;
+          for (std::int32_t dx = 0; dx < p_i; ++dx) {
+            const float *p4 = src_row + static_cast<std::size_t>(dx) * 4u;
+            const std::uint32_t u0 = float_to_uf16_host(p4[0]);
+            const std::uint32_t u1 = float_to_uf16_host(p4[1]);
+            const std::uint32_t u2 = float_to_uf16_host(p4[2]);
+            dst_row[dx] = luisa::make_uint2(u0 | (u1 << 16u), u2);
+          }
+        }
+        return;
+      }
+      thread_local std::array<luisa::float4, 128u * 128u> tmp_f4{};
       vt_pack_float4_tile(
           job.float_pixels, job.width, job.height, job.tile_x, job.tile_y,
           job.extension, P, job.logical_tile_size, job.border,
-          std::span<luisa::float4>{dst_f4, texels});
+          std::span<luisa::float4>{tmp_f4.data(), texels});
+      for (std::size_t i = 0u; i < texels; ++i) {
+        const auto &px = tmp_f4[i];
+        const std::uint32_t u0 = float_to_uf16_host(px.x);
+        const std::uint32_t u1 = float_to_uf16_host(px.y);
+        const std::uint32_t u2 = float_to_uf16_host(px.z);
+        dst_u2[i] = luisa::make_uint2(u0 | (u1 << 16u), u2);
+      }
     };
     if (N >= 8u) {
-      psycles::parallel_for(N, pack_tile_f4);
+      psycles::parallel_for(N, pack_tile_u2);
     } else {
       for (std::uint32_t t = 0u; t < N; ++t) {
-        pack_tile_f4(t);
+        pack_tile_u2(t);
       }
     }
-    const std::size_t in_f4_count = static_cast<std::size_t>(N) * texels;
+    const std::size_t in_u2_count = static_cast<std::size_t>(N) * texels;
     const auto gpu_t0 = std::chrono::steady_clock::now();
     _compute_stream
-        << _dsl_buffers.bc6h_in_f4.view(0u, in_f4_count)
-               .copy_from(_host_in_f4.data())
-        << _bc6h_shader(_dsl_buffers.bc6h_in_f4, _dsl_buffers.out_blocks_u32, P,
+        << _dsl_buffers.bc6h_in_u2.view(0u, in_u2_count)
+               .copy_from(_host_in_u2.data())
+        << _bc6h_shader(_dsl_buffers.bc6h_in_u2, _dsl_buffers.out_blocks_u32, P,
                         total_blocks, static_cast<luisa::uint>(_quality))
                .dispatch(total_blocks)
         << _dsl_buffers.out_blocks_u32

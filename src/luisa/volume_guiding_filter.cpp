@@ -49,9 +49,12 @@ inline constexpr std::uint32_t x_tile_width =
     filter_block_x + 2u * guiding::filter_radius;
 
 // The Y pass uses 256-thread (32x8) groups over a 32x18 halo tile. Storing
-// decoded RGB as float3 (no unused alpha lane) cuts shared memory to 13.5 KiB
-// per group: seven groups fit in Ada's 100 KiB SMEM carveout, reaching 48
-// warps/SM (100% occupancy) vs 28 warps/SM with 14 KiB float4 tiles.
+// decoded RGB as six channel-planar Shared<float> arrays keeps the tile at
+// exactly 6 * 576 * 4 B = 13.5 KiB on both DXIL and SPIR-V (a float3 tile is
+// 16-byte strided, i.e. 18 KiB, and 4-way bank-conflicted). Each tap maps
+// lane local_x 1:1 onto all 32 shared-memory banks with zero bank conflicts,
+// and seven groups fit in Ada's 100 KiB SMEM carveout, reaching 48 warps/SM
+// (100% occupancy).
 inline constexpr std::uint32_t y_block_x = 32u;
 inline constexpr std::uint32_t y_block_y = 8u;
 inline constexpr std::uint32_t y_tile_height =
@@ -59,6 +62,8 @@ inline constexpr std::uint32_t y_tile_height =
 inline constexpr std::uint32_t y_block_threads = y_block_x * y_block_y;
 inline constexpr std::uint32_t y_tile_texels = y_block_x * y_tile_height;
 static_assert((y_block_x & (y_block_x - 1u)) == 0u);
+// The flat staging path recovers the tile row with a shift by 5.
+static_assert(y_block_x == 32u);
 static_assert(y_tile_texels > 2u * y_block_threads);
 static_assert(y_tile_texels <= 3u * y_block_threads);
 
@@ -89,10 +94,19 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
            BufferUInt intermediate,
            UInt width) noexcept {
         set_block_size(filter_block_x, filter_block_y, 1u);
-        // Pack (scatter.xyz, 1/count) and (transmit.xyz, 0) so each tap is
-        // two conflict-free 128-bit shared loads. 42 * 4 * 32 B = 5.25 KiB.
-        Shared<float4> tile_scatter{x_tile_width * filter_block_y};
-        Shared<float4> tile_transmit{x_tile_width * filter_block_y};
+        // Channel-planar Shared<float> tiles: lane local_x reads
+        // shared_row + local_x + tap with +1 float stride, so consecutive
+        // lanes hit distinct banks (zero bank conflicts on every tap). A
+        // float4 tile is 16-byte strided (4-way bank-conflicted) and larger:
+        // 7 * 42 * 4 * 4 B = 4.59 KiB vs 5.25 KiB.
+        constexpr auto x_tile_texels = x_tile_width * filter_block_y;
+        Shared<float> tile_sx{x_tile_texels};
+        Shared<float> tile_sy{x_tile_texels};
+        Shared<float> tile_sz{x_tile_texels};
+        Shared<float> tile_inv_c{x_tile_texels};
+        Shared<float> tile_tx{x_tile_texels};
+        Shared<float> tile_ty{x_tile_texels};
+        Shared<float> tile_tz{x_tile_texels};
 
         const auto total_pixels = sample_count.size();
         const auto local_x = thread_x();
@@ -117,21 +131,27 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
                 // reciprocal preserves the original count==0 -> +inf result.
                 const auto inv_count = 1.0f / cast<float>(count);
                 const auto raw_base = pixel * guiding::raw_pixel_stride;
-                tile_scatter.write(
-                    shared_index,
-                    make_float4(
-                        raw.read(raw_base + guiding::raw_scatter_slot).xyz(),
-                        inv_count));
-                tile_transmit.write(
-                    shared_index,
-                    make_float4(
-                        raw.read(raw_base + guiding::raw_transmit_slot).xyz(),
-                        0.0f));
+                const auto scatter_raw =
+                    raw.read(raw_base + guiding::raw_scatter_slot);
+                tile_sx.write(shared_index, scatter_raw.x);
+                tile_sy.write(shared_index, scatter_raw.y);
+                tile_sz.write(shared_index, scatter_raw.z);
+                tile_inv_c.write(shared_index, inv_count);
+                const auto transmit_raw =
+                    raw.read(raw_base + guiding::raw_transmit_slot);
+                tile_tx.write(shared_index, transmit_raw.x);
+                tile_ty.write(shared_index, transmit_raw.y);
+                tile_tz.write(shared_index, transmit_raw.z);
             } $else {
                 // Zero-padding matches skipped out-of-bounds taps without
                 // introducing 0 * inf NaNs when a neighbor has count == 0.
-                tile_scatter.write(shared_index, make_float4(0.0f));
-                tile_transmit.write(shared_index, make_float4(0.0f));
+                tile_sx.write(shared_index, 0.0f);
+                tile_sy.write(shared_index, 0.0f);
+                tile_sz.write(shared_index, 0.0f);
+                tile_inv_c.write(shared_index, 0.0f);
+                tile_tx.write(shared_index, 0.0f);
+                tile_ty.write(shared_index, 0.0f);
+                tile_tz.write(shared_index, 0.0f);
             };
         };
 
@@ -166,11 +186,17 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
             for (auto tap = 0u;
                  tap < guiding::filter_width;
                  ++tap) {
-                const auto s = tile_scatter.read(shared_base + tap);
-                const auto weight = gaussian[tap] * s.w;
-                scatter += s.xyz() * weight;
-                transmit +=
-                    tile_transmit.read(shared_base + tap).xyz() * weight;
+                const auto index = shared_base + tap;
+                const auto weight =
+                    gaussian[tap] * tile_inv_c.read(index);
+                scatter += make_float3(tile_sx.read(index),
+                                       tile_sy.read(index),
+                                       tile_sz.read(index)) *
+                           weight;
+                transmit += make_float3(tile_tx.read(index),
+                                        tile_ty.read(index),
+                                        tile_tz.read(index)) *
+                            weight;
             }
             const auto output_base = pixel * guiding::denoised_pixel_stride;
             intermediate.write(
@@ -195,9 +221,16 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
            UInt height) noexcept {
         set_block_size(y_block_x, y_block_y, 1u);
         // Decode each staged texel once instead of 22 RGBE decodes per pixel.
-        // 32 * 18 * 24 B = 13.5 KiB, well below the 32 KiB HLSL floor.
-        Shared<float3> tile_scatter{y_tile_texels};
-        Shared<float3> tile_transmit{y_tile_texels};
+        // Six channel-planar Shared<float> arrays: 6 * 576 * 4 B = 13.5 KiB
+        // guaranteed on DXIL and SPIR-V (a float3 tile is 16-byte strided,
+        // i.e. 18 KiB, and 4-way bank-conflicted). Consecutive lanes touch
+        // consecutive words, so every tap is bank-conflict-free.
+        Shared<float> tile_sx{y_tile_texels};
+        Shared<float> tile_sy{y_tile_texels};
+        Shared<float> tile_sz{y_tile_texels};
+        Shared<float> tile_tx{y_tile_texels};
+        Shared<float> tile_ty{y_tile_texels};
+        Shared<float> tile_tz{y_tile_texels};
 
         const auto local_x = thread_x();
         const auto local_y = thread_y();
@@ -210,23 +243,29 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
         // Consecutive lanes always read consecutive pixels (128 B per warp).
         const auto stage_texel = [&](UInt shared_index) noexcept {
             const auto global_y =
-                base_y + cast<int>(shared_index / y_block_x);
+                base_y + cast<int>(shared_index >> 5u);
             $if((x < width) & (global_y >= 0) &
                 (global_y < cast<int>(height))) {
                 const auto input_base =
                     (cast<uint>(global_y) * width + x) *
                     guiding::denoised_pixel_stride;
-                tile_scatter.write(
-                    shared_index,
-                    decode_rgbe_fast(intermediate.read(
-                        input_base + guiding::denoised_scatter_slot)));
-                tile_transmit.write(
-                    shared_index,
-                    decode_rgbe_fast(intermediate.read(
-                        input_base + guiding::denoised_transmit_slot)));
+                const auto scatter = decode_rgbe_fast(intermediate.read(
+                    input_base + guiding::denoised_scatter_slot));
+                tile_sx.write(shared_index, scatter.x);
+                tile_sy.write(shared_index, scatter.y);
+                tile_sz.write(shared_index, scatter.z);
+                const auto transmit = decode_rgbe_fast(intermediate.read(
+                    input_base + guiding::denoised_transmit_slot));
+                tile_tx.write(shared_index, transmit.x);
+                tile_ty.write(shared_index, transmit.y);
+                tile_tz.write(shared_index, transmit.z);
             } $else {
-                tile_scatter.write(shared_index, make_float3(0.0f));
-                tile_transmit.write(shared_index, make_float3(0.0f));
+                tile_sx.write(shared_index, 0.0f);
+                tile_sy.write(shared_index, 0.0f);
+                tile_sz.write(shared_index, 0.0f);
+                tile_tx.write(shared_index, 0.0f);
+                tile_ty.write(shared_index, 0.0f);
+                tile_tz.write(shared_index, 0.0f);
             };
         };
 
@@ -246,10 +285,16 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
             for (auto tap = 0u;
                  tap < guiding::filter_width;
                  ++tap) {
-                const auto s = shared_base + tap * y_block_x;
+                const auto index = shared_base + tap * y_block_x;
                 const auto weight = gaussian[tap];
-                scatter += tile_scatter.read(s) * weight;
-                transmit += tile_transmit.read(s) * weight;
+                scatter += make_float3(tile_sx.read(index),
+                                       tile_sy.read(index),
+                                       tile_sz.read(index)) *
+                           weight;
+                transmit += make_float3(tile_tx.read(index),
+                                        tile_ty.read(index),
+                                        tile_tz.read(index)) *
+                            weight;
             }
             const auto output_base =
                 (y * width + x) * guiding::denoised_pixel_stride;

@@ -305,18 +305,16 @@ void apply_multi_ggx_energy(ClosurePool &pool,
                             MicrofacetParam &microfacet, Expr<float> energy,
                             Expr<float> average_energy,
                             Expr<luisa::float3> average_fresnel) noexcept {
-    const auto adjustment = multi_ggx_energy_adjustment(
-        energy, average_energy, average_fresnel);
-    microfacet.energy_scale = adjustment.energy_scale;
-    $if (adjustment.applies_darkening) {
-        const auto common = pool.common(allocation.index);
-        pool.set_weight_and_type(allocation.index,
-                                 common.weight * adjustment.darkening,
-                                 common.type);
-        pool.set_sample_weight_and_normal(
-            allocation.index,
-            common.sample_weight * average(adjustment.darkening), common.N);
-    };
+  const auto adjustment = multi_ggx_energy_adjustment(
+      energy, average_energy, average_fresnel);
+  microfacet.energy_scale = adjustment.energy_scale;
+  $if (adjustment.applies_darkening) {
+    const auto common = pool.common(allocation.index);
+    pool.set_weight(allocation.index, common.weight * adjustment.darkening);
+    pool.set_sample_weight(
+        allocation.index,
+        common.sample_weight * average(adjustment.darkening));
+  };
 }
 
 void preserve_multi_ggx_glass_energy(
@@ -368,18 +366,35 @@ void preserve_multi_ggx_reflection_energy(
     const ClosurePool::Allocation &allocation, Expr<luisa::float3> incoming,
     Expr<luisa::float3> normal, MicrofacetParam &microfacet,
     Expr<luisa::float3> color) noexcept {
-    const auto adjustment = multi_ggx_reflection_energy(
-        kernel_globals, incoming, normal, microfacet, color);
-    microfacet.energy_scale = adjustment.energy_scale;
-    $if (adjustment.applies_darkening) {
-        const auto common = pool.common(allocation.index);
-        pool.set_weight_and_type(allocation.index,
-                                 common.weight * adjustment.darkening,
-                                 common.type);
-        pool.set_sample_weight_and_normal(
-            allocation.index,
-            common.sample_weight * average(adjustment.darkening), common.N);
-    };
+  const auto adjustment = multi_ggx_reflection_energy(
+      kernel_globals, incoming, normal, microfacet, color);
+  microfacet.energy_scale = adjustment.energy_scale;
+  $if (adjustment.applies_darkening) {
+    const auto common = pool.common(allocation.index);
+    pool.set_weight(allocation.index, common.weight * adjustment.darkening);
+    pool.set_sample_weight(
+        allocation.index,
+        common.sample_weight * average(adjustment.darkening));
+  };
+}
+
+// Fast register-resident overload for callers that already hold the closure's
+// weight and sample_weight in SSA registers, avoiding all local-memory reloads.
+void preserve_multi_ggx_reflection_energy_known(
+    const KernelGlobals &kernel_globals, ClosurePool &pool,
+    const ClosurePool::Allocation &allocation, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, MicrofacetParam &microfacet,
+    Expr<luisa::float3> color, Float3 &weight_in_out,
+    Expr<float> sample_weight) noexcept {
+  const auto adjustment = multi_ggx_reflection_energy(
+      kernel_globals, incoming, normal, microfacet, color);
+  microfacet.energy_scale = adjustment.energy_scale;
+  $if (adjustment.applies_darkening) {
+    weight_in_out = weight_in_out * adjustment.darkening;
+    pool.set_weight(allocation.index, weight_in_out);
+    pool.set_sample_weight(
+        allocation.index, sample_weight * average(adjustment.darkening));
+  };
 }
 
 [[nodiscard]] Float dielectric_reflection_albedo(
@@ -719,8 +734,10 @@ Float3 principled_specular_setup(
                     .T = tangent};
                 const auto albedo = dielectric_reflection_albedo(
                     kernel_globals, shader_data.wi, normal, microfacet);
+                const Float sample_weight = initial_sample_weight * albedo;
                 pool.set_sample_weight_and_normal(
-                    allocated.index, initial_sample_weight * albedo, normal);
+                    allocated.index, sample_weight, normal);
+                Float3 effective_weight = clamped_weight;
                 const auto run_dielectric_preserve = [&] {
                     const auto real_f0 = f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
@@ -728,9 +745,9 @@ Float3 principled_specular_setup(
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
                     const auto average_fresnel =
                         make_float3(lerp(real_f0, 1.0f, interpolation));
-                    preserve_multi_ggx_reflection_energy(
+                    preserve_multi_ggx_reflection_energy_known(
                         kernel_globals, pool, allocated, shader_data.wi, normal,
-                        microfacet, average_fresnel);
+                        microfacet, average_fresnel, effective_weight, sample_weight);
                 };
                 if (may_multi_ggx) {
                     if (!may_single_ggx) {
@@ -746,10 +763,7 @@ Float3 principled_specular_setup(
                     flags |= shader_data_bsdf_has_eval;
                 };
                 shader_data.flag |= flags;
-                layer_albedo =
-                    (may_multi_ggx ? pool.common(allocated.index).weight
-                                   : clamped_weight) *
-                    make_float3(albedo);
+                layer_albedo = effective_weight * make_float3(albedo);
             };
         };
     };
@@ -784,8 +798,10 @@ Float3 principled_specular_setup(
                 const auto albedo = generalized_schlick_albedo(
                     kernel_globals, shader_data.wi, normal, microfacet, fresnel, true,
                     true);
+                const Float sample_weight = initial_sample_weight * average(albedo);
                 pool.set_sample_weight_and_normal(
-                    allocated.index, initial_sample_weight * average(albedo), normal);
+                    allocated.index, sample_weight, normal);
+                Float3 effective_weight = clamped_weight;
                 const auto run_preserve = [&] {
                     const auto real_f0 = f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
@@ -798,9 +814,9 @@ Float3 principled_specular_setup(
                     const auto average_fresnel = fresnel.reflection_tint *
                                                  lerp(fresnel.f0, fresnel.f90,
                                                       interpolation);
-                    preserve_multi_ggx_reflection_energy(
+                    preserve_multi_ggx_reflection_energy_known(
                         kernel_globals, pool, allocated, shader_data.wi, normal,
-                        microfacet, average_fresnel);
+                        microfacet, average_fresnel, effective_weight, sample_weight);
                 };
                 if (may_multi_ggx) {
                     if (!may_single_ggx) {
@@ -816,10 +832,7 @@ Float3 principled_specular_setup(
                     flags |= shader_data_bsdf_has_eval;
                 };
                 shader_data.flag |= flags;
-                layer_albedo =
-                    (may_multi_ggx ? pool.common(allocated.index).weight
-                                   : clamped_weight) *
-                    albedo;
+                layer_albedo = effective_weight * albedo;
             };
         };
     };

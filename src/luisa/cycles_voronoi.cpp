@@ -621,40 +621,53 @@ void for_each_offset(std::uint32_t dimensions, int radius,
                        cast<float>(cell.z), cast<float>(cell.w));
 }
 
+[[nodiscard]] Int4 pcg_hash_3d_from_lcg(Expr<int> vx0, Expr<int> vy0,
+                                        Expr<int> vz0,
+                                        Expr<int> vyz0) noexcept {
+    Int x = vx0 + vyz0;
+    Int y = vy0 + vz0 * x;
+    Int z = vz0 + x * y;
+    x = x ^ (x >> 16);
+    y = y ^ (y >> 16);
+    z = z ^ (z >> 16);
+    x += y * z;
+    y += z * x;
+    z += x * y;
+    return make_int4(x & 0x7fffffff, y & 0x7fffffff, z & 0x7fffffff, 0);
+}
+
 [[nodiscard]] Int4 pcg_hash(Expr<int4> cell,
                             std::uint32_t dimensions) noexcept {
-    Int4 value = cell * 1664525 + 1013904223;
     if (dimensions == 2u) {
-        value.x += value.y * 1664525;
-        value.y += value.x * 1664525;
-        value.x = value.x ^ (value.x >> 16);
-        value.y = value.y ^ (value.y >> 16);
-        value.x += value.y * 1664525;
-        value.y += value.x * 1664525;
-    } else if (dimensions == 3u) {
-        value.x += value.y * value.z;
-        value.y += value.z * value.x;
-        value.z += value.x * value.y;
-        value.x = value.x ^ (value.x >> 16);
-        value.y = value.y ^ (value.y >> 16);
-        value.z = value.z ^ (value.z >> 16);
-        value.x += value.y * value.z;
-        value.y += value.z * value.x;
-        value.z += value.x * value.y;
-    } else {
-        value.x += value.y * value.w;
-        value.y += value.z * value.x;
-        value.z += value.x * value.y;
-        value.w += value.y * value.z;
-        value.x = value.x ^ (value.x >> 16);
-        value.y = value.y ^ (value.y >> 16);
-        value.z = value.z ^ (value.z >> 16);
-        value.w = value.w ^ (value.w >> 16);
-        value.x += value.y * value.w;
-        value.y += value.z * value.x;
-        value.z += value.x * value.y;
-        value.w += value.y * value.z;
+        Int x = cell.x * 1664525 + 1013904223;
+        Int y = cell.y * 1664525 + 1013904223;
+        x += y * 1664525;
+        y += x * 1664525;
+        x = x ^ (x >> 16);
+        y = y ^ (y >> 16);
+        x += y * 1664525;
+        y += x * 1664525;
+        return make_int4(x & 0x7fffffff, y & 0x7fffffff, 0, 0);
     }
+    if (dimensions == 3u) {
+        const Int vx0 = cell.x * 1664525 + 1013904223;
+        const Int vy0 = cell.y * 1664525 + 1013904223;
+        const Int vz0 = cell.z * 1664525 + 1013904223;
+        return pcg_hash_3d_from_lcg(vx0, vy0, vz0, vy0 * vz0);
+    }
+    Int4 value = cell * 1664525 + 1013904223;
+    value.x += value.y * value.w;
+    value.y += value.z * value.x;
+    value.z += value.x * value.y;
+    value.w += value.y * value.z;
+    value.x = value.x ^ (value.x >> 16);
+    value.y = value.y ^ (value.y >> 16);
+    value.z = value.z ^ (value.z >> 16);
+    value.w = value.w ^ (value.w >> 16);
+    value.x += value.y * value.w;
+    value.y += value.z * value.x;
+    value.z += value.x * value.y;
+    value.w += value.y * value.z;
     value.x &= 0x7fffffff;
     value.y &= 0x7fffffff;
     value.z &= 0x7fffffff;
@@ -662,13 +675,24 @@ void for_each_offset(std::uint32_t dimensions, int radius,
     return value;
 }
 
+static constexpr float kInverseMaxHash =
+    1.0f / static_cast<float>(0x7fffffffu);
+
 [[nodiscard]] Float4 point_hash(Expr<int4> cell,
                                 std::uint32_t dimensions) noexcept {
     const auto hash = pcg_hash(cell, dimensions);
-    constexpr auto inverse_maximum = 1.0f / static_cast<float>(0x7fffffffu);
+    if (dimensions == 2u) {
+        return make_float4(cast<float>(hash.x) * kInverseMaxHash,
+                           cast<float>(hash.y) * kInverseMaxHash, 0.0f, 0.0f);
+    }
+    if (dimensions == 3u) {
+        return make_float4(cast<float>(hash.x) * kInverseMaxHash,
+                           cast<float>(hash.y) * kInverseMaxHash,
+                           cast<float>(hash.z) * kInverseMaxHash, 0.0f);
+    }
     return make_float4(cast<float>(hash.x), cast<float>(hash.y),
                        cast<float>(hash.z), cast<float>(hash.w)) *
-           inverse_maximum;
+           kInverseMaxHash;
 }
 
 [[nodiscard]] Float3 color_hash(Expr<float4> cell_position, Expr<int4> cell,
@@ -677,10 +701,9 @@ void for_each_offset(std::uint32_t dimensions, int radius,
         return cycles_noise::hash_float_to_color(cell_position.x);
     }
     const auto hash = dimensions == 2u ? pcg_hash(make_int4(cell.x, cell.y, 0, 0), 3u) : pcg_hash(cell, dimensions);
-    constexpr auto inverse_maximum = 1.0f / static_cast<float>(0x7fffffffu);
     return make_float3(cast<float>(hash.x), cast<float>(hash.y),
                        cast<float>(hash.z)) *
-           inverse_maximum;
+           kInverseMaxHash;
 }
 
 template<typename ConfigurationType>
@@ -721,20 +744,63 @@ voronoi_f1(const Parameters<ConfigurationType> &parameters,
     Float minimum_distance = std::numeric_limits<float>::max();
     Int4 target_offset = make_int4(0);
     Float4 target_position = make_float4(0.0f);
-    for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
-        const auto point_position =
-            random_point(cell_position, cell, offset, parameters);
-        const auto distance_to_point = voronoi_distance_bound<Metric>(
-            point_position, local_position, parameters, exponent);
-        const Bool better = distance_to_point < minimum_distance;
-        target_offset = select(target_offset, offset, better);
-        target_position = select(target_position, point_position, better);
-        minimum_distance =
-            luisa::compute::min(minimum_distance, distance_to_point);
-    });
+    if (dimension_count == 3u) {
+        const auto randomness = parameters.randomness;
+        $for (z, 3u) {
+            const Int oz = cast<int>(z) - 1;
+            const Float oz_f = cast<float>(oz);
+            const Int vz0 = (cell.z + oz) * 1664525 + 1013904223;
+            $for (y, 3u) {
+                const Int oy = cast<int>(y) - 1;
+                const Float oy_f = cast<float>(oy);
+                const Int vy0 = (cell.y + oy) * 1664525 + 1013904223;
+                const Int vyz0 = vy0 * vz0;
+                $for (x, 3u) {
+                    const Int ox = cast<int>(x) - 1;
+                    const Float ox_f = cast<float>(ox);
+                    const Int vx0 = (cell.x + ox) * 1664525 + 1013904223;
+                    const Int4 h_int = pcg_hash_3d_from_lcg(vx0, vy0, vz0, vyz0);
+                    const Float3 h_val = make_float3(
+                        cast<float>(h_int.x), cast<float>(h_int.y),
+                        cast<float>(h_int.z)) * kInverseMaxHash;
+                    const Float4 point_position = make_float4(
+                        make_float3(ox_f, oy_f, oz_f) + h_val * randomness, 0.0f);
+                    Float distance_to_point;
+                    if constexpr (Metric == VoronoiMetricTag::euclidean) {
+                        const Float3 d = point_position.xyz() - local_position.xyz();
+                        distance_to_point = dot(d, d);
+                    } else {
+                        distance_to_point = voronoi_distance_bound<Metric>(
+                            point_position, local_position, parameters, exponent);
+                    }
+                    const Bool better = distance_to_point < minimum_distance;
+                    target_offset = select(target_offset, make_int4(ox, oy, oz, 0), better);
+                    target_position = select(target_position, point_position, better);
+                    minimum_distance =
+                        luisa::compute::min(minimum_distance, distance_to_point);
+                };
+            };
+        };
+    } else {
+        for_each_offset(dimension_count, 1, [&](Int4 offset) noexcept {
+            const auto point_position =
+                random_point(cell_position, cell, offset, parameters);
+            const auto distance_to_point = voronoi_distance_bound<Metric>(
+                point_position, local_position, parameters, exponent);
+            const Bool better = distance_to_point < minimum_distance;
+            target_offset = select(target_offset, offset, better);
+            target_position = select(target_position, point_position, better);
+            minimum_distance =
+                luisa::compute::min(minimum_distance, distance_to_point);
+        });
+    }
     Octave octave;
-    octave.distance = voronoi_distance<Metric>(
-        target_position, local_position, parameters, exponent);
+    if constexpr (Metric == VoronoiMetricTag::euclidean) {
+        octave.distance = dimension_count == 1u ? minimum_distance : sqrt(minimum_distance);
+    } else {
+        octave.distance = voronoi_distance<Metric>(
+            target_position, local_position, parameters, exponent);
+    }
     if (needs_color(parameters.configuration)) {
         octave.color = color_hash(cell_position + float_cell(target_offset),
                                   cell + target_offset, dimension_count);
@@ -813,49 +879,176 @@ voronoi_smooth_f1(const Parameters<ConfigurationType> &parameters,
     const auto exponent = MinkowskiExponent::make(parameters.exponent);
     // Callers guarantee smoothness != 0 and clamp it to [0, 0.5]; hoist both
     // smoothness reciprocals out of the (2r+1)^d neighbor loop.
-    const auto half_inverse_smoothness = 0.5f / parameters.smoothness;
-    const auto inverse_correction_scale =
-        1.0f / (1.0f + 3.0f * parameters.smoothness);
+    const auto half_inv_smooth = 0.5f / parameters.smoothness;
+    const auto inv_corr_scale = 1.0f / (1.0f + 3.0f * parameters.smoothness);
     Float smooth_distance = 0.0f;
     Float3 smooth_color = make_float3(0.0f);
     Float4 smooth_position = make_float4(0.0f);
-    Float h = -1.0f;
-    for_each_offset(dimension_count, 2, [&](Int4 offset) noexcept {
-        const auto offset_float = float_cell(offset);
-        const auto neighbor_cell = cell + offset;
-        const auto point_position = random_point(
-            cell_position, neighbor_cell, offset_float, parameters);
-        const auto distance_to_point = voronoi_distance<Metric>(
-            point_position, local_position, parameters, exponent);
-        h = select(smoothstep(0.0f, 1.0f,
-                              0.5f + (smooth_distance - distance_to_point) *
-                                         half_inverse_smoothness),
-                   1.0f, h == -1.0f);
-        const auto correction = parameters.smoothness * h * (1.0f - h);
-        smooth_distance =
-            lerp(smooth_distance, distance_to_point, h) - correction;
-        const auto scaled_correction = correction * inverse_correction_scale;
-        if (needs_color(parameters.configuration)) {
-            const auto cell_color =
-                color_hash(cell_position + offset_float, neighbor_cell,
-                           dimension_count);
-            smooth_color =
-                lerp(smooth_color, cell_color, h) - scaled_correction;
-        }
-        if (needs_position(parameters.configuration)) {
-            smooth_position =
-                lerp(smooth_position, point_position, h) - scaled_correction;
-        }
-    });
+    Bool first = true;
+    Float threshold = 0.0f;
+    auto blend_smooth = [&](Expr<float> dist, Expr<float3> col,
+                            Expr<float4> pos) noexcept {
+        $if (first) {
+            smooth_distance = dist;
+            if (needs_color(parameters.configuration)) { smooth_color = col; }
+            if (needs_position(parameters.configuration)) { smooth_position = pos; }
+            first = false;
+        } $else {
+            const auto t = clamp(
+                0.5f + (smooth_distance - dist) * half_inv_smooth, 0.0f, 1.0f);
+            const auto h = t * t * (3.0f - 2.0f * t);
+            const auto corr = parameters.smoothness * h * (1.0f - h);
+            smooth_distance = lerp(smooth_distance, dist, h) - corr;
+            const auto sc = corr * inv_corr_scale;
+            if (needs_color(parameters.configuration)) {
+                smooth_color = lerp(smooth_color, col, h) - sc;
+            }
+            if (needs_position(parameters.configuration)) {
+                smooth_position = lerp(smooth_position, pos, h) - sc;
+            }
+        };
+        // Exact smoothstep cutoff: h == 0 whenever dist >= smooth_distance + smoothness.
+        threshold = luisa::compute::max(
+            smooth_distance + parameters.smoothness, 0.0f) * 1.00001f;
+    };
+    if (dimension_count == 3u) {
+        constexpr auto inv_max = 1.0f / static_cast<float>(0x7fffffffu);
+        const auto r = parameters.randomness;
+        const Bool can_prune =
+            (Metric == VoronoiMetricTag::minkowski ||
+             Metric == VoronoiMetricTag::single)
+                ? (parameters.exponent > 0.0f)
+                : Bool{true};
+        Float threshold_sq = 0.0f, threshold_pow = 0.0f;
+        auto update3 = [&](Expr<float> dist, Expr<float3> col,
+                           Expr<float3> pos) noexcept {
+            blend_smooth(dist, col, make_float4(pos, 0.0f));
+            if constexpr (Metric == VoronoiMetricTag::euclidean) {
+                threshold_sq = threshold * threshold;
+            } else if constexpr (Metric == VoronoiMetricTag::minkowski) {
+                $if (can_prune) { threshold_pow = exponent.power(threshold); };
+            }
+        };
+        auto axis_min = [&](Expr<float> b) noexcept -> Float {
+            return luisa::compute::max(
+                luisa::compute::max(Float{b}, Float{-(b + r)}), 0.0f);
+        };
+        $for (z, 5u) {
+            const Int oz = cast<int>(z) - 2;
+            const Float oz_f = cast<float>(oz), bz = oz_f - local_position.z;
+            const Float dz_min = axis_min(bz);
+            $if (first | !can_prune | (dz_min < threshold)) {
+                const Int vz0 = (cell.z + oz) * 1664525 + 1013904223;
+                const Float dz2 = dz_min * dz_min;
+                $for (y, 5u) {
+                    const Int oy = cast<int>(y) - 2;
+                    const Float oy_f = cast<float>(oy), by = oy_f - local_position.y;
+                    const Float dy_min = axis_min(by);
+                    Bool y_ok = first | !can_prune | (dy_min < threshold);
+                    if constexpr (Metric == VoronoiMetricTag::euclidean) {
+                        y_ok = first | ((dz2 + dy_min * dy_min) < threshold_sq);
+                    } else if constexpr (Metric == VoronoiMetricTag::manhattan) {
+                        y_ok = first | ((dz_min + dy_min) < threshold);
+                    }
+                    $if (y_ok) {
+                        const Int vy0 = (cell.y + oy) * 1664525 + 1013904223;
+                        const Int vyz0 = vy0 * vz0;
+                        const Float dzy2 = dz2 + dy_min * dy_min;
+                        const Float dzy1 = dz_min + dy_min;
+                        $for (x, 5u) {
+                            const Int ox = cast<int>(x) - 2;
+                            const Float ox_f = cast<float>(ox), bx = ox_f - local_position.x;
+                            const Float dx_min = axis_min(bx);
+                            Bool x_ok = first | !can_prune | (dx_min < threshold);
+                            if constexpr (Metric == VoronoiMetricTag::euclidean) {
+                                x_ok = first | ((dzy2 + dx_min * dx_min) < threshold_sq);
+                            } else if constexpr (Metric == VoronoiMetricTag::manhattan) {
+                                x_ok = first | ((dzy1 + dx_min) < threshold);
+                            }
+                            $if (x_ok) {
+                                const Int vx0 = (cell.x + ox) * 1664525 + 1013904223;
+                                const Int4 hi = pcg_hash_3d_from_lcg(vx0, vy0, vz0, vyz0);
+                                // In 3D, color_hash and point_hash share the exact same PCG hash.
+                                const Float3 hv = make_float3(
+                                    cast<float>(hi.x), cast<float>(hi.y),
+                                    cast<float>(hi.z)) * inv_max;
+                                const Float3 ds = make_float3(bx, by, bz) + hv * r;
+                                const auto pt = [&]() noexcept {
+                                    return make_float3(ox_f, oy_f, oz_f) + hv * r;
+                                };
+                                if constexpr (Metric == VoronoiMetricTag::euclidean) {
+                                    const Float d2 = dot(ds, ds);
+                                    $if (first | (d2 < threshold_sq)) { update3(sqrt(d2), hv, pt()); };
+                                } else if constexpr (Metric == VoronoiMetricTag::manhattan) {
+                                    const Float3 d = abs(ds);
+                                    const Float dist = d.x + d.y + d.z;
+                                    $if (first | (dist < threshold)) { update3(dist, hv, pt()); };
+                                } else if constexpr (Metric == VoronoiMetricTag::chebychev) {
+                                    const Float3 d = abs(ds);
+                                    const Float dist = luisa::compute::max(
+                                        d.x, luisa::compute::max(d.y, d.z));
+                                    $if (first | (dist < threshold)) { update3(dist, hv, pt()); };
+                                } else if constexpr (Metric == VoronoiMetricTag::minkowski) {
+                                    const Float3 d = abs(ds);
+                                    const Float dm = luisa::compute::max(
+                                        d.x, luisa::compute::max(d.y, d.z));
+                                    $if (first | !can_prune | (dm < threshold)) {
+                                        const Float ps = exponent.power(d.x) +
+                                                         exponent.power(d.y) +
+                                                         exponent.power(d.z);
+                                        $if (first | !can_prune | (ps < threshold_pow)) {
+                                            update3(exponent.root(ps), hv, pt());
+                                        };
+                                    };
+                                } else {
+                                    const Float3 p3 = pt();
+                                    const Float dist = voronoi_distance<Metric>(
+                                        make_float4(p3, 0.0f), local_position,
+                                        parameters, exponent);
+                                    $if (first | !can_prune | (dist < threshold)) {
+                                        update3(dist, hv, p3);
+                                    };
+                                }
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    } else {
+        for_each_offset(dimension_count, 2, [&](Int4 offset) noexcept {
+            const auto offset_float = float_cell(offset);
+            const auto neighbor_cell = cell + offset;
+            Float4 point_position;
+            Float4 h_val = make_float4(0.0f);
+            if (dimension_count == 1u) {
+                point_position = offset_float +
+                    make_float4(cycles_noise::hash_float(
+                        cell_position.x + offset_float.x)) * parameters.randomness;
+            } else {
+                h_val = point_hash(neighbor_cell, dimension_count);
+                point_position = offset_float + h_val * parameters.randomness;
+            }
+            const auto dist = voronoi_distance<Metric>(
+                point_position, local_position, parameters, exponent);
+            $if (first | (dist < threshold)) {
+                Float3 col = make_float3(0.0f);
+                if (needs_color(parameters.configuration)) {
+                    col = dimension_count >= 3u
+                              ? h_val.xyz()
+                              : color_hash(cell_position + offset_float,
+                                           neighbor_cell, dimension_count);
+                }
+                blend_smooth(dist, col, point_position);
+            };
+        });
+    }
     Octave octave;
     octave.distance = smooth_distance;
-    if (needs_color(parameters.configuration)) {
-        octave.color = smooth_color;
-    }
+    if (needs_color(parameters.configuration)) { octave.color = smooth_color; }
     if (needs_position(parameters.configuration)) {
         octave.position =
-            voronoi_position(dimension_count,
-                             cell_position + smooth_position);
+            voronoi_position(dimension_count, cell_position + smooth_position);
     }
     return octave;
         });

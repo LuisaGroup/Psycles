@@ -396,12 +396,14 @@ struct CropRect {
         if (!write_rgb8_png(w, h, id_rgb, dir / "object_id.png", error)) return false;
         if (!write_rgb8_png(w, h, mask_rgb, dir / "hit_mask.png", error)) return false;
     }
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
     if (const auto *z = find_pass(PassKind::depth)) {
         if (!write_multilayer_exr(
                 std::vector<PassImage>{*z}, dir / "depth.exr", "ViewLayer", error)) {
             return false;
         }
     }
+#endif
     if (const auto *alb = find_pass(PassKind::albedo)) {
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
         if (!write_multilayer_exr(
@@ -2984,6 +2986,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
                       << " render_ms=" << render_ms << std::endl;
         }
         if (args.checkpoint && first != args.spp) {
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
             const auto dir = args.out_exr.parent_path() / ("spp" + std::to_string(first));
             std::filesystem::create_directories(dir);
             const auto path = dir / args.out_exr.filename();
@@ -2994,6 +2997,10 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
                           << "': " << io_err << '\n';
                 return EXIT_FAILURE;
             }
+#else
+            std::cerr << "ERROR: checkpoint EXR requires PSYCLES_WITH_OPENIMAGEIO.\n";
+            return EXIT_FAILURE;
+#endif
         }
     }
     {

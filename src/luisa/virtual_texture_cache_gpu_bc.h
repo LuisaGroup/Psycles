@@ -69,7 +69,7 @@ using VtGpuBcBlockShader = luisa::compute::Shader1D<
     luisa::uint>;
 
 using VtGpuBc6hBlockShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::uint2>,
     luisa::compute::Buffer<luisa::uint>,
     luisa::uint,
     luisa::uint,
@@ -155,7 +155,7 @@ private:
     std::uint32_t tile_size{};
     std::uint32_t capacity_tiles{};
     luisa::compute::Buffer<luisa::uint> ldr_in_u32;
-    luisa::compute::Buffer<luisa::float4> bc6h_in_f4;
+    luisa::compute::Buffer<luisa::uint2> bc6h_in_u2;
     luisa::compute::Buffer<luisa::uint> out_blocks_u32;
   };
 
@@ -215,6 +215,7 @@ private:
   std::vector<ExtBucket> _ext_buckets;
   DslBuffers _dsl_buffers;
   std::vector<luisa::float4> _host_in_f4;
+  std::vector<luisa::uint2> _host_in_u2;
   std::vector<luisa::uint> _host_in_u32;
   std::vector<luisa::uint> _host_out_u32;
 

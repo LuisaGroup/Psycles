@@ -1105,7 +1105,7 @@ static_assert(offsetof(SVMNodePrincipledBsdfData, diffuse_roughness) == 48u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, normal_offset) == 52u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, tangent_offset) == 53u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, coat_normal_offset) == 54u);
-static_assert(offsetof(SVMNodePrincipledBsdfData, _pad) == 55u);
+static_assert(offsetof(SVMNodePrincipledBsdfData, flags) == 55u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, specular_tint) == 56u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, specular_ior_level) == 68u);
 static_assert(offsetof(SVMNodePrincipledBsdfData, anisotropic) == 72u);

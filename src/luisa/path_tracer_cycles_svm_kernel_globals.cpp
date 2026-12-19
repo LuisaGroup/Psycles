@@ -1382,7 +1382,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
       const Float3 fallback_b1 =
           svm_detail::safe_normalize_cycles(cross(ortho_ref, D));
       const Float3 inc_b1 =
-          n_cross_d * (1.0f / sqrt(max(n_cross_d_len2, 1.0e-12f)));
+          n_cross_d * rsqrt(max(n_cross_d_len2, 1.0e-12f));
       const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);
       const Float3 b2 = cross(D, b1);
       const Float3 cone_dP_dx =

@@ -15,9 +15,12 @@ namespace {
 using namespace luisa;
 using namespace luisa::compute;
 
-// Register-heavy encoder: 64-thread (2-warp) groups avoid SM register-file
-// quantization cliffs on DXIL when live registers exceed 64/thread.
+// 64-thread (2-warp) groups. Each thread's 16 pixels live in thread-private
+// Shared memory indexed as [pixel * 64 + tid]: consecutive lanes hit
+// consecutive banks (zero bank conflicts since 64 is a multiple of 32), and
+// every lane only touches its own tid column so no sync_block() is needed.
 inline constexpr luisa::uint kBc6hBlockSize = 64u;
+static_assert((kBc6hBlockSize % 32u) == 0u);
 
 void compute_block_origin_dsl(
     UInt P,
@@ -38,38 +41,36 @@ void compute_block_origin_dsl(
   base_y = blk_y << 2u;
 }
 
-// Every BC6H 2-subset second anchor is pixel 2, 8, or 15. A 3-way select has
-// depth 2 instead of a 15-deep linear OpSelect chain over all 16 pixels.
-template <typename T>
-[[nodiscard]] auto array_read_anchor(
-    const Var<std::array<T, 16>> &arr, UInt anchor) noexcept {
-  return ite(anchor == 2u, arr[2u], ite(anchor == 8u, arr[8u], arr[15u]));
-}
-
 inline constexpr std::array<int, 8u> kBc6hWeight3{
     0, 9, 18, 27, 37, 46, 55, 64};
 inline constexpr std::array<int, 16u> kBc6hWeight4{
     0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
 
-// Exact closed forms for the BC6H 3-/4-bit interpolation weights: on DXIL a
-// dynamic Constant<int> read becomes an 8-/16-way OpSelect chain, whereas
-// (k * 128 + 15) / 30 and (k * 64 + 3) / 7 lower to a constant magic-multiply.
+// Exact closed forms for the BC6H 3-/4-bit interpolation weights:
+//   weight3(k) = floor((k * 64 + 3) / 7)
+//   weight4(k) = floor((k * 128 + 15) / 30)
+// Both divisions are lowered to exact magic-multiply shifts so no runtime
+// integer division (or dynamic Constant table OpSelect chain) is emitted.
 [[nodiscard]] UInt bc6h_weight3_dsl(UInt k) noexcept {
-  return (k * 64u + 3u) / 7u;
+  return ((k * 64u + 3u) * 9363u) >> 16u;
 }
 [[nodiscard]] UInt bc6h_weight4_dsl(UInt k) noexcept {
-  return (k * 128u + 15u) / 30u;
+  return ((k * 128u + 15u) * 2185u) >> 16u;
 }
 [[nodiscard]] consteval bool bc6h_weight_formulas_exact() noexcept {
   for (std::size_t k = 0u; k < 8u; ++k) {
-    if (static_cast<std::uint32_t>(kBc6hWeight3[k]) !=
-        (static_cast<std::uint32_t>(k) * 64u + 3u) / 7u) {
+    const auto kk = static_cast<std::uint32_t>(k);
+    const auto expected = static_cast<std::uint32_t>(kBc6hWeight3[k]);
+    if (expected != (kk * 64u + 3u) / 7u ||
+        expected != ((kk * 64u + 3u) * 9363u) >> 16u) {
       return false;
     }
   }
   for (std::size_t k = 0u; k < 16u; ++k) {
-    if (static_cast<std::uint32_t>(kBc6hWeight4[k]) !=
-        (static_cast<std::uint32_t>(k) * 128u + 15u) / 30u) {
+    const auto kk = static_cast<std::uint32_t>(k);
+    const auto expected = static_cast<std::uint32_t>(kBc6hWeight4[k]);
+    if (expected != (kk * 128u + 15u) / 30u ||
+        expected != ((kk * 128u + 15u) * 2185u) >> 16u) {
       return false;
     }
   }
@@ -136,69 +137,32 @@ struct Bc6hDslBit128 {
   }
 };
 
-[[nodiscard]] UInt float_to_uf16_dsl(Float v) noexcept {
-  UInt out = 0u;
-  $if(v > 0.0f) {
-    $if(v >= 65504.0f) {
-      out = 0x7bffu;
-    } $else {
-      const UInt f = as<UInt>(v);
-      const UInt exp = (f >> 23u) & 0xffu;
-      const UInt frac = f & 0x7fffffu;
-      const Int new_exp = cast<int>(exp) - 127 + 15;
-      $if(new_exp >= 31) {
-        out = 0x7bffu;
-      } $elif(new_exp <= 0) {
-        $if(new_exp >= -10) {
-          const UInt mant = frac | 0x800000u;
-          const UInt shift = cast<uint>(14 - new_exp);
-          UInt sub = mant >> shift;
-          const UInt rem = mant & ((1u << shift) - 1u);
-          const UInt half_way = 1u << (shift - 1u);
-          $if((rem > half_way) | ((rem == half_way) & ((sub & 1u) != 0u))) {
-            sub += 1u;
-          };
-          out = sub;
-        };
-      } $else {
-        const UInt rounded_frac = frac + 0x1000u;
-        $if((rounded_frac & 0x800000u) != 0u) {
-          const Int e_inc = new_exp + 1;
-          out = ite(e_inc >= 31, 0x7bffu, cast<uint>(e_inc) << 10u);
-        } $else {
-          out = (cast<uint>(new_exp) << 10u) | (rounded_frac >> 13u);
-        };
-      };
-    };
-  };
-  return out;
-}
-
-[[nodiscard]] Int bc6h_quantize_uf16_dsl(Int ph_val, int prec) noexcept {
-  if (prec >= 15) {
-    return clamp(ph_val, 0, 65535);
-  }
-  const int max_q = (1 << prec) - 1;
-  Int q = ((ph_val << prec) + (1 << 15)) >> 16;
+// Runtime-precision scalar quantization: prec is uniform within a mode
+// iteration (10/11/12/16 for 1-subset, 6/7/10 for 2-subset), so all four
+// 1-subset and all three 2-subset modes can share one evaluator body.
+[[nodiscard]] Int bc6h_quantize_uf16_dsl(Int ph_val, const Int &prec) noexcept {
+  const UInt max_q = (1u << prec) - 1u;
+  const UInt uq = ((cast<uint>(ph_val) << prec) + 0x8000u) >> 16u;
+  Int q = cast<int>(uq);
   q = ite(ph_val <= 0, 0, q);
-  q = ite(ph_val >= 65535, max_q, q);
-  return clamp(q, 0, max_q);
+  q = ite(ph_val >= 65535, cast<int>(max_q), q);
+  q = clamp(q, 0, cast<int>(max_q));
+  return ite(prec >= 15, clamp(ph_val, 0, 65535), q);
 }
 
-[[nodiscard]] Int bc6h_unquantize_uf16_dsl(Int q, int prec) noexcept {
-  if (prec >= 15) {
-    return q;
-  }
-  const int max_q = (1 << prec) - 1;
-  Int u = ((q << 16) + 32768) >> prec;
-  u = ite(q <= 0, 0, u);
-  return ite(q >= max_q, 65535, u);
+[[nodiscard]] Int bc6h_unquantize_uf16_dsl(Int q, const Int &prec) noexcept {
+  const UInt max_q = (1u << prec) - 1u;
+  const UInt u = ((cast<uint>(q) << 16u) + 32768u) >> prec;
+  Int ui = cast<int>(u);
+  ui = ite(q <= 0, 0, ui);
+  ui = ite(cast<uint>(q) >= max_q, 65535, ui);
+  return ite(prec >= 15, q, ui);
 }
 
 void bc6h_pca_ls_endpoints_dsl(
-    const ArrayFloat<16> &fr,
-    const ArrayFloat<16> &fg,
-    const ArrayFloat<16> &fb,
+    const Shared<uint> &sh_rg,
+    const Shared<uint> &sh_b,
+    const UInt &tid,
     UInt pmask,
     UInt target_sub,
     bool use_mask,
@@ -207,66 +171,75 @@ void bc6h_pca_ls_endpoints_dsl(
     int ls_iters,
     Float3 &out_e0,
     Float3 &out_e1) noexcept {
-  // Host-unrolled 16-pixel passes with branchless selects keep fr/fg/fb in
-  // registers (constant indices) and avoid per-pixel divergent $if blocks.
-  const auto match_pixel = [&](std::uint32_t i) noexcept -> Bool {
-    return use_mask ? (((pmask >> i) & 1u) == target_sub) : Bool{true};
+  // Compact device $for(i, 16u) passes read the thread-private Shared pixels
+  // at [i * kBc6hBlockSize + tid] (bank-conflict-free, no sync_block needed).
+  const auto match_pixel = [&](const UInt &i) noexcept -> Bool {
+    return use_mask ? (((pmask >> cast<uint>(i)) & 1u) == target_sub)
+                    : Bool{true};
+  };
+  const auto read_px = [&](const UInt &i) noexcept -> Float3 {
+    const UInt idx = i * kBc6hBlockSize + tid;
+    const UInt rg = sh_rg.read(idx);
+    return make_float3(cast<float>(rg & 0xffffu),
+                       cast<float>(rg >> 16u),
+                       cast<float>(sh_b.read(idx)));
   };
   Float3 mean = make_float3(0.0f);
   Float3 cmin = make_float3(31743.0f);
   Float3 cmax = make_float3(0.0f);
   Int count = 0;
-  for (std::uint32_t i = 0u; i < 16u; ++i) {
+  $for(i, 16u) {
     const Bool match = match_pixel(i);
     count += ite(match, 1, 0);
-    const Float3 px = make_float3(fr[i], fg[i], fb[i]);
+    const Float3 px = read_px(i);
     mean += ite(match, px, make_float3(0.0f));
     cmin = ite(match, min(cmin, px), cmin);
     cmax = ite(match, max(cmax, px), cmax);
-  }
+  };
   $if(count <= 0) {
     out_e0 = make_float3(0.0f);
     out_e1 = make_float3(0.0f);
     return;
   };
-  mean /= cast<float>(count);
+  mean *= 1.0f / cast<float>(count);
   out_e0 = mean;
   out_e1 = mean;
 
   Float c00 = 0.0f, c01 = 0.0f, c02 = 0.0f;
   Float c11 = 0.0f, c12 = 0.0f, c22 = 0.0f;
-  for (std::uint32_t i = 0u; i < 16u; ++i) {
+  $for(i, 16u) {
     const Bool match = match_pixel(i);
-    const Float d0 = ite(match, fr[i] - mean.x, 0.0f);
-    const Float d1 = ite(match, fg[i] - mean.y, 0.0f);
-    const Float d2 = ite(match, fb[i] - mean.z, 0.0f);
+    const Float3 px = read_px(i);
+    const Float d0 = ite(match, px.x - mean.x, 0.0f);
+    const Float d1 = ite(match, px.y - mean.y, 0.0f);
+    const Float d2 = ite(match, px.z - mean.z, 0.0f);
     c00 += d0 * d0;
     c01 += d0 * d1;
     c02 += d0 * d2;
     c11 += d1 * d1;
     c12 += d1 * d2;
     c22 += d2 * d2;
-  }
+  };
   Float3 axis = cmax - cmin;
   const Float norm2 = dot(axis, axis);
   $if(norm2 > 1e-6f) {
-    axis /= sqrt(norm2);
+    axis *= rsqrt(norm2);
     for (int it = 0; it < pca_iters; ++it) {
       const Float3 nxt = make_float3(
           c00 * axis.x + c01 * axis.y + c02 * axis.z,
           c01 * axis.x + c11 * axis.y + c12 * axis.z,
           c02 * axis.x + c12 * axis.y + c22 * axis.z);
       const Float n2 = dot(nxt, nxt);
-      $if(n2 > 1e-8f) { axis = nxt / sqrt(n2); };
+      $if(n2 > 1e-8f) { axis = nxt * rsqrt(n2); };
     }
     Float tmin = 1e30f;
     Float tmax = -1e30f;
-    for (std::uint32_t i = 0u; i < 16u; ++i) {
+    $for(i, 16u) {
       const Bool match = match_pixel(i);
-      const Float p = dot(make_float3(fr[i], fg[i], fb[i]) - mean, axis);
+      const Float p = dot(read_px(i) - mean, axis);
       tmin = ite(match, min(tmin, p), tmin);
       tmax = ite(match, max(tmax, p), tmax);
-    }
+    };
     out_e0 = clamp(mean + tmin * axis, 0.0f, 31743.0f);
     out_e1 = clamp(mean + tmax * axis, 0.0f, 31743.0f);
   };
@@ -280,13 +253,14 @@ void bc6h_pca_ls_endpoints_dsl(
       Float a2 = 0.0f, ab = 0.0f, b2 = 0.0f;
       Float3 rhs0 = make_float3(0.0f);
       Float3 rhs1 = make_float3(0.0f);
-      for (std::uint32_t i = 0u; i < 16u; ++i) {
+      $for(i, 16u) {
         const Bool match = match_pixel(i);
-        const Float3 px = make_float3(fr[i], fg[i], fb[i]);
+        const Float3 px = read_px(i);
         const Float t = clamp(dot(px - out_e0, diff) * inv_l2, 0.0f, 1.0f);
         const UInt k = clamp(cast<uint>(round(t * max_kf)), 0u,
                              static_cast<std::uint32_t>(max_k));
-        const UInt w = (max_k == 15) ? bc6h_weight4_dsl(k) : bc6h_weight3_dsl(k);
+        const UInt w =
+            (max_k == 15) ? bc6h_weight4_dsl(k) : bc6h_weight3_dsl(k);
         const Float b = cast<float>(w) * (1.0f / 64.0f);
         const Float a = 1.0f - b;
         a2 += ite(match, a * a, 0.0f);
@@ -294,7 +268,7 @@ void bc6h_pca_ls_endpoints_dsl(
         b2 += ite(match, b * b, 0.0f);
         rhs0 += ite(match, a * px, make_float3(0.0f));
         rhs1 += ite(match, b * px, make_float3(0.0f));
-      }
+      };
       const Float det = a2 * b2 - ab * ab;
       $if(det > 1e-6f) {
         const Float inv_d = 1.0f / det;
@@ -455,39 +429,110 @@ void bc6h_pack_2sub_header(
 
 VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) {
   return device.compile<1>(
-      [](BufferVar<luisa::float4> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](BufferVar<luisa::uint2> in_tiles, BufferVar<luisa::uint> out_blocks,
          UInt P, UInt total_blocks, UInt quality) noexcept {
         set_block_size(kBc6hBlockSize, 1u, 1u);
+        const UInt tid = thread_x();
+        // Thread-private, bank-conflict-free 16-pixel storage: pixel i for lane
+        // tid lives at [i * kBc6hBlockSize + tid]. Every lane only reads and
+        // writes its own column, so no sync_block() is required (the early
+        // $return() paths below are therefore safe).
+        Shared<uint> sh_rg{16u * kBc6hBlockSize};
+        Shared<uint> sh_b{16u * kBc6hBlockSize};
+        Shared<float> sh_lum{16u * kBc6hBlockSize};
         const UInt gid = dispatch_x();
         $if(gid >= total_blocks) { $return(); };
 
         UInt tile_base = 0u, base_x = 0u, base_y = 0u;
         compute_block_origin_dsl(P, gid, tile_base, base_x, base_y);
 
-        ArrayFloat<16> fr, fg, fb, lum;
+        UInt min_r = 0xffffffffu, max_r = 0u;
+        UInt min_g = 0xffffffffu, max_g = 0u;
+        UInt min_b = 0xffffffffu, max_b = 0u;
         for (std::uint32_t py = 0u; py < 4u; ++py) {
           for (std::uint32_t px = 0u; px < 4u; ++px) {
             const std::uint32_t i = py * 4u + px;
-            const Float4 rgba =
+            const UInt2 packed =
                 in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            const UInt u0 = float_to_uf16_dsl(rgba.x);
-            const UInt u1 = float_to_uf16_dsl(rgba.y);
-            const UInt u2 = float_to_uf16_dsl(rgba.z);
-            fr[i] = cast<float>(u0);
-            fg[i] = cast<float>(u1);
-            fb[i] = cast<float>(u2);
-            lum[i] = 0.2126f * fr[i] + 0.7152f * fg[i] + 0.0722f * fb[i];
+            const UInt rg = packed.x;
+            const UInt u0 = rg & 0xffffu;
+            const UInt u1 = rg >> 16u;
+            const UInt u2 = packed.y;
+            const UInt sidx = i * kBc6hBlockSize + tid;
+            sh_rg.write(sidx, rg);
+            sh_b.write(sidx, u2);
+            min_r = min(min_r, u0);
+            max_r = max(max_r, u0);
+            min_g = min(min_g, u1);
+            max_g = max(max_g, u1);
+            min_b = min(min_b, u2);
+            max_b = max(max_b, u2);
           }
         }
+
+        // Constant-block fast path: emit an exact Mode 11 (1-subset,
+        // 10.10.10 untransformed) block with q0 == q1 and all indices 0.
+        $if((min_r == max_r) & (min_g == max_g) & (min_b == max_b)) {
+          const UInt qr = cast<uint>(clamp(
+              cast<int>(round(cast<float>(min_r) * (1023.0f / 31743.0f))),
+              0, 1023));
+          const UInt qg = cast<uint>(clamp(
+              cast<int>(round(cast<float>(min_g) * (1023.0f / 31743.0f))),
+              0, 1023));
+          const UInt qb = cast<uint>(clamp(
+              cast<int>(round(cast<float>(min_b) * (1023.0f / 31743.0f))),
+              0, 1023));
+          out_blocks.write(
+              gid * 4u + 0u,
+              0x03u | (qr << 5u) | (qg << 15u) | ((qb & 0x7fu) << 25u));
+          out_blocks.write(
+              gid * 4u + 1u,
+              ((qb >> 7u) & 0x7u) | (qr << 3u) | (qg << 13u) |
+                  ((qb & 0x1ffu) << 23u));
+          out_blocks.write(gid * 4u + 2u, (qb >> 9u) & 1u);
+          out_blocks.write(gid * 4u + 3u, 0u);
+          $return();
+        };
+
+        // Only non-constant blocks need luminance: populate sh_lum in one
+        // compact device loop reading the packed thread-private RGB values.
+        $for(i, 16u) {
+          const UInt idx = i * kBc6hBlockSize + tid;
+          const UInt rg = sh_rg.read(idx);
+          const Float frv = cast<float>(rg & 0xffffu);
+          const Float fgv = cast<float>(rg >> 16u);
+          const Float fbv = cast<float>(sh_b.read(idx));
+          sh_lum.write(idx, 0.2126f * frv + 0.7152f * fgv + 0.0722f * fbv);
+        };
+
+        // Per-pixel Shared accessors used by all remaining passes.
+        auto read_px_u = [&](const UInt &i, UInt &u0, UInt &u1,
+                             UInt &u2) noexcept {
+          const UInt idx = i * kBc6hBlockSize + tid;
+          const UInt rg = sh_rg.read(idx);
+          u0 = rg & 0xffffu;
+          u1 = rg >> 16u;
+          u2 = sh_b.read(idx);
+        };
+        auto read_px_f = [&](const UInt &i) noexcept -> Float3 {
+          const UInt idx = i * kBc6hBlockSize + tid;
+          const UInt rg = sh_rg.read(idx);
+          return make_float3(cast<float>(rg & 0xffffu),
+                             cast<float>(rg >> 16u),
+                             cast<float>(sh_b.read(idx)));
+        };
 
         // ---- 1-Subset: Modes 11 (10b), 12 (11+9d), 13 (12+8d), 14 (16+4d) ----
         Float3 e0 = make_float3(0.0f);
         Float3 e1 = make_float3(0.0f);
         bc6h_pca_ls_endpoints_dsl(
-            fr, fg, fb, 0u, 0u, false, 15, 3, 2, e0, e1);
+            sh_rg, sh_b, tid, 0u, 0u, false, 15, 3, 2, e0, e1);
 
         // Anchor 0 fixup before delta quantization: orient e0 closer to px[0].
-        const Float3 px0 = make_float3(fr[0], fg[0], fb[0]);
+        const UInt rg0 = sh_rg.read(tid);
+        const Float3 px0 = make_float3(cast<float>(rg0 & 0xffffu),
+                                       cast<float>(rg0 >> 16u),
+                                       cast<float>(sh_b.read(tid)));
         const Float3 d_p0 = px0 - e0;
         const Float3 d_p1 = px0 - e1;
         $if(dot(d_p0, d_p0) > dot(d_p1, d_p1)) {
@@ -508,25 +553,28 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
         Float best_err = 1e30f;
         Bc6hDslBit128 best_bits;
 
-        auto eval_1sub_mode = [&](UInt mode_bits, int prec_base, int prec_delta,
-                                  bool transformed) {
+        // Evaluate all four 1-subset modes in one device loop (Mode 11
+        // guarantees fallback). The 16-pixel index search is emitted once as
+        // a compact device $for loop reading the thread-private Shared pixels.
+        $for(m, 4u) {
+          const Bool transformed = (m != 0u);
+          const Int prec_base =
+              ite(m == 0u, 10, ite(m == 1u, 11, ite(m == 2u, 12, 16)));
+          const Int prec_delta =
+              ite(m == 0u, 10, ite(m == 1u, 9, ite(m == 2u, 8, 4)));
           ArrayInt<3> q0, q1, d1;
-          Bool bad = false;
           for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
             q0[ch] = bc6h_quantize_uf16_dsl(p0_ph[ch], prec_base);
             q1[ch] = bc6h_quantize_uf16_dsl(p1_ph[ch], prec_base);
           }
-          if (transformed) {
-            const int d_pos_max = (1 << (prec_delta - 1)) - 1;
-            const int d_neg_min = -(1 << (prec_delta - 1));
-            for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-              d1[ch] = q1[ch] - q0[ch];
-              $if((d1[ch] < d_neg_min) | (d1[ch] > d_pos_max)) { bad = true; };
-            }
-          } else {
-            for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-              d1[ch] = q1[ch];
-            }
+          const Int d_pos_max = (1 << (prec_delta - 1)) - 1;
+          const Int d_neg_min = -(1 << (prec_delta - 1));
+          Bool bad = false;
+          for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+            d1[ch] = ite(transformed, q1[ch] - q0[ch], q1[ch]);
+            $if(transformed & ((d1[ch] < d_neg_min) | (d1[ch] > d_pos_max))) {
+              bad = true;
+            };
           }
           $if(!bad) {
             ArrayInt<3> u0, u1;
@@ -534,39 +582,77 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
               u0[ch] = bc6h_unquantize_uf16_dsl(q0[ch], prec_base);
               u1[ch] = bc6h_unquantize_uf16_dsl(q1[ch], prec_base);
             }
-            // Host-unrolled palette indices stay in registers (SROA) instead
-            // of spilling 16-wide palettes to local memory on DXIL.
-            ArrayInt<16> pal_r, pal_g, pal_b;
-            for (std::uint32_t k = 0u; k < 16u; ++k) {
-              const Int w = kBc6hWeight4[k];
-              pal_r[k] = (((u0[0] * (64 - w) + u1[0] * w + 32) >> 6) * 31) >> 6;
-              pal_g[k] = (((u0[1] * (64 - w) + u1[1] * w + 32) >> 6) * 31) >> 6;
-              pal_b[k] = (((u0[2] * (64 - w) + u1[2] * w + 32) >> 6) * 31) >> 6;
-            }
-            ArrayUInt<16> idx;
+            // Palette endpoints at weights 0 and 64 ((u * 31) >> 6) define
+            // the decoded line. Project each pixel onto it and test only the
+            // 3 nearest weights, eliminating the 48-register 16-entry
+            // palettes, the 16-candidate brute force, and the local-memory
+            // index array.
+            const Float3 p_start = make_float3(
+                cast<float>((u0[0] * 31) >> 6),
+                cast<float>((u0[1] * 31) >> 6),
+                cast<float>((u0[2] * 31) >> 6));
+            const Float3 p_end = make_float3(
+                cast<float>((u1[0] * 31) >> 6),
+                cast<float>((u1[1] * 31) >> 6),
+                cast<float>((u1[2] * 31) >> 6));
+            const Float3 seg = p_end - p_start;
+            const Float inv_seg2 = 1.0f / max(dot(seg, seg), 1e-6f);
+            UInt idx_lo = 0u, idx_hi = 0u;
             Float err = 0.0f;
-            $for(i, 16u) {
-              const Float r = fr[i], g = fg[i], b = fb[i];
-              UInt bk = 0u;
-              Float be = 1e30f;
-              for (std::uint32_t k = 0u; k < 16u; ++k) {
-                const Float dr = cast<float>(pal_r[k]) - r;
-                const Float dg = cast<float>(pal_g[k]) - g;
-                const Float db = cast<float>(pal_b[k]) - b;
-                const Float de = dr * dr + dg * dg + db * db;
-                const Bool closer = de < be;
-                be = ite(closer, de, be);
-                bk = ite(closer, k, bk);
-              }
-              idx[i] = bk;
-              err += be;
+            auto eval_k = [&](UInt k, const Int &ir, const Int &ig,
+                              const Int &ib) noexcept -> UInt {
+              const Int wi = cast<int>(bc6h_weight4_dsl(k));
+              const Int wr = 64 - wi;
+              const Int pr = (((u0[0] * wr + u1[0] * wi + 32) >> 6) * 31) >> 6;
+              const Int pg = (((u0[1] * wr + u1[1] * wi + 32) >> 6) * 31) >> 6;
+              const Int pb = (((u0[2] * wr + u1[2] * wi + 32) >> 6) * 31) >> 6;
+              const Int dr = pr - ir;
+              const Int dg = pg - ig;
+              const Int db = pb - ib;
+              return cast<uint>(dr * dr) + cast<uint>(dg * dg) +
+                     cast<uint>(db * db);
             };
-            // Ensure anchor bit idx[0] < 8; re-encode swapped endpoints safely.
+            auto eval_pixel = [&](UInt i) noexcept -> UInt {
+              const UInt idx = i * kBc6hBlockSize + tid;
+              const UInt rg = sh_rg.read(idx);
+              const UInt bv = sh_b.read(idx);
+              const Int ir = cast<int>(rg & 0xffffu);
+              const Int ig = cast<int>(rg >> 16u);
+              const Int ib = cast<int>(bv);
+              const Float3 dv =
+                  make_float3(cast<float>(ir), cast<float>(ig),
+                              cast<float>(ib)) -
+                  p_start;
+              const Float t = clamp(dot(dv, seg) * inv_seg2, 0.0f, 1.0f);
+              const UInt k0 = clamp(cast<uint>(round(t * 15.0f)), 0u, 15u);
+              const UInt k_lo = max(k0, 1u) - 1u;
+              const UInt k_hi = min(k0 + 1u, 15u);
+              UInt bk = k_lo;
+              UInt be = eval_k(k_lo, ir, ig, ib);
+              const UInt e1v = eval_k(k0, ir, ig, ib);
+              const Bool c1 = e1v < be;
+              be = ite(c1, e1v, be);
+              bk = ite(c1, k0, bk);
+              const UInt e2v = eval_k(k_hi, ir, ig, ib);
+              const Bool c2 = e2v < be;
+              be = ite(c2, e2v, be);
+              bk = ite(c2, k_hi, bk);
+              err += cast<float>(be);
+              return bk;
+            };
+            // One $for(i, 16u) loop emits eval_pixel once; idx_lo holds
+            // pixels 0..7 and idx_hi pixels 8..15 via branchless shifts.
+            $for(i, 16u) {
+              const UInt bk = eval_pixel(i);
+              const UInt ish = (i & 7u) * 4u;
+              idx_lo |= ite(i < 8u, bk << ish, 0u);
+              idx_hi |= ite(i >= 8u, bk << ish, 0u);
+            };
+            // Ensure anchor bit idx[0] < 8; 15 - k == (~k) & 15 flips all 16
+            // packed nibbles with two XORs (no loop, no local array).
             Bool valid_anchor = true;
-            $if(idx[0] >= 8u) {
-              if (transformed) {
-                const int d_pos_max = (1 << (prec_delta - 1)) - 1;
-                const int d_neg_min = -(1 << (prec_delta - 1));
+            $if((idx_lo & 8u) != 0u) {
+              $if(transformed) {
                 Bool swap_ok = true;
                 for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
                   const Int nd = -d1[ch];
@@ -577,18 +663,20 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
                     q0[ch] = q1[ch];
                     d1[ch] = -d1[ch];
                   }
-                  $for(i, 16u) { idx[i] = 15u - idx[i]; };
+                  idx_lo = idx_lo ^ 0xffffffffu;
+                  idx_hi = idx_hi ^ 0xffffffffu;
                 } $else {
                   valid_anchor = false;
                 };
-              } else {
+              } $else {
                 for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
                   const Int t = q0[ch];
                   q0[ch] = d1[ch];
                   d1[ch] = t;
                 }
-                $for(i, 16u) { idx[i] = 15u - idx[i]; };
-              }
+                idx_lo = idx_lo ^ 0xffffffffu;
+                idx_hi = idx_hi ^ 0xffffffffu;
+              };
             };
             $if(valid_anchor & (err < best_err)) {
               best_err = err;
@@ -598,22 +686,32 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
                 enc1[ch] = cast<uint>(d1[ch]);
               }
               Bc6hDslBit128 cand;
-              bc6h_pack_1sub_header(
-                  cand, mode_bits, prec_base, prec_delta, transformed, enc0, enc1);
-              cand.write(idx[0], 3u);
-              $for(i, 1u, 16u) {
-                cand.write(idx[i], 4u);
+              $if(m == 0u) {
+                bc6h_pack_1sub_header(
+                    cand, 0x03u, 10, 10, false, enc0, enc1);
+              } $elif(m == 1u) {
+                bc6h_pack_1sub_header(
+                    cand, 0x07u, 11, 9, true, enc0, enc1);
+              } $elif(m == 2u) {
+                bc6h_pack_1sub_header(
+                    cand, 0x0bu, 12, 8, true, enc0, enc1);
+              } $else {
+                bc6h_pack_1sub_header(
+                    cand, 0x0fu, 16, 4, true, enc0, enc1);
+              };
+              cand.write(idx_lo & 15u, 3u);
+              for (std::uint32_t i = 1u; i < 16u; ++i) {
+                const UInt nib =
+                    (i < 8u)
+                        ? ((idx_lo >> static_cast<std::uint32_t>(i * 4u)) & 15u)
+                        : ((idx_hi >> static_cast<std::uint32_t>((i - 8u) * 4u)) &
+                           15u);
+                cand.write(nib, 4u);
               };
               best_bits = cand;
             };
           };
         };
-
-        // Always evaluate all 4 1-subset modes (Mode 11 guarantees fallback).
-        eval_1sub_mode(0x03u, 10, 10, false);
-        eval_1sub_mode(0x07u, 11, 9, true);
-        eval_1sub_mode(0x0bu, 12, 8, true);
-        eval_1sub_mode(0x0fu, 16, 4, true);
 
         // ---- 2-Subset Modes 1, 2, 10 (balanced & high, screened across 32 parts) ----
         const Float gate_2sub = ite(quality >= 2u, 4.0f, 16.0f);
@@ -622,92 +720,126 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
           // Screen all 32 partitions using luminance-extremal endpoints (as in
           // bc6_trymode_le10cs), picking top K (K=2 balanced, K=4 high).
           const Int top_k = ite(quality >= 2u, 4, 2);
-          ArrayUInt<4> top_p;
-          ArrayFloat<4> top_s;
-          for (int k = 0; k < 4; ++k) {
-            top_p[k] = 0u;
-            top_s[k] = 1e30f;
-          }
-          // Host-unrolled partition index makes pmask an immediate constant,
-          // eliminating the 32-way Constant<uint> OpSelect chain per step on DX.
-          for (std::uint32_t p = 0u; p < 32u; ++p) {
-            const UInt pmask = def(kBc6hPart2Masks[p]);
+          UInt top_p0 = 0u, top_p1 = 0u, top_p2 = 0u, top_p3 = 0u;
+          Float top_s0 = 1e30f, top_s1 = 1e30f;
+          Float top_s2 = 1e30f, top_s3 = 1e30f;
+          // Screen all 32 partitions in one device loop. Both 16-pixel passes
+          // are compact device $for loops reading the thread-private Shared
+          // pixels and luminance (no local-memory allocas).
+          $for(p, 32u) {
+            const UInt pmask = part_info[p] & 0xffffu;
             Float lum_lo0 = 1e30f, lum_hi0 = -1e30f;
             Float lum_lo1 = 1e30f, lum_hi1 = -1e30f;
             Float3 e00 = make_float3(0.0f), e01 = make_float3(0.0f);
             Float3 e10 = make_float3(0.0f), e11 = make_float3(0.0f);
             $for(i, 16u) {
-              const UInt sub = (pmask >> cast<uint>(i)) & 1u;
-              const Float lv = lum[i];
-              const Float3 px = make_float3(fr[i], fg[i], fb[i]);
-              $if(sub == 0u) {
-                $if(lv < lum_lo0) { lum_lo0 = lv; e00 = px; };
-                $if(lv > lum_hi0) { lum_hi0 = lv; e01 = px; };
-              } $else {
-                $if(lv < lum_lo1) { lum_lo1 = lv; e10 = px; };
-                $if(lv > lum_hi1) { lum_hi1 = lv; e11 = px; };
-              };
+              const UInt idx = i * kBc6hBlockSize + tid;
+              const Bool s0 = ((pmask >> i) & 1u) == 0u;
+              const Float lv = sh_lum.read(idx);
+              const Float3 px = read_px_f(i);
+              const Bool lo0 = s0 & (lv < lum_lo0);
+              const Bool hi0 = s0 & (lv > lum_hi0);
+              const Bool lo1 = (!s0) & (lv < lum_lo1);
+              const Bool hi1 = (!s0) & (lv > lum_hi1);
+              lum_lo0 = ite(lo0, lv, lum_lo0);
+              e00 = ite(lo0, px, e00);
+              lum_hi0 = ite(hi0, lv, lum_hi0);
+              e01 = ite(hi0, px, e01);
+              lum_lo1 = ite(lo1, lv, lum_lo1);
+              e10 = ite(lo1, px, e10);
+              lum_hi1 = ite(hi1, lv, lum_hi1);
+              e11 = ite(hi1, px, e11);
             };
             const Float3 sp0 = e01 - e00;
             const Float3 sp1 = e11 - e10;
             const Float len0 = max(dot(sp0, sp0), 1e-6f);
             const Float len1 = max(dot(sp1, sp1), 1e-6f);
+            // Hoisted reciprocals: 16 divisions per partition -> 2.
+            const Float inv_len0 = 1.0f / len0;
+            const Float inv_len1 = 1.0f / len1;
+            const Float3 sp0_n = sp0 * inv_len0;
+            const Float3 sp1_n = sp1 * inv_len1;
             Float proxy_err = 0.0f;
             $for(i, 16u) {
-              const UInt sub = (pmask >> cast<uint>(i)) & 1u;
-              const Float3 px = make_float3(fr[i], fg[i], fb[i]);
-              const Float3 e0s = ite(sub == 0u, e00, e10);
-              const Float3 sps = ite(sub == 0u, sp0, sp1);
-              const Float lens = ite(sub == 0u, len0, len1);
-              const Float t = clamp(dot(px - e0s, sps) / lens, 0.0f, 1.0f);
+              const Bool s0 = ((pmask >> i) & 1u) == 0u;
+              const Float3 px = read_px_f(i);
+              const Float3 e0s = ite(s0, e00, e10);
+              const Float3 sps = ite(s0, sp0, sp1);
+              const Float3 sps_n = ite(s0, sp0_n, sp1_n);
+              const Float t = clamp(dot(px - e0s, sps_n), 0.0f, 1.0f);
               const Float3 proj = e0s + t * sps - px;
               proxy_err += dot(proj, proj);
             };
-            // Insert into sorted top-4 array.
-            UInt cur_p = p;
+            // Branchless sorted top-4 insertion into scalar slots.
+            UInt cur_p = cast<uint>(p);
             Float cur_s = proxy_err;
-            for (int r = 0; r < 4; ++r) {
-              $if(cur_s < top_s[r]) {
-                const Float tmp_s = top_s[r];
-                const UInt tmp_p = top_p[r];
-                top_s[r] = cur_s;
-                top_p[r] = cur_p;
-                cur_s = tmp_s;
-                cur_p = tmp_p;
-              };
-            }
-          }
+            auto insert_top = [&](UInt &slot_p, Float &slot_s) noexcept {
+              const Bool take = cur_s < slot_s;
+              const Float old_s = slot_s;
+              const UInt old_p = slot_p;
+              slot_s = ite(take, cur_s, old_s);
+              slot_p = ite(take, cur_p, old_p);
+              cur_s = ite(take, old_s, cur_s);
+              cur_p = ite(take, old_p, cur_p);
+            };
+            insert_top(top_p0, top_s0);
+            insert_top(top_p1, top_s1);
+            insert_top(top_p2, top_s2);
+            insert_top(top_p3, top_s3);
+          };
 
           const int ls_iters_2sub = 1;
-          // Host-unrolled top-K slot keeps top_p[ti] constant-indexed.
-          for (std::uint32_t ti = 0u; ti < 4u; ++ti) {
-            $if(ti < top_k) {
-              const UInt part = top_p[ti];
-              const UInt info = part_info[part];
-              const UInt pmask = info & 0xffffu;
-              const UInt anchor2 = info >> 16u;
+          // Device loop over the selected top-K partitions keeps the PCA+LS
+          // refinement emitted once instead of being host-unrolled 4x.
+          $for(ti, cast<uint>(top_k)) {
+            const UInt part = ite(
+                ti == 0u, top_p0,
+                ite(ti == 1u, top_p1,
+                    ite(ti == 2u, top_p2, top_p3)));
+            const UInt info = part_info[part];
+            const UInt pmask = info & 0xffffu;
+            const UInt anchor2 = info >> 16u;
+            // Expand pmask into 3-bit-per-pixel XOR masks once per
+            // partition: 7 - k == k ^ 7 within each packed 3-bit field.
+            UInt m0_lo = 0u, m0_hi = 0u;
+            for (std::uint32_t i = 0u; i < 8u; ++i) {
+              const UInt bit_lo = (pmask >> i) & 1u;
+              const UInt bit_hi = (pmask >> (i + 8u)) & 1u;
+              const std::uint32_t sh = i * 3u;
+              m0_lo |= ite(bit_lo == 0u, 7u, 0u) << sh;
+              m0_hi |= ite(bit_hi == 0u, 7u, 0u) << sh;
+            };
+            const UInt m1_lo = 0x00ffffffu ^ m0_lo;
+            const UInt m1_hi = 0x00ffffffu ^ m0_hi;
+            Float3 e00 = make_float3(0.0f), e01 = make_float3(0.0f);
+            Float3 e10 = make_float3(0.0f), e11 = make_float3(0.0f);
+            bc6h_pca_ls_endpoints_dsl(
+                sh_rg, sh_b, tid, pmask, 0u, true, 7, 2, ls_iters_2sub, e00,
+                e01);
+            bc6h_pca_ls_endpoints_dsl(
+                sh_rg, sh_b, tid, pmask, 1u, true, 7, 2, ls_iters_2sub, e10,
+                e11);
 
-              Float3 e00 = make_float3(0.0f), e01 = make_float3(0.0f);
-              Float3 e10 = make_float3(0.0f), e11 = make_float3(0.0f);
-              bc6h_pca_ls_endpoints_dsl(
-                  fr, fg, fb, pmask, 0u, true, 7, 2, ls_iters_2sub, e00, e01);
-              bc6h_pca_ls_endpoints_dsl(
-                  fr, fg, fb, pmask, 1u, true, 7, 2, ls_iters_2sub, e10, e11);
-
-              // Anchor fixup before quantization: orient subset 0 to px[0], subset 1 to px[anchor2].
-              {
-                const Float3 p_a0 = make_float3(fr[0], fg[0], fb[0]);
-                const Float3 d0a = p_a0 - e00;
-                const Float3 d0b = p_a0 - e01;
-                $if(dot(d0a, d0a) > dot(d0b, d0b)) {
-                  const Float3 t = e00;
-                  e00 = e01;
-                  e01 = t;
+            // Anchor fixup before quantization: orient subset 0 to px[0], subset 1 to px[anchor2].
+            {
+              const UInt rg_a0 = sh_rg.read(tid);
+              const Float3 p_a0 = make_float3(
+                  cast<float>(rg_a0 & 0xffffu),
+                  cast<float>(rg_a0 >> 16u),
+                  cast<float>(sh_b.read(tid)));
+              const Float3 d0a = p_a0 - e00;
+              const Float3 d0b = p_a0 - e01;
+              $if(dot(d0a, d0a) > dot(d0b, d0b)) {
+                const Float3 t = e00;
+                e00 = e01;
+                e01 = t;
               };
+              const UInt aidx = anchor2 * kBc6hBlockSize + tid;
+              const UInt rg_a2 = sh_rg.read(aidx);
               const Float3 p_a2 = make_float3(
-                  array_read_anchor(fr, anchor2),
-                  array_read_anchor(fg, anchor2),
-                  array_read_anchor(fb, anchor2));
+                  cast<float>(rg_a2 & 0xffffu),
+                  cast<float>(rg_a2 >> 16u),
+                  cast<float>(sh_b.read(aidx)));
               const Float3 d1a = p_a2 - e10;
               const Float3 d1b = p_a2 - e11;
               $if(dot(d1a, d1a) > dot(d1b, d1b)) {
@@ -717,153 +849,201 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
               };
             }
 
-              ArrayInt<3> p00, p01, p10, p11;
-              p00[0] = clamp(cast<int>(round(e00.x * (65535.0f / 31743.0f))), 0, 65535);
-              p00[1] = clamp(cast<int>(round(e00.y * (65535.0f / 31743.0f))), 0, 65535);
-              p00[2] = clamp(cast<int>(round(e00.z * (65535.0f / 31743.0f))), 0, 65535);
-              p01[0] = clamp(cast<int>(round(e01.x * (65535.0f / 31743.0f))), 0, 65535);
-              p01[1] = clamp(cast<int>(round(e01.y * (65535.0f / 31743.0f))), 0, 65535);
-              p01[2] = clamp(cast<int>(round(e01.z * (65535.0f / 31743.0f))), 0, 65535);
-              p10[0] = clamp(cast<int>(round(e10.x * (65535.0f / 31743.0f))), 0, 65535);
-              p10[1] = clamp(cast<int>(round(e10.y * (65535.0f / 31743.0f))), 0, 65535);
-              p10[2] = clamp(cast<int>(round(e10.z * (65535.0f / 31743.0f))), 0, 65535);
-              p11[0] = clamp(cast<int>(round(e11.x * (65535.0f / 31743.0f))), 0, 65535);
-              p11[1] = clamp(cast<int>(round(e11.y * (65535.0f / 31743.0f))), 0, 65535);
-              p11[2] = clamp(cast<int>(round(e11.z * (65535.0f / 31743.0f))), 0, 65535);
-
-              auto eval_2sub_mode = [&](UInt mode_id, int prec_base,
-                                                      int prec_delta, bool transformed) {
-                ArrayInt<3> q00, q01, q10, q11, d01, d10, d11;
-                Bool bad = false;
+            ArrayInt<3> p00, p01, p10, p11;
+            p00[0] = clamp(cast<int>(round(e00.x * (65535.0f / 31743.0f))), 0, 65535);
+            p00[1] = clamp(cast<int>(round(e00.y * (65535.0f / 31743.0f))), 0, 65535);
+            p00[2] = clamp(cast<int>(round(e00.z * (65535.0f / 31743.0f))), 0, 65535);
+            p01[0] = clamp(cast<int>(round(e01.x * (65535.0f / 31743.0f))), 0, 65535);
+            p01[1] = clamp(cast<int>(round(e01.y * (65535.0f / 31743.0f))), 0, 65535);
+            p01[2] = clamp(cast<int>(round(e01.z * (65535.0f / 31743.0f))), 0, 65535);
+            p10[0] = clamp(cast<int>(round(e10.x * (65535.0f / 31743.0f))), 0, 65535);
+            p10[1] = clamp(cast<int>(round(e10.y * (65535.0f / 31743.0f))), 0, 65535);
+            p10[2] = clamp(cast<int>(round(e10.z * (65535.0f / 31743.0f))), 0, 65535);
+            p11[0] = clamp(cast<int>(round(e11.x * (65535.0f / 31743.0f))), 0, 65535);
+            p11[1] = clamp(cast<int>(round(e11.y * (65535.0f / 31743.0f))), 0, 65535);
+            p11[2] = clamp(cast<int>(round(e11.z * (65535.0f / 31743.0f))), 0, 65535);
+            // Unified 2-subset mode loop: Mode 1 (10/5 transformed),
+            // Mode 2 (7/6 transformed), Mode 10 (6/6 untransformed).
+            $for(m, 3u) {
+              const UInt mode_id = ite(m == 0u, 1u, ite(m == 1u, 2u, 10u));
+              const Bool transformed = (m != 2u);
+              const Int prec_base = ite(m == 0u, 10, ite(m == 1u, 7, 6));
+              const Int prec_delta = ite(m == 0u, 5, 6);
+              ArrayInt<3> q00, q01, q10, q11, d01, d10, d11;
+              for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+                q00[ch] = bc6h_quantize_uf16_dsl(p00[ch], prec_base);
+                q01[ch] = bc6h_quantize_uf16_dsl(p01[ch], prec_base);
+                q10[ch] = bc6h_quantize_uf16_dsl(p10[ch], prec_base);
+                q11[ch] = bc6h_quantize_uf16_dsl(p11[ch], prec_base);
+              }
+              const Int d_pos_max = (1 << (prec_delta - 1)) - 1;
+              const Int d_neg_min = -(1 << (prec_delta - 1));
+              auto check_deltas = [&]() noexcept -> Bool {
+                Bool ok = true;
                 for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                  q00[ch] = bc6h_quantize_uf16_dsl(p00[ch], prec_base);
-                  q01[ch] = bc6h_quantize_uf16_dsl(p01[ch], prec_base);
-                  q10[ch] = bc6h_quantize_uf16_dsl(p10[ch], prec_base);
-                  q11[ch] = bc6h_quantize_uf16_dsl(p11[ch], prec_base);
-                }
-                auto check_deltas = [&]() noexcept -> Bool {
-                  if (!transformed) {
-                    for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                      d01[ch] = q01[ch];
-                      d10[ch] = q10[ch];
-                      d11[ch] = q11[ch];
-                    }
-                    return true;
-                  }
-                  const int d_pos_max = (1 << (prec_delta - 1)) - 1;
-                  const int d_neg_min = -(1 << (prec_delta - 1));
-                  Bool ok = true;
-                  for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                    d01[ch] = q01[ch] - q00[ch];
-                    d10[ch] = q10[ch] - q00[ch];
-                    d11[ch] = q11[ch] - q00[ch];
-                    $if((d01[ch] < d_neg_min) | (d01[ch] > d_pos_max) |
-                        (d10[ch] < d_neg_min) | (d10[ch] > d_pos_max) |
-                        (d11[ch] < d_neg_min) | (d11[ch] > d_pos_max)) {
-                      ok = false;
-                    };
-                  }
-                  return ok;
+                  d01[ch] = ite(transformed, q01[ch] - q00[ch], q01[ch]);
+                  d10[ch] = ite(transformed, q10[ch] - q00[ch], q10[ch]);
+                  d11[ch] = ite(transformed, q11[ch] - q00[ch], q11[ch]);
+                  $if(transformed &
+                      ((d01[ch] < d_neg_min) | (d01[ch] > d_pos_max) |
+                       (d10[ch] < d_neg_min) | (d10[ch] > d_pos_max) |
+                       (d11[ch] < d_neg_min) | (d11[ch] > d_pos_max))) {
+                    ok = false;
+                  };
                 };
-                bad = !check_deltas();
-                $if(!bad) {
-                  ArrayInt<3> u00, u01, u10, u11;
-                  for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                    u00[ch] = bc6h_unquantize_uf16_dsl(q00[ch], prec_base);
-                    u01[ch] = bc6h_unquantize_uf16_dsl(q01[ch], prec_base);
-                    u10[ch] = bc6h_unquantize_uf16_dsl(q10[ch], prec_base);
-                    u11[ch] = bc6h_unquantize_uf16_dsl(q11[ch], prec_base);
-                  }
-                  ArrayInt<8> p0r, p0g, p0b, p1r, p1g, p1b;
-                  for (std::uint32_t k = 0u; k < 8u; ++k) {
-                    const Int w = kBc6hWeight3[k];
-                    p0r[k] = (((u00[0] * (64 - w) + u01[0] * w + 32) >> 6) * 31) >> 6;
-                    p0g[k] = (((u00[1] * (64 - w) + u01[1] * w + 32) >> 6) * 31) >> 6;
-                    p0b[k] = (((u00[2] * (64 - w) + u01[2] * w + 32) >> 6) * 31) >> 6;
-                    p1r[k] = (((u10[0] * (64 - w) + u11[0] * w + 32) >> 6) * 31) >> 6;
-                    p1g[k] = (((u10[1] * (64 - w) + u11[1] * w + 32) >> 6) * 31) >> 6;
-                    p1b[k] = (((u10[2] * (64 - w) + u11[2] * w + 32) >> 6) * 31) >> 6;
-                  }
-                  ArrayUInt<16> idx;
-                  Float err = 0.0f;
-                  $for(i, 16u) {
-                    const UInt sub = (pmask >> cast<uint>(i)) & 1u;
-                    const Float r = fr[i], g = fg[i], b = fb[i];
-                    UInt bk = 0u;
-                    Float be = 1e30f;
-                    // Select between the two register palettes instead of
-                    // diverging on $if(sub == 0u) across blocks in the warp.
-                    for (std::uint32_t k = 0u; k < 8u; ++k) {
-                      const Float pr = cast<float>(ite(sub == 0u, p0r[k], p1r[k]));
-                      const Float pg = cast<float>(ite(sub == 0u, p0g[k], p1g[k]));
-                      const Float pb = cast<float>(ite(sub == 0u, p0b[k], p1b[k]));
-                      const Float dr = pr - r;
-                      const Float dg = pg - g;
-                      const Float db = pb - b;
-                      const Float de = dr * dr + dg * dg + db * db;
-                      const Bool closer = de < be;
-                      be = ite(closer, de, be);
-                      bk = ite(closer, k, bk);
-                    }
-                    idx[i] = bk;
-                    err += be;
+                return ok;
+              };
+              const Bool bad = !check_deltas();
+              $if(!bad) {
+                ArrayInt<3> u00, u01, u10, u11;
+                for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+                  u00[ch] = bc6h_unquantize_uf16_dsl(q00[ch], prec_base);
+                  u01[ch] = bc6h_unquantize_uf16_dsl(q01[ch], prec_base);
+                  u10[ch] = bc6h_unquantize_uf16_dsl(q10[ch], prec_base);
+                  u11[ch] = bc6h_unquantize_uf16_dsl(q11[ch], prec_base);
+                }
+                const Float3 s0_start = make_float3(
+                    cast<float>((u00[0] * 31) >> 6),
+                    cast<float>((u00[1] * 31) >> 6),
+                    cast<float>((u00[2] * 31) >> 6));
+                const Float3 s0_end = make_float3(
+                    cast<float>((u01[0] * 31) >> 6),
+                    cast<float>((u01[1] * 31) >> 6),
+                    cast<float>((u01[2] * 31) >> 6));
+                const Float3 seg0 = s0_end - s0_start;
+                const Float inv0 = 1.0f / max(dot(seg0, seg0), 1e-6f);
+                const Float3 s1_start = make_float3(
+                    cast<float>((u10[0] * 31) >> 6),
+                    cast<float>((u10[1] * 31) >> 6),
+                    cast<float>((u10[2] * 31) >> 6));
+                const Float3 s1_end = make_float3(
+                    cast<float>((u11[0] * 31) >> 6),
+                    cast<float>((u11[1] * 31) >> 6),
+                    cast<float>((u11[2] * 31) >> 6));
+                const Float3 seg1 = s1_end - s1_start;
+                const Float inv1 = 1.0f / max(dot(seg1, seg1), 1e-6f);
+                UInt idx_lo = 0u, idx_hi = 0u;
+                Float err = 0.0f;
+                auto eval_pixel = [&](UInt i) noexcept -> UInt {
+                  const Bool s0 = ((pmask >> i) & 1u) == 0u;
+                  UInt u0 = 0u, u1 = 0u, u2 = 0u;
+                  read_px_u(i, u0, u1, u2);
+                  const Int ir = cast<int>(u0);
+                  const Int ig = cast<int>(u1);
+                  const Int ib = cast<int>(u2);
+                  const Float3 px = make_float3(
+                      cast<float>(ir), cast<float>(ig), cast<float>(ib));
+                  const Float3 p_start = ite(s0, s0_start, s1_start);
+                  const Float3 seg = ite(s0, seg0, seg1);
+                  const Float invs = ite(s0, inv0, inv1);
+                  const Float t =
+                      clamp(dot(px - p_start, seg) * invs, 0.0f, 1.0f);
+                  const UInt k0 = clamp(cast<uint>(round(t * 7.0f)), 0u, 7u);
+                  const UInt k_lo = max(k0, 1u) - 1u;
+                  const UInt k_hi = min(k0 + 1u, 7u);
+                  const Int a0r = ite(s0, u00[0], u10[0]);
+                  const Int a0g = ite(s0, u00[1], u10[1]);
+                  const Int a0b = ite(s0, u00[2], u10[2]);
+                  const Int a1r = ite(s0, u01[0], u11[0]);
+                  const Int a1g = ite(s0, u01[1], u11[1]);
+                  const Int a1b = ite(s0, u01[2], u11[2]);
+                  auto eval_k = [&](UInt k) noexcept -> UInt {
+                    const Int wi = cast<int>(bc6h_weight3_dsl(k));
+                    const Int wr = 64 - wi;
+                    const Int pr =
+                        (((a0r * wr + a1r * wi + 32) >> 6) * 31) >> 6;
+                    const Int pg =
+                        (((a0g * wr + a1g * wi + 32) >> 6) * 31) >> 6;
+                    const Int pb =
+                        (((a0b * wr + a1b * wi + 32) >> 6) * 31) >> 6;
+                    const Int dr = pr - ir;
+                    const Int dg = pg - ig;
+                    const Int db = pb - ib;
+                    return cast<uint>(dr * dr) + cast<uint>(dg * dg) +
+                           cast<uint>(db * db);
                   };
+                  UInt bk = k_lo;
+                  UInt be = eval_k(k_lo);
+                  const UInt e1v = eval_k(k0);
+                  const Bool c1 = e1v < be;
+                  be = ite(c1, e1v, be);
+                  bk = ite(c1, k0, bk);
+                  const UInt e2v = eval_k(k_hi);
+                  const Bool c2 = e2v < be;
+                  be = ite(c2, e2v, be);
+                  bk = ite(c2, k_hi, bk);
+                  err += cast<float>(be);
+                  return bk;
+                };
+                // One $for(i, 16u) loop emits eval_pixel once; idx_lo holds
+                // pixels 0..7 and idx_hi pixels 8..15 via branchless shifts.
+                $for(i, 16u) {
+                  const UInt bk = eval_pixel(i);
+                  const UInt ish = (i & 7u) * 3u;
+                  idx_lo |= ite(i < 8u, bk << ish, 0u);
+                  idx_hi |= ite(i >= 8u, bk << ish, 0u);
+                };
 
-                  Bool anchor_ok = true;
-                  $if(idx[0] >= 4u) {
-                    for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                      const Int t = q00[ch];
-                      q00[ch] = q01[ch];
-                      q01[ch] = t;
+                Bool anchor_ok = true;
+                $if((idx_lo & 7u) >= 4u) {
+                  for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+                    const Int t = q00[ch];
+                    q00[ch] = q01[ch];
+                    q01[ch] = t;
+                  }
+                  idx_lo = idx_lo ^ m0_lo;
+                  idx_hi = idx_hi ^ m0_hi;
+                };
+                const UInt anchor_idx = ite(
+                    anchor2 == 2u, (idx_lo >> 6u) & 7u,
+                    ite(anchor2 == 8u, idx_hi & 7u,
+                        (idx_hi >> 21u) & 7u));
+                $if(anchor_idx >= 4u) {
+                  for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+                    const Int t = q10[ch];
+                    q10[ch] = q11[ch];
+                    q11[ch] = t;
+                  }
+                  idx_lo = idx_lo ^ m1_lo;
+                  idx_hi = idx_hi ^ m1_hi;
+                };
+                anchor_ok = check_deltas();
+                $if(anchor_ok & (err < best_err)) {
+                  best_err = err;
+                  ArrayUInt<3> enc00, enc01, enc10, enc11;
+                  for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
+                    enc00[ch] = cast<uint>(q00[ch]);
+                    enc01[ch] = cast<uint>(d01[ch]);
+                    enc10[ch] = cast<uint>(d10[ch]);
+                    enc11[ch] = cast<uint>(d11[ch]);
+                  }
+                  Bc6hDslBit128 cand;
+                  bc6h_pack_2sub_header(
+                      cand, mode_id, part, enc00, enc01, enc10, enc11);
+                  for (std::uint32_t i = 0u; i < 16u; ++i) {
+                    const UInt v =
+                        (i < 8u)
+                            ? ((idx_lo >>
+                                static_cast<std::uint32_t>(i * 3u)) &
+                               7u)
+                            : ((idx_hi >>
+                                static_cast<std::uint32_t>((i - 8u) * 3u)) &
+                               7u);
+                    if (i == 0u) {
+                      cand.write(v, 2u);
+                    } else {
+                      cand.write(
+                          v,
+                          ite(anchor2 == static_cast<std::uint32_t>(i), 2u,
+                              3u));
                     }
-                    $for(i, 16u) {
-                      $if(((pmask >> cast<uint>(i)) & 1u) == 0u) {
-                        idx[i] = 7u - idx[i];
-                      };
-                    };
                   };
-                  $if(array_read_anchor(idx, anchor2) >= 4u) {
-                    for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                      const Int t = q10[ch];
-                      q10[ch] = q11[ch];
-                      q11[ch] = t;
-                    }
-                    $for(i, 16u) {
-                      $if(((pmask >> cast<uint>(i)) & 1u) == 1u) {
-                        idx[i] = 7u - idx[i];
-                      };
-                    };
-                  };
-                  anchor_ok = check_deltas();
-                  $if(anchor_ok & (err < best_err)) {
-                    best_err = err;
-                    ArrayUInt<3> enc00, enc01, enc10, enc11;
-                    for (std::uint32_t ch = 0u; ch < 3u; ++ch) {
-                      enc00[ch] = cast<uint>(q00[ch]);
-                      enc01[ch] = cast<uint>(d01[ch]);
-                      enc10[ch] = cast<uint>(d10[ch]);
-                      enc11[ch] = cast<uint>(d11[ch]);
-                    }
-                    Bc6hDslBit128 cand;
-                    bc6h_pack_2sub_header(
-                        cand, mode_id, part, enc00, enc01, enc10, enc11);
-                    $for(i, 0u, 16u) {
-                      UInt bits = 3u;
-                      $if((i == 0u) | (anchor2 == i)) { bits = 2u; };
-                      cand.write(idx[i], bits);
-                    };
-                    best_bits = cand;
-                  };
+                  best_bits = cand;
                 };
               };
-
-              eval_2sub_mode(1u, 10, 5, true);
-              eval_2sub_mode(2u, 7, 6, true);
-              eval_2sub_mode(10u, 6, 6, false);
             };
-          }
+          };
         };
-
         out_blocks.write(gid * 4u + 0u, best_bits.w0);
         out_blocks.write(gid * 4u + 1u, best_bits.w1);
         out_blocks.write(gid * 4u + 2u, best_bits.w2);

@@ -585,7 +585,7 @@ if(PSYCLES_ENABLE_LUISA)
         if(MSVC)
             target_compile_options(
                 psycles_luisa
-                PRIVATE /W4 /permissive-)
+                PRIVATE /W4 /permissive- /bigobj)
         else()
             target_compile_options(
                 psycles_luisa
