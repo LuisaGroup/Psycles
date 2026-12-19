@@ -255,8 +255,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
       ((!is_transmission) & (!has_reflection));
 
   $if(!rejected) {
-    const auto raw_half = select(wi + wo,
-                                 -(microfacet.ior * wo + wi),
+    const auto ht = microfacet.ior * wo + wi;
+    const auto raw_half = select(wi + wo, select(-ht, ht, microfacet.ior < 1.0f),
                                  is_transmission);
     const auto inverse_half_length =
         safe_inverse_sqrt(dot(raw_half, raw_half));
@@ -268,7 +268,10 @@ template<MicrofacetDistribution Distribution, typename Closure>
         all(fresnel.reflectance == make_float3(0.0f)) &
         all(fresnel.transmittance == make_float3(0.0f));
 
-    $if(!fresnel_is_zero) {
+    const auto physical_half = (dot(normal, half_vector) > 0.0f) &
+                               (cosine_half_incoming > 0.0f) &
+                               (dot(half_vector, wo) < 0.0f);
+    $if(!fresnel_is_zero & (!is_transmission | physical_half)) {
       const auto cosine_normal_half = dot(normal, half_vector);
       Float distribution;
       Float lambda_incoming;
@@ -287,8 +290,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
       if (!may_anisotropic) {
         eval_isotropic();
       } else {
-        $if((microfacet.alpha_x == microfacet.alpha_y) |
-            is_transmission) {
+        $if(microfacet.alpha_x == microfacet.alpha_y) {
           eval_isotropic();
         }
         $else {
@@ -526,12 +528,14 @@ template<MicrofacetDistribution Distribution, typename Closure>
           if (!may_anisotropic) {
             sample_isotropic();
           } else {
-            $if((microfacet.alpha_x == microfacet.alpha_y) | refract) {
+            $if(microfacet.alpha_x == microfacet.alpha_y) {
               sample_isotropic();
             }
             $else {
-              const auto local_outgoing =
-                  2.0f * cosine_half_incoming * local_half - local_incoming;
+              const auto local_outgoing = select(
+                  2.0f * cosine_half_incoming * local_half - local_incoming,
+                  (inverse_eta * cosine_half_incoming + fresnel.cosine_transmitted) * local_half -
+                      inverse_eta * local_incoming, refract);
               distribution =
                   microfacet_anisotropic_distribution<Distribution>(
                       microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -623,10 +627,28 @@ template<MicrofacetDistribution Distribution>
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     const SampledSpectrum &eta_lambda, Expr<float> refl_prob,
-    Expr<float> cosine_incoming, Expr<float> lambda_incoming,
-    Expr<float> lambda_outgoing) noexcept {
+    Expr<float> cosine_incoming, Expr<float> base_lambda_incoming,
+    Expr<float> base_lambda_outgoing) noexcept {
   const auto &microfacet = closure.param;
   const Float alpha_squared = microfacet.alpha_x * microfacet.alpha_y;
+  using Usage = compiler::cycles_svm::ClosureUsage;
+  const bool anisotropy = kernel_globals.closure_usage().has_fresnel(Usage::fresnel_anisotropic);
+  Float lambda_incoming = base_lambda_incoming;
+  Float lambda_outgoing = base_lambda_outgoing;
+  Float3 u = make_float3(0.0f);
+  Float3 v = make_float3(0.0f);
+  if (anisotropy) {
+    $if(microfacet.alpha_x != microfacet.alpha_y) {
+      const auto n = closure.common.N;
+      const auto basis = sample_mapping::make_orthonormals_tangent(n, microfacet.T);
+      u = basis.tangent;
+      v = basis.bitangent;
+      lambda_incoming = microfacet_anisotropic_lambda<Distribution>(
+          microfacet.alpha_x, microfacet.alpha_y, make_float3(dot(u, wi), dot(v, wi), dot(n, wi)));
+      lambda_outgoing = microfacet_anisotropic_lambda<Distribution>(
+          microfacet.alpha_x, microfacet.alpha_y, make_float3(dot(u, wo), dot(v, wo), dot(n, wo)));
+    };
+  }
   const std::uint32_t dim = spectrum.dimension();
   LUISA_ASSERT(dim <= 4u,
                "xyz3_rough_dispersive_transmission_eval expects dim <= 4.");
@@ -652,9 +674,16 @@ template<MicrofacetDistribution Distribution>
       const Float cho = dot(h_k, wo);
       const Float cnh = dot(closure.common.N, h_k);
       $if((cnh > 0.0f) & (chi > 0.0f) & (cho < 0.0f)) {
-        const Float d_k =
+        Float d_k =
             microfacet_distribution<Distribution>(
                 kernel_globals, closure, alpha_squared, cnh, h_k);
+        if (anisotropy) {
+          $if(microfacet.alpha_x != microfacet.alpha_y) {
+            d_k = microfacet_anisotropic_distribution<Distribution>(
+                microfacet.alpha_x, microfacet.alpha_y,
+                make_float3(dot(u, h_k), dot(v, h_k), cnh));
+          };
+        }
         const Float t_k = microfacet_fresnel_spectral(
                               kernel_globals, closure, chi,
                               spectrum.constant(eta_k), spectrum, swl,
@@ -874,8 +903,7 @@ template<MicrofacetDistribution Distribution>
               if (!may_anisotropic) {
                 eval_isotropic();
               } else {
-                $if((microfacet.alpha_x == microfacet.alpha_y) |
-                    is_transmission) {
+                $if(microfacet.alpha_x == microfacet.alpha_y) {
                   eval_isotropic();
                 }
                 $else {
@@ -941,8 +969,9 @@ template<MicrofacetDistribution Distribution>
             ? spectrum.lane_iors(microfacet.ior, dispersion_abbe, swl.lambdas)
             : spectrum.constant(microfacet.ior);
     const Float eta_hero = eta_lambda.hero();
-    const auto raw_half =
-        select(wi + wo, -(eta_hero * wo + wi), is_transmission);
+    const Float3 ht = eta_hero * wo + wi;
+    const auto raw_half = select(wi + wo, select(-ht, ht, eta_hero < 1.0f),
+                                 is_transmission);
     const auto inverse_half_length =
         safe_inverse_sqrt(dot(raw_half, raw_half));
     const auto half_vector = raw_half * inverse_half_length;
@@ -976,7 +1005,7 @@ template<MicrofacetDistribution Distribution>
       if (!may_anisotropic) {
         eval_isotropic();
       } else {
-        $if((microfacet.alpha_x == microfacet.alpha_y) | is_transmission) {
+        $if(microfacet.alpha_x == microfacet.alpha_y) {
           eval_isotropic();
         }
         $else {
@@ -1255,12 +1284,14 @@ template<MicrofacetDistribution Distribution>
               if (!may_anisotropic) {
                 sample_isotropic();
               } else {
-                $if((microfacet.alpha_x == microfacet.alpha_y) | refract) {
+                $if(microfacet.alpha_x == microfacet.alpha_y) {
                   sample_isotropic();
                 }
                 $else {
-                  const auto local_outgoing =
-                      2.0f * cosine_half_incoming * local_half - local_incoming;
+                  const auto local_outgoing = select(
+                      2.0f * cosine_half_incoming * local_half - local_incoming,
+                      (inverse_eta * cosine_half_incoming + cos_t) * local_half -
+                          inverse_eta * local_incoming, refract);
                   distribution =
                       microfacet_anisotropic_distribution<Distribution>(
                           microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -1393,12 +1424,14 @@ template<MicrofacetDistribution Distribution>
             if (!may_anisotropic) {
               sample_isotropic();
             } else {
-              $if((microfacet.alpha_x == microfacet.alpha_y) | refract) {
+              $if(microfacet.alpha_x == microfacet.alpha_y) {
                 sample_isotropic();
               }
               $else {
-                const auto local_outgoing =
-                    2.0f * cosine_half_incoming * local_half - local_incoming;
+                const auto local_outgoing = select(
+                    2.0f * cosine_half_incoming * local_half - local_incoming,
+                    (inverse_eta * cosine_half_incoming + cos_t) * local_half -
+                        inverse_eta * local_incoming, refract);
                 distribution =
                     microfacet_anisotropic_distribution<Distribution>(
                         microfacet.alpha_x, microfacet.alpha_y, local_half);
