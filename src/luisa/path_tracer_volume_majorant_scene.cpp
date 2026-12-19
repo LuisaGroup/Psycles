@@ -8,9 +8,11 @@
 
 #include <luisa/core/logging.h>
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/luisa/device_features.h>
 #include <psycles/luisa/volume_majorant_prepass.h>
 
 #include <algorithm>
@@ -955,6 +957,10 @@ VolumeMajorantSceneComponent::build(
             extrema_count);
     luisa::vector<luisa::float2> readback(
         extrema_count);
+    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        scene->tuning.native_sfu_fast_math};
+    const ScopedDeviceFeaturesGuard device_features_guard{
+        scene->device_features};
     Kernel1D evaluate = [scene](
             luisa::compute::BufferVar<luisa::float2> output,
             Var<RenderKernelParameters> parameters, UInt object, UInt shader,

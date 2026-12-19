@@ -12,8 +12,10 @@
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/compiler/cycles_transform.h>
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/luisa/device_features.h>
 
 #include <algorithm>
 #include <array>
@@ -400,6 +402,10 @@ MeshDisplacementSceneComponent::build(
                 scene->device.create_buffer<luisa::float3>(evaluations.size());
             luisa::vector<luisa::float3> output(evaluations.size());
 
+            const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+                scene->tuning.native_sfu_fast_math};
+            const ScopedDeviceFeaturesGuard device_features_guard{
+                scene->device_features};
             Kernel1D evaluate =
                 [scene,
                  &active_shader_mask,

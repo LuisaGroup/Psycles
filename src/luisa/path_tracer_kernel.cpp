@@ -17,6 +17,8 @@
 #include <psycles/compiler/cycles_transform.h>
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/luisa/camera_sampling.h>
+#include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/luisa/device_features.h>
 #include <psycles/luisa/pixel_filter.h>
 #include <psycles/sampling/light_distribution.h>
 
@@ -481,6 +483,12 @@ void LuisaRenderSession::initialize_executor(
     const bool tl_active =
         _scene && _scene->device &&
         execution_policy(_scene->device).properties.timeline_active;
+    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        _options.tuning.native_sfu_fast_math};
+    const auto session_device_features =
+        _scene ? _scene->device_features : DeviceFeatureSet{};
+    const ScopedDeviceFeaturesGuard device_features_guard{
+        session_device_features};
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
     auto light_distribution_sample_callable =
@@ -579,8 +587,7 @@ void LuisaRenderSession::initialize_executor(
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
         .transparent_background = signature.transparent_background,
-        .device_features =
-            _scene ? _scene->device_features : DeviceFeatureSet{}};
+        .device_features = session_device_features};
 
     PathKernelExecutorConfig executor_config{
         .scheduler = _options.scheduler,

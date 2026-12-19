@@ -78,7 +78,8 @@ resolve_device_features(const DeviceFeatureProbeInputs &inputs,
       has_cuda && caps.portable_cluster_size_mode;
   out.probed_shared_memory_mode = has_cuda && caps.shared_memory_mode;
   out.probed_stream_mem_op = has_cuda && caps.stream_mem_op;
-  out.probed_stream_mem_op_atomic = has_cuda && caps.stream_mem_op_atomic;
+  out.probed_stream_mem_op_atomic =
+      out.probed_stream_mem_op && caps.stream_mem_op_atomic;
   out.probed_memcpy_attributes = has_cuda && caps.memcpy_attributes;
   out.probed_graph_recapture =
       has_cuda && caps.graph_recapture && inputs.has_cuda_graph_ext &&
@@ -325,7 +326,8 @@ bool try_append_cuda_write_u32_slots(
     luisa::compute::CommandList &cmdlist,
     const DeviceFeatureSet &features,
     luisa::span<const CounterWriteSlot> slots) noexcept {
-  if (!features.stream_mem_op_atomic || slots.empty()) {
+  if (!features.stream_mem_op || !features.stream_mem_op_atomic ||
+      slots.empty()) {
     return false;
   }
   assert_cuda_only_feature_allowed(features.probed_stream_mem_op,
@@ -361,7 +363,8 @@ bool try_append_cuda_atomic_add_u32(
     luisa::compute::CommandList &cmdlist,
     const DeviceFeatureSet &features,
     luisa::span<const CounterWriteSlot> additions) noexcept {
-  if (!features.stream_mem_op_atomic || additions.empty()) {
+  if (!features.stream_mem_op || !features.stream_mem_op_atomic ||
+      additions.empty()) {
     return false;
   }
   assert_cuda_only_feature_allowed(features.probed_stream_mem_op_atomic,

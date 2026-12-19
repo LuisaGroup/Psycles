@@ -470,27 +470,24 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
           }
         }
 
-        // Constant-block fast path: emit an exact Mode 11 (1-subset,
-        // 10.10.10 untransformed) block with q0 == q1 and all indices 0.
+        // Constant-block fast path: emit an exact Mode 14 (1-subset, 16-bit base +
+        // zero 4-bit delta, all indices 0) block. For every UF16 bit pattern h in
+        // [0, 31743], q = ((h << 6) + 30) / 31 satisfies ((q * 31) >> 6) == h
+        // exactly (0 ULP error across all non-negative finite FP16 values).
         $if((min_r == max_r) & (min_g == max_g) & (min_b == max_b)) {
-          const UInt qr = cast<uint>(clamp(
-              cast<int>(round(cast<float>(min_r) * (1023.0f / 31743.0f))),
-              0, 1023));
-          const UInt qg = cast<uint>(clamp(
-              cast<int>(round(cast<float>(min_g) * (1023.0f / 31743.0f))),
-              0, 1023));
-          const UInt qb = cast<uint>(clamp(
-              cast<int>(round(cast<float>(min_b) * (1023.0f / 31743.0f))),
-              0, 1023));
-          out_blocks.write(
-              gid * 4u + 0u,
-              0x03u | (qr << 5u) | (qg << 15u) | ((qb & 0x7fu) << 25u));
-          out_blocks.write(
-              gid * 4u + 1u,
-              ((qb >> 7u) & 0x7u) | (qr << 3u) | (qg << 13u) |
-                  ((qb & 0x1ffu) << 23u));
-          out_blocks.write(gid * 4u + 2u, (qb >> 9u) & 1u);
-          out_blocks.write(gid * 4u + 3u, 0u);
+          ArrayUInt<3> enc0, enc1;
+          enc0[0] = ((min_r << 6u) + 30u) / 31u;
+          enc0[1] = ((min_g << 6u) + 30u) / 31u;
+          enc0[2] = ((min_b << 6u) + 30u) / 31u;
+          enc1[0] = 0u;
+          enc1[1] = 0u;
+          enc1[2] = 0u;
+          Bc6hDslBit128 bw;
+          bc6h_pack_1sub_header(bw, 0x0fu, 16, 4, true, enc0, enc1);
+          out_blocks.write(gid * 4u + 0u, bw.w0);
+          out_blocks.write(gid * 4u + 1u, bw.w1);
+          out_blocks.write(gid * 4u + 2u, bw.w2);
+          out_blocks.write(gid * 4u + 3u, bw.w3);
           $return();
         };
 

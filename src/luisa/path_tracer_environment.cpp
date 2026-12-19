@@ -7,7 +7,9 @@
 
 #include <psycles/luisa/background_sampling.h>
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_nishita.h>
+#include <psycles/luisa/device_features.h>
 #include <psycles/sampling/background_distribution.h>
 
 namespace psycles::luisa_backend::detail {
@@ -256,6 +258,10 @@ build_background_sampling_distribution(
 
         const auto width = data->background_map_width;
         const auto height = data->background_map_height;
+        const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+            data->tuning.native_sfu_fast_math};
+        const ScopedDeviceFeaturesGuard device_features_guard{
+            data->device_features};
         Kernel2D evaluate_importance = [data, width, height](
             BufferFloat4 output, Var<RenderKernelParameters> parameters) noexcept {
             set_block_size(8u, 8u, 1u);

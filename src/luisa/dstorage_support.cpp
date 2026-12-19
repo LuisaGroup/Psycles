@@ -18,7 +18,13 @@ constexpr std::size_t kMaxReusableHostStagingBytes = 64ull << 20u;
 
 [[nodiscard]] std::string
 make_file_cache_key(const std::filesystem::path &path) noexcept {
-  const auto u8 = path.u8string();
+  std::error_code ec;
+  auto normalized = std::filesystem::weakly_canonical(path, ec);
+  if (ec || normalized.empty()) {
+    normalized = path.lexically_normal();
+  }
+  normalized.make_preferred();
+  const auto u8 = normalized.u8string();
   return std::string{reinterpret_cast<const char *>(u8.data()), u8.size()};
 }
 
@@ -131,9 +137,14 @@ DStorageRuntime::acquire_file_locked(const std::filesystem::path &path,
   }
   const std::string key = make_file_cache_key(path);
   if (const auto it = _open_files.find(key); it != _open_files.end()) {
-    if (it->second) {
+    if (it->second.file && it->second.bypass_os_cache == bypass_os_cache) {
       ++_stats.file_cache_hits;
-      return &it->second;
+      return &it->second.file;
+    }
+    // Synchronize in-flight file reads before closing the old handle so
+    // Windows releases it cleanly before reopening with a new cache mode.
+    if (_file_upload_stream) {
+      _file_upload_stream.synchronize();
     }
     _open_files.erase(it);
   }
@@ -151,8 +162,9 @@ DStorageRuntime::acquire_file_locked(const std::filesystem::path &path,
   if (!opened) {
     return nullptr;
   }
-  auto [it, inserted] = _open_files.emplace(key, std::move(opened));
-  return &it->second;
+  auto [it, inserted] = _open_files.emplace(
+      key, CachedOpenFile{std::move(opened), bypass_os_cache});
+  return &it->second.file;
 }
 
 bool DStorageRuntime::ensure_file_host_memory_locked(std::size_t bytes) noexcept {
@@ -405,6 +417,12 @@ bool DStorageRuntime::download_buffer_floats(
     return false;
   }
   std::lock_guard lock{_mutex};
+  const std::size_t offset_align = std::max<std::size_t>(
+      _features.dstorage_download_device_offset_alignment, 1u);
+  if ((src_view.offset_bytes() % offset_align) != 0u) {
+    ++_stats.fallbacks;
+    return false;
+  }
   if (!ensure_download_stream_locked()) {
     ++_stats.fallbacks;
     return false;
@@ -537,8 +555,12 @@ bool DStorageDownloadRing::retire_slot(std::size_t slot_index) noexcept {
   auto &ds = _runtime->download_stream_locked();
   ds.synchronize();
   const auto last_err = ds.poll_last_error();
-  const bool had_err = _runtime->consume_download_error_locked() ||
-                       static_cast<bool>(last_err);
+  const bool fresh_err = _runtime->consume_download_error_locked() ||
+                         static_cast<bool>(last_err);
+  if (fresh_err) {
+    _stream_error_latched = true;
+  }
+  const bool had_err = _stream_error_latched;
   if (!had_err && slot.dst_host != nullptr && slot.byte_count > 0u) {
     std::memcpy(slot.dst_host, _slots[slot_index]->span().data(),
                 slot.byte_count);
@@ -547,6 +569,16 @@ bool DStorageDownloadRing::retire_slot(std::size_t slot_index) noexcept {
     _runtime->record_fallback_locked();
   }
   slot = {};
+  bool any_in_flight = false;
+  for (std::size_t i = 0u; i < kSlotCount; ++i) {
+    if (_pending[i].in_flight) {
+      any_in_flight = true;
+      break;
+    }
+  }
+  if (!any_in_flight) {
+    _stream_error_latched = false;
+  }
   return !had_err;
 }
 
@@ -572,8 +604,14 @@ bool DStorageDownloadRing::enqueue_chunk(
   if (bytes > _slot_bytes || src_view.size() < float_count) {
     return false;
   }
+  const std::size_t offset_align = std::max<std::size_t>(
+      _runtime->features().dstorage_download_device_offset_alignment, 1u);
+  if ((src_view.offset_bytes() % offset_align) != 0u) {
+    std::lock_guard lock{_runtime->mutex()};
+    _runtime->record_fallback_locked();
+    return false;
+  }
   const std::size_t slot_index = _next_slot;
-  _next_slot = (_next_slot + 1u) % kSlotCount;
 
   // Retire the slot we are about to reuse before submitting new DMA into it.
   if (!retire_slot(slot_index)) {
@@ -604,7 +642,17 @@ bool DStorageDownloadRing::enqueue_chunk(
   }
 
   std::lock_guard lock{_runtime->mutex()};
-  _runtime->reset_download_error_locked();
+  bool any_in_flight = false;
+  for (std::size_t i = 0u; i < kSlotCount; ++i) {
+    if (_pending[i].in_flight) {
+      any_in_flight = true;
+      break;
+    }
+  }
+  if (!any_in_flight) {
+    _runtime->reset_download_error_locked();
+    _stream_error_latched = false;
+  }
   const auto sub_view = src_view.subview(0u, float_count);
   luisa::compute::DStorageDeviceView dev_view{sub_view};
   luisa::compute::DStorageCommandList cmd_list;
@@ -617,6 +665,7 @@ bool DStorageDownloadRing::enqueue_chunk(
       .src_offset_bytes = src_offset,
       .byte_count = bytes,
       .dst_host = dst_host};
+  _next_slot = (_next_slot + 1u) % kSlotCount;
   return true;
 }
 

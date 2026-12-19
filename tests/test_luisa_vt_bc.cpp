@@ -14,6 +14,9 @@ void test_tex_compress_ext_direct(
 void test_gpu_bc_compressor(
     luisa::compute::Device &device,
     luisa::compute::Stream &stream);
+void test_gpu_bc_compressor_only(
+    luisa::compute::Device &device,
+    luisa::compute::Stream &stream);
 void run_gpu_bc_benchmark(
     luisa::compute::Device &device,
     luisa::compute::Stream &stream);
@@ -1500,9 +1503,12 @@ int main(int argc, char **argv) {
   try {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     bool bench_mode = false;
+    bool compressor_only = false;
     for (int i = 1; i < argc; ++i) {
       if (std::string_view{argv[i]} == "--bench") {
         bench_mode = true;
+      } else if (std::string_view{argv[i]} == "--compressor-only") {
+        compressor_only = true;
       }
     }
     Context context{argv[0]};
@@ -1510,6 +1516,10 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     if (bench_mode) {
       psycles::vt_bc_test::run_gpu_bc_benchmark(device, stream);
+      return EXIT_SUCCESS;
+    }
+    if (compressor_only) {
+      psycles::vt_bc_test::test_gpu_bc_compressor_only(device, stream);
       return EXIT_SUCCESS;
     }
     test_bc_encoder_decoder_quality();

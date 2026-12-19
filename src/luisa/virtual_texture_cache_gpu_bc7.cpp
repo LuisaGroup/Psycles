@@ -598,47 +598,93 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         const Bool all_same = (min_r == max_r) & (min_g == max_g) &
                               (min_b == max_b) & (min_a == max_a);
         $if(all_same) {
-          // Constant block: Mode 6 with all indices 7 decodes exactly to ep1
-          // (weight 64 ignores ep0). 8-bit endpoints are (c << 1) | p, so
-          // rounding to the nearest value of a shared parity p leaves <= 1/255
-          // error per channel; only the shared p1 must be searched.
-          Bc7DslBit128 bw;
-          bw.write(0x40u, 7u);
+          // Constant block. Mode 6 expands each endpoint as (c << 1) | p and
+          // index 0 decodes exactly to endpoint 0; index 7 uses weight
+          // kWeight4[7] = 30 (not 64), so it blends both endpoints.
           ArrayInt<4> target;
           target[0] = min_r; target[1] = min_g;
           target[2] = min_b; target[3] = min_a;
-          UInt best_p1 = 0u, best_sse_s = 0xffffffffu;
+          const UInt lsb_or =
+              cast<uint>(min_r | min_g | min_b | min_a) & 1u;
+          const UInt lsb_and =
+              cast<uint>(min_r & min_g & min_b & min_a) & 1u;
+          $if(lsb_or == lsb_and) {
+            // Same channel parity: c0 = c1 = color >> 1 with p0 = p1 = lsb
+            // and index 0 (weight 0) reproduces the solid color exactly.
+            Bc7DslBit128 bw;
+            bw.write(0x40u, 7u);
+            for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
+              const UInt q = cast<uint>(target[ch] >> 1);
+              bw.write(q, 7u);
+              bw.write(q, 7u);
+            };
+            bw.write(lsb_and, 1u);
+            bw.write(lsb_and, 1u);
+            // All 16 indices are 0; the remaining 63 bits of bw are already 0u.
+            out_blocks.write(gid * 4u + 0u, bw.w0);
+            out_blocks.write(gid * 4u + 1u, bw.w1);
+            out_blocks.write(gid * 4u + 2u, bw.w2);
+            out_blocks.write(gid * 4u + 3u, bw.w3);
+            $return();
+          };
+
+          // Mixed channel parity: search both (p0, p1) pairs, all 16 indices
+          // are 7 (weight kWeight4[7] = 30).
+          UInt best_p0 = 0u, best_p1 = 1u, best_sse_s = 0xffffffffu;
           ArrayUInt<4> best_c0, best_c1;
-          for (std::uint32_t p1 = 0u; p1 <= 1u; ++p1) {
-            const Float pf1 = static_cast<float>(p1);
-            ArrayUInt<4> tc1;
+          for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
+            best_c0[ch] = 0u;
+            best_c1[ch] = 0u;
+          };
+          for (std::uint32_t p0 = 0u; p0 <= 1u; ++p0) {
+            const std::uint32_t p1 = 1u - p0;
+            ArrayUInt<4> tc0, tc1;
             UInt sse1 = 0u;
             for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
               const Int t = target[ch];
-              const Int c1 = clamp(
-                  cast<int>(round((cast<float>(t) - pf1) * 0.5f)), 0, 127);
-              const Int diff = ((c1 << 1) | static_cast<int>(p1)) - t;
-              tc1[ch] = cast<uint>(c1);
-              sse1 += cast<uint>(diff * diff);
+              const Int base0 =
+                  clamp((t - static_cast<int>(p0)) >> 1, 0, 127);
+              const Int base1 =
+                  clamp((t - static_cast<int>(p1)) >> 1, 0, 127);
+              Int ch_best = 0x7fffffff;
+              UInt ch_c0 = cast<uint>(base0);
+              UInt ch_c1 = cast<uint>(base1);
+              for (int d0 = -1; d0 <= 1; ++d0) {
+                for (int d1 = -1; d1 <= 1; ++d1) {
+                  const Int c0v = clamp(base0 + d0, 0, 127);
+                  const Int c1v = clamp(base1 + d1, 0, 127);
+                  const Int e0v = (c0v << 1) | static_cast<int>(p0);
+                  const Int e1v = (c1v << 1) | static_cast<int>(p1);
+                  const Int dec = bc7_interp_dsl(e0v, e1v, kWeight4[7]);
+                  const Int diff = dec - t;
+                  const Int err = diff * diff;
+                  const Bool closer = err < ch_best;
+                  ch_best = ite(closer, err, ch_best);
+                  ch_c0 = ite(closer, cast<uint>(c0v), ch_c0);
+                  ch_c1 = ite(closer, cast<uint>(c1v), ch_c1);
+                };
+              };
+              tc0[ch] = ch_c0;
+              tc1[ch] = ch_c1;
+              sse1 += cast<uint>(ch_best);
             };
             $if(sse1 < best_sse_s) {
               best_sse_s = sse1;
+              best_p0 = p0;
               best_p1 = p1;
-              for (std::uint32_t ch = 0u; ch < 4u; ++ch) { best_c1[ch] = tc1[ch]; }
+              for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
+                best_c0[ch] = tc0[ch];
+                best_c1[ch] = tc1[ch];
+              };
             };
-          }
-          const UInt p0 = 1u - best_p1;
-          const Float pf0 = cast<float>(p0);
-          for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
-            best_c0[ch] = cast<uint>(clamp(
-                cast<int>(round((cast<float>(target[ch]) - pf0) * 0.5f)),
-                0, 127));
           };
+          Bc7DslBit128 bw;
+          bw.write(0x40u, 7u);
           for (std::uint32_t ch = 0u; ch < 4u; ++ch) {
             bw.write(best_c0[ch], 7u);
             bw.write(best_c1[ch], 7u);
           }
-          bw.write(p0, 1u);
+          bw.write(best_p0, 1u);
           bw.write(best_p1, 1u);
           for (std::uint32_t i = 0u; i < 16u; ++i) {
             bw.write(7u, i == 0u ? 3u : 4u);

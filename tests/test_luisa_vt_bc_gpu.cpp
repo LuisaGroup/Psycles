@@ -355,6 +355,109 @@ void verify_bc7_compressor_mode(
             << ") max_err(opaque/cutout)=" << max_po << "/" << max_pc << '\n';
   require(max_po <= 8, "GPU BC7 16-partition opaque max error exceeded 8/255");
   require(max_pc <= 8, "GPU BC7 16-partition cutout max error exceeded 8/255");
+
+  // Constant-block verification: solid 4x4 blocks must reproduce exactly
+  // (DSL) or near-exactly (TexCompressExt), including parity-edge endpoint
+  // expansion cases.
+  {
+    static constexpr std::array<std::array<std::uint8_t, 4u>, 6u>
+        kSolidColors{{{0u, 0u, 0u, 0u},
+                      {255u, 255u, 255u, 255u},
+                      {128u, 64u, 32u, 254u},
+                      {127u, 63u, 31u, 255u},
+                      {100u, 101u, 200u, 253u},
+                      {0u, 0u, 0u, 255u}}};
+    const std::uint32_t bpa = P / 4u;
+    std::vector<std::uint8_t> solid_tile(
+        static_cast<std::size_t>(P) * P * 4u, 0u);
+    for (std::uint32_t by = 0u; by < bpa; ++by) {
+      for (std::uint32_t bx = 0u; bx < bpa; ++bx) {
+        const auto &col = kSolidColors[(by * bpa + bx) % 6u];
+        for (std::uint32_t py = 0u; py < 4u; ++py) {
+          for (std::uint32_t px = 0u; px < 4u; ++px) {
+            const std::size_t off =
+                (static_cast<std::size_t>(by * 4u + py) * P + bx * 4u + px) * 4u;
+            for (int c = 0; c < 4; ++c) {
+              solid_tile[off + c] = col[c];
+            }
+          }
+        }
+      }
+    }
+    std::vector<std::uint8_t> solid_out(bc7_bytes, 0u);
+    std::array<VtGpuBcTileJob, 1u> solid_jobs{VtGpuBcTileJob{
+        .unorm8_pixels = solid_tile.data(),
+        .width = P,
+        .height = P,
+        .physical_tile_size = P,
+        .logical_tile_size = P,
+        .format = VtTileFormat::bc7,
+        .dst = solid_out.data(),
+        .dst_bytes = bc7_bytes}};
+    require(bc.compress_batch(solid_jobs),
+            "GPU BC7 solid compress_batch failed");
+    const bool is_dsl = bc.backend() == VtGpuBcCompressor::Backend::dsl;
+    auto check_solid_decoded = [&](const std::vector<std::uint8_t> &dec,
+                                   std::string_view tag) {
+      for (std::uint32_t by = 0u; by < bpa; ++by) {
+        for (std::uint32_t bx = 0u; bx < bpa; ++bx) {
+          const std::uint32_t ci = (by * bpa + bx) % 6u;
+          const auto &expected_rgba = kSolidColors[ci];
+          int block_max_diff = 0;
+          std::array<std::uint8_t, 4u> worst_got{};
+          for (std::uint32_t py = 0u; py < 4u; ++py) {
+            for (std::uint32_t px = 0u; px < 4u; ++px) {
+              const std::size_t off =
+                  (static_cast<std::size_t>(by * 4u + py) * P + bx * 4u + px) * 4u;
+              for (int c = 0; c < 4; ++c) {
+                const int diff = std::abs(static_cast<int>(dec[off + c]) -
+                                          static_cast<int>(expected_rgba[c]));
+                if (diff > block_max_diff) {
+                  block_max_diff = diff;
+                  for (int cc = 0; cc < 4; ++cc) {
+                    worst_got[cc] = dec[off + cc];
+                  }
+                }
+              }
+            }
+          }
+          const int limit = is_dsl ? (ci == 5u ? 1 : 0) : 2;
+          if (block_max_diff > limit) {
+            std::cerr << "  GPU BC7 solid mismatch (" << tag << ", block=("
+                      << bx << "," << by << "), ci=" << ci
+                      << ") expected=(" << static_cast<int>(expected_rgba[0]) << ","
+                      << static_cast<int>(expected_rgba[1]) << ","
+                      << static_cast<int>(expected_rgba[2]) << ","
+                      << static_cast<int>(expected_rgba[3]) << ") got=("
+                      << static_cast<int>(worst_got[0]) << ","
+                      << static_cast<int>(worst_got[1]) << ","
+                      << static_cast<int>(worst_got[2]) << ","
+                      << static_cast<int>(worst_got[3]) << ") max_diff="
+                      << block_max_diff << " limit=" << limit << '\n';
+            require(false,
+                    "GPU BC7 constant-block max diff exceeded allowed limit");
+          }
+        }
+      }
+    };
+    if (hw_bc) {
+      check_solid_decoded(
+          f4_to_rgba8(hw_decode_image(device, stream, PixelStorage::BC7, P,
+                                      P, solid_out.data())),
+          "hw");
+      if (is_dsl) {
+        check_solid_decoded(
+            sw_decode_legacy_bc_rgba8(VtTileFormat::bc7, P, solid_out.data()),
+            "sw");
+      }
+    } else {
+      check_solid_decoded(
+          sw_decode_legacy_bc_rgba8(VtTileFormat::bc7, P, solid_out.data()),
+          "sw");
+    }
+    std::cout << "  GPU BC7 solid constant-block (" << bc.backend_name() << "/"
+              << bc.quality_name() << ") passed\n";
+  }
 }
 
 void verify_bc6h_compressor_mode(
@@ -406,6 +509,66 @@ void verify_bc6h_compressor_mode(
   std::cout << "  GPU BC6H (" << bc.backend_name() << "/" << bc.quality_name()
             << ") mean_rel_err=" << mean_rel << '\n';
   require(mean_rel < 0.05, "GPU BC6H mean relative error >= 5%");
+
+  // Constant-block HDR verification: solid 4x4 RGB blocks must reproduce the
+  // exact FP16-rounded input value under the DSL encoder.
+  {
+    static constexpr std::array<std::array<float, 4u>, 4u> kSolidHdr{{
+        {0.0f, 0.0f, 0.0f, 1.0f},
+        {0.0001f, 0.001f, 0.01f, 1.0f},
+        {0.125f, 0.375f, 1.5f, 1.0f},
+        {10.0f, 100.0f, 1000.0f, 1.0f}}};
+    const std::uint32_t bpa = P / 4u;
+    std::vector<float> solid_hdr(static_cast<std::size_t>(P) * P * 4u, 0.0f);
+    for (std::uint32_t by = 0u; by < bpa; ++by) {
+      for (std::uint32_t bx = 0u; bx < bpa; ++bx) {
+        const auto &col = kSolidHdr[(by * bpa + bx) % 4u];
+        for (std::uint32_t py = 0u; py < 4u; ++py) {
+          for (std::uint32_t px = 0u; px < 4u; ++px) {
+            const std::size_t off =
+                (static_cast<std::size_t>(by * 4u + py) * P + bx * 4u + px) * 4u;
+            for (int c = 0; c < 4; ++c) {
+              solid_hdr[off + c] = col[c];
+            }
+          }
+        }
+      }
+    }
+    std::vector<std::uint8_t> solid_out(bc6_bytes, 0u);
+    std::array<VtGpuBcTileJob, 1u> solid_jobs{VtGpuBcTileJob{
+        .float_pixels = solid_hdr.data(),
+        .width = P,
+        .height = P,
+        .physical_tile_size = P,
+        .logical_tile_size = P,
+        .format = VtTileFormat::bc6h,
+        .dst = solid_out.data(),
+        .dst_bytes = bc6_bytes}};
+    require(bc.compress_batch(solid_jobs),
+            "GPU BC6H solid compress_batch failed");
+    const bool is_dsl = bc.backend() == VtGpuBcCompressor::Backend::dsl;
+    if (supports_hw_bc_sampling(device)) {
+      const auto hw_dec = hw_decode_image(device, stream, PixelStorage::BC6,
+                                          P, P, solid_out.data());
+      for (std::size_t i = 0u; i < static_cast<std::size_t>(P) * P; ++i) {
+        const float hv[3]{hw_dec[i].x, hw_dec[i].y, hw_dec[i].z};
+        for (int ch = 0; ch < 3; ++ch) {
+          const float expected = vt_half_bits_to_float(
+              vt_float_to_half_bits(solid_hdr[i * 4u + ch]));
+          const float tol = is_dsl ? 0.0f : std::max(1e-4f, 0.05f * expected);
+          if (!(std::abs(hv[ch] - expected) <= tol)) {
+            std::cerr << "  GPU BC6H solid hw mismatch (px=" << i
+                      << ", ch=" << ch << ", expected=" << expected
+                      << ", got=" << hv[ch] << ", tol=" << tol << ")\n";
+            require(false,
+                    "GPU BC6H constant-block hw decode tolerance exceeded");
+          }
+        }
+      }
+    }
+    std::cout << "  GPU BC6H solid constant-block (" << bc.backend_name() << "/"
+              << bc.quality_name() << ") passed\n";
+  }
 }
 
 [[nodiscard]] std::vector<std::uint8_t> sw_decode_legacy_bc_rgba8(
@@ -1211,8 +1374,7 @@ void test_bc_sampling_all_formats(Device &device, Stream &stream) {
   }
 }
 
-void test_gpu_bc_compressor(Device &device, Stream &stream) {
-  test_bc_sampling_all_formats(device, stream);
+void test_gpu_bc_compressor_only(Device &device, Stream &stream) {
   const std::string_view backend{device.backend_name()};
   std::cout << "[VT BC Test 5] GPU BC1..BC7 compressor on backend: " << backend
             << "...\n";
@@ -1230,8 +1392,9 @@ void test_gpu_bc_compressor(Device &device, Stream &stream) {
   verify_bc7_compressor_mode(device, stream, dsl_bc, P);
   verify_bc6h_compressor_mode(device, stream, dsl_bc, P);
   verify_dsl_legacy_bc_formats(device, stream, dsl_bc, P);
-  require(dsl_bc.tiles_encoded() == 18u,
-          "Expected tiles_encoded == 18 across BC7 + partition + BC6H + BC1/3/4/5");
+  require(dsl_bc.tiles_encoded() == 20u,
+          "Expected tiles_encoded == 20 across BC7 + partition + solid + BC6H + "
+          "solid + BC1/3/4/5");
 
   for (const VtGpuBcQuality q : {VtGpuBcQuality::fast, VtGpuBcQuality::high}) {
     dsl_bc.set_quality(q);
@@ -1239,8 +1402,8 @@ void test_gpu_bc_compressor(Device &device, Stream &stream) {
     verify_bc7_compressor_mode(device, stream, dsl_bc, P);
     verify_bc6h_compressor_mode(device, stream, dsl_bc, P);
   }
-  require(dsl_bc.tiles_encoded() == 38u,
-          "Expected tiles_encoded == 38 after fast and high quality passes");
+  require(dsl_bc.tiles_encoded() == 44u,
+          "Expected tiles_encoded == 44 after fast and high quality passes");
   dsl_bc.set_quality(VtGpuBcQuality::balanced);
 
   if (device.extension<TexCompressExt>() != nullptr) {
@@ -1250,9 +1413,15 @@ void test_gpu_bc_compressor(Device &device, Stream &stream) {
             "Expected force_ext backend to be tex_compress_ext");
     verify_bc7_compressor_mode(device, stream, ext_bc, P);
     verify_bc6h_compressor_mode(device, stream, ext_bc, P);
-    require(ext_bc.tiles_encoded() == 10u,
-            "Expected ext tiles_encoded == 10 across BC7 + partition + BC6H");
+    require(ext_bc.tiles_encoded() == 12u,
+            "Expected ext tiles_encoded == 12 across BC7 + partition + solid + "
+            "BC6H + solid");
   }
+}
+
+void test_gpu_bc_compressor(Device &device, Stream &stream) {
+  test_bc_sampling_all_formats(device, stream);
+  test_gpu_bc_compressor_only(device, stream);
 }
 
 void run_gpu_bc_benchmark(Device &device, Stream &stream) {

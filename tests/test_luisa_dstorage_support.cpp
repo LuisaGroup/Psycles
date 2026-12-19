@@ -147,7 +147,7 @@ bool test_u1_file_slices_and_windows_rewrite(
       {.offset_bytes = 131072u, .size_bytes = 61440u},
   };
 
-  for (bool bypass : {false, true}) {
+  for (bool bypass : {false, false, true}) {
     luisa::vector<luisa::vector<std::byte>> out;
     if (!check(rt.read_file_slices(path, luisa::span{slices}, bypass, out),
                "DStorageRuntime::read_file_slices must succeed")) {
@@ -170,10 +170,12 @@ bool test_u1_file_slices_and_windows_rewrite(
   }
 
   const auto stats_after_reads = rt.stats();
-  if (!check(stats_after_reads.upload_batches >= 2u,
+  if (!check(stats_after_reads.upload_batches >= 3u,
              "U1 upload_batches incremented") ||
       !check(stats_after_reads.file_cache_hits >= 1u,
-             "U1 open-file cache hit on second read")) {
+             "U1 open-file cache hit on second read") ||
+      !check(stats_after_reads.file_cache_misses >= 2u,
+             "U1 open-file cache miss on bypass_os_cache change")) {
     return false;
   }
 
@@ -233,6 +235,113 @@ bool test_u1_file_slices_and_windows_rewrite(
   }
   if (!check(rt.stats().fallbacks >= fallbacks_before + 2u,
              "error fallbacks counter must increment")) {
+    return false;
+  }
+
+  rt.drain_and_evict_all();
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  return true;
+}
+
+bool test_u1_path_alias_eviction_and_bypass_cache(
+    luisa::compute::Device &device,
+    const DeviceFeatureSet &features,
+    const std::string &backend) {
+  if (!features.dstorage_upload || !features.dstorage_host_allocation) {
+    std::cout << "[SKIP] U1 path-alias eviction test: backend reports no DStorage upload\n";
+    return true;
+  }
+
+  const auto path = make_temp_file_path("u1_alias_" + backend);
+  constexpr std::size_t kChunkBytes = 4096u;
+  std::vector<std::byte> initial(kChunkBytes);
+  for (std::size_t i = 0u; i < kChunkBytes; ++i) {
+    initial[i] = static_cast<std::byte>((i * 29u + 7u) & 0xFFu);
+  }
+  {
+    std::ofstream ofs{path, std::ios::binary | std::ios::trunc};
+    if (!check(ofs.is_open(), "create temp U1 alias file")) {
+      return false;
+    }
+    ofs.write(reinterpret_cast<const char *>(initial.data()),
+              static_cast<std::streamsize>(initial.size()));
+    if (!check(ofs.good(), "write temp U1 alias file")) {
+      return false;
+    }
+  }
+
+  DStorageRuntime rt{device, features};
+  // Equivalent, un-normalized path alias: `<dir>/./<filename>`.
+  const auto alias_path = path.parent_path() / "." / path.filename();
+
+  const DStorageFileSliceRequest first_slice[] = {
+      {.offset_bytes = 0u, .size_bytes = kChunkBytes},
+  };
+  luisa::vector<luisa::vector<std::byte>> out_alias;
+  if (!check(rt.read_file_slices(alias_path, luisa::span{first_slice}, false,
+                                 out_alias),
+             "read slice via un-normalized alias path must succeed") ||
+      !check(out_alias.size() == 1u && out_alias[0].size() == kChunkBytes &&
+                 std::memcmp(out_alias[0].data(), initial.data(),
+                             kChunkBytes) == 0,
+             "alias path slice bytes must be bitwise identical")) {
+    return false;
+  }
+
+  // Eviction with the normalized path must also evict the alias cache entry.
+  rt.drain_and_evict(path);
+  std::vector<std::byte> appended(kChunkBytes);
+  for (std::size_t i = 0u; i < kChunkBytes; ++i) {
+    appended[i] = static_cast<std::byte>((i * 61u + 3u) & 0xFFu);
+  }
+  {
+    std::ofstream ofs{path, std::ios::binary | std::ios::app};
+    if (!check(ofs.is_open(), "append to temp U1 alias file")) {
+      return false;
+    }
+    ofs.write(reinterpret_cast<const char *>(appended.data()),
+              static_cast<std::streamsize>(appended.size()));
+    if (!check(ofs.good(), "write appended bytes to temp U1 alias file")) {
+      return false;
+    }
+  }
+
+  // Without path normalization in the cache key, drain_and_evict(path) misses
+  // alias_path and the stale 4096-byte handle fails the range check.
+  const DStorageFileSliceRequest appended_slice[] = {
+      {.offset_bytes = kChunkBytes, .size_bytes = kChunkBytes},
+  };
+  luisa::vector<luisa::vector<std::byte>> out_appended;
+  if (!check(rt.read_file_slices(alias_path, luisa::span{appended_slice},
+                                 false, out_appended),
+             "read appended slice via alias path after drain_and_evict(path)") ||
+      !check(out_appended.size() == 1u &&
+                 out_appended[0].size() == kChunkBytes &&
+                 std::memcmp(out_appended[0].data(), appended.data(),
+                             kChunkBytes) == 0,
+             "appended alias slice bytes must be bitwise identical")) {
+    return false;
+  }
+
+  // `bypass_os_cache` must participate in the open-file cache key.
+  rt.drain_and_evict(path);
+  luisa::vector<luisa::vector<std::byte>> out_cached;
+  if (!check(rt.read_file_slices(path, luisa::span{first_slice}, false,
+                                 out_cached),
+             "read with bypass_os_cache=false must succeed")) {
+    return false;
+  }
+  const auto misses_false = rt.stats().file_cache_misses;
+  luisa::vector<luisa::vector<std::byte>> out_bypass;
+  if (!check(rt.read_file_slices(path, luisa::span{first_slice}, true,
+                                 out_bypass),
+             "read with bypass_os_cache=true must succeed")) {
+    return false;
+  }
+  if (!check(rt.stats().file_cache_misses > misses_false,
+             "bypass_os_cache=true must not reuse handle opened with "
+             "bypass_os_cache=false")) {
     return false;
   }
 
@@ -381,6 +490,63 @@ bool test_d1_download_ring_equivalence(
   return true;
 }
 
+bool test_d1_download_offset_alignment_and_ring_slot_preservation(
+    luisa::compute::Device &device,
+    const DeviceFeatureSet &features) {
+  if (!features.dstorage_download || !features.dstorage_host_allocation) {
+    std::cout << "[SKIP] D1 alignment test: backend reports no DStorage download\n";
+    return true;
+  }
+
+  auto aligned_features = features;
+  aligned_features.dstorage_download_device_offset_alignment = 256u;
+  DStorageRuntime aligned_rt{device, aligned_features};
+
+  auto stream = device.create_stream();
+  auto buf = device.create_buffer<float>(512u);
+  luisa::vector<float> src(512u, 0.0f);
+  for (std::size_t i = 0u; i < src.size(); ++i) {
+    src[i] = static_cast<float>(i) + 0.5f;
+  }
+  stream << buf.copy_from(luisa::span{src}) << luisa::compute::synchronize();
+
+  // offset_bytes == 4, not a multiple of the 256-byte device offset alignment.
+  const auto bad_view = buf.view(1u, 16u);
+  if (!check(bad_view.offset_bytes() == 4u,
+             "bad_view must start at a 4-byte misaligned device offset")) {
+    return false;
+  }
+
+  luisa::vector<float> dst(16u, -1.0f);
+  const auto fallbacks_before = aligned_rt.stats().fallbacks;
+  if (!check(!aligned_rt.download_buffer_floats(stream, bad_view, 16u,
+                                                luisa::span{dst}),
+             "download_buffer_floats must fail closed on misaligned device "
+             "offset")) {
+    return false;
+  }
+  if (!check(aligned_rt.stats().fallbacks > fallbacks_before,
+             "misaligned download_buffer_floats must increment fallbacks")) {
+    return false;
+  }
+
+  DStorageDownloadRing ring{aligned_rt, 64u * sizeof(float)};
+  if (!check(ring.ready(), "aligned DStorageDownloadRing must initialize")) {
+    return false;
+  }
+  const auto slot_before = ring.next_slot_index();
+  if (!check(!ring.enqueue_chunk(stream, bad_view, 16u, dst.data()),
+             "ring.enqueue_chunk must fail closed on misaligned device "
+             "offset")) {
+    return false;
+  }
+  if (!check(ring.next_slot_index() == slot_before,
+             "failed ring.enqueue_chunk must preserve _next_slot")) {
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -405,8 +571,10 @@ int main(int argc, char **argv) {
   bool ok = true;
   ok &= test_capability_gating_and_fail_closed(device);
   ok &= test_u1_file_slices_and_windows_rewrite(device, features, backend);
+  ok &= test_u1_path_alias_eviction_and_bypass_cache(device, features, backend);
   ok &= test_u2_large_buffer_upload_equivalence(device, features);
   ok &= test_d1_download_ring_equivalence(device, features);
+  ok &= test_d1_download_offset_alignment_and_ring_slot_preservation(device, features);
 
   if (!ok) {
     std::cerr << "[FAIL] test_luisa_dstorage_support failed on " << backend << "\n";

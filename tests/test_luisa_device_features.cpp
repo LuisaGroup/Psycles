@@ -17,6 +17,7 @@
 #include <psycles/luisa/device_features.h>
 #include <psycles/luisa/engine_config.h>
 
+#include <luisa/runtime/command_list.h>
 #include <luisa/runtime/context.h>
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/rhi/cuda_capabilities.h>
@@ -673,6 +674,61 @@ void test_extension_capability_conjunctions() {
   }
 }
 
+void test_stream_mem_op_atomic_requires_stream_mem_op() {
+  // Inconsistent synthetic probe: `stream_mem_op_atomic` is advertised even
+  // though the prerequisite basic `stream_mem_op` is not. Both the resolver
+  // and the host-branch command helpers must fail closed.
+  DeviceFeatureProbeInputs in{};
+  luisa::compute::CudaCapabilities caps{};
+  caps.compute_capability = 89u;
+  caps.driver_version = 13050;
+  caps.nvrtc_version = 13050;
+  caps.stream_mem_op = false;
+  caps.stream_mem_op_atomic = true;
+  in.cuda_caps = caps;
+  in.execution_policy = make_gpu_policy(32u);
+  in.warp_size = 32u;
+  in.has_pinned_memory_ext = true;
+  in.has_tex_compress_ext = true;
+
+  const auto resolved = resolve_device_features(in, all_on_overrides());
+  expect(!resolved.probed_stream_mem_op,
+         "inconsistent probe: probed_stream_mem_op must stay false");
+  expect(!resolved.stream_mem_op,
+         "inconsistent probe: stream_mem_op must stay false");
+  expect(!resolved.probed_stream_mem_op_atomic &&
+             !resolved.stream_mem_op_atomic,
+         "stream_mem_op_atomic must fail closed when stream_mem_op is "
+         "unsupported");
+
+  auto cmd = luisa::compute::CommandList::create(1u);
+  const CounterWriteSlot slot{1u, 0u, 42u};
+  expect(!try_append_cuda_write_u32_slots(cmd, resolved,
+                                          luisa::span{&slot, 1u}),
+         "try_append_cuda_write_u32_slots must fail closed when "
+         "stream_mem_op is unsupported");
+  expect(!try_append_cuda_atomic_add_u32(cmd, resolved,
+                                         luisa::span{&slot, 1u}),
+         "try_append_cuda_atomic_add_u32 must fail closed when "
+         "stream_mem_op is unsupported");
+
+  // Defensive guard: an active atomic bit without basic stream memory ops
+  // must return false instead of aborting or appending a CUDA-only command.
+  DeviceFeatureSet half_broken{};
+  half_broken.probed_stream_mem_op = false;
+  half_broken.stream_mem_op = false;
+  half_broken.probed_stream_mem_op_atomic = true;
+  half_broken.stream_mem_op_atomic = true;
+  expect(!try_append_cuda_write_u32_slots(cmd, half_broken,
+                                          luisa::span{&slot, 1u}),
+         "try_append_cuda_write_u32_slots must fail closed without aborting "
+         "when stream_mem_op is false");
+  expect(!try_append_cuda_atomic_add_u32(cmd, half_broken,
+                                         luisa::span{&slot, 1u}),
+         "try_append_cuda_atomic_add_u32 must fail closed without aborting "
+         "when stream_mem_op is false");
+}
+
 void test_format_device_features() {
   CudaTierProbeOptions options{};
   options.compute_capability = 90u;
@@ -865,6 +921,7 @@ int main(int argc, char **argv) {
     test_cuda_old_driver_13000();
     test_cuda_old_driver_11080();
     test_extension_capability_conjunctions();
+    test_stream_mem_op_atomic_requires_stream_mem_op();
     test_format_device_features();
     test_default_tuning_overrides();
     test_scoped_guard();

@@ -164,6 +164,11 @@ private:
   [[nodiscard]] bool ensure_file_host_memory_locked(std::size_t bytes) noexcept;
   [[nodiscard]] bool ensure_download_host_memory_locked(std::size_t bytes) noexcept;
 
+  struct CachedOpenFile {
+    luisa::compute::DStorageFile file;
+    bool bypass_os_cache{false};
+  };
+
   luisa::compute::Device _device;
   DeviceFeatureSet _features{};
 
@@ -174,7 +179,7 @@ private:
   luisa::compute::Event _download_event;
   bool _download_event_attempted{false};
 
-  std::unordered_map<std::string, luisa::compute::DStorageFile> _open_files;
+  std::unordered_map<std::string, CachedOpenFile> _open_files;
   std::optional<luisa::compute::DStorageHostMemory> _file_read_host_mem;
   std::optional<luisa::compute::DStorageHostMemory> _upload_host_mem;
   std::optional<luisa::compute::DStorageHostMemory> _download_host_mem;
@@ -239,6 +244,7 @@ private:
   std::optional<luisa::compute::DStorageHostMemory> _slots[kSlotCount];
   PendingSlot _pending[kSlotCount]{};
   std::size_t _next_slot{0u};
+  bool _stream_error_latched{false};
   bool _ready{false};
 };
 

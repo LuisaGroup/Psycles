@@ -753,7 +753,7 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_fallback_parity
                 LIBRARIES
-                    Psycles::luisa)
+                    Psycles::engine)
 
             psycles_add_luisa_backend_test(
                 TARGET

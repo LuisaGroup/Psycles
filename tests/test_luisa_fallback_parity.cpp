@@ -11,13 +11,30 @@
 //   3. maybe_prefetch_l2 off vs on bitwise-identical kernel output.
 //   4. CUDA stream memory ops (write / atomic add) vs tiny clear kernel exact
 //      counter state equivalence and non-CUDA fail-closed behavior.
+//   5. Production background importance baking honors the scene's resolved
+//      device_features.shader_sin_2pi through the compiled world shader.
+//      `psycles_luisa` is a static library linked into both this executable
+//      and psycles_engine.dll, so each module has its own
+//      `g_active_device_features` TLS slot; a recording-time guard installed
+//      here only affects locally recorded DSL. The ground-truth distribution
+//      is therefore baked by a local Kernel2D Gabor probe under explicit
+//      feature guards and compared against the production distribution.
 //
 // Run with: test_luisa_fallback_parity cuda | dx | vk
 
+#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/cycles_svm_types.h>
+#include <psycles/compiler/shader_program.h>
+#include <psycles/contract/scene.h>
+#include <psycles/luisa/background_sampling.h>
 #include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/luisa/cycles_gabor.h>
 #include <psycles/luisa/device_feature_dsl.h>
 #include <psycles/luisa/device_features.h>
+#include <psycles/sampling/background_distribution.h>
 
+#include "path_tracer_environment.h"
+#include "path_tracer_internal.h"
 #include "warp_append_task_queue.h"
 
 #include <luisa/luisa-compute.h>
@@ -31,14 +48,18 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using namespace luisa::compute;
 using namespace psycles::luisa_backend;
+namespace lb_detail = psycles::luisa_backend::detail;
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr std::uint32_t kSentinel = 0xffffffffu;
@@ -647,6 +668,364 @@ void test_stream_mem_op(Device &device, Stream &stream,
   }
 }
 
+// ---------------------------------------------------------------------------
+// 5. Background importance baking uses resolved device features
+// ---------------------------------------------------------------------------
+
+constexpr std::uint32_t kBackgroundImportanceMapWidth = 4u;
+constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
+
+// World shader: Background.Color * (|Gabor.Value| + 0.1) * 4.
+//
+// The 2D Gabor kernel evaluates
+// `cycles_fast_math::sine_cosine_cycles(dot(position, frequency_vector))`
+// (src/luisa/cycles_gabor.cpp) with turn counts up to ~1000 when
+// Frequency = 1000. The portable fallback records `sin(turns * float(2*pi))`
+// through the native SFU fast-math path (`FMUL 2*pi`, `FMUL.RZ 1/(2*pi)`,
+// `MUFU.SIN/COS`), whose FP32 `2*pi` multiplication and round-toward-zero
+// scaling shift the reduced turn count by up to one ULP (~1e-4 turns at
+// 500-1000 turns). CUDA 13.5 `sincos_2pi(turns)` feeds the turn count straight
+// to `MUFU.SIN/COS`, so the two paths produce a clear, measurable difference
+// in `Gabor.Value`. (`Intensity` = |phasor| / norm cancels most of that
+// difference at these sample points, so the probe uses |Value| instead.)
+//
+// `setup_cycles_svm_background_shader_data` binds Geometry.Incoming to the
+// negated equirectangular background ray direction produced by
+// `background_sampling::equirectangular_to_direction`, which itself goes
+// through `cycles_fast_math::sine_cosine_cycles(u)`.
+[[nodiscard]] psycles::contract::ShaderGraph
+make_background_importance_probe_shader() {
+  using namespace psycles::contract;
+  using namespace psycles::compiler;
+  ShaderGraph graph;
+  const auto geometry =
+      graph.add_node(node_type::geometry, "Background incoming");
+  const auto gabor =
+      graph.add_node(node_type::gabor_texture, "Gabor importance probe");
+  const auto absolute =
+      graph.add_node(node_type::math, "Absolute Gabor value");
+  const auto biased =
+      graph.add_node(node_type::math, "Bias Gabor value");
+  const auto scaled =
+      graph.add_node(node_type::math, "Scale Gabor probe");
+  const auto background =
+      graph.add_node(node_type::background, "Importance probe background");
+  const auto configured =
+      graph.connect({.node = geometry, .socket = "Incoming"},
+                    gabor, "Vector") &&
+      graph.set_property(gabor, "Type", SocketValue::string("2D")) &&
+      graph.set_input(
+          gabor, "Scale", SocketValue::floating(5.0f)) &&
+      graph.set_input(
+          gabor, "Frequency", SocketValue::floating(1000.0f)) &&
+      graph.set_input(
+          gabor, "Anisotropy", SocketValue::floating(1.0f)) &&
+      graph.set_input(
+          gabor, "Orientation 2D",
+          SocketValue::floating(0.7853981633974483f)) &&
+      graph.connect({.node = gabor, .socket = "Value"},
+                    absolute, "A") &&
+      graph.set_property(
+          absolute, "Operation", SocketValue::string("ABSOLUTE")) &&
+      graph.connect({.node = absolute, .socket = "Value"},
+                    biased, "A") &&
+      graph.set_property(
+          biased, "Operation", SocketValue::string("ADD")) &&
+      graph.set_input(
+          biased, "B", SocketValue::floating(0.1f)) &&
+      graph.connect({.node = biased, .socket = "Value"},
+                    scaled, "A") &&
+      graph.set_property(
+          scaled, "Operation", SocketValue::string("MULTIPLY")) &&
+      graph.set_input(
+          scaled, "B", SocketValue::floating(4.0f)) &&
+      graph.set_input(
+          background, "Color", SocketValue::color({1.0f, 1.0f, 1.0f})) &&
+      graph.connect({.node = scaled, .socket = "Value"},
+                    background, "Strength");
+  if (!configured) {
+    fail("background_importance: failed to configure probe shader graph");
+  }
+  graph.set_root(
+      ShaderDomain::surface,
+      OutputRef{.node = background, .socket = "Closure"});
+  return graph;
+}
+
+[[nodiscard]] psycles::contract::SceneSnapshot
+make_background_importance_scene() {
+  using namespace psycles::contract;
+  using namespace psycles::compiler;
+  constexpr MaterialId material_id{1u};
+  constexpr CameraId camera_id{2u};
+  SceneSnapshot snapshot;
+  snapshot.revision = 1u;
+  auto shader = make_background_importance_probe_shader();
+  const ShaderCompiler compiler{make_core_node_registry()};
+  const auto compilation = compiler.compile(shader);
+  if (!compilation.ok()) {
+    const auto diagnostic =
+        compilation.diagnostics.empty()
+            ? std::string{"source graph validation failed"}
+            : compilation.diagnostics.front().message;
+    fail("background_importance: ShaderGraph did not compile: " +
+         diagnostic);
+  }
+  snapshot.materials.emplace(
+      material_id,
+      MaterialDesc{
+          .name = "Background importance probe",
+          .shader = std::move(shader)});
+  snapshot.world_shader = material_id;
+  snapshot.world_sampling = WorldSampling::automatic;
+  CameraDesc camera;
+  camera.name = "Camera";
+  camera.projection = CameraProjection::perspective;
+  snapshot.cameras.emplace(camera_id, std::move(camera));
+  snapshot.active_camera = camera_id;
+  return snapshot;
+}
+
+[[nodiscard]] std::shared_ptr<psycles::luisa_backend::detail::LuisaSceneData>
+compile_background_importance_scene(
+    Device &device, const psycles::contract::SceneSnapshot &snapshot,
+    FeatureToggle sin_2pi_toggle, std::string_view label) {
+  LuisaPathTracerOptions options{};
+  options.tuning.device_features.shader_sin_2pi = sin_2pi_toggle;
+  options.tuning.native_sfu_fast_math = true;
+  LuisaPathTracerBackend backend{
+      luisa::compute::Device{device.impl_shared()}, std::move(options)};
+  auto compilation = backend.compile_scene(snapshot);
+  if (!compilation.ok()) {
+    const auto diagnostic =
+        compilation.diagnostics.empty()
+            ? std::string{"unknown diagnostic"}
+            : compilation.diagnostics.front().message;
+    fail(std::string{label} + ": compile_scene failed: " + diagnostic);
+  }
+  const auto *compiled =
+      dynamic_cast<const lb_detail::LuisaCompiledScene *>(
+          compilation.scene.get());
+  if (compiled == nullptr || !compiled->data()) {
+    fail(std::string{label} +
+         ": compile_scene did not produce a LuisaCompiledScene");
+  }
+  auto data = compiled->data();
+  // 4x2 map = 8 pixel centers at varied (u, v) so no single accidental zero
+  // can hide the probe difference. The production distribution builder owns
+  // the actual compilation of the importance kernel.
+  data->background_map_width = kBackgroundImportanceMapWidth;
+  data->background_map_height = kBackgroundImportanceMapHeight;
+  data->background_map_weight = 1.0f;
+  return data;
+}
+
+struct DistributionReadback {
+  std::vector<luisa::float2> conditional;
+  std::vector<luisa::float2> marginal;
+};
+
+// Ground-truth background distribution for the Gabor importance probe,
+// recorded locally in this executable. `psycles_luisa` is a static library
+// linked into both the test binary and psycles_engine.dll, so each module owns
+// a separate `g_active_device_features` TLS slot; `ScopedDeviceFeaturesGuard`
+// here only affects the DSL recorded inside this function.
+[[nodiscard]] DistributionReadback run_gabor_reference_distribution(
+    Device &device, Stream &stream, const DeviceFeatureSet &features) {
+  cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
+  ScopedDeviceFeaturesGuard features_guard{features};
+  constexpr auto pixel_count =
+      static_cast<std::size_t>(kBackgroundImportanceMapWidth) *
+      kBackgroundImportanceMapHeight;
+  Kernel2D kernel = [](BufferFloat4 output) noexcept {
+    const auto coordinate = dispatch_id().xy();
+    const auto u = (cast<float>(coordinate.x) + 0.5f) /
+                   float(kBackgroundImportanceMapWidth);
+    const auto v = (cast<float>(coordinate.y) + 0.5f) /
+                   float(kBackgroundImportanceMapHeight);
+    const auto direction =
+        background_sampling::equirectangular_to_direction(u, v);
+    const auto incoming = -direction;
+    const auto gabor = cycles_gabor::evaluate(
+        luisa::compute::UInt{static_cast<std::uint32_t>(
+            psycles::compiler::cycles_svm::NODE_GABOR_TYPE_2D)},
+        incoming,
+        luisa::compute::make_float3(
+            1.4142135623730951f, 1.4142135623730951f, 0.0f),
+        5.0f, 1000.0f, 1.0f, 0.7853981633974483f);
+    const auto strength =
+        (luisa::compute::abs(gabor.x) + 0.1f) * 4.0f;
+    output.write(
+        coordinate.y * kBackgroundImportanceMapWidth + coordinate.x,
+        luisa::compute::make_float4(
+            strength, strength, strength, 1.0f));
+  };
+  auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
+  if (!shader) {
+    fail("background_importance: local Gabor reference shader must compile");
+  }
+  auto output_buffer = device.create_buffer<luisa::float4>(pixel_count);
+  std::vector<luisa::float4> readback(pixel_count, luisa::float4{});
+  stream << shader(output_buffer)
+                .dispatch(kBackgroundImportanceMapWidth,
+                          kBackgroundImportanceMapHeight)
+         << output_buffer.copy_to(luisa::span{readback})
+         << synchronize();
+  std::vector<psycles::Vec3f> radiance{};
+  radiance.reserve(readback.size());
+  for (const auto value : readback) {
+    radiance.emplace_back(value.x, value.y, value.z);
+  }
+  const auto distribution =
+      psycles::sampling::build_cycles_background_map_distribution(
+          radiance, kBackgroundImportanceMapWidth,
+          kBackgroundImportanceMapHeight);
+  expect(distribution.valid(),
+         "background_importance: Gabor reference distribution must be valid");
+  DistributionReadback result{
+      .conditional = std::vector<luisa::float2>{},
+      .marginal = std::vector<luisa::float2>{}};
+  result.conditional.reserve(distribution.conditional.size());
+  for (const auto entry : distribution.conditional) {
+    result.conditional.emplace_back(entry.function, entry.cumulative);
+  }
+  result.marginal.reserve(distribution.marginal.size());
+  for (const auto entry : distribution.marginal) {
+    result.marginal.emplace_back(entry.function, entry.cumulative);
+  }
+  return result;
+}
+
+void test_background_importance_uses_device_features(
+    Device &device, Stream &stream,
+    const DeviceFeatureSet &off_features,
+    const DeviceFeatureSet &on_features, std::string_view backend) {
+  const auto snapshot = make_background_importance_scene();
+  const auto data_off = compile_background_importance_scene(
+      device, snapshot, FeatureToggle::Off,
+      std::string{backend} + " background_importance/off");
+  const auto data_on = compile_background_importance_scene(
+      device, snapshot, FeatureToggle::On,
+      std::string{backend} + " background_importance/on");
+
+  expect(!data_off->device_features.shader_sin_2pi,
+         std::string{backend} +
+             ": Off override must resolve shader_sin_2pi=false");
+  expect(data_on->device_features.shader_sin_2pi ==
+             on_features.shader_sin_2pi,
+         std::string{backend} +
+             ": On override must match the probed feature policy");
+  expect(data_off->cycles_background_shader_id != ~std::uint32_t{0u} &&
+             data_on->cycles_background_shader_id != ~std::uint32_t{0u},
+         std::string{backend} +
+             ": world shader must be installed as the background closure");
+
+  lb_detail::RenderKernelParameters parameters{};
+  parameters.full_width = 1u;
+  parameters.full_height = 1u;
+  parameters.camera_transform =
+      parameters.camera_inverse_transform = luisa::make_float4x4(1.0f);
+
+  const auto read_distribution =
+      [&](const std::shared_ptr<lb_detail::LuisaSceneData> &data) {
+        auto distribution =
+            lb_detail::build_background_sampling_distribution(
+                data, stream, parameters);
+        expect(distribution != nullptr,
+               std::string{backend} +
+                   ": build_background_sampling_distribution returned null");
+        DistributionReadback result{
+            .conditional = std::vector<luisa::float2>(
+                static_cast<std::size_t>(
+                    kBackgroundImportanceMapWidth + 1u) *
+                kBackgroundImportanceMapHeight),
+            .marginal = std::vector<luisa::float2>(
+                static_cast<std::size_t>(
+                    kBackgroundImportanceMapHeight) + 1u)};
+        stream << distribution->conditional
+                      .copy_to(luisa::span{result.conditional})
+               << distribution->marginal
+                      .copy_to(luisa::span{result.marginal})
+               << synchronize();
+        return result;
+      };
+  const auto max_diff = [](const std::vector<luisa::float2> &lhs,
+                           const std::vector<luisa::float2> &rhs) {
+    expect(lhs.size() == rhs.size(),
+           "background_importance: readback size mismatch");
+    auto result = 0.0f;
+    for (auto i = std::size_t{0u}; i < lhs.size(); ++i) {
+      result = std::max(result, std::abs(lhs[i].x - rhs[i].x));
+      result = std::max(result, std::abs(lhs[i].y - rhs[i].y));
+    }
+    return result;
+  };
+
+  const auto off = read_distribution(data_off);
+  const auto on = read_distribution(data_on);
+  const auto ref_off =
+      run_gabor_reference_distribution(device, stream, off_features);
+  const auto ref_on =
+      run_gabor_reference_distribution(device, stream, on_features);
+  expect(std::isfinite(off.marginal[2u].x) && off.marginal[2u].x > 0.0f,
+         std::string{backend} +
+             ": portable background importance probe must stay positive and "
+             "finite");
+  expect(std::isfinite(on.marginal[2u].x) && on.marginal[2u].x > 0.0f,
+         std::string{backend} +
+             ": background importance probe must stay positive and finite");
+
+  // The production distribution is recorded inside psycles_engine.dll; with
+  // shader_sin_2pi off it must reproduce the local portable Gabor reference.
+  expect(max_diff(off.conditional, ref_off.conditional) < 1.0e-5f &&
+             max_diff(off.marginal, ref_off.marginal) < 1.0e-5f,
+         std::string{backend} +
+             ": portable background importance must match the local Gabor "
+             "reference distribution");
+
+  if (on_features.shader_sin_2pi) {
+    const auto ref_vs_off = max_diff(ref_on.conditional, ref_off.conditional);
+    const auto on_vs_off = max_diff(on.conditional, off.conditional);
+    const auto on_vs_ref = max_diff(on.conditional, ref_on.conditional);
+    std::cout << "background_importance[" << backend
+              << "] marginal_off=" << off.marginal[2u].x
+              << " marginal_on=" << on.marginal[2u].x
+              << " ref_vs_off=" << ref_vs_off
+              << " on_vs_off=" << on_vs_off
+              << " on_vs_ref=" << on_vs_ref << std::endl;
+
+    // Sanity check: the local Gabor probe must actually distinguish the
+    // sincos_2pi path from the portable sin(2*pi*x) path.
+    expect(ref_vs_off > 1.0e-4f,
+           std::string{backend} +
+               ": Gabor background probe must distinguish sincos_2pi from "
+               "portable sin(2*pi*x)");
+    // build_background_sampling_distribution must record the importance
+    // kernel under data->device_features; otherwise `on` stays on the
+    // portable path and matches `off` instead of `ref_on`.
+    expect(on_vs_off > 1.0e-4f && on_vs_ref < 1.0e-5f,
+           std::string{backend} +
+               ": background importance must match the sincos_2pi reference "
+               "when enabled");
+  } else {
+    // CUDA < 13.5 and non-CUDA backends: the probe stays false even with On,
+    // so both the production and reference distributions must stay on the
+    // portable fallback path.
+    std::cout << "background_importance[" << backend
+              << "] marginal_off=" << off.marginal[2u].x
+              << " marginal_on=" << on.marginal[2u].x
+              << " (portable fallback)" << std::endl;
+    expect(max_diff(on.conditional, off.conditional) == 0.0f &&
+               max_diff(on.marginal, off.marginal) == 0.0f,
+           std::string{backend} +
+               ": background importance fallback must match the portable path");
+    expect(max_diff(ref_on.conditional, ref_off.conditional) == 0.0f &&
+               max_diff(ref_on.marginal, ref_off.marginal) == 0.0f,
+           std::string{backend} +
+               ": Gabor reference fallback must match the portable path");
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -670,6 +1049,8 @@ int main(int argc, char **argv) {
     test_warp_aggregation(device, stream, backend);
     test_prefetch_l2(device, stream, off_features, on_features, backend);
     test_stream_mem_op(device, stream, off_features, on_features, backend);
+    test_background_importance_uses_device_features(
+        device, stream, off_features, on_features, backend);
 
     std::cout << "test_luisa_fallback_parity PASS (" << backend << ")"
               << std::endl;
