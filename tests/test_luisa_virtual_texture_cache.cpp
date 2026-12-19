@@ -90,6 +90,11 @@ void test_victim_selection() {
   static_assert(!vt_sync_needs_source_hints(true, 120u, true, true, 99u, 0u));
   static_assert(vt_sync_needs_source_hints(true, 1u, true, false, 0u, 1u));
   static_assert(!vt_sync_needs_source_hints(false, 1u, false, false, 4u, 17u));
+  static_assert(vt_rank_workers(131071u, 8u, nullptr) == 1u);
+  static_assert(vt_rank_workers(131072u, 8u, nullptr) == 2u);
+  static_assert(vt_rank_workers(524288u, 3u, nullptr) == 3u);
+  static_assert(vt_rank_workers(524288u, 16u, nullptr) == 4u);
+  static_assert(vt_rank_workers(524288u, 16u, "0") == 1u);
   using Slot = VtVictimSelection::Slot;
   using Key = std::array<std::uint64_t, 6>;
   // Independent full sort. Vary the final budget after collecting candidates
@@ -109,7 +114,8 @@ void test_victim_selection() {
     return (state >> 8u) % n;
   };
   VtVictimSelection selection;
-  std::vector<std::uint32_t> chosen, expected;
+  std::array<VtVictimSelection, 4> parts;
+  std::vector<std::uint32_t> chosen, merged, expected;
   std::vector<Slot> candidates;
   std::vector<Slot *> hot;
   for (auto batch = 0u; batch < 2048u; ++batch) {
@@ -138,6 +144,12 @@ void test_victim_selection() {
             "VT safe or total victim count");
     auto promote = [aux](auto slot) { return !aux && slot % 3u == 1u; };
     selection.choose(chosen, budget, cap, 5u, aux, promote);
+    for (auto &part : parts) { part.begin_range(upper, cap, 5u); }
+    for (const auto &slot : candidates) { parts[slot.slot * parts.size() / cap].add<true>(slot); }
+    for (std::size_t i = 1u; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
+    require(parts[0].safe_count() == safe && parts[0].count() == candidates.size(),
+            "VT parallel classification changed the admission budget");
+    parts[0].choose(merged, budget, cap, 5u, aux, promote);
     if (!aux) {
       for (auto &v : candidates) {
         if (v.tier >= 2u && v.hotness >= 3u && v.last_hit_wf >= 3u) { hot.push_back(&v); }
@@ -157,7 +169,40 @@ void test_victim_selection() {
     for (auto i = 0u; i < candidates.size() && i < budget; ++i) { expected.push_back(candidates[i].slot); }
     std::sort(chosen.begin(), chosen.end());
     std::sort(expected.begin(), expected.end());
-    require(chosen == expected, "VT admission selected different victims");
+    std::sort(merged.begin(), merged.end());
+    require(chosen == expected && merged == expected, "VT admission selected different victims");
+  }
+
+  // Spill in any range, including after earlier ranges used compact keys.
+  // Large capacity does not require physically allocating the entire pool.
+  constexpr auto largest = std::numeric_limits<std::uint64_t>::max();
+  for (auto wave : std::array<std::uint64_t, 4>{0u, 1023u, 1ull << 31u, largest}) {
+    for (auto spill = 0u; spill < 5u; ++spill) {
+      const auto cap = spill == 4u ? UINT32_MAX : 13u;
+      for (auto &part : parts) { part.begin_range(12u, cap, wave); }
+      selection.begin_batch(12u);
+      for (std::uint32_t i = 0; i < 12u; ++i) {
+        const auto r = i / 3u;
+        const auto slot = i == 11u ? cap - 1u : i;
+        Slot v{slot, 1u, i % 2u ? 32u : 0u, i % 5u, wave, largest - i};
+        if (r == spill && i % 3u == 1u) {
+          if (spill == 1u) { v.hotness = 64u; }
+          else if (spill == 2u) { v.last_hit_wf = largest; }
+          else { v.initial_demand = UINT32_MAX; }
+        }
+        selection.add(v);
+        parts[r].add<true>(v);
+      }
+      for (std::size_t i = 1; i < parts.size(); ++i) { parts[0].append_range(parts[i]); }
+      for (auto n = 1u; n <= 12u; ++n) {
+        const auto never = [](auto) { return false; };
+        selection.choose(chosen, n, cap, wave, true, never);
+        parts[0].choose(merged, n, cap, wave, true, never);
+        std::sort(chosen.begin(), chosen.end());
+        std::sort(merged.begin(), merged.end());
+        require(chosen == merged, "VT compact keys lost bits or changed a cold victim on spill");
+      }
+    }
   }
 }
 
@@ -166,6 +211,14 @@ void test_auxiliary_demand_pairs() {
               vt_aux_pair_words(4096u, "0") == 0u &&
               vt_aux_pair_words(4096u, "1") == 129u,
           "Auxiliary demand scratch must fit the original allocation");
+  constexpr auto large = 1u << 20u;
+  require(vt_aux_pair_words(large - 1u, nullptr) == 0u &&
+              vt_aux_pair_words(large, nullptr) == 32769u &&
+              vt_aux_pair_words(large, "auto") == vt_aux_pair_words(large, "1") &&
+              vt_aux_pair_words(large, "0") == 0u &&
+              vt_aux_pair_words(large, "invalid") == 0u &&
+              vt_aux_pair_words(UINT32_MAX, nullptr) < UINT32_MAX / 16u,
+          "Auxiliary demand automatic readback threshold or override changed");
   VtAuxPairs scratch;
   using Entry = std::pair<std::uint32_t, std::uint32_t>;
   // GPU appends can arrive in any order. Include a secondary-only miss
@@ -525,6 +578,118 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
               stats.find("\"aux_pair_pages\":1,") != std::string::npos,
           "auxiliary retry lost counts or retained stale pairs");
   std::cout << "[PASS] VT auxiliary readback, overflow recovery, exact fit and empty batch\n";
+}
+
+// A page can occupy a different atlas slot after a cache miss. Moving it
+// must not change a material's transparency threshold. Exercise both axes
+// around interpolation boundaries using two distinct images with the same
+// texels in the sampled footprint.
+void test_linear_slot_invariance(Device &device, Stream &stream) {
+  using namespace compiler::cycles_svm;
+  constexpr std::uint32_t size = 128u;
+  std::vector<float> pixels(size * size * 4u);
+  for (std::uint32_t y = 0; y < size; ++y) {
+    for (std::uint32_t x = 0; x < size; ++x) {
+      const auto p = (y * size + x) * 4u;
+      pixels[p] = static_cast<float>(x & 1u);
+      pixels[p + 1u] = static_cast<float>(y & 1u);
+      pixels[p + 3u] = 1.0f;
+    }
+  }
+  const auto a = encode_exr_rgba32f(size, size, pixels);
+  pixels[(size * (size / 2u) + 3u) * 4u + 2u] = 1.0f;
+  const auto b = encode_exr_rgba32f(size, size, pixels);
+  const auto info = probe_scene_image_info(a, "first.exr");
+  require(info.has_value(), "Slot test failed to probe EXR");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "first.exr", .encoded_data = a,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info},
+      {.id = ImageId{2u}, .name = "second.exr", .encoded_data = b,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::data,
+       .probed = *info}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
+      {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
+  std::vector<CyclesSvmImageBindingGpu> bindings;
+  for (std::uint32_t i = 0; i < 2u; ++i) {
+    bindings.push_back(make_cycles_svm_image_binding(i, handles[i].interpolation, handles[i].extension));
+  }
+  LuisaVirtualTextureCacheOptions options{
+      .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u};
+  auto vt = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
+  // Independent reference: an ordinary unpaged copy of the first image.
+  const auto decoded = decode_scene_image(a, "first.exr");
+  require(decoded.has_value(), "Slot test failed to decode EXR");
+  auto reference = device.create_image<float>(PixelStorage::FLOAT4, size, size);
+  auto direct_heap = device.create_bindless_array(8u);
+  direct_heap.emplace_on_update(0u, reference, Sampler::linear_point_repeat());
+  stream << reference.copy_from(decoded->float_pixels.data()) << direct_heap.update();
+  // Include exponent transitions caused by a border translation and
+  // footprints on both sides of the logical page boundaries.
+  constexpr std::array starts{0u, 4u, 8u, 12u, 14u, 28u, 30u, 54u, 56u, 62u, 110u, 126u};
+  constexpr std::uint32_t n = 256u * 32u * starts.size();
+  std::vector<luisa::float2> uv;
+  uv.reserve(n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const auto x = static_cast<float>(starts[i / (256u * 32u)]);
+    const auto t = (static_cast<float>(i / 32u % 256u) + 0.5f) / 256.0f +
+                   (static_cast<float>(i % 32u) - 16.0f) * 0x1p-20f;
+    uv.push_back(luisa::make_float2((x + 0.5f + t) / size, (x + 0.5f + t) / size));
+  }
+  auto coords = device.create_buffer<luisa::float2>(n);
+  auto results = device.create_buffer<luisa::float4>(2u * n);
+  auto misses = device.create_buffer<luisa::uint>(1u);
+  auto sample = device.compile<1>(
+      [&](BufferVar<luisa::float2> uvs, BufferVar<luisa::float4> values,
+          BufferVar<luisa::uint> count) noexcept {
+        const auto i = dispatch_x();
+        const auto pos = uvs.read(i);
+        UInt ma = vt_invalid_page;
+        UInt mb = vt_invalid_page;
+        const auto ca = vt->sample_2d_const(0, pos, &ma);
+        const auto cb = vt->sample_2d_const(1, pos, &mb);
+        $if((ma != vt_invalid_page) | (mb != vt_invalid_page)) {
+          count.atomic(0u).fetch_add(1u);
+        };
+        const auto actual = sample_cycles_texture_2d(
+            direct_heap, 0u, pos, cycles_svm_image_sampling_family(handles[0].interpolation),
+            cycles_svm_image_sampling_extension(handles[0].extension));
+        values.write(i, make_float4(ca.x, ca.y, cb.x, cb.y));
+        values.write(i + n, actual);
+      });
+  stream << coords.copy_from(luisa::span{uv});
+  std::uint32_t pending = n;
+  const std::uint32_t zero = 0u;
+  for (unsigned attempt = 0; attempt < 4u && pending; ++attempt) {
+    stream << misses.copy_from(&zero) << sample(coords, results, misses).dispatch(n)
+           << misses.copy_to(&pending) << synchronize();
+    if (pending) { vt->service_bitset_misses(stream); }
+  }
+  require(!pending && vt->stats().tiles_loaded >= 2u, "Slot test needs two resident pages");
+  std::vector<luisa::float4> samples(2u * n);
+  stream << results.copy_to(luisa::span{samples}) << synchronize();
+  std::size_t changed = 0u, crossed = 0u;
+  bool low = false, high = false;
+  std::size_t disagree = 0u, flips = 0u;
+  float peak = 0.f;
+  for (std::size_t i = 0u; i < n; ++i) {
+    const auto v = samples[i];
+    const auto ref = samples[n + i];
+    const auto diff = std::max(std::abs(v.x - ref.x), std::abs(v.y - ref.y));
+    disagree += diff > 2.e-6f;
+    flips += (v.x < 0.5f) != (ref.x < 0.5f) || (v.y < 0.5f) != (ref.y < 0.5f);
+    peak = std::max(peak, diff);
+    changed += v.x != v.z || v.y != v.w;
+    crossed += (v.x < 0.5f) != (v.z < 0.5f) || (v.y < 0.5f) != (v.w < 0.5f);
+    low |= v.x < 0.25f;
+    high |= v.x > 0.75f;
+  }
+  std::cout << "VT slot changes=" << changed << " threshold crossings=" << crossed << '\n';
+  std::cout << "VT direct mismatches=" << disagree << " threshold crossings=" << flips
+            << " max=" << peak << " samples=" << n << '\n';
+  require(low && high && changed == 0u, "Linear VT sampling depends on atlas placement");
+  require(disagree == 0u && flips == 0u, "Linear VT weights differ from the direct sampler");
 }
 
 void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
@@ -4137,6 +4302,10 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running Psycles VT tests on backend: " << backend << '\n';
 
+    if (filter == "test_slot") {
+      test_linear_slot_invariance(device, stream);
+      return EXIT_SUCCESS;
+    }
     if (filter == "test_aux") {
       test_auxiliary_demand_overflow(device, stream);
       return EXIT_SUCCESS;
@@ -4180,6 +4349,7 @@ int main(int argc, char **argv) {
       if (!test5_only) {
         test_prepacked_pages_byte_for_byte();
         test_byte4_and_float4_roundtrip(device, stream);
+        test_linear_slot_invariance(device, stream);
         test_npot_wrap_filter_matrix(device, stream);
         test_lazy_decode_proof(device);
         test_tiny_budget_eviction_stress(device);

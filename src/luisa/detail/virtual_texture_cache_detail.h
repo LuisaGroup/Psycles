@@ -39,6 +39,9 @@
 
 namespace psycles::luisa_backend::detail {
 
+// Reserved only in heaps containing virtual 2D textures.
+inline constexpr std::uint32_t vt_linear_weights_slot = 0u;
+
 #ifdef PSYCLES_HAS_PTEX
 using VtPtexTexture = Ptex::PtexTexture;
 #else
@@ -384,6 +387,11 @@ struct VirtualTextureCache::Impl final {
       std::uint64_t last_hit_wf;
     };
     std::vector<SlotUpdate> updates;
+    struct alignas(64) Range {
+      VtVictimSelection victims;
+      std::vector<SlotUpdate> updates;
+    };
+    std::vector<Range> ranges;
     std::vector<std::uint64_t> src_demand_sum;
     std::vector<std::uint32_t> src_miss_cnt;
     std::vector<std::uint64_t> src_avg_demand;
@@ -557,6 +565,7 @@ struct VirtualTextureCache::Impl final {
   std::vector<std::uint32_t> _page_load_inflight_slot;
   luisa::vector<luisa::uint> _published_gpu_epoch;
 
+  luisa::compute::Image<float> _linear_weights;
   luisa::compute::BindlessArray _atlas_heap;
   luisa::compute::Buffer<VtPoolConfigGpu> _pool_configs;
   luisa::compute::Buffer<VtImageDescGpu> _image_descs_buffer;

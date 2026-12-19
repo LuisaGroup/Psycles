@@ -25,6 +25,7 @@ struct AdaptiveSubdivision {
     UV uv_domain{UV::face_varying};
     std::string_view face_varying_linear{"cornersPlus1"};
     bool smooth_triangles{};
+    bool parallel_faces{};
 };
 
 struct AdaptiveSubdivisionStats {

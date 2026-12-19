@@ -441,6 +441,8 @@ struct LuisaSceneData {
     // Shared lazy DirectStorage transport runtime (no streams created when Off).
     std::shared_ptr<DStorageRuntime> dstorage_runtime;
     std::uint64_t ooc_post_geometry_reserve{1536ull << 20u};
+    // Zero leaves capacity under direct control of the render options.
+    std::uint32_t ooc_wavefront_capacity{};
     std::uint64_t revision{};
     std::uint64_t blas_build_count{0u};
     std::uint64_t tlas_build_count{0u};

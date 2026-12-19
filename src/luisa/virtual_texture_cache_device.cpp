@@ -101,8 +101,6 @@ void emit_vt_pool_hit_coords(
     const UInt &bindless_base,
     const Float &ox_f,
     const Float &oy_f,
-    const Float &inv_w,
-    const Float &inv_h,
     const Float &tex_x,
     const Float &tex_y,
     const UInt &tile_origin_x,
@@ -110,22 +108,27 @@ void emit_vt_pool_hit_coords(
     const UInt &valid_w,
     const UInt &valid_h,
     std::uint32_t tile_border) noexcept {
-  // Form a single integral translation first. Fast-math may otherwise
-  // evaluate (tex + atlas_origin) - tile_origin, losing subtexel bits
-  // whenever the sum crosses a power of two after an atlas eviction.
-  const auto dx = cast<int>(ox_f) - cast<int>(tile_origin_x) +
-                  static_cast<int>(tile_border);
-  const auto dy = cast<int>(oy_f) - cast<int>(tile_origin_y) +
-                  static_cast<int>(tile_border);
-  const auto min_x = ox_f + 0.5f;
-  const auto max_x = ox_f + cast<float>(valid_w) +
-                     static_cast<float>(2u * tile_border) - 0.5f;
-  const auto min_y = oy_f + 0.5f;
-  const auto max_y = oy_f + cast<float>(valid_h) +
-                     static_cast<float>(2u * tile_border) - 0.5f;
-  const auto ax = clamp(tex_x + cast<float>(dx), min_x, max_x);
-  const auto ay = clamp(tex_y + cast<float>(dy), min_y, max_y);
-  return atlas_heap.tex2d(bindless_base).sample(make_float2(ax * inv_w, ay * inv_h));
+  // Resolve the interpolation weights in image space, before adding
+  // either the page border or the physical slot. Even a small translation
+  // can move a value across a sampler rounding threshold.
+  const auto pixel = make_float2(tex_x, tex_y) - 0.5f;
+  const auto lower = floor(pixel);
+  const auto frac = pixel - lower;
+  const auto local = lower - make_float2(cast<float>(tile_origin_x), cast<float>(tile_origin_y)) +
+                     static_cast<float>(tile_border);
+  const auto last = make_float2(make_uint2(valid_w, valid_h) + 2u * tile_border - 1u);
+  const auto lo = make_uint2(clamp(local, make_float2(0.f), last));
+  const auto hi = make_uint2(clamp(local + 1.f, make_float2(0.f), last));
+  // A two-by-two ramp uses the same native fraction rounding as an
+  // ordinary texture, including samplers with discrete subtexel precision.
+  const auto t = atlas_heap.tex2d(vt_linear_weights_slot).sample(frac * 0.5f + 0.25f);
+  const auto base = make_uint2(cast<uint>(ox_f), cast<uint>(oy_f));
+  auto tile = atlas_heap.tex2d(bindless_base);
+  const auto c00 = tile.read(base + lo);
+  const auto c10 = tile.read(base + make_uint2(hi.x, lo.y));
+  const auto c01 = tile.read(base + make_uint2(lo.x, hi.y));
+  const auto c11 = tile.read(base + hi);
+  return lerp(lerp(c00, c10, t.x), lerp(c01, c11, t.x), t.y);
 }
 
 void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
@@ -190,13 +193,13 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
             emit_vt_pool_hit_coords(
                 cfg, slot_epoch, current_epoch, pool_idx, entry,
                 physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
-            const auto ax = ox_f + static_cast<float>(tile_border) +
-                            (tex_x - cast<float>(tx * T));
-            const auto ay = oy_f + static_cast<float>(tile_border) +
-                            (tex_y - cast<float>(ty * T));
+            const auto tile_origin_x = tx * T;
+            const auto tile_origin_y = ty * T;
             out.color = decode_vt_sample(
-                atlas_heap.tex2d(bindless_base)
-                    .sample(make_float2(ax * inv_w, ay * inv_h)),
+                emit_vt_sample_linear(
+                    atlas_heap, bindless_base, ox_f, oy_f,
+                    tex_x, tex_y, tile_origin_x, tile_origin_y,
+                    min(T, w_u - tile_origin_x), min(T, h_u - tile_origin_y), tile_border),
                 cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
           } $else {
             out.miss_page = page_id;
@@ -276,7 +279,7 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
                   physical_tile_size, ox_f, oy_f, bindless_base, inv_w, inv_h);
               out.color = decode_vt_sample(
                   emit_vt_sample_linear(
-                      atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
+                      atlas_heap, bindless_base, ox_f, oy_f,
                       tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
                       valid_h, tile_border),
                   cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
@@ -424,7 +427,7 @@ VirtualTextureCache::Impl::record_general_sampler(
               } $elif(dyn_interp == 1u) {
                 out.color = decode_vt_sample(
                     emit_vt_sample_linear(
-                        atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
+                        atlas_heap, bindless_base, ox_f, oy_f,
                         tex_x, tex_y, tile_origin_x, tile_origin_y, valid_w,
                         valid_h, tile_border),
                     cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
@@ -717,7 +720,7 @@ VirtualTextureCache::Impl::record_mip_sampler(
                 if (linear_repeat_only) {
                   return decode_vt_sample(
                       emit_vt_sample_linear(
-                          atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
+                          atlas_heap, bindless_base, ox_f, oy_f,
                           coords.tex_x, coords.tex_y, coords.tile_origin_x,
                           coords.tile_origin_y, coords.valid_w, coords.valid_h,
                           tile_border),
@@ -787,7 +790,7 @@ VirtualTextureCache::Impl::record_mip_sampler(
                   raw_col = sample_closest();
                 } $elif(dyn_interp == 1u) {
                   raw_col = emit_vt_sample_linear(
-                      atlas_heap, bindless_base, ox_f, oy_f, inv_w, inv_h,
+                      atlas_heap, bindless_base, ox_f, oy_f,
                       coords.tex_x, coords.tex_y, coords.tile_origin_x,
                       coords.tile_origin_y, coords.valid_w, coords.valid_h,
                       tile_border);

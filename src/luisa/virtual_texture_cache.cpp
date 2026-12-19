@@ -2276,7 +2276,10 @@ VirtualTextureCache::Impl::Impl(
                   options.gpu_cache_budget_bytes, plan.minimum_bytes);
   }
 
-  std::uint32_t next_bindless_slot = 0u;
+  const auto need_weights = std::any_of(_descs.begin(), _descs.end(), [](const auto &desc) {
+    return (desc.flags & (vt_desc_flag_virtual | vt_desc_flag_ptex)) == vt_desc_flag_virtual;
+  });
+  std::uint32_t next_bindless_slot = need_weights ? vt_linear_weights_slot + 1u : 0u;
   const auto total_pages = std::max<std::size_t>(_pages.size(), 1u);
   std::size_t decode_words = 0;
   std::uint32_t epoch_cursor = 0u;
@@ -2363,6 +2366,12 @@ VirtualTextureCache::Impl::Impl(
 
   const auto heap_slots = std::max<std::uint32_t>(next_bindless_slot, 1u);
   _atlas_heap = _device.create_bindless_array(heap_slots);
+  if (need_weights) {
+    // One constant footprint in slot zero lets the device supply its native
+    // sub-texel weights without translating a fraction across a large atlas.
+    _linear_weights = _device.create_image<float>(PixelStorage::FLOAT4, 2u, 2u);
+    _atlas_heap.emplace_on_update(vt_linear_weights_slot, _linear_weights, Sampler::linear_point_edge());
+  }
   for (const auto &pr : _pools) {
     const auto &pc = pr.config;
     for (std::size_t a = 0u; a < pc.atlases.size(); ++a) {
@@ -2816,6 +2825,7 @@ VirtualTextureCache::Impl::Impl(
       static_cast<std::uint64_t>(_meta_ring_size) *
       (pt_update_cap + total_slots) * sizeof(luisa::uint2);
   const std::uint64_t resident_dev_meta_bytes =
+      (need_weights ? 4u * sizeof(luisa::float4) : 0u) +
       cfg_count * sizeof(VtPoolConfigGpu) +
       desc_count * sizeof(VtImageDescGpu) +
       mip_level_count * sizeof(VtMipLevelGpu) +
@@ -2866,6 +2876,12 @@ VirtualTextureCache::Impl::Impl(
           (sizeof(luisa::uint) + sizeof(PoolSlotMeta) + sizeof(std::uint32_t) +
            sizeof(std::uint64_t) * 2u + sizeof(std::uint8_t));
 
+  if (need_weights) {
+    static const std::array<luisa::float4, 4u> weights{
+        luisa::make_float4(0.f, 0.f, 0.f, 0.f), luisa::make_float4(1.f, 0.f, 0.f, 0.f),
+        luisa::make_float4(0.f, 1.f, 0.f, 0.f), luisa::make_float4(1.f, 1.f, 0.f, 0.f)};
+    stream << _linear_weights.copy_from(weights.data());
+  }
   stream << _atlas_heap.update()
          << _pool_configs.copy_from(luisa::span{pool_cfg_upload})
          << _image_descs_buffer.copy_from(luisa::span{desc_upload})

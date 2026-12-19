@@ -2,6 +2,9 @@
 #include "../path_tracer_generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
 #include "../detail/indexed_quads.h"
+#include "../detail/indexed_quad_batch.h"
+#include "../ooc_accel_cache.h"
+#include <psycles/core/parallel.h>
 #include "../detail/indexed_quad_packing.h"
 #include "../detail/indexed_vertex_packing.h"
 #include "../path_tracer_scene_upload.h"
@@ -18,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <string_view>
 
@@ -258,6 +262,57 @@ std::vector<FaceCenter> spatial_order(const contract::RefinedQuadMesh &mesh,
     return faces;
 }
 
+struct PreparedQuads {
+    contract::RefinedQuadMesh mesh;
+    std::vector<FaceCenter> sorted;
+    BlockQuality before, after;
+};
+
+PreparedQuads prepare_quads(const contract::TriangleMeshDesc &mesh) {
+    PreparedQuads prep;
+    auto &refined = prep.mesh;
+    refined = mesh.refinement->evaluate(mesh.positions);
+    const auto n = refined.positions.size();
+    if (n != refined.uv.size() || n != refined.normals.size() ||
+        n != refined.tangents.size() || refined.quads.size() != mesh.refinement->quad_count() ||
+        n > Layout::tag) {
+        throw std::runtime_error{"invalid indexed topology " + mesh.name};
+    }
+    // Validate before the locality pass indexes the vertex array.
+    for (const auto &face : refined.quads) {
+        for (auto v : face) {
+            if (v >= n) { throw std::runtime_error{"invalid indexed corner " + mesh.name}; }
+        }
+    }
+    prep.sorted = spatial_order(refined, prep.before, prep.after);
+    return prep;
+}
+
+// Prepare a bounded contiguous range of immutable prototypes. All publication
+// and page offsets are handled by the caller in the original geometry order.
+template<class MeshAt>
+void prepare_quad_batch(std::vector<PreparedQuads> &ready, std::size_t remaining,
+                        std::size_t workers, std::uint64_t available, MeshAt get) {
+    const auto width = quad_batch_size(remaining, workers, available, [&](std::size_t offset) {
+        const auto &mesh = get(offset);
+        return mesh.refinement->parallel_working_bytes(mesh.positions.size());
+    });
+    const auto prepare = [&](std::size_t offset) { ready[offset] = prepare_quads(get(offset)); };
+    ready.clear();
+    if (width > 1u) {
+        try {
+            ready.resize(width);
+            parallel_for(width, prepare, workers);
+            return;
+        } catch (const std::bad_alloc &) {
+            // Each worker has joined. Release pending meshes before retrying
+            // the next single input with the ordinary memory requirement.
+            ready.clear();
+        }
+    }
+    ready.push_back(prepare_quads(get(0u)));
+}
+
 struct PendingBuild {
     std::size_t index;
     std::vector<Aabb> bounds;
@@ -341,8 +396,10 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     std::vector<PendingBuild> pending;
     std::size_t pending_bounds = 0u;
     const bool release_bounds = execution_policy(scene.device).can_release_procedural_bounds();
+    double prepare_s = 0., submit_s = 0.;
     const auto submit = [&] {
         if (pending.empty()) { return; }
+        const auto t0 = Clock::now();
         for (auto &p : pending) {
             p.input = scene.device.create_buffer<Aabb>(p.bounds.size());
             auto &primitive = out.primitives[p.index];
@@ -356,21 +413,44 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         }
         pending.clear();
         pending_bounds = 0u;
+        submit_s += std::chrono::duration<double>(Clock::now() - t0).count();
     };
     const auto elapsed = [&] { return std::chrono::duration<double>(Clock::now() - begin).count(); };
     std::uint64_t vertices = 0u, triangles = 0u;
     std::size_t done = 0;
     LUISA_INFO("Indexed quads: meshes={} blocks={} mapped={} block_size={} leaf_size={}",
                order.size(), block_count, pinned != nullptr, Layout::block_size, Layout::leaf_size);
+    const auto *parallel = std::getenv("PSYCLES_PARALLEL_COMPILE");
+    const auto workers = !parallel || std::string_view{parallel} == "1"
+                             ? default_parallel_threads() : 1u;
+    std::vector<PreparedQuads> ready;
+    std::size_t next = 0u, largest_batch = 0u, concurrent_meshes = 0u;
     for (const auto id : order) {
         const auto index = state.geometry_indices.at(id);
         const auto &mesh = snapshot.geometries.at(id);
-        const auto refined = mesh.refinement->evaluate(mesh.positions);
+        if (done == next) {
+            const auto t0 = Clock::now();
+            GeometryMemoryBudget budget{};
+            if (workers > 1u && order.size() - done > 1u &&
+                mesh.refinement->parallel_working_bytes(mesh.positions.size())) {
+                if (!query_geometry_budget(scene.device, budget)) { budget = {}; }
+            }
+            prepare_quad_batch(ready, order.size() - done, workers, budget.host_available,
+                               [&](std::size_t i) -> const auto & {
+                                   return snapshot.geometries.at(order[done + i]);
+                               });
+            next += ready.size();
+            largest_batch = std::max(largest_batch, ready.size());
+            if (ready.size() > 1u) { concurrent_meshes += ready.size(); }
+            prepare_s += std::chrono::duration<double>(Clock::now() - t0).count();
+        }
+        // Consume in stable order and free each input as soon as its pages
+        // are written. Workers never access the device, stream or heap.
+        auto prep = std::move(ready[ready.size() - (next - done)]);
+        const auto &refined = prep.mesh;
         const auto n = refined.positions.size();
         const auto count = refined.quads.size();
-        if (n != refined.uv.size() || n != refined.normals.size() ||
-            n != refined.tangents.size() || count != mesh.refinement->quad_count() ||
-            positions.size + n > Layout::tag) {
+        if (n > Layout::tag - positions.size) {
             throw std::runtime_error{"invalid indexed topology " + mesh.name};
         }
         if (!mesh.generated_transform) {
@@ -430,9 +510,6 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         } else {
             for (std::uint32_t i = 0; i < n; ++i) { append_vertex(i); }
             for (const auto &f : refined.quads) {
-                for (auto v : f) {
-                    if (v >= n) { throw std::runtime_error{"invalid indexed corner " + mesh.name}; }
-                }
                 indices.append(luisa::make_uint4(start + f[0], start + f[1], start + f[2], start + f[3]));
             }
             while (indices.size % Layout::block_size) { indices.append(Word{}); }
@@ -444,7 +521,11 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
             positions.append(Word{});
             append_frame(Word{});
         }
-        const auto sorted = spatial_order(refined, before, after);
+        const auto &sorted = prep.sorted;
+        before.blocks += prep.before.blocks;
+        before.leaves += prep.before.leaves;
+        after.blocks += prep.after.blocks;
+        after.leaves += prep.after.leaves;
         if (!sorted.empty()) {
             ++permuted;
             // Only a partial last leaf can require padding, at most one
@@ -575,6 +656,9 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     }
     out.blocks = scene.device.create_buffer<luisa::uint2>(blocks.size());
     *state.stream << out.blocks.copy_from(blocks.data()) << synchronize();
+    LUISA_INFO("Indexed quad preparation: largest_batch={} concurrent_meshes={} "
+               "prepare_s={:.3f} submit_sync_s={:.3f}",
+               largest_batch, concurrent_meshes, prepare_s, submit_s);
     LUISA_INFO("Indexed quads complete: meshes={} vertices={} triangles={} blocks={} pages={} "
                "payload_bytes={} time={:.2f}s", done, vertices, triangles, blocks.size(), out.pages.size(),
                positions.payload_bytes + indices.payload_bytes + texcoords.payload_bytes +

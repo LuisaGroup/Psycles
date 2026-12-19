@@ -27,7 +27,7 @@ namespace detail = psycles::luisa_backend::cycles_svm::detail;
 namespace mapping = psycles::luisa_backend::cycles_sample_mapping;
 namespace device_svm = psycles::luisa_backend::cycles_svm;
 
-inline constexpr std::uint32_t output_count = 42u;
+inline constexpr std::uint32_t output_count = 44u;
 inline constexpr std::uint32_t label_count = 13u;
 
 [[nodiscard]] device_svm::FresnelGeneralizedSchlick empty_fresnel() noexcept {
@@ -340,6 +340,32 @@ public:
             kernel_globals, singular, incoming, direct);
         output.write(41u,
                      make_float4(singular_eval.value, singular_eval.pdf));
+
+        // Exactly tangent outgoing direction. The Smith factor tends to
+        // zero while the reflected PDF remains D(h)/4 at normal incidence.
+        // Use a runtime zero so constant folding cannot hide a 0 * infinity.
+        const auto z = cast<float>(dispatch_id().x);
+        const auto grazing = [&](float alpha_y, std::uint32_t slot) {
+          const auto n = make_float3(0.0f, 0.0f, 1.0f);
+          const device_svm::MicrofacetClosure lobe{
+              .common = {.weight = make_float3(1.0f),
+                         .type = closure::type_microfacet_ggx,
+                         .sample_weight = 1.0f,
+                         .N = n},
+              .param = {.alpha_x = 0.5f,
+                        .alpha_y = alpha_y,
+                        .ior = 1.45f,
+                        .energy_scale = 1.0f,
+                        .fresnel_type = static_cast<std::uint32_t>(
+                            device_svm::MicrofacetFresnel::none),
+                        .T = make_float3(1.0f, 0.0f, 0.0f)},
+              .generalized_schlick = empty_fresnel()};
+          const auto eval = detail::bsdf_microfacet_ggx_eval(
+              kernel_globals, lobe, n, make_float3(1.0f, 0.0f, z));
+          output.write(slot, make_float4(eval.value, eval.pdf));
+        };
+        grazing(0.5f, 42u);
+        grazing(0.25f, 43u);
       }};
 }
 
@@ -426,7 +452,9 @@ public:
       luisa::float4{0.0181359351f, -0.402086824f, 0.915421963f, 1.0e6f},
       luisa::float4{1.17e6f, 1.17e6f, 1.17e6f, 0.0f},
       luisa::float4{1.0e-6f, 1.0e-6f, 1.0f, 0.0f},
-      luisa::float4{0.0f}};
+      luisa::float4{0.0f},
+      luisa::float4{0.0f, 0.0f, 0.0f, 0.050929582f},
+      luisa::float4{0.0f, 0.0f, 0.0f, 0.101859164f}};
   constexpr std::array expected_labels{
       closure::label_reflect | closure::label_glossy,
       closure::label_reflect | closure::label_glossy,

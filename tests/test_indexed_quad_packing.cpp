@@ -1,4 +1,5 @@
 #include "detail/indexed_quad_packing.h"
+#include "detail/indexed_quad_batch.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -9,6 +10,25 @@ using namespace psycles::luisa_backend::detail::quad_packing;
 void check(bool value, const char *what) {
     if (!value) { throw std::runtime_error{what}; }
 }
+
+constexpr bool check_quad_batches() {
+    using psycles::luisa_backend::detail::quad_batch_size;
+    const auto cost = [](std::size_t i) { return std::uint64_t{8u} >> i; };
+    const auto none = [](std::size_t) { return std::uint64_t{0u}; };
+    const auto mixed = [](std::size_t i) { return i == 1u ? 0u : 8u; };
+    const auto huge = [](std::size_t) { return UINT64_MAX / 3u; };
+    return quad_batch_size(0u, 4u, 30u, cost) == 0u &&
+           quad_batch_size(4u, 4u, 30u, cost) == 4u &&
+           quad_batch_size(4u, 4u, 29u, cost) == 3u &&
+           quad_batch_size(4u, 2u, 30u, cost) == 2u &&
+           quad_batch_size(4u, 1u, 30u, cost) == 1u &&
+           quad_batch_size(4u, 4u, 0u, cost) == 1u &&
+           quad_batch_size(4u, 4u, 14u, cost) == 1u &&
+           quad_batch_size(4u, 4u, 30u, mixed) == 1u &&
+           quad_batch_size(4u, 4u, 30u, none) == 1u &&
+           quad_batch_size(4u, 4u, UINT64_MAX, huge) == 1u;
+}
+static_assert(check_quad_batches());
 
 using Faces = std::array<Quad, block_size>;
 

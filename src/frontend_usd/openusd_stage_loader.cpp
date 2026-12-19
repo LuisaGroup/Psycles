@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <new>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -182,7 +183,8 @@ struct UsdLoadProfile {
     Metric material, binding, extraction, overrides, lowering, image, mesh, curve, volume, transforms;
     std::uint64_t network_hits{}, network_copies{}, material_hits{}, overridden_inputs{};
     std::uint64_t material_batches{}, prepared_meshes{}, prepared_networks{};
-    Clock::duration material_batch_time{};
+    Clock::duration material_batch_time{}, mesh_batch_time{};
+    std::uint64_t mesh_batches{}, batched_meshes{};
     std::unordered_set<std::thread::id> material_workers, pi_workers;
     std::uint64_t merge_reserves{}, merge_relocated_bytes{};
     std::uint64_t pi_hash_prefixes{}, pi_hash_reused_bytes{};
@@ -250,6 +252,9 @@ struct UsdLoadProfile {
         json << "},\"network_hits\":" << network_hits
              << ",\"fast_materials\":" << (fast_materials ? "true" : "false")
              << ",\"material_batches\":" << material_batches
+             << ",\"mesh_batches\":" << mesh_batches
+             << ",\"batched_meshes\":" << batched_meshes
+             << ",\"mesh_batch_wall_us\":" << us(mesh_batch_time)
              << ",\"material_workers\":" << material_workers.size()
              << ",\"pi_workers\":" << pi_workers.size()
              << ",\"prepared_meshes\":" << prepared_meshes
@@ -3731,11 +3736,19 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::UsdGeomSubset subset;
         contract::MaterialId material;
     };
+    struct MeshReport {
+        UsdLoadProfile::Metric timing{};
+        AdaptiveSubdivisionStats subdivision{};
+        std::vector<std::string> diagnostics;
+        std::size_t protected_meshes{}, rejected{};
+        bool bad_subset{};
+    };
     bool bad_subset = false;
-    const auto subset_error = [&](const pxr::UsdPrim &prim, const char *reason) {
-        out.diagnostics.emplace_back("USD materialBind at " + prim.GetPath().GetString() +
-                                     ": " + reason);
-        bad_subset = true;
+    const auto subset_error = [&](const pxr::UsdPrim &prim, const char *reason,
+                                  MeshReport *report = nullptr) {
+        auto &messages = report ? report->diagnostics : out.diagnostics;
+        messages.emplace_back("USD materialBind at " + prim.GetPath().GetString() + ": " + reason);
+        (report ? report->bad_subset : bad_subset) = true;
     };
     const auto resolve_face_bindings = [&](const pxr::UsdPrim &prim, const ResolvedBoundMaterial &parent) {
         std::vector<FaceBinding> result;
@@ -3763,6 +3776,21 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         return result;
     };
 
+    const char *mesh_setting = std::getenv("PSYCLES_USD_PARALLEL_MESHES");
+    const auto mesh_batch_size = std::min<std::size_t>(psycles::default_parallel_threads(), 16u);
+    const bool parallel_meshes = options.adaptive_subdivision && mesh_batch_size > 1u &&
+        (!mesh_setting || std::string_view{mesh_setting} != "0");
+
+    const auto independent_domain = [&](contract::MaterialId material,
+                                        const std::vector<FaceBinding> &bindings,
+                                        const PtexDisplacementSpec &disp) {
+        return !material_ptex_paths.contains(material.value) &&
+               std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
+                   return material_ptex_paths.contains(binding.material.value);
+               }) &&
+               !(options.enable_displacement && disp.enabled);
+    };
+
     auto convert_mesh_data = [&](const pxr::UsdGeomMesh &mesh_prim,
                                  const Mat4f *bake_transform,
                                  const Mat4f &world_for_size,
@@ -3770,8 +3798,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                  const PtexDisplacementSpec &disp_spec,
                                  const std::vector<FaceBinding> &bindings,
                                  contract::TriangleMeshDesc &dst_mesh,
-                                 bool is_pi_prototype = false) -> bool {
-        const auto mesh_timer = profile.measure(profile.mesh);
+                                 bool is_pi_prototype = false,
+                                 MeshReport *report = nullptr) -> bool {
+        const auto mesh_timer = profile.measure(report ? report->timing : profile.mesh);
         pxr::VtArray<pxr::GfVec3f> points;
         if (!sample.attribute(mesh_prim.GetPointsAttr(), &points) ||
             points.empty()) {
@@ -3833,7 +3862,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         bool transpose_ptex_uvs = false;
 #ifdef PSYCLES_HAS_PTEX
-        if (!has_ptex_offsets && (single_ptex_offset > 0 || is_left_handed) &&
+        if (!report && !has_ptex_offsets && (single_ptex_offset > 0 || is_left_handed) &&
             std::all_of(counts.begin(), counts.end(), [](int n) { return n == 4; })) {
             // Some USD packages retain the original shared-atlas scalar on a
             // mesh whose bound Ptex files were split out into local face order.
@@ -4019,13 +4048,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         // Point-instancer prototypes use a separate, nested transform path.
         // Keep these on their existing evaluator until those domains are available.
         const bool adaptive = options.adaptive_subdivision && is_catmull_clark &&
-            !is_pi_prototype && !material_ptex_paths.contains(mat_id.value) &&
-            std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
-                return material_ptex_paths.contains(binding.material.value);
-            }) &&
-            !(options.enable_displacement && disp_spec.enabled);
+            !is_pi_prototype && independent_domain(mat_id, bindings, disp_spec);
         if (options.adaptive_subdivision && is_catmull_clark && !adaptive) {
-            ++subdivision_protected;
+            ++(report ? report->protected_meshes : subdivision_protected);
         }
         int eff_subdiv_level = 0;
         if (!adaptive && is_catmull_clark && n_faces <= kMaxSubdivCageFaces) {
@@ -4086,12 +4111,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 dst_mesh.material_slots.push_back(binding.material);
                 pxr::VtIntArray faces;
                 if (!sample.attribute(binding.subset.GetIndicesAttr(), &faces)) {
-                    subset_error(binding.subset.GetPrim(), "missing face indices");
+                    subset_error(binding.subset.GetPrim(), "missing face indices", report);
                     return false;
                 }
                 for (const int face : faces) {
                     if (face < 0 || static_cast<std::size_t>(face) >= n_faces || face_slots[face] != 0u) {
-                        subset_error(binding.subset.GetPrim(), "overlapping or out-of-range face index");
+                        subset_error(binding.subset.GetPrim(), "overlapping or out-of-range face index", report);
                         return false;
                     }
                     face_slots[face] = slot;
@@ -4100,7 +4125,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             const auto family = pxr::UsdShadeMaterialBindingAPI(mesh_prim.GetPrim()).GetMaterialBindSubsetsFamilyType();
             if (family == pxr::UsdGeomTokens->partition &&
                 std::find(face_slots.begin(), face_slots.end(), 0u) != face_slots.end()) {
-                subset_error(mesh_prim.GetPrim(), "incomplete face partition");
+                subset_error(mesh_prim.GetPrim(), "incomplete face partition", report);
                 return false;
             }
         }
@@ -4203,6 +4228,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             if (adaptive) {
                 AdaptiveSubdivision config;
                 config.view = subdivision_view;
+                config.parallel_faces = parallel_meshes && !report;
                 config.pixel_error = options.subdivision_pixel_error;
                 config.placements = std::span{&world_for_size, std::size_t{1}};
                 if (const auto p = mesh_prim.GetPrim(); p.IsInstanceProxy()) {
@@ -4228,10 +4254,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     config.uv_indices = st_indices.empty() ? authored_st_indices : st_indices;
                 }
                 std::string reason;
-                evaluated = tessellate_catmull_clark(cc_in, config, cc_out, subdivision_stats, reason);
+                auto &stats = report ? report->subdivision : subdivision_stats;
+                evaluated = tessellate_catmull_clark(cc_in, config, cc_out, stats, reason);
                 if (!evaluated) {
-                    ++subdivision_rejected;
-                    out.diagnostics.emplace_back("OpenSubdiv failed at " +
+                    ++(report ? report->rejected : subdivision_rejected);
+                    auto &messages = report ? report->diagnostics : out.diagnostics;
+                    messages.emplace_back("OpenSubdiv failed at " +
                         mesh_prim.GetPath().GetString() + ": " + reason);
                     return false;
                 }
@@ -4882,6 +4910,204 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     std::optional<contract::CameraId> first_camera;
     std::optional<contract::CameraId> preferred_camera;
 
+    const auto append_prototype = [&](ProtoGroup &pg, const pxr::UsdPrim &prim,
+                                      const pxr::UsdPrim &proto, const std::string &sub_key,
+                                      const contract::TriangleMeshDesc &local_mesh) {
+        const std::uint64_t ntris = local_mesh.triangles.size();
+        ++out.stats.logical_meshes;
+        out.stats.logical_triangles += ntris;
+        reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
+
+        const bool has_normals = !local_mesh.normals.values.empty();
+        const bool has_uvs = !local_mesh.uv.values.empty();
+        const bool has_ptex_face_id = !local_mesh.triangle_ptex_face_id.empty();
+        const bool has_ptex_uv = !local_mesh.ptex_uv.values.empty();
+        const std::size_t max_tris = std::max<std::size_t>(
+            options.static_merge_max_tris, 1u);
+
+        std::size_t bucket_idx = pg.buckets.size();
+        for (std::size_t bi = 0u; bi < pg.buckets.size(); ++bi) {
+            const auto &cand = pg.buckets[bi];
+            if (cand.has_normals == has_normals &&
+                cand.has_uvs == has_uvs &&
+                cand.has_ptex_face_id == has_ptex_face_id &&
+                cand.has_ptex_uv == has_ptex_uv &&
+                (cand.mesh.triangles.empty() ||
+                 cand.mesh.triangles.size() + ntris <= max_tris)) {
+                bucket_idx = bi;
+                break;
+            }
+        }
+        if (bucket_idx == pg.buckets.size()) {
+            pg.buckets.emplace_back();
+            auto &nb = pg.buckets.back();
+            nb.has_normals = has_normals;
+            nb.has_uvs = has_uvs;
+            nb.has_ptex_face_id = has_ptex_face_id;
+            nb.has_ptex_uv = has_ptex_uv;
+            nb.mesh.name = proto.GetName().GetString() +
+                           "_b" + std::to_string(bucket_idx);
+            if (has_normals) {
+                nb.mesh.normals.domain = MeshAttributeDomain::corner;
+            }
+            if (has_uvs) {
+                nb.mesh.uv.domain = MeshAttributeDomain::corner;
+                nb.mesh.default_uv_available = true;
+            }
+            if (has_ptex_uv) {
+                nb.mesh.ptex_uv.domain = MeshAttributeDomain::corner;
+            }
+        }
+
+        auto &b = pg.buckets[bucket_idx];
+        const std::uint32_t slot_idx =
+            static_cast<std::uint32_t>(b.default_material_slots.size());
+        b.default_material_slots.insert(b.default_material_slots.end(),
+                                        local_mesh.material_slots.begin(),
+                                        local_mesh.material_slots.end());
+
+        const std::uint32_t v_off =
+            static_cast<std::uint32_t>(b.mesh.positions.size());
+        b.mesh.positions.insert(
+            b.mesh.positions.end(),
+            local_mesh.positions.begin(),
+            local_mesh.positions.end());
+        profile.reserve_merge(b.mesh.triangles, ntris);
+        for (const auto &tri : local_mesh.triangles) {
+            b.mesh.triangles.push_back(
+                {v_off + tri[0], v_off + tri[1], v_off + tri[2]});
+        }
+        profile.reserve_merge(b.mesh.triangle_material_slots, ntris);
+        if (local_mesh.material_slots.size() == 1u) {
+            auto &slots = b.mesh.triangle_material_slots;
+            slots.insert(slots.end(), ntris, slot_idx);
+        } else {
+            for (const auto slot : local_mesh.triangle_material_slots) {
+                b.mesh.triangle_material_slots.push_back(slot_idx + slot);
+            }
+        }
+        b.mesh.triangle_smooth.insert(
+            b.mesh.triangle_smooth.end(),
+            local_mesh.triangle_smooth.begin(),
+            local_mesh.triangle_smooth.end());
+        b.mesh.triangle_ptex_face_data.insert(
+            b.mesh.triangle_ptex_face_data.end(),
+            local_mesh.triangle_ptex_face_data.begin(),
+            local_mesh.triangle_ptex_face_data.end());
+        if (has_ptex_face_id) {
+            b.mesh.triangle_ptex_face_id.insert(
+                b.mesh.triangle_ptex_face_id.end(),
+                local_mesh.triangle_ptex_face_id.begin(),
+                local_mesh.triangle_ptex_face_id.end());
+        }
+        if (has_ptex_uv) {
+            b.mesh.ptex_uv.values.insert(
+                b.mesh.ptex_uv.values.end(),
+                local_mesh.ptex_uv.values.begin(),
+                local_mesh.ptex_uv.values.end());
+        }
+        if (has_normals) {
+            b.mesh.normals.values.insert(
+                b.mesh.normals.values.end(),
+                local_mesh.normals.values.begin(),
+                local_mesh.normals.values.end());
+        }
+        if (has_uvs) {
+            b.mesh.uv.values.insert(
+                b.mesh.uv.values.end(),
+                local_mesh.uv.values.begin(),
+                local_mesh.uv.values.end());
+        }
+        pg.sub_mesh_slots.emplace(
+            sub_key,
+            ProtoSubSlot{
+                .bucket_idx = bucket_idx,
+                .slot_idx = slot_idx,
+                .slot_count = static_cast<std::uint32_t>(local_mesh.material_slots.size()),
+                .tri_count = ntris});
+    };
+
+    const auto append_static = [&](const pxr::UsdPrim &prim, contract::MaterialId material,
+                                   std::uint32_t visibility, bool caster, bool receiver,
+                                   contract::TriangleMeshDesc &&mesh) {
+        ++out.stats.logical_meshes;
+        out.stats.logical_triangles += mesh.triangles.size();
+        const auto path = prim.GetPath().GetString();
+        reconcile_non_pi_meshes_hash.add("mesh", path);
+        append_to_merge_buckets(std::move(mesh), material, path, visibility, caster, receiver);
+    };
+
+    // Stage reads are concurrent only within a flush. Resolve materials, mutate
+    // transform/binding caches and assign slots on the traversal thread. Ptex,
+    // displacement and the legacy global subdivision budget stay serial.
+    struct PendingMesh {
+        ProtoGroup *group;
+        pxr::UsdPrim prim, proto;
+        std::string key;
+        Mat4f bake, world;
+        contract::MaterialId material;
+        std::vector<FaceBinding> bindings;
+        std::uint32_t visibility;
+        bool caster, receiver;
+        contract::TriangleMeshDesc mesh{};
+        MeshReport report{};
+        bool valid{};
+    };
+    // Limit simultaneous cages, never the tessellation rate or output size.
+    constexpr std::size_t max_batch_corners = 256u * 1024u;
+    std::size_t pending_corners = 0u;
+    std::vector<PendingMesh> pending_meshes;
+    if (parallel_meshes) { pending_meshes.reserve(mesh_batch_size); }
+    const auto flush_meshes = [&] {
+        if (pending_meshes.empty()) { return; }
+        const auto start = UsdLoadProfile::Clock::now();
+        const auto convert = [&](PendingMesh &p) {
+            p.valid = convert_mesh_data(pxr::UsdGeomMesh{p.prim}, &p.bake, p.world,
+                                        p.material, {}, p.bindings, p.mesh, false, &p.report);
+        };
+        bool retry = false;
+        try {
+            psycles::parallel_for(pending_meshes.size(), [&](std::size_t i) { convert(pending_meshes[i]); });
+        } catch (const std::bad_alloc &) {
+            // No result has been published. Release all batch outputs and retry
+            // one at a time so transient parallel memory pressure is recoverable.
+            for (auto &p : pending_meshes) {
+                p.mesh = {};
+                p.report = {};
+            }
+            retry = true;
+        }
+        for (auto &p : pending_meshes) {
+            if (retry) { convert(p); }
+            const auto &report = p.report;
+            profile.mesh.calls += report.timing.calls;
+            profile.mesh.elapsed += report.timing.elapsed;
+            const auto &stats = report.subdivision;
+            subdivision_stats.meshes += stats.meshes;
+            subdivision_stats.faces += stats.faces;
+            subdivision_stats.triangles += stats.triangles;
+            subdivision_stats.varying_rate_faces += stats.varying_rate_faces;
+            subdivision_stats.max_edge_rate = std::max(subdivision_stats.max_edge_rate, stats.max_edge_rate);
+            subdivision_protected += report.protected_meshes;
+            subdivision_rejected += report.rejected;
+            bad_subset |= report.bad_subset;
+            for (const auto &line : report.diagnostics) { out.diagnostics.push_back(line); }
+            if (p.valid) {
+                if (p.group) {
+                    append_prototype(*p.group, p.prim, p.proto, p.key, p.mesh);
+                } else {
+                    append_static(p.prim, p.material, p.visibility, p.caster, p.receiver, std::move(p.mesh));
+                }
+            }
+            p.mesh = {};
+        }
+        ++profile.mesh_batches;
+        profile.batched_meshes += pending_meshes.size();
+        profile.mesh_batch_time += UsdLoadProfile::Clock::now() - start;
+        pending_meshes.clear();
+        pending_corners = 0u;
+    };
+
     profile.finish("setup");
     auto range = pxr::UsdPrimRange::Stage(
         stage, pxr::UsdTraverseInstanceProxies());
@@ -5529,6 +5755,35 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             bool inst_receiver = false;
             resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
 
+            const auto convert_merged_mesh = [&](const Mat4f &bake, ProtoGroup *group = nullptr,
+                                                 const pxr::UsdPrim &proto = {},
+                                                 const std::string &key = {}) {
+                if (parallel_meshes && independent_domain(mat_id, bindings, resolved_mat.disp)) {
+                    pxr::VtIntArray indices;
+                    if (sample.attribute(mesh_schema.GetFaceVertexIndicesAttr(), &indices) &&
+                        !indices.empty() && indices.size() <= max_batch_corners) {
+                        if (pending_meshes.size() == mesh_batch_size ||
+                            pending_corners + indices.size() > max_batch_corners) {
+                            flush_meshes();
+                        }
+                        pending_meshes.push_back({group, prim, proto, key, bake, world_core,
+                                                  mat_id, bindings, inst_vis_mask, inst_caster, inst_receiver});
+                        pending_corners += indices.size();
+                        return;
+                    }
+                }
+                flush_meshes();
+                contract::TriangleMeshDesc mesh;
+                if (!convert_mesh_data(
+                        mesh_schema, &bake, world_core, mat_id, resolved_mat.disp, bindings, mesh)) {
+                    return;
+                }
+                if (group) {
+                    append_prototype(*group, prim, proto, key, mesh);
+                } else {
+                    append_static(prim, mat_id, inst_vis_mask, inst_caster, inst_receiver, std::move(mesh));
+                }
+            };
             if (!options.merge_static_meshes) {
                 std::string proto_key = prim.GetPath().GetString();
                 if (prim.IsInstanceProxy()) {
@@ -5596,17 +5851,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     inst_inv = inst_world_gf.GetInverse(&det);
                 }
                 if (!anc || !proto || std::abs(det) <= 1.0e-18) {
-                    contract::TriangleMeshDesc local_mesh;
-                    if (!convert_mesh_data(
-                            mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
-                        continue;
-                    }
-                    ++out.stats.logical_meshes;
-                    out.stats.logical_triangles += local_mesh.triangles.size();
-                    reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
-                    append_to_merge_buckets(
-                        std::move(local_mesh), mat_id, prim.GetPath().GetString(),
-                        inst_vis_mask, inst_caster, inst_receiver);
+                    convert_merged_mesh(world_core);
                     continue;
                 }
 
@@ -5645,126 +5890,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         .bucket_slot_overrides = {}});
                 }
 
+                // A later placement reads the first one's sub-mesh slots.
+                if (inst_idx != 0u && !pending_meshes.empty() &&
+                    std::any_of(pending_meshes.begin(), pending_meshes.end(),
+                                [&](const PendingMesh &p) { return p.group == &pg; })) {
+                    flush_meshes();
+                }
                 if (inst_idx == 0u) {
                     const pxr::GfMatrix4d rel_gf = prim_world_gf * inst_inv;
                     const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
-                    contract::TriangleMeshDesc local_mesh;
-                    if (!convert_mesh_data(
-                            mesh_schema, &rel_mat, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
-                        continue;
-                    }
-                    const std::uint64_t ntris = local_mesh.triangles.size();
-                    ++out.stats.logical_meshes;
-                    out.stats.logical_triangles += ntris;
-                    reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
-
-                    const bool has_normals = !local_mesh.normals.values.empty();
-                    const bool has_uvs = !local_mesh.uv.values.empty();
-                    const bool has_ptex_face_id = !local_mesh.triangle_ptex_face_id.empty();
-                    const bool has_ptex_uv = !local_mesh.ptex_uv.values.empty();
-                    const std::size_t max_tris = std::max<std::size_t>(
-                        options.static_merge_max_tris, 1u);
-
-                    std::size_t bucket_idx = pg.buckets.size();
-                    for (std::size_t bi = 0u; bi < pg.buckets.size(); ++bi) {
-                        const auto &cand = pg.buckets[bi];
-                        if (cand.has_normals == has_normals &&
-                            cand.has_uvs == has_uvs &&
-                            cand.has_ptex_face_id == has_ptex_face_id &&
-                            cand.has_ptex_uv == has_ptex_uv &&
-                            (cand.mesh.triangles.empty() ||
-                             cand.mesh.triangles.size() + ntris <= max_tris)) {
-                            bucket_idx = bi;
-                            break;
-                        }
-                    }
-                    if (bucket_idx == pg.buckets.size()) {
-                        pg.buckets.emplace_back();
-                        auto &nb = pg.buckets.back();
-                        nb.has_normals = has_normals;
-                        nb.has_uvs = has_uvs;
-                        nb.has_ptex_face_id = has_ptex_face_id;
-                        nb.has_ptex_uv = has_ptex_uv;
-                        nb.mesh.name = proto.GetName().GetString() +
-                                       "_b" + std::to_string(bucket_idx);
-                        if (has_normals) {
-                            nb.mesh.normals.domain = MeshAttributeDomain::corner;
-                        }
-                        if (has_uvs) {
-                            nb.mesh.uv.domain = MeshAttributeDomain::corner;
-                            nb.mesh.default_uv_available = true;
-                        }
-                        if (has_ptex_uv) {
-                            nb.mesh.ptex_uv.domain = MeshAttributeDomain::corner;
-                        }
-                    }
-
-                    auto &b = pg.buckets[bucket_idx];
-                    const std::uint32_t slot_idx =
-                        static_cast<std::uint32_t>(b.default_material_slots.size());
-                    b.default_material_slots.insert(b.default_material_slots.end(),
-                                                    local_mesh.material_slots.begin(),
-                                                    local_mesh.material_slots.end());
-
-                    const std::uint32_t v_off =
-                        static_cast<std::uint32_t>(b.mesh.positions.size());
-                    b.mesh.positions.insert(
-                        b.mesh.positions.end(),
-                        local_mesh.positions.begin(),
-                        local_mesh.positions.end());
-                    profile.reserve_merge(b.mesh.triangles, ntris);
-                    for (const auto &tri : local_mesh.triangles) {
-                        b.mesh.triangles.push_back(
-                            {v_off + tri[0], v_off + tri[1], v_off + tri[2]});
-                    }
-                    profile.reserve_merge(b.mesh.triangle_material_slots, ntris);
-                    if (local_mesh.material_slots.size() == 1u) {
-                        auto &slots = b.mesh.triangle_material_slots;
-                        slots.insert(slots.end(), ntris, slot_idx);
-                    } else {
-                        for (const auto slot : local_mesh.triangle_material_slots) {
-                            b.mesh.triangle_material_slots.push_back(slot_idx + slot);
-                        }
-                    }
-                    b.mesh.triangle_smooth.insert(
-                        b.mesh.triangle_smooth.end(),
-                        local_mesh.triangle_smooth.begin(),
-                        local_mesh.triangle_smooth.end());
-                    b.mesh.triangle_ptex_face_data.insert(
-                        b.mesh.triangle_ptex_face_data.end(),
-                        local_mesh.triangle_ptex_face_data.begin(),
-                        local_mesh.triangle_ptex_face_data.end());
-                    if (has_ptex_face_id) {
-                        b.mesh.triangle_ptex_face_id.insert(
-                            b.mesh.triangle_ptex_face_id.end(),
-                            local_mesh.triangle_ptex_face_id.begin(),
-                            local_mesh.triangle_ptex_face_id.end());
-                    }
-                    if (has_ptex_uv) {
-                        b.mesh.ptex_uv.values.insert(
-                            b.mesh.ptex_uv.values.end(),
-                            local_mesh.ptex_uv.values.begin(),
-                            local_mesh.ptex_uv.values.end());
-                    }
-                    if (has_normals) {
-                        b.mesh.normals.values.insert(
-                            b.mesh.normals.values.end(),
-                            local_mesh.normals.values.begin(),
-                            local_mesh.normals.values.end());
-                    }
-                    if (has_uvs) {
-                        b.mesh.uv.values.insert(
-                            b.mesh.uv.values.end(),
-                            local_mesh.uv.values.begin(),
-                            local_mesh.uv.values.end());
-                    }
-                    pg.sub_mesh_slots.emplace(
-                        sub_key,
-                        ProtoSubSlot{
-                            .bucket_idx = bucket_idx,
-                            .slot_idx = slot_idx,
-                            .slot_count = static_cast<std::uint32_t>(local_mesh.material_slots.size()),
-                            .tri_count = ntris});
+                    convert_merged_mesh(rel_mat, &pg, proto, sub_key);
                 } else {
                     if (const auto sit = pg.sub_mesh_slots.find(sub_key);
                         sit != pg.sub_mesh_slots.end()) {
@@ -5785,35 +5920,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                             }
                         }
                     } else {
-                        contract::TriangleMeshDesc local_mesh;
-                        if (!convert_mesh_data(
-                                mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
-                            continue;
-                        }
-                        ++out.stats.logical_meshes;
-                        out.stats.logical_triangles += local_mesh.triangles.size();
-                        reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
-                        append_to_merge_buckets(
-                            std::move(local_mesh), mat_id, prim.GetPath().GetString(),
-                            inst_vis_mask, inst_caster, inst_receiver);
+                        convert_merged_mesh(world_core);
                     }
                 }
             } else {
-                contract::TriangleMeshDesc local_mesh;
-                if (!convert_mesh_data(
-                        mesh_schema, &world_core, world_core, mat_id, resolved_mat.disp, bindings, local_mesh)) {
-                    continue;
-                }
-                ++out.stats.logical_meshes;
-                out.stats.logical_triangles += local_mesh.triangles.size();
-                reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
-                append_to_merge_buckets(
-                    std::move(local_mesh), mat_id, prim.GetPath().GetString(),
-                    inst_vis_mask, inst_caster, inst_receiver);
+                convert_merged_mesh(world_core);
             }
         }
     }
 
+    flush_meshes();
     profile.finish("traversal");
     // Flush prototype-merged instance groups before world-space merge_buckets so
     // small singleton instanceable prims can fold into spatial cell buckets.

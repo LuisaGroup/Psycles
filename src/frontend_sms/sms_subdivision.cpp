@@ -22,19 +22,31 @@ namespace {
 namespace Far = OpenSubdiv::Far;
 namespace Sdc = OpenSubdiv::Sdc;
 
-template<std::size_t N>
-struct Sample {
-    std::array<float, N> v;
-    void Clear() noexcept { v.fill(0.f); }
-    void AddWithWeight(const Sample &s, float w) noexcept {
-        for (std::size_t i = 0; i < N; ++i) { v[i] += s.v[i] * w; }
-    }
+// OpenSubdiv writes through Clear/AddWithWeight and also reads face
+// points back from the destination. A view avoids a second complete copy of
+// the final primvar and does not alias vector storage as another type.
+template<typename T>
+struct PrimvarOutput {
+    struct Element {
+        T &value;
+        void Clear() noexcept { value = {}; }
+        void AddWithWeight(const T &source, float weight) noexcept {
+            using Components = std::array<float, sizeof(T) / sizeof(float)>;
+            auto dst = std::bit_cast<Components>(value);
+            const auto src = std::bit_cast<Components>(source);
+            for (std::size_t i = 0; i < dst.size(); ++i) { dst[i] += src[i] * weight; }
+            value = std::bit_cast<T>(dst);
+        }
+        void AddWithWeight(Element source, float weight) noexcept {
+            AddWithWeight(source.value, weight);
+        }
+    };
+    T *data;
+    Element operator[](int i) const noexcept { return {data[i]}; }
 };
 
 template<typename T>
 void interpolate(const Far::TopologyRefiner &refiner, std::vector<T> &values, bool face_varying) {
-    using S = Sample<sizeof(T) / sizeof(float)>;
-    static_assert(sizeof(S) == sizeof(T));
     const auto count = [&](int level) {
         const auto &topology = refiner.GetLevel(level);
         return static_cast<std::size_t>(face_varying ? topology.GetNumFVarValues(0) :
@@ -42,17 +54,13 @@ void interpolate(const Far::TopologyRefiner &refiner, std::vector<T> &values, bo
     };
     if (values.size() != count(0)) { throw std::runtime_error{"invalid SMS subdivision attribute size"}; }
     Far::PrimvarRefiner evaluator{refiner};
-    std::vector<S> src;
-    src.reserve(values.size());
-    for (const auto &v : values) { src.push_back(std::bit_cast<S>(v)); }
     for (int i = 1; i <= refiner.GetMaxLevel(); ++i) {
-        std::vector<S> dst(count(i));
-        if (face_varying) { evaluator.InterpolateFaceVarying(i, src, dst, 0); }
-        else { evaluator.Interpolate(i, src, dst); }
-        src = std::move(dst);
+        std::vector<T> result(count(i));
+        PrimvarOutput<T> dst{result.data()};
+        if (face_varying) { evaluator.InterpolateFaceVarying(i, values, dst, 0); }
+        else { evaluator.Interpolate(i, values, dst); }
+        values = std::move(result);
     }
-    values.resize(src.size());
-    for (std::size_t i = 0; i < src.size(); ++i) { values[i] = std::bit_cast<T>(src[i]); }
 }
 
 } // namespace
@@ -193,6 +201,18 @@ public:
 
     std::uint64_t quad_count() const noexcept override {
         return std::uint64_t{_indices.size()} << (2u * (_cage.level - 1u));
+    }
+
+    std::uint64_t parallel_working_bytes(std::uint64_t points) const noexcept override {
+        // Budget for topology and primvars, face-varying indices, welded frames,
+        // seam expansion and spatial ordering. Include isolated cage points
+        // separately since they need not contribute any quads.
+        constexpr std::uint64_t per_face = 384u, per_point = 96u, overhead = 64u << 10u;
+        if (points > (UINT64_MAX - overhead) / per_point) { return 0u; }
+        const auto base = overhead + per_point * points;
+        const auto faces = quad_count();
+        if (faces > (UINT64_MAX - base) / per_face) { return 0u; }
+        return base + per_face * faces;
     }
 
     RefinedQuadMesh evaluate(std::span<const Vec3f> points) const override {

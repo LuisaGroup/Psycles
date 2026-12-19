@@ -1109,7 +1109,7 @@ int main(int argc, char **argv) {
                    "[wavefront-graph-selective=0] "
                    "[wavefront-graph-refill-threshold=0] "
                    "[fast-math=1] "
-                   "[wavefront-frame-capacity=1048576] "
+                   "[wavefront-frame-capacity=auto|N] "
                    "[surface-closure-count-histogram.json|-]\n"
                    "  --backend <name>          Alternative to the positional backend.\n"
                 << "  --combined-only           Omit default auxiliary passes\n"
@@ -1473,7 +1473,8 @@ int main(int argc, char **argv) {
     enable_fast_math = *value != 0u;
   }
   auto wavefront_frame_capacity = std::uint32_t{1u << 20u};
-  if (argc > 31) {
+  const bool auto_capacity = argc <= 31 || std::string_view{argv[31]} == "auto";
+  if (!auto_capacity) {
     auto value = parse_unsigned<std::uint32_t>(argv[31]);
     if (!value || *value == 0u) {
       std::cerr << "error: wavefront frame capacity must be positive\n";
@@ -1570,6 +1571,8 @@ int main(int argc, char **argv) {
         .ooc_accel_cache = ooc_accel_options,
         .direct_texture_mip_mode = direct_texture_mip_mode,
         .build_light_tree = imported.integrator.use_light_tree};
+    backend_options.adaptive_wavefront_capacity =
+        backend_options.ooc_accel_cache.enabled && auto_capacity;
     psycles::luisa_backend::apply_psycles_env_overrides(backend_options);
     psycles::luisa_backend::LuisaPathTracerBackend renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};

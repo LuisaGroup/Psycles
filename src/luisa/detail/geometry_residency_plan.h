@@ -25,12 +25,14 @@ namespace psycles::luisa_backend::detail {
          incoming <= headroom - scene_reserve;
 }
 
+inline constexpr std::uint64_t wavefront_reserve_per_frame = 3072u;
+
 // Optional geometry and BLAS admission must leave room for the film,
 // coroutine frames, shadow and sorting queues. Retain the legacy floor for
 // small or unknown films. The VT atlas has already been charged at this point.
 [[nodiscard]] constexpr std::uint64_t post_geometry_reserve(
     std::uint32_t wavefront_frames, std::uint64_t film_bytes = 0u) noexcept {
-  const auto queues = std::uint64_t{wavefront_frames} * 3072u;
+  const auto queues = std::uint64_t{wavefront_frames} * wavefront_reserve_per_frame;
   const auto post = std::max<std::uint64_t>(1536ull << 20u, film_bytes);
   return queues + std::min(post, UINT64_MAX - queues);
 }
@@ -214,6 +216,82 @@ template<std::size_t N>
     if (alternative.keep_candidate_local) { return alternative; }
   }
   return plan;
+}
+
+// Device headroom here is net of the OS guard, the VT atlas, existing
+// allocations and mandatory object arrays. No mapped buffer or queue is
+// allocated until we have a consistent plan for the entire working set.
+struct SceneMemoryBudget {
+  std::uint64_t available{};
+  std::uint64_t host{};
+  std::uint64_t incoming_blas{};
+  std::uint64_t cache_remaining{};
+  std::uint64_t blas_deficit{};
+  std::uint64_t local_limit{UINT64_MAX};
+  std::uint64_t scene_reserve{}; // Includes the entire requested queue.
+  std::uint32_t adaptive_frames{}; // Zero means an explicitly sized queue.
+};
+
+struct SceneMemoryPlan {
+  GeometryAccessPlan access;
+  std::uint64_t local_allowance{};
+  std::uint64_t scene_reserve{};
+  std::uint32_t frames{};
+};
+
+template<std::size_t N>
+[[nodiscard]] constexpr SceneMemoryPlan plan_scene_memory(
+    const std::array<std::uint64_t, N> &post_hit, std::uint64_t candidate,
+    const SceneMemoryBudget &b, bool retain_local, bool prefer_candidate) noexcept {
+  const auto plan = [&](std::uint32_t frames, bool full) {
+    const auto released = (b.adaptive_frames - frames) * wavefront_reserve_per_frame;
+    const auto reserve = b.scene_reserve - std::min(b.scene_reserve, released);
+    const auto room = b.available - std::min(b.available, reserve);
+    const bool fits = full && b.incoming_blas <= room;
+    const auto charge = fits ? b.incoming_blas : std::min(b.incoming_blas, b.cache_remaining);
+    const auto local = std::min(b.local_limit, room - std::min(room, charge));
+    auto access = plan_scene_access(post_hit, candidate, fits ? b.blas_deficit : 0u, local,
+                                    b.host, retain_local, prefer_candidate);
+    // The large-table threshold is a preference. A smaller table, or a
+    // subset of tied arrays, can be the last bit of credit needed to avoid
+    // streaming the entire BLAS set. Only pay for the search in that case.
+    if (b.adaptive_frames && fits && access.placement.mapped_bytes < b.blas_deficit) {
+      const auto total = access.placement.local_bytes + access.placement.mapped_bytes;
+      const auto required = std::max(b.blas_deficit, total - std::min(total, local));
+      if (required <= total && required <= b.host) {
+        const auto extra = plan_table_subset(post_hit, candidate, total,
+                                             required, required, b.host, prefer_candidate);
+        if (extra.subset) { access = extra; }
+      }
+    }
+    return SceneMemoryPlan{access, local, reserve, frames};
+  };
+  if (!b.adaptive_frames) { return plan(0u, true); }
+
+  // Search largest first. Protect complete BLAS residency before increasing
+  // parallelism. If it cannot be funded, keep the ordinary paging budget.
+  // Keep a small working queue (96 MiB reserved) even under severe pressure.
+  const auto floor = std::min(b.adaptive_frames, 1u << 15u);
+  for (const bool full : {true, false}) {
+    const auto needed = full ? b.blas_deficit : 0u;
+    const auto charge = full ? b.incoming_blas : std::min(b.incoming_blas, b.cache_remaining);
+    if (needed > b.host) { continue; }
+    auto frames = b.adaptive_frames;
+    for (;;) {
+      const auto trial = plan(frames, full);
+      const auto &tables = trial.access.placement;
+      if (tables.local_bytes <= trial.local_allowance &&
+          fits_resident_blas(needed, tables.mapped_bytes, charge,
+                             b.available, trial.scene_reserve)) {
+        return trial;
+      }
+      if (frames == floor) { break; }
+      frames = std::max(floor, std::bit_floor(frames - 1u));
+    }
+  }
+  // No feasible estimate. Minimize queue pressure and retain the existing
+  // measured runtime checks for host credit and actual BLAS admission.
+  return plan(floor, false);
 }
 
 // A single field ordering drives both accounting and upload. Field identity

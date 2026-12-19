@@ -447,7 +447,10 @@ struct LuisaOocAccelCacheOptions {
   std::uint64_t host_archive_budget_bytes{0ull};
   std::uint32_t build_batch_size{8u};
   std::uint32_t max_imports_per_step{64u};
-  std::uint32_t initial_resident_limit{0u};
+  // With no explicit limit, bypass paging only if the complete BLAS set
+  // fits the charged cache and live device budgets. A value (including zero)
+  // requests normal demand paging after warming at most that many meshes.
+  std::optional<std::uint32_t> initial_resident_limit{};
   std::uint32_t lru_pin_steps{4u};
   bool prefer_direct_storage{true};
   bool dstorage_upload{false};
@@ -543,6 +546,10 @@ struct LuisaPathTracerOptions {
   std::optional<LuisaTextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};
+  // Opt into a live memory limit for OOC wavefront rendering. The requested
+  // capacity remains the ceiling. Fixed queues and non-OOC sessions keep
+  // their configured capacity, as do devices without verified budgets.
+  bool adaptive_wavefront_capacity{false};
 };
 
 using LuisaEngineConfig = LuisaPathTracerOptions;

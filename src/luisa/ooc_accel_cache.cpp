@@ -325,6 +325,8 @@ std::string OocAccelCacheStats::stats_json() const {
      << ",\"pinned_geometries\":" << pinned_geometries
      << ",\"required_resident_geometries\":" << required_resident_geometries
      << ",\"initial_resident_geometries\":" << initial_resident_geometries
+     << ",\"paging_proxies_built\":" << paging_proxies_built
+     << ",\"full_residency\":" << (full_residency ? "true" : "false")
      << ",\"host_geometry_full_residency\":"
      << (host_geometry_full_residency ? "true" : "false")
      << ",\"archive_cache_hits\":" << archive_cache_hits
@@ -393,8 +395,6 @@ struct OocAccelCache::Impl {
     bool known_is_compacted{false};
     std::uint64_t memory_archive_lru_tick{0ull};
 
-    luisa::compute::Buffer<luisa::compute::AABB> proxy_aabb_buffer;
-    luisa::compute::AABB proxy_aabb_host{};
     luisa::compute::ProceduralPrimitive proxy_primitive;
 
     luisa::vector<std::uint32_t> tlas_instances;
@@ -435,6 +435,9 @@ struct OocAccelCache::Impl {
 
   std::mutex mutex;
   LuisaSceneData *scene{nullptr};
+  // Each procedural primitive keeps a view, so its storage must outlive
+  // the entries (including on CPU backends that retain the source pointer).
+  luisa::compute::Buffer<luisa::compute::AABB> proxy_aabbs;
   std::vector<GeometryEntry> geometries;
   std::vector<PackIdxRecord> pack_records;
   std::unordered_map<std::string, PackIdxRecord> pack_index_map;
@@ -684,22 +687,30 @@ struct OocAccelCache::Impl {
     }
   }
 
-  void create_proxy_for_entry(
-      GeometryEntry &entry, luisa::compute::CommandList &build_cmds) noexcept {
-    pad_degenerate_bounds(entry.bounds_min, entry.bounds_max);
-    entry.proxy_aabb_buffer =
-        device.create_buffer<luisa::compute::AABB>(1u);
-    entry.proxy_primitive = device.create_procedural_primitive(
-        entry.proxy_aabb_buffer.view(), static_scene_accel_option());
-    entry.proxy_aabb_host = {};
-    entry.proxy_aabb_host.packed_min[0] = entry.bounds_min.x;
-    entry.proxy_aabb_host.packed_min[1] = entry.bounds_min.y;
-    entry.proxy_aabb_host.packed_min[2] = entry.bounds_min.z;
-    entry.proxy_aabb_host.packed_max[0] = entry.bounds_max.x;
-    entry.proxy_aabb_host.packed_max[1] = entry.bounds_max.y;
-    entry.proxy_aabb_host.packed_max[2] = entry.bounds_max.z;
-    build_cmds << entry.proxy_aabb_buffer.copy_from(&entry.proxy_aabb_host)
-               << entry.proxy_primitive.build();
+  void build_paging_proxies(luisa::compute::Stream &stream) {
+    if (proxy_aabbs || !stats.total_geometries) { return; }
+    luisa::vector<luisa::compute::AABB> bounds;
+    bounds.reserve(stats.total_geometries);
+    for (const auto &entry : geometries) {
+      if (entry.external) { continue; }
+      const auto lo = entry.bounds_min;
+      const auto hi = entry.bounds_max;
+      bounds.push_back({{lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z}});
+    }
+
+    proxy_aabbs = device.create_buffer<luisa::compute::AABB>(bounds.size());
+    luisa::compute::CommandList cmds;
+    cmds << proxy_aabbs.copy_from(bounds.data());
+    std::size_t index = 0u;
+    for (auto &entry : geometries) {
+      if (entry.external) { continue; }
+      entry.proxy_primitive = device.create_procedural_primitive(
+          proxy_aabbs.view(index++, 1u), static_scene_accel_option());
+      cmds << entry.proxy_primitive.build();
+    }
+    stream << cmds.commit() << luisa::compute::synchronize();
+    stats.paging_proxies_built = bounds.size();
+    trace_vram(device, "ooc_proxies_built", nullptr);
   }
 
   void load_pack_index_locked() noexcept {
@@ -771,8 +782,11 @@ struct OocAccelCache::Impl {
                              std::span<const OocAccelGeometryInit> inits) {
     std::lock_guard lock{mutex};
     scene = &target_scene;
+    stats.full_residency = false;
     stats.host_geometry_full_residency = false;
     geometries.clear();
+    proxy_aabbs = {};
+    stats.paging_proxies_built = 0ull;
     geometries.resize(inits.size());
     proxy_bounds_host.assign(inits.size() * 2u, luisa::make_float4(0.0f));
     resident_flags_host.assign(inits.size(), 0u);
@@ -785,7 +799,6 @@ struct OocAccelCache::Impl {
     std::ifstream pack_verify_ifs;
     bool pack_verify_opened = false;
 
-    luisa::compute::CommandList proxy_cmds;
     std::vector<const luisa::float3 *> host_pos_ptrs(inits.size(), nullptr);
     std::vector<const luisa::compute::Triangle *> host_tri_ptrs(inits.size(), nullptr);
     std::vector<std::uint32_t> uncached;
@@ -816,7 +829,7 @@ struct OocAccelCache::Impl {
       entry.geometry_content_hash = init.geometry_content_hash;
       host_pos_ptrs[init.geometry_index] = init.host_positions;
       host_tri_ptrs[init.geometry_index] = init.host_triangles;
-      create_proxy_for_entry(entry, proxy_cmds);
+      pad_degenerate_bounds(entry.bounds_min, entry.bounds_max);
       proxy_bounds_host[static_cast<std::size_t>(init.geometry_index) * 2u + 0u] =
           luisa::make_float4(entry.bounds_min, 0.0f);
       proxy_bounds_host[static_cast<std::size_t>(init.geometry_index) * 2u + 1u] =
@@ -927,10 +940,9 @@ struct OocAccelCache::Impl {
       pack_verify_ifs.close();
     }
 
-    if (!proxy_cmds.empty()) {
-      stream << proxy_cmds.commit() << luisa::compute::synchronize();
+    if (options.initial_resident_limit.has_value()) {
+      build_paging_proxies(stream);
     }
-    trace_vram(device, "ooc_proxies_built", nullptr);
 
     std::ofstream pack_ofs;
     std::uint64_t pack_write_pos = pack_file_committed_bytes;
@@ -1636,21 +1648,24 @@ struct OocAccelCache::Impl {
     stats.tlas_rebuild_ms += steady_ms_since(t0);
   }
 
-  [[nodiscard]] bool can_admit_all_with_host_backing(
+  [[nodiscard]] bool can_admit_all(
       LuisaSceneData &target_scene) const noexcept {
     // Both automatic and explicitly requested placement use the same
     // allocations. Disabled or unsupported placement contributes no bytes.
     const auto *geometry = target_scene.cycles_svm
                                ? target_scene.cycles_svm->geometry.get()
                                : nullptr;
-    if (!geometry || !geometry->host_backed_bytes ||
-        stats.ooc_eligible_geometries == 0u) {
+    const auto mapped = geometry ? geometry->host_backed_bytes : 0ull;
+    const auto credit = geometry ? geometry->host_backing_credit : 0ull;
+    const auto total = stats.total_charged_blas_bytes;
+    if (options.initial_resident_limit.has_value() ||
+        stats.ooc_eligible_geometries == 0u ||
+        (!mapped && total > options.gpu_budget_bytes)) {
       return false;
     }
 
     // Charge the complete set, including required pins, to the configured
     // BLAS budget plus only the SVM bytes actually moved out of local memory.
-    const auto total = stats.total_charged_blas_bytes;
     const auto credit_needed = total - std::min(total, options.gpu_budget_bytes);
     const auto incoming = total - std::min(total, stats.resident_blas_bytes);
     GeometryMemoryBudget live{};
@@ -1667,12 +1682,12 @@ struct OocAccelCache::Impl {
     // yet to be allocated. Reserve space for them on top of the OS guard.
     const auto scene_reserve = target_scene.ooc_post_geometry_reserve;
     const bool admit = budget && usage &&
-                       fits_resident_blas(credit_needed, geometry->host_backing_credit,
+                       fits_resident_blas(credit_needed, credit,
                                           incoming, headroom, scene_reserve);
     LUISA_INFO("OocAccelCache: host_backed_bytes={} credit_granted_bytes={} credit_needed_bytes={} "
                "incoming_blas_bytes={} os_usage_bytes={} os_budget_bytes={} "
                "os_cap_bytes={} scene_reserve_bytes={} admit_all={}",
-               geometry->host_backed_bytes, geometry->host_backing_credit, credit_needed, incoming, usage,
+               mapped, credit, credit_needed, incoming, usage,
                budget, cap, scene_reserve, admit);
     return admit;
   }
@@ -1681,6 +1696,7 @@ struct OocAccelCache::Impl {
                                  luisa::compute::Stream &stream) {
     std::lock_guard lock{mutex};
     scene = &target_scene;
+    stats.full_residency = false;
     stats.host_geometry_full_residency = false;
     std::uint64_t pinned_count = 0ull;
     std::vector<std::uint32_t> init_indices;
@@ -1708,12 +1724,14 @@ struct OocAccelCache::Impl {
             ? (stats.total_geometries - pinned_count)
             : 0ull;
 
-    // Use the credit only when it eliminates regular mesh paging entirely.
-    // Otherwise retain the usual warm-up limit and demand eviction policy.
-    const bool admit_all = can_admit_all_with_host_backing(target_scene);
+    // The usual warm-up and demand eviction policy remains in effect
+    // whenever even one unpinned BLAS would still require paging.
+    const bool admit_all = can_admit_all(target_scene);
+    if (!admit_all) { build_paging_proxies(stream); }
+    const auto warm_limit = options.initial_resident_limit.value_or(0u);
     std::uint32_t warmed_ooc = 0u;
     for (auto &entry : geometries) {
-      if (!admit_all && warmed_ooc >= options.initial_resident_limit) {
+      if (!admit_all && warmed_ooc >= warm_limit) {
         break;
       }
       if (planned[entry.geometry_index] || entry.resident) {
@@ -1745,7 +1763,7 @@ struct OocAccelCache::Impl {
     // Freeze the shader choice before TLAS emplacement. A normal warm-up,
     // manual pin or temporary eager restore must never switch a paging scene
     // to non-paging shaders. No demand service can evict a mesh in this mode.
-    stats.host_geometry_full_residency =
+    stats.full_residency =
         admit_all && stats.initial_resident_geometries == stats.total_geometries &&
         stats.resident_blas_bytes == stats.total_charged_blas_bytes &&
         std::all_of(geometries.begin(), geometries.end(), [&](const auto &entry) {
@@ -1755,6 +1773,13 @@ struct OocAccelCache::Impl {
                  resident_flags_host[g] != 0u && g < target_scene.geometries.size() &&
                  target_scene.geometries[g].mesh;
         });
+    // Never omit evictable proxies on the basis of a forecast alone.
+    // All primary and auxiliary TLAS placements are made after this point.
+    if (!stats.full_residency) { build_paging_proxies(stream); }
+    stats.host_geometry_full_residency =
+        stats.full_residency && target_scene.cycles_svm &&
+        target_scene.cycles_svm->geometry &&
+        target_scene.cycles_svm->geometry->host_backed_bytes != 0u;
   }
 
   void upload_device_tables(luisa::compute::Stream &stream) {
@@ -2229,7 +2254,7 @@ bool OocAccelCache::supported() const noexcept { return _impl->supported; }
 
 bool OocAccelCache::has_ooc_geometries() const noexcept {
   return _impl->supported && _impl->stats.ooc_eligible_geometries > 0ull &&
-         !_impl->stats.host_geometry_full_residency;
+         !_impl->stats.full_residency;
 }
 
 const LuisaOocAccelCacheOptions &OocAccelCache::options() const noexcept {
@@ -2240,6 +2265,16 @@ void OocAccelCache::build_and_archive_all(
     LuisaSceneData &scene, luisa::compute::Stream &stream,
     std::span<const OocAccelGeometryInit> inits) {
   _impl->build_and_archive_all(scene, stream, inits);
+}
+
+bool OocAccelCache::prepare_paging_proxies() {
+  std::lock_guard lock{_impl->mutex};
+  if (_impl->proxy_aabbs || !_impl->stats.total_geometries) { return false; }
+  // The final geometry budget is not known at archive time. Complete these
+  // builds before the placement pass accounts for their actual footprint.
+  auto stream = _impl->device.create_stream();
+  _impl->build_paging_proxies(stream);
+  return true;
 }
 
 void OocAccelCache::pin_geometry(std::uint32_t geometry_index, OocGeometryPin pin) noexcept {
@@ -2303,7 +2338,7 @@ void OocAccelCache::ensure_all_resident_eager(LuisaSceneData &scene) {
 
 void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
   std::lock_guard lock{_impl->mutex};
-  if (_impl->stats.host_geometry_full_residency ||
+  if (_impl->stats.full_residency ||
       !_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
     return;
   }
@@ -2356,7 +2391,7 @@ void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
 
 void OocAccelCache::service_aux_misses(luisa::compute::Stream &stream) {
   std::lock_guard lock{_impl->mutex};
-  if (_impl->stats.host_geometry_full_residency ||
+  if (_impl->stats.full_residency ||
       !_impl->gpu_tables_uploaded || _impl->geometries.empty()) {
     return;
   }

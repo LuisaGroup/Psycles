@@ -1201,6 +1201,38 @@ int main(int argc, char **argv) {
                   warm.stats.total_charged_blas_bytes == cold_charged,
               "Test 2: BLAS raw size or residency charge changed on archive reload");
       verify_parity("Test 2 Disk Warm", ref_multi, warm, is_cpu_embree);
+
+      // The same warm archives must continue paging when only part of the
+      // set fits. At the exact charge, admission additionally needs OS room.
+      opts.gpu_budget_bytes = cold_charged;
+      const auto lazy = run_render(
+          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+      require(!lazy.stats.full_residency && lazy.stats.initial_resident_geometries == 0ull &&
+                  lazy.stats.paging_proxies_built == 10ull &&
+                  lazy.stats.demand_service_passes > 0ull,
+              "Test 2: an explicit zero must keep paging even when every BLAS fits");
+      verify_parity("Test 2 Explicit Demand Paging", ref_multi, lazy, is_cpu_embree);
+      opts.initial_resident_limit.reset();
+      const auto full = run_render(
+          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+      std::cout << "  [Test 2 Automatic Residency] " << full.stats.stats_json() << '\n';
+      require(full.stats.archive_cache_hits == 10ull &&
+                  full.stats.blas_imports <= 10ull && full.stats.evictions == 0ull &&
+                  !full.stats.host_geometry_full_residency,
+              "Test 2: automatic cache admission used spurious host credit");
+      if (full.stats.full_residency) {
+        require(full.stats.initial_resident_geometries == 10ull &&
+                    full.stats.paging_proxies_built == 0ull &&
+                    full.stats.resident_blas_bytes == cold_charged &&
+                    full.stats.demand_service_passes == 0ull &&
+                    full.stats.aux_service_passes == 0ull && full.stats.tlas_rebuilds == 0ull,
+                "Test 2: admitted BLAS set still paged");
+      } else {
+        require(full.stats.initial_resident_geometries == 0ull &&
+                    full.stats.paging_proxies_built == 10ull,
+                "Test 2: insufficient headroom must preserve ordinary warm-up");
+      }
+      verify_parity("Test 2 Automatic Residency", ref_multi, full, is_cpu_embree);
     }
 
     // Test 3: Memory archive backing + pinned staging + non-staged wavefront.
@@ -1303,7 +1335,6 @@ int main(int argc, char **argv) {
       opts.enabled = true;
       opts.gpu_budget_bytes = 64ull * 1024ull;
       opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
-      opts.initial_resident_limit = 0u;
       opts.max_imports_per_step = 1u;
       opts.lru_pin_steps = 0u;
       const auto paged = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged,

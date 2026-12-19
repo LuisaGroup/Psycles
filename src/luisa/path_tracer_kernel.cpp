@@ -330,7 +330,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         std::clamp(settings.pass_alpha_threshold, 0.0f, 1.0f);
     const auto wavefront_capacity_plan =
         WavefrontFrameCapacityPlan::make(
-            count, _options.wavefront_frame_capacity);
+            count, scene->ooc_wavefront_capacity ? scene->ooc_wavefront_capacity
+                                                 : _options.wavefront_frame_capacity);
     // A zero frame request is permitted for schedulers that do not allocate
     // coroutine frames. Keep their otherwise-unused ABI value valid without
     // weakening the nonzero validation of every wavefront scheduler.

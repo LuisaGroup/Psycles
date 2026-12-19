@@ -227,6 +227,9 @@ CompiledSceneDataResult compile_scene_data(
                            options.scheduler == LuisaPathScheduler::wavefront_graph ||
                            options.scheduler == LuisaPathScheduler::wavefront;
     const auto frames = wavefront ? options.wavefront_frame_capacity : 0u;
+    if (options.ooc_accel_cache.enabled && options.adaptive_wavefront_capacity) {
+        data->ooc_wavefront_capacity = frames;
+    }
     data->ooc_post_geometry_reserve = post_geometry_reserve(frames);
     if (options.ooc_accel_cache.enabled && initial_render.full_extent.width &&
         initial_render.full_extent.height) {
