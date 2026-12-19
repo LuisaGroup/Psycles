@@ -998,7 +998,7 @@ void init_film_buffers(Device &device, Stream &stream,
                              buf.combined, buf.normal, buf.albedo, buf.light_passes,
                              buf.diag, buf.sample_count, buf.resolved, 0u, pixels,
                              static_cast<std::uint32_t>(kind), pass_channels(kind), 1.0f)
-                            .dispatch(pixels);
+                            .dispatch(accessor->resolve_dispatch_size(pixels));
             }
           },
           [&] {
@@ -1007,7 +1007,7 @@ void init_film_buffers(Device &device, Stream &stream,
                              buf.combined, buf.normal, buf.albedo, buf.light_passes,
                              buf.diag, buf.sample_count, buf.resolved, 0u, pixels,
                              static_cast<std::uint32_t>(kind), pass_channels(kind), 1.0f)
-                            .dispatch(pixels);
+                            .dispatch(accessor->resolve_dispatch_size(pixels));
               if (!verify_resolved_pass(stream, buf, kind, pixels, kBenchSpp)) { return false; }
             }
             return true;
@@ -1025,7 +1025,7 @@ void init_film_buffers(Device &device, Stream &stream,
                            buf.combined, buf.normal, buf.albedo, buf.light_passes,
                            buf.diag, buf.sample_count, buf.resolved, 0u, pixels,
                            static_cast<std::uint32_t>(kind), pass_channels(kind), 1.0f)
-                          .dispatch(pixels);
+                          .dispatch(accessor->resolve_dispatch_size(pixels));
           },
           [&] { return verify_resolved_pass(stream, buf, kind, pixels, kBenchSpp); });
       results.back().cost_model_path =

@@ -241,21 +241,12 @@ compile_film_pass_accessor(luisa::compute::Device &device,
          UInt pass_kind,
          UInt channels,
          Float exposure) noexcept {
-        set_block_size(256u);
-        constexpr auto block_size = 256u;
-        // Stage each thread's resolved float4 in shared memory, then write it
-        // back as 256-wide channel planes. This converts the per-thread
-        // strided AoS stores into fully coalesced 128-byte warp stores.
-        // 256 * 4 floats = 4 KiB of shared memory (no occupancy impact).
+        constexpr auto block_size = FilmPassAccessorGpu::resolve_block_size;
+        set_block_size(block_size);
         luisa::compute::Shared<float> stage_out{block_size * 3u};
         const auto tx = luisa::compute::thread_x();
         const auto block_base = luisa::compute::block_x() * block_size;
         const auto local = dispatch_x();
-        // Block-uniform predicate: block index, grid extent, channel count
-        // and element count are identical for all 256 threads, so every
-        // thread takes the same branch and sync_block() is deadlock-free.
-        const Bool full_block =
-            (block_base + block_size) <= luisa::compute::dispatch_size().x;
 
         auto value = def(make_float4(0.0f));
         $if (local < count) {
@@ -373,17 +364,16 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           };
         };
 
-        // Stage 3-channel (RGB) outputs through shared memory so each warp
-        // emits 3 coalesced 128-byte stores instead of uncoalesced 96-bit AoS
-        // writes (gcd(3, 32) == 1 -> zero bank conflicts). 4-channel passes
-        // keep direct 16-byte-aligned stores, avoiding 4-way SMEM bank
-        // conflicts and barrier overhead.
-        $if (full_block & (channels == 3u) &
-             ((block_base + block_size) <= count)) {
+        // Transpose complete RGB blocks into coalesced stores. Keep the
+        // barrier outside conditional control flow on all execution models.
+        const Bool transpose = (channels == 3u) & ((block_base + block_size) <= count);
+        $if (transpose) {
             stage_out.write(tx * 3u + 0u, value.x);
             stage_out.write(tx * 3u + 1u, value.y);
             stage_out.write(tx * 3u + 2u, value.z);
-            luisa::compute::sync_block();
+        };
+        luisa::compute::sync_block();
+        $if (transpose) {
             resolved_out.write(block_base * 3u + 0u * block_size + tx,
                                stage_out.read(0u * block_size + tx));
             resolved_out.write(block_base * 3u + 1u * block_size + tx,
@@ -884,7 +874,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                            static_cast<std::uint32_t>(pass.kind),
                            channels,
                            exposure)
-                           .dispatch(n);
+                           .dispatch(accessor->resolve_dispatch_size(n));
             if (!ring.enqueue_chunk(
                     _stream, slot_view, floats,
                     _resolved_pass_host.data() + first * channels)) {
@@ -913,7 +903,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        static_cast<std::uint32_t>(pass.kind),
                        channels,
                        exposure)
-                       .dispatch(count);
+                       .dispatch(accessor->resolve_dispatch_size(count));
         downloaded_via_dstorage =
             _scene->dstorage_runtime->download_buffer_floats(
                 _stream, view, floats,
@@ -937,7 +927,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        static_cast<std::uint32_t>(pass.kind),
                        channels,
                        exposure)
-                       .dispatch(n)
+                       .dispatch(accessor->resolve_dispatch_size(n))
                 << _resolved_pass_staging.view(0u, floats)
                        .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
                 << synchronize();

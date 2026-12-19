@@ -75,12 +75,51 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
         check(z, true, true) != 84u * n + tail + 48u ||
         check(counts, true, false) != 20u * n + 88u) return false;
   }
-  if (!d::optional_light_passes()) { return true; }
-
   // Use the production clear, accumulation and resolve paths. A one-element
   // view into a larger allocation lets us check both the sentinel and its tail.
   std::shared_ptr<const d::FilmPassAccessorGpu> cache;
   const auto accessor = d::get_or_compile_film_pass_accessor(device, cache);
+  // Resolve a window starting at a non-zero offset. Cover both the
+  // transposed RGB path and the direct stores, including a partial block.
+  {
+    constexpr unsigned size = d::FilmPassAccessorGpu::resolve_block_size + 1u;
+    std::array<luisa::float4, size + 1u> source;
+    std::array<unsigned, size + 1u> ones;
+    for (unsigned i = 0; i <= size; ++i) {
+      const float base = static_cast<float>(4u * i);
+      source[i] = luisa::make_float4(base, base + 1.f, base + 2.f, base + 3.f);
+    }
+    ones.fill(1u);
+    auto values = device.create_buffer<luisa::float4>(size + 1u);
+    auto samples = device.create_buffer<unsigned>(size + 1u);
+    std::array<float, 4u * size + 8u> result;
+    auto destination = device.create_buffer<float>(result.size());
+    stream << values.copy_from(source.data()) << samples.copy_from(ones.data());
+    for (unsigned count : {1u, size - 1u, size}) {
+      for (unsigned channels : {1u, 3u, 4u}) {
+        result.fill(-1.f);
+        stream << destination.copy_from(result.data())
+               << accessor->resolve_pass(values, values, values, values, values,
+                                         samples, destination, 1u, count,
+                                         static_cast<unsigned>(PassKind::normal),
+                                         channels, 1.f)
+                      .dispatch(accessor->resolve_dispatch_size(count))
+               << destination.copy_to(result.data()) << synchronize();
+        for (unsigned i = 0; i < result.size(); ++i) {
+          const float expected = i < count * channels
+              ? static_cast<float>(4u * (1u + i / channels) + i % channels)
+              : -1.f;
+          if (result[i] != expected) {
+            std::cerr << "Resolve count=" << count << " channels=" << channels
+                      << " slot=" << i << " got=" << result[i] << " expected=" << expected << '\n';
+            return false;
+          }
+        }
+      }
+    }
+  }
+  if (!d::optional_light_passes()) { return true; }
+
   auto config = psycles::test_support::surface_emission::config(false, false);
   config.diagnostic_aovs_enabled = true;
   Kernel1D accumulate = [&](BufferFloat4 combined, BufferFloat4 normal,
@@ -177,7 +216,7 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
       std::array<float, 4> result{};
       stream << accessor->resolve_pass(image, n, a, light, diagnostic, counts, resolved,
                                        count - 1u, 1u, static_cast<unsigned>(kind), 4u, 1.f)
-                    .dispatch(1u)
+                    .dispatch(accessor->resolve_dispatch_size(1u))
              << resolved.copy_to(result.data()) << synchronize();
       if (result.front() == expected) { return true; }
       std::cerr << "Film resolve pixels=" << count << " slots=" << slots

@@ -730,6 +730,13 @@ using FilmClearShader = luisa::compute::Shader1D<
     std::uint32_t>;
 
 struct FilmPassAccessorGpu {
+    // All lanes must reach the RGB transpose barrier. The last block
+    // uses count to suppress out-of-range reads and writes.
+    static constexpr unsigned resolve_block_size = 256u;
+    [[nodiscard]] static constexpr std::size_t resolve_dispatch_size(std::size_t count) noexcept {
+        return (count + resolve_block_size - 1u) / resolve_block_size * resolve_block_size;
+    }
+
     FilmSampleVerifyShader verify_sample_count;
     FilmPassResolveShader resolve_pass;
     FilmClearShader clear_film;
