@@ -82,6 +82,9 @@ struct UsdLoadOptions {
     std::optional<UsdCurveUvPair> curve_uv_pair;
     // Optional limit-surface tessellation. Pixel spacing uses the entire film.
     bool adaptive_subdivision{false};
+    // With adaptive subdivision, retain the regular mesh rate outside
+    // the full camera gate unless explicitly requesting adaptive rates.
+    bool adaptive_offscreen{false};
     std::uint32_t film_width{};
     std::uint32_t film_height{};
     float subdivision_pixel_error{0.5f};

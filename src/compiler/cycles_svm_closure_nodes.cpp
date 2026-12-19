@@ -656,6 +656,21 @@ public:
 };
 
 class GlassBsdfNode final : public BsdfNode {
+  [[nodiscard]] bool tinted(std::string_view name) const noexcept {
+    const auto *socket = input(name);
+    if (socket == nullptr) {
+      return false;
+    }
+    const auto tint = literal<Vec3f>(socket, contract::SocketType::color);
+    return !tint || *tint != Vec3f{1.0f, 1.0f, 1.0f};
+  }
+
+  [[nodiscard]] uint8_t tint_offset(SVMCompiler &compiler,
+                                    std::string_view name) const {
+    return tinted(name) ? static_cast<uint8_t>(compiler.input_stack(name) + 1u)
+                        : 0u;
+  }
+
 public:
   GlassBsdfNode() noexcept
       : BsdfNode{CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID} {}
@@ -679,6 +694,9 @@ public:
     usage.microfacet_fresnel_mask =
         ClosureUsage::fresnel_generalized_schlick |
         ClosureUsage::fresnel_custom_generalized_schlick;
+    if (tinted("ReflectionTint") || tinted("TransmissionTint")) {
+      usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_split_glass_tint;
+    }
     return usage;
   }
 
@@ -698,7 +716,8 @@ public:
                 compiler.input_float("ThinFilmThickness"),
             .thin_film_ior = compiler.input_float("ThinFilmIOR"),
             .normal_offset = compiler.input_link("Normal"),
-            ._pad = {0u, 0u, 0u}});
+            ._pad = {tint_offset(compiler, "ReflectionTint"),
+                     tint_offset(compiler, "TransmissionTint"), 0u}});
   }
 };
 

@@ -456,6 +456,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         if (!analytic_lights.ok()) {
             return structural_fallback();
         }
+        mark_caustics_shadow_lights(analytic_lights, *_data);
         std::uint32_t new_light_type_mask = 0u;
         bool new_has_caustics_lights = false;
         for (std::uint32_t i = 0u; i < analytic_lights.regular_count; ++i) {

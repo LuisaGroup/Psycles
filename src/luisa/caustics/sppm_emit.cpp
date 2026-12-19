@@ -52,6 +52,34 @@ struct PhotonSampler {
     }
 };
 
+[[nodiscard]] svm::TriangleVertices partitioned_world_triangle(
+    const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
+    const MnTraceHit &hit, const Bool &is_part,
+    const Float4 &r0, const Float4 &r1, const Float4 &r2) noexcept {
+    const auto instance = scene.instance_buffer->read(hit.inst);
+    const auto indices = kg.triangle_vertex_indices(
+        instance.cycles_primitive_offset + hit.prim);
+    const auto obj = scene.cycles_svm->objects->read_object(hit.cycles_object);
+    const auto base = obj.position_offset.cast<unsigned>();
+    svm::TriangleVertices v{
+        indexed::position(scene, base + indices.x),
+        indexed::position(scene, base + indices.y),
+        indexed::position(scene, base + indices.z)};
+    $if(is_part | ((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u)) {
+        const auto &t = obj.tfm;
+        const auto buf_m = svm::detail::transform_from_rows(
+            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
+            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
+            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+        const auto m = partition_select_float4x4(
+            buf_m, partition_o2w_from_rows(r0, r1, r2), is_part);
+        v.v0 = cycles_transform::point(m, v.v0);
+        v.v1 = cycles_transform::point(m, v.v1);
+        v.v2 = cycles_transform::point(m, v.v2);
+    };
+    return v;
+}
+
 [[nodiscard]] svm::TriangleVertices world_triangle(
     const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
     const MnTraceHit &hit) noexcept {
@@ -253,7 +281,8 @@ struct IncidentLight {
     const PathKernelConfig &path, const DirectLightTaskEvaluator &shadow,
     const CausticsSpectralContext &ctx, Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, UInt inst, UInt prim,
-    Float3 from, Float3 dir, Float distance, Bool in_medium, PhotonAttempt &attempt) noexcept {
+    UInt part_gid, Float3 from, Float3 dir, Float distance, Bool in_medium,
+    PhotonAttempt &attempt) noexcept {
     auto weight = SampledSpectrum::one(ctx.spec_dim);
     // One exit path for opaque blockers, VT/OOC replay and extinguished edges.
     $for(once, 1u) {
@@ -261,6 +290,7 @@ struct IncidentLight {
         const auto i = task.path_depth;
         const auto instance = path.scene->instance_buffer->read(inst);
         const auto ray = make_ray(from, dir, 0.f, distance);
+        const Bool is_part = !in_medium & (part_gid != ooc_part_invalid_id);
         Var<DirectLightTaskCall> d{};
         d.ray_origin = from;
         d.ray_direction = dir;
@@ -270,7 +300,10 @@ struct IncidentLight {
         d.rng_offset = task.rng_offset;
         d.transparent_depth = task.transparent_depth.cast<std::uint16_t>();
         d.sample_index = task.sample_index;
-        d.source_object = select(instance.cycles_object_index, ~0u, in_medium);
+        d.source_object = select(
+            select(instance.cycles_object_index,
+                   ooc_part_source_object_bit | part_gid, is_part),
+            ~0u, in_medium);
         d.source_primitive = select(instance.cycles_primitive_offset + prim, ~0u, in_medium);
         d.light_object = task.light_cycles_object;
         d.light_primitive = task.light_index;
@@ -326,8 +359,8 @@ struct IncidentLight {
         if (path.volume_state) {
             UInt2 medium = make_uint2(0u);
             const auto transfer = photon_volume_transmittance(
-                path, task, parameters, ray, select(inst, ~0u, in_medium),
-                select(prim, ~0u, in_medium), i,
+                path, task, parameters, ray, select(inst, ~0u, in_medium | is_part),
+                select(prim, ~0u, in_medium | is_part), i,
                 path.sppm.volume ? &medium : nullptr);
             if (path.sppm.volume) {
                 $if(in_medium) {
@@ -469,6 +502,7 @@ void CausticPhotonMap::compile_emitter(
             UInt4 track_depth = make_uint4(0u);
             UInt track_inst = caster.inst;
             UInt track_prim = caster.prim;
+            UInt caster_part_gid = ooc_part_invalid_id;
 
             $for(pass, _volume_records ? 2u : 1u) {
                 const Bool connection = pass != 0u;
@@ -485,6 +519,7 @@ void CausticPhotonMap::compile_emitter(
                         power = track_power * track_sum;
                         caster.inst = track_inst;
                         caster.prim = track_prim;
+                        caster_part_gid = ooc_part_invalid_id;
                         task.transmission_depth = track_depth.x;
                         task.glossy_depth = track_depth.y;
                         task.path_depth = track_depth.x + track_depth.y;
@@ -497,7 +532,7 @@ void CausticPhotonMap::compile_emitter(
                 $while(valid & !attempt.missed()) {
                     const auto transfer = visibility_segment(
                         path, shadow, ctx, task, parameters, caster.inst, caster.prim,
-                        from, dir, distance, connection, attempt);
+                        caster_part_gid, from, dir, distance, connection, attempt);
                     power *= transfer;
                     $if(attempt.missed() | !any_nonzero(power)) { $break; };
                     $if(connection | at_receiver) {
@@ -576,9 +611,49 @@ void CausticPhotonMap::compile_emitter(
                     };
                     incoming = make_ray(origin, wo, 0.f, ray_maximum);
                     const auto target = select(kTargetAnyCausticsCaster, kTargetCausticsVertex, attempt.through);
-                    const auto vertex = trace(incoming, caster, target,
-                                              task.light_cycles_object, attempt.geometry);
+                    auto vertex = trace(incoming, caster, target,
+                                        task.light_cycles_object, attempt.geometry);
                     $if(attempt.missed()) { $break; };
+                    Bool vertex_is_part = false;
+                    UInt vertex_part_gid = ooc_part_invalid_id;
+                    Float4 part_r0 = make_float4(1.f, 0.f, 0.f, 0.f);
+                    Float4 part_r1 = make_float4(0.f, 1.f, 0.f, 0.f);
+                    Float4 part_r2 = make_float4(0.f, 0.f, 1.f, 0.f);
+                    if (_scene->ooc_instance_partition_cache &&
+                        _scene->ooc_instance_partition_cache->has_caustics_receiver_templates(*_scene)) {
+                        $if(attempt.through) {
+                            Float part_best_t = select(ray_maximum, vertex.t, vertex.hit);
+                            UInt4 tested_lo = make_uint4(0u);
+                            UInt4 tested_hi = make_uint4(0u);
+                            UInt part_tpl_inst = 0u;
+                            UInt part_prim = 0u;
+                            Float2 part_bary = make_float2(0.f);
+                            const auto caster_cinst = _scene->instance_buffer->read(caster.inst);
+                            const auto src_obj = select(
+                                caster.cycles_object,
+                                ooc_part_source_object_bit | caster_part_gid,
+                                caster_part_gid != ooc_part_invalid_id);
+                            const auto src_prim = caster_cinst.cycles_primitive_offset + caster.prim;
+                            _scene->ooc_instance_partition_cache->emit_trace_caustics_receiver_step(
+                                *_scene, incoming, 0xffu, src_obj, src_prim,
+                                tested_lo, tested_hi, part_best_t, vertex_is_part,
+                                part_tpl_inst, part_prim, vertex_part_gid, part_bary,
+                                part_r0, part_r1, part_r2, &attempt.partition);
+                            $if(attempt.missed()) { $break; };
+                            $if(vertex_is_part) {
+                                vertex.hit = true;
+                                vertex.inst = part_tpl_inst;
+                                vertex.prim = part_prim;
+                                vertex.bary = part_bary;
+                                vertex.t = part_best_t;
+                                const auto pinst = _scene->instance_buffer->read(part_tpl_inst);
+                                vertex.cycles_object = pinst.cycles_object_index;
+                                vertex.object_flags =
+                                    _scene->cycles_svm->objects->object_flag_buffer->read(
+                                        vertex.cycles_object);
+                            };
+                        };
+                    }
                     if (_volume_records) {
                         $if(volume & attempt.through) {
                             const auto u = ((random.bits() >> 9u).cast<float>() + 0.5f) * 0x1p-23f;
@@ -607,7 +682,10 @@ void CausticPhotonMap::compile_emitter(
                     at_receiver = !is_caster;
                     $if(at_receiver & volume) { $break; };
                     caster = vertex;
-                    const auto rv = world_triangle(*_scene, ctx.kg_caster, caster);
+                    caster_part_gid = vertex_part_gid;
+                    const auto rv = partitioned_world_triangle(
+                        *_scene, ctx.kg_caster, caster, vertex_is_part,
+                        part_r0, part_r1, part_r2);
                     const auto rn = normalize(cross(rv.v1 - rv.v0, rv.v2 - rv.v0));
                     rnormal = select(rn, -rn, dot(rn, wo) > 0.f);
                     hit_p = origin + caster.t * wo;

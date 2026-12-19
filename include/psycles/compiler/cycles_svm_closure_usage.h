@@ -21,6 +21,7 @@ struct ClosureUsage {
   static constexpr std::uint32_t fresnel_positive_exponent = 1u << 8u;
   static constexpr std::uint32_t fresnel_anisotropic = 1u << 9u;
   static constexpr std::uint32_t fresnel_custom_generalized_schlick = 1u << 10u;
+  static constexpr std::uint32_t fresnel_split_glass_tint = 1u << 11u;
   static constexpr std::uint32_t fresnel_all = ~0u;
 
   static constexpr std::uint32_t principled_alpha = 1u << 0u;

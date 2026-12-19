@@ -24,6 +24,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         diagnose(state.diagnostics, analytic_lights.diagnostic);
         return false;
     }
+    mark_caustics_shadow_lights(analytic_lights, *data);
     data->background = to_luisa(analytic_lights.background);
     data->light_count = analytic_lights.regular_count;
     {

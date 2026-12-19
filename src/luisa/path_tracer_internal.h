@@ -206,6 +206,7 @@ constexpr std::uint32_t light_flag_constant_emission =
     1u << 6u;
 constexpr std::uint32_t light_flag_caustics = 1u << 7u;
 constexpr std::uint32_t light_flag_opaque_to_camera = 1u << 8u;
+constexpr std::uint32_t light_flag_caustics_shadow = 1u << 9u;
 
 
 struct MaterialBinding {

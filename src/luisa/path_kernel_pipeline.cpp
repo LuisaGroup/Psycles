@@ -482,7 +482,8 @@ DirectLightTransportState emit_direct_light_nee(
                   sampling::LightDistributionEmitterKind::analytic_light))) {
             const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
             const auto marked = (l.flags & light_flag_caustics) != 0u;
-            transport.photon_connection = marked;
+            transport.photon_connection =
+                (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
             // A light sample from the caster after scattering at the
             // visible point is also covered by light-side transport.
         const auto parent = (sample.path_flags &
@@ -496,7 +497,7 @@ DirectLightTransportState emit_direct_light_nee(
                 compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
         // Exclude the light-side lobes only. A mixed diffuse layer on
         // the same caster must retain its ordinary NEE contribution.
-        $if(marked & parent & caster) {
+        $if(transport.photon_connection & parent & caster) {
           direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
                                        cycles_svm::shader_exclude_transmit;
           if (lighting.linked) {

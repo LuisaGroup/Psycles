@@ -43,7 +43,7 @@ public:
     if (config.caustics_active() || config.photon_map) {
       const auto suppressed_caustic =
           ((path_flags & cycles_path_state::flag_caustic_caster_chain) != 0u) &
-          ((light.flags & light_flag_caustics) != 0u);
+          ((light.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u);
       evaluate_emission &= !suppressed_caustic;
     }
     const bool spectral = sample.is_spectral();

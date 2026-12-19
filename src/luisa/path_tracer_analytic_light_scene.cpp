@@ -254,4 +254,38 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
   return result;
 }
 
+void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
+                                 const LuisaSceneData &scene) noexcept {
+  const auto photon_begin = upload.regular_count + upload.portal_count;
+  const auto photon_end = photon_begin + upload.photon_only_count;
+  const auto is_directional_caustic = [](std::uint32_t type) noexcept {
+    return type == static_cast<std::uint32_t>(contract::LightType::distant) ||
+           type == static_cast<std::uint32_t>(contract::LightType::area);
+  };
+  for (std::uint32_t i = 0u; i < upload.regular_count; ++i) {
+    auto &light = upload.device_lights[i];
+    if ((light.flags & light_flag_caustics) != 0u) {
+      light.flags |= light_flag_caustics_shadow;
+      continue;
+    }
+    if (!scene.has_caustics_casters || upload.photon_only_count == 0u ||
+        !is_directional_caustic(light.type)) {
+      continue;
+    }
+    for (std::uint32_t p = photon_begin; p < photon_end; ++p) {
+      const auto &pl = upload.device_lights[p];
+      if (!is_directional_caustic(pl.type)) {
+        continue;
+      }
+      const float alignment = light.axis_z.x * pl.axis_z.x +
+                              light.axis_z.y * pl.axis_z.y +
+                              light.axis_z.z * pl.axis_z.z;
+      if (alignment > 0.999f) {
+        light.flags |= light_flag_caustics_shadow;
+        break;
+      }
+    }
+  }
+}
+
 } // namespace psycles::luisa_backend::detail

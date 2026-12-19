@@ -3,6 +3,7 @@
 #include "cycles_svm_scene_image.h"
 #include "detail/attribute_packing.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/indexed_quads.h"
 #include "detail/triangle_packing.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
@@ -652,6 +653,13 @@ bool finalize_cycles_svm_scene_runtime(
       curve_primitive_offsets);
   if (!geometry_image.valid) {
     diagnostic = std::move(geometry_image.diagnostic);
+    return false;
+  }
+  // Triangle ids can borrow unused dense space, but vertex ids still
+  // use the original high bit to distinguish indexed attribute reads.
+  if (scene->indexed_quads &&
+      geometry_image.attributes.tri_verts.size() > IndexedQuads::tag) {
+    diagnostic = "Dense vertex indices overlap the indexed vertex range";
     return false;
   }
   auto object_image = build_cycles_svm_object_scene_image(

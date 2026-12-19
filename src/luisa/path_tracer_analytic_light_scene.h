@@ -57,4 +57,7 @@ public:
         const LuisaSceneData &scene) const noexcept;
 };
 
+void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
+                                 const LuisaSceneData &scene) noexcept;
+
 } // namespace psycles::luisa_backend::detail

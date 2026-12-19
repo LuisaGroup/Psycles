@@ -2444,7 +2444,8 @@ void read_mesh_overrides(
     UsdShaderNetwork &net,
     std::string &override_sig,
     std::set<std::string> &unknown_shaders,
-    UsdLoadProfile &profile) {
+    UsdLoadProfile &profile,
+    bool *out_is_ri_surface = nullptr) {
     const auto timer = profile.measure(profile.extraction);
     net.material_name = mat.GetPrim().GetPath().GetString();
 
@@ -2458,12 +2459,18 @@ void read_mesh_overrides(
         return ctx.IsEmpty() ? mat.GetVolumeOutput() : mat.GetVolumeOutput(ctx);
     };
 
+    bool is_ri_surface = false;
     pxr::UsdShadeOutput surf_out = get_surf(kRi);
-    if (!surf_out || !surf_out.HasConnectedSource()) {
+    if (surf_out && surf_out.HasConnectedSource()) {
+        is_ri_surface = true;
+    } else {
         surf_out = get_surf(pxr::TfToken{});
+        if (!surf_out || !surf_out.HasConnectedSource()) {
+            surf_out = get_surf(kGlslfx);
+        }
     }
-    if (!surf_out || !surf_out.HasConnectedSource()) {
-        surf_out = get_surf(kGlslfx);
+    if (out_is_ri_surface) {
+        *out_is_ri_surface = is_ri_surface;
     }
 
     pxr::UsdShadeOutput vol_out = get_vol(kRi);
@@ -2912,7 +2919,39 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     FrustumCuller pi_culler{};
     SubdivisionView subdivision_view{};
     AdaptiveSubdivisionStats subdivision_stats{};
-    std::unordered_map<std::string, std::vector<Mat4f>> subdivision_instances;
+    struct SubdivisionPolicy {
+        bool adaptive_outside{};
+        int minimum_level{};
+        bool valid{true};
+    };
+    struct SharedSurface {
+        std::vector<Mat4f> placements;
+        SubdivisionPolicy policy;
+    };
+    std::unordered_map<std::string, SharedSurface> subdivision_instances;
+    // Constant primvars may be set on the mesh or inherited from an asset
+    // or instance root. Read each opinion at the chosen USD time.
+    const auto subdivision_policy = [&](const pxr::UsdPrim &p) {
+        SubdivisionPolicy result{options.adaptive_offscreen};
+        const pxr::UsdGeomPrimvarsAPI api{p};
+        static const pxr::TfToken outside{"psycles:subdivision:offscreen"};
+        static const pxr::TfToken minimum{"psycles:subdivision:minLevel"};
+        if (const auto pv = api.FindPrimvarWithInheritance(outside); pv && pv.HasValue()) {
+            pxr::TfToken mode;
+            result.valid = pv.GetInterpolation() == pxr::UsdGeomTokens->constant &&
+                           !pv.IsIndexed() && sample.attribute(pv.GetAttr(), &mode) &&
+                           (mode == pxr::TfToken{"adaptive"} || mode == pxr::TfToken{"auto"});
+            result.adaptive_outside = mode == pxr::TfToken{"adaptive"};
+        }
+        if (const auto pv = api.FindPrimvarWithInheritance(minimum); pv && pv.HasValue()) {
+            // Limit to the largest power-of-two edge rate representable by
+            // Bfr's signed facet and coordinate counts.
+            result.valid = result.valid && pv.GetInterpolation() == pxr::UsdGeomTokens->constant &&
+                           !pv.IsIndexed() && sample.attribute(pv.GetAttr(), &result.minimum_level) &&
+                           result.minimum_level >= 0 && result.minimum_level <= 14;
+        }
+        return result;
+    };
     std::size_t subdivision_protected = 0u, subdivision_rejected = 0u;
     if (options.adaptive_subdivision) {
 #ifndef PSYCLES_USD_WITH_OPENSUBDIV
@@ -3002,6 +3041,25 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                  static_cast<float>(options.film_height) * focal_mm / vaperture),
                         std::max(clip[0] * _space.meters_per_unit, 1.e-5f),
                         1.f / std::sqrt(1.f + x*x + y*y)};
+                    pxr::TfToken projection = pxr::UsdGeomTokens->perspective;
+                    sample.attribute(usd_cam.GetProjectionAttr(), &projection);
+                    if (projection == pxr::UsdGeomTokens->perspective && !options.use_authored_camera_model) {
+                        // Cover the complete film, two filter pixels beyond each
+                        // edge and every aperture origin at every focus distance.
+                        contract::CameraDesc lens;
+                        lens.projection = contract::CameraProjection::perspective;
+                        if (options.enable_depth_of_field) {
+                            float stop{}, focus{};
+                            sample.attribute(usd_cam.GetFStopAttr(), &stop);
+                            sample.attribute(usd_cam.GetFocusDistanceAttr(), &focus);
+                            detail::set_camera_focus(lens, _space, focal_mm, stop, focus);
+                        }
+                        const float falloff = lens.focal_distance > 0.f
+                            ? lens.aperture_radius / lens.focal_distance : 0.f;
+                        subdivision_view.tan_x = x * (1.f + 4.f / options.film_width) + falloff;
+                        subdivision_view.tan_y = y * (1.f + 4.f / options.film_height) + falloff;
+                        subdivision_view.lens_radius = lens.aperture_radius;
+                    }
                 }
                 pi_culler.world_to_cam = w2c;
                 pi_culler.tan_hx = std::tan(clamped_h);
@@ -3023,8 +3081,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         for (const auto &p : pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies())) {
             if (!p.IsInstanceProxy() || !p.IsA<pxr::UsdGeomMesh>()) { continue; }
             if (const auto proto = p.GetPrimInPrototype()) {
-                subdivision_instances[proto.GetPath().GetString()].push_back(
+                auto &group = subdivision_instances[proto.GetPath().GetString()];
+                group.placements.push_back(
                     usd_transform_to_core(_space, mat4d_to_core_mat4f(sample.world(transforms, p))));
+                const auto policy = subdivision_policy(p);
+                group.policy.adaptive_outside |= policy.adaptive_outside;
+                group.policy.minimum_level = std::max(group.policy.minimum_level, policy.minimum_level);
+                group.policy.valid &= policy.valid;
             }
         }
     }
@@ -3044,6 +3107,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                   const std::string &geom_name,
                                   const std::string &reg_key_prefix,
                                   contract::MaterialId mat_id,
+                                  bool is_ri_surface,
                                   std::vector<contract::GeometryId> &out_gids) -> bool {
         const auto curve_timer = profile.measure(profile.curve);
         pxr::VtArray<pxr::GfVec3f> points;
@@ -3081,6 +3145,28 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         std::size_t varying_cursor = 0u;
         const std::size_t total_c = vcounts.size();
         std::size_t pt_cursor = 0u;
+        std::optional<bool> explicit_roundcurve;
+        {
+            const pxr::UsdGeomPrimvarsAPI pv_api{curves.GetPrim()};
+            auto check_round_attr = [&](const pxr::UsdAttribute &attr) -> std::optional<bool> {
+                if (!attr || !attr.HasValue()) { return std::nullopt; }
+                int iv = 0;
+                if (sample.attribute(attr, &iv)) { return iv != 0; }
+                bool bv = false;
+                if (sample.attribute(attr, &bv)) { return bv; }
+                return std::nullopt;
+            };
+            if (const auto pv = pv_api.FindPrimvarWithInheritance(pxr::TfToken("ri:dice:roundcurve"))) {
+                explicit_roundcurve = check_round_attr(pv.GetAttr());
+            }
+            if (!explicit_roundcurve) {
+                explicit_roundcurve = check_round_attr(
+                    curves.GetPrim().GetAttribute(pxr::TfToken("ri:dice:roundcurve")));
+            }
+        }
+        const bool ri_ribbon_fallback =
+            normals.empty() && contract::curve_uses_four_controls(c_basis) &&
+            (explicit_roundcurve.has_value() ? !*explicit_roundcurve : is_ri_surface);
         for (std::size_t c_start = 0u, chunk_idx = 0u; c_start < total_c;
              c_start += kMaxCurvesPerChunk, ++chunk_idx) {
             const std::size_t c_end =
@@ -3089,7 +3175,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             geom.name = (total_c > kMaxCurvesPerChunk)
                             ? (geom_name + "#chunk" + std::to_string(chunk_idx))
                             : geom_name;
-            geom.shape = basis_curves::shape(c_basis, !normals.empty());
+            geom.shape = ri_ribbon_fallback
+                             ? contract::CurveShape::ribbon
+                             : basis_curves::shape(c_basis, !normals.empty());
+            geom.ray_facing_normals = ri_ribbon_fallback;
             geom.linear_radii = varying_widths && c_basis != contract::CurveBasis::linear;
             geom.linear_normals = varying_normals && c_basis != contract::CurveBasis::linear;
             geom.basis = c_basis;
@@ -3349,7 +3438,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     // One immutable graph per full material path within this composed stage.
     // Mesh inputs, bindings and the lowered material remain per occurrence.
     std::unordered_map<std::string, UsdShaderNetwork> base_networks;
+    std::unordered_map<std::string, bool> base_network_is_ri;
     std::unordered_map<std::string, PtexDisplacementSpec> material_disp_cache;
+    std::unordered_map<std::string, bool> material_is_ri_cache;
     std::unordered_map<std::string, contract::MaterialId> lowered_material_cache;
     std::unordered_map<std::uint64_t, std::vector<std::filesystem::path>> material_ptex_paths;
     std::set<std::string> unknown_shaders;
@@ -3360,6 +3451,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     struct ResolvedBoundMaterial {
         contract::MaterialId id{};
         PtexDisplacementSpec disp{};
+        bool is_ri_surface{false};
     };
     const auto bind_material = [&](const pxr::UsdPrim &prim) {
         const auto binding_timer = profile.measure(profile.binding);
@@ -3375,6 +3467,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::UsdPrim prim;
         pxr::UsdShadeMaterial bound;
         UsdShaderNetwork *graph{};
+        bool is_ri_surface{false};
         MeshInputs inputs;
         std::string signature;
     };
@@ -3408,11 +3501,15 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             UsdLoadProfile local{graph_begin};
             std::string unused;
             if (!extract_usd_shader_network(sample, row.bound, nullptr, stage_dir, *row.graph,
-                                            unused, unknown[j], local)) {
+                                            unused, unknown[j], local, &row.is_ri_surface)) {
                 row.graph->surface_output.reset();
                 row.graph->volume_output.reset();
+                row.is_ri_surface = false;
             }
         });
+        for (const auto i : fresh) {
+            base_network_is_ri[reads[i].bound.GetPrim().GetPath().GetString()] = reads[i].is_ri_surface;
+        }
         for (const auto &ids : unknown) { unknown_shaders.insert(ids.begin(), ids.end()); }
         profile.extraction.calls += fresh.size();
         profile.extraction.elapsed += Clock::now() - graph_begin;
@@ -3527,21 +3624,26 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         const UsdShaderNetwork *base_network = nullptr;
         MeshInputs overrides;
         std::string ov_sig;
+        bool is_ri_surface = false;
         if (prepared) {
             if (!prepared->graph) { return {default_mat_id, {}}; }
             base_network = prepared->graph;
+            is_ri_surface = base_network_is_ri[mat_path];
             overrides = std::move(prepared->inputs);
             ov_sig = std::move(prepared->signature);
         } else if (profile.fast) {
             const auto [it, inserted] = base_networks.try_emplace(mat_path);
             if (inserted) {
                 if (!extract_usd_shader_network(sample,
-                        bound, nullptr, stage_dir, it->second, ov_sig, unknown_shaders, profile)) {
+                        bound, nullptr, stage_dir, it->second, ov_sig, unknown_shaders, profile,
+                        &is_ri_surface)) {
                     base_networks.erase(it);
                     return {default_mat_id, {}};
                 }
+                base_network_is_ri[mat_path] = is_ri_surface;
             } else {
                 ++profile.network_hits;
+                is_ri_surface = base_network_is_ri[mat_path];
             }
             base_network = &it->second;
             read_mesh_overrides(sample, prim, stage_dir, *base_network, ov_sig, profile,
@@ -3549,7 +3651,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     overrides.emplace_back(base, std::move(ov));
                 });
         } else if (!extract_usd_shader_network(sample,
-                       bound, &prim, stage_dir, local_net, ov_sig, unknown_shaders, profile)) {
+                       bound, &prim, stage_dir, local_net, ov_sig, unknown_shaders, profile,
+                       &is_ri_surface)) {
             return {default_mat_id, {}};
         }
         const std::string cache_key = mat_path + ov_sig;
@@ -3557,8 +3660,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             it != material_cache.end()) {
             if (profile.active) { ++profile.material_hits; }
             const auto dit = material_disp_cache.find(cache_key);
+            const auto rit = material_is_ri_cache.find(cache_key);
             return {it->second,
-                    dit != material_disp_cache.end() ? dit->second : PtexDisplacementSpec{}};
+                    dit != material_disp_cache.end() ? dit->second : PtexDisplacementSpec{},
+                    rit != material_is_ri_cache.end() ? rit->second : is_ri_surface};
         }
         if (base_network && !overrides.empty()) {
             local_net = *base_network;
@@ -3572,6 +3677,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         const PtexDisplacementSpec disp_spec =
             extract_displacement_spec_from_network(net, stage_dir);
         material_disp_cache.emplace(cache_key, disp_spec);
+        material_is_ri_cache.emplace(cache_key, is_ri_surface);
         const UsdMaterialLowerOptions lower_opts{
             .enable_ptex_textures = options.enable_ptex_textures,
             .meters_per_unit = _space.meters_per_unit,
@@ -3670,7 +3776,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 }
             }
             material_cache.emplace(cache_key, default_mat_id);
-            return {default_mat_id, disp_spec};
+            return {default_mat_id, disp_spec, is_ri_surface};
         }
         const std::string mat_sig = canonical_material_signature(*res.material);
         if (const auto lit = lowered_material_cache.find(mat_sig);
@@ -3678,7 +3784,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             const contract::MaterialId existing_mid = lit->second;
             _material_ids.try_emplace(mat_path, existing_mid);
             material_cache.emplace(cache_key, existing_mid);
-            return {existing_mid, disp_spec};
+            return {existing_mid, disp_spec, is_ri_surface};
         }
         const contract::MaterialId mid{_next_id++};
         for (const auto &node : res.material->shader.nodes()) {
@@ -3700,7 +3806,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         _material_ids.try_emplace(mat_path, mid);
         material_cache.emplace(cache_key, mid);
         ++out.stats.emitted_materials;
-        return {mid, disp_spec};
+        return {mid, disp_spec, is_ri_surface};
     };
 
     struct PtexCacheGuard {
@@ -4035,9 +4141,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         constexpr std::uint64_t kAutoSubdivMacroBudgetTris = 12000000ull;
         constexpr std::uint64_t kAutoSubdivMaxAddedTris = 20000000ull;
         const std::size_t n_faces = counts.size();
-        const bool mesh_has_disp =
-            options.enable_displacement && disp_spec.enabled &&
-            (n_faces <= kMaxSubdivCageFaces);
+        // A refinement budget may select level zero. It must not turn off
+        // the authored displacement at that level, even for dense cages.
+        const bool mesh_has_disp = options.enable_displacement && disp_spec.enabled;
         auto compute_world_bbox_diag = [&]() -> float {
             Vec3f bmin{points[0][0], points[0][1], points[0][2]};
             Vec3f bmax = bmin;
@@ -4064,19 +4170,22 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             return std::sqrt(sx * sx + sy * sy + sz * sz);
         };
 
-        // Displaced/Ptex faces need their original subface chart domains.
-        // Point-instancer prototypes use a separate, nested transform path.
-        // Keep these on their existing evaluator until those domains are available.
-        const bool adaptive = options.adaptive_subdivision && is_catmull_clark &&
-            !is_pi_prototype && independent_domain(mat_id, bindings, disp_spec);
+        // Point-instancer prototypes have a separate nested transform path.
+        // A quad limit patch has a single Ptex chart. Non-quad Ptex faces
+        // require the subface parameterization used by uniform refinement.
+        const bool displaced_quads = mesh_has_disp &&
+            std::all_of(counts.begin(), counts.end(), [](int n) { return n == 4; });
+        const bool adaptive = options.adaptive_subdivision && is_catmull_clark && !is_pi_prototype &&
+            (displaced_quads || independent_domain(mat_id, bindings, disp_spec));
         if (options.adaptive_subdivision && is_catmull_clark && !adaptive) {
             ++(report ? report->protected_meshes : subdivision_protected);
         }
         int eff_subdiv_level = 0;
-        if (!adaptive && is_catmull_clark && n_faces <= kMaxSubdivCageFaces) {
+        if (is_catmull_clark) {
             if (options.subdiv_level >= 0) {
                 eff_subdiv_level = std::clamp(options.subdiv_level, 0, 3);
-            } else if (!is_pi_prototype || mesh_has_disp) {
+            } else if (n_faces <= kMaxSubdivCageFaces &&
+                       (!is_pi_prototype || mesh_has_disp)) {
                 const float world_diag_m = compute_world_bbox_diag();
                 const float approx_face_m =
                     world_diag_m /
@@ -4092,7 +4201,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                            world_diag_m >= 0.5f && n_faces <= 12000u) {
                     eff_subdiv_level = 1;
                 }
-                if (eff_subdiv_level > 0) {
+                // Adaptive faces use an independent rate. The fixed-mode
+                // budget is sequential and must never be charged by workers.
+                if (!adaptive && eff_subdiv_level > 0) {
                     auto est_added_tris = [&](int lv) noexcept -> std::uint64_t {
                         if (lv <= 0) return 0ull;
                         return (static_cast<std::uint64_t>(n_faces) * 2ull) *
@@ -4250,14 +4361,28 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 config.view = subdivision_view;
                 config.parallel_faces = parallel_meshes && !report;
                 config.pixel_error = options.subdivision_pixel_error;
+                SubdivisionPolicy policy = subdivision_policy(mesh_prim.GetPrim());
                 config.placements = std::span{&world_for_size, std::size_t{1}};
                 if (const auto p = mesh_prim.GetPrim(); p.IsInstanceProxy()) {
                     const auto proto = p.GetPrimInPrototype();
                     if (proto) {
                         const auto group = subdivision_instances.find(proto.GetPath().GetString());
-                        if (group != subdivision_instances.end()) { config.placements = group->second; }
+                        if (group != subdivision_instances.end()) {
+                            config.placements = group->second.placements;
+                            policy = group->second.policy;
+                        }
                     }
                 }
+                if (!policy.valid) {
+                    ++(report ? report->rejected : subdivision_rejected);
+                    auto &messages = report ? report->diagnostics : out.diagnostics;
+                    messages.emplace_back("Invalid constant primvars:psycles:subdivision "
+                        "offscreen (token auto|adaptive) or minLevel (int 0..14) on " +
+                        mesh_prim.GetPath().GetString());
+                    return false;
+                }
+                config.minimum_rate = 1 << policy.minimum_level;
+                config.outside_rate = policy.adaptive_outside ? 0 : 1 << eff_subdiv_level;
                 pxr::VtArray<int> holes;
                 sample.attribute(mesh_prim.GetHoleIndicesAttr(), &holes);
                 config.holes = holes;
@@ -5107,6 +5232,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             subdivision_stats.faces += stats.faces;
             subdivision_stats.triangles += stats.triangles;
             subdivision_stats.varying_rate_faces += stats.varying_rate_faces;
+            subdivision_stats.outside_faces += stats.outside_faces;
             subdivision_stats.max_edge_rate = std::max(subdivision_stats.max_edge_rate, stats.max_edge_rate);
             subdivision_protected += report.protected_meshes;
             subdivision_rejected += report.rejected;
@@ -5245,7 +5371,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             if (prim.IsInstanceProxy()) {
                 const pxr::UsdPrim proto_c = prim.GetPrimInPrototype();
                 cache_key = (proto_c ? proto_c.GetPath().GetString() : ppath) +
-                            "|m=" + std::to_string(mat_id.value);
+                            "|m=" + std::to_string(mat_id.value) +
+                            "|ri=" + (resolved_mat.is_ri_surface ? "1" : "0");
             } else {
                 cache_key = ppath;
             }
@@ -5254,7 +5381,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 cit != curve_proto_cache.end()) {
                 chunk_gids = cit->second;
             } else {
-                build_curve_chunks(curves, vcounts, ppath, cache_key, mat_id, chunk_gids);
+                build_curve_chunks(curves, vcounts, ppath, cache_key, mat_id,
+                                   resolved_mat.is_ri_surface, chunk_gids);
                 curve_proto_cache.emplace(cache_key, chunk_gids);
             }
 
@@ -6397,7 +6525,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     std::vector<contract::GeometryId> cgids;
                     if (build_curve_chunks(
                             curves, vcounts, p.GetPath().GetString(), "",
-                            resolved_mat.id, cgids)) {
+                            resolved_mat.id, resolved_mat.is_ri_surface, cgids)) {
                         if (!options.reconcile_json_path.empty()) {
                             reconcile_curve_chunks.emplace(p.GetPath().GetString(), cgids);
                         }
@@ -6894,7 +7022,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     }
                     pp.partition_eligible =
                         pp.extra_meshes.empty() && pp.curves.empty() &&
-                        !pp.mesh_caster && !pp.mesh_receiver &&
+                        !pp.mesh_caster &&
                         pp.has_local_aabb && all_mats_eligible;
                     pp.merged_mesh = std::move(merged);
                 }
@@ -6958,7 +7086,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         };
         auto part_set = std::make_shared<contract::InstancedPartitionSet>();
         std::vector<PartTemplateMeta> part_template_metas;
-        using PartTemplateKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
+        using PartTemplateKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, bool>;
         std::map<PartTemplateKey, std::uint32_t> part_template_lookup;
         std::vector<std::vector<contract::PartitionedInstanceRecord>> part_chunks;
         std::uint64_t total_partitioned_count = 0ull;
@@ -6967,9 +7095,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         std::uint64_t parallel_pi_records = 0, parallel_pi_groups = 0;
 
         auto partition_template = [&](contract::GeometryId gid, const Mat4f &xf_core,
-                                      std::uint32_t vis_mask, const Vec3f &local_bmin,
-                                      const Vec3f &local_bmax) {
-            const PartTemplateKey key{gid.value, vis_mask, placement_group};
+                                      std::uint32_t vis_mask, bool receiver,
+                                      const Vec3f &local_bmin, const Vec3f &local_bmax) {
+            const PartTemplateKey key{gid.value, vis_mask, placement_group, receiver};
             std::uint32_t tpl_idx = 0u;
             if (const auto tit = part_template_lookup.find(key);
                 tit != part_template_lookup.end()) {
@@ -6992,7 +7120,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         0.5f * (local_bmin.y + local_bmax.y),
                         0.5f * (local_bmin.z + local_bmax.z)},
                     .caster = false,
-                    .receiver = false,
+                    .receiver = receiver,
                     .first_transform = xf_core});
             }
             return tpl_idx;
@@ -7022,9 +7150,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 .global_id = static_cast<std::uint32_t>(index)};
         };
         auto stage_partitioned_instance = [&](contract::GeometryId gid, const Mat4f &xf_core,
-                                              std::uint32_t vis_mask, const Vec3f &local_bmin,
-                                              const Vec3f &local_bmax, std::uint64_t &local_emitted) {
-            const auto tpl_idx = partition_template(gid, xf_core, vis_mask, local_bmin, local_bmax);
+                                              std::uint32_t vis_mask, bool receiver,
+                                              const Vec3f &local_bmin, const Vec3f &local_bmax,
+                                              std::uint64_t &local_emitted) {
+            const auto tpl_idx = partition_template(gid, xf_core, vis_mask, receiver, local_bmin, local_bmax);
             writable_chunk().push_back(partition_record(xf_core, tpl_idx, total_partitioned_count));
             ++total_partitioned_count;
             ++local_emitted;
@@ -7302,7 +7431,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             // multiple indices resolve to the same mesh. Mixed or invalid
             // entries keep the general emitter and its diagnostics.
             bool leaf = parallel_pi && level_partition_eligible && !pi_culler.enabled &&
-                        !parent_caster && !parent_receiver && !options.pi_max_instances_per_pi &&
+                        !parent_caster && !options.pi_max_instances_per_pi &&
                         proto_indices.size() >= 8192u && active_ids.size() == proto_indices.size();
             std::vector<std::size_t> first_occurrences;
             for (std::size_t i = 0; i < proto_indices.size(); ++i) {
@@ -7333,7 +7462,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     auto &pp = *protos_resolved[p];
                     const auto gid = ensure_proto_mesh_gid(pp);
                     template_indices[p] = partition_template(gid, world(i),
-                        parent_vis_mask & pp.mesh_vis_mask, pp.local_bmin, pp.local_bmax);
+                        parent_vis_mask & pp.mesh_vis_mask,
+                        parent_receiver || pp.mesh_receiver,
+                        pp.local_bmin, pp.local_bmax);
                 }
                 const auto count = proto_indices.size();
                 std::string prefix = reconcile_id_scratch.substr(0, id_prefix_len);
@@ -7396,13 +7527,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     if (gid.value != 0u) {
                         const bool use_partition =
                             level_partition_eligible && pp->partition_eligible &&
-                            !parent_caster && !parent_receiver &&
+                            !parent_caster &&
                             pp->extra_meshes.empty() && pp->curves.empty();
                         if (use_partition) {
                             stage_partitioned_instance(
                                 gid,
                                 inst_core,
                                 parent_vis_mask & pp->mesh_vis_mask,
+                                parent_receiver || pp->mesh_receiver,
                                 pp->local_bmin,
                                 pp->local_bmax,
                                 stats_out.emitted);
@@ -8599,6 +8731,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         report << "OpenSubdiv adaptive meshes=" << subdivision_stats.meshes
                << " base_faces=" << subdivision_stats.faces
                << " triangles=" << subdivision_stats.triangles
+               << " outside_faces=" << subdivision_stats.outside_faces
                << " mixed_rate_faces=" << subdivision_stats.varying_rate_faces
                << " max_edge_rate=" << subdivision_stats.max_edge_rate
                << " target_px=" << options.subdivision_pixel_error
@@ -8651,6 +8784,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             << "  \"options\": {\n";
         if (options.adaptive_subdivision) {
             ofs << "    \"adaptive_subdivision\": true,\n"
+                << "    \"adaptive_offscreen\": " << (options.adaptive_offscreen ? "true" : "false") << ",\n"
                 << "    \"film_width\": " << options.film_width << ",\n"
                 << "    \"film_height\": " << options.film_height << ",\n"
                 << "    \"subdivision_pixel_error\": " << options.subdivision_pixel_error << ",\n";

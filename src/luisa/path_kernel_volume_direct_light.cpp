@@ -138,8 +138,10 @@ class AnalyticVolumeLightProvider final
         _result.emission_is_constant = select(
             _result.emission_is_constant, _emission_is_constant, valid);
         if (_config.photon_map && _config.sppm.volume) {
-            _result.caustics = select(_result.caustics,
-                                      (light.flags & light_flag_caustics) != 0u, valid);
+            _result.caustics = select(
+                _result.caustics,
+                (light.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u,
+                valid);
         }
         _sample_valid |= valid;
     }
