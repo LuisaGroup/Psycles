@@ -486,6 +486,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         const bool specialization_changed =
             ((_delta_state->portal_count > 0u) !=
              (analytic_lights.portal_count > 0u)) ||
+            (_data->photon_only_light_count != analytic_lights.photon_only_count) ||
             (_delta_state->light_type_mask != new_light_type_mask) ||
             (_delta_state->has_caustics_lights != new_has_caustics_lights) ||
             ((_delta_state->light_tree_node_count > 0u) !=

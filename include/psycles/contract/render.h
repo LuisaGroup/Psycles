@@ -40,7 +40,10 @@ enum class PassKind : std::uint16_t {
     transmission_color,
     environment,
     geometric_normal,
-    object_id
+    object_id,
+    // Additive radiance from refractive photon gathering, before display.
+    sppm_caustic,
+    sppm_volume_caustic
 };
 
 struct PassRequest {
@@ -83,7 +86,22 @@ enum class DirectLightSampling : std::uint8_t {
 enum class CausticsMethod : std::uint8_t {
     none,
     mnee,
-    sms
+    sms,
+    sppm
+};
+
+// Stochastic progressive photon mapping for selected caustic paths.
+// A budget of zero emits one photon per render-window pixel per iteration.
+// Radii use the same world-space units as positions in the scene snapshot.
+struct SppmConfig {
+    std::uint32_t photons_per_iteration{};
+    float initial_radius{0.01f};
+    bool statistics{false};
+    bool volume{false};
+    // Zero inherits the surface radius. Each domain has its own photon map.
+    float volume_radius{};
+
+    [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };
 
 enum class SpectralMode : std::uint8_t {
@@ -184,6 +202,7 @@ struct PathIntegratorSettings {
     CausticsMethod caustics_method{CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    SppmConfig sppm{};
     DirectLightSampling direct_light_sampling{
         DirectLightSampling::multiple_importance_sampling};
     // Optional event budget shared by diffuse and glossy reflections. A

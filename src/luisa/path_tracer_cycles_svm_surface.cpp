@@ -859,6 +859,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         result.spectral_f = *eval_spec_sum;
         result.spectral_diffuse_f = *eval_spec_diffuse;
         result.spectral_glossy_f = *eval_spec_glossy;
+        // Match SurfaceEvaluation::zero and sampled delta branches. Resetting
+        // the host optional here would discard the generated sampler flag
+        // after recording the continuous branch of a device-side conditional.
+        result.spectral_terminated_secondary.emplace(false);
         if (eval_spec_lane_pdf.has_value()) {
           result.spectral_lane_pdf = *eval_spec_lane_pdf;
         }

@@ -1,6 +1,7 @@
 #include "path_kernel_volume_shadow.h"
 
 #include "path_kernel_volume_boundary.h"
+#include "caustics/manifold_walk_core.h"
 #include "path_kernel_volume_majorant_provider.h"
 #include "path_kernel_volume_random.h"
 #include "path_tracer_cycles_svm_volume.h"
@@ -90,13 +91,14 @@ class VolumeShadowComponentImpl final
                   ? make_heterogeneous_volume_shadow_component()
                   : nullptr} {}
 
-    template <bool Spectral>
+    template <bool Spectral, typename Input>
     [[nodiscard]] auto _emit_impl(
-        const PathSampleContext &sample,
+        const Input &sample,
         const VolumeStack &path_stack,
         Var<luisa::compute::Ray> shadow_ray,
         UInt light_instance,
-        UInt light_primitive) const noexcept {
+        UInt light_primitive,
+        const SurfaceGeometryContext *source = nullptr) const noexcept {
         using ColorT = std::conditional_t<Spectral, Float4, Float3>;
         const auto make_color = [](float s) noexcept -> ColorT {
             if constexpr (Spectral) {
@@ -109,6 +111,14 @@ class VolumeShadowComponentImpl final
         shadow_stack.copy_from(path_stack);
         const auto ray_origin = shadow_ray->origin();
         const auto ray_direction = shadow_ray->direction();
+        if (source) {
+            // The geometric normal is oriented towards the incoming ray.
+            // Only transmission crosses the boundary at the shading point.
+            shadow_stack.cross_boundary(
+                source->volume_stack_entry, source->point.back_facing,
+                source->surface_has_volume,
+                dot(source->geometric_normal, ray_direction) < 0.0f);
+        }
         VolumeShadowIntervalCursor interval{shadow_ray->t_min()};
         UInt shadow_rng_offset = sample.cycles_rng_offset;
         ColorT transmittance = make_color(1.0f);
@@ -302,6 +312,9 @@ class VolumeShadowComponentImpl final
                     boundary.back_facing,
                     boundary.primitive.has_volume,
                     true);
+                cross_coincident_volume_boundaries(
+                    _scene, shadow_stack, shadow_ray, shadow_visibility,
+                    resolved_inst, committed->committed_ray_t);
                 last_instance = committed->inst;
                 last_primitive = committed->prim;
                 const auto advanced_t = interval.advance(
@@ -348,6 +361,96 @@ class VolumeShadowComponentImpl final
 };
 
 }// namespace
+
+UInt2 photon_medium_key(const LuisaSceneData &scene, const VolumeStack &stack) noexcept {
+    // A gather must not merge across a nested medium merely because the
+    // two points share an outer boundary. Local indices are dense and
+    // independent of the eye/light order of entry. Bit 63 is the world.
+    UInt2 key = make_uint2(0u);
+    const auto compact = scene.volume_boundary_accel &&
+                         scene.primary_to_volume_local_buffer &&
+                         scene.volume_boundary_accel->size() <= 63u;
+    $for(i, stack.count()) {
+        const auto entry = stack.entry(i);
+        if (compact) {
+            UInt index = 63u;
+            $if(entry.instance_id < unsigned(scene.primary_to_volume_local_host.size())) {
+                index = min(63u, (*scene.primary_to_volume_local_buffer)->read(entry.instance_id));
+            };
+            const auto bit = UInt{1u} << (index & 31u);
+            key |= select(make_uint2(bit, 0u), make_uint2(0u, bit), index >= 32u);
+        } else {
+            // No limit on the number of volumes. Use both words of an
+            // order-independent fingerprint, including per-instance identity.
+            key += make_uint2(cycles_noise::hash_uint3(entry.object, entry.shader, entry.instance_id),
+                              cycles_noise::hash_uint3(entry.instance_id, entry.object, entry.shader ^ 0x36c1839du));
+        }
+    };
+    return select(key, make_uint2(1u, 0u), !stack.empty() & all(key == make_uint2(0u)));
+}
+
+SampledSpectrum photon_volume_transmittance(
+    const PathKernelConfig &config, const Var<CausticTaskCall> &task,
+    const Var<RenderKernelParameters> &parameters, Var<luisa::compute::Ray> ray,
+    UInt source_instance, UInt source_primitive, UInt segment,
+    UInt2 *origin_medium) noexcept {
+    struct Invocation {
+        const PathKernelConfig &config;
+        const Var<RenderKernelParameters> &parameters;
+    };
+    struct ShadowInput {
+        Invocation invocation;
+        UInt path_depth, transparent_depth, diffuse_depth, glossy_depth, transmission_depth, portal_depth;
+        UInt rng_hash, cycles_rng_offset, sample_index;
+        Float u_lambda;
+        UInt path_flags;
+        const SpectrumInstance &spectrum() const { return *invocation.config.spectrum; }
+        bool is_xyz3() const { return spectrum().is_xyz3(); }
+        Bool spectral_secondary_terminated() const {
+            return (path_flags & cycles_path_state::flag_spectral_secondary_terminated) != 0u;
+        }
+        std::optional<SampledWavelengths> sampled_wavelengths() const {
+            return spectrum().reconstruct_wavelengths_from_u(u_lambda, path_flags);
+        }
+    };
+    ShadowInput input{{config, parameters}, task.path_depth, task.transparent_depth,
+                      task.diffuse_depth, task.glossy_depth, task.transmission_depth,
+                      task.portal_depth, cycles_noise::hash_uint3(
+                          task.rng_hash, segment, 0x809140c7u),
+                      task.rng_offset, task.sample_index, task.u_lambda, task.path_flags};
+    const VolumeShadowComponentImpl traversal{config};
+    VolumeStack stack{std::max<std::size_t>(1u, config.volume_stack_size)};
+    const auto initial = make_camera_volume_stack_component();
+    (void)initial->initialize(config.scene, ray->origin(), shadow_visibility, stack);
+    if (origin_medium) { *origin_medium = photon_medium_key(*config.scene, stack); }
+    if (config.is_spectral()) {
+        return reconstruct_caustic_canon_from_task4(
+            config.spectrum->dimension(), traversal._emit_impl<true>(
+                input, stack, std::move(ray), source_instance, source_primitive));
+    }
+    return SampledSpectrum::from_vec3(traversal._emit_impl<false>(
+        input, stack, std::move(ray), source_instance, source_primitive));
+}
+
+SampledSpectrum surface_volume_transmittance(
+    const SurfaceGeometryContext &surface,
+    Var<luisa::compute::Ray> shadow_ray) noexcept {
+    const auto &sample = surface.bounce.sample;
+    const VolumeShadowComponentImpl traversal{sample.invocation.config};
+    // Exclude the source triangle in acceleration-structure space. The
+    // emitter is the finite endpoint, with no medium interval beyond it.
+    const auto &hit = surface.bounce.hit;
+    if (sample.is_spectral()) {
+        return sample.spectrum_canon_from_chunk0(
+            traversal._emit_impl<true>(sample, *sample.volume.stack,
+                                       std::move(shadow_ray), hit->inst,
+                                       hit->prim, &surface));
+    }
+    return SampledSpectrum::from_vec3(
+        traversal._emit_impl<false>(sample, *sample.volume.stack,
+                                    std::move(shadow_ray), hit->inst,
+                                    hit->prim, &surface));
+}
 
 std::unique_ptr<
     VolumeShadowComponent>

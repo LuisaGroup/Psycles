@@ -40,6 +40,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         data->has_caustics_lights = has_caustics_lights;
     }
     data->portal_count = analytic_lights.portal_count;
+    data->photon_only_light_count = analytic_lights.photon_only_count;
     data->emissive_triangle_count =
         static_cast<std::uint32_t>(state.emissive_triangles.size());
     if (data->cycles_background_shader_id != ~0u) {

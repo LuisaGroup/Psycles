@@ -1140,6 +1140,55 @@ struct ImageStats {
   return true;
 }
 
+// A padded xyz3 packet must estimate the same neutral collision as a
+// four-wavelength packet, including sequences of null collisions.
+[[nodiscard]] bool test_spectral_packet_width(
+    Device &device, Stream &stream, std::string_view backend) {
+  auto out = device.create_buffer<luisa::float4>(3u);
+  Kernel1D k = [](BufferVar<luisa::float4> buf) noexcept {
+    using psycles::luisa_backend::HeterogeneousVolumeTracking;
+    using psycles::luisa_backend::SampledSpectrum;
+    using psycles::luisa_backend::VolumeCoefficients;
+    HeterogeneousVolumeTracking tracking;
+    const auto test_width = [&](unsigned lanes, bool terminated, unsigned slot) {
+      auto c = VolumeCoefficients::zero();
+      const auto packet = [&](float value) {
+        return lanes == 3u ? SampledSpectrum::from_vec3(make_float3(value))
+                           : SampledSpectrum::from_vec4(make_float4(value));
+      };
+      c.spectral_sigma_t = packet(0.5f);
+      c.spectral_sigma_s = packet(0.5f);
+      c.spectral_emission = packet(0.125f);
+      c.has_extinction = true;
+      c.has_scatter = true;
+      c.has_emission = true;
+      const auto first = tracking.evaluate_collision_spectral(
+          c, 1.0f, 0.1f, packet(1.0f).chunk_at(0u), make_float4(1.0f),
+          Bool{terminated}, lanes);
+      const auto second = tracking.evaluate_collision_spectral(
+          c, 1.0f, 0.1f, first.null_beta_u, first.null_r_u,
+          Bool{terminated}, lanes);
+      buf.write(slot, make_float4(first.scatter_throughput.x, first.null_beta_u.x,
+                                  second.scatter_throughput.x, second.emission.x));
+    };
+    test_width(3u, false, 0u);
+    test_width(4u, false, 1u);
+    test_width(3u, true, 2u);
+  };
+  auto shader = device.compile(k, ShaderOption{.enable_cache = false});
+  std::array<luisa::float4, 3u> actual{};
+  stream << shader(out).dispatch(1u) << out.copy_to(actual.data()) << synchronize();
+  for (const auto &v : actual) {
+    if (!(std::abs(v.x - 1.0f) < 1.0e-5f && std::abs(v.y - 1.0f) < 1.0e-5f &&
+          std::abs(v.z - 1.0f) < 1.0e-5f && std::abs(v.w - 0.125f) < 1.0e-5f)) {
+      std::cerr << "FAIL spectral null/scatter weights on " << backend << '\n';
+      return false;
+    }
+  }
+  std::cout << "  [PASS] Spectral packet widths on " << backend << std::endl;
+  return true;
+}
+
 [[nodiscard]] bool test_spectral_majorant_exceeded_defense(
     Device &device, Stream &stream, std::string_view backend) {
   auto out = device.create_buffer<luisa::float4>(4u);
@@ -1201,6 +1250,9 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running test_luisa_spectral_volume_sss on " << backend
               << "...\n";
+    if (!test_spectral_packet_width(device, stream, backend)) {
+      return EXIT_FAILURE;
+    }
     if (!test_spectral_majorant_exceeded_defense(device, stream, backend)) {
       return EXIT_FAILURE;
     }

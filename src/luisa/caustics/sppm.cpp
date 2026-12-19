@@ -1,0 +1,364 @@
+#include "sppm_internal.h"
+
+#include "../ooc_accel_cache.h"
+#include "../ooc_instance_partition_cache.h"
+#include "../path_kernel_film_accumulator.h"
+#include "../virtual_texture_cache.h"
+
+#include <psycles/luisa/cycles_noise.h>
+#include <psycles/luisa/cycles_path_state.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <stdexcept>
+
+namespace psycles::luisa_backend::detail {
+
+using namespace luisa::compute;
+
+std::shared_ptr<SppmPass> make_sppm_pass(
+    const PathKernelConfig &path, const PathKernelExecutorConfig &options,
+    bool record_pass, bool record_volume) {
+    const bool volume = path.sppm.volume;
+    if (!path.scene || !path.scene->has_caustics_casters ||
+        (!path.scene->has_caustics_receivers && !volume) ||
+        (!path.scene->has_caustics_lights && !path.scene->photon_only_light_count) ||
+        !path.scene->caustics_caster_triangles) {
+        throw std::invalid_argument(
+            "SPPM requires marked triangle casters, receivers and analytic lights");
+    }
+    if (record_volume && !volume) {
+        throw std::invalid_argument("The volume photon pass requires volume caustics");
+    }
+    if (volume && (!path.volume_state || !path.scene->volume_metadata.has_volumes())) {
+        throw std::invalid_argument("Volume caustics require an active medium and volume transport");
+    }
+    if (!path.sampler || path.path_trace_enabled) {
+        throw std::invalid_argument("SPPM requires a complete path render");
+    }
+    if (!path.next_event_estimation && path.scene->has_caustics_lights) {
+        throw std::invalid_argument("SPPM requires NEE for ordinary caustic emitters");
+    }
+    if (path.spectral_dimension() > 4u) {
+        throw std::invalid_argument("SPPM photon storage supports at most four spectral lanes");
+    }
+    const auto r = path.sppm.initial_radius;
+    if (!std::isfinite(r * r) || r * r <= 0.f || r <= 0.f ||
+        std::max(path.sppm.photons_per_iteration, options.render_pixel_count) > (1u << 30u)) {
+        throw std::invalid_argument("Invalid SPPM radius or photon domain");
+    }
+    const auto vr = path.sppm.volume_radius == 0.f ? r : path.sppm.volume_radius;
+    if (volume && (!(vr > 0.f) || !std::isfinite(vr * vr * vr) || vr * vr * vr == 0.f)) {
+        throw std::invalid_argument("Invalid SPPM volume radius");
+    }
+    return std::make_shared<CausticPhotonMap>(path, options, record_pass, record_volume);
+}
+
+CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
+                                   const PathKernelExecutorConfig &options, bool record_pass,
+                                   bool record_volume)
+    : _scene{path.scene}, _settings{path.sppm},
+      _photons{_settings.photons_per_iteration ? _settings.photons_per_iteration
+                                             : options.render_pixel_count},
+      _hash_mask{std::bit_ceil(_photons) - 1u},
+      _progress{_scene->device.create_buffer<luisa::float2>(options.render_pixel_count)},
+      _matches{_scene->device.create_buffer<luisa::uint>(options.render_pixel_count)},
+      _heads{_scene->device.create_buffer<luisa::uint>(_hash_mask + 1u)},
+      _records{_scene->device.create_buffer<SppmPhoton>(_photons)},
+      _counters{_scene->device.create_buffer<luisa::uint>(counter_count)},
+      _retry_a{_scene->device.create_buffer<luisa::uint>(_photons)},
+      _retry_b{_scene->device.create_buffer<luisa::uint>(_photons)},
+      _lights{_scene->device.create_buffer<luisa::uint>(
+          _scene->light_count + _scene->photon_only_light_count)} {
+    const auto pixels = options.render_pixel_count;
+    if (record_pass) {
+        _radiance.emplace(_scene->device.create_buffer<luisa::float4>(pixels));
+    }
+    if (_settings.volume) {
+        if (_settings.volume_radius == 0.f) { _settings.volume_radius = _settings.initial_radius; }
+        _volume_heads.emplace(_scene->device.create_buffer<luisa::uint>(_hash_mask + 1u));
+        _volume_records.emplace(_scene->device.create_buffer<SppmVolumePhoton>(_photons));
+        if (record_volume) {
+            _volume_radiance.emplace(_scene->device.create_buffer<luisa::float4>(pixels));
+        }
+    }
+    const float r2 = _settings.initial_radius * _settings.initial_radius;
+    Kernel1D clear = [&](UInt reset) noexcept {
+        const auto i = dispatch_x();
+        $if(i < _hash_mask + 1u) {
+            _heads->write(i, ~0u);
+            if (_volume_heads) { (*_volume_heads)->write(i, ~0u); }
+        };
+        $if(i < unsigned(counter_count)) { _counters->write(i, 0u); };
+        $if(i < pixels) {
+            $if(reset != 0u) {
+                _progress->write(i, make_float2(0.f, r2));
+                if (_radiance) { (*_radiance)->write(i, make_float4(0.f)); }
+                if (_volume_radiance) { (*_volume_radiance)->write(i, make_float4(0.f)); }
+            }
+            $else {
+                // Every vertex on one eye path sees the same radius. Apply
+                // the update once at the next iteration (also across batches).
+                const auto m = _matches->read(i);
+                $if(m > 0u) {
+                    const auto state = _progress->read(i);
+                    const auto mf = m.cast<float>();
+                    const auto n = state.x + (2.f / 3.f) * mf;
+                    _progress->write(i, make_float2(n, state.y * n / (state.x + mf)));
+                };
+            };
+            _matches->write(i, 0u);
+        };
+    };
+    Kernel1D clear_retry = [&]() noexcept { _counters->write(unsigned(retry), 0u); };
+    _clear = _scene->device.compile(clear, options.shader_option);
+    _clear_retry = _scene->device.compile(clear_retry, options.shader_option);
+    compile_emitter(path, options);
+}
+
+void CausticPhotonMap::select_emitters(Stream &stream) {
+    // Light indices are stable during a render. Re-evaluate the flags when
+    // starting a new film so a lighting-only scene update is respected.
+    const auto suffix = _scene->light_count + _scene->portal_count;
+    const auto count = suffix + _scene->photon_only_light_count;
+    std::vector<LightGpu> lights(count);
+    stream << _scene->light_buffer.view(0u, count).copy_to(lights.data())
+           << synchronize();
+    _light_indices.clear();
+    for (luisa::uint i = 0u; i < count; ++i) {
+        const auto &light = lights[i];
+        if (i < suffix && (i >= _scene->light_count ||
+                           (light.flags & light_flag_caustics) == 0u)) { continue; }
+        if ((light.type != static_cast<unsigned>(contract::LightType::distant) &&
+             light.type != static_cast<unsigned>(contract::LightType::area)) ||
+            (light.flags & light_flag_constant_emission) == 0u) {
+            throw std::invalid_argument("SPPM requires constant distant or area emitters");
+        }
+        _light_indices.emplace_back(i);
+    }
+    if (_light_indices.empty()) {
+        throw std::invalid_argument("SPPM found no enabled caustic lights");
+    }
+    stream << _lights.view(0u, _light_indices.size()).copy_from(_light_indices.data());
+    LUISA_INFO("SPPM photons={} initial_radius={} cells={} lights={} photon_only={} caster_triangles={}",
+               _photons, _settings.initial_radius, _hash_mask + 1u,
+               _light_indices.size(), _scene->photon_only_light_count,
+               _scene->caustics_caster_triangle_count);
+}
+
+Int3 CausticPhotonMap::cell(Float3 p) const noexcept {
+    return floor(p * (0.5f / _settings.initial_radius)).cast<luisa::int3>();
+}
+
+UInt CausticPhotonMap::hash_cell(Int3 xyz) const noexcept {
+    const auto v = xyz.bitcast<luisa::uint3>();
+    return cycles_noise::hash_uint3(v.x, v.y, v.z) & _hash_mask;
+}
+
+void CausticPhotonMap::count(Counter i, UInt n) const noexcept {
+    if (_settings.statistics || i == unsupported) {
+        _counters->atomic(static_cast<unsigned>(i)).fetch_add(n);
+    }
+}
+
+// The path attached to each photon counts actual interface events. At a
+// merge the camera-side surface or volume scattering vertex is still open.
+Bool CausticPhotonMap::within_depth(const PathSampleContext &sample, UInt4 depth) const noexcept {
+    const auto &p = sample.invocation.parameters;
+    return (sample.path_depth + depth.x + depth.y < p.max_bounces) &
+           (sample.transmission_depth + depth.x <= p.max_transmission_bounces) &
+           (sample.glossy_depth + depth.y <= p.max_glossy_bounces) &
+           (sample.transparent_depth + depth.z <= p.transparent_max_bounces);
+}
+
+Float3 CausticPhotonMap::photon_radiance(PathSampleContext &sample,
+                                         const SampledSpectrum &flux) const noexcept {
+    if (sample.is_spectral() && (_scene->has_dispersive_materials ||
+                                 sample.invocation.config.xyz3_force_collapse)) {
+        // A refracted light subpath is sampled at the camera iteration's
+        // hero wavelength. Collapse only this connection on a COPY of the
+        // eye state, retaining XYZ3's eye-side MIS and the camera PDF once.
+        // Never alter the PT continuation, even for an empty photon gather.
+        auto eye = sample.throughput;
+        auto state = sample.spectrum_state;
+        UInt flags = sample.path_flags;
+        const auto &spec = sample.spectrum();
+        const auto swl = sample.effective_wavelengths();
+        spec.collapse_to_hero(eye, state, swl, flags, spec.to_eval_order(flux, swl).hero());
+        return spec.to_rgb(eye, spec.reconstruct_wavelengths(state, flags));
+    }
+    return sample.spectrum_to_rgb(sample.throughput * flux);
+}
+
+void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
+    if (!_scene->has_caustics_receivers) { return; }
+    auto &sample = lighting.bounce.sample;
+    sample.path_flags &= ~cycles_path_state::flag_photon_visible_point;
+    const auto &s = lighting.surface;
+    const auto &params = sample.invocation.parameters;
+    const auto flags = s.cycles_object_flags
+                           ? *s.cycles_object_flags
+                           : _scene->cycles_svm->objects->object_flag_buffer->read(s.cycles_object_index);
+    const auto receiver = (flags & unsigned(compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
+    const auto continuous = (lighting.shading.cycles_surface_runtime_flags &
+                             cycles_closure::runtime_bsdf_has_eval) != 0u;
+    const auto pixel = sample.invocation.pixel;
+    // A return to a receiver through a later volume or diffuse bounce
+    // represents a different path. Include it, also for photon-only lights.
+    $if(receiver & !s.is_curve & continuous &
+        (sample.path_depth + 1u < params.max_bounces) &
+        ((sample.transmission_depth < params.max_transmission_bounces) |
+         (sample.glossy_depth < params.max_glossy_bounces))) {
+        sample.path_flags |= cycles_path_state::flag_photon_visible_point;
+        const auto state = _progress->read(pixel);
+        const auto p = s.hit_position;
+        const auto radius = sqrt(state.y);
+        const auto lo = cell(p - make_float3(radius));
+        const auto hi = cell(p + make_float3(radius));
+        auto flux = sample.spectrum().zero();
+        Float3 diff = make_float3(0.f);
+        Float3 gloss = make_float3(0.f);
+        UInt m = 0u;
+        // Cell width is twice the initial radius. Compare integer cells as
+        // well as distance so hash collisions never duplicate photons.
+        $for(k, 8u) {
+            const auto c = lo + make_uint3(k & 1u, (k >> 1u) & 1u, (k >> 2u) & 1u).cast<luisa::int3>();
+            $if(any(c > hi)) { $continue; };
+            UInt id = _heads->read(hash_cell(c));
+            $while(id != ~0u) {
+                const auto h = _records->read(id);
+                id = h->incoming_next.w.bitcast<unsigned>();
+                const auto r = p - h->position_receiver.xyz();
+                const auto cosine = dot(s.geometric_normal, h->incoming_next.xyz());
+                $if(!within_depth(sample, h->path) | (h->position_receiver.w.bitcast<unsigned>() != s.cycles_object_index) | (dot(r, r) > state.y) |
+                    (dot(s.geometric_normal, h->normal_flags.xyz()) <= 0.f) |
+                    (cosine <= 0.f) | any(cell(h->position_receiver.xyz()) != c)) { $continue; };
+                // evaluate_light returns f * cos(theta); photon density is
+                // already measured per unit receiver area.
+                const auto bs = lighting.shading.evaluate_light(
+                    sample.invocation, s.surface_tag, s.point, h->incoming_next.xyz(),
+                    s.path_surface_query, h->normal_flags.w.bitcast<unsigned>());
+                const auto incoming = sample.spectrum_canon_from_chunk0(h->flux);
+                const auto f = sample.is_spectral()
+                                   ? sample.spectrum_from_eval(bs.spectral_f.value_or(sample.spectrum().zero()))
+                                   : SampledSpectrum::from_vec3(bs.f);
+                flux += incoming * f * (1.f / cosine);
+                diff += bs.diffuse_f * h->flux.xyz() / cosine;
+                gloss += bs.glossy_f * h->flux.xyz() / cosine;
+                m += 1u;
+            };
+        };
+        // The same lanes contribute all three counters. Include empty
+        // gathers in the visible point count and elect one writer once.
+        if (_settings.statistics) {
+            if (_scene->device.compute_warp_size() > 1u) {
+                const auto points = warp_active_count_bits(true);
+                const auto nonempty = warp_active_count_bits(m != 0u);
+                const auto hits = warp_active_sum(m);
+                $if(warp_is_first_active_lane()) {
+                    count(visible, points);
+                    count(gathers, nonempty);
+                    count(merged, hits);
+                };
+            } else {
+                count(visible);
+                $if(m != 0u) {
+                    count(gathers);
+                    count(merged, m);
+                };
+            }
+        }
+        $if(m > 0u) {
+            // N' = N + gamma M. Tau' = (Tau + Phi) R'^2 / R^2.
+            // Dividing through by R'^2 leaves the old accumulated film plus
+            // Phi/R^2. The normal film average supplies 1 / iteration_count.
+            _matches->write(pixel, _matches->read(pixel) + m);
+            const auto rgb = photon_radiance(sample, flux *
+                (1.f / (3.141592653589793f * state.y * float(_photons))));
+            const auto no_pass = (sample.path_flags & cycles_path_state::flag_any_pass) == 0u;
+            const auto ratio = diff / max(diff + gloss, make_float3(1.e-30f));
+            // Each pixel owns a single camera path in this iteration.
+            if (_radiance) {
+                (*_radiance)->write(pixel, (*_radiance)->read(pixel) + make_float4(rgb, 0.f));
+            }
+            sample.accumulate_radiance(rgb);
+            sample.accumulate_scattered_light_at_state(
+                rgb, select(sample.path_flags,
+                            sample.path_flags | cycles_path_state::flag_surface_pass, no_pass),
+                select(sample.path_diffuse_weight, ratio, no_pass),
+                select(sample.path_glossy_weight, 1.f - ratio, no_pass), false);
+        };
+    };
+}
+
+void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream,
+                              const PathKernelDispatch &dispatch, bool reset_film) {
+    _needs_clear |= reset_film;
+    if (_needs_clear) { select_emitters(stream); }
+    auto camera = dispatch;
+    camera.samples = 1u;
+    for (std::uint32_t i = 0u; i < dispatch.samples; ++i) {
+        camera.sample_first = dispatch.sample_first + i;
+        const auto clear_count = std::max({static_cast<unsigned>(counter_count),
+            _hash_mask + 1u, static_cast<unsigned>(_progress.size())});
+        stream << _clear(_needs_clear ? 1u : 0u).dispatch(clear_count);
+        _needs_clear = false;
+        std::array<luisa::uint, counter_count> counters{};
+        // Each domain commits only once per photon. A missing volume-shadow
+        // page can never replay an already published surface record.
+        const auto emit = [&](unsigned domain) {
+            auto *input = &_retry_a;
+            auto *output = &_retry_b;
+            std::uint32_t pending = _photons;
+            std::uint32_t rounds = 0u;
+            // A failed attempt publishes neither a photon nor an estimator
+            // weight. Replay the same random stream after the exact page arrives.
+            while (pending != 0u) {
+                if (domain != 0u || rounds > 0u) { stream << _clear_retry().dispatch(1u); }
+                stream << _emit(camera.parameters, camera.sample_first, _lights,
+                                static_cast<unsigned>(_light_indices.size()), *input, *output,
+                                rounds, pending, domain).dispatch(pending)
+                       << _counters.copy_to(counters.data()) << synchronize();
+                if (counters[unsupported]) {
+                    throw std::runtime_error("SPPM encountered an unsupported caster closure");
+                }
+                pending = counters[retry];
+                if (!pending) { break; }
+                if (++rounds > 256u) {
+                    throw std::runtime_error("SPPM could not make the required VT or geometry pages resident");
+                }
+                if (_scene->virtual_texture_cache) { _scene->virtual_texture_cache->service_aux_misses(stream); }
+                if (_scene->ooc_accel_cache) { _scene->ooc_accel_cache->service_aux_misses(stream); }
+                if (_scene->ooc_instance_partition_cache) {
+                    _scene->ooc_instance_partition_cache->service_aux_misses(stream);
+                }
+                std::swap(input, output);
+            }
+            return rounds;
+        };
+        const auto rounds = _scene->has_caustics_receivers ? emit(0u) : 0u;
+        const auto volume_rounds = _settings.volume ? emit(1u) : 0u;
+        executor.dispatch(stream, camera);
+        if (_settings.statistics) {
+            stream << _counters.copy_to(counters.data()) << synchronize();
+            LUISA_INFO("SPPM iteration={} emitted={} through={} receiver_hits={} photons={} "
+                       "visible_points={} nonempty={} merged={} replays={}",
+                       camera.sample_first, _scene->has_caustics_receivers ? _photons : 0u, counters[refracted],
+                       counters[found_receiver], counters[deposited], counters[visible],
+                       counters[gathers], counters[merged], rounds);
+            LUISA_INFO("SPPM paths iteration={} reflection_paths={} multiple_interfaces={} volume_multiple={}",
+                       camera.sample_first, counters[reflected], counters[multi], counters[volume_multi]);
+            if (_settings.volume) {
+                LUISA_INFO("SPPM volume iteration={} emitted={} through={} in_medium={} photons={} "
+                           "attenuated={} visible_points={} nonempty={} merged={} replays={}",
+                           camera.sample_first, _photons, counters[volume_through],
+                           counters[volume_points], counters[volume_stored], counters[volume_attenuated],
+                           counters[volume_visible], counters[volume_gathers],
+                           counters[volume_merged], volume_rounds);
+            }
+        }
+    }
+}
+
+} // namespace psycles::luisa_backend::detail

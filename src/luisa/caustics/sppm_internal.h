@@ -1,0 +1,105 @@
+#pragma once
+
+#include "sppm.h"
+#include "../path_kernel_builder.h"
+#include "../path_kernel_executor.h"
+
+#include <array>
+
+namespace psycles::luisa_backend::detail {
+
+// Incoming direction points from the receiver towards the caster. The flux
+// includes the inverse light, direction and area densities, but not the
+// receiver BSDF, the gathering area or the number of emitted photons.
+struct SppmPhoton {
+    // The w components store integer bit patterns, with no float rounding.
+    luisa::float4 position_receiver{};
+    luisa::float4 incoming_next{};
+    luisa::float4 normal_flags{};
+    luisa::float4 flux{};
+    // Transmission, reflection, transparent depth and source light.
+    luisa::uint4 path{};
+};
+
+static_assert(sizeof(SppmPhoton) == 80u);
+
+// Track-length samples store the incident flux times the reciprocal
+// distance PDF. The medium's scattering coefficient belongs to the eye path.
+struct SppmVolumePhoton {
+    luisa::float4 position_medium{};
+    luisa::float4 incoming_next{};
+    luisa::float4 flux{};
+    // Transmission, reflection, transparent depth and high word of the medium key.
+    luisa::uint4 path{};
+};
+static_assert(sizeof(SppmVolumePhoton) == 64u);
+
+} // namespace psycles::luisa_backend::detail
+
+LUISA_STRUCT(psycles::luisa_backend::detail::SppmPhoton, position_receiver,
+             incoming_next, normal_flags, flux, path){};
+
+LUISA_STRUCT(psycles::luisa_backend::detail::SppmVolumePhoton, position_medium,
+             incoming_next, flux, path){};
+
+namespace psycles::luisa_backend::detail {
+
+class CausticPhotonMap final : public SppmPass {
+    enum Counter : unsigned {
+        retry, refracted, found_receiver, deposited, reflected, multi, visible,
+        gathers, merged, unsupported, volume_through, volume_points, volume_stored,
+        volume_visible, volume_gathers, volume_merged, volume_attenuated, volume_multi, counter_count
+    };
+    using EmitShader = Shader1D<RenderKernelParameters, luisa::uint,
+                                Buffer<luisa::uint>, luisa::uint,
+                                Buffer<luisa::uint>, Buffer<luisa::uint>, luisa::uint,
+                                luisa::uint, luisa::uint>;
+    std::shared_ptr<LuisaSceneData> _scene;
+    contract::SppmConfig _settings;
+    std::uint32_t _photons;
+    std::uint32_t _hash_mask;
+    bool _needs_clear{true};
+    std::optional<Buffer<luisa::float4>> _radiance;
+    std::optional<Buffer<luisa::float4>> _volume_radiance;
+    std::optional<Buffer<luisa::uint>> _volume_heads;
+    std::optional<Buffer<SppmVolumePhoton>> _volume_records;
+    Buffer<luisa::float2> _progress;
+    Buffer<luisa::uint> _matches;
+    Buffer<luisa::uint> _heads;
+    Buffer<SppmPhoton> _records;
+    Buffer<luisa::uint> _counters;
+    Buffer<luisa::uint> _retry_a;
+    Buffer<luisa::uint> _retry_b;
+    Buffer<luisa::uint> _lights;
+    std::vector<luisa::uint> _light_indices;
+    Shader1D<luisa::uint> _clear;
+    Shader1D<> _clear_retry;
+    EmitShader _emit;
+
+    [[nodiscard]] UInt hash_cell(luisa::compute::Int3 xyz) const noexcept;
+    [[nodiscard]] luisa::compute::Int3 cell(Float3 p) const noexcept;
+    [[nodiscard]] Float volume_radius(UInt iteration) const noexcept;
+    [[nodiscard]] luisa::compute::Int3 volume_cell(Float3 p, Float radius) const noexcept;
+    void count(Counter i, UInt n = 1u) const noexcept;
+    [[nodiscard]] Float3 photon_radiance(PathSampleContext &sample,
+                                         const SampledSpectrum &flux) const noexcept;
+    [[nodiscard]] Bool within_depth(const PathSampleContext &sample,
+                                    luisa::compute::UInt4 depth) const noexcept;
+    void compile_emitter(const PathKernelConfig &path,
+                         const PathKernelExecutorConfig &options);
+    void select_emitters(Stream &stream);
+public:
+    CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,
+                     bool record_pass, bool record_volume);
+    [[nodiscard]] const Buffer<luisa::float4> *radiance(bool volume) const noexcept override {
+        const auto &film = volume ? _volume_radiance : _radiance;
+        return film ? &*film : nullptr;
+    }
+    void gather(DirectLightingContext &lighting) const noexcept override;
+    void gather_volume(PathSampleContext &sample, Float3 position,
+                       const VolumePhaseSet &phases) const noexcept override;
+    void render(const PathKernelExecutor &executor, Stream &stream,
+                const PathKernelDispatch &dispatch, bool reset_film) override;
+};
+
+} // namespace psycles::luisa_backend::detail

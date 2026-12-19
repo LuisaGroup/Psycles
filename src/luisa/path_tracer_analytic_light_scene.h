@@ -25,7 +25,8 @@ classify_analytic_light(const contract::LightDesc &light,
                         Vec3f shader_emission_estimate) noexcept;
 
 struct AnalyticLightSceneUpload {
-  // Cycles KernelLight ABI order: enabled regular lights, then portals.
+  // Keep the Cycles KernelLight prefix (regular lights, then portals).
+  // An optional suffix is read only by the dedicated photon pass.
   luisa::vector<LightGpu> device_lights;
   // Host-only source identity for light-tree construction. Authored angles
   // do not need to remain in the device sampling table.
@@ -34,6 +35,7 @@ struct AnalyticLightSceneUpload {
   Vec3f background{};
   std::uint32_t regular_count{};
   std::uint32_t portal_count{};
+  std::uint32_t photon_only_count{};
   std::string diagnostic;
 
   [[nodiscard]] bool ok() const noexcept { return diagnostic.empty(); }

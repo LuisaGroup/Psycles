@@ -150,6 +150,8 @@ struct PathKernelConfig {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    contract::SppmConfig sppm{};
+    std::shared_ptr<class SppmPass> photon_map{};
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read
     // only these booleans; kernel code never re-probes.

@@ -37,6 +37,11 @@ class TriangleVolumeBoundaryComponent {
         const noexcept = 0;
 };
 
+void cross_coincident_volume_boundaries(
+    const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
+    const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,
+    UInt primary, Float distance) noexcept;
+
 struct CameraVolumeStackInitialization {
     UInt intersection_count;
     UInt enclosed_count;

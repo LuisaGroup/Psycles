@@ -1076,6 +1076,11 @@ private:
       flags |= Data::metal_constant_color;
     }
     if (specular_rgb_f0()) { flags |= Data::specular_rgb_f0; }
+    const auto model = string_property(this, "AnisotropyModel");
+    if (model == "OPENPBR" || model == "STANDARD_SURFACE") {
+      flags |= Data::anisotropic_transmission;
+      if (model == "OPENPBR") { flags |= Data::open_pbr_anisotropy; }
+    }
     return flags;
   }
 
@@ -1267,6 +1272,9 @@ public:
     }
     if (anisotropic_possible()) {
       usage.principled_mask |= ClosureUsage::principled_anisotropic;
+      if ((principled_flags() & SVMNodePrincipledBsdfData::anisotropic_transmission) != 0u) {
+        usage.principled_mask |= ClosureUsage::principled_anisotropic_transmission;
+      }
       usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_anisotropic;
     }
     if (thin_film_possible()) {

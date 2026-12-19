@@ -117,7 +117,8 @@ class HeterogeneousVolumeTracking {
         Float candidate_distance,
         Float4 beta_u,
         Float4 r_u,
-        Bool secondary_terminated) const noexcept;
+        Bool secondary_terminated,
+        unsigned lane_count = 4u) const noexcept;
 
     [[nodiscard]] HeterogeneousVolumeEventSelection
     select_event(

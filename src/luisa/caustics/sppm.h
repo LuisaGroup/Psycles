@@ -1,0 +1,41 @@
+#pragma once
+
+#include <luisa/dsl/syntax.h>
+#include <luisa/runtime/buffer.h>
+#include <luisa/runtime/stream.h>
+#include <memory>
+
+namespace psycles::luisa_backend {
+class VolumePhaseSet;
+}
+namespace psycles::luisa_backend::detail {
+
+struct PathKernelConfig;
+struct PathKernelExecutorConfig;
+struct PathKernelDispatch;
+struct DirectLightingContext;
+struct PathSampleContext;
+class PathKernelExecutor;
+
+// The photon domain is rebuilt before a camera iteration. Pixel radii and
+// effective counts live for the same interval as the accumulated film.
+class SppmPass {
+public:
+    virtual ~SppmPass() noexcept = default;
+    [[nodiscard]] virtual const luisa::compute::Buffer<luisa::float4> *
+    radiance(bool volume) const noexcept = 0;
+    virtual void gather_volume(PathSampleContext &sample,
+                               luisa::compute::Float3 position,
+                               const VolumePhaseSet &phases) const noexcept = 0;
+    virtual void gather(DirectLightingContext &lighting) const noexcept = 0;
+    virtual void render(const PathKernelExecutor &executor,
+                        luisa::compute::Stream &stream,
+                        const PathKernelDispatch &dispatch,
+                        bool reset_film) = 0;
+};
+
+[[nodiscard]] std::shared_ptr<SppmPass> make_sppm_pass(
+    const PathKernelConfig &path, const PathKernelExecutorConfig &options,
+    bool record_pass, bool record_volume);
+
+} // namespace psycles::luisa_backend::detail

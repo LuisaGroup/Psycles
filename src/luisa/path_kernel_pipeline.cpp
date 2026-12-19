@@ -3,6 +3,8 @@
 #include "cycles_light_visibility.h"
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include "path_kernel_builder.h"
+#include "path_kernel_volume_boundary.h"
+#include "caustics/sppm.h"
 #include "path_kernel_caustics_manifold.h"
 #include "path_kernel_coro_transitions.h"
 #include "path_kernel_cycles_svm_surface_scatter.h"
@@ -474,6 +476,35 @@ DirectLightTransportState emit_direct_light_nee(
               *config.scene, direct_light.light_object);
         }
 
+        if (allow_caustics && config.photon_map) {
+          $if(direct_light.valid &
+              (direct_light.emitter_kind == static_cast<unsigned>(
+                  sampling::LightDistributionEmitterKind::analytic_light))) {
+            const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
+            const auto marked = (l.flags & light_flag_caustics) != 0u;
+            transport.photon_connection = marked;
+            // A light sample from the caster after scattering at the
+            // visible point is also covered by light-side transport.
+        const auto parent = (sample.path_flags &
+                             (cycles_path_state::flag_caustic_receiver_parent |
+                              cycles_path_state::flag_caustic_caster_chain)) != 0u;
+            const auto flags = lighting.surface.cycles_object_flags
+                ? *lighting.surface.cycles_object_flags
+                : config.scene->cycles_svm->objects->object_flag_buffer
+                      ->read(lighting.surface.cycles_object_index);
+            const auto caster = (flags & unsigned(
+                compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+        // Exclude the light-side lobes only. A mixed diffuse layer on
+        // the same caster must retain its ordinary NEE contribution.
+        $if(marked & parent & caster) {
+          direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
+                                       cycles_svm::shader_exclude_transmit;
+          if (lighting.linked) {
+            direct_light.valid &= !lighting.linked->use_delta;
+          }
+        };
+          };
+        }
         if (allow_caustics && config.caustics_active()) {
           $if(direct_light.valid &
               (direct_light.emitter_kind ==
@@ -688,8 +719,14 @@ DirectLightTransportState emit_direct_light_nee(
                          .diffuse = evaluation.diffuse_f,
                          .glossy = evaluation.glossy_f});
           }
-          const auto mis_weight =
-              select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          if (config.scene->needs_shadow_mis()) {
+            // Ordinary cutouts and volume boundaries retain MIS. Delay it
+            // until we know whether this connection has a forward proposal.
+            // Never divide by the weight after roulette or underflow.
+            transport.shadow_mis_weight = mis_weight;
+            mis_weight = 1.f;
+          }
           if (config.is_spectral()) {
             const auto &spec = sample.spectrum();
             const auto eval_spec = sample.spectrum_from_eval(
@@ -1198,6 +1235,10 @@ void PathKernelPipeline::emit(
           sample.volume_bounds_bounce = next.bounds_bounce;
           sample.cycles_rng_offset = next.rng_offset;
           const auto commit_volume_continue = [&]() noexcept {
+            cross_coincident_volume_boundaries(
+                scene, *sample.volume.stack, sample.ray,
+                sample.traversal_ray_visibility(),
+                surface.volume_stack_entry.instance_id, bounce.hit->committed_ray_t);
             sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
                                   next.ray_tmin, sample.ray->t_max());
             sample.ray_source_object = surface.traversal_source_object();
@@ -1224,6 +1265,11 @@ void PathKernelPipeline::emit(
 
       const auto emit_nee_closure_eval =
           [&](DirectLightingContext &lighting) noexcept {
+        if (config.photon_map) {
+          // The receiver need not be linked to the emitter. The first
+          // surface illuminated by the light is the specular caster.
+          config.photon_map->gather(lighting);
+        }
         return emit_direct_light_nee(
             lighting, *_impl->bounce_random, _impl->direct_lighting,
             _impl->direct_light_transport.get(),
@@ -1625,6 +1671,10 @@ void PathKernelPipeline::emit(
               _impl->direct_light_transport->emit(
                   bounce, std::move(*direct_light_preparation), cut_policy);
             }
+          } else if (config.photon_map) {
+            // All emitters can be photon-only. In that case the scene has
+            // no direct-light distribution and never schedules an NEE task.
+            config.photon_map->gather(lighting);
           }
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_bsdf_scatter);

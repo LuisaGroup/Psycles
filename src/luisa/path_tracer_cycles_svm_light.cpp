@@ -283,8 +283,8 @@ public:
                                  svm::path_ray_emission,
                                  task.path_depth,
                                  task.transparent_depth.cast<unsigned>(),
-                                 task.diffuse_depth,
-                                 task.glossy_depth,
+                                 task.diffuse_depth.cast<unsigned>(),
+                                 task.glossy_depth.cast<unsigned>(),
                                  task.transmission_depth,
                                  (_scene->cycles_svm->kernel_features & svm::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};

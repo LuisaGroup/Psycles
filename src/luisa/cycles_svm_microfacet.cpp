@@ -1038,7 +1038,7 @@ void principled_metallic_setup(
 void principled_transmission_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<luisa::float3> weight, Expr<luisa::float3> normal,
-    Expr<float> roughness, Expr<float> ior,
+    Expr<luisa::float3> tangent, Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
     Expr<luisa::float3> specular_tint,
     Expr<luisa::float3> transmission_tint,
@@ -1064,15 +1064,14 @@ void principled_transmission_setup(
         const auto adjusted_ior = select(ior, 1.0f / ior, backfacing);
         const auto adjusted_film_ior =
             select(thin_film_ior, thin_film_ior * adjusted_ior, backfacing);
-        const auto alpha = clamp(square(roughness), 0.0f, 1.0f);
         MicrofacetParam microfacet{
-            .alpha_x = alpha,
-            .alpha_y = alpha,
+            .alpha_x = clamp(alpha_x, 0.0f, 1.0f),
+            .alpha_y = clamp(alpha_y, 0.0f, 1.0f),
             .ior = adjusted_ior,
             .energy_scale = 1.0f,
             .fresnel_type = static_cast<std::uint32_t>(
                 MicrofacetFresnel::generalized_schlick),
-            .T = make_float3(0.0f)};
+            .T = tangent};
         const FresnelGeneralizedSchlick fresnel{
             .thin_film = {.thickness = thin_film_thickness,
                           .ior = adjusted_film_ior},

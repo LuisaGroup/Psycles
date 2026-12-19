@@ -477,6 +477,7 @@ struct CliArgs {
     std::uint32_t transparent_bounces{8u};
     std::uint32_t volume_bounces{0u};
     float filter_glossy{0.0f};
+    SpectralMode spectral_mode{SpectralMode::none};
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     float sample_clamp_indirect{0.0f};
@@ -496,6 +497,7 @@ struct CliArgs {
     bool include_curves{false};
     std::optional<UsdCurveUvPair> curve_uv_pair;
     bool include_volumes{false};
+    std::uint32_t volume_grid_max_dim{512u}; // 0 preserves the original axis-aligned lattice.
     bool enable_ptex{false};
     bool enable_displacement{false};
     int subdiv_level{-1};
@@ -546,6 +548,7 @@ struct CliArgs {
     std::string caustics_casters;
     std::string caustics_receivers;
     std::string caustics_lights;
+    std::string photon_only_lights;
     std::string disable_lights;
     UsdMaterialPurpose material_purpose{UsdMaterialPurpose::all};
     bool default_light_camera_visibility{true};
@@ -556,6 +559,9 @@ struct CliArgs {
     psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
+    SppmConfig sppm{};
+    bool sppm_pass{};
+    bool sppm_volume_pass{};
     bool save_light_aovs{false};
     std::optional<Vec3f> debug_material_color;
     std::string debug_material_match;
@@ -592,6 +598,7 @@ void print_usage(const char *argv0) {
         << "  --progress-spp <n>       Report cumulative progress every n samples\n"
         << "  --checkpoint             Write partial EXRs under sppN/ next to --out-exr\n"
         << "  --volume-bounces <n> --filter-glossy <f> --sample-clamp-indirect <f>\n"
+        << "  --spectral-mode <none|hero4|xyz3>    (default: none)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
         << "  --vt-budget-mb <n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
@@ -615,6 +622,7 @@ void print_usage(const char *argv0) {
         << "  --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
         << "  --include-pi --include-curves --include-volumes --enable-ptex\n"
+        << "  --volume-grid-max-dim <n>    VDB resolution limit (default: 512, 0: native axis-aligned grid)\n"
         << "  --curve-uv-pair <u-primvar> <v-primvar>  Use scalar attributes only for missing curve st\n"
         << "  --curves-elements <csv> --instancers-elements <csv>\n"
         << "  --pi-cull-frustum-margin-deg <deg> (APPROX PointInstancer frustum culling)\n"
@@ -624,7 +632,10 @@ void print_usage(const char *argv0) {
         << "  --no-merge --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
-        << "  --caustics-lights <csv|all> --caustics-method <mnee|sms> --disable-lights <csv>\n"
+        << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|sppm> --disable-lights <csv>\n"
+        << "  --sppm-photons <per-iteration> --sppm-radius <world units> --sppm-stats --sppm-pass\n"
+        << "  --sppm-volume [--sppm-volume-radius <world units>] [--sppm-volume-pass]\n"
+        << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
         << "  --depth-pass                   Include camera Z in the linear EXR\n"
@@ -782,6 +793,17 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.sample_clamp_indirect = std::stof(*v);
+        } else if (a == "--spectral-mode" || a.starts_with("--spectral-mode=")) {
+            const auto mode = a == "--spectral-mode" ? next_val(a) :
+                std::optional<std::string>{a.substr(std::string_view{"--spectral-mode="}.size())};
+            if (!mode) return false;
+            if (*mode == "none") args.spectral_mode = SpectralMode::none;
+            else if (*mode == "hero4") args.spectral_mode = SpectralMode::hero4;
+            else if (*mode == "xyz3") args.spectral_mode = SpectralMode::xyz3;
+            else {
+                std::cerr << "ERROR: --spectral-mode must be none, hero4 or xyz3\n";
+                return false;
+            }
         } else if (a == "--no-reflective-caustics") {
             args.reflective_caustics = false;
         } else if (a == "--no-refractive-caustics") {
@@ -954,6 +976,12 @@ void print_usage(const char *argv0) {
             args.curve_uv_pair = UsdCurveUvPair{*u, *v};
         } else if (a == "--include-volumes") {
             args.include_volumes = true;
+        } else if (a == "--volume-grid-max-dim") {
+            const auto v = next_val(a);
+            if (!v || v->empty() || v->find_first_not_of("0123456789") != std::string::npos) return false;
+            const auto dim = std::stoull(*v);
+            if (dim > UINT32_MAX || (dim != 0u && dim < 8u)) return false;
+            args.volume_grid_max_dim = static_cast<std::uint32_t>(dim);
         } else if (a == "--enable-ptex") {
             args.enable_ptex = true;
         } else if (a == "--enable-displacement") {
@@ -1111,6 +1139,11 @@ void print_usage(const char *argv0) {
             if (!v) return false;
             if (!args.caustics_lights.empty()) args.caustics_lights.push_back(',');
             args.caustics_lights.append(*v);
+        } else if (a == "--photon-only-lights") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            if (!args.photon_only_lights.empty()) args.photon_only_lights.push_back(',');
+            args.photon_only_lights.append(*v);
         } else if (a == "--caustics-method") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1118,10 +1151,43 @@ void print_usage(const char *argv0) {
                 args.caustics_method = CausticsMethod::mnee;
             } else if (*v == "sms") {
                 args.caustics_method = CausticsMethod::sms;
+            } else if (*v == "sppm") {
+                args.caustics_method = CausticsMethod::sppm;
             } else {
-                std::cerr << "Invalid --caustics-method (expected mnee|sms): " << *v << '\n';
+                std::cerr << "Invalid --caustics-method (expected mnee|sms|sppm): " << *v << '\n';
                 return false;
             }
+        } else if (a == "--sppm-photons") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &count = args.sppm.photons_per_iteration;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, count);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || count == 0u ||
+                count > (1u << 30u)) {
+                std::cerr << "Expected a positive photon count up to 2^30\n";
+                return false;
+            }
+        } else if (a == "--sppm-radius" || a == "--sppm-volume-radius") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const bool volume = a == "--sppm-volume-radius";
+            auto &radius = volume ? args.sppm.volume_radius : args.sppm.initial_radius;
+            if (volume) args.sppm.volume = true;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, radius);
+            if (parsed.ec != std::errc{} || parsed.ptr != end ||
+                !(radius > 0.f && std::isfinite(radius))) {
+                std::cerr << "Expected a finite positive radius for " << a << '\n';
+                return false;
+            }
+        } else if (a == "--sppm-volume" || a == "--sppm-volume-pass") {
+            args.sppm.volume = true;
+            if (a == "--sppm-volume-pass") args.sppm_volume_pass = true;
+        } else if (a == "--sppm-pass") {
+            args.sppm_pass = true;
+        } else if (a == "--sppm-stats") {
+            args.sppm.statistics = true;
         } else if (a == "--disable-lights") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -1166,6 +1232,15 @@ void print_usage(const char *argv0) {
     }
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
+    if (args.sppm.volume &&
+        (args.caustics_method != CausticsMethod::sppm || !args.include_volumes)) {
+        std::cerr << "Volume caustics require --caustics-method sppm and --include-volumes\n";
+        return false;
+    }
+    if (args.sppm_pass && args.caustics_method != CausticsMethod::sppm) {
+        std::cerr << "--sppm-pass requires --caustics-method sppm\n";
+        return false;
+    }
     if (args.spp == 0u || (args.checkpoint && (!args.progress_spp || args.out_exr.empty()))) {
         std::cerr << "Expected positive spp. Checkpoint output requires --progress-spp and --out-exr.\n";
         return false;
@@ -2514,6 +2589,7 @@ int main(int argc, char **argv) {
     load_opts.include_curves = args.include_curves;
     load_opts.curve_uv_pair = args.curve_uv_pair;
     load_opts.include_volumes = args.include_volumes;
+    load_opts.volume_grid_max_dim = args.volume_grid_max_dim;
     load_opts.enable_ptex_textures = args.enable_ptex;
     load_opts.enable_displacement = args.enable_displacement;
     load_opts.subdiv_level = args.subdiv_level;
@@ -2545,6 +2621,7 @@ int main(int argc, char **argv) {
     load_opts.caustics_casters = args.caustics_casters;
     load_opts.caustics_receivers = args.caustics_receivers;
     load_opts.caustics_lights = args.caustics_lights;
+    load_opts.photon_only_lights = args.photon_only_lights;
     load_opts.disable_lights = args.disable_lights;
     load_opts.material_purpose = args.material_purpose;
     load_opts.time_code = args.time_code;
@@ -2793,14 +2870,29 @@ int main(int argc, char **argv) {
     rset.integrator.volume_bounces = args.volume_bounces;
     rset.integrator.filter_glossy = args.filter_glossy;
     rset.integrator.sample_clamp_indirect = args.sample_clamp_indirect;
+    rset.integrator.spectral_mode = args.spectral_mode;
+    rset.integrator.spectral_rendering = args.spectral_mode != SpectralMode::none;
+    rset.integrator.spectrum = effective_spectrum_config(rset.integrator);
+    const auto mode = effective_spectral_mode(rset.integrator);
+    std::cout << "USD spectral_mode=" << (mode == SpectralMode::xyz3 ? "xyz3" :
+                 mode == SpectralMode::hero4 ? "hero4" : "none") << '\n';
     rset.integrator.reflective_caustics = args.reflective_caustics;
     rset.integrator.refractive_caustics = args.refractive_caustics;
     rset.integrator.use_light_tree = args.use_light_tree;
     rset.integrator.caustics_method = args.caustics_method;
+    rset.integrator.sppm = args.sppm;
     rset.passes = {PassRequest{
         .kind = PassKind::combined,
         .name = "Combined",
         .channels = 4u}};
+    if (args.sppm_pass) {
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::sppm_caustic, .name = "SPPM", .channels = 3u});
+    }
+    if (args.sppm_volume_pass) {
+        rset.passes.push_back(PassRequest{
+            .kind = PassKind::sppm_volume_caustic, .name = "SPPMVolume", .channels = 3u});
+    }
     if (args.depth_pass || !args.save_aovs_dir.empty()) {
         rset.passes.push_back(PassRequest{
             .kind = PassKind::depth, .name = "Depth", .channels = 1u});

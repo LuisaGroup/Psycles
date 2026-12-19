@@ -1615,8 +1615,31 @@ public:
             node, {"specular_weight", "specular"}, pbr, "SpecularIORLevel", 0.5f);
         bind_color_input(node, {"specular_color"}, pbr, "SpecularTint",
                          {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
-        bind_float_input(node, {"specular_anisotropy"}, pbr, "Anisotropic", 0.0f);
+        // MaterialX uses the base NDF for both reflection and refraction.
+        // Preserve the older spelling on OpenPBR networks as a fallback.
+        static_cast<void>(graph.set_property(
+            pbr, "AnisotropyModel",
+            SocketValue::string(is_open_pbr ? "OPENPBR" : "STANDARD_SURFACE")));
+        bind_float_input(node, {"specular_roughness_anisotropy", "specular_anisotropy"},
+                         pbr, "Anisotropic", 0.0f);
         bind_float_input(node, {"specular_rotation"}, pbr, "AnisotropicRotation", 0.0f);
+        const auto *tangent = resolve_direct_material_input(
+            find_any_input(node, {"geometry_tangent", "tangent"}));
+        if (tangent && tangent->connection) {
+            if (const auto out = lower_connection(*tangent->connection, ImageColorSpace::data)) {
+                const auto t = convert_output(graph, *out, SocketType::vector, node.name + "_tan");
+                static_cast<void>(graph.connect(t.ref, pbr, "Tangent"));
+            }
+        } else if (tangent && tangent->value) {
+            if (const auto v = value_as_vec3(*tangent->value)) {
+                // A Principled tangent is a link-valued SVM input.
+                const auto t = graph.add_node(node_type::combine_xyz, unique_name(node.name + "_tan"));
+                static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
+                static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
+                static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
+                static_cast<void>(graph.connect(OutputRef{.node = t, .socket = "Vector"}, pbr, "Tangent"));
+            }
+        }
 
         bind_float_input(
             node, {"transmission_weight", "transmission"},
@@ -2040,18 +2063,46 @@ public:
         const auto vol = graph.add_node(node_type::principled_volume, node.name);
         bind_color_input(node, {"diffuseColor"}, vol, "Color",
                          {0.8f, 0.8f, 0.8f}, ImageColorSpace::data);
-        bind_float_input(node, {"densityFloat"}, vol, "Density", 1.0f);
         bind_float_input(node, {"anisotropy"}, vol, "Anisotropy", 0.0f);
         static_cast<void>(graph.set_input(
             vol, "AbsorptionColor", SocketValue::color({0.0f, 0.0f, 0.0f})));
         static_cast<void>(graph.set_input(
             vol, "EmissionStrength", SocketValue::floating(0.0f)));
-        std::string density_attr = "density";
+        std::string density_attr;
         if (const auto *da_in = find_any_input(node, {"densityFloatPrimVar"});
             da_in != nullptr && da_in->value) {
             if (const auto s = value_as_string(*da_in->value);
                 s && !s->empty()) {
                 density_attr = *s;
+            }
+        }
+        // PxrVolume's densityFloatPrimVar overrides densityFloat. Our grid
+        // reader already converts inverse stage units to inverse metres.
+        if (!density_attr.empty()) {
+            static_cast<void>(graph.set_input(
+                vol, "Density", SocketValue::floating(1.0f)));
+        } else {
+            const float scale =
+                options.meters_per_unit > 0.0f ? 1.0f / options.meters_per_unit : 1.0f;
+            if (scale != 1.0f && has_resolvable_connection(node, {"densityFloat"})) {
+                const auto mul = graph.add_node(
+                    node_type::math, unique_name(node.name + "_density_per_meter"));
+                static_cast<void>(graph.set_property(
+                    mul, "Operation", SocketValue::string("MULTIPLY")));
+                static_cast<void>(graph.set_property(
+                    mul, "Clamp", SocketValue::boolean(false)));
+                bind_float_input(node, {"densityFloat"}, mul, "A", 1.0f);
+                static_cast<void>(
+                    graph.set_input(mul, "B", SocketValue::floating(scale)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mul, .socket = "Value"}, vol, "Density"));
+            } else if (scale != 1.0f) {
+                const float value =
+                    resolved_constant_float(node, {"densityFloat"}).value_or(1.0f);
+                static_cast<void>(graph.set_input(
+                    vol, "Density", SocketValue::floating(value * scale)));
+            } else {
+                bind_float_input(node, {"densityFloat"}, vol, "Density", 1.0f);
             }
         }
         static_cast<void>(graph.set_property(

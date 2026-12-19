@@ -478,7 +478,9 @@ bool read_openvdb_dense_float32(
     if (meters_per_unit <= 0.0f || !std::isfinite(meters_per_unit)) {
         return fail("Invalid meters_per_unit for OpenVDB reader");
     }
-    const std::uint32_t safe_max_dim = std::max<std::uint32_t>(max_dim, 8u);
+    const bool native = max_dim == 0u;
+    const auto safe_max_dim = native ? std::numeric_limits<std::uint32_t>::max() :
+                                      std::max<std::uint32_t>(max_dim, 8u);
 
     std::ifstream file(vdb_path, std::ios::binary | std::ios::ate);
     if (!file) {
@@ -566,17 +568,20 @@ bool read_openvdb_dense_float32(
         vdb_trans = {0.0, 0.0, 0.0};
         if (map_type == "UniformScaleMap" || map_type == "ScaleMap" ||
             map_type == "UniformScaleTranslateMap" || map_type == "ScaleTranslateMap") {
-            std::array<double, 15u> smap{};
-            if (!c.read_bytes(smap.data(), sizeof(smap))) {
-                return fail("Truncated OpenVDB ScaleMap parameters");
-            }
-            vdb_scale = {smap[0u], smap[1u], smap[2u]};
+            // ScaleTranslateMap serializes the translation first, followed
+            // by the same five Vec3d records as ScaleMap. The last record
+            // is a cached inverse derivative, not the origin.
             if (map_type == "UniformScaleTranslateMap" ||
                 map_type == "ScaleTranslateMap") {
                 if (!c.read_bytes(vdb_trans.data(), sizeof(vdb_trans))) {
                     return fail("Truncated OpenVDB ScaleTranslateMap translation");
                 }
             }
+            std::array<double, 15u> smap{};
+            if (!c.read_bytes(smap.data(), sizeof(smap))) {
+                return fail("Truncated OpenVDB ScaleMap parameters");
+            }
+            vdb_scale = {smap[0u], smap[1u], smap[2u]};
         } else if (map_type == "TranslationMap") {
             if (!c.read_bytes(vdb_trans.data(), sizeof(vdb_trans))) {
                 return fail("Truncated OpenVDB TranslationMap");
@@ -820,6 +825,7 @@ bool read_openvdb_dense_float32(
         index_to_core_pos(0.0, 1.0, 0.0),
         index_to_core_pos(0.0, 0.0, 1.0)};
     int vdb_to_core_axis[3] = {-1, -1, -1};
+    bool reversed[3]{};
     bool is_axis_aligned = true;
     std::uint32_t src_core_dims[3] = {1u, 1u, 1u};
     for (int k = 0; k < 3; ++k) {
@@ -833,14 +839,21 @@ bool read_openvdb_dense_float32(
         }
         const int ca = (dx >= dy && dx >= dz) ? 0 : (dy >= dz ? 1 : 2);
         vdb_to_core_axis[k] = ca;
-        const std::uint32_t span =
-            static_cast<std::uint32_t>(idx_max[k] - idx_min[k] + 1);
-        src_core_dims[ca] = span;
+        reversed[k] = ca == 0 ? axis_c[k].x < origin_c.x :
+                      ca == 1 ? axis_c[k].y < origin_c.y : axis_c[k].z < origin_c.z;
+        const auto span = static_cast<std::int64_t>(idx_max[k]) - idx_min[k] + 1;
+        if (span <= 0 || span > std::numeric_limits<std::int32_t>::max()) {
+            return fail("OpenVDB source dimension exceeds the index range");
+        }
+        src_core_dims[ca] = static_cast<std::uint32_t>(span);
     }
     if (!is_axis_aligned ||
         vdb_to_core_axis[0] == vdb_to_core_axis[1] ||
         vdb_to_core_axis[0] == vdb_to_core_axis[2] ||
         vdb_to_core_axis[1] == vdb_to_core_axis[2]) {
+        if (native) {
+            return fail("Native dense VDB requires an axis-aligned transform up to permutation and sign");
+        }
         is_axis_aligned = false;
         src_core_dims[0] = safe_max_dim;
         src_core_dims[1] = safe_max_dim;
@@ -873,13 +886,18 @@ bool read_openvdb_dense_float32(
         bz = std::min<std::uint32_t>(dims[2] - 1u, static_cast<std::uint32_t>(w * static_cast<float>(dims[2])));
     };
 
-    const std::size_t total_bins =
-        static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
-    std::vector<double> bin_sum(total_bins, 0.0);
+    if (dims[0] > std::numeric_limits<std::uint32_t>::max() / dims[1] / dims[2]) {
+        return fail("Dense OpenVDB grid exceeds the device voxel index range");
+    }
+    const std::size_t total_bins = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+    const double unit_density_scale = 1.0 / static_cast<double>(meters_per_unit);
+    std::vector<float> dense_vals(total_bins, 0.0f);
+    float peak_density = 0.0f;
+    std::vector<double> bin_sum(native ? 0u : total_bins, 0.0);
     std::vector<std::uint32_t> bin_hits(is_axis_aligned ? 0u : total_bins, 0u);
 
     std::array<std::vector<std::uint32_t>, 3u> axis_counts;
-    if (is_axis_aligned) {
+    if (is_axis_aligned && !native) {
         for (int ca = 0; ca < 3; ++ca) {
             axis_counts[static_cast<std::size_t>(ca)].assign(dims[ca], 0u);
         }
@@ -899,6 +917,22 @@ bool read_openvdb_dense_float32(
 
     auto accumulate_voxel = [&](std::int32_t vx, std::int32_t vy, std::int32_t vz, float val) noexcept {
         if (!std::isfinite(val) || val <= 0.0f) {
+            return;
+        }
+        if (native) {
+            // VDB tiles and active leaf voxels are disjoint. Place each sample
+            // exactly once without a floating-point world-space round trip.
+            const std::int32_t idx[3] = {vx, vy, vz};
+            std::uint32_t coord[3]{};
+            for (int k = 0; k < 3; ++k) {
+                coord[vdb_to_core_axis[k]] = static_cast<std::uint32_t>(
+                    reversed[k] ? idx_max[k] - idx[k] : idx[k] - idx_min[k]);
+            }
+            const auto lin = (static_cast<std::size_t>(coord[2]) * dims[1] + coord[1]) *
+                             dims[0] + coord[0];
+            const float density = static_cast<float>(static_cast<double>(val) * unit_density_scale);
+            dense_vals[lin] = std::isfinite(density) ? density : 0.0f;
+            peak_density = std::max(peak_density, dense_vals[lin]);
             return;
         }
         const Vec3f p = index_to_core_pos(
@@ -952,10 +986,7 @@ bool read_openvdb_dense_float32(
         }
     }
 
-    const double unit_density_scale = 1.0 / static_cast<double>(meters_per_unit);
-    std::vector<float> dense_vals(total_bins, 0.0f);
-    float peak_density = 0.0f;
-    for (std::uint32_t z = 0u; z < dims[2]; ++z) {
+    for (std::uint32_t z = 0u; !native && z < dims[2]; ++z) {
         const std::size_t cz = is_axis_aligned ? axis_counts[2u][z] : 1u;
         for (std::uint32_t y = 0u; y < dims[1]; ++y) {
             const std::size_t cy = is_axis_aligned ? axis_counts[1u][y] : 1u;

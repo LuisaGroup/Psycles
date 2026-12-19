@@ -1,0 +1,82 @@
+"""Force GPU SPPM texture and geometry faults and compare all linear layers."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+import numpy as np
+import OpenImageIO as oiio
+
+from test_usd_sppm_volume import render, scene, screen
+
+
+def textured_screen(args):
+    args.out.mkdir(parents=True, exist_ok=True)
+    f = (args.out / "mask.png").resolve()
+    a = np.full((2048, 2048, 3), 128, np.uint8)
+    a[:, :1024] = 72
+    tex = oiio.ImageOutput.create(str(f))
+    assert tex.open(str(f), oiio.ImageSpec(2048, 2048, 3, oiio.UINT8))
+    assert tex.write_image(a)
+    tex.close()
+    graph = '''
+    def Shader "Coord" {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        token inputs:varname = "st"
+        float2 outputs:result
+    }
+    def Shader "Texture" {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @FILE@
+        token inputs:sourceColorSpace = "raw"
+        float2 inputs:st.connect = </Screen/Coord.outputs:result>
+        float outputs:r
+    }
+'''
+    return screen(1.4).replace('    def Shader "S"', graph.replace("FILE", f.as_posix()) + '    def Shader "S"').replace(
+        'float inputs:opacity = 0.5', 'float inputs:opacity.connect = </Screen/Texture.outputs:r>').replace(
+        'point3f[] points', 'texCoord2f[] primvars:st = [(0,0),(0,1),(1,0),(1,1)] ( interpolation = "vertex" )\n    point3f[] points')
+
+
+def stats(log, key):
+    rows = re.findall(key + r"=(\{.*\})", log)
+    assert rows, key
+    return json.loads(rows[-1])
+
+
+def run(args):
+    args.renderer = args.renderer.resolve(strict=True)
+    args.out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-replay-"))).resolve()
+    os.environ.update(PSYCLES_OOC_ACCEL_INITIAL_RESIDENT="0", PSYCLES_OOC_ACCEL_PIN_AUX="0")
+    # More virtual pages than physical tiles. The transparent textured
+    # occluder is between the emitter and the first specular interaction.
+    options = dict(width=80, photons=32803, spp=6, volume_depth=0,
+                   text=scene() + textured_screen(args))
+    ooc = ("--ooc-budget-mb", "32", "--ooc-storage", "memory")
+    vt = ("--vt-budget-mb", "8", "--vt-compression", "off",
+          "--vt-copy-queue", "direct", "--vt-tile-size", "128")
+    resident = render(args, "resident", **options)
+    assert min(resident[1].mean(), resident[2].mean()) > .01
+    for name, flags in (("mesh", ooc), ("pages", vt), ("both", ooc + vt)):
+        test = render(args, name, extra=flags, **options)
+        for expected, actual in zip(resident[:3], test[:3]):
+            np.testing.assert_allclose(actual, expected, rtol=5.e-5, atol=2.e-6)
+        log = test[3]
+        if name != "pages":
+            assert stats(log, "PSYCLES_OOC_ACCEL_STATS_JSON")["blas_imports"] > 0
+        assert re.search(r"SPPM iteration=.*replays=[1-9]", log)
+        if name != "mesh":
+            assert stats(log, "PSYCLES_VT_CACHE_STATS_JSON")["tiles_evicted"] > 0
+            assert re.search(r"SPPM volume iteration=.*replays=[1-9]", log)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("renderer", type=Path)
+    parser.add_argument("--backend", default="vk")
+    parser.add_argument("--scheduler", default="wavefront-staged")
+    parser.add_argument("--device", type=int, default=0)
+    parser.add_argument("--out", type=Path)
+    run(parser.parse_args())

@@ -1,4 +1,5 @@
 #include <psycles/luisa/device_execution.h>
+#include "caustics/sppm.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "curve_ribbon_component.h"
@@ -826,6 +827,13 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       continue;
     }
     const auto channels = pass_channels(pass);
+    const bool volume_caustic = pass.kind == PassKind::sppm_volume_caustic;
+    const bool caustic = pass.kind == PassKind::sppm_caustic || volume_caustic;
+    const auto *caustic_film = caustic && _sppm ? _sppm->radiance(volume_caustic) : nullptr;
+    if (caustic && !caustic_film) {
+      output.end(true);
+      return false;
+    }
     const auto element_count = count * static_cast<std::size_t>(channels);
     _resolved_pass_host.resize(element_count);
     const auto chunk_pixels = _resolved_pass_staging.size() / channels;
@@ -833,6 +841,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       output.end(true);
       return false;
     }
+    const auto &source_film = caustic ? *caustic_film : _combined;
+    const auto resolved_kind = caustic ? PassKind::combined : pass.kind;
     bool downloaded_via_dstorage = false;
     if (want_dstorage_download && count > 0u) {
       // Plan 3 D1 (opt-in): use double-buffered DStorage download ring across
@@ -862,7 +872,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
             const auto slot_view =
                 _resolved_pass_staging.view(slot * half_floats, floats);
             _stream << accessor->resolve_pass(
-                           _combined,
+                           source_film,
                            _normal,
                            _albedo,
                            _light_passes,
@@ -871,7 +881,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                            slot_view,
                            static_cast<std::uint32_t>(first),
                            static_cast<std::uint32_t>(n),
-                           static_cast<std::uint32_t>(pass.kind),
+                           static_cast<std::uint32_t>(resolved_kind),
                            channels,
                            exposure)
                            .dispatch(accessor->resolve_dispatch_size(n));
@@ -891,7 +901,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto floats = count * channels;
         const auto view = _resolved_pass_staging.view(0u, floats);
         _stream << accessor->resolve_pass(
-                       _combined,
+                       source_film,
                        _normal,
                        _albedo,
                        _light_passes,
@@ -900,7 +910,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        view,
                        0u,
                        static_cast<std::uint32_t>(count),
-                       static_cast<std::uint32_t>(pass.kind),
+                       static_cast<std::uint32_t>(resolved_kind),
                        channels,
                        exposure)
                        .dispatch(accessor->resolve_dispatch_size(count));
@@ -915,7 +925,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto n = std::min<std::size_t>(chunk_pixels, count - first);
         const auto floats = n * channels;
         _stream << accessor->resolve_pass(
-                       _combined,
+                       source_film,
                        _normal,
                        _albedo,
                        _light_passes,
@@ -924,7 +934,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        _resolved_pass_staging,
                        static_cast<std::uint32_t>(first),
                        static_cast<std::uint32_t>(n),
-                       static_cast<std::uint32_t>(pass.kind),
+                       static_cast<std::uint32_t>(resolved_kind),
                        channels,
                        exposure)
                        .dispatch(accessor->resolve_dispatch_size(n))
@@ -1066,26 +1076,30 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       static constexpr std::array<luisa::uint, CurveRibbonProbe::audit_word_count> zero{};
       _stream << _scene->curve_profile->copy_from(zero.data());
     }
-    _render_executor.dispatch(
-        _stream,
-        PathKernelDispatch{
-            .combined = _combined.view(0u, total_pixels),
-            .normal = _normal.view(),
-            .albedo = _albedo.view(),
-            .light_passes = _light_passes.view(0u, light_count),
-            .sample_count = _sample_count.view(0u, total_pixels),
-            .volume_guiding_raw = _volume_guiding_raw.view(),
-            .volume_guiding_denoised = _volume_guiding_denoised.view(),
-            .path_trace = _path_trace.view(),
-            .diagnostic_aovs = _diagnostic_aovs.view(
-                0u, _allocated_diagnostic_aov_slots),
-            .sample_first = batch.first,
-            .samples = batch.count,
-            .filter_table = _pixel_filter_table.view(),
-            .parameters = _kernel_parameters,
-            .width = _window.width,
-            .height = _window.height,
-            .pixel_count = static_cast<std::uint32_t>(total_pixels)});
+    const PathKernelDispatch dispatch{
+        .combined = _combined.view(0u, total_pixels),
+        .normal = _normal.view(),
+        .albedo = _albedo.view(),
+        .light_passes = _light_passes.view(0u, light_count),
+        .sample_count = _sample_count.view(0u, total_pixels),
+        .volume_guiding_raw = _volume_guiding_raw.view(),
+        .volume_guiding_denoised = _volume_guiding_denoised.view(),
+        .path_trace = _path_trace.view(),
+        .diagnostic_aovs = _diagnostic_aovs.view(
+            0u, _allocated_diagnostic_aov_slots),
+        .sample_first = batch.first,
+        .samples = batch.count,
+        .filter_table = _pixel_filter_table.view(),
+        .parameters = _kernel_parameters,
+        .width = _window.width,
+        .height = _window.height,
+        .pixel_count = static_cast<std::uint32_t>(total_pixels)};
+    if (_sppm) {
+      _sppm->render(_render_executor, _stream, dispatch,
+                    _rendered_samples == 0u && batch.first == sample_begin);
+    } else {
+      _render_executor.dispatch(_stream, dispatch);
+    }
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }

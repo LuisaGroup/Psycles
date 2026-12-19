@@ -686,6 +686,9 @@ struct LightDesc {
     bool is_caustics_receiver{};
     bool hidden_in_primary_tlas{};
     bool is_caustics_light{};
+    // Supply a source to the photon pass without introducing a second
+    // direct, camera-visible, or volume-sampled emitter.
+    bool photon_only{};
     // Opaque light geometry terminates camera rays after emission. Analytic
     // lights keep their usual additive hit behavior unless explicitly set.
     bool opaque_to_camera{};

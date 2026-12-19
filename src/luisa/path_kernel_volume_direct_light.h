@@ -23,6 +23,7 @@ struct VolumeDirectLightSample {
     Bool use_mis;
     Bool valid;
     std::optional<Float4> spectral_radiance{};
+    Bool caustics{false};
 };
 
 struct VolumeDirectLightProposal {

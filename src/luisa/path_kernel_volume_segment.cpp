@@ -1,5 +1,6 @@
 #include "path_kernel_builder.h"
 #include <psycles/luisa/device_execution.h>
+#include "caustics/sppm.h"
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_direct_light.h"
 #include "path_tracer_cycles_svm_volume.h"
@@ -453,7 +454,8 @@ class PathVolumeSegmentStageImpl final
                                   .enabled = inside_volume & direct_proposal.valid},
                              .direct_light = direct_provider.get(),
                              .terminate = transport_terminate,
-                             .secondary_terminated = sec_term});
+                             .secondary_terminated = sec_term,
+                             .lane_count = sample.spectrum().dimension()});
                         if (_direct_lighting) {
                             direct_transport_throughput_4 =
                                 result.direct_transport.throughput;
@@ -760,6 +762,26 @@ class PathVolumeSegmentStageImpl final
                 throughput /=
                     continuation_probability;
             };
+            if (invocation.config.photon_map) {
+                // A real volume event terminates any prior surface chain.
+                path_flags &= ~(cycles_path_state::flag_caustic_receiver_parent |
+                                cycles_path_state::flag_caustic_caster_chain |
+                                cycles_path_state::flag_photon_visible_point);
+                if (invocation.config.sppm.volume) {
+                    // Use the actual sampled collision with the channel,
+                    // survival and distance weights, before advancing the ray.
+                    const auto eligible = (path_depth + 1u < parameters.max_bounces) &
+                        ((transmission_depth < parameters.max_transmission_bounces) |
+                         (glossy_depth < parameters.max_glossy_bounces)) &
+                        (volume_bounce < parameters.max_volume_bounces);
+                    $if(eligible) {
+                        VolumePhaseSet phases{_scratch.phases};
+                        (void)volume_shader.evaluate(stack, collision_position, &phases);
+                        invocation.config.photon_map->gather_volume(sample, collision_position, phases);
+                        path_flags |= cycles_path_state::flag_caustic_receiver_parent;
+                    };
+                }
+            }
             ray = make_ray(
                 collision_position,
                 normalize(

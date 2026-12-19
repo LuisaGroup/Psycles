@@ -528,6 +528,9 @@ struct DirectLightTransportState {
     Float average_roughness_squared;
     Float light_terminate_sample;
     Bool constant_light_shader;
+    Float shadow_mis_weight{1.f};
+    Bool spectral_terminated_secondary{false};
+    Bool photon_connection{false};
     Bool distant;
     Bool valid;
     std::optional<SampledSpectrum> spectral_weighted_bsdf{};

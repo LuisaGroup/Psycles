@@ -202,7 +202,8 @@ class PathHeterogeneousVolumeComponentImpl final
              .phase_random = input.phase_random,
              .tracking_rng_offset = tracking_rng_offset,
              .terminate = input.terminate,
-             .secondary_terminated = input.secondary_terminated});
+             .secondary_terminated = input.secondary_terminated,
+             .lane_count = input.lane_count});
     }
 };
 

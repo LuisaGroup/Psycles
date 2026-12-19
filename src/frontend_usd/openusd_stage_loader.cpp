@@ -2822,6 +2822,22 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     const auto caster_tokens = split_filter_tokens(options.caustics_casters);
     const auto receiver_tokens = split_filter_tokens(options.caustics_receivers);
     const auto caustics_light_tokens = split_filter_tokens(options.caustics_lights);
+    // Keep absolute paths intact. The existing element filters strip their
+    // prefixes, which would conflate unrelated lamps with identical names.
+    std::unordered_map<std::string, std::size_t> photon_only_matches;
+    for (std::size_t start = 0u; start < options.photon_only_lights.size();) {
+        const auto end = options.photon_only_lights.find_first_of(",; \t", start);
+        if (start != end) {
+            photon_only_matches.emplace(options.photon_only_lights.substr(start, end - start), 0u);
+        }
+        if (end == std::string::npos) { break; }
+        start = end + 1u;
+    }
+    if (!options.photon_only_lights.empty() && photon_only_matches.empty()) {
+        out.diagnostics.emplace_back("Missing photon-only analytic light name or USD path");
+        out.ok = false;
+        return out;
+    }
     const auto disable_light_tokens = split_filter_tokens(options.disable_lights);
     const auto curve_filter_tokens = split_filter_tokens(options.curves_elements);
     const auto pi_filter_tokens = split_filter_tokens(options.instancers_elements);
@@ -3233,6 +3249,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         return true;
     };
     std::unordered_map<std::uint64_t, bool> material_partition_eligible;
+    std::unordered_set<std::uint64_t> volume_materials;
 
     const contract::MaterialId default_mat_id{_next_id++};
     {
@@ -3675,6 +3692,9 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         material_partition_eligible[mid.value] =
             is_material_partition_eligible(*res.material);
+        if (res.material->shader.root(contract::ShaderDomain::volume).has_value()) {
+            volume_materials.insert(mid.value);
+        }
         delta.emplace<contract::UpsertMaterial>(mid, std::move(*res.material));
         lowered_material_cache.emplace(mat_sig, mid);
         _material_ids.try_emplace(mat_path, mid);
@@ -5360,10 +5380,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 std::string vdb_err;
                 if (!read_openvdb_dense_float32(
                         disk_path, fname, local_to_core, _space.meters_per_unit,
-                        512u, grid, &active_vox, &peak_dens, &vdb_err)) {
+                        options.volume_grid_max_dim, grid, &active_vox, &peak_dens, &vdb_err)) {
                     out.diagnostics.push_back(
                         "Failed reading OpenVDB volume " + prim.GetPath().GetString() +
                         ": " + vdb_err);
+                    if (options.volume_grid_max_dim == 0u) {
+                        out.ok = false;
+                        return out;
+                    }
                     continue;
                 }
                 std::uint32_t gdims[3]{};
@@ -5734,6 +5758,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 light.angle = angle_deg * kDegToRad;
             }
 
+            if (!photon_only_matches.empty()) {
+                for (const auto &key : {light.name, prim.GetPath().GetString()}) {
+                    const auto match = photon_only_matches.find(key);
+                    if (match == photon_only_matches.end()) { continue; }
+                    ++match->second;
+                    light.photon_only = true;
+                }
+            }
             const contract::LightId lid{_next_id++};
             delta.emplace<contract::UpsertLight>(lid, std::move(light));
             _light_ids.emplace(prim.GetPath().GetString(), lid);
@@ -5784,7 +5816,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     append_static(prim, mat_id, inst_vis_mask, inst_caster, inst_receiver, std::move(mesh));
                 }
             };
-            if (!options.merge_static_meshes) {
+            // A volume stack distinguishes closed objects even when they share
+            // a material. Merging them into one instance loses the identity
+            // needed for exit events and for matching eye and light media.
+            const bool volume_boundary = volume_materials.contains(mat_id.value) ||
+                std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
+                    return volume_materials.contains(binding.material.value);
+                });
+            if (!options.merge_static_meshes || volume_boundary) {
                 std::string proto_key = prim.GetPath().GetString();
                 if (prim.IsInstanceProxy()) {
                     if (const auto proto_prim = prim.GetPrimInPrototype();
@@ -5931,6 +5970,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
     flush_meshes();
     profile.finish("traversal");
+    for (const auto &[key, matches] : photon_only_matches) {
+        if (matches != 1u) {
+            out.diagnostics.emplace_back("Photon-only light '" + key + "' matched " +
+                std::to_string(matches) + " analytic lights. Use a unique, active USD path.");
+            out.ok = false;
+            return out;
+        }
+    }
     // Flush prototype-merged instance groups before world-space merge_buckets so
     // small singleton instanceable prims can fold into spatial cell buckets.
     auto compact_mesh_material_slots = [](TriangleMeshDesc &mesh,

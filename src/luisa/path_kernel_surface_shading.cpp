@@ -383,7 +383,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             };
         };
 
-        if (next_event_estimation || path_trace_enabled) {
+        // Photon-only scenes also evaluate the receiver BSDF without NEE.
+        if (next_event_estimation || path_trace_enabled || config.photon_map) {
             cycles_surface_runtime_flags = preparation.runtime_flags;
         }
         if (path_trace_enabled) {

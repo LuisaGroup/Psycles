@@ -185,6 +185,7 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
   try {
     luisa::vector<LightGpu> regular;
     luisa::vector<LightGpu> portals;
+    luisa::vector<LightGpu> photon_only;
     regular.reserve(snapshot.lights.size());
     portals.reserve(snapshot.lights.size());
     result.regular_shader_emission_estimates.reserve(snapshot.lights.size());
@@ -193,7 +194,18 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
     for (const auto &[light_id, light] : snapshot.lights) {
       static_cast<void>(light_id);
       const auto estimate = shader_emission_estimate(scene, light);
-      switch (classify_analytic_light(light, estimate)) {
+      const auto role = classify_analytic_light(light, estimate);
+      if (light.photon_only && role != AnalyticLightRole::disabled) {
+        if (role != AnalyticLightRole::regular ||
+            (light.type != contract::LightType::area &&
+             light.type != contract::LightType::distant)) {
+          result.diagnostic = "Photon-only emitters must be area or distant lights";
+          return result;
+        }
+        photon_only.emplace_back(make_device_light(light_id, light, scene));
+        continue;
+      }
+      switch (role) {
       case AnalyticLightRole::disabled:
         break;
       case AnalyticLightRole::background:
@@ -219,18 +231,21 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
     constexpr auto maximum =
         static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
     if (regular.size() > maximum || portals.size() > maximum ||
-        regular.size() + portals.size() > maximum) {
+        regular.size() + portals.size() + photon_only.size() > maximum) {
       result.diagnostic =
           "analytic light population exceeds the 32-bit device ABI";
       return result;
     }
     result.regular_count = static_cast<std::uint32_t>(regular.size());
     result.portal_count = static_cast<std::uint32_t>(portals.size());
-    result.device_lights.reserve(regular.size() + portals.size());
+    result.photon_only_count = static_cast<std::uint32_t>(photon_only.size());
+    result.device_lights.reserve(regular.size() + portals.size() + photon_only.size());
     result.device_lights.insert(result.device_lights.end(), regular.begin(),
                                 regular.end());
     result.device_lights.insert(result.device_lights.end(), portals.begin(),
                                 portals.end());
+    result.device_lights.insert(result.device_lights.end(), photon_only.begin(),
+                                photon_only.end());
   } catch (const std::exception &error) {
     result.diagnostic = error.what();
   } catch (...) {

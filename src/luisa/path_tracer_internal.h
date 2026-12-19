@@ -405,6 +405,8 @@ struct CyclesSvmRuntime {
     std::optional<Buffer<luisa::uint>> word_buffer;
     std::optional<Buffer<compiler::cycles_svm::KernelShader>>
         kernel_shader_buffer;
+    std::vector<luisa::uint> shadow_only_skip;
+    std::optional<Buffer<luisa::uint>> shadow_only_skip_buffer;
     std::optional<Buffer<float>> ies_buffer;
     std::optional<Buffer<CyclesSvmImageBindingGpu>>
         image_binding_buffer;
@@ -469,6 +471,9 @@ struct LuisaSceneData {
     Buffer<float> cycles_bsdf_table_buffer;
     std::shared_ptr<SpectrumTableCache> spectrum_cache;
     bool has_dispersive_materials{false};
+    [[nodiscard]] bool needs_shadow_mis() const noexcept {
+        return cycles_svm && cycles_svm->shadow_only_skip_buffer.has_value();
+    }
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};
     bool has_caustics_lights{false};
@@ -565,6 +570,7 @@ struct LuisaSceneData {
     // Portal records follow regular lights in light_buffer and never enter
     // the direct-light distribution. Their offset is exactly light_count.
     std::uint32_t portal_count{};
+    std::uint32_t photon_only_light_count{};
     Buffer<EmissiveTriangleGpu> emissive_triangle_buffer;
     std::optional<Buffer<EmissiveTriangleGeometryGpu>> emissive_triangle_geometry_buffer;
     bool emissive_triangle_geometry_has_packed_meta{false};
@@ -781,6 +787,10 @@ struct SessionKernelSignature {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    contract::SppmConfig sppm{};
+    std::uint32_t sppm_pixels{};
+    bool sppm_pass{};
+    bool sppm_volume_pass{};
     bool diagnostic_aovs_enabled{false};
     bool camera_depth_pass{};
     bool texture_lod_telemetry_enabled{false};
@@ -842,6 +852,7 @@ private:
     std::uint32_t _rendered_samples{};
     RenderKernelParameters _kernel_parameters{};
     SessionKernelSignature _kernel_signature{};
+    std::shared_ptr<class SppmPass> _sppm;
     PathKernelExecutor _render_executor;
     std::unique_ptr<VolumeGuidingFilter>
         _volume_guiding_filter;

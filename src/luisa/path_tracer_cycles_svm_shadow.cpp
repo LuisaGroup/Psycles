@@ -208,6 +208,11 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
       const auto volume_only =
           (sd.flag & static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u;
       surface.volume_boundary = volume_only.cast<unsigned>();
+      surface.shadow_only_skip = 0u;
+      if (scene->needs_shadow_mis()) {
+        surface.shadow_only_skip = (*scene->cycles_svm->shadow_only_skip_buffer)
+                                       ->read(sd.shader & svm::shader_mask);
+      }
       const Bool eval_shadow_svm =
           cycles_svm_has_domain_metadata(*scene)
               ? (!volume_only &

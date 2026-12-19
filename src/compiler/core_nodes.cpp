@@ -1417,6 +1417,8 @@ NodeRegistry make_core_node_registry() {
                               SocketValue::string("RANDOM_WALK")),
                      property("AlphaMode", SocketType::string,
                               SocketValue::string("PRESENCE")),
+                     property("AnisotropyModel", SocketType::string,
+                              SocketValue::string("CYCLES")),
                      property("ReflectanceModel", SocketType::string,
                               SocketValue::string("PRINCIPLED"))},
       .required_features = feature_bit(ShaderFeature::surface) |

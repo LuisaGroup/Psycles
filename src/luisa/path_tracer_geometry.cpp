@@ -1,6 +1,7 @@
 #include "path_tracer_geometry.h"
 
 #include "ooc_accel_cache.h"
+#include "path_light_links.h"
 #include "path_kernel_scene_traversal.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_tracer_cycles_svm_shadow.h"
@@ -26,6 +27,21 @@ LUISA_STRUCT(psycles::luisa_backend::detail::PagedShadowState,
              batch, context, result, previous_triangle, ray_minimum, cursor, shade_index) {};
 
 namespace psycles::luisa_backend::detail {
+
+UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
+                      UInt skipped, UInt object, UInt light_object) noexcept {
+  if (!photons) { return skipped; }
+  UInt mask = skipped;
+  $if(skipped != 0u) {
+    const auto flags = photons->cycles_svm->objects->object_flag_buffer->read(object);
+    Bool claimed = (flags & unsigned(compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+    if (photons->has_receiver_links) {
+      claimed &= !excludes_light_path(*photons, light_object, object, false);
+    }
+    $if(claimed) { mask |= shadow_skip_caustic; };
+  };
+  return mask;
+}
 
 UInt2 shadow_continuation_triangle(const Var<ShadowIntersectionCall> &hit) noexcept {
   // A planar hardware triangle can intersect this fixed ray only once. Some
@@ -278,14 +294,15 @@ namespace {
 
 ShadowTraceEmitter make_paged_shadow_trace_emitter(
     const LocalShadowPrefixCallable &collect_prefix, EvaluateShadowSurfaceCallable shade_surface,
-    ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture) noexcept {
+    ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture,
+    std::shared_ptr<const LuisaSceneData> photons) noexcept {
   static constexpr luisa::uint collecting = ~0u, geometry_request = 1u, texture_request = 2u;
   // Only the small request loop crosses coroutine boundaries. A device call
   // owns the entire run from the last exact checkpoint to the next fault.
   using Advance = Callable<luisa::uint2(luisa::compute::Ray, float, float,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint,
       RenderKernelParameters, PagedShadowState &)>;
-  Advance advance = [collect_prefix, shade_surface, has_texture = static_cast<bool>(wait_texture)](
+  Advance advance = [collect_prefix, shade_surface, photons, has_texture = static_cast<bool>(wait_texture)](
       Var<luisa::compute::Ray> ray, Float ray_dP, Float ray_dD, UInt source_object,
       UInt source_primitive, UInt light_object, UInt light_primitive, UInt maximum,
       Var<RenderKernelParameters> parameters, Var<PagedShadowState> &state) noexcept {
@@ -325,6 +342,8 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
           state.result.first_distance = hit->distance;
           state.result.first_barycentric = hit->barycentric;
         };
+        state.result.shadow_only_skip |= shadow_skip_mask(
+            photons, surface->shadow_only_skip, surface->object, light_object);
         const auto carries_light = advance_shadow_surface_state(
             state.context, state.result.throughput, surface);
         $if(!carries_light) {
@@ -362,6 +381,7 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
     state.result.transmittance = make_float3(1.0f);
     state.result.throughput = throughput;
     state.result.first_hit = 0u;
+    state.result.shadow_only_skip = 0u;
     state.result.first_object = state.result.first_primitive = state.result.first_kind =
         surface_ray::invalid_primitive;
     state.result.first_distance = 0.0f;
@@ -388,12 +408,13 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
 ShadowTraceEmitter make_fused_shadow_trace_emitter(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,
     EvaluateShadowSurfaceCallable evaluate_shadow_surface,
-    bool enable_vt, ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture) noexcept {
+    bool enable_vt, ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture,
+    std::shared_ptr<const LuisaSceneData> photons) noexcept {
   if (wait_geometry) {
     return make_paged_shadow_trace_emitter(intersection->local_prefix_callable(),
-        std::move(evaluate_shadow_surface), std::move(wait_geometry), std::move(wait_texture));
+        std::move(evaluate_shadow_surface), std::move(wait_geometry), std::move(wait_texture), photons);
   }
-  return [intersection, evaluate_shadow_surface, enable_vt](
+  return [intersection, evaluate_shadow_surface, enable_vt, photons](
              Var<luisa::compute::Ray> shadow_ray, Float ray_dP, Float ray_dD,
              UInt source_object, UInt source_primitive, UInt light_object,
              UInt light_primitive, UInt transparent_maximum,
@@ -405,6 +426,7 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
     UInt vt_miss = vt_invalid_page;
     UInt ooc_miss = ooc_invalid_geometry;
     Bool first_hit = false;
+    UInt shadow_only_skip = 0u;
     UInt first_object = surface_ray::invalid_primitive;
     UInt first_primitive = surface_ray::invalid_primitive;
     UInt first_kind = surface_ray::invalid_primitive;
@@ -460,6 +482,8 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
             carries_light =
                 advance_shadow_surface_state(context, throughput, surface);
             $if(carries_light) {
+              shadow_only_skip |= shadow_skip_mask(
+                  photons, surface->shadow_only_skip, surface->object, light_object);
               transmittance *= surface->transmittance;
               last_distance = max(last_distance, intersection->distance);
             }
@@ -489,6 +513,7 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
     result->transmittance = transmittance;
     result->throughput = throughput;
     result->first_hit = cast<uint>(first_hit);
+    result->shadow_only_skip = shadow_only_skip;
     result->first_object = first_object;
     result->first_primitive = first_primitive;
     result->first_kind = first_kind;

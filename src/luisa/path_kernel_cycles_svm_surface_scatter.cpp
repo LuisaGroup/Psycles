@@ -18,6 +18,21 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
+// Volume shadows can run a second traversal between the surface hit
+// and the continuation. Resolve its self-exclusion identity at the point
+// of use from the same compact table as intersection, without carrying
+// the shading object's index across that traversal. Partitioned paths
+// already use the placement identity in their hit payload.
+[[nodiscard]] UInt continuation_source_object(
+    const SurfaceGeometryContext &surface) noexcept {
+  const auto &sample = surface.bounce.sample;
+  if (!sample.volume.enabled() || surface.bounce.partition_hit) {
+    return surface.traversal_source_object();
+  }
+  return sample.invocation.config.scene->traversal_instance_buffer
+      ->read(surface.point.instance_id).cycles_object_index;
+}
+
 [[nodiscard]] bool should_outline_simd_bsdf(const PathKernelConfig &config) noexcept {
   if (!config.scene || !static_cast<bool>(config.scene->device) ||
       !execution_policy(config.scene->device).is_wide_cpu()) {
@@ -52,25 +67,34 @@ void update_caustic_path_flags(PathSampleContext &sample,
     const auto on_caster =
         (obj_flags &
          static_cast<std::uint32_t>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
-    const auto from_recv_or_chain =
-        (prev_flags &
-         (path::flag_caustic_receiver_parent |
-          path::flag_caustic_caster_chain)) != 0u;
-    const auto eligible_bounce =
-        config.caustics_is_sms()
-            ? (sms_caster_eligible &
-               ((label & (closure::label_transmit | closure::label_glossy |
-                          closure::label_singular)) != 0u) &
-               ((label & closure::label_diffuse) == 0u))
-            : ((label & closure::label_transmit) != 0u);
+    // A visible point owns all successive marked specular interfaces until
+    // the first non-interface scatter. Transparent/null events leave it alone.
+    const auto parent_mask = path::flag_caustic_receiver_parent |
+                             path::flag_caustic_caster_chain;
+    const auto from_recv_or_chain = (prev_flags & parent_mask) != 0u;
+    const auto specular_interface =
+        ((label & (closure::label_glossy | closure::label_singular)) != 0u) &
+        ((label & closure::label_diffuse) == 0u);
+    const auto eligible_bounce = config.photon_map
+        ? specular_interface
+        : (config.caustics_is_sms()
+               ? (sms_caster_eligible &
+                  ((label & (closure::label_transmit | closure::label_glossy |
+                             closure::label_singular)) != 0u) &
+                  ((label & closure::label_diffuse) == 0u))
+               : ((label & closure::label_transmit) != 0u));
     const auto enter_or_keep_chain =
         on_caster & from_recv_or_chain & eligible_bounce;
+    const auto chosen = config.photon_map
+                            ? ((prev_flags & path::flag_photon_visible_point) != 0u)
+                            : Bool{true};
     const auto enter_recv_parent =
-        !enter_or_keep_chain & on_receiver &
+        !enter_or_keep_chain & on_receiver & chosen &
         ((label & (closure::label_diffuse | closure::label_glossy)) != 0u) &
         ((label & closure::label_transmit) == 0u);
     sample.path_flags &=
         ~(path::flag_caustic_receiver_parent | path::flag_caustic_caster_chain);
+    if (config.photon_map) { sample.path_flags &= ~path::flag_photon_visible_point; }
     $if(enter_or_keep_chain) {
       sample.path_flags |= path::flag_caustic_caster_chain;
     }
@@ -410,14 +434,14 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
       sample.previous_mis_origin_normal = prepared.shading_normal;
     };
     UInt prev_caustic_flags = 0u;
-    if (config.caustics_active()) {
+    if (config.caustics_active() || config.photon_map) {
       prev_caustic_flags = sample.path_flags;
     }
     store_path(path::next_surface(
         path_state(), prepared.label,
         (prepared.sd_flag & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
         Bool{false}, limits));
-    if (config.caustics_active()) {
+    if (config.caustics_active() || config.photon_map) {
       update_caustic_path_flags(
           sample, context.surface, config, prev_caustic_flags, prepared.label,
           prepared.sms_caster_eligible.value_or(Bool{false}));
@@ -435,7 +459,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
         sample.light_receiver_object = context.surface.cycles_object_index;
       };
     }
-    sample.ray_source_object = context.surface.traversal_source_object();
+    sample.ray_source_object = continuation_source_object(context.surface);
     sample.ray_source_primitive = context.surface.cycles_primitive_index;
     if (config.volume_state) {
       config.volume_state->cross_surface(
@@ -655,13 +679,13 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
           sample.previous_mis_origin_normal = sd.N;
         };
         UInt prev_caustic_flags = 0u;
-        if (config.caustics_active()) {
+        if (config.caustics_active() || config.photon_map) {
           prev_caustic_flags = sample.path_flags;
         }
         store_path(path::next_surface(path_state(), label,
             (sd.flag & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
             has_portal ? (sd.flag & unsigned(abi::SD_RAY_PORTAL)) != 0u : Bool{false}, limits));
-        if (config.caustics_active()) {
+        if (config.caustics_active() || config.photon_map) {
           const auto sms_eligible =
               (config.caustics_is_sms() && context.shading.populated_surface)
                   ? context.shading.populated_surface
@@ -684,7 +708,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
             sample.light_receiver_object = context.surface.cycles_object_index;
           };
         }
-        sample.ray_source_object = context.surface.traversal_source_object();
+        sample.ray_source_object = continuation_source_object(context.surface);
         sample.ray_source_primitive = context.surface.cycles_primitive_index;
         if (config.path_trace_enabled) {
           trace(path_trace_schema::EventSlot::post_depth,

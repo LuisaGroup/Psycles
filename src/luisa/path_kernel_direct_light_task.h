@@ -17,7 +17,7 @@ struct DirectLightTransportState;
 class DirectLightEmissionComponent;
 
 [[nodiscard]] ShadowTraceEmitter make_resident_shadow_trace(
-    const PathSampleContext &sample) noexcept;
+    const PathSampleContext &sample, bool volume = false) noexcept;
 
 // Minimal state crossing the surface -> shadow-work boundary. Material
 // closures and surface temporaries deliberately do not escape this record:
@@ -59,8 +59,10 @@ struct DirectLightTaskCall {
   luisa::uint path_depth{};
   luisa::uint path_flags{};
   luisa::uint path_visibility{};
-  luisa::uint diffuse_depth{};
-  luisa::uint glossy_depth{};
+  float shadow_mis_weight{1.f};
+  // Both lanes are already 16-bit counters in the staged queue.
+  std::uint16_t diffuse_depth{};
+  std::uint16_t glossy_depth{};
   // Original IntegratorShadowState stores both counters as uint16_t. Keep
   // that domain and the existing record footprint instead of rounding a new
   // uint32 field up to another 16-byte block in the array-of-structs path.
@@ -121,6 +123,8 @@ struct DirectLightTaskEvaluator {
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;
   std::shared_ptr<const SpectrumInstance> spectrum;
   std::shared_ptr<const OocInstancePartitionCache> ooc_part_cache;
+  bool defer_mis{};
+  std::shared_ptr<const LuisaSceneData> photon_scene;
   bool volume_guiding{};
 
   [[nodiscard]] bool is_spectral() const noexcept {
@@ -196,8 +200,8 @@ void prepare_surface_shadow_pass(Var<DirectLightTaskCall> &task,
                                  const PathSampleContext &sample,
                                  const DirectLightTransportState &transport) noexcept;
 
-void accumulate_volume_nee_film(PathSampleContext &sample,
-                                Float3 contribution) noexcept;
+void accumulate_volume_light_film(PathSampleContext &sample,
+                                  Float3 contribution, Bool direct) noexcept;
 
 class DirectLightTaskSink {
 
@@ -218,7 +222,7 @@ LUISA_STRUCT(psycles::luisa_backend::detail::DirectLightTaskCall, ray_origin,
              light_terminate_sample, sample_index, rng_hash, rng_offset,
              source_object, source_primitive,
              light_object, light_primitive, constant_light_shader, shader_flags,
-             pixel, path_depth, path_flags, path_visibility, diffuse_depth,
+             pixel, path_depth, path_flags, path_visibility, shadow_mis_weight, diffuse_depth,
              glossy_depth, transparent_depth, portal_depth, transmission_depth,
              volume_bounds_bounce){};
 

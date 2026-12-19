@@ -60,6 +60,9 @@ inline constexpr std::uint32_t
 // Once the path loses the film-to-ray mapping, subsequent specular or
 // transparent continuations cannot restore it. This bit survives suspension.
 inline constexpr std::uint32_t flag_uncorrelated_footprint = 1u << 28u;
+// Marks the single eye vertex for which a photon estimate was requested
+// this iteration. The shadow task retains it only for a marked emitter.
+inline constexpr std::uint32_t flag_photon_visible_point = 1u << 29u;
 inline constexpr std::uint32_t flag_any_pass =
     flag_surface_pass | flag_volume_pass;
 

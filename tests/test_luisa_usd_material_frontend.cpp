@@ -648,10 +648,30 @@ int main(int argc, char **argv) {
         auto &pv = vol.add_node("Vol", "PxrVolume");
         pv.inputs["diffuseColor"].value = Vec3f{0.2f, 0.6f, 0.5f};
         pv.inputs["densityFloatPrimVar"].value = std::string{"density"};
+        pv.inputs["densityFloat"].value = 2.0f;
         vol.surface_output = UsdShaderConnection{"Vol", "bxdf_out"};
         const auto v_res = usd_fe.lower(vol);
         expect(v_res.ok() && v_res.material->shader.root(ShaderDomain::volume).has_value(),
                "PxrVolume lowering failed to produce volume root");
+        const auto check_density = [&](const std::string &field, float expected) {
+            const auto result = usd_fe.lower(
+                vol, {}, UsdMaterialLowerOptions{.meters_per_unit = 0.25f});
+            expect(result.ok(), "PxrVolume density translation failed");
+            const auto &graph = result.material->shader;
+            const auto *node = graph.find(graph.root(ShaderDomain::volume).value().node);
+            expect(node && node->type == node_type::principled_volume,
+                   "missing volume node");
+            expect(std::get<std::string>(node->properties.at("DensityAttribute").value) == field,
+                   "unexpected volume field binding");
+            const auto &density = node->inputs.at("Density");
+            expect(!density.source && std::get<float>(density.value.value().value) == expected,
+                   "wrong density precedence or unit conversion");
+        };
+        check_density("density", 1.0f);
+        pv.inputs["densityFloatPrimVar"].value = std::string{};
+        check_density("", 8.0f);
+        pv.inputs.erase("densityFloatPrimVar");
+        check_density("", 8.0f);
         std::cout << "[PASS] Moana PxrSurface, PxrPtexture ColorSpace & PxrVolume (" << backend << ")\n";
     }
 

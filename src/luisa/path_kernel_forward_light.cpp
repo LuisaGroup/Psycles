@@ -40,7 +40,7 @@ public:
       evaluate_emission &= !excludes_light_path(*scene, light.cycles_object_index,
                                                sample.light_receiver_object, false);
     }
-    if (config.caustics_active()) {
+    if (config.caustics_active() || config.photon_map) {
       const auto suppressed_caustic =
           ((path_flags & cycles_path_state::flag_caustic_caster_chain) != 0u) &
           ((light.flags & light_flag_caustics) != 0u);

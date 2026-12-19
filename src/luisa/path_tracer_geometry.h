@@ -138,10 +138,15 @@ inline constexpr luisa::uint shadow_volume_bounds_max = 1024u;
 using ShadowTraceEmitter = std::function<Var<ShadowTraceResultCall>(
     Var<luisa::compute::Ray>, Float, Float, UInt, UInt, UInt, UInt, UInt, UInt, UInt,
     Float3, Var<ShadowShaderContextCall>, Var<RenderKernelParameters>)>;
+inline constexpr unsigned shadow_skip_caustic = 2u;
+[[nodiscard]] UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
+                                     UInt skipped, UInt object, UInt light_object) noexcept;
+
 [[nodiscard]] ShadowTraceEmitter make_fused_shadow_trace_emitter(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,
     EvaluateShadowSurfaceCallable evaluate_shadow_surface, bool enable_vt,
-    ShadowCacheWait wait_geometry = {}, ShadowCacheWait wait_texture = {}) noexcept;
+    ShadowCacheWait wait_geometry = {}, ShadowCacheWait wait_texture = {},
+    std::shared_ptr<const LuisaSceneData> photons = {}) noexcept;
 
 [[nodiscard]] TraceShadowCallable make_fused_shadow_trace_callable(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,

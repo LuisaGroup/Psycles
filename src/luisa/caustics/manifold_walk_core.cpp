@@ -559,7 +559,7 @@ void evaluate_caster_surface_svm(
     const Var<RenderKernelParameters> &parameters,
     const MnTraceHit &hit,
     const Var<luisa::compute::Ray> &ray,
-    const CasterSvmCallback &on_evaluated) noexcept {
+    const CasterSvmCallback &on_evaluated, bool light_path) noexcept {
   svm::ClosurePool closures{ctx.closure_cap, ctx.caster_pool_opts};
   svm::TriangleVertices vertices{};
   svm::TriangleNormals normals{};
@@ -577,9 +577,10 @@ void evaluate_caster_surface_svm(
     sd.wavelengths = *ctx.swl;
   }
   const svm::PathState state{
-      svm::path_ray_visibility_diffuse | svm::path_ray_visibility_transmit,
+        light_path ? UInt{task.path_visibility} :
+            UInt{svm::path_ray_visibility_diffuse | svm::path_ray_visibility_transmit},
       0u,
-      task.path_depth + 1u,
+      task.path_depth + (light_path ? 0u : 1u),
       task.transparent_depth,
       task.diffuse_depth,
       task.glossy_depth,
@@ -688,6 +689,18 @@ MnTraceHit trace_mnee_surface(
           scene->cycles_svm->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+    }
+        $elif(target_cycles_object == kTargetCausticsVertex) {
+            const auto flags =
+                scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+            accept &= (flags & (unsigned(abi::SD_OBJECT_CAUSTICS_CASTER) |
+                                unsigned(abi::SD_OBJECT_CAUSTICS_RECEIVER))) != 0u;
+        }
+    $elif(target_cycles_object == kTargetAnyCausticsReceiver) {
+      const auto obj_flags =
+          scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+      accept &= (obj_flags &
+                 static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
     $else {
       $if(target_cycles_object != surface_ray::invalid_primitive) {

@@ -1,4 +1,5 @@
 #include <psycles/luisa/device_execution.h>
+#include "caustics/sppm.h"
 #include <psycles/luisa/cost_model.h>
 #include "cycles_filter_glossy.h"
 #include "curve_ribbon_component.h"
@@ -441,6 +442,14 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .caustics_method = integrator.caustics_method,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
+        .sppm = integrator.sppm,
+        // Progressive counts and photon radii are indexed in window space.
+        .sppm_pixels = integrator.caustics_method == contract::CausticsMethod::sppm
+                           ? static_cast<std::uint32_t>(count) : 0u,
+        .sppm_pass = std::any_of(settings.passes.begin(), settings.passes.end(),
+                                [](const auto &p) { return p.kind == PassKind::sppm_caustic; }),
+        .sppm_volume_pass = std::any_of(settings.passes.begin(), settings.passes.end(),
+                                       [](const auto &p) { return p.kind == PassKind::sppm_volume_caustic; }),
         .diagnostic_aovs_enabled = diagnostics.vectors,
         .camera_depth_pass = diagnostics.depth,
         .texture_lod_telemetry_enabled =
@@ -586,6 +595,7 @@ void LuisaRenderSession::initialize_executor(
         .caustics_method = signature.caustics_method,
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
+        .sppm = signature.sppm,
         .transparent_background = signature.transparent_background,
         .device_features = session_device_features};
 
@@ -659,6 +669,12 @@ void LuisaRenderSession::initialize_executor(
     }
 
     const auto pso_t0 = std::chrono::steady_clock::now();
+    _sppm.reset();
+    if (signature.caustics_method == contract::CausticsMethod::sppm) {
+        _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
+                               signature.sppm_volume_pass);
+        kernel_config.photon_map = _sppm;
+    }
     _render_executor = build_path_kernel_executor(
         _scene->device, kernel_config, executor_config);
     ++_executor_build_count;

@@ -467,6 +467,7 @@ struct ShadowSurfaceEvaluationCall {
     luisa::uint primitive{};
     luisa::uint kind{};
     luisa::uint volume_boundary{};
+    luisa::uint shadow_only_skip{};
     luisa::uint vt_miss_page{0xffffffffu};
 };
 
@@ -475,6 +476,7 @@ struct ShadowTraceResultCall {
     // diagnostics. Native direct lighting consumes the canonical throughput.
     luisa::float3 transmittance{};
     luisa::float3 throughput{};
+    luisa::uint shadow_only_skip{};
     luisa::uint first_hit{};
     luisa::uint first_object{};
     luisa::uint first_primitive{};
@@ -723,12 +725,13 @@ LUISA_STRUCT(psycles::luisa_backend::detail::ShadowIntersectionBatchCall, hits,
 LUISA_STRUCT(psycles::luisa_backend::detail::CompactTriangleShadowState, inst,
              prim, dist, bx, by, packed_state, max_dist){};
 LUISA_STRUCT(psycles::luisa_backend::detail::ShadowSurfaceEvaluationCall,
-             transmittance, object, primitive, kind, volume_boundary,
+             transmittance, object, primitive, kind, volume_boundary, shadow_only_skip,
              vt_miss_page){};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::ShadowTraceResultCall,
     transmittance,
     throughput,
+    shadow_only_skip,
     first_hit,
     first_object,
     first_primitive,

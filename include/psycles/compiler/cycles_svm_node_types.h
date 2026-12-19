@@ -1150,6 +1150,8 @@ struct SVMNodePrincipledBsdfData {
   static constexpr uint8_t alpha_transmission = 1u;
   static constexpr uint8_t metal_constant_color = 2u;
   static constexpr uint8_t specular_rgb_f0 = 4u;
+  static constexpr uint8_t anisotropic_transmission = 8u;
+  static constexpr uint8_t open_pbr_anisotropy = 16u;
   uint8_t flags{};
   /* Specular. */
   SVMInputFloat3 specular_tint;
