@@ -1367,7 +1367,7 @@ void VirtualTextureCache::Impl::emit_chunk_atlas_upload(
           storage, std::move(regions));
     } else if (pool.format == VtTileFormat::float4) {
       target_cmd << _upload_float4_shader(
-                        pool.atlases[a], src_buf,
+                        pool.atlases[a], luisa::compute::ByteBufferView{src_buf},
                         pr.upload_meta[chunk.chunk_slot], off,
                         _physical_tile_size)
                         .dispatch(_physical_tile_size, _physical_tile_size,

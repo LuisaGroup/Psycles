@@ -2518,6 +2518,7 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
                 luisa::compute::BufferUInt demand_counts,
                 luisa::compute::UInt capacity,
                 luisa::compute::UInt n) noexcept {
+              luisa::compute::set_block_size(256u);
               const auto x = luisa::compute::dispatch_x();
               $if(x >= n) { $return(); };
               const auto idx = indices.read(x);
@@ -2536,6 +2537,7 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
                 luisa::compute::BufferUInt ready_flags,
                 luisa::compute::UInt capacity,
                 luisa::compute::UInt n) noexcept {
+              luisa::compute::set_block_size(256u);
               const auto x = luisa::compute::dispatch_x();
               $if(x >= n) { $return(); };
               const auto idx = indices.read(x);

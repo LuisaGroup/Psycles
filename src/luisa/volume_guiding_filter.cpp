@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdlib>
 #include <string_view>
+#include <type_traits>
 
 namespace psycles::luisa_backend::detail {
 
@@ -32,16 +33,25 @@ inline constexpr std::array gaussian{
     0.0084674212370284f,
     0.0012273699895602f};
 
+template<bool UseByteBuffer>
 using FilterXKernel =
     Kernel2D<Buffer<luisa::float4>,
              Buffer<luisa::uint>,
-             Buffer<luisa::uint>,
+             std::conditional_t<UseByteBuffer, ByteBuffer, Buffer<luisa::uint>>,
              std::uint32_t>;
+template<bool UseByteBuffer>
 using FilterYKernel =
-    Kernel2D<Buffer<luisa::uint>,
-             Buffer<luisa::uint>,
+    Kernel2D<std::conditional_t<UseByteBuffer, ByteBuffer, Buffer<luisa::uint>>,
+             std::conditional_t<UseByteBuffer, ByteBuffer, Buffer<luisa::uint>>,
              std::uint32_t,
              std::uint32_t>;
+
+// On DXIL/CUDA, denoised_pixel_stride == 2 with scatter/transmit in slots 0/1
+// lets both passes pack the two RGBE words into one 64-bit uint2 access at
+// byte offset pixel * 8. SPIR-V uses typed uint accesses at the same stride.
+static_assert(guiding::denoised_pixel_stride == 2u &&
+              guiding::denoised_scatter_slot == 0u &&
+              guiding::denoised_transmit_slot == 1u);
 
 inline constexpr std::uint32_t filter_block_x = 32u;
 inline constexpr std::uint32_t filter_block_y = 4u;
@@ -86,24 +96,28 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
     return luisa::compute::as<luisa::compute::Float3>(bits);
 }
 
-[[nodiscard]] FilterXKernel make_filter_x() {
+template<bool UseByteBuffer>
+[[nodiscard]] FilterXKernel<UseByteBuffer> make_filter_x() {
+    using IntermediateVar = std::conditional_t<
+        UseByteBuffer, ByteBufferVar, BufferUInt>;
     const bool snapshot_optical_depth = use_epoch_optical_depth_diagnostic();
-    FilterXKernel kernel =
+    FilterXKernel<UseByteBuffer> kernel =
         [snapshot_optical_depth](BufferFloat4 raw,
            BufferUInt sample_count,
-           BufferUInt intermediate,
+           IntermediateVar intermediate,
            UInt width) noexcept {
         set_block_size(filter_block_x, filter_block_y, 1u);
         // Channel-planar Shared<float> tiles: lane local_x reads
         // shared_row + local_x + tap with +1 float stride, so consecutive
         // lanes hit distinct banks (zero bank conflicts on every tap). A
         // float4 tile is 16-byte strided (4-way bank-conflicted) and larger:
-        // 7 * 42 * 4 * 4 B = 4.59 KiB vs 5.25 KiB.
+        // 6 * 42 * 4 * 4 B = 3.94 KiB vs 5.25 KiB. The per-texel 1/count
+        // normalization is pre-multiplied into the staged channels, removing
+        // a seventh plane and its per-tap read/multiply.
         constexpr auto x_tile_texels = x_tile_width * filter_block_y;
         Shared<float> tile_sx{x_tile_texels};
         Shared<float> tile_sy{x_tile_texels};
         Shared<float> tile_sz{x_tile_texels};
-        Shared<float> tile_inv_c{x_tile_texels};
         Shared<float> tile_tx{x_tile_texels};
         Shared<float> tile_ty{x_tile_texels};
         Shared<float> tile_tz{x_tile_texels};
@@ -127,28 +141,29 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
                 (global_y >= 0) & (pixel < total_pixels);
             $if(inside) {
                 const auto count = sample_count.read(pixel);
-                // Hoist 1/count to once per staged texel. Keeping the raw
-                // reciprocal preserves the original count==0 -> +inf result.
+                // Hoist 1/count to once per staged texel and pre-multiply the
+                // staged channels. Keeping the raw reciprocal preserves the
+                // original count==0 -> +inf/NaN result.
                 const auto inv_count = 1.0f / cast<float>(count);
                 const auto raw_base = pixel * guiding::raw_pixel_stride;
                 const auto scatter_raw =
                     raw.read(raw_base + guiding::raw_scatter_slot);
-                tile_sx.write(shared_index, scatter_raw.x);
-                tile_sy.write(shared_index, scatter_raw.y);
-                tile_sz.write(shared_index, scatter_raw.z);
-                tile_inv_c.write(shared_index, inv_count);
+                const auto scatter_norm = scatter_raw.xyz() * inv_count;
+                tile_sx.write(shared_index, scatter_norm.x);
+                tile_sy.write(shared_index, scatter_norm.y);
+                tile_sz.write(shared_index, scatter_norm.z);
                 const auto transmit_raw =
                     raw.read(raw_base + guiding::raw_transmit_slot);
-                tile_tx.write(shared_index, transmit_raw.x);
-                tile_ty.write(shared_index, transmit_raw.y);
-                tile_tz.write(shared_index, transmit_raw.z);
+                const auto transmit_norm = transmit_raw.xyz() * inv_count;
+                tile_tx.write(shared_index, transmit_norm.x);
+                tile_ty.write(shared_index, transmit_norm.y);
+                tile_tz.write(shared_index, transmit_norm.z);
             } $else {
                 // Zero-padding matches skipped out-of-bounds taps without
                 // introducing 0 * inf NaNs when a neighbor has count == 0.
                 tile_sx.write(shared_index, 0.0f);
                 tile_sy.write(shared_index, 0.0f);
                 tile_sz.write(shared_index, 0.0f);
-                tile_inv_c.write(shared_index, 0.0f);
                 tile_tx.write(shared_index, 0.0f);
                 tile_ty.write(shared_index, 0.0f);
                 tile_tz.write(shared_index, 0.0f);
@@ -187,8 +202,7 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
                  tap < guiding::filter_width;
                  ++tap) {
                 const auto index = shared_base + tap;
-                const auto weight =
-                    gaussian[tap] * tile_inv_c.read(index);
+                const auto weight = gaussian[tap];
                 scatter += make_float3(tile_sx.read(index),
                                        tile_sy.read(index),
                                        tile_sz.read(index)) *
@@ -198,13 +212,21 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
                                         tile_tz.read(index)) *
                             weight;
             }
-            const auto output_base = pixel * guiding::denoised_pixel_stride;
-            intermediate.write(
-                output_base + guiding::denoised_scatter_slot,
-                guiding::encode_rgbe(scatter));
-            intermediate.write(
-                output_base + guiding::denoised_transmit_slot,
-                guiding::encode_rgbe(transmit));
+            if constexpr (UseByteBuffer) {
+                intermediate.write(
+                    pixel * 8u,
+                    make_uint2(guiding::encode_rgbe(scatter),
+                               guiding::encode_rgbe(transmit)));
+            } else {
+                const auto output_base =
+                    pixel * guiding::denoised_pixel_stride;
+                intermediate.write(
+                    output_base + guiding::denoised_scatter_slot,
+                    guiding::encode_rgbe(scatter));
+                intermediate.write(
+                    output_base + guiding::denoised_transmit_slot,
+                    guiding::encode_rgbe(transmit));
+            };
         };
     };
 #ifdef PSYCLES_COST_MODEL_ENABLE
@@ -213,10 +235,13 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
     return kernel;
 }
 
-[[nodiscard]] FilterYKernel make_filter_y() {
-    FilterYKernel kernel =
-        [](BufferUInt intermediate,
-           BufferUInt denoised,
+template<bool UseByteBuffer>
+[[nodiscard]] FilterYKernel<UseByteBuffer> make_filter_y() {
+    using IntermediateVar = std::conditional_t<
+        UseByteBuffer, ByteBufferVar, BufferUInt>;
+    FilterYKernel<UseByteBuffer> kernel =
+        [](IntermediateVar intermediate,
+           IntermediateVar denoised,
            UInt width,
            UInt height) noexcept {
         set_block_size(y_block_x, y_block_y, 1u);
@@ -240,22 +265,35 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
 
         // Flat 1D staging: 576 texels / 256 threads = two full batches plus a
         // 64-texel tail (rows 16..17) handled uniformly by warps 0 and 1.
-        // Consecutive lanes always read consecutive pixels (128 B per warp).
+        // Consecutive lanes always read consecutive pixels (one 8 B uint2 load
+        // per lane on DXIL/CUDA, or two typed uint loads at the same stride on
+        // SPIR-V).
         const auto stage_texel = [&](UInt shared_index) noexcept {
             const auto global_y =
                 base_y + cast<int>(shared_index >> 5u);
             $if((x < width) & (global_y >= 0) &
                 (global_y < cast<int>(height))) {
-                const auto input_base =
-                    (cast<uint>(global_y) * width + x) *
-                    guiding::denoised_pixel_stride;
-                const auto scatter = decode_rgbe_fast(intermediate.read(
-                    input_base + guiding::denoised_scatter_slot));
+                UInt scatter_bits = 0u;
+                UInt transmit_bits = 0u;
+                if constexpr (UseByteBuffer) {
+                    const auto packed = intermediate.read<luisa::uint2>(
+                        (cast<uint>(global_y) * width + x) * 8u);
+                    scatter_bits = packed.x;
+                    transmit_bits = packed.y;
+                } else {
+                    const auto input_base =
+                        (cast<uint>(global_y) * width + x) *
+                        guiding::denoised_pixel_stride;
+                    scatter_bits = intermediate.read(
+                        input_base + guiding::denoised_scatter_slot);
+                    transmit_bits = intermediate.read(
+                        input_base + guiding::denoised_transmit_slot);
+                };
+                const auto scatter = decode_rgbe_fast(scatter_bits);
                 tile_sx.write(shared_index, scatter.x);
                 tile_sy.write(shared_index, scatter.y);
                 tile_sz.write(shared_index, scatter.z);
-                const auto transmit = decode_rgbe_fast(intermediate.read(
-                    input_base + guiding::denoised_transmit_slot));
+                const auto transmit = decode_rgbe_fast(transmit_bits);
                 tile_tx.write(shared_index, transmit.x);
                 tile_ty.write(shared_index, transmit.y);
                 tile_tz.write(shared_index, transmit.z);
@@ -296,14 +334,22 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
                                         tile_tz.read(index)) *
                             weight;
             }
-            const auto output_base =
-                (y * width + x) * guiding::denoised_pixel_stride;
-            denoised.write(
-                output_base + guiding::denoised_scatter_slot,
-                guiding::encode_rgbe(abs(scatter)));
-            denoised.write(
-                output_base + guiding::denoised_transmit_slot,
-                guiding::encode_rgbe(abs(transmit)));
+            const auto pixel = y * width + x;
+            if constexpr (UseByteBuffer) {
+                denoised.write(
+                    pixel * 8u,
+                    make_uint2(guiding::encode_rgbe(abs(scatter)),
+                               guiding::encode_rgbe(abs(transmit))));
+            } else {
+                const auto output_base =
+                    pixel * guiding::denoised_pixel_stride;
+                denoised.write(
+                    output_base + guiding::denoised_scatter_slot,
+                    guiding::encode_rgbe(abs(scatter)));
+                denoised.write(
+                    output_base + guiding::denoised_transmit_slot,
+                    guiding::encode_rgbe(abs(transmit)));
+            };
         };
     };
 #ifdef PSYCLES_COST_MODEL_ENABLE
@@ -315,29 +361,34 @@ static_assert(y_tile_texels <= 3u * y_block_threads);
 }// namespace
 
 VolumeGuidingFilter::VolumeGuidingFilter(
-    Device &device)
-    : _filter_x{
-          device.compile(
-              make_filter_x(),
-              with_cost_model_option(
-                  device,
-                  ShaderOption{
-                      .enable_cache = true,
-                      // The guide is an approximate proposal distribution. Its
-                      // RGBE records have no bit-exact transport contract, so
-                      // serializing IEEE operation order here would spend GPU
-                      // throughput solely to preserve last-bit test fixtures.
-                      .enable_fast_math = true},
-                  "volume_guiding_filter_x"))},
-      _filter_y{
-          device.compile(
-              make_filter_y(),
-              with_cost_model_option(
-                  device,
-                  ShaderOption{
-                      .enable_cache = true,
-                      .enable_fast_math = true},
-                  "volume_guiding_filter_y"))} {}
+    Device &device) {
+    const ShaderOption option{
+        .enable_cache = true,
+        // The guide is an approximate proposal distribution. Its
+        // RGBE records have no bit-exact transport contract, so
+        // serializing IEEE operation order here would spend GPU
+        // throughput solely to preserve last-bit test fixtures.
+        .enable_fast_math = true};
+    if (device.backend_name() != "vk") {
+        _filter_x = device.compile(
+            make_filter_x<true>(),
+            with_cost_model_option(device, option,
+                                   "volume_guiding_filter_x"));
+        _filter_y = device.compile(
+            make_filter_y<true>(),
+            with_cost_model_option(device, option,
+                                   "volume_guiding_filter_y"));
+    } else {
+        _filter_x_typed = device.compile(
+            make_filter_x<false>(),
+            with_cost_model_option(device, option,
+                                   "volume_guiding_filter_x"));
+        _filter_y_typed = device.compile(
+            make_filter_y<false>(),
+            with_cost_model_option(device, option,
+                                   "volume_guiding_filter_y"));
+    }
+}
 
 void VolumeGuidingFilter::dispatch(
     Stream &stream,
@@ -360,17 +411,25 @@ void VolumeGuidingFilter::dispatch(
         (height + filter_block_y - 1u) / filter_block_y * filter_block_y;
     const auto dispatch_height_y =
         (height + y_block_y - 1u) / y_block_y * y_block_y;
-    stream
-        << _filter_x(raw,
-                     sample_count,
-                     intermediate,
-                     width)
-               .dispatch(dispatch_width, dispatch_height_x)
-        << _filter_y(intermediate,
-                     denoised,
-                     width,
-                     height)
-               .dispatch(dispatch_width, dispatch_height_y);
+    if (_filter_x) {
+        stream
+            << _filter_x(raw,
+                         sample_count,
+                         luisa::compute::ByteBufferView{intermediate},
+                         width)
+                   .dispatch(dispatch_width, dispatch_height_x)
+            << _filter_y(luisa::compute::ByteBufferView{intermediate},
+                         luisa::compute::ByteBufferView{denoised},
+                         width,
+                         height)
+                   .dispatch(dispatch_width, dispatch_height_y);
+    } else {
+        stream
+            << _filter_x_typed(raw, sample_count, intermediate, width)
+                   .dispatch(dispatch_width, dispatch_height_x)
+            << _filter_y_typed(intermediate, denoised, width, height)
+                   .dispatch(dispatch_width, dispatch_height_y);
+    }
 }
 
 }// namespace psycles::luisa_backend::detail

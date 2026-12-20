@@ -1109,8 +1109,10 @@ void VirtualTextureCache::Impl::service_misses_impl(
       if (_aux_pair_words != 0u) {
         cmd << clear_u32(_demand_hist, 1u)
             << _collect_aux_pairs_shader(_aux_demand_hist, _demand_hist,
-                                         (_aux_pair_words - 1u) / 2u)
-                   .dispatch(total_pages);
+                                         (_aux_pair_words - 1u) / 2u,
+                                         total_pages)
+                   .dispatch(std::min<std::uint32_t>(
+                       total_pages, 65535u * 256u));
       }
       auto &src = _aux_pair_words != 0u ? _demand_hist : _aux_demand_hist;
       if (_use_pinned_readback) {

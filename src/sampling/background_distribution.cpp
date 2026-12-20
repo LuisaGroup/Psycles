@@ -11,22 +11,12 @@ namespace {
     return (std::abs(value.x) + std::abs(value.y) + std::abs(value.z)) / 3.0f;
 }
 
-} // namespace
-
-bool CyclesBackgroundMapDistribution::valid() const noexcept {
-    if (width == 0u || height == 0u) {
-        return false;
-    }
-    const auto conditional_size =
-        static_cast<std::size_t>(width + 1u) * static_cast<std::size_t>(height);
-    return conditional.size() == conditional_size &&
-           marginal.size() == static_cast<std::size_t>(height) + 1u;
+[[nodiscard]] float sanitize_importance(float value) noexcept {
+    return std::isfinite(value) && value > 0.0f ? value : 0.0f;
 }
 
-CyclesBackgroundMapDistribution
-build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
-                                         std::uint32_t width,
-                                         std::uint32_t height) {
+[[nodiscard]] std::size_t checked_pixel_count(std::uint32_t width,
+                                              std::uint32_t height) {
     if (width == 0u || height == 0u) {
         throw std::invalid_argument(
             "background distribution dimensions must be nonzero");
@@ -37,13 +27,14 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
         throw std::invalid_argument(
             "background distribution dimensions overflow");
     }
-    const auto pixel_count =
-        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    if (radiance.size() != pixel_count) {
-        throw std::invalid_argument(
-            "background distribution radiance size mismatch");
-    }
+    return static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+}
 
+template<typename PixelWeight>
+[[nodiscard]] CyclesBackgroundMapDistribution
+build_cycles_background_map_distribution_impl(std::uint32_t width,
+                                              std::uint32_t height,
+                                              PixelWeight &&pixel_weight) {
     CyclesBackgroundMapDistribution result{
         .width = width,
         .height = height,
@@ -62,7 +53,7 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
                                          static_cast<float>(height));
 
         auto &first = result.conditional[row_offset];
-        first.function = average_absolute(radiance[pixel_offset]) * sine_theta;
+        first.function = pixel_weight(pixel_offset, sine_theta);
         first.cumulative = 0.0f;
         for (std::uint32_t x = 1u; x < width; ++x) {
             auto &entry =
@@ -71,9 +62,8 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
                 result
                     .conditional[row_offset + static_cast<std::size_t>(x - 1u)];
             entry.function =
-                average_absolute(
-                    radiance[pixel_offset + static_cast<std::size_t>(x)]) *
-                sine_theta;
+                pixel_weight(pixel_offset + static_cast<std::size_t>(x),
+                             sine_theta);
             entry.cumulative = previous.cumulative +
                                previous.function / static_cast<float>(width);
         }
@@ -124,6 +114,52 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
         }
     }
     return result;
+}
+
+} // namespace
+
+bool CyclesBackgroundMapDistribution::valid() const noexcept {
+    if (width == 0u || height == 0u) {
+        return false;
+    }
+    const auto conditional_size =
+        static_cast<std::size_t>(width + 1u) * static_cast<std::size_t>(height);
+    return conditional.size() == conditional_size &&
+           marginal.size() == static_cast<std::size_t>(height) + 1u;
+}
+
+CyclesBackgroundMapDistribution
+build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
+                                         std::uint32_t width,
+                                         std::uint32_t height) {
+    const auto pixel_count = checked_pixel_count(width, height);
+    if (radiance.size() != pixel_count) {
+        throw std::invalid_argument(
+            "background distribution radiance size mismatch");
+    }
+    return build_cycles_background_map_distribution_impl(
+        width, height,
+        [&radiance](std::size_t index, float sine_theta) noexcept {
+            return average_absolute(radiance[index]) * sine_theta;
+        });
+}
+
+CyclesBackgroundMapDistribution
+build_cycles_background_map_distribution_from_importance(
+    std::span<const float> weighted_importance,
+    std::uint32_t width,
+    std::uint32_t height) {
+    const auto pixel_count = checked_pixel_count(width, height);
+    if (weighted_importance.size() != pixel_count) {
+        throw std::invalid_argument(
+            "background distribution importance size mismatch");
+    }
+    return build_cycles_background_map_distribution_impl(
+        width, height,
+        [&weighted_importance](std::size_t index,
+                               float /*sine_theta*/) noexcept {
+            return sanitize_importance(weighted_importance[index]);
+        });
 }
 
 } // namespace psycles::sampling

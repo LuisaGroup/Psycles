@@ -5,6 +5,7 @@
 #include "ooc_accel_cache.h"
 #include "detail/cache_queue_trace.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/vt_clear_dispatch.h"
 
 #include "path_tracer_internal.h"
 
@@ -1798,25 +1799,18 @@ struct OocAccelCache::Impl {
     resident_used_bitset_host.assign(bitset_words, 0u);
     aux_demand_counts_host.assign(n, 0u);
 
-    luisa::compute::Kernel1D clear_u32 = [](luisa::compute::BufferUInt buf,
-                                            luisa::compute::UInt count) {
-      const auto x = luisa::compute::dispatch_x();
-      $if(x < count) { buf.write(x, 0u); };
-    };
-    clear_u32_buffer_shader = device.compile(
-        clear_u32, make_cost_model_option(device, "ooc_accel_clear_u32"));
+    clear_u32_buffer_shader = vt_clear::compile(
+        device, "ooc_accel_clear_u32");
 
     stream << proxy_bounds_gpu.copy_from(luisa::span{proxy_bounds_host})
            << resident_flags_gpu.copy_from(luisa::span{resident_flags_host})
-           << clear_u32_buffer_shader(demand_counts_gpu,
-                                      static_cast<luisa::uint>(n))
-                  .dispatch(n)
-           << clear_u32_buffer_shader(resident_used_bitset_gpu,
-                                      static_cast<luisa::uint>(bitset_words))
-                  .dispatch(bitset_words)
-           << clear_u32_buffer_shader(aux_demand_counts_gpu,
-                                      static_cast<luisa::uint>(n))
-                  .dispatch(n);
+           << vt_clear::dispatch(clear_u32_buffer_shader, demand_counts_gpu,
+                                 static_cast<luisa::uint>(n))
+           << vt_clear::dispatch(clear_u32_buffer_shader,
+                                 resident_used_bitset_gpu,
+                                 static_cast<luisa::uint>(bitset_words))
+           << vt_clear::dispatch(clear_u32_buffer_shader, aux_demand_counts_gpu,
+                                 static_cast<luisa::uint>(n));
     gpu_tables_uploaded = true;
   }
 
@@ -2238,6 +2232,11 @@ public:
       return;
     }
     _cache->dispatch_wavefront_collect(ctx, *_collect_shader);
+    if (ctx.command_list != nullptr && !ctx.command_list->empty()) {
+      // service_demands() synchronously reads and resets demand_counts_gpu on
+      // ctx.stream, so any batched collect commands must be submitted first.
+      ctx.stream << ctx.command_list->commit();
+    }
     _cache->service_demands(ctx.stream);
   }
 };
@@ -2344,16 +2343,17 @@ void OocAccelCache::service_demands(luisa::compute::Stream &stream) {
   }
   const auto n = _impl->geometries.size();
   const auto bitset_words = _impl->resident_used_bitset_host.size();
-  stream << _impl->demand_counts_gpu.copy_to(_impl->demand_counts_host.data())
-         << _impl->resident_used_bitset_gpu.copy_to(
-                _impl->resident_used_bitset_host.data())
-         << _impl->clear_u32_buffer_shader(_impl->demand_counts_gpu,
-                                           static_cast<luisa::uint>(n))
-                .dispatch(n)
-         << _impl->clear_u32_buffer_shader(_impl->resident_used_bitset_gpu,
-                                           static_cast<luisa::uint>(bitset_words))
-                .dispatch(bitset_words)
-         << luisa::compute::synchronize();
+  luisa::compute::CommandList cmds;
+  cmds << _impl->demand_counts_gpu.copy_to(_impl->demand_counts_host.data())
+       << _impl->resident_used_bitset_gpu.copy_to(
+              _impl->resident_used_bitset_host.data())
+       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
+                             _impl->demand_counts_gpu,
+                             static_cast<luisa::uint>(n))
+       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
+                             _impl->resident_used_bitset_gpu,
+                             static_cast<luisa::uint>(bitset_words));
+  stream << cmds.commit() << luisa::compute::synchronize();
 
   std::vector<std::pair<std::uint32_t, std::uint32_t>> demands;
   demands.resize(n);
@@ -2397,17 +2397,18 @@ void OocAccelCache::service_aux_misses(luisa::compute::Stream &stream) {
   }
   const auto n = _impl->geometries.size();
   const auto bitset_words = _impl->resident_used_bitset_host.size();
-  stream << _impl->aux_demand_counts_gpu.copy_to(
-                _impl->aux_demand_counts_host.data())
-         << _impl->resident_used_bitset_gpu.copy_to(
-                _impl->resident_used_bitset_host.data())
-         << _impl->clear_u32_buffer_shader(_impl->aux_demand_counts_gpu,
-                                           static_cast<luisa::uint>(n))
-                .dispatch(n)
-         << _impl->clear_u32_buffer_shader(_impl->resident_used_bitset_gpu,
-                                           static_cast<luisa::uint>(bitset_words))
-                .dispatch(bitset_words)
-         << luisa::compute::synchronize();
+  luisa::compute::CommandList cmds;
+  cmds << _impl->aux_demand_counts_gpu.copy_to(
+            _impl->aux_demand_counts_host.data())
+       << _impl->resident_used_bitset_gpu.copy_to(
+              _impl->resident_used_bitset_host.data())
+       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
+                             _impl->aux_demand_counts_gpu,
+                             static_cast<luisa::uint>(n))
+       << vt_clear::dispatch(_impl->clear_u32_buffer_shader,
+                             _impl->resident_used_bitset_gpu,
+                             static_cast<luisa::uint>(bitset_words));
+  stream << cmds.commit() << luisa::compute::synchronize();
 
   std::vector<std::pair<std::uint32_t, std::uint32_t>> demands;
   demands.resize(n);
@@ -2506,13 +2507,17 @@ void OocAccelCache::dispatch_wavefront_collect(
     const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx,
     const CollectShader &collect_shader) {
   _impl->trace_primary_batch = _impl->queue_trace.dispatch("BLAS", ctx);
-  if (ctx.command_list != nullptr && !ctx.command_list->empty()) {
-    ctx.stream << ctx.command_list->commit();
+  if (ctx.command_list != nullptr) {
+    *ctx.command_list << collect_shader(ctx.frame_buffer, ctx.frame_indices,
+                                        _impl->demand_counts_gpu,
+                                        ctx.frame_capacity, ctx.frame_count)
+                             .dispatch(ctx.frame_count);
+  } else {
+    ctx.stream << collect_shader(ctx.frame_buffer, ctx.frame_indices,
+                                 _impl->demand_counts_gpu,
+                                 ctx.frame_capacity, ctx.frame_count)
+                      .dispatch(ctx.frame_count);
   }
-  ctx.stream << collect_shader(ctx.frame_buffer, ctx.frame_indices,
-                               _impl->demand_counts_gpu, ctx.frame_capacity,
-                               ctx.frame_count)
-                    .dispatch(ctx.frame_count);
 }
 
 std::function<luisa::unique_ptr<
@@ -2605,6 +2610,7 @@ OocAccelCache::make_wavefront_extension_handler() {
                 luisa::compute::BufferUInt demand_counts,
                 luisa::compute::UInt capacity,
                 luisa::compute::UInt n) noexcept {
+              luisa::compute::set_block_size(256u);
               const auto x = luisa::compute::dispatch_x();
               $if(x >= n) { $return(); };
               const auto idx = indices.read(x);
@@ -2623,6 +2629,7 @@ OocAccelCache::make_wavefront_extension_handler() {
                 luisa::compute::BufferUInt ready_flags,
                 luisa::compute::UInt capacity,
                 luisa::compute::UInt n) noexcept {
+              luisa::compute::set_block_size(256u);
               const auto x = luisa::compute::dispatch_x();
               $if(x >= n) { $return(); };
               const auto idx = indices.read(x);

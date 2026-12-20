@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -342,6 +343,7 @@ public:
     const auto *trace_env = std::getenv("PSYCLES_OOC_QUEUE_TRACE");
     const bool trace_shadow = trace_env && std::string_view{trace_env} == "1";
     luisa::compute::Kernel1D<luisa::uint> initialize = [this](UInt capacity) {
+      luisa::compute::set_block_size(256u);
       const auto x = dispatch_x();
       $if(x < capacity) { _tokens->write(x, 0u); };
       $if(x < 5u) { _scratch_count->write(x, 0u); };
@@ -354,7 +356,10 @@ public:
       };
     };
     luisa::compute::Kernel1D<luisa::uint> clear_count_slot =
-        [this](UInt slot) { _count->write(slot, 0u); };
+        [this](UInt slot) {
+          luisa::compute::set_block_size(32u);
+          _count->write(slot, 0u);
+        };
     if (clear_count_slot.function()->name().empty()) {
       clear_count_slot.function()->set_name("shadow_queue_clear_count");
     }
@@ -364,6 +369,7 @@ public:
     luisa::compute::Kernel1D<luisa::uint, luisa::uint, luisa::uint>
         set_extent_and_clear_reloc =
             [this](UInt new_extent, UInt write_extent, UInt clear_reloc) {
+              luisa::compute::set_block_size(32u);
               const auto x = dispatch_x();
               $if((x == 0u) & (write_extent != 0u)) {
                 _count->write(3u, new_extent);
@@ -377,12 +383,17 @@ public:
     std::optional<luisa::compute::Kernel1D<luisa::uint, luisa::uint, luisa::uint,
                                            luisa::uint>>
         gather_kernel;
-    if (device.compute_warp_size() == 32u) {
-      gather_kernel.emplace([this](UInt token, UInt extent, UInt scratch_slot,
-                                   UInt clear_stage_count) {
+    const auto ws = device.compute_warp_size();
+    if (ws >= 16u && ws <= 64u && (256u % ws) == 0u) {
+      const std::uint32_t warp_shift =
+          static_cast<std::uint32_t>(std::countr_zero(ws));
+      const std::uint32_t warp_mask = ws - 1u;
+      const std::uint32_t num_warps = 256u / ws;
+      gather_kernel.emplace([this, ws, warp_shift, warp_mask, num_warps](
+                                UInt token, UInt extent, UInt scratch_slot,
+                                UInt clear_stage_count) {
         luisa::compute::set_block_size(256u);
-        luisa::compute::set_warp_size(32u);
-        luisa::compute::Shared<luisa::uint> warp_totals{8u};
+        luisa::compute::Shared<luisa::uint> warp_totals{num_warps};
         luisa::compute::Shared<luisa::uint> block_base{1u};
         const auto slot = dispatch_x();
         $if(slot == 0u) {
@@ -392,28 +403,29 @@ public:
           };
         };
         const auto tid = luisa::compute::thread_x();
-        const auto warp_id = tid >> 5u;
-        const auto lane_id = tid & 31u;
+        const auto warp_id = tid >> warp_shift;
+        const auto lane_id = tid & warp_mask;
         Bool active = false;
         $if(slot < extent) {
           active = _tokens->read(slot) == token;
         };
         const auto lane_prefix = luisa::compute::warp_prefix_count_bits(active);
-        const auto warp_count = luisa::compute::warp_active_count_bits(active);
-        $if(lane_id == 0u) {
-          warp_totals[warp_id] = warp_count;
+        $if(lane_id == ws - 1u) {
+          warp_totals[warp_id] =
+              lane_prefix + luisa::compute::select(0u, 1u, active);
         };
         luisa::compute::sync_block();
-        $if(tid == 0u) {
-          UInt total = 0u;
-          for (unsigned w = 0u; w < 8u; ++w) {
-            const auto c = warp_totals[w];
-            warp_totals[w] = total;
-            total += c;
-          }
-          $if(total != 0u) {
-            block_base[0u] =
-                _scratch_count->atomic(scratch_slot).fetch_add(total);
+        $if(warp_id == 0u) {
+          UInt c = 0u;
+          $if(lane_id < num_warps) { c = warp_totals[lane_id]; };
+          const auto wp = luisa::compute::warp_prefix_sum(c);
+          $if(lane_id < num_warps) { warp_totals[lane_id] = wp; };
+          $if(lane_id == num_warps - 1u) {
+            const auto total = wp + c;
+            $if(total != 0u) {
+              block_base[0u] =
+                  _scratch_count->atomic(scratch_slot).fetch_add(total);
+            };
           };
         };
         luisa::compute::sync_block();
@@ -457,8 +469,8 @@ public:
     // both lists fit in the existing index allocation without overlapping.
     std::optional<luisa::compute::Kernel1D<luisa::uint, luisa::uint>>
         collect_kernel;
-    if (device.compute_warp_size() > 1u) {
-      collect_kernel.emplace([this](UInt live, UInt extent) {
+    if (ws > 1u) {
+      collect_kernel.emplace([this, ws](UInt live, UInt extent) {
         luisa::compute::set_block_size(256u);
         const auto slot = dispatch_x();
         Bool is_hole = false;
@@ -469,7 +481,9 @@ public:
           is_src = (slot >= live) & (token != 0u);
         };
         const auto hole_prefix = luisa::compute::warp_prefix_count_bits(is_hole);
-        const auto hole_count = luisa::compute::warp_active_count_bits(is_hole);
+        const auto hole_count = luisa::compute::warp_read_lane(
+            hole_prefix + luisa::compute::select(0u, 1u, is_hole),
+            ws - 1u);
         UInt hole_base = 0u;
         $if(luisa::compute::warp_is_first_active_lane()) {
           $if(hole_count != 0u) {
@@ -481,7 +495,9 @@ public:
           _indices->write(live + hole_base + hole_prefix, slot);
         };
         const auto src_prefix = luisa::compute::warp_prefix_count_bits(is_src);
-        const auto src_count = luisa::compute::warp_active_count_bits(is_src);
+        const auto src_count = luisa::compute::warp_read_lane(
+            src_prefix + luisa::compute::select(0u, 1u, is_src),
+            ws - 1u);
         UInt src_base = 0u;
         $if(luisa::compute::warp_is_first_active_lane()) {
           $if(src_count != 0u) {
@@ -518,56 +534,197 @@ public:
     // in-place without a second payload allocation or inter-thread barriers.
     luisa::compute::Kernel1D<luisa::uint, luisa::uint> compact =
         [this, trace_shadow](UInt capacity, UInt live) {
+          luisa::compute::set_block_size(128u);
           const auto index = dispatch_x();
           $if(index < _relocation_counts->read(1u)) {
             const auto source = _indices->read(index);
             const auto destination = _indices->read(live + index);
             const auto token = _tokens->read(source);
             const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
-            const auto copy_chunk = [&]<typename T>(std::uint32_t prefix_stride) {
-              buf.write(slot_byte_offset<T>(capacity, prefix_stride, destination),
-                        buf.read<T>(slot_byte_offset<T>(capacity, prefix_stride, source)));
+            const auto read_chunk = [&]<typename T>(std::uint32_t prefix_stride) {
+              return buf.read<T>(
+                  slot_byte_offset<T>(capacity, prefix_stride, source));
             };
-            copy_chunk.operator()<luisa::float4>(k_stride_ray_origin_tmin);
-            copy_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax);
-            copy_chunk.operator()<luisa::uint4>(k_stride_ray_ids);
-            copy_chunk.operator()<luisa::float4>(k_stride_throughput_and_term);
-            copy_chunk.operator()<luisa::float4>(k_stride_diffuse_glossy_0);
-            copy_chunk.operator()<luisa::uint4>(k_stride_film_meta);
-            copy_chunk.operator()<luisa::float2>(stride_glossy_yz());
-            copy_chunk.operator()<luisa::uint>(stride_transp_and_vol());
+            const auto write_chunk = [&]<typename T>(std::uint32_t prefix_stride,
+                                                     const Var<T> &value) {
+              buf.write(
+                  slot_byte_offset<T>(capacity, prefix_stride, destination),
+                  value);
+            };
+            // Read each batch before writing it back: interleaving scalar
+            // read/write pairs through the same ByteBuffer hides their
+            // independence behind conservative alias barriers.
+            const auto ray_origin_tmin =
+                read_chunk.operator()<luisa::float4>(k_stride_ray_origin_tmin);
+            const auto ray_dir_tmax =
+                read_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax);
+            const auto ray_ids =
+                read_chunk.operator()<luisa::uint4>(k_stride_ray_ids);
+            const auto throughput_and_term =
+                read_chunk.operator()<luisa::float4>(
+                    k_stride_throughput_and_term);
+            const auto diffuse_glossy_0 =
+                read_chunk.operator()<luisa::float4>(
+                    k_stride_diffuse_glossy_0);
+            const auto film_meta =
+                read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
+            const auto glossy_yz =
+                read_chunk.operator()<luisa::float2>(stride_glossy_yz());
+            const auto transp_and_vol =
+                read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
+            write_chunk.operator()<luisa::float4>(k_stride_ray_origin_tmin,
+                                                  ray_origin_tmin);
+            write_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax,
+                                                  ray_dir_tmax);
+            write_chunk.operator()<luisa::uint4>(k_stride_ray_ids, ray_ids);
+            write_chunk.operator()<luisa::float4>(k_stride_throughput_and_term,
+                                                  throughput_and_term);
+            write_chunk.operator()<luisa::float4>(k_stride_diffuse_glossy_0,
+                                                  diffuse_glossy_0);
+            write_chunk.operator()<luisa::uint4>(k_stride_film_meta, film_meta);
+            write_chunk.operator()<luisa::float2>(stride_glossy_yz(), glossy_yz);
+            write_chunk.operator()<luisa::uint>(stride_transp_and_vol(),
+                                                transp_and_vol);
             const auto copy_shader_context = [&] {
-              copy_chunk.operator()<luisa::float4>(k_stride_diff_time_flags);
-              copy_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths);
-              copy_chunk.operator()<luisa::uint>(stride_transm_and_portal());
+              const auto diff_time_flags =
+                  read_chunk.operator()<luisa::float4>(
+                      k_stride_diff_time_flags);
+              const auto rng_and_depths =
+                  read_chunk.operator()<luisa::uint4>(
+                      k_stride_rng_and_depths);
+              const auto transm_and_portal =
+                  read_chunk.operator()<luisa::uint>(
+                      stride_transm_and_portal());
+              write_chunk.operator()<luisa::float4>(k_stride_diff_time_flags,
+                                                    diff_time_flags);
+              write_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths,
+                                                   rng_and_depths);
+              write_chunk.operator()<luisa::uint>(stride_transm_and_portal(),
+                                                  transm_and_portal);
             };
             if (_may_have_shade_shadow) {
               copy_shader_context();
             }
             else if (_ooc_instance_partition_cache &&
                      _ooc_instance_partition_cache->sample_milestones_enabled()) {
-              copy_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths);
+              const auto rng_and_depths =
+                  read_chunk.operator()<luisa::uint4>(
+                      k_stride_rng_and_depths);
+              write_chunk.operator()<luisa::uint4>(k_stride_rng_and_depths,
+                                                   rng_and_depths);
             }
             $if(token == 1u) {
-              if (!_may_have_shade_shadow) {
-                copy_shader_context();
-              }
-              copy_chunk.operator()<luisa::float4>(k_stride_nee_throughput);
-              if (_has_fallback_light_shader) {
-                copy_chunk.operator()<luisa::float4>(k_stride_fallback_light);
+              if (_may_have_shade_shadow) {
+                const auto nee_throughput =
+                    read_chunk.operator()<luisa::float4>(
+                        k_stride_nee_throughput);
+                if (_has_fallback_light_shader) {
+                  const auto fallback_light =
+                      read_chunk.operator()<luisa::float4>(
+                          k_stride_fallback_light);
+                  write_chunk.operator()<luisa::float4>(k_stride_nee_throughput,
+                                                        nee_throughput);
+                  write_chunk.operator()<luisa::float4>(k_stride_fallback_light,
+                                                        fallback_light);
+                } else {
+                  write_chunk.operator()<luisa::float4>(k_stride_nee_throughput,
+                                                        nee_throughput);
+                }
+              } else {
+                const auto diff_time_flags =
+                    read_chunk.operator()<luisa::float4>(
+                        k_stride_diff_time_flags);
+                const auto rng_and_depths =
+                    read_chunk.operator()<luisa::uint4>(
+                        k_stride_rng_and_depths);
+                const auto transm_and_portal =
+                    read_chunk.operator()<luisa::uint>(
+                        stride_transm_and_portal());
+                const auto nee_throughput =
+                    read_chunk.operator()<luisa::float4>(
+                        k_stride_nee_throughput);
+                if (_has_fallback_light_shader) {
+                  const auto fallback_light =
+                      read_chunk.operator()<luisa::float4>(
+                          k_stride_fallback_light);
+                  write_chunk.operator()<luisa::float4>(
+                      k_stride_diff_time_flags, diff_time_flags);
+                  write_chunk.operator()<luisa::uint4>(
+                      k_stride_rng_and_depths, rng_and_depths);
+                  write_chunk.operator()<luisa::uint>(
+                      stride_transm_and_portal(), transm_and_portal);
+                  write_chunk.operator()<luisa::float4>(
+                      k_stride_nee_throughput, nee_throughput);
+                  write_chunk.operator()<luisa::float4>(
+                      k_stride_fallback_light, fallback_light);
+                } else {
+                  write_chunk.operator()<luisa::float4>(
+                      k_stride_diff_time_flags, diff_time_flags);
+                  write_chunk.operator()<luisa::uint4>(
+                      k_stride_rng_and_depths, rng_and_depths);
+                  write_chunk.operator()<luisa::uint>(
+                      stride_transm_and_portal(), transm_and_portal);
+                  write_chunk.operator()<luisa::float4>(
+                      k_stride_nee_throughput, nee_throughput);
+                }
               }
             };
             const auto extra_bytes = extra_spectral_bytes();
-            for (std::uint32_t off = 0u; off + 16u <= extra_bytes; off += 16u) {
-              copy_chunk.operator()<luisa::float4>(stride_spectral() + off);
+            const auto spectral_base = stride_spectral();
+            std::uint32_t spectral_off = 0u;
+            for (; spectral_off + 64u <= extra_bytes; spectral_off += 64u) {
+              const auto v0 = read_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off);
+              const auto v1 = read_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 16u);
+              const auto v2 = read_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 32u);
+              const auto v3 = read_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 48u);
+              write_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off, v0);
+              write_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 16u, v1);
+              write_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 32u, v2);
+              write_chunk.operator()<luisa::float4>(
+                  spectral_base + spectral_off + 48u, v3);
             }
-            for (std::uint32_t off = (extra_bytes & ~15u); off < extra_bytes;
+            const auto tail_float4_offset = spectral_off;
+            luisa::vector<luisa::compute::Float4> tail_float4;
+            for (; spectral_off + 16u <= extra_bytes; spectral_off += 16u) {
+              tail_float4.emplace_back(
+                  read_chunk.operator()<luisa::float4>(
+                      spectral_base + spectral_off));
+            }
+            for (std::size_t i = 0u; i < tail_float4.size(); ++i) {
+              write_chunk.operator()<luisa::float4>(
+                  spectral_base + tail_float4_offset +
+                      static_cast<std::uint32_t>(i) * 16u,
+                  tail_float4[i]);
+            }
+            const auto tail_uint_offset = spectral_off;
+            luisa::vector<luisa::compute::UInt> tail_uint;
+            for (std::uint32_t off = tail_uint_offset; off < extra_bytes;
                  off += 4u) {
-              copy_chunk.operator()<luisa::uint>(stride_spectral() + off);
+              tail_uint.emplace_back(
+                  read_chunk.operator()<luisa::uint>(spectral_base + off));
+            }
+            for (std::size_t i = 0u; i < tail_uint.size(); ++i) {
+              write_chunk.operator()<luisa::uint>(
+                  spectral_base + tail_uint_offset +
+                      static_cast<std::uint32_t>(i) * 4u,
+                  tail_uint[i]);
             }
             if (_ooc_instance_partition_cache != nullptr) {
-              copy_chunk.operator()<luisa::uint4>(stride_part_tested_lo());
-              copy_chunk.operator()<luisa::uint4>(stride_part_tested_hi());
+              const auto part_tested_lo =
+                  read_chunk.operator()<luisa::uint4>(stride_part_tested_lo());
+              const auto part_tested_hi =
+                  read_chunk.operator()<luisa::uint4>(stride_part_tested_hi());
+              write_chunk.operator()<luisa::uint4>(stride_part_tested_lo(),
+                                                   part_tested_lo);
+              write_chunk.operator()<luisa::uint4>(stride_part_tested_hi(),
+                                                   part_tested_hi);
             }
             if (_shadow_progress) {
               const auto progress = _shadow_progress->read(source);
@@ -1202,9 +1359,10 @@ public:
               if (_warp_size > 1u) {
                 const auto miss_lanes =
                     luisa::compute::warp_active_count_bits(vt_retry);
-                $if(vt_retry &
-                    (luisa::compute::warp_prefix_count_bits(vt_retry) == 0u)) {
-                  _count->atomic(stage).fetch_add(miss_lanes);
+                $if(luisa::compute::warp_is_first_active_lane()) {
+                  $if(miss_lanes != 0u) {
+                    _count->atomic(stage).fetch_add(miss_lanes);
+                  };
                 };
               } else {
                 $if(vt_retry) {
@@ -1509,7 +1667,7 @@ public:
             luisa::compute::warp_active_count_bits(!is_const_light);
         const auto c_const =
             luisa::compute::warp_active_count_bits(is_const_light);
-        $if(luisa::compute::warp_prefix_count_bits(true) == 0u) {
+        $if(luisa::compute::warp_is_first_active_lane()) {
           $if(c_nonconst != 0u) { queue_count.atomic(0u).fetch_add(c_nonconst); };
           $if(c_const != 0u) { queue_count.atomic(1u).fetch_add(c_const); };
         };
@@ -1598,11 +1756,15 @@ public:
       // Use the proven host bound instead of reading H back or using HIP
       // indirect dispatch, both of which require an extra host synchronization.
       const auto bound = std::min(live, extent - live);
+      // The collect kernel broadcasts warp totals with warp_read_lane from the
+      // last lane, so every launched block must contain whole active warps.
+      // Round the dispatch up to the 256-thread block size.
+      const auto collect_threads = ((extent + 255u) / 256u) * 256u;
       _host_counts[3] = plan.extent;
       commands << _set_extent_and_clear_reloc(
                       plan.extent, plan.upload_extent ? 1u : 0u, 1u)
                       .dispatch(2u)
-               << _collect_relocations(live, extent).dispatch(extent)
+               << _collect_relocations(live, extent).dispatch(collect_threads)
                << _compact(_capacity, live).dispatch(bound);
     } else if (plan.upload_extent) {
       _host_counts[3] = plan.extent;
@@ -1712,12 +1874,14 @@ public:
                  count, _capacity);
     auto consumer_parameters = parameters;
     consumer_parameters.shadow_storage_block_size = _execution_block_size;
-    // The 32-lane _gather specialization uses a 256-thread workgroup with
-    // 8-warp LDS reduction and sync_block(). Dispatch whole 256-thread blocks
-    // so Luisa's entry bounds guard never exits trailing warps before they
-    // initialize warp_totals[warp_id] and reach the workgroup barriers.
+    // The warp-cooperative _gather specialization (warp sizes 16/32/64) uses
+    // a 256-thread workgroup with LDS warp-total reduction and sync_block().
+    // Dispatch whole 256-thread blocks so Luisa's entry bounds guard never
+    // exits trailing warps before they initialize warp_totals[warp_id] and
+    // reach the workgroup barriers.
     const auto gather_threads =
-        _warp_size == 32u
+        (_warp_size >= 16u && _warp_size <= 64u &&
+         (256u % _warp_size) == 0u)
             ? ((std::max(_host_counts[3], 1u) + 255u) / 256u) * 256u
             : std::max(_host_counts[3], 1u);
     // Every partition-enabled intersection pass consumes the complete prior

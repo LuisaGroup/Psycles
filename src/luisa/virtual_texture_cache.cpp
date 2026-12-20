@@ -1601,6 +1601,62 @@ bool VirtualTextureCache::Impl::CollectShaderKey::operator==(
          boundary_index == other.boundary_index;
 }
 
+namespace {
+
+using namespace luisa::compute;
+
+using VtUploadByte4Shader =
+    Shader3D<Image<float>, Buffer<luisa::uint>, Buffer<luisa::uint4>,
+             luisa::uint, luisa::uint>;
+using VtUploadFloat4Shader =
+    Shader3D<Image<float>, ByteBuffer, Buffer<luisa::uint4>, luisa::uint,
+             luisa::uint>;
+
+// Shared upload-kernel factories used by both VirtualTextureCache and
+// DirectPtexStore. `enable_cache` stays enabled (the default) so identical
+// kernels compiled under the Ptex cost-model name hit Luisa's shader cache.
+[[nodiscard]] VtUploadByte4Shader compile_vt_upload_byte4_shader(
+    Device &device, std::string_view kernel_name) {
+  return device.compile<3>(
+      [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
+         BufferVar<luisa::uint4> meta, UInt meta_offset,
+         UInt tile_size) noexcept {
+        set_block_size(16u, 16u, 1u);
+        const auto coord = dispatch_id();
+        const auto m = meta.read(meta_offset + coord.z);
+        const auto texel_idx =
+            (m.x * tile_size + coord.y) * tile_size + coord.x;
+        const auto packed = staging.read(texel_idx);
+        constexpr float inv255 = 1.0f / 255.0f;
+        const auto rgba = make_float4(
+            cast<float>(packed & 0xffu) * inv255,
+            cast<float>((packed >> 8u) & 0xffu) * inv255,
+            cast<float>((packed >> 16u) & 0xffu) * inv255,
+            cast<float>((packed >> 24u) & 0xffu) * inv255);
+        atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
+      },
+      make_cost_model_option(device, kernel_name));
+}
+
+[[nodiscard]] VtUploadFloat4Shader compile_vt_upload_float4_shader(
+    Device &device, std::string_view kernel_name) {
+  return device.compile<3>(
+      [](ImageVar<float> atlas, ByteBufferVar staging,
+         BufferVar<luisa::uint4> meta, UInt meta_offset,
+         UInt tile_size) noexcept {
+        set_block_size(16u, 16u, 1u);
+        const auto coord = dispatch_id();
+        const auto m = meta.read(meta_offset + coord.z);
+        const auto texel_idx =
+            (m.x * tile_size + coord.y) * tile_size + coord.x;
+        const auto rgba = staging.read<luisa::float4>(texel_idx * 16u);
+        atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
+      },
+      make_cost_model_option(device, kernel_name));
+}
+
+} // namespace
+
 std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     Device &device,
     Stream &stream,
@@ -2901,15 +2957,22 @@ VirtualTextureCache::Impl::Impl(
   if (_aux_pair_words != 0u) {
     _collect_aux_pairs_shader = _device.compile<1>(
         [](BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
-           UInt capacity) noexcept {
-          const auto page = dispatch_x();
-          const auto count = histogram.read(page);
-          $if(count != 0u) {
-            const auto index = pairs.atomic(0u).fetch_add(1u);
-            $if(index < capacity) {
-              pairs.write(1u + index * 2u, page);
-              pairs.write(2u + index * 2u, count);
+           UInt capacity, UInt total_pages) noexcept {
+          set_block_size(256u, 1u, 1u);
+          UInt page_id = dispatch_x();
+          const UInt stride = dispatch_size().x;
+          $while(page_id < total_pages) {
+            const auto count = histogram.read(page_id);
+            $if(count != 0u) {
+              const auto index = pairs.atomic(0u).fetch_add(1u);
+              $if(index < capacity) {
+                pairs.write(1u + index * 2u, page_id);
+                pairs.write(2u + index * 2u, count);
+              };
             };
+            // Compare the remaining distance before adding to avoid wraparound.
+            $if(total_pages - page_id <= stride) { $break; };
+            page_id += stride;
           };
         });
   }
@@ -2927,49 +2990,19 @@ VirtualTextureCache::Impl::Impl(
   }
 
   if (need_b4_shader) {
-    _upload_byte4_shader = _device.compile<3>(
-        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
-           BufferVar<luisa::uint4> meta, UInt meta_offset,
-           UInt tile_size) noexcept {
-          const auto coord = dispatch_id();
-          const auto m = meta.read(meta_offset + coord.z);
-          const auto texel_idx =
-              (m.x * tile_size + coord.y) * tile_size + coord.x;
-          const auto packed = staging.read(texel_idx);
-          constexpr float inv255 = 1.0f / 255.0f;
-          const auto rgba = make_float4(
-              cast<float>(packed & 0xffu) * inv255,
-              cast<float>((packed >> 8u) & 0xffu) * inv255,
-              cast<float>((packed >> 16u) & 0xffu) * inv255,
-              cast<float>((packed >> 24u) & 0xffu) * inv255);
-          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        },
-        make_cost_model_option(_device, "vt_upload_byte4"));
+    _upload_byte4_shader =
+        compile_vt_upload_byte4_shader(_device, "vt_upload_byte4");
   }
 
   if (need_f4_shader) {
-    _upload_float4_shader = _device.compile<3>(
-        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
-           BufferVar<luisa::uint4> meta, UInt meta_offset,
-           UInt tile_size) noexcept {
-          const auto coord = dispatch_id();
-          const auto m = meta.read(meta_offset + coord.z);
-          const auto texel_idx =
-              (m.x * tile_size + coord.y) * tile_size + coord.x;
-          const auto word_base = texel_idx * 4u;
-          const auto rgba = make_float4(
-              staging.read(word_base + 0u).as<float>(),
-              staging.read(word_base + 1u).as<float>(),
-              staging.read(word_base + 2u).as<float>(),
-              staging.read(word_base + 3u).as<float>());
-          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        },
-        make_cost_model_option(_device, "vt_upload_float4"));
+    _upload_float4_shader =
+        compile_vt_upload_float4_shader(_device, "vt_upload_float4");
   }
 
   _apply_page_table_updates_shader = _device.compile<1>(
       [](BufferVar<luisa::uint> page_table,
          BufferVar<luisa::uint2> updates, UInt count) noexcept {
+        set_block_size(256u, 1u, 1u);
         const auto x = dispatch_x();
         $if(x < count) {
           const auto u = updates.read(x);
@@ -3649,6 +3682,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
                              ByteBufferVar storage, BufferUInt indices,
                              BufferUInt demand_hist, UInt capacity,
                              UInt n) noexcept {
+        set_block_size(256u, 1u, 1u);
         const auto x = dispatch_x();
         $if(x >= n) { $return(); };
         const auto idx = indices.read(x);
@@ -3669,6 +3703,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
                                   ByteBufferVar storage, BufferUInt indices,
                                   BufferUInt page_table, BufferUInt ready_flags,
                                   UInt capacity, UInt n) noexcept {
+        set_block_size(256u, 1u, 1u);
         const auto x = dispatch_x();
         $if(x >= n) { $return(); };
         const auto idx = indices.read(x);
@@ -4221,41 +4256,28 @@ DirectPtexStore::Impl::Impl(
 
 #ifdef PSYCLES_HAS_PTEX
   if (!ptex_pages.empty()) {
-    auto upload_byte4 = _device.compile<3>(
-        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
-           BufferVar<luisa::uint4> meta, UInt meta_offset,
-           UInt tile_size) noexcept {
-          const auto coord = dispatch_id();
-          const auto m = meta.read(meta_offset + coord.z);
-          const auto texel_idx =
-              (m.x * tile_size + coord.y) * tile_size + coord.x;
-          const auto packed = staging.read(texel_idx);
-          constexpr float inv255 = 1.0f / 255.0f;
-          const auto rgba = make_float4(
-              cast<float>(packed & 0xffu) * inv255,
-              cast<float>((packed >> 8u) & 0xffu) * inv255,
-              cast<float>((packed >> 16u) & 0xffu) * inv255,
-              cast<float>((packed >> 24u) & 0xffu) * inv255);
-          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        },
-        make_cost_model_option(_device, "vt_ptex_upload_byte4"));
-    auto upload_float4 = _device.compile<3>(
-        [](ImageVar<float> atlas, BufferVar<luisa::uint> staging,
-           BufferVar<luisa::uint4> meta, UInt meta_offset,
-           UInt tile_size) noexcept {
-          const auto coord = dispatch_id();
-          const auto m = meta.read(meta_offset + coord.z);
-          const auto texel_idx =
-              (m.x * tile_size + coord.y) * tile_size + coord.x;
-          const auto word_base = texel_idx * 4u;
-          const auto rgba = make_float4(
-              staging.read(word_base + 0u).as<float>(),
-              staging.read(word_base + 1u).as<float>(),
-              staging.read(word_base + 2u).as<float>(),
-              staging.read(word_base + 3u).as<float>());
-          atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
-        },
-        make_cost_model_option(_device, "vt_ptex_upload_float4"));
+    bool need_upload_byte4 = false;
+    bool need_upload_float4 = false;
+    for (const auto &pc : _pools) {
+      if (pc.virtual_pages == 0u || pc.atlases.empty()) {
+        continue;
+      }
+      if (pc.format == VtTileFormat::float4) {
+        need_upload_float4 = true;
+      } else {
+        need_upload_byte4 = true;
+      }
+    }
+    VtUploadByte4Shader upload_byte4;
+    if (need_upload_byte4) {
+      upload_byte4 =
+          compile_vt_upload_byte4_shader(_device, "vt_ptex_upload_byte4");
+    }
+    VtUploadFloat4Shader upload_float4;
+    if (need_upload_float4) {
+      upload_float4 =
+          compile_vt_upload_float4_shader(_device, "vt_ptex_upload_float4");
+    }
 
     constexpr std::uint32_t kSlabPages = 512u;
     std::uint32_t max_tile_u32s = 1u;
@@ -4382,8 +4404,9 @@ DirectPtexStore::Impl::Impl(
             continue;
           }
           if (pc.format == VtTileFormat::float4) {
-            stream << upload_float4(pc.atlases[a], staging_buf, meta_buf,
-                                    ranges[a].first, _physical_tile_size)
+            stream << upload_float4(
+                pc.atlases[a], luisa::compute::ByteBufferView{staging_buf},
+                meta_buf, ranges[a].first, _physical_tile_size)
                           .dispatch(_physical_tile_size, _physical_tile_size,
                                     ranges[a].second);
           } else {

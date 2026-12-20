@@ -115,6 +115,7 @@ public:
            .max_emitted_per_invocation = 1u});
     }
     Kernel1D clear_kernel{[&]() noexcept {
+      set_block_size(32u);
       _count->write(0u, 0u);
       _count->write(1u, 0u);
       _count->write(2u, 0u);
@@ -127,6 +128,7 @@ public:
                                              "caustics_queue_clear_count"));
 
     Kernel1D clear_slot_kernel{[&](UInt slot) noexcept {
+      set_block_size(32u);
       _count->write(slot, 0u);
     }};
     if (clear_slot_kernel.function()->name().empty()) {
@@ -419,7 +421,14 @@ public:
         }
       }
     }
-    commands << _clear_count().dispatch(1u);
+    const CounterWriteSlot clear_slots[3]{
+        {_count.handle(), 0u, 0u},
+        {_count.handle(), sizeof(luisa::uint), 0u},
+        {_count.handle(), 2u * sizeof(luisa::uint), 0u}};
+    if (!try_append_cuda_write_u32_slots(commands, _device_features,
+                                         luisa::span{clear_slots, 3u})) {
+      commands << _clear_count().dispatch(1u);
+    }
   }
 
   void dispatch_stage(

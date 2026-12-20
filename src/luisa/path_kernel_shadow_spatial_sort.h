@@ -71,6 +71,7 @@ public:
       _membership = device.create_buffer<unsigned>(capacity);
     }
     Kernel1D<unsigned, unsigned> prepare = [&](UInt upper, UInt kind) {
+      luisa::compute::set_block_size(256u);
       const UInt x = dispatch_x();
       const UInt live = get_count(kind, upper);
       $if(x == 0u) {
@@ -118,6 +119,7 @@ public:
     _prepare.set_name("psycles_shadow_spatial_ray_sort_prepare");
     if (_membership) {
       Kernel1D<unsigned, unsigned> check = [&](UInt upper, UInt kind) {
+        luisa::compute::set_block_size(256u);
         const UInt live = get_count(kind, upper);
         const UInt x = dispatch_x();
         $if((live >= _minimum) & (x < live)) {

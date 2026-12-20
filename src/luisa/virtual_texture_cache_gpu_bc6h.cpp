@@ -429,7 +429,7 @@ void bc6h_pack_2sub_header(
 
 VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) {
   return device.compile<1>(
-      [](BufferVar<luisa::uint2> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt quality) noexcept {
         set_block_size(kBc6hBlockSize, 1u, 1u);
         const UInt tid = thread_x();
@@ -449,25 +449,36 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
         UInt min_r = 0xffffffffu, max_r = 0u;
         UInt min_g = 0xffffffffu, max_g = 0u;
         UInt min_b = 0xffffffffu, max_b = 0u;
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt2 packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
-            const UInt rg = packed.x;
+        auto consume_pixel = [&](const UInt &rg, const UInt &u2,
+                                 std::uint32_t i) noexcept {
             const UInt u0 = rg & 0xffffu;
             const UInt u1 = rg >> 16u;
-            const UInt u2 = packed.y;
             const UInt sidx = i * kBc6hBlockSize + tid;
             sh_rg.write(sidx, rg);
             sh_b.write(sidx, u2);
+            // Compute luminance from the already-loaded RGB values once so the
+            // later 2-subset screening does not need to re-read sh_rg/sh_b.
+            sh_lum.write(sidx, 0.2126f * cast<float>(u0) +
+                               0.7152f * cast<float>(u1) +
+                               0.0722f * cast<float>(u2));
             min_r = min(min_r, u0);
             max_r = max(max_r, u0);
             min_g = min(min_g, u1);
             max_g = max(max_g, u1);
             min_b = min(min_b, u2);
             max_b = max(max_b, u2);
-          }
+        };
+        for (std::uint32_t py = 0u; py < 4u; ++py) {
+          // Each texel is 8 bytes (uint2); four texels per row form two
+          // 128-bit loads at a 32-byte-aligned byte offset (row % 4 == 0).
+          const UInt row = tile_base + (base_y + py) * P + base_x;
+          const UInt row_byte = row * 8u;
+          const auto p01 = in_tiles.read<luisa::uint4>(row_byte);
+          const auto p23 = in_tiles.read<luisa::uint4>(row_byte + 16u);
+          consume_pixel(p01.x, p01.y, py * 4u + 0u);
+          consume_pixel(p01.z, p01.w, py * 4u + 1u);
+          consume_pixel(p23.x, p23.y, py * 4u + 2u);
+          consume_pixel(p23.z, p23.w, py * 4u + 3u);
         }
 
         // Constant-block fast path: emit an exact Mode 14 (1-subset, 16-bit base +
@@ -484,22 +495,9 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
           enc1[2] = 0u;
           Bc6hDslBit128 bw;
           bc6h_pack_1sub_header(bw, 0x0fu, 16, 4, true, enc0, enc1);
-          out_blocks.write(gid * 4u + 0u, bw.w0);
-          out_blocks.write(gid * 4u + 1u, bw.w1);
-          out_blocks.write(gid * 4u + 2u, bw.w2);
-          out_blocks.write(gid * 4u + 3u, bw.w3);
+          out_blocks.write(
+              gid * 16u, make_uint4(bw.w0, bw.w1, bw.w2, bw.w3));
           $return();
-        };
-
-        // Only non-constant blocks need luminance: populate sh_lum in one
-        // compact device loop reading the packed thread-private RGB values.
-        $for(i, 16u) {
-          const UInt idx = i * kBc6hBlockSize + tid;
-          const UInt rg = sh_rg.read(idx);
-          const Float frv = cast<float>(rg & 0xffffu);
-          const Float fgv = cast<float>(rg >> 16u);
-          const Float fbv = cast<float>(sh_b.read(idx));
-          sh_lum.write(idx, 0.2126f * frv + 0.7152f * fgv + 0.0722f * fbv);
         };
 
         // Per-pixel Shared accessors used by all remaining passes.
@@ -1041,10 +1039,10 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
             };
           };
         };
-        out_blocks.write(gid * 4u + 0u, best_bits.w0);
-        out_blocks.write(gid * 4u + 1u, best_bits.w1);
-        out_blocks.write(gid * 4u + 2u, best_bits.w2);
-        out_blocks.write(gid * 4u + 3u, best_bits.w3);
+        out_blocks.write(
+            gid * 16u,
+            make_uint4(best_bits.w0, best_bits.w1, best_bits.w2,
+                       best_bits.w3));
       },
       make_cost_model_option(device, "vt_gpu_bc6h"));
 }

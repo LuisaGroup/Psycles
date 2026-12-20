@@ -556,7 +556,7 @@ void screen_top_part2_dsl(
 
 VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
   return device.compile<1>(
-      [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt quality) noexcept {
         set_block_size(kBc7BlockSize, 1u, 1u);
         const UInt tid = thread_x();
@@ -572,11 +572,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         Int min_b = 255, max_b = 0;
         Int min_a = 255, max_a = 0;
         Float4 mean4 = make_float4(0.0f);
-        for (std::uint32_t py = 0u; py < 4u; ++py) {
-          for (std::uint32_t px = 0u; px < 4u; ++px) {
-            const std::uint32_t i = py * 4u + px;
-            const UInt packed =
-                in_tiles.read(tile_base + (base_y + py) * P + (base_x + px));
+        auto consume_pixel = [&](const UInt &packed,
+                                 std::uint32_t i) noexcept {
             sh_rgba.write(i * kBc7BlockSize + tid, packed);
             const Int r = cast<int>(packed & 0xffu);
             const Int g = cast<int>((packed >> 8u) & 0xffu);
@@ -592,7 +589,16 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             max_b = max(max_b, b);
             min_a = min(min_a, a);
             max_a = max(max_a, a);
-          }
+        };
+        for (std::uint32_t py = 0u; py < 4u; ++py) {
+          // P and base_x are multiples of 4, so `row` is a multiple of 4
+          // and `row * 4u` is a 16-byte-aligned byte offset.
+          const UInt row = tile_base + (base_y + py) * P + base_x;
+          const auto row_px = in_tiles.read<luisa::uint4>(row * 4u);
+          consume_pixel(row_px.x, py * 4u + 0u);
+          consume_pixel(row_px.y, py * 4u + 1u);
+          consume_pixel(row_px.z, py * 4u + 2u);
+          consume_pixel(row_px.w, py * 4u + 3u);
         }
 
         const Bool all_same = (min_r == max_r) & (min_g == max_g) &
@@ -621,10 +627,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             bw.write(lsb_and, 1u);
             bw.write(lsb_and, 1u);
             // All 16 indices are 0; the remaining 63 bits of bw are already 0u.
-            out_blocks.write(gid * 4u + 0u, bw.w0);
-            out_blocks.write(gid * 4u + 1u, bw.w1);
-            out_blocks.write(gid * 4u + 2u, bw.w2);
-            out_blocks.write(gid * 4u + 3u, bw.w3);
+            out_blocks.write(
+                gid * 16u, make_uint4(bw.w0, bw.w1, bw.w2, bw.w3));
             $return();
           };
 
@@ -689,10 +693,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           for (std::uint32_t i = 0u; i < 16u; ++i) {
             bw.write(7u, i == 0u ? 3u : 4u);
           }
-          out_blocks.write(gid * 4u + 0u, bw.w0);
-          out_blocks.write(gid * 4u + 1u, bw.w1);
-          out_blocks.write(gid * 4u + 2u, bw.w2);
-          out_blocks.write(gid * 4u + 3u, bw.w3);
+          out_blocks.write(
+              gid * 16u, make_uint4(bw.w0, bw.w1, bw.w2, bw.w3));
           $return();
         };
 
@@ -1906,10 +1908,10 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           };
         };
 
-        out_blocks.write(gid * 4u + 0u, best_bits.w0);
-        out_blocks.write(gid * 4u + 1u, best_bits.w1);
-        out_blocks.write(gid * 4u + 2u, best_bits.w2);
-        out_blocks.write(gid * 4u + 3u, best_bits.w3);
+        out_blocks.write(
+            gid * 16u,
+            make_uint4(best_bits.w0, best_bits.w1, best_bits.w2,
+                       best_bits.w3));
       },
       make_cost_model_option(device, "vt_gpu_bc7"));
 }

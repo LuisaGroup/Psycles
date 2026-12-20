@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -52,8 +53,12 @@ struct FusedSurfaceSortShaders {
                            luisa::uint, luisa::uint, luisa::uint,
                            luisa::uint, luisa::uint>
       bucket;
-  luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>, luisa::uint>
-      prefix;
+  std::optional<luisa::compute::Shader1D<luisa::compute::ByteBuffer,
+                                         luisa::uint>>
+      prefix_bytes;
+  std::optional<luisa::compute::Shader1D<
+      luisa::compute::Buffer<luisa::uint>, luisa::uint>>
+      prefix_u32;
   luisa::compute::Shader1D<luisa::compute::ByteBuffer,
                            luisa::compute::Buffer<luisa::uint>,
                            luisa::compute::Buffer<luisa::uint>, luisa::uint,
@@ -90,6 +95,9 @@ make_fused_shader_cache_key(
   auto &w = key.words;
   w.reserve(64u);
   w.push_back(reinterpret_cast<std::uintptr_t>(&context.device));
+  // Warp-width specialization constants (warp_shift/warp_mask/num_warps)
+  // differ per device, so a cached shader must not cross subgroup widths.
+  w.push_back(static_cast<std::uint64_t>(context.device.compute_warp_size()));
   const auto &opt = context.shader_option;
   const std::uint64_t opt_bits =
       (static_cast<std::uint64_t>(opt.enable_cache) << 0u) |
@@ -202,7 +210,6 @@ class IndexedResumeSortHandler
   unsigned _subblocks_per_partition{1u};
   unsigned _max_total_blocks{1u};
   bool _use_fused_partition_sort{false};
-  bool _warp32{false};
   bool _fused_buffers_allocated{false};
   bool _fallback_shaders_compiled{false};
   const ResumeSortDomain &_domain;
@@ -227,14 +234,16 @@ public:
                      const ResumeSortDomain &domain = material_sort_domain)
       : _range{std::max(range, 1u)}, _partition{partition},
         _composite_range{std::max(composite_range, 1u)},
-        _warp32{context.device.compute_warp_size() == 32u}, _domain{domain},
+        _domain{domain},
         _device{&context.device},
         _frame_capacity{context.frame_capacity},
         _shader_option{context.shader_option} {
     using namespace luisa::compute;
     using namespace luisa::compute::coro;
+    const auto ws = context.device.compute_warp_size();
     _use_fused_partition_sort =
-        _warp32 && _range <= max_fused_shader_range &&
+        ws >= 16u && ws <= 64u && (256u % ws) == 0u &&
+        _range <= max_fused_shader_range &&
         _composite_range <= max_fused_composite_range;
     if (min_sort_frames.has_value()) {
       _min_sort_frames = *min_sort_frames;
@@ -265,6 +274,10 @@ public:
     });
 
     if (_use_fused_partition_sort) {
+      const std::uint32_t warp_shift =
+          static_cast<std::uint32_t>(std::countr_zero(ws));
+      const std::uint32_t warp_mask = ws - 1u;
+      const std::uint32_t num_warps = 256u / ws;
       const auto max_partitions =
           _partition == 0u
               ? 1u
@@ -296,17 +309,17 @@ public:
         auto compiled = std::make_shared<FusedSurfaceSortShaders>();
         Kernel1D fused_single_block_sort_kernel =
             [read_shader, layout = context.frame_layout,
-             soa = context.global_memory_soa](
+             soa = context.global_memory_soa,
+             ws, warp_shift, warp_mask, num_warps](
                 ByteBufferVar storage, BufferUInt indices_out, UInt capacity,
                 UInt source_queue, UInt scan_count,
                 UInt shader_range) noexcept {
               set_block_size(256u);
-              set_warp_size(32u);
               Shared<uint> hist{max_fused_shader_range};
-              Shared<uint> warp_sums{8u};
+              Shared<uint> warp_sums{num_warps};
               const auto tid = thread_x();
-              const auto warp_id = tid >> 5u;
-              const auto lane_id = tid & 31u;
+              const auto warp_id = tid >> warp_shift;
+              const auto lane_id = tid & warp_mask;
               $if(tid < shader_range) { hist[tid] = 0u; };
               sync_block();
 
@@ -343,14 +356,13 @@ public:
               UInt val = 0u;
               $if(tid < shader_range) { val = hist[tid]; };
               const auto w_prefix = warp_prefix_sum(val);
-              const auto w_total = warp_active_sum(val);
-              $if(lane_id == 0u) { warp_sums[warp_id] = w_total; };
+              $if(lane_id == ws - 1u) { warp_sums[warp_id] = w_prefix + val; };
               sync_block();
               $if(warp_id == 0u) {
-                UInt ws = 0u;
-                $if(lane_id < 8u) { ws = warp_sums[lane_id]; };
-                const auto wp = warp_prefix_sum(ws);
-                $if(lane_id < 8u) { warp_sums[lane_id] = wp; };
+                UInt partial = 0u;
+                $if(lane_id < num_warps) { partial = warp_sums[lane_id]; };
+                const auto wp = warp_prefix_sum(partial);
+                $if(lane_id < num_warps) { warp_sums[lane_id] = wp; };
               };
               sync_block();
               $if(tid < shader_range) {
@@ -390,7 +402,6 @@ public:
                 UInt source_queue, UInt scan_count, UInt partition_eff,
                 UInt subblocks_per_part, UInt shader_range) noexcept {
               set_block_size(256u);
-              set_warp_size(32u);
               Shared<uint> local_hist{max_fused_shader_range};
               const auto tid = thread_x();
               $if(tid < shader_range) { local_hist[tid] = 0u; };
@@ -461,59 +472,150 @@ public:
               };
             };
 
-        Kernel1D fused_prefix_kernel = [](BufferUInt hist,
-                                          UInt total_buckets) noexcept {
-          set_block_size(256u);
-          set_warp_size(32u);
-          Shared<uint> warp_sums{8u};
-          Shared<uint> running_base{1u};
-          const auto tid = thread_x();
-          const auto warp_id = tid >> 5u;
-          const auto lane_id = tid & 31u;
-          $if(tid == 0u) { running_base[0u] = 0u; };
-          sync_block();
+        // SPIR-V assigns a kernel-argument ByteBuffer a direct buffer bias
+        // alignment of 1, so byte-addressed accesses degrade to unaligned
+        // byte-splitting loads/stores on Vulkan. Keep the vectorized uint4
+        // ByteBuffer kernel on DXIL/CUDA and compile a typed Buffer<uint>
+        // variant with the same scan schedule on SPIR-V.
+        const bool use_byte_prefix = context.device.backend_name() != "vk";
+        std::optional<Kernel1D<luisa::compute::ByteBuffer, luisa::uint>>
+            fused_prefix_kernel_bytes;
+        std::optional<Kernel1D<luisa::compute::Buffer<luisa::uint>, luisa::uint>>
+            fused_prefix_kernel_u32;
+        if (use_byte_prefix) {
+          fused_prefix_kernel_bytes.emplace(
+              [ws, warp_shift, warp_mask, num_warps](
+                  ByteBufferVar hist, UInt total_buckets) noexcept {
+                set_block_size(256u);
+                Shared<uint> warp_sums{2u * num_warps};
+                const auto tid = thread_x();
+                const auto warp_id = tid >> warp_shift;
+                const auto lane_id = tid & warp_mask;
 
-          UInt base = 0u;
-          $while(base < total_buckets) {
-            const auto idx0 = base + tid * 4u;
-            const auto idx1 = idx0 + 1u;
-            const auto idx2 = idx0 + 2u;
-            const auto idx3 = idx0 + 3u;
-            UInt v0 = 0u;
-            UInt v1 = 0u;
-            UInt v2 = 0u;
-            UInt v3 = 0u;
-            $if(idx0 < total_buckets) { v0 = hist.read(idx0); };
-            $if(idx1 < total_buckets) { v1 = hist.read(idx1); };
-            $if(idx2 < total_buckets) { v2 = hist.read(idx2); };
-            $if(idx3 < total_buckets) { v3 = hist.read(idx3); };
-            const auto s1 = v0;
-            const auto s2 = s1 + v1;
-            const auto s3 = s2 + v2;
-            const auto t_sum = s3 + v3;
-            const auto w_prefix = warp_prefix_sum(t_sum);
-            const auto w_total = warp_active_sum(t_sum);
-            $if(lane_id == 0u) { warp_sums[warp_id] = w_total; };
-            sync_block();
-            $if(warp_id == 0u) {
-              UInt ws = 0u;
-              $if(lane_id < 8u) { ws = warp_sums[lane_id]; };
-              const auto wp = warp_prefix_sum(ws);
-              const auto wt = warp_active_sum(ws);
-              const auto prev_base = running_base[0u];
-              $if(lane_id < 8u) { warp_sums[lane_id] = prev_base + wp; };
-              $if(lane_id == 0u) { running_base[0u] = prev_base + wt; };
-            };
-            sync_block();
-            const auto t_base = warp_sums[warp_id] + w_prefix;
-            $if(idx0 < total_buckets) { hist.write(idx0, t_base); };
-            $if(idx1 < total_buckets) { hist.write(idx1, t_base + s1); };
-            $if(idx2 < total_buckets) { hist.write(idx2, t_base + s2); };
-            $if(idx3 < total_buckets) { hist.write(idx3, t_base + s3); };
-            sync_block();
-            base += 1024u;
-          };
-        };
+                UInt base = 0u;
+                UInt iter = 0u;
+                UInt running_base = 0u;
+                $while(base < total_buckets) {
+                  const auto buf_off = (iter & 1u) * num_warps;
+                  const auto idx0 = base + tid * 4u;
+                  const auto idx1 = idx0 + 1u;
+                  const auto idx2 = idx0 + 2u;
+                  const auto idx3 = idx0 + 3u;
+                  UInt v0 = 0u;
+                  UInt v1 = 0u;
+                  UInt v2 = 0u;
+                  UInt v3 = 0u;
+                  $if(idx0 + 4u <= total_buckets) {
+                    const auto packed = hist.read<uint4>(idx0 * 4u);
+                    v0 = packed.x;
+                    v1 = packed.y;
+                    v2 = packed.z;
+                    v3 = packed.w;
+                  }
+                  $else {
+                    $if(idx0 < total_buckets) { v0 = hist.read<uint>(idx0 * 4u); };
+                    $if(idx1 < total_buckets) { v1 = hist.read<uint>(idx1 * 4u); };
+                    $if(idx2 < total_buckets) { v2 = hist.read<uint>(idx2 * 4u); };
+                    $if(idx3 < total_buckets) { v3 = hist.read<uint>(idx3 * 4u); };
+                  };
+                  const auto s1 = v0;
+                  const auto s2 = s1 + v1;
+                  const auto s3 = s2 + v2;
+                  const auto t_sum = s3 + v3;
+                  const auto w_prefix = warp_prefix_sum(t_sum);
+                  $if(lane_id == ws - 1u) {
+                    warp_sums[buf_off + warp_id] = w_prefix + t_sum;
+                  };
+                  sync_block();
+                  $if(warp_id == 0u) {
+                    UInt ws_val = 0u;
+                    $if(lane_id < num_warps) {
+                      ws_val = warp_sums[buf_off + lane_id];
+                    };
+                    const auto wp = warp_prefix_sum(ws_val);
+                    $if(lane_id < num_warps) {
+                      warp_sums[buf_off + lane_id] = running_base + wp;
+                    };
+                    const auto block_total =
+                        warp_read_lane(wp + ws_val, num_warps - 1u);
+                    running_base += block_total;
+                  };
+                  sync_block();
+                  const auto t_base = warp_sums[buf_off + warp_id] + w_prefix;
+                  $if(idx0 + 4u <= total_buckets) {
+                    hist.write(idx0 * 4u, make_uint4(t_base, t_base + s1,
+                                                     t_base + s2, t_base + s3));
+                  }
+                  $else {
+                    $if(idx0 < total_buckets) { hist.write(idx0 * 4u, t_base); };
+                    $if(idx1 < total_buckets) { hist.write(idx1 * 4u, t_base + s1); };
+                    $if(idx2 < total_buckets) { hist.write(idx2 * 4u, t_base + s2); };
+                    $if(idx3 < total_buckets) { hist.write(idx3 * 4u, t_base + s3); };
+                  };
+                  iter += 1u;
+                  base += 1024u;
+                };
+              });
+        } else {
+          fused_prefix_kernel_u32.emplace(
+              [ws, warp_shift, warp_mask, num_warps](
+                  BufferUInt hist, UInt total_buckets) noexcept {
+                set_block_size(256u);
+                Shared<uint> warp_sums{2u * num_warps};
+                const auto tid = thread_x();
+                const auto warp_id = tid >> warp_shift;
+                const auto lane_id = tid & warp_mask;
+
+                UInt base = 0u;
+                UInt iter = 0u;
+                UInt running_base = 0u;
+                $while(base < total_buckets) {
+                  const auto buf_off = (iter & 1u) * num_warps;
+                  const auto idx0 = base + tid * 4u;
+                  const auto idx1 = idx0 + 1u;
+                  const auto idx2 = idx0 + 2u;
+                  const auto idx3 = idx0 + 3u;
+                  UInt v0 = 0u;
+                  UInt v1 = 0u;
+                  UInt v2 = 0u;
+                  UInt v3 = 0u;
+                  $if(idx0 < total_buckets) { v0 = hist.read(idx0); };
+                  $if(idx1 < total_buckets) { v1 = hist.read(idx1); };
+                  $if(idx2 < total_buckets) { v2 = hist.read(idx2); };
+                  $if(idx3 < total_buckets) { v3 = hist.read(idx3); };
+                  const auto s1 = v0;
+                  const auto s2 = s1 + v1;
+                  const auto s3 = s2 + v2;
+                  const auto t_sum = s3 + v3;
+                  const auto w_prefix = warp_prefix_sum(t_sum);
+                  $if(lane_id == ws - 1u) {
+                    warp_sums[buf_off + warp_id] = w_prefix + t_sum;
+                  };
+                  sync_block();
+                  $if(warp_id == 0u) {
+                    UInt ws_val = 0u;
+                    $if(lane_id < num_warps) {
+                      ws_val = warp_sums[buf_off + lane_id];
+                    };
+                    const auto wp = warp_prefix_sum(ws_val);
+                    $if(lane_id < num_warps) {
+                      warp_sums[buf_off + lane_id] = running_base + wp;
+                    };
+                    const auto block_total =
+                        warp_read_lane(wp + ws_val, num_warps - 1u);
+                    running_base += block_total;
+                  };
+                  sync_block();
+                  const auto t_base = warp_sums[buf_off + warp_id] + w_prefix;
+                  $if(idx0 < total_buckets) { hist.write(idx0, t_base); };
+                  $if(idx1 < total_buckets) { hist.write(idx1, t_base + s1); };
+                  $if(idx2 < total_buckets) { hist.write(idx2, t_base + s2); };
+                  $if(idx3 < total_buckets) { hist.write(idx3, t_base + s3); };
+                  iter += 1u;
+                  base += 1024u;
+                };
+              });
+        }
 
         Kernel1D fused_scatter_kernel =
             [read_shader, layout = context.frame_layout,
@@ -523,7 +625,6 @@ public:
                 UInt scan_count, UInt partition_eff,
                 UInt subblocks_per_part, UInt shader_range) noexcept {
               set_block_size(256u);
-              set_warp_size(32u);
               Shared<uint> local_offsets{max_fused_shader_range};
               const auto tid = thread_x();
               const auto b = block_x();
@@ -599,8 +700,16 @@ public:
         if (fused_bucket_kernel.function()->name().empty()) {
           fused_bucket_kernel.function()->set_name("surface_sort_fused_bucket");
         }
-        if (fused_prefix_kernel.function()->name().empty()) {
-          fused_prefix_kernel.function()->set_name("surface_sort_fused_prefix");
+        if (fused_prefix_kernel_bytes.has_value()) {
+          if (fused_prefix_kernel_bytes->function()->name().empty()) {
+            fused_prefix_kernel_bytes->function()->set_name(
+                "surface_sort_fused_prefix");
+          }
+        } else if (fused_prefix_kernel_u32.has_value()) {
+          if (fused_prefix_kernel_u32->function()->name().empty()) {
+            fused_prefix_kernel_u32->function()->set_name(
+                "surface_sort_fused_prefix");
+          }
         }
         if (fused_scatter_kernel.function()->name().empty()) {
           fused_scatter_kernel.function()->set_name("surface_sort_fused_scatter");
@@ -618,10 +727,17 @@ public:
                                          "surface_sort_fused_bucket"));
               break;
             case 1u:
-              compiled->prefix = context.device.compile(
-                  fused_prefix_kernel,
-                  with_cost_model_option(context.device, context.shader_option,
-                                         "surface_sort_fused_prefix"));
+              if (fused_prefix_kernel_bytes.has_value()) {
+                compiled->prefix_bytes = context.device.compile(
+                    *fused_prefix_kernel_bytes,
+                    with_cost_model_option(context.device, context.shader_option,
+                                           "surface_sort_fused_prefix"));
+              } else {
+                compiled->prefix_u32 = context.device.compile(
+                    *fused_prefix_kernel_u32,
+                    with_cost_model_option(context.device, context.shader_option,
+                                           "surface_sort_fused_prefix"));
+              }
               break;
             case 2u:
               compiled->scatter = context.device.compile(
@@ -640,7 +756,11 @@ public:
         compiled->single_block_sort.set_name(
             "psycles_fused_surface_single_block_sort");
         compiled->bucket.set_name("psycles_fused_surface_bucket");
-        compiled->prefix.set_name("psycles_fused_surface_prefix");
+        if (compiled->prefix_bytes.has_value()) {
+          compiled->prefix_bytes->set_name("psycles_fused_surface_prefix");
+        } else {
+          compiled->prefix_u32->set_name("psycles_fused_surface_prefix");
+        }
         compiled->scatter.set_name("psycles_fused_surface_scatter");
         _fused_shaders = compiled;
         if (shader_cache != nullptr && cache_key.has_value()) {
@@ -722,6 +842,7 @@ public:
     using namespace luisa::compute;
     const auto buckets = _composite_range;
     Kernel1D clear_kernel = [](BufferUInt hist, UInt n) noexcept {
+      set_block_size(256u);
       $if(dispatch_x() < n) { hist.write(dispatch_x(), 0u); };
     };
     Kernel1D hist_kernel =
@@ -730,7 +851,6 @@ public:
             BufferUInt global_hist, UInt count, UInt capacity, UInt range_arg,
             UInt partition_arg) noexcept {
           set_block_size(128u);
-          set_warp_size(32u);
           const auto slot = dispatch_x();
           $if(slot >= count) { $return(); };
           auto k =
@@ -743,7 +863,6 @@ public:
         [](BufferUInt indices_in, BufferUInt keys_in, BufferUInt indices_out,
            BufferUInt global_offsets, UInt count) noexcept {
           set_block_size(128u);
-          set_warp_size(32u);
           const auto slot = dispatch_x();
           $if(slot >= count) { $return(); };
           const auto k = keys_in.read(slot);
@@ -870,10 +989,18 @@ public:
                       context.frame_buffer, _bucket_hist.view(),
                       context.frame_capacity, context.source_queue_token,
                       scan_count, partition_eff, subblocks, _range)
-                      .dispatch(total_blocks * 256u)
-               << _fused_shaders->prefix(_bucket_hist.view(), total_buckets)
-                      .dispatch(256u)
-               << _fused_shaders->scatter(
+                      .dispatch(total_blocks * 256u);
+          if (_fused_shaders->prefix_bytes.has_value()) {
+            cmds << (*_fused_shaders->prefix_bytes)(
+                        luisa::compute::ByteBufferView{_bucket_hist.view()},
+                        total_buckets)
+                        .dispatch(256u);
+          } else {
+            cmds << (*_fused_shaders->prefix_u32)(
+                        _bucket_hist.view(), total_buckets)
+                        .dispatch(256u);
+          }
+          cmds << _fused_shaders->scatter(
                       context.frame_buffer, _bucket_hist.view(), out_indices,
                       context.frame_capacity, context.source_queue_token,
                       scan_count, partition_eff, subblocks, _range)
@@ -905,9 +1032,16 @@ public:
                                     _keys[0].view(), hist_view,
                                     context.frame_count, context.frame_capacity,
                                     _range, _partition)
-                    .dispatch(context.frame_count)
-             << _fused_shaders->prefix(hist_view, _composite_range).dispatch(256u)
-             << _bucket_scatter_shader(context.frame_indices, _keys[0].view(),
+                    .dispatch(context.frame_count);
+        if (_fused_shaders->prefix_bytes.has_value()) {
+          cmds << (*_fused_shaders->prefix_bytes)(
+                      luisa::compute::ByteBufferView{hist_view}, _composite_range)
+                      .dispatch(256u);
+        } else {
+          cmds << (*_fused_shaders->prefix_u32)(hist_view, _composite_range)
+                      .dispatch(256u);
+        }
+        cmds << _bucket_scatter_shader(context.frame_indices, _keys[0].view(),
                                        out_indices, hist_view,
                                        context.frame_count)
                     .dispatch(context.frame_count);
@@ -967,6 +1101,7 @@ public:
     _snapshot = context.device.create_buffer<luisa::uint2>(context.frame_capacity);
     Kernel1D read = [this](BufferUInt ids, ByteBufferVar frames, BufferVar<luisa::uint2> out,
                             UInt count, UInt capacity) {
+      set_block_size(256u);
       const auto i = dispatch_x();
       $if(i < count) {
         const auto slot = ids.read(i);

@@ -397,7 +397,7 @@ static_assert(bc_div_formulas_exact());
 }
 
 void stage_block_rgba_dsl(
-    const BufferVar<luisa::uint> &in_tiles,
+    const ByteBufferVar &in_tiles,
     Shared<luisa::uint> &sh_rgba,
     const UInt &tid,
     luisa::uint stride,
@@ -406,12 +406,15 @@ void stage_block_rgba_dsl(
     const UInt &base_x,
     const UInt &base_y) noexcept {
   $for(py, 4u) {
+    // P and base_x are multiples of 4, so `row` is a multiple of 4 and
+    // `row * 4u` is a 16-byte-aligned byte offset for one 128-bit load.
     const UInt row = tile_base + (base_y + py) * P + base_x;
+    const auto row_px = in_tiles.read<luisa::uint4>(row * 4u);
     const UInt dst = (py << 2u) * stride + tid;
-    sh_rgba[dst + 0u * stride] = in_tiles.read(row + 0u);
-    sh_rgba[dst + 1u * stride] = in_tiles.read(row + 1u);
-    sh_rgba[dst + 2u * stride] = in_tiles.read(row + 2u);
-    sh_rgba[dst + 3u * stride] = in_tiles.read(row + 3u);
+    sh_rgba[dst + 0u * stride] = row_px.x;
+    sh_rgba[dst + 1u * stride] = row_px.y;
+    sh_rgba[dst + 2u * stride] = row_px.z;
+    sh_rgba[dst + 3u * stride] = row_px.w;
   };
 }
 
@@ -573,7 +576,7 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
     return;
   }
   _bc1_shader = _device.compile<1>(
-      [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
@@ -586,8 +589,7 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
                              tile_base, base_x, base_y);
         const UInt2 blk =
             encode_bc1_rgb_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize);
-        out_blocks.write(gid * 2u + 0u, blk.x);
-        out_blocks.write(gid * 2u + 1u, blk.y);
+        out_blocks.write(gid * 8u, make_uint2(blk.x, blk.y));
       },
       make_cost_model_option(_device, "vt_gpu_bc1"));
   _has_bc1_shader = true;
@@ -598,7 +600,7 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
     return;
   }
   _bc3_shader = _device.compile<1>(
-      [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
@@ -613,10 +615,9 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
             encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 24u);
         const UInt2 rgb_blk =
             encode_bc1_rgb_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize);
-        out_blocks.write(gid * 4u + 0u, a_blk.x);
-        out_blocks.write(gid * 4u + 1u, a_blk.y);
-        out_blocks.write(gid * 4u + 2u, rgb_blk.x);
-        out_blocks.write(gid * 4u + 3u, rgb_blk.y);
+        out_blocks.write(
+            gid * 16u,
+            make_uint4(a_blk.x, a_blk.y, rgb_blk.x, rgb_blk.y));
       },
       make_cost_model_option(_device, "vt_gpu_bc3"));
   _has_bc3_shader = true;
@@ -627,7 +628,7 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
     return;
   }
   _bc4_shader = _device.compile<1>(
-      [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBc4BlockSize, 1u, 1u);
         Shared<luisa::uint> sh_rgba{16u * kBc4BlockSize};
@@ -640,8 +641,7 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
                              tile_base, base_x, base_y);
         const UInt2 blk =
             encode_bc4_channel_dsl(sh_rgba, tid, kBc4BlockSize, 0u);
-        out_blocks.write(gid * 2u + 0u, blk.x);
-        out_blocks.write(gid * 2u + 1u, blk.y);
+        out_blocks.write(gid * 8u, make_uint2(blk.x, blk.y));
       },
       make_cost_model_option(_device, "vt_gpu_bc4"));
   _has_bc4_shader = true;
@@ -652,7 +652,7 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
     return;
   }
   _bc5_shader = _device.compile<1>(
-      [](BufferVar<luisa::uint> in_tiles, BufferVar<luisa::uint> out_blocks,
+      [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
          UInt P, UInt total_blocks, UInt /*quality*/) noexcept {
         set_block_size(kBcLdrHeavyBlockSize, 1u, 1u);
         Shared<luisa::uint> sh_rgba{16u * kBcLdrHeavyBlockSize};
@@ -669,10 +669,9 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
             encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 0u);
         const UInt2 blk1 =
             encode_bc4_channel_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize, 24u);
-        out_blocks.write(gid * 4u + 0u, blk0.x);
-        out_blocks.write(gid * 4u + 1u, blk0.y);
-        out_blocks.write(gid * 4u + 2u, blk1.x);
-        out_blocks.write(gid * 4u + 3u, blk1.y);
+        out_blocks.write(
+            gid * 16u,
+            make_uint4(blk0.x, blk0.y, blk1.x, blk1.y));
       },
       make_cost_model_option(_device, "vt_gpu_bc5"));
   _has_bc5_shader = true;
@@ -926,7 +925,8 @@ bool VtGpuBcCompressor::compress_group_dsl_locked(
     _compute_stream
         << _dsl_buffers.ldr_in_u32.view(0u, in_u32_count)
                .copy_from(_host_in_u32.data())
-        << shader(_dsl_buffers.ldr_in_u32, _dsl_buffers.out_blocks_u32, P,
+        << shader(ByteBufferView{_dsl_buffers.ldr_in_u32},
+                  ByteBufferView{_dsl_buffers.out_blocks_u32}, P,
                   total_blocks, static_cast<luisa::uint>(_quality))
                .dispatch(total_blocks)
         << _dsl_buffers.out_blocks_u32
@@ -1032,7 +1032,8 @@ bool VtGpuBcCompressor::compress_group_dsl_locked(
     _compute_stream
         << _dsl_buffers.bc6h_in_u2.view(0u, in_u2_count)
                .copy_from(_host_in_u2.data())
-        << _bc6h_shader(_dsl_buffers.bc6h_in_u2, _dsl_buffers.out_blocks_u32, P,
+        << _bc6h_shader(ByteBufferView{_dsl_buffers.bc6h_in_u2},
+                        ByteBufferView{_dsl_buffers.out_blocks_u32}, P,
                         total_blocks, static_cast<luisa::uint>(_quality))
                .dispatch(total_blocks)
         << _dsl_buffers.out_blocks_u32

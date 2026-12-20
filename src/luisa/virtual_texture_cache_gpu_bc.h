@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <luisa/runtime/buffer.h>
+#include <luisa/runtime/byte_buffer.h>
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/image.h>
 #include <luisa/runtime/shader.h>
@@ -62,15 +63,15 @@ struct VtGpuBcTileJob {
 };
 
 using VtGpuBcBlockShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<luisa::uint>,
+    luisa::compute::ByteBuffer,
+    luisa::compute::ByteBuffer,
     luisa::uint,
     luisa::uint,
     luisa::uint>;
 
 using VtGpuBc6hBlockShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::uint2>,
-    luisa::compute::Buffer<luisa::uint>,
+    luisa::compute::ByteBuffer,
+    luisa::compute::ByteBuffer,
     luisa::uint,
     luisa::uint,
     luisa::uint>;

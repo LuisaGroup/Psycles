@@ -26,6 +26,7 @@
 #include <mutex>
 #include <sstream>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace psycles::luisa_backend::detail {
@@ -210,32 +211,38 @@ void clear_linear_buffer(const Buffer &buffer,
   };
 }
 
-[[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
-compile_film_pass_accessor(luisa::compute::Device &device,
-                           bool enable_cache) {
-  Kernel1D verify_kernel =
-      [](BufferUInt sample_count,
-         BufferUInt mismatch_flag,
-         UInt count,
-         UInt expected_samples) noexcept {
-        set_block_size(256u);
-        const auto i = dispatch_x();
-        $if (i >= count) {
-          $return();
-        };
-        $if (sample_count.read(i) != expected_samples) {
-          mismatch_flag.atomic(0u).fetch_or(1u);
-        };
-      };
+// D3D12 caps one dimension of a 1D compute grid at 65,535 thread groups.
+// Grid-stride kernels clamp their 1D dispatch to 65,535 * 256 threads and
+// receive the unclamped element count as a uniform argument.
+constexpr std::size_t max_1d_dispatch_threads = 65535u * 256u;
 
-  Kernel1D resolve_kernel =
+template<bool UseByteBuffer>
+[[nodiscard]] auto make_film_resolve_kernel() {
+  using ResolvedOutProto = std::conditional_t<
+      UseByteBuffer, luisa::compute::ByteBuffer, Buffer<float>>;
+  using ResolvedOutVar = std::conditional_t<
+      UseByteBuffer, luisa::compute::ByteBufferVar, BufferFloat>;
+  using ResolveKernel = Kernel1D<
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::uint>,
+      ResolvedOutProto,
+      std::uint32_t,
+      std::uint32_t,
+      std::uint32_t,
+      std::uint32_t,
+      float>;
+  ResolveKernel resolve_kernel =
       [](BufferFloat4 combined,
          BufferFloat4 normal,
          BufferFloat4 albedo,
          BufferFloat4 light_passes,
          BufferFloat4 diagnostic_aovs,
          BufferUInt sample_count,
-         BufferFloat resolved_out,
+         ResolvedOutVar resolved_out,
          UInt first_pixel,
          UInt count,
          UInt pass_kind,
@@ -249,177 +256,290 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         // 256 * 4 floats = 4 KiB of shared memory (no occupancy impact).
         luisa::compute::Shared<float> stage_out{block_size * 3u};
         const auto tx = luisa::compute::thread_x();
-        const auto block_base = luisa::compute::block_x() * block_size;
-        const auto local = dispatch_x();
-        // Block-uniform predicate: block index, grid extent, channel count
-        // and element count are identical for all 256 threads, so every
-        // thread takes the same branch and sync_block() is deadlock-free.
-        const Bool full_block =
-            (block_base + block_size) <= luisa::compute::dispatch_size().x;
+        const auto grid_stride = luisa::compute::dispatch_size_x();
+        // Block-uniform predicates: block index, grid extent, channel count
+        // and element count are identical for every thread of the block.
+        // Luisa's entry bounds guard exits threads with
+        // dispatch_x() >= dispatch_size_x() before the kernel body, so a
+        // partial block can have fewer than `block_size` live threads; only
+        // blocks whose threads are all alive may enter sync_block().
+        const Bool block_all_alive =
+            (luisa::compute::block_x() * block_size + block_size) <= grid_stride;
+        UInt block_base = luisa::compute::block_x() * block_size;
+        // Grid-stride loop over blocks so a 1D dispatch clamped to
+        // 65,535 * 256 threads still resolves every pixel.
+        $while (block_base < count) {
+          const auto local = block_base + tx;
 
-        auto value = def(make_float4(0.0f));
-        $if (local < count) {
-          const auto i = first_pixel + local;
-          const auto samples = sample_count.read(i);
-          const auto denominator = cast<float>(max(samples, 1u));
-          const auto inv_denominator = 1.0f / denominator;
-          const auto exposure_scale = exposure * inv_denominator;
-          const auto light_pass_base = i * light_pass_buffer_count;
-          const auto read_light_pass =
-              [&](LightPassBuffer kind) noexcept -> Float4 {
-            return light_passes.read(light_pass_base + light_pass_index(kind));
-          };
-          const auto divided_light_pass =
-              [&](LightPassBuffer kind, const Float4 &color) noexcept -> Float4 {
-            const auto divided =
-                safe_divide_even_color_device(read_light_pass(kind), color) *
-                exposure;
-            return make_float4(divided, 1.0f);
+          auto value = def(make_float4(0.0f));
+          $if (local < count) {
+            const auto i = first_pixel + local;
+            const auto samples = sample_count.read(i);
+            const auto denominator = cast<float>(max(samples, 1u));
+            const auto inv_denominator = 1.0f / denominator;
+            const auto exposure_scale = exposure * inv_denominator;
+            const auto light_pass_base = i * light_pass_buffer_count;
+            const auto read_light_pass =
+                [&](LightPassBuffer kind) noexcept -> Float4 {
+              return light_passes.read(light_pass_base + light_pass_index(kind));
+            };
+            const auto divided_light_pass =
+                [&](LightPassBuffer kind, const Float4 &color) noexcept -> Float4 {
+              const auto divided =
+                  safe_divide_even_color_device(read_light_pass(kind), color) *
+                  exposure;
+              return make_float4(divided, 1.0f);
+            };
+
+            $switch (pass_kind) {
+              $case (static_cast<std::uint32_t>(PassKind::combined)) {
+                const auto c = combined.read(i);
+                value = make_float4(
+                    c.xyz() * exposure_scale,
+                    clamp(1.0f - c.w * inv_denominator, 0.0f, 1.0f));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::normal)) {
+                value = normal.read(i) * inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::denoising_normal)) {
+                value = normal.read(i) * inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::albedo)) {
+                value = albedo.read(i) * inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::denoising_albedo)) {
+                value = albedo.read(i) * inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::glossy_color)) {
+                value = read_light_pass(LightPassBuffer::glossy_color) *
+                        inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::transmission_color)) {
+                value = read_light_pass(LightPassBuffer::transmission_color) *
+                        inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::emission)) {
+                value = read_light_pass(LightPassBuffer::emission) * exposure_scale;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::environment)) {
+                value =
+                    read_light_pass(LightPassBuffer::environment) * exposure_scale;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::diffuse_direct)) {
+                value = divided_light_pass(LightPassBuffer::diffuse_direct,
+                                           albedo.read(i));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::diffuse_indirect)) {
+                value = divided_light_pass(LightPassBuffer::diffuse_indirect,
+                                           albedo.read(i));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::glossy_direct)) {
+                value = divided_light_pass(
+                    LightPassBuffer::glossy_direct,
+                    read_light_pass(LightPassBuffer::glossy_color));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::glossy_indirect)) {
+                value = divided_light_pass(
+                    LightPassBuffer::glossy_indirect,
+                    read_light_pass(LightPassBuffer::glossy_color));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::transmission_direct)) {
+                value = divided_light_pass(
+                    LightPassBuffer::transmission_direct,
+                    read_light_pass(LightPassBuffer::transmission_color));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::transmission_indirect)) {
+                value = divided_light_pass(
+                    LightPassBuffer::transmission_indirect,
+                    read_light_pass(LightPassBuffer::transmission_color));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::volume_direct)) {
+                value = read_light_pass(LightPassBuffer::volume_direct) *
+                        exposure_scale;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::volume_indirect)) {
+                value = read_light_pass(LightPassBuffer::volume_indirect) *
+                        exposure_scale;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::sample_count)) {
+                value = make_float4(cast<float>(samples));
+              };
+              $case (static_cast<std::uint32_t>(PassKind::depth)) {
+                Float z;
+                if (optional_light_passes()) {
+                  // Resolve uses a window-global index, including chunked reads.
+                  // Select both indices before fetching to avoid speculative OOB.
+                  const auto packed = diagnostic_aovs.size() <= combined.size();
+                  const auto slot = select(i * 2u, i >> 2u, packed);
+                  z = diagnostic_aovs.read(slot)[select(3u, i & 3u, packed)];
+                } else {
+                  z = diagnostic_aovs.read(i * 2u).w;
+                }
+                value = make_float4(select(z, 1.0e10f, z == 0.0f), 0.0f, 0.0f, 0.0f);
+              };
+              $case (static_cast<std::uint32_t>(PassKind::geometric_normal)) {
+                value = make_float4(diagnostic_aovs.read(i * 2u).xyz() * inv_denominator, 1.0f);
+              };
+              $case (static_cast<std::uint32_t>(PassKind::object_id)) {
+                value = diagnostic_aovs.read(i * 2u + 1u) * inv_denominator;
+              };
+              $default {};
+            };
           };
 
-          $switch (pass_kind) {
-            $case (static_cast<std::uint32_t>(PassKind::combined)) {
-              const auto c = combined.read(i);
-              value = make_float4(
-                  c.xyz() * exposure_scale,
-                  clamp(1.0f - c.w * inv_denominator, 0.0f, 1.0f));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::normal)) {
-              value = normal.read(i) * inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::denoising_normal)) {
-              value = normal.read(i) * inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::albedo)) {
-              value = albedo.read(i) * inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::denoising_albedo)) {
-              value = albedo.read(i) * inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::glossy_color)) {
-              value = read_light_pass(LightPassBuffer::glossy_color) *
-                      inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::transmission_color)) {
-              value = read_light_pass(LightPassBuffer::transmission_color) *
-                      inv_denominator;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::emission)) {
-              value = read_light_pass(LightPassBuffer::emission) * exposure_scale;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::environment)) {
-              value =
-                  read_light_pass(LightPassBuffer::environment) * exposure_scale;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::diffuse_direct)) {
-              value = divided_light_pass(LightPassBuffer::diffuse_direct,
-                                         albedo.read(i));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::diffuse_indirect)) {
-              value = divided_light_pass(LightPassBuffer::diffuse_indirect,
-                                         albedo.read(i));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::glossy_direct)) {
-              value = divided_light_pass(
-                  LightPassBuffer::glossy_direct,
-                  read_light_pass(LightPassBuffer::glossy_color));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::glossy_indirect)) {
-              value = divided_light_pass(
-                  LightPassBuffer::glossy_indirect,
-                  read_light_pass(LightPassBuffer::glossy_color));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::transmission_direct)) {
-              value = divided_light_pass(
-                  LightPassBuffer::transmission_direct,
-                  read_light_pass(LightPassBuffer::transmission_color));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::transmission_indirect)) {
-              value = divided_light_pass(
-                  LightPassBuffer::transmission_indirect,
-                  read_light_pass(LightPassBuffer::transmission_color));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::volume_direct)) {
-              value = read_light_pass(LightPassBuffer::volume_direct) *
-                      exposure_scale;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::volume_indirect)) {
-              value = read_light_pass(LightPassBuffer::volume_indirect) *
-                      exposure_scale;
-            };
-            $case (static_cast<std::uint32_t>(PassKind::sample_count)) {
-              value = make_float4(cast<float>(samples));
-            };
-            $case (static_cast<std::uint32_t>(PassKind::depth)) {
-              Float z;
-              if (optional_light_passes()) {
-                // Resolve uses a window-global index, including chunked reads.
-                // Select both indices before fetching to avoid speculative OOB.
-                const auto packed = diagnostic_aovs.size() <= combined.size();
-                const auto slot = select(i * 2u, i >> 2u, packed);
-                z = diagnostic_aovs.read(slot)[select(3u, i & 3u, packed)];
-              } else {
-                z = diagnostic_aovs.read(i * 2u).w;
-              }
-              value = make_float4(select(z, 1.0e10f, z == 0.0f), 0.0f, 0.0f, 0.0f);
-            };
-            $case (static_cast<std::uint32_t>(PassKind::geometric_normal)) {
-              value = make_float4(diagnostic_aovs.read(i * 2u).xyz() * inv_denominator, 1.0f);
-            };
-            $case (static_cast<std::uint32_t>(PassKind::object_id)) {
-              value = diagnostic_aovs.read(i * 2u + 1u) * inv_denominator;
-            };
-            $default {};
-          };
-        };
-
-        // Stage 3-channel (RGB) outputs through shared memory so each warp
-        // emits 3 coalesced 128-byte stores instead of uncoalesced 96-bit AoS
-        // writes (gcd(3, 32) == 1 -> zero bank conflicts). 4-channel passes
-        // keep direct 16-byte-aligned stores, avoiding 4-way SMEM bank
-        // conflicts and barrier overhead.
-        $if (full_block & (channels == 3u) &
-             ((block_base + block_size) <= count)) {
+          // Stage 3-channel (RGB) outputs through shared memory so each warp
+          // emits 3 coalesced 128-byte stores instead of uncoalesced 96-bit AoS
+          // writes (gcd(3, 32) == 1 -> zero bank conflicts). 4-channel passes
+          // keep direct 16-byte-aligned 128-bit stores, avoiding 4-way SMEM
+          // bank conflicts and barrier overhead.
+          $if (block_all_alive & (channels == 3u) &
+               ((block_base + block_size) <= count)) {
             stage_out.write(tx * 3u + 0u, value.x);
             stage_out.write(tx * 3u + 1u, value.y);
             stage_out.write(tx * 3u + 2u, value.z);
             luisa::compute::sync_block();
-            resolved_out.write(block_base * 3u + 0u * block_size + tx,
-                               stage_out.read(0u * block_size + tx));
-            resolved_out.write(block_base * 3u + 1u * block_size + tx,
-                               stage_out.read(1u * block_size + tx));
-            resolved_out.write(block_base * 3u + 2u * block_size + tx,
-                               stage_out.read(2u * block_size + tx));
-        } $else {
-          // Partial tail blocks and 1-channel / arbitrary-channel passes keep
-          // the direct scalar stores.
-          $if (local < count) {
-            const auto dst = local * channels;
-            $if (channels == 4u) {
-              resolved_out.write(dst + 0u, value.x);
-              resolved_out.write(dst + 1u, value.y);
-              resolved_out.write(dst + 2u, value.z);
-              resolved_out.write(dst + 3u, value.w);
-            } $elif (channels == 3u) {
-              resolved_out.write(dst + 0u, value.x);
-              resolved_out.write(dst + 1u, value.y);
-              resolved_out.write(dst + 2u, value.z);
-            } $elif (channels == 1u) {
-              resolved_out.write(dst + 0u, value.x);
-            } $else {
-              $for (channel, channels) {
-                const auto component = select(
-                    select(select(value.w, value.z, channel == 2u),
-                           value.y,
-                           channel == 1u),
-                    value.x,
-                    channel == 0u);
-                resolved_out.write(dst + channel, component);
+            if constexpr (UseByteBuffer) {
+              resolved_out.write(
+                  (block_base * 3u + 0u * block_size + tx) * 4u,
+                  stage_out.read(0u * block_size + tx));
+              resolved_out.write(
+                  (block_base * 3u + 1u * block_size + tx) * 4u,
+                  stage_out.read(1u * block_size + tx));
+              resolved_out.write(
+                  (block_base * 3u + 2u * block_size + tx) * 4u,
+                  stage_out.read(2u * block_size + tx));
+            } else {
+              resolved_out.write(
+                  block_base * 3u + 0u * block_size + tx,
+                  stage_out.read(0u * block_size + tx));
+              resolved_out.write(
+                  block_base * 3u + 1u * block_size + tx,
+                  stage_out.read(1u * block_size + tx));
+              resolved_out.write(
+                  block_base * 3u + 2u * block_size + tx,
+                  stage_out.read(2u * block_size + tx));
+            };
+            // Keep the next grid-stride iteration from overwriting stage_out
+            // before every warp has finished reading it.
+            $if (count - block_base > grid_stride) {
+              luisa::compute::sync_block();
+            };
+          } $else {
+            // Partial tail blocks and 1-channel / arbitrary-channel passes keep
+            // the direct scalar stores.
+            $if (local < count) {
+              if constexpr (UseByteBuffer) {
+                $if (channels == 4u) {
+                  // Single 16-byte-aligned float4 store (STG.128).
+                  resolved_out.write(local * 16u, value);
+                } $elif (channels == 3u) {
+                  const auto dst_bytes = local * 12u;
+                  resolved_out.write(dst_bytes + 0u, value.x);
+                  resolved_out.write(dst_bytes + 4u, value.y);
+                  resolved_out.write(dst_bytes + 8u, value.z);
+                } $elif (channels == 1u) {
+                  resolved_out.write(local * 4u, value.x);
+                } $else {
+                  const auto dst = local * channels;
+                  $for (channel, channels) {
+                    const auto component = select(
+                        select(select(value.w, value.z, channel == 2u),
+                               value.y,
+                               channel == 1u),
+                        value.x,
+                        channel == 0u);
+                    resolved_out.write((dst + channel) * 4u, component);
+                  };
+                };
+              } else {
+                $if (channels == 4u) {
+                  const auto dst4 = local * 4u;
+                  resolved_out.write(dst4 + 0u, value.x);
+                  resolved_out.write(dst4 + 1u, value.y);
+                  resolved_out.write(dst4 + 2u, value.z);
+                  resolved_out.write(dst4 + 3u, value.w);
+                } $elif (channels == 3u) {
+                  const auto dst = local * channels;
+                  resolved_out.write(dst + 0u, value.x);
+                  resolved_out.write(dst + 1u, value.y);
+                  resolved_out.write(dst + 2u, value.z);
+                } $elif (channels == 1u) {
+                  const auto dst = local * channels;
+                  resolved_out.write(dst, value.x);
+                } $else {
+                  const auto dst = local * channels;
+                  $for (channel, channels) {
+                    const auto component = select(
+                        select(select(value.w, value.z, channel == 2u),
+                               value.y,
+                               channel == 1u),
+                        value.x,
+                        channel == 0u);
+                    resolved_out.write(dst + channel, component);
+                  };
+                };
               };
             };
           };
+
+          // Compare the remaining distance before adding to avoid wraparound.
+          $if (count - block_base <= grid_stride) { $break; };
+          block_base += grid_stride;
         };
       };
+  return resolve_kernel;
+}
+
+[[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
+compile_film_pass_accessor(luisa::compute::Device &device,
+                           bool enable_cache) {
+  const bool has_warp = device.compute_warp_size() > 1u;
+  Kernel1D verify_kernel =
+      [has_warp](BufferUInt sample_count,
+                 BufferUInt mismatch_flag,
+                 UInt count,
+                 UInt expected_samples) noexcept {
+        set_block_size(256u);
+        // Grid-stride linear check so a clamped dispatch still visits every
+        // pixel with consecutive lanes reading consecutive sample counts.
+        UInt i = dispatch_x();
+        const auto stride = luisa::compute::dispatch_size_x();
+        Bool bad = false;
+        $while (i < count) {
+          bad |= (sample_count.read(i) != expected_samples);
+          // Compare the remaining distance before adding to avoid wraparound.
+          $if (count - i <= stride) { $break; };
+          i += stride;
+        };
+        if (has_warp) {
+          // Aggregate across the warp so at most one atomic per warp reports
+          // a mismatch instead of one atomic per failing thread.
+          const auto any_bad = luisa::compute::warp_active_any(bad);
+          $if (any_bad & luisa::compute::warp_is_first_active_lane()) {
+            mismatch_flag.atomic(0u).fetch_or(1u);
+          };
+        } else {
+          $if (bad) {
+            mismatch_flag.atomic(0u).fetch_or(1u);
+          };
+        };
+      };
+
+  std::optional<decltype(make_film_resolve_kernel<false>())>
+      typed_resolve_kernel;
+  std::optional<decltype(make_film_resolve_kernel<true>())>
+      byte_resolve_kernel;
+  if (device.backend_name() == "vk") {
+    typed_resolve_kernel.emplace(make_film_resolve_kernel<false>());
+    if (typed_resolve_kernel->function()->name().empty()) {
+      typed_resolve_kernel->function()->set_name("film_resolve_pass");
+    }
+  } else {
+    byte_resolve_kernel.emplace(make_film_resolve_kernel<true>());
+    if (byte_resolve_kernel->function()->name().empty()) {
+      byte_resolve_kernel->function()->set_name("film_resolve_pass");
+    }
+  }
 
   Kernel1D clear_film_kernel =
       [](BufferFloat4 combined,
@@ -496,9 +616,6 @@ compile_film_pass_accessor(luisa::compute::Device &device,
   if (verify_kernel.function()->name().empty()) {
     verify_kernel.function()->set_name("film_verify_sample_count");
   }
-  if (resolve_kernel.function()->name().empty()) {
-    resolve_kernel.function()->set_name("film_resolve_pass");
-  }
   if (clear_film_kernel.function()->name().empty()) {
     clear_film_kernel.function()->set_name("film_clear");
   }
@@ -509,9 +626,15 @@ compile_film_pass_accessor(luisa::compute::Device &device,
           verify_kernel,
           with_cost_model_option(device, option, "film_verify_sample_count"));
     } else if (stage == 1u) {
-      accessor->resolve_pass = device.compile(
-          resolve_kernel,
-          with_cost_model_option(device, option, "film_resolve_pass"));
+      if (byte_resolve_kernel.has_value()) {
+        accessor->resolve_pass.byte_shader = device.compile(
+            *byte_resolve_kernel,
+            with_cost_model_option(device, option, "film_resolve_pass"));
+      } else {
+        accessor->resolve_pass.typed_shader = device.compile(
+            *typed_resolve_kernel,
+            with_cost_model_option(device, option, "film_resolve_pass"));
+      }
     } else {
       accessor->clear_film = device.compile(
           clear_film_kernel,
@@ -809,7 +932,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                    _sample_mismatch_flag,
                    static_cast<std::uint32_t>(count),
                    _rendered_samples)
-                   .dispatch(count)
+                   .dispatch(std::min<std::size_t>(count, max_1d_dispatch_threads))
             << _sample_mismatch_flag.copy_to(luisa::span{&mismatch, 1u})
             << synchronize();
     if (mismatch != 0u) {
@@ -884,7 +1007,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                            static_cast<std::uint32_t>(pass.kind),
                            channels,
                            exposure)
-                           .dispatch(n);
+                           .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads));
             if (!ring.enqueue_chunk(
                     _stream, slot_view, floats,
                     _resolved_pass_host.data() + first * channels)) {
@@ -913,7 +1036,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        static_cast<std::uint32_t>(pass.kind),
                        channels,
                        exposure)
-                       .dispatch(count);
+                       .dispatch(std::min<std::size_t>(count, max_1d_dispatch_threads));
         downloaded_via_dstorage =
             _scene->dstorage_runtime->download_buffer_floats(
                 _stream, view, floats,
@@ -937,7 +1060,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        static_cast<std::uint32_t>(pass.kind),
                        channels,
                        exposure)
-                       .dispatch(n)
+                       .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads))
                 << _resolved_pass_staging.view(0u, floats)
                        .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
                 << synchronize();

@@ -653,7 +653,7 @@ struct VirtualTextureCache::Impl final {
                            luisa::uint, luisa::uint>
       _upload_byte4_shader;
   luisa::compute::Shader3D<luisa::compute::Image<float>,
-                           luisa::compute::Buffer<luisa::uint>,
+                           luisa::compute::ByteBuffer,
                            luisa::compute::Buffer<luisa::uint4>,
                            luisa::uint, luisa::uint>
       _upload_float4_shader;
@@ -662,7 +662,8 @@ struct VirtualTextureCache::Impl final {
                            luisa::uint>
       _apply_page_table_updates_shader;
   luisa::compute::Shader1D<luisa::compute::Buffer<luisa::uint>,
-                           luisa::compute::Buffer<luisa::uint>, luisa::uint>
+                           luisa::compute::Buffer<luisa::uint>, luisa::uint,
+                           luisa::uint>
       _collect_aux_pairs_shader;
 
   std::optional<SampleCallable> _sample_linear_repeat;

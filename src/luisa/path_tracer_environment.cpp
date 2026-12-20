@@ -243,33 +243,43 @@ build_background_sampling_distribution(
     const auto env_image_ids = data->virtual_texture_cache
         ? world_surface_image_ids(*data) : std::set<contract::ImageId>{};
     TemporaryDirectTextureScope vt_temp_direct_textures{data, stream, env_image_ids};
-    std::vector<Vec3f> radiance;
+    sampling::CyclesBackgroundMapDistribution distribution;
     if (data->background_map_weight > 0.0f) {
-        const auto pixel_count =
-            static_cast<std::size_t>(
-                data->background_map_width) *
-            static_cast<std::size_t>(
-                data->background_map_height);
-        auto radiance_buffer =
-            data->device.create_buffer<luisa::float4>(
-                pixel_count);
-        luisa::vector<luisa::float4> readback(
-            pixel_count);
-
         const auto width = data->background_map_width;
         const auto height = data->background_map_height;
+        const auto pixel_count =
+            static_cast<std::size_t>(width) *
+            static_cast<std::size_t>(height);
+        auto importance_buffer =
+            data->device.create_buffer<float>(
+                pixel_count);
+        luisa::vector<float> readback(pixel_count);
+
         const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
             data->tuning.native_sfu_fast_math};
         const ScopedDeviceFeaturesGuard device_features_guard{
             data->device_features};
         Kernel2D evaluate_importance = [data, width, height](
-            BufferFloat4 output, Var<RenderKernelParameters> parameters) noexcept {
-            set_block_size(8u, 8u, 1u);
+            BufferFloat output, Var<RenderKernelParameters> parameters) noexcept {
+            set_block_size(16u, 16u, 1u);
             const auto coordinate = dispatch_id().xy();
             const auto u = (cast<float>(coordinate.x) + 0.5f) / float(width);
             const auto v = (cast<float>(coordinate.y) + 0.5f) / float(height);
             const auto value = evaluate_background_importance(data, parameters, u, v);
-            output.write(coordinate.y * width + coordinate.x, make_float4(value, 1.0f));
+            const auto fx = select(0.0f, value.x,
+                                   !luisa::compute::dsl::isnan(value.x) &
+                                       !luisa::compute::dsl::isinf(value.x));
+            const auto fy = select(0.0f, value.y,
+                                   !luisa::compute::dsl::isnan(value.y) &
+                                       !luisa::compute::dsl::isinf(value.y));
+            const auto fz = select(0.0f, value.z,
+                                   !luisa::compute::dsl::isnan(value.z) &
+                                       !luisa::compute::dsl::isinf(value.z));
+            const auto avg_abs =
+                (abs(fx) + abs(fy) + abs(fz)) * (1.0f / 3.0f);
+            const auto importance =
+                avg_abs * sin(3.14159265358979323846f * v);
+            output.write(coordinate.y * width + coordinate.x, importance);
         };
 #ifdef PSYCLES_COST_MODEL_ENABLE
         evaluate_importance.function()->set_name("environment_importance_eval");
@@ -281,35 +291,22 @@ build_background_sampling_distribution(
                     data->device, "environment_importance_eval"));
         stream
             << importance_shader(
-                   radiance_buffer, parameters)
+                   importance_buffer, parameters)
                    .dispatch(width, height)
-            << radiance_buffer.copy_to(
+            << importance_buffer.copy_to(
                    luisa::span{readback})
             << synchronize();
 
-        radiance.reserve(readback.size());
-        for (const auto value : readback) {
-            const auto finite_or_zero =
-                [](float component) noexcept {
-                    return std::isfinite(component)
-                               ? component
-                               : 0.0f;
-                };
-            radiance.emplace_back(
-                finite_or_zero(value.x),
-                finite_or_zero(value.y),
-                finite_or_zero(value.z));
-        }
+        distribution = sampling::
+            build_cycles_background_map_distribution_from_importance(
+                std::span<const float>{readback.data(), readback.size()},
+                width, height);
     } else {
-        radiance.emplace_back(1.0f, 1.0f, 1.0f);
+        const Vec3f single_radiance{1.0f, 1.0f, 1.0f};
+        distribution =
+            sampling::build_cycles_background_map_distribution(
+                std::span{&single_radiance, 1u}, 1u, 1u);
     }
-
-    const auto distribution =
-        sampling::
-            build_cycles_background_map_distribution(
-                radiance,
-                data->background_map_weight > 0.0f ? data->background_map_width : 1u,
-                data->background_map_weight > 0.0f ? data->background_map_height : 1u);
     luisa::vector<luisa::float2> conditional;
     conditional.reserve(
         distribution.conditional.size());

@@ -33,4 +33,14 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
                                          std::uint32_t width,
                                          std::uint32_t height);
 
+// Build the same piecewise-constant latitude-longitude distribution from
+// precomputed scalar importance weights
+// `average_absolute(radiance) * sin(theta)`, one per pixel in the same row
+// order. Non-finite and negative weights are sanitized to zero.
+[[nodiscard]] CyclesBackgroundMapDistribution
+build_cycles_background_map_distribution_from_importance(
+    std::span<const float> weighted_importance,
+    std::uint32_t width,
+    std::uint32_t height);
+
 } // namespace psycles::sampling

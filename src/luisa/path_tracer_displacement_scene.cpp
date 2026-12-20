@@ -207,6 +207,12 @@ first_objects_by_geometry(
     return result;
 }
 
+// Direct3D 12 caps compute dispatch groups per dimension at 65535, so the
+// per-vertex displacement evaluation uses a grid-stride loop and clamps the
+// 1D dispatch to these lanes (64 threads per group).
+constexpr std::uint32_t k_block_size = 64u;
+constexpr std::uint32_t k_max_dispatch_lanes = 65535u * k_block_size;
+
 [[nodiscard]] Float3 ensure_finite_device(
     Float3 value) noexcept {
     using namespace luisa::compute;
@@ -406,6 +412,8 @@ MeshDisplacementSceneComponent::build(
                 scene->tuning.native_sfu_fast_math};
             const ScopedDeviceFeaturesGuard device_features_guard{
                 scene->device_features};
+            const auto o2w = to_luisa(work.object.instance->transform);
+            const auto w2o = luisa::inverse(o2w);
             Kernel1D evaluate =
                 [scene,
                  &active_shader_mask,
@@ -417,127 +425,133 @@ MeshDisplacementSceneComponent::build(
                     luisa::compute::BufferVar<luisa::float3> output_values,
                     UInt cycles_object_index,
                     UInt primitive_offset,
-                    luisa::compute::Float4x4 object_to_world) noexcept {
-                    set_block_size(64u, 1u, 1u);
-                    const auto record = records.read(dispatch_x());
-                    const auto primitive = record.y;
-                    const auto corner_index = record.z;
-                    const auto shader_index = record.w;
+                    UInt evaluation_count,
+                    luisa::compute::Float4x4 object_to_world,
+                    luisa::compute::Float4x4 world_to_object) noexcept {
+                    set_block_size(k_block_size, 1u, 1u);
+                    $for(eval_idx,
+                         dispatch_x(),
+                         evaluation_count,
+                         luisa::compute::dispatch_size_x()) {
+                        const auto record = records.read(eval_idx);
+                        const auto primitive = record.y;
+                        const auto corner_index = record.z;
+                        const auto shader_index = record.w;
 
-                    Var<RenderKernelParameters> params;
-                    params.full_width = 1u;
-                    params.full_height = 1u;
-                    params.camera_transform = camera_transform;
-                    params.camera_inverse_transform = camera_inverse_transform;
-                    params.camera_world_to_ndc = camera_world_to_ndc;
+                        Var<RenderKernelParameters> params;
+                        params.full_width = 1u;
+                        params.full_height = 1u;
+                        params.camera_transform = camera_transform;
+                        params.camera_inverse_transform = camera_inverse_transform;
+                        params.camera_world_to_ndc = camera_world_to_ndc;
 
-                    const PathCyclesSvmKernelGlobals kg{
-                        scene,
-                        params,
-                        scene->camera.projection,
-                        Bool{true},
-                        Bool{true},
-                        PathCyclesSvmShaderDomain::all_shaders,
-                        active_shader_mask,
-                        true};
-                    const auto world_to_object = inverse(object_to_world);
-                    const svm::TransformState transforms{
-                        camera_transform,
-                        camera_inverse_transform,
-                        object_to_world,
-                        world_to_object};
+                        const PathCyclesSvmKernelGlobals kg{
+                            scene,
+                            params,
+                            scene->camera.projection,
+                            Bool{true},
+                            Bool{true},
+                            PathCyclesSvmShaderDomain::all_shaders,
+                            active_shader_mask,
+                            true};
+                        const svm::TransformState transforms{
+                            camera_transform,
+                            camera_inverse_transform,
+                            object_to_world,
+                            world_to_object};
 
-                    const UInt cycles_prim = primitive_offset + primitive;
-                    const UInt object_flags =
-                        scene->cycles_svm->objects->object_flag_buffer->read(
-                            cycles_object_index);
-                    const Expr<Buffer<abi::KernelShader>> shaders{
-                        *scene->cycles_svm->kernel_shader_buffer};
-                    const UInt shader_flags =
-                        shaders->read(shader_index).flags.cast<std::uint32_t>();
+                        const UInt cycles_prim = primitive_offset + primitive;
+                        const UInt object_flags =
+                            scene->cycles_svm->objects->object_flag_buffer->read(
+                                cycles_object_index);
+                        const Expr<Buffer<abi::KernelShader>> shaders{
+                            *scene->cycles_svm->kernel_shader_buffer};
+                        const UInt shader_flags =
+                            shaders->read(shader_index).flags.cast<std::uint32_t>();
 
-                    Float2 barycentric = make_float2(0.0f);
-                    barycentric = select(
-                        barycentric,
-                        make_float2(1.0f, 0.0f),
-                        corner_index == 1u);
-                    barycentric = select(
-                        barycentric,
-                        make_float2(0.0f, 1.0f),
-                        corner_index == 2u);
+                        Float2 barycentric = make_float2(0.0f);
+                        barycentric = select(
+                            barycentric,
+                            make_float2(1.0f, 0.0f),
+                            corner_index == 1u);
+                        barycentric = select(
+                            barycentric,
+                            make_float2(0.0f, 1.0f),
+                            corner_index == 2u);
 
-                    const auto zero = make_float3(0.0f);
-                    const auto identity = make_float4x4(1.0f);
-                    svm::ShaderData sd{
-                        zero,
-                        zero,
-                        zero,
-                        zero,
-                        svm::primitive_triangle,
-                        shader_index | svm::shader_smooth_normal,
-                        shader_flags,
-                        object_flags,
-                        cycles_prim,
-                        barycentric.x,
-                        barycentric.y,
-                        cycles_object_index,
-                        0.5f,
-                        0.0f,
-                        0.0f,
-                        0.0f,
-                        1.0f,
-                        0.0f,
-                        0.0f,
-                        1.0f,
-                        zero,
-                        zero,
-                        identity,
-                        identity,
-                        0u,
-                        nullptr};
+                        const auto zero = make_float3(0.0f);
+                        const auto identity = make_float4x4(1.0f);
+                        svm::ShaderData sd{
+                            zero,
+                            zero,
+                            zero,
+                            zero,
+                            svm::primitive_triangle,
+                            shader_index | svm::shader_smooth_normal,
+                            shader_flags,
+                            object_flags,
+                            cycles_prim,
+                            barycentric.x,
+                            barycentric.y,
+                            cycles_object_index,
+                            0.5f,
+                            0.0f,
+                            0.0f,
+                            0.0f,
+                            1.0f,
+                            0.0f,
+                            0.0f,
+                            1.0f,
+                            zero,
+                            zero,
+                            identity,
+                            identity,
+                            0u,
+                            nullptr};
 
-                    cycles_svm_triangle_shader_setup(
-                        kg,
-                        transforms,
-                        kg.triangle_vertices(cycles_object_index, cycles_prim),
-                        sd);
-                    sd.wi = sd.N;
-                    sd.ray_P = sd.P;
+                        cycles_svm_triangle_shader_setup(
+                            kg,
+                            transforms,
+                            kg.triangle_vertices(cycles_object_index, cycles_prim),
+                            sd);
+                        sd.wi = sd.N;
+                        sd.ray_P = sd.P;
 
-                    const Float3 initial_P = sd.P;
-                    const auto usage =
-                        scene->cycles_svm->compilation.table.usage_for(
-                            abi::SHADER_TYPE_DISPLACEMENT);
-                    const svm::PathState path_state{0u, 0u};
-                    svm::translate_svm_nodes_assume_valid(
-                        svm::SvmTranslationRequest{
-                            .kernel_globals = kg,
-                            .table = scene->cycles_svm->compilation.table,
-                            .words = *scene->cycles_svm->word_buffer,
-                            .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
-                            .kernel_features =
-                                scene->cycles_svm->kernel_features |
-                                svm::kernel_feature_node_bump,
-                            .node_feature_mask =
-                                svm::kernel_feature_node_mask_displacement,
-                            .node_types_used = usage.node_types_used,
-                            .transform_state = transforms,
-                            .shader_data = sd,
-                            .path_state = path_state,
-                            .stack_size =
-                                std::max<std::size_t>(1u, usage.peak_stack_usage),
-                            .noise_usage = usage.noise_usage,
-                            .active_shader_mask = active_shader_mask},
-                        strategy);
+                        const Float3 initial_P = sd.P;
+                        const auto usage =
+                            scene->cycles_svm->compilation.table.usage_for(
+                                abi::SHADER_TYPE_DISPLACEMENT);
+                        const svm::PathState path_state{0u, 0u};
+                        svm::translate_svm_nodes_assume_valid(
+                            svm::SvmTranslationRequest{
+                                .kernel_globals = kg,
+                                .table = scene->cycles_svm->compilation.table,
+                                .words = *scene->cycles_svm->word_buffer,
+                                .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
+                                .kernel_features =
+                                    scene->cycles_svm->kernel_features |
+                                    svm::kernel_feature_node_bump,
+                                .node_feature_mask =
+                                    svm::kernel_feature_node_mask_displacement,
+                                .node_types_used = usage.node_types_used,
+                                .transform_state = transforms,
+                                .shader_data = sd,
+                                .path_state = path_state,
+                                .stack_size =
+                                    std::max<std::size_t>(1u, usage.peak_stack_usage),
+                                .noise_usage = usage.noise_usage,
+                                .active_shader_mask = active_shader_mask},
+                            strategy);
 
-                    const Float3 world_displacement = sd.P - initial_P;
-                    const Float3 object_displacement =
-                        (world_to_object *
-                         make_float4(world_displacement, 0.0f))
-                            .xyz();
-                    output_values.write(
-                        dispatch_x(),
-                        ensure_finite_device(object_displacement));
+                        const Float3 world_displacement = sd.P - initial_P;
+                        const Float3 object_displacement =
+                            (world_to_object *
+                             make_float4(world_displacement, 0.0f))
+                                .xyz();
+                        output_values.write(
+                            eval_idx,
+                            ensure_finite_device(object_displacement));
+                    };
                 };
 
             luisa::compute::ShaderOption shader_options;
@@ -570,8 +584,11 @@ MeshDisplacementSceneComponent::build(
                        output_buffer,
                        work.cycles_object_index,
                        work.primitive_offset,
-                       to_luisa(work.object.instance->transform))
-                       .dispatch(evaluations.size())
+                       static_cast<luisa::uint>(evaluations.size()),
+                       o2w,
+                       w2o)
+                       .dispatch(std::min<std::size_t>(
+                           evaluations.size(), k_max_dispatch_lanes))
                 << output_buffer.copy_to(luisa::span{output})
                 << synchronize();
 

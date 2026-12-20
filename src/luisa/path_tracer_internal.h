@@ -714,6 +714,20 @@ using FilmPassResolveShader = luisa::compute::Shader1D<
     std::uint32_t,
     float>;
 
+using FilmPassResolveByteShader = luisa::compute::Shader1D<
+    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::float4>,
+    luisa::compute::Buffer<luisa::uint>,
+    luisa::compute::ByteBuffer,
+    std::uint32_t,
+    std::uint32_t,
+    std::uint32_t,
+    std::uint32_t,
+    float>;
+
 using FilmClearShader = luisa::compute::Shader1D<
     luisa::compute::Buffer<luisa::float4>,
     luisa::compute::Buffer<luisa::float4>,
@@ -729,9 +743,76 @@ using FilmClearShader = luisa::compute::Shader1D<
     std::uint32_t,
     std::uint32_t>;
 
+// SPIR-V codegen gives kernel-argument ByteBuffers a direct-buffer bias
+// alignment of 1, so byte-splitting stores/loads lose vectorization on Vulkan.
+// Compile a typed Buffer<float> resolve pass on SPIR-V and keep the ByteBuffer
+// pass on DXIL/CUDA, where it lowers to coalesced 16-byte stores. Only the
+// active backend's shader is compiled; operator() yields a tiny dispatch
+// proxy so callers keep the usual `resolve_pass(...).dispatch(n)` syntax.
+struct FilmPassResolvePass {
+    struct DispatchProxy {
+        const FilmPassResolvePass *self;
+        luisa::compute::BufferView<luisa::float4> combined;
+        luisa::compute::BufferView<luisa::float4> normal;
+        luisa::compute::BufferView<luisa::float4> albedo;
+        luisa::compute::BufferView<luisa::float4> light_passes;
+        luisa::compute::BufferView<luisa::float4> diagnostic_aovs;
+        luisa::compute::BufferView<luisa::uint> sample_count;
+        luisa::compute::BufferView<float> resolved_out;
+        std::uint32_t first_pixel;
+        std::uint32_t count;
+        std::uint32_t pass_kind;
+        std::uint32_t channels;
+        float exposure;
+
+        [[nodiscard]] luisa::unique_ptr<luisa::compute::ShaderDispatchCommand>
+        dispatch(std::uint32_t size_x) const noexcept {
+            if (self->typed_shader) {
+                return self->typed_shader(
+                    combined, normal, albedo, light_passes, diagnostic_aovs,
+                    sample_count, resolved_out, first_pixel, count, pass_kind,
+                    channels, exposure)
+                    .dispatch(size_x);
+            }
+            return self->byte_shader(
+                combined, normal, albedo, light_passes, diagnostic_aovs,
+                sample_count, luisa::compute::ByteBufferView{resolved_out},
+                first_pixel, count, pass_kind, channels, exposure)
+                .dispatch(size_x);
+        }
+    };
+
+    FilmPassResolveShader typed_shader;
+    FilmPassResolveByteShader byte_shader;
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return static_cast<bool>(typed_shader) ||
+               static_cast<bool>(byte_shader);
+    }
+
+    [[nodiscard]] DispatchProxy operator()(
+        luisa::compute::BufferView<luisa::float4> combined,
+        luisa::compute::BufferView<luisa::float4> normal,
+        luisa::compute::BufferView<luisa::float4> albedo,
+        luisa::compute::BufferView<luisa::float4> light_passes,
+        luisa::compute::BufferView<luisa::float4> diagnostic_aovs,
+        luisa::compute::BufferView<luisa::uint> sample_count,
+        luisa::compute::BufferView<float> resolved_out,
+        std::uint32_t first_pixel,
+        std::uint32_t count,
+        std::uint32_t pass_kind,
+        std::uint32_t channels,
+        float exposure) const noexcept {
+        return DispatchProxy{
+            this, combined, normal, albedo, light_passes, diagnostic_aovs,
+            sample_count, resolved_out, first_pixel, count, pass_kind,
+            channels, exposure};
+    }
+};
+
 struct FilmPassAccessorGpu {
     FilmSampleVerifyShader verify_sample_count;
-    FilmPassResolveShader resolve_pass;
+    FilmPassResolvePass resolve_pass;
     FilmClearShader clear_film;
 };
 

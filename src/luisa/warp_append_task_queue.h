@@ -10,13 +10,14 @@
 namespace psycles::luisa_backend::detail {
 
 // Warp-aggregated dynamic append slot allocation into an atomic counter buffer.
-// When warp_size == 32, active lanes coalesce into a single warp-leader atomic.
+// When warp_size > 1, active lanes coalesce into a single warp-leader atomic,
+// so wave32, Wave64, and SIMD widths (e.g. W8) all benefit from warp aggregation.
 [[nodiscard]] inline luisa::compute::UInt warp_append_slot(
     const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> &counters,
     luisa::compute::Expr<std::uint32_t> counter_index,
     std::uint32_t warp_size) noexcept {
   luisa::compute::UInt slot = 0u;
-  if (warp_size == 32u) {
+  if (warp_size > 1u) {
     const auto active_lanes = luisa::compute::warp_active_count_bits(true);
     const auto lane_prefix = luisa::compute::warp_prefix_count_bits(true);
     luisa::compute::UInt base_slot = 0u;
@@ -54,7 +55,7 @@ inline void warp_atomic_add_token_count(
       };
     }
   };
-  if (warp_size == 32u) {
+  if (warp_size > 1u) {
     $if(luisa::compute::warp_active_all_equal(token)) {
       const auto total = luisa::compute::warp_active_count_bits(true);
       const auto is_leader = luisa::compute::warp_is_first_active_lane();
