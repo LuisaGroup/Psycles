@@ -5,6 +5,7 @@
 #include "detail/geometry_residency_plan.h"
 #include "detail/indexed_quads.h"
 #include "detail/triangle_packing.h"
+#include "detail/vram_residency_planner.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
@@ -13,9 +14,11 @@
 #include <psycles/compiler/shader_program.h>
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/cycles_svm.h>
+#include <psycles/luisa/device_execution.h>
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>
+#include <luisa/runtime/rhi/device_memory_info.h>
 
 #include <algorithm>
 #include <array>
@@ -709,7 +712,6 @@ bool finalize_cycles_svm_scene_runtime(
   if (requested && !pinned) {
     LUISA_WARNING("Cycles host geometry: backend={} missing matching pinned memory extension", backend);
   }
-  GeometryMemoryBudget device_budget{};
   std::uint64_t host_backed_bytes = 0ull;
   GeometryResidencyPlan placement{};
   std::uint64_t mapped_tables = 0;
@@ -725,30 +727,48 @@ bool finalize_cycles_svm_scene_runtime(
     for (const auto bytes : post_hit) { placement.local_bytes += bytes; }
     const auto &stats = scene->ooc_accel_cache->stats();
     const auto blas = stats.total_charged_blas_bytes;
-    const auto deficit = blas - std::min(blas, stats.gpu_budget_bytes);
+    const bool strict_synthetic_ooc =
+        (stats.gpu_budget_bytes > 0ull &&
+         stats.gpu_budget_bytes < planner_synthetic_budget_threshold_bytes);
+    const auto deficit =
+        strict_synthetic_ooc
+            ? (blas - std::min(blas, stats.gpu_budget_bytes))
+            : 0ull;
     std::uint64_t local{}, host{}, usage{}, budget{};
     // Account for shading buffers even when the archive cache itself fits.
     if (blas) {
       const auto incoming = blas - std::min(blas, stats.resident_blas_bytes);
-      const auto cache_remaining = stats.gpu_budget_bytes -
+      const auto raw_cache_remaining = stats.gpu_budget_bytes -
           std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
+      SteadyBudgetEstimate steady_budget{};
       const auto estimate = [&]() -> std::optional<SceneMemoryPlan> {
-        if (!query_geometry_budget(scene->device, device_budget)) {
-          LUISA_WARNING("Cycles host geometry: backend={} could not verify device and both "
-                        "memory budgets, using standard residency", backend);
+        if (execution_policy(scene->device).is_cpu()) {
           return std::nullopt;
         }
-        usage = device_budget.local_usage;
-        budget = device_budget.local_budget;
-        local = device_budget.local_available;
-        host = device_budget.host_available;
+        const auto info = scene->device.query<luisa::compute::DeviceMemoryInfo>();
+        const auto telemetry = query_planner_budget_telemetry(
+            scene->device, scene->ooc_accel_cache->peak_os_budget_bytes(),
+            stats.gpu_budget_bytes > 0ull
+                ? std::optional{stats.gpu_budget_bytes}
+                : std::nullopt);
+        steady_budget = compute_steady_local_ceiling(telemetry);
+        usage = telemetry.local_usage_bytes.value_or(0ull);
+        budget = telemetry.local_budget_bytes.value_or(steady_budget.steady_local_ceiling_bytes);
+        local = steady_budget.live_headroom_bytes;
+        if (info && info->free_bytes.has_value()) {
+          local = std::min(local, *info->free_bytes);
+        }
+        host = steady_budget.host_svm_credit_bytes;
+        if (!pinned || !info || !info->discrete_host_mapping.value_or(0u)) {
+          host = 0ull;
+        }
         LUISA_INFO("Cycles host geometry: backend={} adapter_luid={:#x} local_usage={} "
-                   "local_budget={} local_available={} host_available={}",
-                   backend, device_budget.adapter_luid, usage, budget, local, host);
-        if (!usage || !budget) { return std::nullopt; }
-        const auto cap = ooc_import_capacity(budget, budget, usage, stats.gpu_budget_bytes)
-                             .os_hard_cap.value_or(0);
-        local = std::min(local, cap - std::min(usage, cap));
+                   "local_budget={} steady_ceiling={} local_available={} host_available={} "
+                   "health={} reason={}",
+                   backend, info ? info->adapter_luid.value_or(0ull) : 0ull,
+                   usage, budget, steady_budget.steady_local_ceiling_bytes, local,
+                   host, budget_health_name(steady_budget.health),
+                   steady_budget.reason);
         // The atlas and existing geometry are already included in usage.
         local -= std::min(local, geometry_bytes(object_image.objects));
         local -= std::min(local, geometry_bytes(object_image.object_flags));
@@ -764,13 +784,21 @@ bool finalize_cycles_svm_scene_runtime(
             local_limit = 0u;
           }
         }
-        host -= std::min(host, std::max(host / 8u, std::uint64_t{512} << 20u));
+        const std::uint64_t effective_cache_target =
+            strict_synthetic_ooc
+                ? raw_cache_remaining
+                : std::max<std::uint64_t>(
+                      raw_cache_remaining,
+                      saturating_sub_u64(local, scene->ooc_post_geometry_reserve));
         return plan_scene_memory(
             post_hit, candidate,
             SceneMemoryBudget{.available = local, .host = host, .incoming_blas = incoming,
-                              .cache_remaining = cache_remaining, .blas_deficit = deficit,
-                              .local_limit = local_limit, .scene_reserve = scene->ooc_post_geometry_reserve,
-                              .adaptive_frames = scene->ooc_wavefront_capacity},
+                              .cache_remaining = effective_cache_target,
+                              .blas_deficit = deficit,
+                              .local_limit = local_limit,
+                              .scene_reserve = scene->ooc_post_geometry_reserve,
+                              .adaptive_frames = scene->ooc_wavefront_capacity,
+                              .frame_bytes = scene->ooc_wavefront_frame_bytes},
             retain_local, prefer_keys);
       };
       auto estimate_now = estimate();
@@ -790,17 +818,31 @@ bool finalize_cycles_svm_scene_runtime(
         const auto &memory = *estimate_now;
         if (scene->ooc_wavefront_capacity) {
           LUISA_INFO("OOC wavefront memory: requested={} capacity={} available={} "
-                     "incoming_blas={} cache_remaining={} reserve={} local_allowance={}",
+                     "incoming_blas={} cache_remaining={} reserve={} frame_bytes={} local_allowance={}",
                      scene->ooc_wavefront_capacity, memory.frames, local, incoming,
-                     cache_remaining, memory.scene_reserve, memory.local_allowance);
+                     raw_cache_remaining, memory.scene_reserve,
+                     scene->ooc_wavefront_frame_bytes, memory.local_allowance);
           scene->ooc_wavefront_capacity = memory.frames;
           scene->ooc_post_geometry_reserve = memory.scene_reserve;
+          if (scene->vram_plan.initialized) {
+            scene->vram_plan.stage_d_inputs.wavefront.steady_bytes =
+                static_cast<std::uint64_t>(memory.frames) *
+                scene->ooc_wavefront_frame_bytes;
+          }
         }
         local = memory.local_allowance;
         const auto &access = memory.access;
         placement = access.placement;
         mapped_tables = access.mapped_tables(post_hit, candidate);
         local_keys = access.keep_candidate_local;
+        LUISA_INFO(
+            "[ResidencyPlanner] Stage-B SVM placement: health={} reason={} steady_ceiling={} "
+            "live_usage={} live_headroom={} post_blas_reserve={} wf_frame_bytes={} wf_frames={} "
+            "mapped_bytes={} local_bytes={}",
+            budget_health_name(steady_budget.health), steady_budget.reason,
+            steady_budget.steady_local_ceiling_bytes, usage, local,
+            scene->ooc_post_geometry_reserve, scene->ooc_wavefront_frame_bytes,
+            memory.frames, placement.mapped_bytes, placement.local_bytes);
       }
     }
     LUISA_INFO("Cycles geometry placement: retain_local={} threshold={} mapped_bytes={} "

@@ -15,6 +15,8 @@
 #include "path_kernel_executor.h"
 #include "cycles_svm_scene_image.h"
 #include "detail/udim_image.h"
+#include "detail/geometry_residency_plan.h"
+#include "detail/vram_residency_planner.h"
 #include "path_tracer_types.h"
 #include "scene/scene_accel.h"
 #include "path_tracer_volume_metadata.h"
@@ -444,7 +446,9 @@ struct LuisaSceneData {
     DeviceFeatureSet device_features{};
     // Shared lazy DirectStorage transport runtime (no streams created when Off).
     std::shared_ptr<DStorageRuntime> dstorage_runtime;
-    std::uint64_t ooc_post_geometry_reserve{1536ull << 20u};
+    std::uint64_t ooc_post_geometry_reserve{0ull};
+    std::uint64_t ooc_wavefront_frame_bytes{detail::wavefront_reserve_per_frame};
+    detail::VramResidencyPlanContext vram_plan{};
     // Zero leaves capacity under direct control of the render options.
     std::uint32_t ooc_wavefront_capacity{};
     std::uint64_t revision{};

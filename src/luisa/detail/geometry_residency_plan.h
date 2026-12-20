@@ -230,6 +230,7 @@ struct SceneMemoryBudget {
   std::uint64_t local_limit{UINT64_MAX};
   std::uint64_t scene_reserve{}; // Includes the entire requested queue.
   std::uint32_t adaptive_frames{}; // Zero means an explicitly sized queue.
+  std::uint64_t frame_bytes{wavefront_reserve_per_frame};
 };
 
 struct SceneMemoryPlan {
@@ -244,7 +245,8 @@ template<std::size_t N>
     const std::array<std::uint64_t, N> &post_hit, std::uint64_t candidate,
     const SceneMemoryBudget &b, bool retain_local, bool prefer_candidate) noexcept {
   const auto plan = [&](std::uint32_t frames, bool full) {
-    const auto released = (b.adaptive_frames - frames) * wavefront_reserve_per_frame;
+    const auto released =
+        static_cast<std::uint64_t>(b.adaptive_frames - frames) * b.frame_bytes;
     const auto reserve = b.scene_reserve - std::min(b.scene_reserve, released);
     const auto room = b.available - std::min(b.available, reserve);
     const bool fits = full && b.incoming_blas <= room;

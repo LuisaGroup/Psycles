@@ -5,10 +5,12 @@
 #include "ooc_accel_cache.h"
 #include "detail/cache_queue_trace.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/vram_residency_planner.h"
 
 #include "path_tracer_internal.h"
 
 #include <psycles/luisa/cost_model.h>
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/device_features.h>
 #include <psycles/luisa/dstorage_support.h>
 
@@ -291,6 +293,46 @@ bool query_geometry_budget(const luisa::compute::Device &device, GeometryMemoryB
                                  info->nonlocal_free_bytes.value_or(UINT64_MAX),
                                  info->system_available_bytes.value_or(UINT64_MAX)});
   return out.local_budget && out.host_available;
+}
+
+PlannerBudgetTelemetry query_planner_budget_telemetry(
+    const luisa::compute::Device &device,
+    std::uint64_t peak_os_budget_bytes,
+    std::optional<std::uint64_t> explicit_ooc_budget_bytes,
+    bool stale) noexcept {
+  PlannerBudgetTelemetry t{};
+  t.is_cpu = execution_policy(device).is_cpu();
+  t.explicit_ooc_budget_bytes = explicit_ooc_budget_bytes;
+  t.stale = stale;
+  if (peak_os_budget_bytes > 0ull) {
+    t.peak_local_budget_bytes = peak_os_budget_bytes;
+  }
+  const auto info = device.query<luisa::compute::DeviceMemoryInfo>();
+  if (!info) {
+    t.stale = true;
+    return t;
+  }
+  t.device_local_total_bytes = info->total_bytes;
+  if (info->local_budget_bytes.has_value()) {
+    const auto raw_b = *info->local_budget_bytes;
+    t.local_budget_bytes = info->total_bytes.has_value()
+                               ? std::min(raw_b, *info->total_bytes)
+                               : raw_b;
+  }
+  t.local_usage_bytes = info->local_usage_bytes;
+  if (!t.is_cpu && info->discrete_host_mapping.value_or(0u) != 0u &&
+      info->nonlocal_budget_bytes.has_value() &&
+      info->nonlocal_usage_bytes.has_value()) {
+    const auto nl_headroom =
+        *info->nonlocal_budget_bytes -
+        std::min(*info->nonlocal_budget_bytes, *info->nonlocal_usage_bytes);
+    t.system_available_bytes = std::min({
+        nl_headroom,
+        info->nonlocal_free_bytes.value_or(UINT64_MAX),
+        info->system_available_bytes.value_or(UINT64_MAX),
+    });
+  }
+  return t;
 }
 
 void trace_vram(const luisa::compute::Device &device, std::string_view phase,
@@ -1658,37 +1700,81 @@ struct OocAccelCache::Impl {
     const auto mapped = geometry ? geometry->host_backed_bytes : 0ull;
     const auto credit = geometry ? geometry->host_backing_credit : 0ull;
     const auto total = stats.total_charged_blas_bytes;
+    const bool strict_synthetic_budget =
+        (options.gpu_budget_bytes > 0ull &&
+         options.gpu_budget_bytes < planner_synthetic_budget_threshold_bytes);
     if (options.initial_resident_limit.has_value() ||
         stats.ooc_eligible_geometries == 0u ||
-        (!mapped && total > options.gpu_budget_bytes)) {
+        (strict_synthetic_budget && !mapped &&
+         total > options.gpu_budget_bytes)) {
       return false;
     }
 
     // Charge the complete set, including required pins, to the configured
     // BLAS budget plus only the SVM bytes actually moved out of local memory.
-    const auto credit_needed = total - std::min(total, options.gpu_budget_bytes);
+    const auto base_credit_needed =
+        (strict_synthetic_budget && options.gpu_budget_bytes > 0ull)
+            ? (total - std::min(total, options.gpu_budget_bytes))
+            : 0ull;
     const auto incoming = total - std::min(total, stats.resident_blas_bytes);
-    GeometryMemoryBudget live{};
-    if (!query_geometry_budget(target_scene.device, live)) {
-      LUISA_WARNING("OocAccelCache: cannot revalidate geometry budget, retaining mesh paging");
+    if (execution_policy(target_scene.device).is_cpu()) {
+      GeometryMemoryBudget live{};
+      if (!query_geometry_budget(target_scene.device, live)) {
+        LUISA_WARNING("OocAccelCache: cannot revalidate geometry budget, retaining mesh paging");
+        return false;
+      }
       return false;
     }
-    const auto usage = live.local_usage;
-    const auto budget = live.local_budget;
-    const auto cap = ooc_import_capacity(peak_os_budget_bytes, budget, usage, options.gpu_budget_bytes)
-                         .os_hard_cap.value_or(0ull);
-    const auto headroom = std::min(live.local_available, cap - std::min(cap, usage));
-    // At this point the instance pages, main TLAS and wavefront queues have
-    // yet to be allocated. Reserve space for them on top of the OS guard.
+
+    const auto info = target_scene.device.query<luisa::compute::DeviceMemoryInfo>();
+    const auto telemetry = query_planner_budget_telemetry(
+        target_scene.device, peak_os_budget_bytes,
+        options.gpu_budget_bytes > 0ull
+            ? std::optional{options.gpu_budget_bytes}
+            : std::nullopt);
+    const auto steady = compute_steady_local_ceiling(telemetry);
+    if (steady.health == BudgetHealth::zero_budget_emergency) {
+      LUISA_INFO(
+          "[ResidencyPlanner] Stage-B BLAS admission: health={} reason={} "
+          "incoming_blas={} admit_all=false",
+          budget_health_name(steady.health), steady.reason, incoming);
+      return false;
+    }
+
+    std::uint64_t credit_needed = base_credit_needed;
+    if (steady.health == BudgetHealth::conservative_fallback &&
+        options.gpu_budget_bytes > 0ull) {
+      if (!mapped && total > options.gpu_budget_bytes) {
+        return false;
+      }
+      credit_needed = total - std::min(total, options.gpu_budget_bytes);
+    }
+
+    std::uint64_t headroom = steady.live_headroom_bytes;
+    if (info && info->free_bytes.has_value()) {
+      headroom = std::min(headroom, *info->free_bytes);
+    }
     const auto scene_reserve = target_scene.ooc_post_geometry_reserve;
-    const bool admit = budget && usage &&
-                       fits_resident_blas(credit_needed, credit,
-                                          incoming, headroom, scene_reserve);
+    bool admit = fits_resident_blas(
+        credit_needed, credit, incoming, headroom, scene_reserve);
+    if (steady.health == BudgetHealth::conservative_fallback &&
+        options.gpu_budget_bytes > 0ull &&
+        incoming > steady.live_headroom_bytes) {
+      admit = false;
+    }
+    const auto usage = telemetry.local_usage_bytes.value_or(0ull);
+    const auto budget = telemetry.local_budget_bytes.value_or(0ull);
     LUISA_INFO("OocAccelCache: host_backed_bytes={} credit_granted_bytes={} credit_needed_bytes={} "
                "incoming_blas_bytes={} os_usage_bytes={} os_budget_bytes={} "
                "os_cap_bytes={} scene_reserve_bytes={} admit_all={}",
                mapped, credit, credit_needed, incoming, usage,
-               budget, cap, scene_reserve, admit);
+               budget, steady.steady_local_ceiling_bytes, scene_reserve, admit);
+    LUISA_INFO(
+        "[ResidencyPlanner] Stage-B BLAS admission: health={} reason={} steady_ceiling={} "
+        "headroom={} incoming={} scene_reserve={} credit_needed={} credit={} admit_all={}",
+        budget_health_name(steady.health), steady.reason,
+        steady.steady_local_ceiling_bytes, headroom, incoming, scene_reserve,
+        credit_needed, credit, admit);
     return admit;
   }
 
@@ -1696,6 +1782,11 @@ struct OocAccelCache::Impl {
                                  luisa::compute::Stream &stream) {
     std::lock_guard lock{mutex};
     scene = &target_scene;
+    if (const auto info = target_scene.device.query<luisa::compute::DeviceMemoryInfo>();
+        info && info->local_budget_bytes.has_value()) {
+      peak_os_budget_bytes =
+          std::max(peak_os_budget_bytes, *info->local_budget_bytes);
+    }
     stats.full_residency = false;
     stats.host_geometry_full_residency = false;
     std::uint64_t pinned_count = 0ull;
@@ -1727,7 +1818,46 @@ struct OocAccelCache::Impl {
     // The usual warm-up and demand eviction policy remains in effect
     // whenever even one unpinned BLAS would still require paging.
     const bool admit_all = can_admit_all(target_scene);
-    if (!admit_all) { build_paging_proxies(stream); }
+    if (!admit_all) {
+      if (!execution_policy(target_scene.device).is_cpu() &&
+          (options.gpu_budget_bytes == 0ull ||
+           options.gpu_budget_bytes >= planner_synthetic_budget_threshold_bytes)) {
+        auto telemetry = query_planner_budget_telemetry(
+            target_scene.device, peak_os_budget_bytes,
+            options.gpu_budget_bytes > 0ull
+                ? std::optional{options.gpu_budget_bytes}
+                : std::nullopt);
+        telemetry.allow_headroom_expansion =
+            !options.initial_resident_limit.has_value();
+        // Local SVM buffers uploaded during Stage B are already included in live local_usage_bytes.
+        const auto ledger =
+            target_scene.vram_plan.initialized
+                ? target_scene.vram_plan.current_ledger(
+                      telemetry.local_usage_bytes.value_or(0ull),
+                      0ull,
+                      stats.total_charged_blas_bytes -
+                          std::min(stats.total_charged_blas_bytes,
+                                   stats.resident_blas_bytes))
+                : build_stage_lifetime_ledger(
+                      telemetry.local_usage_bytes.value_or(0ull),
+                      0ull,
+                      stats.total_charged_blas_bytes -
+                          std::min(stats.total_charged_blas_bytes,
+                                   stats.resident_blas_bytes),
+                      StageCLedgerInputs{},
+                      StageDLedgerInputs{});
+        const auto decision =
+            plan_vram_residency(telemetry, ledger, /*ooc_enabled=*/true);
+        options.gpu_budget_bytes = decision.effective_ooc_blas_budget_bytes;
+        stats.gpu_budget_bytes = decision.effective_ooc_blas_budget_bytes;
+        LUISA_INFO(
+            "[ResidencyPlanner] Stage-B partial OOC BLAS budget: effective={} "
+            "explicit_honored={} policy_reason={} post_blas_reserve={}",
+            options.gpu_budget_bytes, decision.explicit_budget_honored,
+            decision.policy_reason, decision.post_blas_reserve_bytes);
+      }
+      build_paging_proxies(stream);
+    }
     const auto warm_limit = options.initial_resident_limit.value_or(0u);
     std::uint32_t warmed_ooc = 0u;
     for (auto &entry : geometries) {
@@ -1780,6 +1910,138 @@ struct OocAccelCache::Impl {
         stats.full_residency && target_scene.cycles_svm &&
         target_scene.cycles_svm->geometry &&
         target_scene.cycles_svm->geometry->host_backed_bytes != 0u;
+  }
+
+  [[nodiscard]] std::uint64_t trim_to_target_bytes(
+      std::uint64_t target_resident_bytes,
+      luisa::compute::Stream &stream,
+      bool allow_disable_full_residency) {
+    std::lock_guard lock{mutex};
+    if (!supported || scene == nullptr || geometries.empty() ||
+        stats.resident_blas_bytes <= target_resident_bytes) {
+      return 0ull;
+    }
+    if (stats.full_residency && !allow_disable_full_residency) {
+      return 0ull;
+    }
+
+    const bool was_full_residency = stats.full_residency;
+    if (was_full_residency) {
+      build_paging_proxies(stream);
+    }
+
+    std::vector<bool> chosen_victim(geometries.size(), false);
+    std::vector<std::uint32_t> victims;
+    std::uint64_t planned_free_bytes = 0ull;
+
+    while (stats.resident_blas_bytes - planned_free_bytes >
+           target_resident_bytes) {
+      std::int64_t best_idx = -1;
+      double best_score = -1.0;
+      std::uint64_t best_size = 0ull;
+      for (std::size_t g = 0u; g < geometries.size(); ++g) {
+        const auto &cand = geometries[g];
+        if (cand.external || !cand.resident || chosen_victim[g]) {
+          continue;
+        }
+        if (cand.pin == OocGeometryPin::required ||
+            (options.pin_auxiliary_geometries &&
+             cand.pin == OocGeometryPin::auxiliary)) {
+          continue;
+        }
+        if (!cand.has_memory_archive && !cand.has_disk_archive) {
+          continue;
+        }
+        if (caps.requires_geometry_rebind &&
+            (g >= scene->geometries.size() ||
+             !scene->geometries[g].positions ||
+             !scene->geometries[g].triangles)) {
+          continue;
+        }
+        const double age = static_cast<double>(
+            service_step >= cand.last_used_step
+                ? (service_step - cand.last_used_step)
+                : 0ull);
+        const double size_units =
+            static_cast<double>(
+                std::max<std::uint64_t>(cand.charged_as_size, 65536ull)) /
+            65536.0;
+        const double freq_weight =
+            1.0 + static_cast<double>(cand.recent_use_hits) +
+            2.0 * static_cast<double>(cand.reimport_count);
+        const double score = (age * std::pow(size_units, 0.75)) / freq_weight;
+        if (best_idx < 0 || score > best_score ||
+            (score == best_score &&
+             (cand.last_used_step <
+                  geometries[static_cast<std::size_t>(best_idx)].last_used_step ||
+              (cand.last_used_step ==
+                   geometries[static_cast<std::size_t>(best_idx)].last_used_step &&
+               cand.charged_as_size > best_size)))) {
+          best_idx = static_cast<std::int64_t>(g);
+          best_score = score;
+          best_size = cand.charged_as_size;
+        }
+      }
+      if (best_idx < 0) {
+        break;
+      }
+      const auto vg = static_cast<std::uint32_t>(best_idx);
+      chosen_victim[vg] = true;
+      victims.push_back(vg);
+      planned_free_bytes += geometries[vg].charged_as_size;
+    }
+
+    if (victims.empty()) {
+      return 0ull;
+    }
+
+    const auto t_ev0 = std::chrono::steady_clock::now();
+    if (was_full_residency) {
+      stats.full_residency = false;
+      stats.host_geometry_full_residency = false;
+    }
+
+    bool touched_main = false;
+    bool touched_ao = false;
+    luisa::vector<std::uint64_t> victim_handles;
+    victim_handles.reserve(victims.size());
+    for (const auto vg : victims) {
+      auto &v = geometries[vg];
+      if (vg < scene->geometries.size() && scene->geometries[vg].mesh) {
+        victim_handles.push_back(scene->geometries[vg].mesh.handle());
+      }
+      set_instance_bindings_for_geometry(v, false, touched_main, touched_ao);
+      v.resident = false;
+      v.ever_evicted = true;
+      v.last_evicted_step = service_step;
+      if (vg < resident_flags_host.size()) {
+        resident_flags_host[vg] = 0u;
+      }
+      stats.resident_blas_bytes -=
+          std::min<std::uint64_t>(stats.resident_blas_bytes, v.charged_as_size);
+      ++stats.evictions;
+    }
+    if (ext != nullptr && !victim_handles.empty()) {
+      ext->release_mesh_blas_batch(stream.handle(), victim_handles);
+    }
+    for (const auto vg : victims) {
+      if (vg < scene->geometries.size()) {
+        scene->geometries[vg].mesh = luisa::compute::Mesh{};
+      }
+    }
+    if (gpu_tables_uploaded && resident_flags_gpu &&
+        !resident_flags_host.empty()) {
+      stream << resident_flags_gpu.copy_from(luisa::span{resident_flags_host});
+    }
+    rebuild_dirty_tlases_unlocked(stream, touched_main, touched_ao);
+    stream << luisa::compute::synchronize();
+    stats.evict_ms += steady_ms_since(t_ev0);
+    LUISA_INFO(
+        "[ResidencyPlanner] OOC BLAS trim: victims={} freed_bytes={} resident_blas_bytes={} "
+        "target_bytes={} full_residency_before={} full_residency_after={}",
+        victims.size(), planned_free_bytes, stats.resident_blas_bytes,
+        target_resident_bytes, was_full_residency, stats.full_residency);
+    return planned_free_bytes;
   }
 
   void upload_device_tables(luisa::compute::Stream &stream) {
@@ -2255,6 +2517,26 @@ bool OocAccelCache::supported() const noexcept { return _impl->supported; }
 bool OocAccelCache::has_ooc_geometries() const noexcept {
   return _impl->supported && _impl->stats.ooc_eligible_geometries > 0ull &&
          !_impl->stats.full_residency;
+}
+
+std::uint64_t OocAccelCache::peak_os_budget_bytes() const noexcept {
+  std::lock_guard lock{_impl->mutex};
+  return _impl->peak_os_budget_bytes;
+}
+
+void OocAccelCache::set_effective_gpu_budget_bytes(
+    std::uint64_t bytes) noexcept {
+  std::lock_guard lock{_impl->mutex};
+  _impl->options.gpu_budget_bytes = bytes;
+  _impl->stats.gpu_budget_bytes = bytes;
+}
+
+std::uint64_t OocAccelCache::trim_to_target_bytes(
+    std::uint64_t target_resident_bytes,
+    luisa::compute::Stream &stream,
+    bool allow_disable_full_residency) {
+  return _impl->trim_to_target_bytes(
+      target_resident_bytes, stream, allow_disable_full_residency);
 }
 
 const LuisaOocAccelCacheOptions &OocAccelCache::options() const noexcept {

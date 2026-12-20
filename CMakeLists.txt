@@ -2552,6 +2552,26 @@ if(PSYCLES_ENABLE_LUISA)
                         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
             endif()
 
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_vram_residency_planner_tests
+                SOURCE
+                    tests/test_luisa_vram_residency_planner.cpp
+                TEST_STEM
+                    vram_residency_planner
+                LIBRARIES Psycles::luisa_runtime)
+            target_include_directories(
+                psycles_vram_residency_planner_tests
+                PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            if(TEST psycles.vram_residency_planner_vk)
+                set_tests_properties(
+                    psycles.vram_residency_planner_vk
+                    PROPERTIES ENVIRONMENT
+                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+            endif()
+
             add_executable(
                 psycles_sample_dispatch_partition_tests
                 tests/test_sample_dispatch_partition.cpp)

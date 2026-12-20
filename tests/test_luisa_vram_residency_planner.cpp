@@ -1,0 +1,606 @@
+/* SPDX-FileCopyrightText: 2026 Psycles Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include <psycles/compiler/core_nodes.h>
+#include <psycles/contract/render.h>
+#include <psycles/contract/scene.h>
+#include <psycles/io/image.h>
+#include <psycles/luisa/device_execution.h>
+#include <psycles/luisa/path_tracer.h>
+
+#include "detail/geometry_residency_plan.h"
+#include "detail/optional_light_passes.h"
+#include "detail/vram_residency_planner.h"
+#include "ooc_accel_cache.h"
+#include "path_tracer_internal.h"
+
+#include <luisa/luisa-compute.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace b = psycles::luisa_backend;
+namespace bd = psycles::luisa_backend::detail;
+namespace c = psycles::contract;
+using namespace luisa::compute;
+
+void require(bool cond, std::string_view msg) {
+  if (!cond) {
+    throw std::runtime_error{std::string{msg}};
+  }
+}
+
+[[nodiscard]] c::MaterialDesc make_diffuse_material(
+    std::string name, psycles::Vec3f rgb, std::uint32_t shader_index) {
+  c::ShaderGraph graph;
+  const auto node =
+      graph.add_node(psycles::compiler::node_type::diffuse_bsdf, "diff");
+  require(graph.set_input(node, "Color", c::SocketValue::color(rgb)) &&
+              graph.set_input(node, "Roughness", c::SocketValue::floating(0.2f)),
+          "failed to configure diffuse material");
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{node, "Closure"});
+  return c::MaterialDesc{
+      .name = std::move(name),
+      .shader = std::move(graph),
+      .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = shader_index}};
+}
+
+[[nodiscard]] c::TriangleMeshDesc make_quad_patch(
+    float cx, float cy, float cz, float half_w, float half_h,
+    std::uint32_t nx, std::uint32_t ny, c::MaterialId mat_id) {
+  c::TriangleMeshDesc mesh;
+  mesh.positions.reserve(static_cast<std::size_t>(nx + 1u) * (ny + 1u));
+  for (std::uint32_t j = 0u; j <= ny; ++j) {
+    const float v = static_cast<float>(j) / static_cast<float>(ny);
+    const float y = cy + (v * 2.0f - 1.0f) * half_h;
+    for (std::uint32_t i = 0u; i <= nx; ++i) {
+      const float u = static_cast<float>(i) / static_cast<float>(nx);
+      const float x = cx + (u * 2.0f - 1.0f) * half_w;
+      mesh.positions.push_back({x, y, cz});
+    }
+  }
+  mesh.triangles.reserve(static_cast<std::size_t>(nx) * ny * 2u);
+  for (std::uint32_t j = 0u; j < ny; ++j) {
+    for (std::uint32_t i = 0u; i < nx; ++i) {
+      const std::uint32_t v00 = j * (nx + 1u) + i;
+      const std::uint32_t v10 = v00 + 1u;
+      const std::uint32_t v01 = v00 + (nx + 1u);
+      const std::uint32_t v11 = v01 + 1u;
+      mesh.triangles.push_back({v00, v10, v11});
+      mesh.triangles.push_back({v00, v11, v01});
+    }
+  }
+  mesh.material_slots = {mat_id};
+  mesh.triangle_material_slots.assign(mesh.triangles.size(), 0u);
+  return mesh;
+}
+
+[[nodiscard]] c::SceneSnapshot make_multi_mesh_test_scene(
+    std::string prefix) {
+  c::SceneSnapshot scene;
+  const std::array<psycles::Vec3f, 4u> colors{{
+      {0.85f, 0.25f, 0.20f},
+      {0.25f, 0.80f, 0.30f},
+      {0.25f, 0.35f, 0.85f},
+      {0.85f, 0.75f, 0.25f},
+  }};
+  const std::array<std::array<float, 2u>, 4u> centers{{
+      {-0.9f, -0.9f},
+      {0.9f, -0.9f},
+      {-0.9f, 0.9f},
+      {0.9f, 0.9f},
+  }};
+  for (std::uint32_t i = 0u; i < 4u; ++i) {
+    const auto mat_id = c::MaterialId{i + 1u};
+    const auto geom_id = c::GeometryId{i + 1u};
+    const auto inst_id = c::InstanceId{i + 1u};
+    scene.materials.emplace(
+        mat_id, make_diffuse_material(prefix + "_mat_" + std::to_string(i),
+                                      colors[i], i));
+    scene.geometries.emplace(
+        geom_id, make_quad_patch(centers[i][0], centers[i][1], 0.0f, 0.75f,
+                                 0.75f, 24u, 24u, mat_id));
+    scene.instances.emplace(
+        inst_id,
+        c::InstanceDesc{
+            .geometry = geom_id,
+            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = i}});
+  }
+  scene.lights.emplace(
+      c::LightId{1u},
+      c::LightDesc{
+          .name = prefix + "_sun",
+          .type = c::LightType::distant,
+          .color = {1.0f, 0.98f, 0.95f},
+          .power = 3.0f,
+          .cycles_compat =
+              c::CyclesLightCompatMeta{.shader_index = 4u, .object_index = 4u}});
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[14] = 4.0f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{
+          .name = prefix + "_cam",
+          .projection = c::CameraProjection::orthographic,
+          .transform = cam_tfm,
+          .orthographic_scale = 4.0f});
+  scene.active_camera = c::CameraId{1u};
+  return scene;
+}
+
+void test_historical_telemetry_replay() {
+  constexpr std::uint64_t mib = 1024ull * 1024ull;
+
+  // Replay 1: High-detail static asset scene matching 4096x2731 optional-light
+  // telemetry (pre-clamp WDDM budget near physical total, 944 MiB attributes).
+  {
+    const auto wf = bd::estimate_wavefront_bytes(bd::WavefrontMemoryEstimateInput{
+        .enabled = true,
+        .frame_capacity = 786432u,
+        .spectral_enabled = false,
+        .volume_enabled = false,
+        .ptex_enabled = false,
+        .subsurface_enabled = true,
+        .caustics_active = false,
+        .has_fallback_light_shader = false,
+        .shadow_spatial_sort = true,
+    });
+    const auto ledger = bd::build_stage_lifetime_ledger(
+        5779ull * mib,
+        2141ull * mib + 945ull * mib,
+        1004ull * mib,
+        bd::StageCLedgerInputs{
+            .tlas_instance_count = 12000ull,
+            .cycles_object_count = 12000ull,
+            .light_count = 128ull,
+            .emissive_tri_count = 4096ull,
+            .light_tree_node_count = 256ull,
+        },
+        bd::StageDLedgerInputs{
+            .film_bytes = 256ull * mib,
+            .sppm_bytes = 0ull,
+            .wavefront = wf,
+            .resolved_staging_bytes = 171ull * mib,
+            .session_misc_bytes = 16ull * mib,
+        });
+    const bd::PlannerBudgetTelemetry telemetry{
+        .device_local_total_bytes = 16191ull * mib,
+        .local_budget_bytes = 15419ull * mib,
+        .local_usage_bytes = 5779ull * mib,
+        .system_available_bytes = 60000ull * mib,
+        .explicit_ooc_budget_bytes = 1536ull * mib,
+    };
+    const auto decision = bd::plan_vram_residency(telemetry, ledger, true);
+    require(decision.budget.health == bd::BudgetHealth::pre_clamp_guarded,
+            "Replay 1 expected pre_clamp_guarded health");
+    require(decision.budget.steady_local_ceiling_bytes <=
+                (16191ull * mib * 84ull) / 100ull + 1024ull,
+            "Replay 1 pre-clamp ceiling exceeded 84% physical guard");
+    require(decision.post_blas_reserve_bytes < 2500ull * mib,
+            "Replay 1 post_blas_reserve should avoid 3.84 GiB phantom inflation");
+
+    // Verify SVM planner keeps the 944.45 MiB attribute array local.
+    const std::array<std::uint64_t, 14u> post_hit{{
+        160ull * mib, 1400ull * mib, 400ull * mib, 945ull * mib,
+        80ull * mib, 60ull * mib, 20ull * mib, 10ull * mib,
+        10ull * mib, 10ull * mib, 10ull * mib, 10ull * mib,
+        10ull * mib, 10ull * mib,
+    }};
+    constexpr std::uint64_t candidate_mask = 1ull << 3u;
+    const auto svm_plan = bd::plan_scene_memory(
+        post_hit, candidate_mask,
+        bd::SceneMemoryBudget{
+            .available = decision.budget.live_headroom_bytes,
+            .host = decision.budget.host_svm_credit_bytes,
+            .incoming_blas = 1004ull * mib,
+            .cache_remaining = 1536ull * mib,
+            .blas_deficit = 0ull,
+            .local_limit = UINT64_MAX,
+            .scene_reserve = decision.post_blas_reserve_bytes,
+            .adaptive_frames = 786432u,
+            .frame_bytes = wf.frame_bytes,
+        },
+        /*retain_local=*/true, /*prefer_keys=*/true);
+    require(svm_plan.access.placement.mapped_bytes == 0ull,
+            "Replay 1 spilled attributes to host despite sufficient steady VRAM");
+    require(svm_plan.frames == 786432u,
+            "Replay 1 unnecessarily shrank wavefront frame capacity");
+    require(decision.admit_all_candidate_blas,
+            "Replay 1 should admit all BLASes cleanly");
+  }
+
+  // Replay 2: Caustic-rich island telemetry (SPPM + guiding + 17.74M caster tris).
+  {
+    const auto sppm_bytes = bd::estimate_sppm_device_bytes(
+        bd::SppmMemoryEstimateInput{
+            .enabled = true,
+            .width = 4096u,
+            .height = 1716u,
+            .photons_per_iteration = 0u,
+            .volume_enabled = true,
+            .guiding_enabled = true,
+            .want_surface_pass = false,
+            .want_volume_pass = false,
+            .light_count = 2ull,
+            .emissive_tri_count = 16ull,
+            .caustics_caster_tri_count = 17'744'000ull,
+            .caustics_caster_obj_count = 400ull,
+        });
+    // Must include _caster_tri_cache (135.4 MiB) + GuidingDomain + CSR photons.
+    require(sppm_bytes >= 1500ull * mib,
+            "Replay 2 SPPM estimate missed caster tri cache / CSR tables");
+
+    const auto wf = bd::estimate_wavefront_bytes(bd::WavefrontMemoryEstimateInput{
+        .enabled = true,
+        .frame_capacity = 786432u,
+        .spectral_enabled = false,
+        .volume_enabled = true,
+        .ptex_enabled = true,
+        .subsurface_enabled = false,
+        .caustics_active = true,
+        .has_fallback_light_shader = false,
+        .shadow_spatial_sort = true,
+    });
+    const auto ledger = bd::build_stage_lifetime_ledger(
+        5720ull * mib,
+        1400ull * mib,
+        1599ull * mib,
+        bd::StageCLedgerInputs{
+            .tlas_instance_count = 120000ull,
+            .cycles_object_count = 120000ull,
+            .light_count = 2ull,
+            .emissive_tri_count = 16ull,
+            .light_tree_node_count = 32ull,
+            .has_ambient_occlusion = true,
+            .ooc_partition_enabled = true,
+            .partition_slot_count = 12u,
+            .partition_page_record_count = 2'000'000ull,
+            .caustics_caster_enabled = true,
+            .caustics_caster_tri_count = 17'744'000ull,
+            .caustics_caster_obj_count = 400ull,
+        },
+        bd::StageDLedgerInputs{
+            .film_bytes = 2065ull * mib, // full light-pass mode (opt_light=0)
+            .sppm_bytes = sppm_bytes,
+            .wavefront = wf,
+            .resolved_staging_bytes = 108ull * mib,
+            .session_misc_bytes = 16ull * mib,
+        });
+    require(ledger.stage_c_caustics_caster_bytes >= 270ull * mib,
+            "Replay 2 Stage C missed CausticsCasterTriangleGpu allocation");
+    require(ledger.post_blas_steady_bytes() >= 3400ull * mib,
+            "Replay 2 full-AOV reserve underestimated Stage C+D steady heap");
+
+    const bd::PlannerBudgetTelemetry post_clamp_tight{
+        .device_local_total_bytes = 16191ull * mib,
+        .local_budget_bytes = 12618ull * mib,
+        .local_usage_bytes = 7200ull * mib,
+        .peak_local_budget_bytes = 15419ull * mib,
+        .system_available_bytes = 40000ull * mib,
+        .explicit_ooc_budget_bytes = 1536ull * mib,
+    };
+    const auto pressure_decision =
+        bd::plan_vram_residency(post_clamp_tight, ledger, true);
+    require(pressure_decision.budget.health == bd::BudgetHealth::healthy_live,
+            "Post-clamp telemetry should use live_clamped budget");
+    require(!pressure_decision.admit_all_candidate_blas,
+            "Replay 2 full-AOV tight pressure must reject blind admit_all");
+    require(pressure_decision.effective_ooc_blas_budget_bytes < 1536ull * mib &&
+                !pressure_decision.explicit_budget_honored,
+            "Replay 2 over-subscribed explicit budget must clamp to safe headroom");
+
+    // Replay 2b: Partial-OOC headroom expansion when safe VRAM exceeds explicit
+    // floor (preventing 1.5 GiB thrash while >4 GiB VRAM sits empty), while
+    // respecting explicit opt-out and < 128 MiB synthetic test budgets.
+    const auto partial_ledger = bd::build_stage_lifetime_ledger(
+        5720ull * mib, 0ull, 3900ull * mib,
+        bd::StageCLedgerInputs{
+            .tlas_instance_count = 4000ull,
+            .cycles_object_count = 100000ull,
+            .light_count = 20ull,
+            .ooc_partition_enabled = true,
+            .partition_slot_count = 6u,
+            .caustics_caster_enabled = true,
+            .caustics_caster_tri_count = 17'744'000ull,
+            .caustics_caster_obj_count = 400ull,
+        },
+        bd::StageDLedgerInputs{
+            .film_bytes = 1600ull * mib,
+            .sppm_bytes = 800ull * mib,
+            .wavefront = bd::WavefrontMemoryEstimate{.frame_bytes = 1376ull,
+                                                    .steady_bytes = 172ull * mib},
+            .resolved_staging_bytes = 8ull * mib,
+            .session_misc_bytes = 64ull * mib,
+        });
+    const std::uint64_t expected_reserve = partial_ledger.post_blas_steady_bytes();
+    const bd::PlannerBudgetTelemetry partial_room{
+        .device_local_total_bytes = 16191ull * mib,
+        .local_budget_bytes = 13900ull * mib,
+        .local_usage_bytes = 13900ull * mib - 256ull * mib -
+                             (2600ull * mib + expected_reserve),
+        .peak_local_budget_bytes = 15419ull * mib,
+        .explicit_ooc_budget_bytes = 1536ull * mib,
+        .allow_headroom_expansion = true,
+    };
+    const auto expanded = bd::plan_vram_residency(partial_room, partial_ledger, true);
+    require(!expanded.admit_all_candidate_blas,
+            "Replay 2b expected partial OOC when 3900 MiB > 2600 MiB headroom");
+    require(expanded.effective_ooc_blas_budget_bytes == 2600ull * mib &&
+                expanded.explicit_budget_honored &&
+                std::string_view{expanded.policy_reason} ==
+                    "live_budget_partial_expanded_to_headroom",
+            "Replay 2b failed to expand partial OOC budget to safe headroom");
+
+    auto fixed_explicit = partial_room;
+    fixed_explicit.allow_headroom_expansion = false;
+    const auto locked = bd::plan_vram_residency(fixed_explicit, partial_ledger, true);
+    require(locked.effective_ooc_blas_budget_bytes == 1536ull * mib &&
+                locked.explicit_budget_honored &&
+                std::string_view{locked.policy_reason} ==
+                    "live_budget_partial_explicit_honored",
+            "Replay 2b expanded explicit cap despite allow_headroom_expansion=false");
+
+    auto synthetic_64 = partial_room;
+    synthetic_64.explicit_ooc_budget_bytes = 64ull * mib;
+    const auto synth = bd::plan_vram_residency(synthetic_64, partial_ledger, true);
+    require(synth.effective_ooc_blas_budget_bytes == 64ull * mib &&
+                synth.explicit_budget_honored &&
+                std::string_view{synth.policy_reason} ==
+                    "synthetic_small_explicit_budget",
+            "Replay 2b failed to keep < 128 MiB synthetic budget exact");
+  }
+}
+
+void test_rename_invariance_and_budget_edge_cases() {
+  constexpr std::uint64_t mib = 1024ull * 1024ull;
+
+  // Rename invariance: structural metrics come purely from snapshots, never names.
+  const auto scene_a = make_multi_mesh_test_scene("alpha");
+  const auto scene_b = make_multi_mesh_test_scene("omega_renamed_camera");
+  require(scene_a.geometries.size() == scene_b.geometries.size() &&
+              scene_a.instances.size() == scene_b.instances.size() &&
+              scene_a.lights.size() == scene_b.lights.size(),
+          "fixture mismatch");
+
+  const auto wf = bd::estimate_wavefront_bytes(bd::WavefrontMemoryEstimateInput{
+      .enabled = true,
+      .frame_capacity = 65536u,
+      .spectral_enabled = false,
+      .volume_enabled = false,
+      .ptex_enabled = false,
+      .subsurface_enabled = false,
+      .caustics_active = false,
+  });
+  const auto ledger = bd::build_stage_lifetime_ledger(
+      128ull * mib, 64ull * mib, 128ull * mib,
+      bd::StageCLedgerInputs{.tlas_instance_count = 4u, .cycles_object_count = 4u},
+      bd::StageDLedgerInputs{.film_bytes = 32ull * mib, .wavefront = wf});
+  const bd::PlannerBudgetTelemetry live{
+      .device_local_total_bytes = 8192ull * mib,
+      .local_budget_bytes = 7500ull * mib,
+      .local_usage_bytes = 512ull * mib,
+      .system_available_bytes = 16384ull * mib,
+  };
+  const auto dec_a = bd::plan_vram_residency(live, ledger, true);
+  const auto dec_b = bd::plan_vram_residency(live, ledger, true);
+  require(dec_a.post_blas_reserve_bytes == dec_b.post_blas_reserve_bytes &&
+              dec_a.effective_ooc_blas_budget_bytes ==
+                  dec_b.effective_ooc_blas_budget_bytes &&
+              dec_a.admit_all_candidate_blas == dec_b.admit_all_candidate_blas,
+          "Planner decision lost invariance across identical structural footprints");
+
+  // Missing budget -> conservative fallback.
+  {
+    const bd::PlannerBudgetTelemetry missing{
+        .device_local_total_bytes = 8192ull * mib,
+        .local_budget_bytes = std::nullopt,
+        .local_usage_bytes = 1024ull * mib,
+    };
+    const auto d = bd::plan_vram_residency(missing, ledger, true);
+    require(d.budget.health == bd::BudgetHealth::conservative_fallback,
+            "Missing local_budget must trigger conservative_fallback");
+  }
+
+  // Stale telemetry -> conservative fallback even when numeric budget exists.
+  {
+    const bd::PlannerBudgetTelemetry stale{
+        .device_local_total_bytes = 16384ull * mib,
+        .local_budget_bytes = 14000ull * mib,
+        .local_usage_bytes = 2000ull * mib,
+        .stale = true,
+    };
+    const auto d = bd::plan_vram_residency(stale, ledger, true);
+    require(d.budget.health == bd::BudgetHealth::conservative_fallback,
+            "Stale telemetry must trigger conservative_fallback");
+  }
+
+  // Zero local budget -> zero-budget emergency.
+  {
+    const bd::PlannerBudgetTelemetry zero{
+        .device_local_total_bytes = 16384ull * mib,
+        .local_budget_bytes = 0ull,
+        .local_usage_bytes = 512ull * mib,
+        .explicit_ooc_budget_bytes = 1024ull * mib,
+    };
+    const auto d = bd::plan_vram_residency(zero, ledger, true);
+    require(d.budget.health == bd::BudgetHealth::zero_budget_emergency &&
+                d.effective_ooc_blas_budget_bytes == 0ull &&
+                !d.admit_all_candidate_blas,
+            "Zero local budget must trigger zero_budget_emergency");
+  }
+
+  // Small synthetic test budgets (< 128 MiB) must be preserved verbatim.
+  {
+    const bd::PlannerBudgetTelemetry synthetic{
+        .device_local_total_bytes = 16384ull * mib,
+        .local_budget_bytes = 15000ull * mib,
+        .local_usage_bytes = 512ull * mib,
+        .explicit_ooc_budget_bytes = 350ull * 1024ull,
+    };
+    const auto d = bd::plan_vram_residency(synthetic, ledger, true);
+    require(d.effective_ooc_blas_budget_bytes == 350ull * 1024ull &&
+                d.explicit_budget_honored,
+            "Small synthetic OOC budget (< 128 MiB) was altered");
+  }
+
+  // Hysteresis non-oscillation across fluctuating usage near ceiling.
+  {
+    const bd::SteadyBudgetEstimate budget{
+        .steady_local_ceiling_bytes = 12000ull * mib,
+        .live_headroom_bytes = 300ull * mib,
+        .safety_margin_bytes = 256ull * mib,
+        .reclaim_enter_margin_bytes = 0ull,
+        .reclaim_exit_margin_bytes = 256ull * mib,
+        .health = bd::BudgetHealth::healthy_live,
+    };
+    bool active = false;
+    // Usage crosses ceiling - 0 MiB = 12000 MiB -> enter trim toward 11744 MiB!
+    const auto h1 = bd::trim_hysteresis_decision(12050ull * mib, 0ull, budget, active);
+    require(h1.should_trim && h1.target_reclaim_bytes == 306ull * mib,
+            "Hysteresis failed to enter trim above enter threshold");
+    active = true;
+
+    // Usage fluctuates inside band [11744 MiB, 12000 MiB] -> no oscillation!
+    for (std::uint64_t u : {11750ull, 11900ull, 11745ull, 11999ull}) {
+      const auto h = bd::trim_hysteresis_decision(u * mib, 0ull, budget, active);
+      require(!h.should_trim && h.in_hysteresis_band,
+              "Hysteresis oscillated inside [exit, enter] band");
+    }
+
+    // Drop below exit threshold (11744 MiB) -> exit hysteresis band!
+    const auto h_exit = bd::trim_hysteresis_decision(11700ull * mib, 0ull, budget, active);
+    require(!h_exit.should_trim && !h_exit.in_hysteresis_band,
+            "Hysteresis failed to clear below exit threshold");
+  }
+}
+
+void test_runtime_trim_parity(Device &device, std::string_view backend_name) {
+  const auto scene = make_multi_mesh_test_scene("trim_parity");
+  const bool is_cpu = bd::execution_policy(device).is_cpu();
+
+  auto make_opts = [&](std::optional<std::uint32_t> init_limit) {
+    b::LuisaPathTracerOptions opts{};
+    opts.next_event_estimation = true;
+    opts.scheduler = b::LuisaPathScheduler::wavefront_staged;
+    opts.wavefront_frame_capacity = 4096u;
+    opts.ooc_accel_cache.enabled = true;
+    opts.ooc_accel_cache.storage_mode = b::LuisaOocAccelStorageMode::memory;
+    opts.ooc_accel_cache.gpu_budget_bytes = 64ull * 1024ull * 1024ull;
+    opts.ooc_accel_cache.initial_resident_limit = init_limit;
+    opts.ooc_accel_cache.max_imports_per_step = 2u;
+    return opts;
+  };
+
+  auto render_pixels = [&](b::LuisaPathTracerOptions opts, bool invoke_trim) {
+    b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(opts)};
+    auto comp = backend.compile_scene(scene);
+    require(comp.ok(), "compile_scene failed in trim parity test");
+    auto *native = dynamic_cast<b::detail::LuisaCompiledScene *>(comp.scene.get());
+    require(native != nullptr && native->data() != nullptr &&
+                native->data()->ooc_accel_cache != nullptr,
+            "OocAccelCache was not created");
+
+    if (invoke_trim) {
+      auto &ooc = *native->data()->ooc_accel_cache;
+      const auto before_stats = ooc.stats();
+      require(before_stats.resident_blas_bytes > 0ull,
+              "Expected resident BLAS bytes before trim");
+      if (!is_cpu) {
+        require(before_stats.full_residency,
+                "Expected full_residency=true before GPU pre-compile trim test");
+      }
+      auto stream = device.create_stream();
+      const auto freed = ooc.trim_to_target_bytes(
+          0ull, stream, /*allow_disable_full_residency=*/true);
+      const auto after_stats = ooc.stats();
+      require(freed > 0ull && after_stats.evictions > 0ull &&
+                  after_stats.resident_blas_bytes < before_stats.resident_blas_bytes &&
+                  !after_stats.full_residency,
+              "trim_to_target_bytes failed to evict BLASes or clear full_residency");
+    }
+
+    c::RenderSettings settings{
+        .full_extent = {32u, 32u},
+        .seed = 7u,
+        .pixel_filter = c::PixelFilter::box,
+        .filter_width = 1.0f};
+    settings.integrator.max_bounces = 2u;
+    settings.integrator.diffuse_bounces = 1u;
+    settings.passes = {{.kind = c::PassKind::combined, .channels = 4u}};
+
+    auto session = backend.create_session(*comp.scene, settings);
+    require(session != nullptr, "create_session failed");
+    psycles::io::MemoryOutputSink sink;
+    require(session->render_samples(
+                {.first = 0u, .count = 4u, .offset = 0u, .total = 4u}, sink),
+            "render_samples failed");
+    const auto *img = sink.find(c::PassKind::combined);
+    require(img != nullptr && img->pixels.size() == 32u * 32u * 4u,
+            "missing combined output");
+    for (float v : img->pixels) {
+      require(std::isfinite(v), "non-finite output after trim");
+    }
+    return img->pixels;
+  };
+
+  // Reference untrimmed render (no initial_resident_limit on GPU so full_residency=true;
+  // on CPU fallback warm 4 meshes so pre-trim starts resident too).
+  const auto init_limit =
+      is_cpu ? std::optional<std::uint32_t>{4u} : std::nullopt;
+  const auto ref_px = render_pixels(make_opts(init_limit), /*invoke_trim=*/false);
+  const auto trim_px = render_pixels(make_opts(init_limit), /*invoke_trim=*/true);
+
+  double sq_sum = 0.0;
+  double max_abs = 0.0;
+  for (std::size_t i = 0u; i < ref_px.size(); i += 4u) {
+    for (std::size_t ch = 0u; ch < 3u; ++ch) {
+      const double d = static_cast<double>(ref_px[i + ch]) -
+                       static_cast<double>(trim_px[i + ch]);
+      max_abs = std::max(max_abs, std::abs(d));
+      sq_sum += d * d;
+    }
+  }
+  const double rmse =
+      std::sqrt(sq_sum / (static_cast<double>(ref_px.size() / 4u) * 3.0));
+  std::cout << "  [trim_to_target_bytes parity " << backend_name
+            << "] rmse=" << rmse << " max_abs=" << max_abs << '\n';
+  require(rmse <= 1e-5 && max_abs <= 1e-4,
+          "Post-trim render diverged from untrimmed reference");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  try {
+    const std::string backend_name =
+        argc > 1 && argv[1] && *argv[1] ? std::string{argv[1]} : "fallback";
+    test_historical_telemetry_replay();
+    test_rename_invariance_and_budget_edge_cases();
+
+    Context ctx{argv[0]};
+    auto device = ctx.create_device(backend_name);
+    test_runtime_trim_parity(device, backend_name);
+
+    std::cout << "ALL VRAM RESIDENCY PLANNER TESTS PASSED on " << backend_name
+              << '\n';
+    return EXIT_SUCCESS;
+  } catch (const std::exception &e) {
+    std::cerr << "FAILED: " << e.what() << '\n';
+    return EXIT_FAILURE;
+  }
+}
