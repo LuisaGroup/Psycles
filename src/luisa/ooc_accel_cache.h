@@ -5,6 +5,7 @@
 #pragma once
 
 #include <psycles/luisa/path_tracer.h>
+#include "detail/vram_residency_planner.h"
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 #include <luisa/dsl/sugar.h>
@@ -129,6 +130,11 @@ struct GeometryMemoryBudget {
 };
 [[nodiscard]] bool query_geometry_budget(
     const luisa::compute::Device &device, GeometryMemoryBudget &out) noexcept;
+[[nodiscard]] PlannerBudgetTelemetry query_planner_budget_telemetry(
+    const luisa::compute::Device &device,
+    std::uint64_t peak_os_budget_bytes = 0ull,
+    std::optional<std::uint64_t> explicit_ooc_budget_bytes = std::nullopt,
+    bool stale = false) noexcept;
 void trace_vram(const luisa::compute::Device &device, std::string_view phase,
                 luisa::compute::Stream *stream = nullptr);
 
@@ -151,6 +157,12 @@ public:
   // Whether regular mesh traversal can encounter a paging proxy. Eligibility
   // and pin statistics stay independent of the host-geometry residency plan.
   [[nodiscard]] bool has_ooc_geometries() const noexcept;
+  [[nodiscard]] std::uint64_t peak_os_budget_bytes() const noexcept;
+  void set_effective_gpu_budget_bytes(std::uint64_t bytes) noexcept;
+  std::uint64_t trim_to_target_bytes(
+      std::uint64_t target_resident_bytes,
+      luisa::compute::Stream &stream,
+      bool allow_disable_full_residency = false);
   [[nodiscard]] const LuisaOocAccelCacheOptions &options() const noexcept;
 
   // Builds/validates/exports archives for all static triangle geometries in

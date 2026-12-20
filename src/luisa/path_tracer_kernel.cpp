@@ -12,8 +12,10 @@
 #include "detail/optional_light_passes.h"
 #include "detail/vt_clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
+#include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_preflight.h"
+#include <luisa/runtime/rhi/device_memory_info.h>
 
 #include <psycles/compiler/cycles_transform.h>
 #include <psycles/compiler/cycles_camera.h>
@@ -808,7 +810,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     _last_render_timings.reset();
     _window = effective_window(settings);
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
-    const auto signature = update_kernel_parameters(settings);
+    auto signature = update_kernel_parameters(settings);
     if (!_integrator || _integrator->config() != signature.integrator_config) {
         _integrator = IntegratorRegistry::instance().create(
             signature.integrator_config);
@@ -826,21 +828,170 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     }
     const auto target_generation =
         _scene ? _scene->structural_generation : 0u;
-    const bool lod_handles_changed =
-        signature.texture_lod_telemetry_enabled &&
-        (_built_lod_pixel_buffer_handle != _lod_telemetry_pixels.handle() ||
-         _built_lod_stat_buffer_handle != _lod_telemetry_stats.handle());
-    const bool nee_ris_handles_changed =
-        signature.nee_ris_enabled &&
-        (_built_nee_ris_tile_m_handle != _nee_ris_tile_m.handle() ||
-         _built_nee_ris_tile_stats_handle != _nee_ris_tile_stats.handle());
-    const bool needs_executor_rebuild =
-        (_executor_build_count == 0u) ||
-        !_kernel_signature.valid ||
-        !(signature == _kernel_signature) ||
-        (_built_structural_generation != target_generation) ||
-        lod_handles_changed ||
-        nee_ris_handles_changed;
+    const auto compute_needs_rebuild = [&](const auto &sig) noexcept {
+        const bool lod_handles_changed =
+            sig.texture_lod_telemetry_enabled &&
+            (_built_lod_pixel_buffer_handle != _lod_telemetry_pixels.handle() ||
+             _built_lod_stat_buffer_handle != _lod_telemetry_stats.handle());
+        const bool nee_ris_handles_changed =
+            sig.nee_ris_enabled &&
+            (_built_nee_ris_tile_m_handle != _nee_ris_tile_m.handle() ||
+             _built_nee_ris_tile_stats_handle != _nee_ris_tile_stats.handle());
+        return (_executor_build_count == 0u) ||
+               !_kernel_signature.valid ||
+               !(sig == _kernel_signature) ||
+               (_built_structural_generation != target_generation) ||
+               lod_handles_changed ||
+               nee_ris_handles_changed;
+    };
+
+    if (_scene && _scene->ooc_accel_cache &&
+        !execution_policy(_scene->device).is_cpu()) {
+        const bool will_rebuild = compute_needs_rebuild(signature);
+        const auto &ooc_stats = _scene->ooc_accel_cache->stats();
+        const auto telemetry = query_planner_budget_telemetry(
+            _scene->device, _scene->ooc_accel_cache->peak_os_budget_bytes(),
+            ooc_stats.gpu_budget_bytes > 0ull
+                ? std::optional{ooc_stats.gpu_budget_bytes}
+                : std::nullopt);
+        const auto steady = compute_steady_local_ceiling(telemetry);
+        const std::uint64_t live_usage = telemetry.local_usage_bytes.value_or(0ull);
+        std::uint64_t upcoming_sppm_bytes = 0ull;
+        if (!_sppm &&
+            settings.integrator.caustics_method == contract::CausticsMethod::sppm) {
+            if (_scene->vram_plan.initialized &&
+                _scene->vram_plan.stage_d_inputs.sppm_bytes > 0ull) {
+                upcoming_sppm_bytes = _scene->vram_plan.stage_d_inputs.sppm_bytes;
+            } else {
+                const bool want_sppm_pass = std::any_of(
+                    settings.passes.begin(), settings.passes.end(),
+                    [](const auto &p) {
+                        return p.kind == contract::PassKind::sppm_caustic;
+                    });
+                const bool want_sppm_vol_pass = std::any_of(
+                    settings.passes.begin(), settings.passes.end(),
+                    [](const auto &p) {
+                        return p.kind == contract::PassKind::sppm_volume_caustic;
+                    });
+                upcoming_sppm_bytes = estimate_sppm_device_bytes(
+                    SppmMemoryEstimateInput{
+                        .enabled = true,
+                        .width = std::max(_window.width, 1u),
+                        .height = std::max(_window.height, 1u),
+                        .photons_per_iteration =
+                            settings.integrator.sppm.photons_per_iteration,
+                        .volume_enabled = settings.integrator.sppm.volume,
+                        .guiding_enabled = settings.integrator.sppm.guiding,
+                        .want_surface_pass = want_sppm_pass,
+                        .want_volume_pass = want_sppm_vol_pass,
+                        .light_count = _scene->vram_plan.stage_c_inputs.light_count,
+                        .emissive_tri_count = _scene->emissive_triangle_count,
+                        .caustics_caster_tri_count =
+                            _scene->caustics_caster_triangle_count,
+                        .caustics_caster_obj_count =
+                            _scene->caustics_caster_object_count,
+                    });
+            }
+        }
+        const bool is_wf =
+            _options.scheduler == LuisaPathScheduler::wavefront_staged ||
+            _options.scheduler == LuisaPathScheduler::wavefront_graph ||
+            _options.scheduler == LuisaPathScheduler::wavefront;
+        const std::uint64_t wf_frame_bytes = _scene->ooc_wavefront_frame_bytes;
+        const std::uint64_t upcoming_wf_bytes =
+            (will_rebuild && is_wf)
+                ? static_cast<std::uint64_t>(signature.wavefront_frame_capacity) *
+                      wf_frame_bytes
+                : 0ull;
+        const std::uint64_t upcoming_delta =
+            saturating_add_u64(upcoming_sppm_bytes, upcoming_wf_bytes);
+        const auto trim = trim_hysteresis_decision(
+            live_usage, upcoming_delta, steady,
+            _scene->vram_plan.batch_trim_hysteresis_active);
+        std::uint64_t trimmed_blas_bytes = 0ull;
+        if (trim.should_trim) {
+            std::uint64_t remaining = trim.target_reclaim_bytes;
+            if (is_wf && _options.adaptive_wavefront_capacity &&
+                _scene->ooc_wavefront_capacity > (1u << 15u)) {
+                const std::uint32_t orig_frames = _scene->ooc_wavefront_capacity;
+                std::uint32_t next_frames = orig_frames;
+                while (next_frames > (1u << 15u)) {
+                    const std::uint32_t candidate =
+                        std::max<std::uint32_t>(next_frames / 2u, 1u << 15u);
+                    const std::uint64_t reclaimed =
+                        static_cast<std::uint64_t>(orig_frames - candidate) *
+                        wf_frame_bytes;
+                    next_frames = candidate;
+                    if (reclaimed >= remaining) {
+                        break;
+                    }
+                }
+                if (next_frames < orig_frames) {
+                    const std::uint64_t wf_reclaimed =
+                        static_cast<std::uint64_t>(orig_frames - next_frames) *
+                        wf_frame_bytes;
+                    _scene->ooc_wavefront_capacity = next_frames;
+                    signature = update_kernel_parameters(settings);
+                    remaining = saturating_sub_u64(remaining, wf_reclaimed);
+                }
+            }
+            if (remaining > 0ull && ooc_stats.resident_blas_bytes > 0ull &&
+                ooc_stats.ooc_eligible_geometries > 0ull) {
+                const std::uint64_t target_resident =
+                    saturating_sub_u64(ooc_stats.resident_blas_bytes, remaining);
+                trimmed_blas_bytes = _scene->ooc_accel_cache->trim_to_target_bytes(
+                    target_resident, _stream,
+                    /*allow_disable_full_residency=*/
+                    (_executor_build_count == 0u && !_sppm));
+                if (trimmed_blas_bytes > 0ull) {
+                    if (ooc_stats.gpu_budget_bytes == 0ull ||
+                        ooc_stats.gpu_budget_bytes >=
+                            planner_synthetic_budget_threshold_bytes) {
+                        _scene->ooc_accel_cache->set_effective_gpu_budget_bytes(
+                            std::max<std::uint64_t>(
+                                _scene->ooc_accel_cache->stats().resident_blas_bytes,
+                                256ull << 20u));
+                    }
+                    _scene->vram_plan.batch_trim_hysteresis_active = true;
+                    ++_scene->vram_plan.trim_events;
+                    _scene->vram_plan.total_trimmed_bytes += trimmed_blas_bytes;
+                }
+            }
+        } else if (!ooc_stats.full_residency &&
+                   ooc_stats.total_charged_blas_bytes > 0ull &&
+                   !_options.ooc_accel_cache.initial_resident_limit.has_value() &&
+                   (ooc_stats.gpu_budget_bytes == 0ull ||
+                    ooc_stats.gpu_budget_bytes >=
+                        planner_synthetic_budget_threshold_bytes) &&
+                   steady.steady_local_ceiling_bytes !=
+                       (std::numeric_limits<std::uint64_t>::max)()) {
+            const std::uint64_t stage_d_headroom = saturating_sub_u64(
+                steady.steady_local_ceiling_bytes,
+                saturating_add_u64(live_usage, upcoming_delta));
+            const std::uint64_t refined_budget = std::clamp<std::uint64_t>(
+                saturating_add_u64(ooc_stats.resident_blas_bytes, stage_d_headroom),
+                std::min<std::uint64_t>(256ull << 20u,
+                                        ooc_stats.total_charged_blas_bytes),
+                ooc_stats.total_charged_blas_bytes);
+            if (refined_budget != ooc_stats.gpu_budget_bytes) {
+                _scene->ooc_accel_cache->set_effective_gpu_budget_bytes(
+                    refined_budget);
+            }
+        }
+        LUISA_INFO(
+            "[ResidencyPlanner] Stage-D pre-compile audit: live_usage={} live_budget={} "
+            "steady_ceiling={} health={} upcoming_sppm={} wf_frames={} wf_frame_bytes={} "
+            "upcoming_wf={} should_trim={} target_reclaim={} trimmed_blas={} "
+            "ooc_budget={} full_residency={}",
+            live_usage, telemetry.local_budget_bytes.value_or(0ull),
+            steady.steady_local_ceiling_bytes, budget_health_name(steady.health),
+            upcoming_sppm_bytes, signature.wavefront_frame_capacity, wf_frame_bytes,
+            upcoming_wf_bytes, trim.should_trim, trim.target_reclaim_bytes,
+            trimmed_blas_bytes, _scene->ooc_accel_cache->stats().gpu_budget_bytes,
+            _scene->ooc_accel_cache->stats().full_residency);
+    }
+
+    const bool needs_executor_rebuild = compute_needs_rebuild(signature);
     if (needs_executor_rebuild) {
         // Refresh only when the executor is rebuilt: rebuilding these runtime
         // buffers while reusing an existing executor would leave its captured

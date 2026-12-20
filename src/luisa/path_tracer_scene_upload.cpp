@@ -3,9 +3,12 @@
 #include "cylinder_light_geometry.h"
 #include "cycles_shader_identity.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/vram_residency_planner.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
+#include <psycles/luisa/device_execution.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
+#include <luisa/runtime/rhi/device_memory_info.h>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -27,10 +30,32 @@ namespace psycles::luisa_backend::detail {
     if (!scene.ooc_accel_cache || !count) { return false; }
     const auto *policy = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
     if (!host_geometry_enabled(policy)) { return false; }
-    GeometryMemoryBudget budget{};
-    if (!query_geometry_budget(scene.device, budget)) { return false; }
-    auto allowance = budget.local_available -
-        std::min(budget.local_available, scene.ooc_post_geometry_reserve);
+    if (execution_policy(scene.device).is_cpu()) { return false; }
+    const auto &ooc_stats = scene.ooc_accel_cache->stats();
+    const auto telemetry = query_planner_budget_telemetry(
+        scene.device, scene.ooc_accel_cache->peak_os_budget_bytes(),
+        ooc_stats.gpu_budget_bytes > 0ull
+            ? std::optional{ooc_stats.gpu_budget_bytes}
+            : std::nullopt);
+    const auto steady = compute_steady_local_ceiling(telemetry);
+    if (steady.health == BudgetHealth::zero_budget_emergency) {
+        // Defer cleanly to host if available below.
+    }
+    const auto info = scene.device.query<luisa::compute::DeviceMemoryInfo>();
+    std::uint64_t headroom = steady.live_headroom_bytes;
+    if (info && info->free_bytes.has_value()) {
+        headroom = std::min(headroom, *info->free_bytes);
+    }
+    std::uint64_t remaining_reserve = scene.ooc_post_geometry_reserve;
+    if (scene.vram_plan.initialized) {
+        const auto ledger = scene.vram_plan.current_ledger(
+            telemetry.local_usage_bytes.value_or(0ull), 0ull, 0ull);
+        remaining_reserve = saturating_add_u64(
+            ledger.stage_d_steady_bytes(),
+            saturating_add_u64(ledger.stage_c_tables_bytes,
+                               ledger.stage_c_tlas_persistent_bytes));
+    }
+    auto allowance = saturating_sub_u64(headroom, remaining_reserve);
     if (const auto *limit = std::getenv("PSYCLES_OOC_LOCAL_INSTANCE_LIMIT_MIB")) {
         const auto end = limit + std::strlen(limit);
         std::uint64_t mib{};
@@ -44,11 +69,11 @@ namespace psycles::luisa_backend::detail {
     const auto bytes = count * sizeof(InstanceGpu);
     if (bytes <= allowance) { return false; }
     auto *pinned = scene.device.extension<luisa::compute::PinnedMemoryExt>();
-    const auto margin = std::max(budget.host_available / 8u, std::uint64_t{512u} << 20u);
     if (!pinned || pinned->device() != scene.device.impl() ||
-        bytes > budget.host_available - std::min(budget.host_available, margin)) {
-        LUISA_WARNING("No mapped space for shading instances: bytes={} host_available={}",
-                      bytes, budget.host_available);
+        !info || !info->discrete_host_mapping.value_or(0u) ||
+        bytes > steady.host_svm_credit_bytes) {
+        LUISA_WARNING("No mapped space for shading instances: bytes={} host_credit={}",
+                      bytes, steady.host_svm_credit_bytes);
         return false;
     }
     auto buffer = pinned->allocate_pinned_memory<InstanceGpu>(
@@ -58,8 +83,8 @@ namespace psycles::luisa_backend::detail {
         return false;
     }
     scene.instance_buffer = std::move(buffer);
-    LUISA_INFO("Mapped shading instances: count={} bytes={} local_allowance={} host_available={}",
-               count, bytes, allowance, budget.host_available);
+    LUISA_INFO("Mapped shading instances: count={} bytes={} local_allowance={} host_credit={}",
+               count, bytes, allowance, steady.host_svm_credit_bytes);
     return true;
 }
 

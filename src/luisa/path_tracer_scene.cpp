@@ -232,52 +232,178 @@ CompiledSceneDataResult compile_scene_data(
     if (options.ooc_accel_cache.enabled && options.adaptive_wavefront_capacity) {
         data->ooc_wavefront_capacity = frames;
     }
-    data->ooc_post_geometry_reserve = post_geometry_reserve(frames);
-    if (options.ooc_accel_cache.enabled && initial_render.full_extent.width &&
-        initial_render.full_extent.height) {
+
+    std::uint64_t primary_visible_instances = 0ull;
+    std::uint64_t caustics_caster_tri_count = 0ull;
+    std::uint64_t caustics_caster_obj_count = 0ull;
+    std::uint64_t estimated_emissive_tris = 0ull;
+    const auto is_emissive_material = [&](contract::MaterialId mat_id) noexcept {
+        const auto it = data->cycles_svm->material_shader_indices.find(mat_id);
+        if (it == data->cycles_svm->material_shader_indices.end() ||
+            it->second >= data->cycles_svm->compilation.kernel_shaders.size()) {
+            return false;
+        }
+        const auto flags = static_cast<std::uint32_t>(
+            data->cycles_svm->compilation.kernel_shaders[it->second].flags);
+        return (flags & (compiler::cycles_svm::SD_MIS_FRONT |
+                         compiler::cycles_svm::SD_MIS_BACK)) != 0u;
+    };
+    for (const auto &[instance_id, inst] : snapshot.instances) {
+        (void)instance_id;
+        if (!inst.hidden_in_primary_tlas) {
+            ++primary_visible_instances;
+        }
+        if (const auto geo_it = snapshot.geometries.find(inst.geometry);
+            geo_it != snapshot.geometries.end()) {
+            if (inst.is_caustics_caster) {
+                caustics_caster_tri_count += geo_it->second.triangles.size();
+                ++caustics_caster_obj_count;
+            }
+            if (!inst.hidden_in_primary_tlas) {
+                const auto &slots = !inst.material_overrides.empty()
+                                        ? inst.material_overrides
+                                        : geo_it->second.material_slots;
+                const bool any_emissive = std::any_of(
+                    slots.begin(), slots.end(), is_emissive_material);
+                if (any_emissive) {
+                    estimated_emissive_tris += geo_it->second.triangles.size();
+                }
+            }
+        }
+    }
+    const bool any_ptex =
+        std::any_of(snapshot.geometries.begin(), snapshot.geometries.end(),
+                    [](const auto &kv) {
+                        return !kv.second.triangle_ptex_face_data.empty() ||
+                               !kv.second.triangle_ptex_face_id.empty();
+                    }) ||
+        std::any_of(snapshot.images.begin(), snapshot.images.end(),
+                    [](const auto &kv) {
+                        return kv.second.source_format == "ptx" ||
+                               kv.second.source_format == "ptex";
+                    });
+    const bool spectral_enabled =
+        initial_render.integrator.spectral_mode != contract::SpectralMode::none;
+    const bool volume_enabled =
+        data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
+    const bool sppm_enabled =
+        initial_render.integrator.caustics_method == contract::CausticsMethod::sppm;
+    const bool caustics_active =
+        initial_render.integrator.caustics_method != contract::CausticsMethod::none &&
+        (initial_render.integrator.reflective_caustics ||
+         initial_render.integrator.refractive_caustics || sppm_enabled);
+
+    const WavefrontMemoryEstimate wf_est = estimate_wavefront_bytes(
+        WavefrontMemoryEstimateInput{
+            .enabled = wavefront && frames != 0u,
+            .frame_capacity = frames,
+            .spectral_enabled = spectral_enabled,
+            .volume_enabled = volume_enabled,
+            .ptex_enabled = any_ptex,
+            .subsurface_enabled = data->has_subsurface,
+            .caustics_active = caustics_active,
+            .has_fallback_light_shader = false,
+            .shadow_spatial_sort = true,
+        });
+    data->ooc_wavefront_frame_bytes =
+        wf_est.frame_bytes != 0ull ? wf_est.frame_bytes : wavefront_reserve_per_frame;
+
+    std::uint64_t film_pixels = 0ull;
+    std::uint64_t film_bytes =
+        options.ooc_accel_cache.enabled ? planner_unknown_film_fallback_bytes : 0ull;
+    std::uint64_t sppm_bytes = 0ull;
+    std::uint32_t film_w = 0u;
+    std::uint32_t film_h = 0u;
+    bool want_sppm_pass = false;
+    bool want_sppm_vol_pass = false;
+    if (initial_render.full_extent.width && initial_render.full_extent.height) {
         const auto window = effective_window(initial_render);
+        film_w = window.width;
+        film_h = window.height;
         const auto pixels = std::uint64_t{window.width} * window.height;
         // Kernels use 32-bit dispatch indices. Avoid overflowing the estimate
         // even for an invalid extent that has not reached session validation.
         const auto film = plan_film_storage(
             std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
             optional_light_passes() && options.scheduler == LuisaPathScheduler::wavefront_staged,
-            data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u,
+            volume_enabled,
             light_pass_buffer_count);
-        std::uint64_t sppm_bytes = 0u;
-        if (initial_render.integrator.caustics_method == contract::CausticsMethod::sppm) {
-            const auto &sppm_cfg = initial_render.integrator.sppm;
-            const auto photons = std::clamp<std::uint64_t>(
-                sppm_cfg.photons_per_iteration ? sppm_cfg.photons_per_iteration : film.pixels,
-                1u, 1ull << 30u);
-            const auto cells = std::bit_ceil(photons);
-            const bool want_sppm_pass = std::any_of(
-                initial_render.passes.begin(), initial_render.passes.end(),
-                [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
-            const bool want_sppm_vol_pass = std::any_of(
-                initial_render.passes.begin(), initial_render.passes.end(),
-                [](const auto &p) { return p.kind == contract::PassKind::sppm_volume_caustic; });
-            sppm_bytes += static_cast<std::uint64_t>(film.pixels) *
-                          (sizeof(luisa::float2) + sizeof(luisa::uint));
-            // Shared emit/CSR scratch + retry queues.
-            sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) * 3u) +
-                          cells * sizeof(luisa::uint);
-            // Surface CSR photon map + optional pass film.
-            sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) + 64u) +
-                          cells * sizeof(luisa::uint) +
-                          (want_sppm_pass ? static_cast<std::uint64_t>(film.pixels) * sizeof(luisa::float4) : 0u);
-            if (sppm_cfg.volume) {
-                sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) + 48u) +
-                              cells * sizeof(luisa::uint) +
-                              (want_sppm_vol_pass ? static_cast<std::uint64_t>(film.pixels) * sizeof(luisa::float4) : 0u);
-            }
-            if (sppm_cfg.guiding) {
-                sppm_bytes += photons * sizeof(luisa::uint) * (sppm_cfg.volume ? 2u : 1u);
-            }
-        }
-        data->ooc_post_geometry_reserve = post_geometry_reserve(frames, film.bytes() + sppm_bytes);
-        LUISA_INFO("OOC render memory: pixels={} film_bytes={} sppm_bytes={} wavefront_frames={} reserve_bytes={}",
-                   film.pixels, film.bytes(), sppm_bytes, frames, data->ooc_post_geometry_reserve);
+        film_pixels = film.pixels;
+        film_bytes = film.bytes();
+        want_sppm_pass = std::any_of(
+            initial_render.passes.begin(), initial_render.passes.end(),
+            [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
+        want_sppm_vol_pass = std::any_of(
+            initial_render.passes.begin(), initial_render.passes.end(),
+            [](const auto &p) { return p.kind == contract::PassKind::sppm_volume_caustic; });
+        sppm_bytes = estimate_sppm_device_bytes(
+            SppmMemoryEstimateInput{
+                .enabled = sppm_enabled,
+                .width = window.width,
+                .height = window.height,
+                .photons_per_iteration = initial_render.integrator.sppm.photons_per_iteration,
+                .volume_enabled = initial_render.integrator.sppm.volume,
+                .guiding_enabled = initial_render.integrator.sppm.guiding,
+                .want_surface_pass = want_sppm_pass,
+                .want_volume_pass = want_sppm_vol_pass,
+                .light_count = snapshot.lights.size(),
+                .emissive_tri_count = estimated_emissive_tris,
+                .caustics_caster_tri_count = caustics_caster_tri_count,
+                .caustics_caster_obj_count = caustics_caster_obj_count,
+            });
+    }
+
+    const bool ooc_partition_expected =
+        snapshot.partitioned_instances != nullptr &&
+        !snapshot.partitioned_instances->records.empty() &&
+        !snapshot.partitioned_instances->cells.empty();
+    const std::uint64_t expected_tlas_instances =
+        primary_visible_instances +
+        (ooc_partition_expected ? snapshot.partitioned_instances->cells.size() : 0ull);
+    data->vram_plan.initialized = true;
+    data->vram_plan.ooc_enabled = options.ooc_accel_cache.enabled;
+    data->vram_plan.requested_wavefront_frames = frames;
+    data->vram_plan.stage_c_inputs = StageCLedgerInputs{
+        .tlas_instance_count = expected_tlas_instances,
+        .cycles_object_count = snapshot.instances.size(),
+        .light_count = snapshot.lights.size(),
+        .emissive_tri_count = estimated_emissive_tris,
+        .light_tree_node_count =
+            (snapshot.lights.size() + estimated_emissive_tris) * 2ull,
+        .has_ambient_occlusion = snapshot.ambient_occlusion_distance > 0.0f,
+        .ooc_partition_enabled = ooc_partition_expected,
+        .partition_slot_count =
+            ooc_partition_expected ? options.ooc_instance_partition.max_resident_slots : 0u,
+        .partition_page_record_count =
+            ooc_partition_expected ? snapshot.partitioned_instances->records.size() : 0ull,
+        .caustics_caster_enabled = caustics_active || sppm_enabled,
+        .caustics_caster_tri_count = caustics_caster_tri_count,
+        .caustics_caster_obj_count = caustics_caster_obj_count,
+        .bindless_slots =
+            (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
+            geometry_bindless_stride,
+    };
+    data->vram_plan.stage_d_inputs = StageDLedgerInputs{
+        .film_bytes = film_bytes,
+        .sppm_bytes = sppm_bytes,
+        .wavefront = wf_est,
+        .resolved_staging_bytes = std::min<std::uint64_t>(
+            film_pixels * 16ull, 8ull << 20u),
+        .session_misc_bytes = 64ull << 20u,
+    };
+    data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
+        0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs, data->vram_plan.stage_d_inputs);
+    data->ooc_post_geometry_reserve =
+        data->vram_plan.initial_ledger.post_blas_steady_bytes();
+    if (options.ooc_accel_cache.enabled || sppm_bytes > 0ull) {
+        LUISA_INFO(
+            "[ResidencyPlanner] Stage-0 compile estimate: pixels={} film_bytes={} sppm_bytes={} "
+            "wf_frames={} wf_frame_bytes={} wf_steady_bytes={} stage_c_steady_bytes={} "
+            "post_blas_steady_bytes={} post_blas_peak_reserve_bytes={}",
+            film_pixels, film_bytes, sppm_bytes, frames, data->ooc_wavefront_frame_bytes,
+            wf_est.steady_bytes, data->vram_plan.initial_ledger.stage_c_steady_bytes(),
+            data->ooc_post_geometry_reserve,
+            data->vram_plan.initial_ledger.post_blas_peak_reserve_bytes());
     }
     for (const auto &vobj : data->volume_metadata.objects) {
         state.volume_object_instances.emplace(vobj.instance);
@@ -418,6 +544,59 @@ CompiledSceneDataResult compile_scene_data(
     if (!upload_scene_lights(state, snapshot)) {
         result.diagnostics = std::move(state.diagnostics);
         return result;
+    }
+    if (data->vram_plan.initialized) {
+        if (data->ooc_instance_partition_cache) {
+            const auto pstats = data->ooc_instance_partition_cache->stats();
+            const std::uint64_t slot_cap =
+                (32ull << 20u) +
+                std::max<std::uint64_t>(
+                    options.ooc_instance_partition.max_resident_slots, 1u) *
+                    (16ull << 20u);
+            data->vram_plan.stage_c_inputs.measured_partition_bytes =
+                std::min<std::uint64_t>(pstats.reserved_bytes, slot_cap);
+        }
+        if (data->caustics_caster_triangle_count > 0u ||
+            data->caustics_caster_object_count > 0u) {
+            data->vram_plan.stage_c_inputs.caustics_caster_tri_count =
+                data->caustics_caster_triangle_count;
+            data->vram_plan.stage_c_inputs.caustics_caster_obj_count =
+                data->caustics_caster_object_count;
+            data->vram_plan.stage_c_inputs.measured_caustics_caster_bytes =
+                static_cast<std::uint64_t>(data->caustics_caster_triangle_count) *
+                    sizeof(CausticsCasterTriangleGpu) +
+                static_cast<std::uint64_t>(data->caustics_caster_object_count) *
+                    sizeof(CausticsCasterObjectGpu);
+        }
+        data->vram_plan.stage_c_inputs.emissive_tri_count = data->emissive_triangle_count;
+        if (data->light_tree_node_count > 0u) {
+            data->vram_plan.stage_c_inputs.light_tree_node_count =
+                data->light_tree_node_count;
+        }
+        data->vram_plan.stage_c_inputs.has_ambient_occlusion = data->has_ambient_occlusion;
+        if (sppm_enabled && film_w > 0u && film_h > 0u) {
+            data->vram_plan.stage_d_inputs.sppm_bytes = estimate_sppm_device_bytes(
+                SppmMemoryEstimateInput{
+                    .enabled = true,
+                    .width = film_w,
+                    .height = film_h,
+                    .photons_per_iteration =
+                        initial_render.integrator.sppm.photons_per_iteration,
+                    .volume_enabled = initial_render.integrator.sppm.volume,
+                    .guiding_enabled = initial_render.integrator.sppm.guiding,
+                    .want_surface_pass = want_sppm_pass,
+                    .want_volume_pass = want_sppm_vol_pass,
+                    .light_count = snapshot.lights.size(),
+                    .emissive_tri_count = data->emissive_triangle_count,
+                    .caustics_caster_tri_count = data->caustics_caster_triangle_count,
+                    .caustics_caster_obj_count = data->caustics_caster_object_count,
+                });
+        }
+        data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
+            0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs,
+            data->vram_plan.stage_d_inputs);
+        data->ooc_post_geometry_reserve =
+            data->vram_plan.initial_ledger.post_blas_steady_bytes();
     }
     if (state.stream) {
         *state.stream << synchronize();

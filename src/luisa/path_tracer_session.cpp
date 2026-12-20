@@ -10,6 +10,7 @@
 #include "ooc_instance_partition_cache.h"
 
 #include <luisa/core/logging.h>
+#include <luisa/runtime/rhi/device_memory_info.h>
 #include <luisa/runtime/command_list.h>
 #include <luisa/runtime/event.h>
 
@@ -1492,6 +1493,39 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   auto pending = std::span{batches};
   while (!pending.empty()) {
+    if (_scene && _scene->ooc_accel_cache &&
+        _scene->ooc_accel_cache->has_ooc_geometries() &&
+        !execution_policy(_scene->device).is_cpu()) {
+      const auto &ooc_stats = _scene->ooc_accel_cache->stats();
+      const auto telemetry = query_planner_budget_telemetry(
+          _scene->device, _scene->ooc_accel_cache->peak_os_budget_bytes(),
+          ooc_stats.gpu_budget_bytes > 0ull
+              ? std::optional{ooc_stats.gpu_budget_bytes}
+              : std::nullopt);
+      const auto steady = compute_steady_local_ceiling(telemetry);
+      const auto trim = trim_hysteresis_decision(
+          telemetry.local_usage_bytes.value_or(0ull), 0ull, steady,
+          _scene->vram_plan.batch_trim_hysteresis_active);
+      const bool cooldown_elapsed =
+          (_scene->vram_plan.trim_events == 0u) ||
+          (_rendered_samples >= _scene->vram_plan.last_trim_batch_index + 2u);
+      if (trim.should_trim && cooldown_elapsed &&
+          ooc_stats.resident_blas_bytes > 0ull) {
+        _stream << synchronize();
+        const std::uint64_t target = saturating_sub_u64(
+            ooc_stats.resident_blas_bytes, trim.target_reclaim_bytes);
+        const std::uint64_t freed = _scene->ooc_accel_cache->trim_to_target_bytes(
+            target, _stream, /*allow_disable_full_residency=*/false);
+        if (freed > 0ull) {
+          _scene->vram_plan.batch_trim_hysteresis_active = true;
+          _scene->vram_plan.last_trim_batch_index = _rendered_samples;
+          ++_scene->vram_plan.trim_events;
+          _scene->vram_plan.total_trimmed_bytes += freed;
+        }
+      } else if (!trim.should_trim && !trim.in_hysteresis_band) {
+        _scene->vram_plan.batch_trim_hysteresis_active = false;
+      }
+    }
     const auto next = PixelSampleDispatchPlan::take_batch(pending, total_pixels);
     if (!next) {
       return false;
