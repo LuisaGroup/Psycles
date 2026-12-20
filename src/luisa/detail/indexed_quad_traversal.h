@@ -132,7 +132,8 @@ struct LeafBlock {
 // and non-uniform scale. The caller decides how to reduce the exact hits.
 template<typename Visit>
 inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
-                        Expr<luisa::uint> base, Expr<luisa::uint> block, Visit &&visit) noexcept {
+                        Expr<luisa::uint> base, Expr<luisa::uint> block, Visit &&visit,
+                        luisa::compute::Float *closest_t = nullptr) noexcept {
     using namespace luisa::compute;
     using luisa::compute::min;
     using luisa::compute::max;
@@ -149,35 +150,23 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
     const auto n = (count + (Layout::leaf_size - 1u)) >> Layout::leaf_bits;
     const auto group = leaf_block(scene, first >> Layout::leaf_bits);
     Bool stop = false;
+    const auto current_max_t = [&]() noexcept -> Float {
+        return closest_t ? min(ray->t_max(), *closest_t) : ray->t_max();
+    };
     const auto intersect_leaf = [&](Expr<luisa::uint> start, Expr<luisa::uint> remap) noexcept {
         const auto m = min(count - start, Layout::leaf_size);
-        $for(i, m) {
-            UInt q = first + start + i;
-            // A permuted leaf stores absolute source quads. Both traversal
-            // and the hit payload keep using the original mesh numbering.
-            $if(remap != 0u) {
-                const auto map = read(scene, Layout::leaf_order, remap - 1u + (i >> 2u));
-                q = map[i & 3u];
-            };
-            const auto ids = quad_indices(scene, q);
-            const auto p0 = vertex_position(scene, ids.x);
-            const auto p1 = vertex_position(scene, ids.y);
-            const auto p2 = vertex_position(scene, ids.z);
-            const auto p3 = vertex_position(scene, ids.w);
+        const auto edge = [&](Expr<luisa::float3> p, Expr<luisa::float3> r) {
+            return dot(cross((p - origin) + (r - origin), r - p), direction);
+        };
+        const auto test_quad = [&](Expr<luisa::uint> q,
+                                   Expr<luisa::float3> p0, Expr<luisa::float3> p1,
+                                   Expr<luisa::float3> p2, Expr<luisa::float3> p3) noexcept {
             const auto v0 = p0 - origin;
             // Signed edge functions with opposite signs on opposite
             // orientations of shared edges, including the quad diagonal.
-            const auto edge = [&](Expr<luisa::float3> p, Expr<luisa::float3> r) {
-                return dot(cross((p - origin) + (r - origin), r - p), direction);
-            };
             const auto diagonal = edge(p0, p2);
-            $for(k, 2u) {
-                const auto second = k != 0u;
-                const auto pb = select(p1, p2, second);
-                const auto pc = select(p2, p3, second);
-                const auto u = select(diagonal, edge(p0, p3), second);
-                const auto v = select(edge(p1, p0), -diagonal, second);
-                const auto w = edge(pc, pb);
+            const auto test_tri = [&](std::uint32_t k, Expr<luisa::float3> pb, Expr<luisa::float3> pc,
+                                      Expr<float> u, Expr<float> v, Expr<float> w) noexcept {
                 const auto det = (u + v) + w;
                 const auto eps = std::numeric_limits<float>::epsilon() * abs(det);
                 const auto inside = (min(u, min(v, w)) >= -eps) |
@@ -186,20 +175,109 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
                     const auto normal = cross(pb - p0, pc - p0);
                     const auto denom = dot(normal, direction);
                     const auto t = dot(normal, v0) / denom;
-                    $if((denom != 0.f) & (t >= ray->t_min()) & (t <= ray->t_max())) {
+                    $if((denom != 0.f) & (t >= ray->t_min()) & (t <= current_max_t())) {
                         const auto bary = clamp(make_float2(u, v) / det, 0.f, 1.f);
                         visit((q - start_quad) * 2u + k,
                               t, bary, stop);
                     };
                 };
+            };
+            test_tri(0u, p1, p2, diagonal, edge(p1, p0), edge(p2, p1));
+            $if(!stop) {
+                test_tri(1u, p2, p3, edge(p0, p3), -diagonal, edge(p3, p2));
+            };
+        };
+        const auto test_indexed_quad = [&](Expr<luisa::uint> q, Expr<luisa::uint4> ids) noexcept {
+            const auto p0 = vertex_position(scene, ids.x);
+            const auto p1 = vertex_position(scene, ids.y);
+            const auto p2 = vertex_position(scene, ids.z);
+            const auto p3 = vertex_position(scene, ids.w);
+            test_quad(q, p0, p1, p2, p3);
+        };
+        if (scene.indexed_quads->packed_indices) {
+            $if((remap == 0u) & (m == Layout::leaf_size)) {
+                const auto entry = scene.indexed_quads->packed_indices->read(first >> Layout::block_bits);
+                const auto address = (entry.x & quad_packing::address_mask) * quad_packing::index_alignment;
+                $if((entry.x & quad_packing::grid) != 0u) {
+                    const auto wide = (entry.x & quad_packing::wide) != 0u;
+                    const auto flip = (entry.x & quad_packing::reverse) != 0u;
+                    const auto base_center = entry.y - quad_packing::history;
+                    $for(ring, 2u) {
+                        const auto ring_group = (start >> 2u) + ring;
+                        const auto q_base = first + start + (ring << 2u);
+                        const auto word_idx = address + select(ring_group, ring_group * 2u, wide);
+                        const auto data = read(scene, Layout::indices, word_idx);
+                        UInt4 outer, spokes;
+                        $if(wide) {
+                            outer = data;
+                            spokes = read(scene, Layout::indices, word_idx + 1u);
+                        }
+                        $else {
+                            outer = (data & 65535u) + base_center;
+                            spokes = (data >> 16u) + base_center;
+                        };
+                        const auto pc = vertex_position(scene, entry.y + ring_group);
+                        const auto ps0 = vertex_position(scene, spokes.x);
+                        const auto ps1 = vertex_position(scene, spokes.y);
+                        const auto ps2 = vertex_position(scene, spokes.z);
+                        const auto ps3 = vertex_position(scene, spokes.w);
+                        const auto po0 = vertex_position(scene, outer.x);
+                        test_quad(q_base, po0, ps0, pc, ps3);
+                        $if(!stop) {
+                            const auto po_13a = vertex_position(scene, select(outer.y, outer.w, flip));
+                            test_quad(q_base + 1u, select(ps0, ps3, flip), select(po_13a, pc, flip),
+                                      select(ps1, ps2, flip), select(pc, po_13a, flip));
+                        };
+                        $if(!stop) {
+                            const auto po2 = vertex_position(scene, outer.z);
+                            test_quad(q_base + 2u, pc, ps1, po2, ps2);
+                        };
+                        $if(!stop) {
+                            const auto po_13b = vertex_position(scene, select(outer.w, outer.y, flip));
+                            test_quad(q_base + 3u, select(ps3, ps0, flip), select(pc, po_13b, flip),
+                                      select(ps2, ps1, flip), select(po_13b, pc, flip));
+                        };
+                        $if(stop) { $break; };
+                    };
+                }
+                $else {
+                    $for(i, Layout::leaf_size) {
+                        const auto q = first + start + i;
+                        const auto ids = read(scene, Layout::indices, address + start + i);
+                        test_indexed_quad(q, ids);
+                        $if(stop) { $break; };
+                    };
+                };
+            }
+            $else {
+                $for(i, m) {
+                    UInt q = first + start + i;
+                    // A permuted leaf stores absolute source quads. Both traversal
+                    // and the hit payload keep using the original mesh numbering.
+                    $if(remap != 0u) {
+                        const auto map = read(scene, Layout::leaf_order, remap - 1u + (i >> 2u));
+                        q = map[i & 3u];
+                    };
+                    test_indexed_quad(q, quad_indices(scene, q));
+                    $if(stop) { $break; };
+                };
+            };
+        } else {
+            $for(i, m) {
+                UInt q = first + start + i;
+                $if(remap != 0u) {
+                    const auto map = read(scene, Layout::leaf_order, remap - 1u + (i >> 2u));
+                    q = map[i & 3u];
+                };
+                test_indexed_quad(q, read(scene, Layout::indices, q));
                 $if(stop) { $break; };
             };
-            $if(stop) { $break; };
-        };
+        }
     };
     const bool masked = scene.indexed_quads->use_leaf_mask;
     UInt pending = 0u;
     UInt first_remap = 0u;
+    ArrayFloat<Layout::block_size / Layout::leaf_size> leaf_enters;
     $for(l, n) {
         const auto start = l << Layout::leaf_bits;
         const auto node = (first + start) >> Layout::leaf_bits;
@@ -212,13 +290,14 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
         const auto near_t = select(select(a, b, a > b), -limit, parallel);
         const auto far_t = select(select(b, a, a > b), limit, parallel);
         const auto enter = max(ray->t_min(), max(near_t.x, max(near_t.y, near_t.z)));
-        const auto exit = min(ray->t_max(), min(far_t.x, min(far_t.y, far_t.z)));
+        const auto exit = min(current_max_t(), min(far_t.x, min(far_t.y, far_t.z)));
         const auto active = (!outside) & (enter <= exit);
         if (masked) {
             // Collect candidate leaves before entering the much longer
             // triangle loop. Lanes hitting different leaves can then work
             // together. Only the final leaf can contain fewer than 8 quads.
             pending |= select(0u, 1u << l, active);
+            if (closest_t != nullptr) { leaf_enters[l] = enter; }
             first_remap = select(first_remap, remap, l == 0u);
         } else {
             $if(active) { intersect_leaf(start, remap); };
@@ -234,7 +313,13 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
             const UInt l = ctz(pending);
             pending &= pending - 1u;
             const auto remap = select(0u, first_remap + l * (Layout::leaf_size / 4u), first_remap != 0u);
-            intersect_leaf(l << Layout::leaf_bits, remap);
+            if (closest_t != nullptr) {
+                $if(leaf_enters[l] <= current_max_t()) {
+                    intersect_leaf(l << Layout::leaf_bits, remap);
+                };
+            } else {
+                intersect_leaf(l << Layout::leaf_bits, remap);
+            }
             $if(stop) { $break; };
         };
     }

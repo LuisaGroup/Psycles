@@ -254,7 +254,7 @@ void test_packed_leaf_bounds(Device &device, IndexedQuads::LeafFormat format) {
       require(overflow.blocks == overflow.spills && vp::replace_with_xyz_if_smaller_or_equal<vp::Word>(ends, dense),
               "wide leaf page failed to select XYZ");
       require(dense.size() == alternate.size() / 4u, "wide page was expanded");
-      layout.xyz_pages = 1u << last;
+      layout.xyz_pages = std::uint64_t{1u} << last;
     }
   }
   scene->heap = device.create_bindless_array(IndexedQuads::heap_slots + 1u);
@@ -324,7 +324,7 @@ void test_indexed_leaf_mask(Device &device, bool packed) {
     const auto mask = b < 512u ? b / 2u : 255u;
     const auto n = b < 512u ? 64u : (b - 512u) / 2u + 1u;
     const bool reversed = (b & 1u) != 0u;
-    const auto link = b * 16u + (packed ? 2u : 1u);
+    const auto link = b * 16u + (packed ? 0u : 1u);
     metadata[b] = {0u, packed ? quad_packing::pack_leaf_block(n, reversed, link) : n};
     for (auto l = 0u; l < 8u; ++l) {
       const bool hit = (mask & (1u << l)) != 0u;

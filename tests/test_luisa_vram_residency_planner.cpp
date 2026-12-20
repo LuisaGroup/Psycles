@@ -222,6 +222,22 @@ void test_historical_telemetry_replay() {
             "Replay 1 unnecessarily shrank wavefront frame capacity");
     require(decision.admit_all_candidate_blas,
             "Replay 1 should admit all BLASes cleanly");
+
+    // Pre-clamp WDDM blind-spot check: even when usage exceeds 50% (e.g. 52%)
+    // before OS budget clamping triggers (~62-65%), remain in pre_clamp_guarded.
+    const bd::PlannerBudgetTelemetry mid_usage_unclamped{
+        .device_local_total_bytes = 16191ull * mib,
+        .local_budget_bytes = 15419ull * mib,
+        .local_usage_bytes = 8518ull * mib,
+        .system_available_bytes = 60000ull * mib,
+        .explicit_ooc_budget_bytes = 1536ull * mib,
+    };
+    const auto guarded = bd::compute_steady_local_ceiling(mid_usage_unclamped);
+    require(guarded.health == bd::BudgetHealth::pre_clamp_guarded &&
+                guarded.steady_local_ceiling_bytes <=
+                    bd::saturating_sub_u64((16191ull * mib * 83ull) / 100ull,
+                                       guarded.safety_margin_bytes) + 1024ull,
+            "Mid-usage unclamped WDDM telemetry (>50% usage) escaped pre_clamp_guarded");
   }
 
   // Replay 2: Caustic-rich island telemetry (SPPM + guiding + 17.74M caster tris).

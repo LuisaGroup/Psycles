@@ -1,8 +1,10 @@
 #include "scene_upload_internal.h"
 #include "../path_tracer_generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
+#include "../detail/geometry_residency_plan.h"
 #include "../detail/indexed_quads.h"
 #include "../detail/indexed_quad_batch.h"
+#include "../detail/vram_residency_planner.h"
 #include "../ooc_accel_cache.h"
 #include <psycles/core/parallel.h>
 #include "../detail/indexed_quad_packing.h"
@@ -11,11 +13,14 @@
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>
+#include <luisa/runtime/rhi/device_memory_info.h>
 #include <psycles/compiler/cycles_svm_geometry_scene.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -45,15 +50,22 @@ struct PageWriter {
     luisa::compute::PinnedMemoryExt *pinned;
     std::uint32_t slot;
     std::uint32_t page_words;
+    std::uint64_t local_budget_bytes{(std::numeric_limits<std::uint64_t>::max)()};
+    std::uint64_t *shared_local_pool{nullptr};
     std::uint64_t size{};
     std::vector<Word> scratch;
     Layout::Field field;
     vertex_packing::Stats stats;
     std::uint64_t payload_bytes{};
+    std::uint64_t local_bytes{};
+    std::uint64_t host_bytes{};
 
     PageWriter(SceneUploadBuildState &s, luisa::compute::PinnedMemoryExt *ext, Layout::Field f,
-               std::uint32_t capacity = Layout::page_size)
-        : state{s}, pinned{ext}, slot{s.data->indexed_quads->slot(f)}, page_words{capacity}, field{f} {
+               std::uint32_t capacity = Layout::page_size,
+               std::uint64_t local_cap = (std::numeric_limits<std::uint64_t>::max)(),
+               std::uint64_t *shared_pool = nullptr)
+        : state{s}, pinned{ext}, slot{s.data->indexed_quads->slot(f)}, page_words{capacity},
+          local_budget_bytes{local_cap}, shared_local_pool{shared_pool}, field{f} {
         scratch.reserve(page_words);
     }
     void append(Word word) {
@@ -101,7 +113,12 @@ struct PageWriter {
         if (!packed.empty()) { data = packed; }
         const auto bytes = data.size_bytes();
         payload_bytes += bytes;
-        if (pinned) {
+        const bool exceeds_field_cap =
+            bytes > local_budget_bytes || local_bytes > local_budget_bytes - bytes;
+        const bool exceeds_shared_pool =
+            shared_local_pool && bytes > *shared_local_pool;
+        const bool use_pinned = pinned && (exceeds_field_cap || exceeds_shared_pool);
+        if (use_pinned) {
             auto &page = pages.emplace_back(pinned->allocate_pinned_memory<Word>(
                 data.size(), {.write_combined = true, .prefer_host = true}));
             if (!page.native_handle() || page.size_bytes() != bytes) {
@@ -110,9 +127,14 @@ struct PageWriter {
             std::memcpy(page.native_handle(), data.data(), bytes);
             std::atomic_thread_fence(std::memory_order_seq_cst);
             pinned->flush_range(page.handle(), 0ull, bytes);
+            host_bytes += bytes;
         } else {
             auto &page = pages.emplace_back(scene.device.create_buffer<Word>(data.size()));
             *state.stream << page.copy_from(data.data()) << synchronize();
+            local_bytes += bytes;
+            if (shared_local_pool) {
+                *shared_local_pool = saturating_sub_u64(*shared_local_pool, bytes);
+            }
         }
         scene.heap.emplace_on_update(slot++, pages.back());
         scratch.clear();
@@ -326,11 +348,16 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     auto &scene = *state.data;
     auto &out = *scene.indexed_quads;
     out.primitives.resize(scene.geometries.size());
-    auto *pinned = scene.ooc_accel_cache
+    const char *host_geom_env = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
+    const bool allow_host_mapping =
+        scene.ooc_accel_cache && host_geometry_enabled(host_geom_env) &&
+        !execution_policy(scene.device).is_cpu();
+    auto *pinned = allow_host_mapping
         ? scene.device.extension<luisa::compute::PinnedMemoryExt>() : nullptr;
     if (pinned && pinned->device() != scene.device.impl()) { pinned = nullptr; }
     std::vector<contract::GeometryId> order;
     std::uint64_t block_count = 0;
+    std::uint64_t total_quads = 0;
     std::uint64_t dense_end = 0;
     for (const auto &[id, mesh] : snapshot.geometries) {
         const auto end = std::uint64_t{state.cycles_primitive_offsets.at(id)} + mesh.triangles.size();
@@ -338,6 +365,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         if (!mesh.refinement) { continue; }
         const auto faces = mesh.refinement->quad_count();
         if (!faces || faces > quad_packing::quad_limit) { throw std::runtime_error{"invalid refined face count"}; }
+        total_quads += faces;
         block_count += (faces + Layout::block_size - 1u) >> Layout::block_bits;
         order.emplace_back(id);
     }
@@ -355,30 +383,17 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         out.packed_positions = both || std::strcmp(mode, "position") == 0;
         out.packed_uv = both || std::strcmp(mode, "uv") == 0;
     }
-    PageWriter positions{state, pinned, Layout::position_normal};
-    PageWriter indices{state, pinned, Layout::indices};
-    PageWriter texcoords{state, pinned, Layout::uv};
     const auto *frame_env = std::getenv("PSYCLES_INDEXED_FRAME_PACKING");
     static_assert(Layout::frame_group == vertex_packing::group_size);
     out.split_frames = frame_env && std::strcmp(frame_env, "split") == 0;
     out.packed_frames = out.split_frames || (frame_env && std::strcmp(frame_env, "1") == 0);
     const bool xyz_frames = out.packed_frames && !out.split_frames;
-    PageWriter tangents{state, pinned, Layout::tangent,
-                        xyz_frames ? Layout::frame_page_words : Layout::page_size};
-    XyzWriter frames{tangents};
     if (const auto *mask = std::getenv("PSYCLES_INDEXED_LEAF_MASK")) {
         out.use_leaf_mask = std::strcmp(mask, "1") == 0;
-        LUISA_INFO("Indexed leaf mask: enabled={}", out.use_leaf_mask);
+    } else {
+        out.use_leaf_mask = true;
     }
-    PageWriter leaves{state, pinned, Layout::leaf_bounds};
-    XyzWriter compact_leaves{leaves};
-    PageWriter maps{state, pinned, Layout::leaf_order};
-    BlockQuality before{}, after{};
-    std::size_t permuted{};
-    std::vector<luisa::uint2> blocks;
-    blocks.reserve(block_count);
-    static_assert(Layout::block_size == quad_packing::block_size);
-    static_assert(Layout::tag == quad_packing::quad_limit);
+    LUISA_INFO("Indexed leaf mask: enabled={}", out.use_leaf_mask);
     const auto *compact_env = std::getenv("PSYCLES_INDEXED_QUAD_PACKING");
     static_assert(Layout::leaf_size == 8u && Layout::block_bits == quad_packing::block_bits);
     const std::string_view mode{compact_env ? compact_env : ""};
@@ -390,6 +405,177 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     } else if (mode == "all" || mode == "bounds") {
         out.leaf_format = Layout::LeafFormat::xyz;
     }
+
+    std::array<std::uint64_t, Layout::fields> local_field_caps{};
+    local_field_caps.fill((std::numeric_limits<std::uint64_t>::max)());
+    std::uint64_t tier1_shared_pool = (std::numeric_limits<std::uint64_t>::max)();
+    std::uint64_t *tier1_pool_ptr = nullptr;
+    if (pinned) {
+        tier1_shared_pool = 0ull;
+        tier1_pool_ptr = &tier1_shared_pool;
+        const auto &ooc_stats = scene.ooc_accel_cache->stats();
+        const bool strict_synthetic_ooc =
+            (ooc_stats.gpu_budget_bytes > 0ull &&
+             ooc_stats.gpu_budget_bytes < planner_synthetic_budget_threshold_bytes);
+        std::uint64_t indexed_local_allowance = 0ull;
+        std::uint64_t live_headroom = 0ull;
+        std::uint64_t upcoming_mandatory_reserve = 0ull;
+        std::uint64_t upcoming_blas_reserve = 0ull;
+        std::uint64_t upcoming_curves_reserve = 0ull;
+        std::uint64_t indexed_accel_reserve = 0ull;
+        std::uint64_t post_blas_reserve = 0ull;
+        std::uint64_t dense_svm_reserve = 0ull;
+        SteadyBudgetEstimate steady{};
+        if (!strict_synthetic_ooc) {
+            const auto telemetry = query_planner_budget_telemetry(
+                scene.device, scene.ooc_accel_cache->peak_os_budget_bytes(),
+                ooc_stats.gpu_budget_bytes > 0ull
+                    ? std::optional{ooc_stats.gpu_budget_bytes}
+                    : std::nullopt);
+            steady = compute_steady_local_ceiling(telemetry);
+            live_headroom = steady.live_headroom_bytes;
+            const auto mem_info = scene.device.query<luisa::compute::DeviceMemoryInfo>();
+            if (mem_info && mem_info->free_bytes.has_value()) {
+                live_headroom = std::min(live_headroom, *mem_info->free_bytes);
+            }
+
+            indexed_accel_reserve =
+                block_count * 212ull +
+                static_cast<std::uint64_t>(order.size()) * 65536ull;
+
+            std::uint64_t total_curves = 0ull, total_curve_keys = 0ull, total_curve_segments = 0ull;
+            for (const auto &[cid, curve_geom] : snapshot.curve_geometries) {
+                static_cast<void>(cid);
+                total_curves += curve_geom.curve_first_key.size();
+                total_curve_keys += curve_geom.keys.size();
+                const bool exterior_controls = contract::curve_uses_four_controls(curve_geom.basis);
+                for (std::size_t curve = 0u; curve < curve_geom.curve_first_key.size(); ++curve) {
+                    const auto first_k = static_cast<std::size_t>(curve_geom.curve_first_key[curve]);
+                    const auto end_k = curve + 1u < curve_geom.curve_first_key.size()
+                        ? static_cast<std::size_t>(curve_geom.curve_first_key[curve + 1u])
+                        : curve_geom.keys.size();
+                    if (exterior_controls) {
+                        if (end_k > first_k + 3u) {
+                            total_curve_segments += contract::curve_uses_independent_spans(curve_geom.basis)
+                                ? (end_k - first_k) / 4u : (end_k - first_k - 3u);
+                        }
+                    } else if (end_k > first_k + 1u) {
+                        total_curve_segments += end_k - first_k - 1u;
+                    }
+                }
+            }
+            upcoming_curves_reserve =
+                total_curve_segments * 216ull + total_curve_keys * 16ull + total_curves * 16ull;
+
+            const auto base_post_blas_reserve = scene.vram_plan.initialized
+                ? scene.vram_plan.initial_ledger.post_blas_steady_bytes()
+                : (scene.ooc_post_geometry_reserve > 0ull ? scene.ooc_post_geometry_reserve : (1024ull << 20u));
+            post_blas_reserve = saturating_add_u64(
+                base_post_blas_reserve,
+                scene.has_subsurface ? (256ull << 20u) : (64ull << 20u));
+
+            upcoming_mandatory_reserve = saturating_add_u64(
+                indexed_accel_reserve,
+                saturating_add_u64(upcoming_curves_reserve, post_blas_reserve));
+
+            const auto blas_total = ooc_stats.total_charged_blas_bytes;
+            const auto headroom_after_mandatory =
+                saturating_sub_u64(live_headroom, upcoming_mandatory_reserve);
+            if (blas_total <= headroom_after_mandatory) {
+                upcoming_blas_reserve = blas_total;
+            } else if (ooc_stats.gpu_budget_bytes > 0ull) {
+                upcoming_blas_reserve = std::min(blas_total, ooc_stats.gpu_budget_bytes);
+            } else {
+                upcoming_blas_reserve = std::min(blas_total, headroom_after_mandatory / 2ull);
+            }
+
+            indexed_local_allowance =
+                saturating_sub_u64(headroom_after_mandatory, upcoming_blas_reserve);
+
+            if (const auto *limit = std::getenv("PSYCLES_INDEXED_LOCAL_LIMIT_MIB")) {
+                std::uint64_t mib{};
+                const auto end = limit + std::strlen(limit);
+                const auto result = std::from_chars(limit, end, mib);
+                if (result.ec == std::errc{} && result.ptr == end && mib <= (UINT64_MAX >> 20u)) {
+                    indexed_local_allowance = std::min(indexed_local_allowance, mib << 20u);
+                }
+            }
+        }
+
+        // Allocate local VRAM allowance across PageWriter fields in strict access-frequency
+        // tier order before per-mesh streaming so early vertex streams cannot starve leaf_bounds.
+        // Share a combined Tier-1 pool between leaf_bounds and leaf_order so unused
+        // worst-case slack in leaf_bounds dynamically backs leaf_order.
+        std::uint64_t remaining = indexed_local_allowance;
+        const auto assign_tier = [&](Layout::Field field, std::uint64_t est_bytes) {
+            const auto grant = std::min(remaining, est_bytes);
+            local_field_caps[field] = grant;
+            remaining = saturating_sub_u64(remaining, grant);
+        };
+
+        const std::uint64_t leaf_words_per_block =
+            (out.leaf_format == Layout::LeafFormat::direct ||
+             out.leaf_format == Layout::LeafFormat::delta) ? 16ull : 12ull;
+        const std::uint64_t est_leaves =
+            block_count * leaf_words_per_block * sizeof(Word) +
+            (block_count ? (16ull << 20u) : 0ull);
+        const std::uint64_t max_maps = block_count * 16ull * sizeof(Word);
+        tier1_shared_pool = std::min(remaining, est_leaves + max_maps);
+        remaining = saturating_sub_u64(remaining, tier1_shared_pool);
+        local_field_caps[Layout::leaf_bounds] = tier1_shared_pool;
+        local_field_caps[Layout::leaf_order] = tier1_shared_pool;
+
+        if (dense_end > 0ull) {
+            dense_svm_reserve = std::min<std::uint64_t>(remaining / 2ull, 512ull << 20u);
+            remaining = saturating_sub_u64(remaining, dense_svm_reserve);
+        }
+
+        const std::uint64_t est_indices = compact
+            ? (block_count * 128ull)
+            : (block_count * Layout::block_size * sizeof(Word));
+        assign_tier(Layout::indices, est_indices);
+
+        const std::uint64_t est_vertex_stream = total_quads * 2ull * sizeof(Word);
+        assign_tier(Layout::position_normal, est_vertex_stream);
+        assign_tier(Layout::uv, est_vertex_stream);
+        assign_tier(Layout::tangent, est_vertex_stream);
+
+        LUISA_INFO(
+            "[ResidencyPlanner] IndexedQuads placement: health={} reason={} live_headroom_mib={:.1f} "
+            "indexed_accel_res_mib={:.1f} curves_res_mib={:.1f} blas_res_mib={:.1f} post_res_mib={:.1f} "
+            "dense_svm_res_mib={:.1f} indexed_allowance_mib={:.1f} caps_mib=[tier1_pool={:.1f}, "
+            "idx={:.1f}, pos={:.1f}, uv={:.1f}, tan={:.1f}]",
+            budget_health_name(steady.health), steady.reason,
+            static_cast<double>(live_headroom) / (1024.0 * 1024.0),
+            static_cast<double>(indexed_accel_reserve) / (1024.0 * 1024.0),
+            static_cast<double>(upcoming_curves_reserve) / (1024.0 * 1024.0),
+            static_cast<double>(upcoming_blas_reserve) / (1024.0 * 1024.0),
+            static_cast<double>(post_blas_reserve) / (1024.0 * 1024.0),
+            static_cast<double>(dense_svm_reserve) / (1024.0 * 1024.0),
+            static_cast<double>(indexed_local_allowance) / (1024.0 * 1024.0),
+            static_cast<double>(tier1_shared_pool) / (1024.0 * 1024.0),
+            static_cast<double>(local_field_caps[Layout::indices]) / (1024.0 * 1024.0),
+            static_cast<double>(local_field_caps[Layout::position_normal]) / (1024.0 * 1024.0),
+            static_cast<double>(local_field_caps[Layout::uv]) / (1024.0 * 1024.0),
+            static_cast<double>(local_field_caps[Layout::tangent]) / (1024.0 * 1024.0));
+    }
+
+    PageWriter positions{state, pinned, Layout::position_normal, Layout::page_size, local_field_caps[Layout::position_normal]};
+    PageWriter indices{state, pinned, Layout::indices, Layout::page_size, local_field_caps[Layout::indices]};
+    PageWriter texcoords{state, pinned, Layout::uv, Layout::page_size, local_field_caps[Layout::uv]};
+    PageWriter tangents{state, pinned, Layout::tangent,
+                        xyz_frames ? Layout::frame_page_words : Layout::page_size,
+                        local_field_caps[Layout::tangent]};
+    XyzWriter frames{tangents};
+    PageWriter leaves{state, pinned, Layout::leaf_bounds, Layout::page_size, local_field_caps[Layout::leaf_bounds], tier1_pool_ptr};
+    XyzWriter compact_leaves{leaves};
+    PageWriter maps{state, pinned, Layout::leaf_order, Layout::page_size, local_field_caps[Layout::leaf_order], tier1_pool_ptr};
+    BlockQuality before{}, after{};
+    std::size_t permuted{};
+    std::vector<luisa::uint2> blocks;
+    blocks.reserve(block_count);
+    static_assert(Layout::block_size == quad_packing::block_size);
+    static_assert(Layout::tag == quad_packing::quad_limit);
     std::vector<luisa::uint2> directory;
     if (compact) { directory.reserve(block_count); }
     std::size_t narrow_blocks{}, wide_blocks{};
@@ -660,10 +846,26 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     LUISA_INFO("Indexed quad preparation: largest_batch={} concurrent_meshes={} "
                "prepare_s={:.3f} submit_sync_s={:.3f}",
                largest_batch, concurrent_meshes, prepare_s, submit_s);
+    const auto total_local_bytes =
+        positions.local_bytes + indices.local_bytes + texcoords.local_bytes +
+        tangents.local_bytes + leaves.local_bytes + maps.local_bytes;
+    const auto total_host_bytes =
+        positions.host_bytes + indices.host_bytes + texcoords.host_bytes +
+        tangents.host_bytes + leaves.host_bytes + maps.host_bytes;
     LUISA_INFO("Indexed quads complete: meshes={} vertices={} triangles={} blocks={} pages={} "
-               "payload_bytes={} time={:.2f}s", done, vertices, triangles, blocks.size(), out.pages.size(),
+               "payload_bytes={} local_mib={:.1f} host_mib={:.1f} local_fields_mib=[bounds={:.1f}, "
+               "order={:.1f}, idx={:.1f}, pos={:.1f}, uv={:.1f}, tan={:.1f}] time={:.2f}s",
+               done, vertices, triangles, blocks.size(), out.pages.size(),
                positions.payload_bytes + indices.payload_bytes + texcoords.payload_bytes +
                    tangents.payload_bytes + leaves.payload_bytes + maps.payload_bytes,
+               static_cast<double>(total_local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(total_host_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(leaves.local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(maps.local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(indices.local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(positions.local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(texcoords.local_bytes) / (1024.0 * 1024.0),
+               static_cast<double>(tangents.local_bytes) / (1024.0 * 1024.0),
                elapsed());
 }
 
