@@ -1201,6 +1201,15 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
                    format_nee_ris_tiles_json(summary));
         if (summary.active_primary == 0u && summary.active_indirect == 0u) {
           _kernel_parameters.nee_ris_max_candidates = 1u;
+          if (!_sppm && (samples.total - _rendered_samples) >= 64u) {
+            auto lean_sig = _kernel_signature;
+            lean_sig.nee_ris_enabled = false;
+            lean_sig.nee_ris_adaptive = false;
+            initialize_executor(lean_sig, std::max<std::size_t>(total_pixels, 1u),
+                                /*clear_film_on_build=*/false,
+                                /*skip_vt_preflight=*/true);
+            _kernel_signature = lean_sig;
+          }
         }
       }
       _kernel_parameters.nee_ris_probe_active = 0u;

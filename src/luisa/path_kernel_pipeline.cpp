@@ -462,7 +462,8 @@ DirectLightTransportState emit_direct_light_nee(
               component->make_light_provider(lighting, direct_light));
         }
         const auto run_single_candidate = [&](DirectLightTransportState &cand_transport,
-                                              bool count_shadow_bump) noexcept {
+                                              bool count_shadow_bump,
+                                              Float *out_ris_y = nullptr) noexcept {
         for (const auto &provider : light_providers) {
           provider->sample();
         }
@@ -483,13 +484,15 @@ DirectLightTransportState emit_direct_light_nee(
               *config.scene, direct_light.light_object);
         }
 
+        Bool cand_photon_conn = false;
+        Float cand_shadow_mis = 1.0f;
         if (allow_caustics && config.photon_map) {
           $if(direct_light.valid &
               (direct_light.emitter_kind == static_cast<unsigned>(
                   sampling::LightDistributionEmitterKind::analytic_light))) {
             const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
             const auto marked = (l.flags & light_flag_caustics) != 0u;
-            cand_transport.photon_connection =
+            cand_photon_conn =
                 (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
             // A light sample from the caster after scattering at the
             // visible point is also covered by light-side transport.
@@ -504,7 +507,7 @@ DirectLightTransportState emit_direct_light_nee(
                 compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
         // Exclude the light-side lobes only. A mixed diffuse layer on
         // the same caster must retain its ordinary NEE contribution.
-        $if(cand_transport.photon_connection & parent & caster) {
+        $if(cand_photon_conn & parent & caster) {
           direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
                                        cycles_svm::shader_exclude_transmit;
           if (lighting.linked) {
@@ -512,6 +515,9 @@ DirectLightTransportState emit_direct_light_nee(
           }
         };
           };
+          if (out_ris_y == nullptr) {
+            cand_transport.photon_connection = cand_photon_conn;
+          }
         }
         if (!use_nee_ris && allow_caustics && config.caustics_active()) {
           $if(direct_light.valid &
@@ -732,9 +738,14 @@ DirectLightTransportState emit_direct_light_nee(
             // Ordinary cutouts and volume boundaries retain MIS. Delay it
             // until we know whether this connection has a forward proposal.
             // Never divide by the weight after roulette or underflow.
-            cand_transport.shadow_mis_weight = mis_weight;
+            cand_shadow_mis = mis_weight;
+            if (out_ris_y == nullptr) {
+              cand_transport.shadow_mis_weight = cand_shadow_mis;
+            }
             mis_weight = 1.f;
           }
+          Float ris_w_norm = 0.0f;
+          Bool ris_cand_valid = false;
           if (config.is_spectral()) {
             const auto &spec = sample.spectrum();
             const auto eval_spec = sample.spectrum_from_eval(
@@ -758,19 +769,26 @@ DirectLightTransportState emit_direct_light_nee(
               direct_light_trace->record_weighted_bsdf(bounce, trace_w);
             }
             $if(any_nonzero(weighted_bsdf_spec)) {
-              if (count_shadow_bump && prof != nullptr) {
-                prof->bump(MegakernelStageProfileState::count_shadow_traces);
+              if (out_ris_y != nullptr) {
+                ris_cand_valid = true;
+                for (std::uint32_t k = 0u; k < weighted_bsdf_spec.dim(); ++k) {
+                  ris_w_norm += abs(weighted_bsdf_spec.lane(k));
+                }
+              } else {
+                if (count_shadow_bump && prof != nullptr) {
+                  prof->bump(MegakernelStageProfileState::count_shadow_traces);
+                }
+                const auto deferred_light_shader_spec =
+                    spec_select(shader_spec, spec.one(),
+                                direct_light.constant_light_shader);
+                cand_transport.accept(
+                    evaluation, weighted_bsdf_spec, deferred_light_shader_spec,
+                    direct_light.direction, direct_light.target_position,
+                    direct_light.distant, direct_light.light_object,
+                    direct_light.light_primitive, direct_light.shader_flags,
+                    direct_light.constant_light_shader, &sample);
+                cand_transport.light_terminate_sample = random.light_terminate_sample;
               }
-              const auto deferred_light_shader_spec =
-                  spec_select(shader_spec, spec.one(),
-                              direct_light.constant_light_shader);
-              cand_transport.accept(
-                  evaluation, weighted_bsdf_spec, deferred_light_shader_spec,
-                  direct_light.direction, direct_light.target_position,
-                  direct_light.distant, direct_light.light_object,
-                  direct_light.light_primitive, direct_light.shader_flags,
-                  direct_light.constant_light_shader, &sample);
-              cand_transport.light_terminate_sample = random.light_terminate_sample;
             };
           } else {
             const auto constant_emission_factor =
@@ -784,114 +802,33 @@ DirectLightTransportState emit_direct_light_nee(
               direct_light_trace->record_weighted_bsdf(bounce, weighted_bsdf);
             }
             $if(any(weighted_bsdf != 0.0f)) {
-              if (count_shadow_bump && prof != nullptr) {
-                prof->bump(MegakernelStageProfileState::count_shadow_traces);
-              }
-              const auto deferred_light_shader =
-                  select(direct_light.light_shader, make_float3(1.0f),
-                         direct_light.constant_light_shader);
-              cand_transport.accept(
-                  evaluation, weighted_bsdf, deferred_light_shader,
-                  direct_light.direction, direct_light.target_position,
-                  direct_light.distant, direct_light.light_object,
-                  direct_light.light_primitive, direct_light.shader_flags,
-                  direct_light.constant_light_shader);
-              cand_transport.light_terminate_sample = random.light_terminate_sample;
-            };
-          }
-        };
-        };
-
-        const auto run_baseline_single = [&]() noexcept {
-          if (config.use_light_tree) {
-            random.selected_light = config.light_tree.surface_sample(
-                random.light_sample.z, lighting.surface.hit_position,
-                lighting.shading.shading_normal, 0.0f,
-                (lighting.shading.cycles_surface_runtime_flags &
-                 cycles_closure::runtime_bsdf_has_transmission) != 0u);
-          }
-          if (config.scene->has_shadow_links) {
-            prepare_linked_direction(lighting, random, has_evaluable_bsdf);
-          }
-          run_single_candidate(transport, true);
-        };
-        const auto run_streaming_ris = [&](const UInt &tile_m) noexcept {
-          const auto base_light_sample = random.light_sample;
-          const auto base_selected_light = random.selected_light;
-          const auto base_terminate = random.light_terminate_sample;
-          const auto has_transmissive =
-              (lighting.shading.cycles_surface_runtime_flags &
-               cycles_closure::runtime_bsdf_has_transmission) != 0u;
-          const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
-          const Float mf = m.cast<float>();
-          const Float inv_m = 1.0f / mf;
-          auto win_transport = DirectLightTransportState::empty(config.spectrum.get());
-          Float y_sum = 0.0f;
-          Float win_y = 0.0f;
-          Float ess_scale = 0.0f;
-          Float ess_s1 = 0.0f;
-          Float ess_s2 = 0.0f;
-          Bool has_win = false;
-
-          $for(ris_i, m) {
-            $if(ris_i == 0u) {
-              random.light_sample = base_light_sample;
-              if (!config.use_light_tree) {
-                random.selected_light = base_selected_light;
-              }
-            }
-            $else {
-              const auto u_raw = base_light_sample.z +
-                                 ris_i.cast<float>() * inv_m;
-              const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
-              const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
-              const auto hx = cycles_noise::hash_uint3(
-                  sample.rng_hash, sample.sample_index, ris_key);
-              const auto hy = cycles_noise::hash_uint3(
-                  sample.rng_hash, sample.sample_index, ris_key + 1u);
-              const auto ux = (hx >> 8u).cast<float>() * 0x1p-24f;
-              const auto uy = (hy >> 8u).cast<float>() * 0x1p-24f;
-              random.light_sample = make_float3(ux, uy, uz);
-              if (!config.use_light_tree) {
-                random.selected_light = config.light_distribution_sample(uz);
+              if (out_ris_y != nullptr) {
+                ris_cand_valid = true;
+                ris_w_norm = abs(weighted_bsdf.x) + abs(weighted_bsdf.y) + abs(weighted_bsdf.z);
+              } else {
+                if (count_shadow_bump && prof != nullptr) {
+                  prof->bump(MegakernelStageProfileState::count_shadow_traces);
+                }
+                const auto deferred_light_shader =
+                    select(direct_light.light_shader, make_float3(1.0f),
+                           direct_light.constant_light_shader);
+                cand_transport.accept(
+                    evaluation, weighted_bsdf, deferred_light_shader,
+                    direct_light.direction, direct_light.target_position,
+                    direct_light.distant, direct_light.light_object,
+                    direct_light.light_primitive, direct_light.shader_flags,
+                    direct_light.constant_light_shader);
+                cand_transport.light_terminate_sample = random.light_terminate_sample;
               }
             };
-            if (config.use_light_tree) {
-              random.selected_light = config.light_tree.surface_sample(
-                  random.light_sample.z, lighting.surface.hit_position,
-                  lighting.shading.shading_normal, 0.0f, has_transmissive);
-            }
-            if (config.scene->has_shadow_links) {
-              const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
-              const auto lx = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
-              const auto ly = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
-              const auto lz = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
-              const Float3 xi_linked = make_float3(lx, ly, lz);
-              prepare_linked_direction(lighting, random, has_evaluable_bsdf, &xi_linked);
-            }
-            direct_light = DirectLightSampleState::empty(config.spectrum.get());
-            auto cand_transport =
-                DirectLightTransportState::empty(config.spectrum.get());
-            run_single_candidate(cand_transport, false);
-
-            Float w_norm = 0.0f;
-            if (config.is_spectral() &&
-                cand_transport.spectral_weighted_bsdf.has_value()) {
-              const auto &wspec = *cand_transport.spectral_weighted_bsdf;
-              for (std::uint32_t k = 0u; k < wspec.dim(); ++k) {
-                w_norm += abs(wspec.lane(k));
-              }
-            } else {
-              w_norm = abs(cand_transport.weighted_bsdf.x) +
-                       abs(cand_transport.weighted_bsdf.y) +
-                       abs(cand_transport.weighted_bsdf.z);
-            }
+          }
+          if (out_ris_y != nullptr) {
             const Float eff_mis =
                 config.scene->needs_shadow_mis()
-                    ? max(cand_transport.shadow_mis_weight, 1.0e-4f)
+                    ? max(cand_shadow_mis, 1.0e-4f)
                     : Float{1.0f};
             Float nonconst_scale = 1.0f;
-            $if(cand_transport.valid & !direct_light.constant_light_shader) {
+            $if(ris_cand_valid & !direct_light.constant_light_shader) {
               $if(direct_light.emitter_kind ==
                   static_cast<std::uint32_t>(
                       sampling::LightDistributionEmitterKind::environment)) {
@@ -970,9 +907,90 @@ DirectLightTransportState emit_direct_light_nee(
                 }
               };
             };
-            const Float cand_y = select(
-                0.0f, max(w_norm * eff_mis * nonconst_scale, 1.0e-30f),
-                cand_transport.valid & (w_norm > 0.0f));
+            *out_ris_y = select(
+                0.0f, max(ris_w_norm * eff_mis * nonconst_scale, 1.0e-30f),
+                ris_cand_valid & (ris_w_norm > 0.0f));
+          }
+        };
+        };
+
+        const auto run_baseline_single = [&]() noexcept {
+          if (config.use_light_tree) {
+            random.selected_light = config.light_tree.surface_sample(
+                random.light_sample.z, lighting.surface.hit_position,
+                lighting.shading.shading_normal, 0.0f,
+                (lighting.shading.cycles_surface_runtime_flags &
+                 cycles_closure::runtime_bsdf_has_transmission) != 0u);
+          }
+          if (config.scene->has_shadow_links) {
+            prepare_linked_direction(lighting, random, has_evaluable_bsdf);
+          }
+          run_single_candidate(transport, true);
+        };
+        const auto run_streaming_ris = [&](const UInt &tile_m) noexcept {
+          const auto base_light_sample = random.light_sample;
+          const auto base_selected_light = random.selected_light;
+          const auto base_terminate = random.light_terminate_sample;
+          const auto has_transmissive =
+              (lighting.shading.cycles_surface_runtime_flags &
+               cycles_closure::runtime_bsdf_has_transmission) != 0u;
+          const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
+          const Float mf = m.cast<float>();
+          const Float inv_m = 1.0f / mf;
+          Float3 win_light_sample = base_light_sample;
+          Bool win_is_zero = true;
+          Float3 win_xi_linked = make_float3(0.0f);
+          Float y_sum = 0.0f;
+          Float win_y = 0.0f;
+          Float ess_scale = 0.0f;
+          Float ess_s1 = 0.0f;
+          Float ess_s2 = 0.0f;
+          Bool has_win = false;
+
+          $for(ris_i, m) {
+            Float3 cand_light_sample = base_light_sample;
+            $if(ris_i == 0u) {
+              cand_light_sample = base_light_sample;
+              random.light_sample = base_light_sample;
+              if (!config.use_light_tree) {
+                random.selected_light = base_selected_light;
+              }
+            }
+            $else {
+              const auto u_raw = base_light_sample.z +
+                                 ris_i.cast<float>() * inv_m;
+              const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
+              const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
+              const auto hx = cycles_noise::hash_uint3(
+                  sample.rng_hash, sample.sample_index, ris_key);
+              const auto hy = cycles_noise::hash_uint3(
+                  sample.rng_hash, sample.sample_index, ris_key + 1u);
+              const auto ux = (hx >> 8u).cast<float>() * 0x1p-24f;
+              const auto uy = (hy >> 8u).cast<float>() * 0x1p-24f;
+              cand_light_sample = make_float3(ux, uy, uz);
+              random.light_sample = cand_light_sample;
+              if (!config.use_light_tree) {
+                random.selected_light = config.light_distribution_sample(uz);
+              }
+            };
+            if (config.use_light_tree) {
+              random.selected_light = config.light_tree.surface_sample(
+                  random.light_sample.z, lighting.surface.hit_position,
+                  lighting.shading.shading_normal, 0.0f, has_transmissive);
+            }
+            Float3 xi_linked = make_float3(0.0f);
+            if (config.scene->has_shadow_links) {
+              const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
+              const auto lx = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
+              const auto ly = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
+              const auto lz = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
+              xi_linked = make_float3(lx, ly, lz);
+              prepare_linked_direction(lighting, random, has_evaluable_bsdf, &xi_linked);
+            }
+            direct_light = DirectLightSampleState::empty(config.spectrum.get());
+            Float cand_y = 0.0f;
+            run_single_candidate(transport, false, &cand_y);
+
             const auto h_coin = cycles_noise::hash_uint3(
                 sample.rng_hash, sample.sample_index,
                 sample.cycles_rng_offset * 977u + 900u + ris_i);
@@ -993,33 +1011,54 @@ DirectLightTransportState emit_direct_light_nee(
               $if(!has_win | (u_coin * y_sum < cand_y)) {
                 has_win = true;
                 win_y = cand_y;
-                win_transport.accept(cand_transport);
+                win_light_sample = cand_light_sample;
+                win_is_zero = (ris_i == 0u);
+                if (config.scene->has_shadow_links) {
+                  win_xi_linked = xi_linked;
+                }
               };
             };
           };
 
-          random.light_sample = base_light_sample;
-          random.selected_light = base_selected_light;
-          $if(has_win & win_transport.valid & (win_y > 0.0f) & (y_sum > 0.0f)) {
-            if (prof != nullptr) {
-              prof->bump(MegakernelStageProfileState::count_shadow_traces);
+          $if(has_win & (win_y > 0.0f) & (y_sum > 0.0f)) {
+            random.light_sample = win_light_sample;
+            if (config.use_light_tree) {
+              random.selected_light = config.light_tree.surface_sample(
+                  random.light_sample.z, lighting.surface.hit_position,
+                  lighting.shading.shading_normal, 0.0f, has_transmissive);
+            } else {
+              $if(win_is_zero) {
+                random.selected_light = base_selected_light;
+              }
+              $else {
+                random.selected_light =
+                    config.light_distribution_sample(win_light_sample.z);
+              };
             }
-            const Float ris_weight = y_sum / (mf * win_y);
-            win_transport.weighted_bsdf *= ris_weight;
-            if (win_transport.spectral_weighted_bsdf.has_value()) {
-              *win_transport.spectral_weighted_bsdf *= ris_weight;
+            if (config.scene->has_shadow_links) {
+              prepare_linked_direction(lighting, random, has_evaluable_bsdf, &win_xi_linked);
             }
-            win_transport.light_terminate_sample = base_terminate;
-            transport.accept(win_transport);
-            $if(sample.invocation.parameters.nee_ris_probe_active != 0u) {
-              const Float ess_norm = clamp(
-                  (ess_s1 * ess_s1) * inv_m / max(ess_s2, 1.0e-30f),
-                  0.0f, 1.0f);
-              config.nee_ris_table.record_eval(
-                  sample.invocation.full_x, sample.invocation.full_y,
-                  sample.path_depth, ess_norm, sample.invocation.parameters);
+            direct_light = DirectLightSampleState::empty(config.spectrum.get());
+            run_single_candidate(transport, true, nullptr);
+            $if(transport.valid) {
+              const Float ris_weight = y_sum / (mf * win_y);
+              transport.weighted_bsdf *= ris_weight;
+              if (transport.spectral_weighted_bsdf.has_value()) {
+                *transport.spectral_weighted_bsdf *= ris_weight;
+              }
+              transport.light_terminate_sample = base_terminate;
+              $if(sample.invocation.parameters.nee_ris_probe_active != 0u) {
+                const Float ess_norm = clamp(
+                    (ess_s1 * ess_s1) * inv_m / max(ess_s2, 1.0e-30f),
+                    0.0f, 1.0f);
+                config.nee_ris_table.record_eval(
+                    sample.invocation.full_x, sample.invocation.full_y,
+                    sample.path_depth, ess_norm, sample.invocation.parameters);
+              };
             };
           };
+          random.light_sample = base_light_sample;
+          random.selected_light = base_selected_light;
         };
         if (!use_nee_ris) {
           run_baseline_single();

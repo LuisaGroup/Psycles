@@ -894,7 +894,8 @@ private:
     [[nodiscard]] SessionKernelSignature update_kernel_parameters(
         const RenderSettings &settings);
     void initialize_executor(const SessionKernelSignature &signature,
-                             std::size_t count, bool clear_film_on_build);
+                             std::size_t count, bool clear_film_on_build,
+                             bool skip_vt_preflight = false);
     void initialize(const RenderSettings &settings,
                     const CameraDesc *camera_override = nullptr);
     [[nodiscard]] bool write_passes(contract::OutputSink &output);

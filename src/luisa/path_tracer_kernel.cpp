@@ -513,7 +513,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
 void LuisaRenderSession::initialize_executor(
     const SessionKernelSignature &signature,
     std::size_t count,
-    bool clear_film_on_build) {
+    bool clear_film_on_build,
+    bool skip_vt_preflight) {
     if (const char *enabled = std::getenv("PSYCLES_CURVE_PROFILE");
         enabled && std::string_view{enabled} == "1" && _scene &&
         !_scene->curve_geometries.empty() && !_scene->curve_profile) {
@@ -694,6 +695,7 @@ void LuisaRenderSession::initialize_executor(
         (_options.scheduler == LuisaPathScheduler::wavefront ||
          _options.scheduler == LuisaPathScheduler::wavefront_staged);
     const bool run_preflight =
+        !skip_vt_preflight &&
         vt_sched && _options.virtual_texture_cache.enable_preflight &&
         _scene && _scene->virtual_texture_cache &&
         _scene->virtual_texture_cache->has_virtual_images() &&
