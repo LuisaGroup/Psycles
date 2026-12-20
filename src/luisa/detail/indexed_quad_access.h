@@ -242,7 +242,7 @@ template<typename Table>
             index = scene.indexed_quads->blocks->read((prim - scene.indexed_quads->primitive_base) >> (Layout::block_bits + 1u)).x;
         };
     }
-    if (!geometry.image.triangle_pairs) { return buffer->read(index); }
+    if (!geometry.image.triangle_pairs) { return buffer.read(index); }
     return packed_geometry::shader(buffer, index);
 }
 
@@ -251,7 +251,7 @@ template<typename Table>
         const auto &geometry = *scene.cycles_svm->geometry;
         const auto &buffer = geometry.triangle_index_buffer;
         if (!geometry.image.triangle_pairs) {
-            const auto v = buffer->read(prim);
+            const auto v = buffer.read(prim);
             return make_uint3(v.x, v.y, v.z);
         }
         return packed_geometry::triangle(buffer, geometry.triangle_shader_buffer, prim);
@@ -269,7 +269,7 @@ template<typename Table>
 
 [[nodiscard]] inline Float3 position(const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
     const auto dense = [&] {
-        const auto v = scene.cycles_svm->geometry->triangle_vertex_buffer->read(offset);
+        const auto v = scene.cycles_svm->geometry->triangle_vertex_buffer.read(offset);
         return make_float3(v.x, v.y, v.z);
     };
     if (!scene.indexed_quads) { return dense(); }
@@ -284,12 +284,12 @@ template<typename Table>
 [[nodiscard]] inline Var<compiler::cycles_svm::packed_normal> normal(
     const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
     const auto &buffer = scene.cycles_svm->geometry->attribute_normal_buffer;
-    if (!scene.indexed_quads) { return buffer->read(offset); }
+    if (!scene.indexed_quads) { return buffer.read(offset); }
     Var<compiler::cycles_svm::packed_normal> result;
     $if((offset & Layout::tag) != 0u) {
         result.value = vertex_normal(scene, offset ^ Layout::tag);
     }
-    $else { result = buffer->read(offset); };
+    $else { result = buffer.read(offset); };
     return result;
 }
 

@@ -45,7 +45,9 @@ class RayVisibilityResolver {
         for (const auto &prop : prim.GetAuthoredProperties([](const pxr::TfToken &token) {
                  const auto &name = token.GetString();
                  return name.starts_with("primvars:glimpse:visibility:") ||
-                        name.starts_with("primvars:ri:attributes:visibility:");
+                        name.starts_with("primvars:ri:attributes:visibility:") ||
+                        name == "primvars:doNotCastShadows" ||
+                        name == "primvars:invisibleToSecondaryRays";
              })) {
             pxr::UsdGeomPrimvar pv(prop.As<pxr::UsdAttribute>());
             if (!pv || !pv.HasAuthoredValue()) { continue; }
@@ -91,8 +93,21 @@ public:
                        !sample.attribute(attr, &value)) { continue; }
             if (name == "ri:attributes:visibility:camera") { ri_primary = value; }
             if (name == "glimpse:visibility:primary") { out.primary = value; }
-            if (value) { continue; }
             const auto exclude = [&](Ray flag) { out.mask &= ~contract::visibility_bit(flag); };
+            if (name == "doNotCastShadows") {
+                if (value) { exclude(Ray::shadow); }
+                continue;
+            }
+            if (name == "invisibleToSecondaryRays") {
+                if (value) {
+                    exclude(Ray::diffuse);
+                    exclude(Ray::glossy);
+                    exclude(Ray::transmission);
+                    exclude(Ray::volume_scatter);
+                }
+                continue;
+            }
+            if (value) { continue; }
             if (name == "glimpse:visibility:diffuse") { exclude(Ray::diffuse); }
             if (name == "glimpse:visibility:specular") { exclude(Ray::glossy); }
             if (name == "glimpse:visibility:transmission") { exclude(Ray::transmission); }

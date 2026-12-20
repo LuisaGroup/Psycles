@@ -25,8 +25,12 @@ inline void initialize_volume_fixture(
     auto &r = *scene->cycles_svm;
     r.geometry = std::make_unique<luisa_backend::detail::CyclesSvmGeometryRuntime>();
     r.objects = std::make_unique<luisa_backend::detail::CyclesSvmObjectRuntime>();
-    const auto dummy = [&]<typename T>(luisa::compute::Buffer<T> &buffer) {
+    const auto dummy_buf = [&]<typename T>(luisa::compute::Buffer<T> &buffer) {
         buffer = upload_volume_fixture(device, stream, std::array<T, 1u>{});
+    };
+    const auto dummy = [&]<typename T>(luisa_backend::detail::BankedSvmBuffer<T> &buffer) {
+        buffer.additional.clear();
+        dummy_buf(buffer.primary);
     };
     auto &g = *r.geometry;
     dummy(g.attribute_map_buffer); dummy(g.attribute_float_buffer);

@@ -74,6 +74,8 @@ struct UsdLoadOptions {
     bool default_light_camera_visibility{true};
     std::optional<double> time_code;
     bool enable_depth_of_field{true};
+    bool explicit_depth_of_field{false};
+    bool strict{false};
     contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     // Display width / height including pixel aspect, independent of a crop.

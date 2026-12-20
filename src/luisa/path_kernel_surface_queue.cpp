@@ -1121,8 +1121,8 @@ public:
       const auto segment =
           scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
       shader = native.curve_buffer
-                   ->read(geometry.cycles_primitive_offset +
-                          curve_segment_curve_index(segment))
+                   .read(geometry.cycles_primitive_offset +
+                         curve_segment_curve_index(segment))
                    .shader_id.cast<std::uint32_t>();
     };
     if (_plan.mixed()) {

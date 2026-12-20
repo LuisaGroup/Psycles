@@ -1149,6 +1149,1108 @@ def Xform "Stage" {
            "debug override must match only the selected path");
 }
 
+void check_nodegraph_lux_and_dof(const std::filesystem::path &dir) {
+    // Write a tiny 1x1 PPM texture alongside the USD test file.
+    const auto ppm = dir / "ng_albedo.ppm";
+    {
+        std::ofstream pf(ppm, std::ios::binary);
+        pf << "P6\n1 1\n255\n\x40\xc0\x80";
+    }
+    const auto path = dir / "nodegraph_lux_dof.usda";
+    {
+        std::ofstream f(path);
+        f << R"(#usda 1.0
+(
+    defaultPrim = "Stage"
+    upAxis = "Y"
+)
+def Scope "Render" {
+    def RenderSettings "rendersettings" {
+        bool karma:global:enable_dof = 0
+    }
+}
+def Material "NgMat" {
+    color3f inputs:tint = (1, 1, 1)
+    token outputs:ri:surface.connect = </NgMat/Surf.outputs:bxdf_out>
+    def NodeGraph "Substance" {
+        color3f inputs:tint.connect = </NgMat.inputs:tint>
+        color3f outputs:base.connect = </NgMat/Substance/Tex.outputs:rgb>
+        color3f outputs:tint_out.connect = </NgMat/Substance.inputs:tint>
+        def Shader "Uv" {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "Tex" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./ng_albedo.ppm@
+            float2 inputs:st.connect = </NgMat/Substance/Uv.outputs:result>
+            color3f outputs:rgb
+        }
+    }
+    def Shader "Surf" {
+        uniform token info:id = "PxrDisneyBsdf"
+        color3f inputs:baseColor.connect = </NgMat/Substance.outputs:base>
+        float inputs:diffTrans = 0.5
+        color3f inputs:transColor.connect = </NgMat/Substance.outputs:tint_out>
+        token outputs:bxdf_out
+    }
+}
+def Xform "Stage" {
+    def Camera "Eye" {
+        float focalLength = 50
+        float fStop = 2.8
+        float focusDistance = 4
+    }
+    def DistantLight "WarmSun" {
+        color3f inputs:color = (1, 1, 1)
+        bool enableColorTemperature = 1
+        float colorTemperature = 3200
+    }
+    def DiskLight "KeySpot" (prepend apiSchemas = ["ShapingAPI"]) {
+        float inputs:radius = 0.5
+        float inputs:intensity = 10
+        bool inputs:normalize = 1
+        float shaping:cone:angle = 35
+        float shaping:cone:softness = 0.5
+    }
+    def Mesh "A" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </NgMat>
+        color3f primvars:tint = (0.2, 0.4, 0.8)
+    }
+    def Mesh "B" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(2,0,0), (3,0,0), (2,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </NgMat>
+    }
+}
+)";
+        expect(f.good(), "failed to write nodegraph/lux/dof fixture");
+    }
+    UsdSceneSession session;
+    UsdLoadOptions opts;
+    opts.merge_static_meshes = false;
+    opts.strict = true;
+    const auto res = session.load_usd_file(path, opts);
+    expect(res.ok && res.stats.unknown_shader_ids.empty() && res.stats.emitted_images >= 1u,
+           "NodeGraph + strict fixture should succeed");
+    const auto &snap = session.snapshot();
+    // Respect karma:global:enable_dof = 0 unless explicitly overridden.
+    const auto cam_id = session.find_camera("/Stage/Eye");
+    expect(cam_id && snap.cameras.at(*cam_id).aperture_radius == 0.0f,
+           "RenderSettings karma:global:enable_dof = 0 must disable DOF aperture");
+    // Blackbody color temperature on WarmSun should shift red > blue.
+    const auto sun_id = session.find_light("/Stage/WarmSun");
+    expect(sun_id && snap.lights.at(*sun_id).color.x > snap.lights.at(*sun_id).color.z * 2.0f,
+           "UsdLux colorTemperature 3200K must warm light color");
+    // ShapingAPI cone on DiskLight lowers to LightType::spot.
+    const auto spot_id = session.find_light("/Stage/KeySpot");
+    expect(spot_id &&
+               snap.lights.at(*spot_id).type == psycles::contract::LightType::spot &&
+               !snap.lights.at(*spot_id).is_sphere &&
+               std::abs(snap.lights.at(*spot_id).spot_angle - 70.0f * (3.14159265f / 180.0f)) < 1e-4f &&
+               std::abs(snap.lights.at(*spot_id).spot_smooth - 0.5f) < 1e-4f,
+           "DiskLight ShapingAPI cone must lower to non-sphere spot light");
+    // Per-mesh primvars:tint through NodeGraph keeps A and B distinct materials.
+    const auto mat_a = snap.geometries.at(snap.instances.at(*session.find_instance("/Stage/A")).geometry).material_slots.at(0);
+    const auto mat_b = snap.geometries.at(snap.instances.at(*session.find_instance("/Stage/B")).geometry).material_slots.at(0);
+    expect(mat_a != mat_b, "NodeGraph input forwarding must preserve per-mesh primvar overrides");
+
+    // Explicit DOF enable overrides RenderSettings karma:global:enable_dof = 0.
+    UsdLoadOptions explicit_dof = opts;
+    explicit_dof.explicit_depth_of_field = true;
+    explicit_dof.enable_depth_of_field = true;
+    UsdSceneSession dof_sess;
+    expect(dof_sess.load_usd_file(path, explicit_dof).ok, "explicit DOF reload failed");
+    expect(dof_sess.snapshot().cameras.at(*dof_sess.find_camera("/Stage/Eye")).aperture_radius > 0.0f,
+           "explicit_depth_of_field must enable DOF despite stage enable_dof = 0");
+    std::cout << "[PASS] USD NodeGraph unwrapping, UsdLux temperature/shaping, and RenderSettings DOF\n";
+}
+
+void check_strict_and_pre_subdiv(const std::filesystem::path &dir) {
+    // 1. Pre-subdivision cage deduplication merges identical Catmull-Clark meshes into 1 geometry.
+    const auto dup_path = dir / "pre_subdiv_dedup.usda";
+    {
+        std::ofstream f(dup_path);
+        f << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Material "Mat" {
+    token outputs:surface.connect = </Mat/Surf.outputs:surface>
+    def Shader "Surf" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.3, 0.6, 0.4)
+        token outputs:surface
+    }
+}
+def Xform "Stage" {
+    def Camera "Eye" {}
+)";
+        for (int i = 0; i < 4; ++i) {
+            f << "    def Mesh \"Quad" << i << "\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {\n"
+              << R"usda(        uniform token subdivisionScheme = "catmullClark"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0,0,0), (1,0,0), (1,1,0), (0,1,0)]
+        rel material:binding = </Mat>
+)usda"
+              << "        double3 xformOp:translate = (" << (i * 3) << ", 0, 0)\n"
+              << "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n    }\n";
+        }
+        f << "}\n";
+        expect(f.good(), "failed to write pre-subdiv dedup fixture");
+    }
+    UsdSceneSession dedup_sess;
+    UsdLoadOptions dedup_opts;
+    dedup_opts.merge_static_meshes = false;
+    dedup_opts.share_identical_meshes = true;
+    dedup_opts.subdiv_level = 2;
+    dedup_opts.strict = true;
+    const auto dedup_res = dedup_sess.load_usd_file(dup_path, dedup_opts);
+    expect(dedup_res.ok &&
+               dedup_res.stats.emitted_geometries == 1u &&
+               dedup_res.stats.emitted_instances == 4u &&
+               dedup_sess.snapshot().geometries.begin()->second.triangles.size() == 32u,
+           "pre-subdiv cage deduplication must subdivide once and share across 4 placements");
+
+    // 2. Strict mode rejects unbound fallback, unknown shaders, and missing textures while non-strict loads.
+    const auto fallback_path = dir / "strict_fallbacks.usda";
+    {
+        std::ofstream f(fallback_path);
+        f << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def Mesh "Unbound" {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+    }
+}
+)";
+    }
+    {
+        UsdSceneSession s_nonstrict, s_strict;
+        expect(s_nonstrict.load_usd_file(fallback_path, {.strict = false}).ok,
+               "non-strict mode should permit unbound fallback");
+        expect(!s_strict.load_usd_file(fallback_path, {.strict = true}).ok,
+               "strict mode must reject unbound fallback");
+    }
+    const auto miss_tex_path = dir / "strict_missing_tex.usda";
+    {
+        std::ofstream f(miss_tex_path);
+        f << R"(#usda 1.0
+(defaultPrim = "Stage")
+def Material "BadTexMat" {
+    token outputs:surface.connect = </BadTexMat/Surf.outputs:surface>
+    def Shader "Tex" {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @./definitely_missing_texture.png@
+        color3f inputs:fallback = (0.5, 0.2, 0.1)
+        color3f outputs:rgb
+    }
+    def Shader "Surf" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </BadTexMat/Tex.outputs:rgb>
+        token outputs:surface
+    }
+}
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def Mesh "M" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+        rel material:binding = </BadTexMat>
+    }
+}
+)";
+    }
+    {
+        UsdSceneSession s_nonstrict, s_strict;
+        expect(s_nonstrict.load_usd_file(miss_tex_path, {.strict = false}).ok,
+               "non-strict mode should fall back on missing UsdUVTexture");
+        expect(!s_strict.load_usd_file(miss_tex_path, {.strict = true}).ok,
+               "strict mode must reject missing UsdUVTexture");
+    }
+    std::cout << "[PASS] USD pre-subdiv cage deduplication and strict fallback checks\n";
+}
+
+void check_usd_lux_area_normalization(const std::filesystem::path &dir) {
+    const auto usda = dir / "cm_lights.usda";
+    {
+        std::ofstream ofs(usda);
+        ofs << R"(#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 0.01
+)
+def Xform "World"
+{
+    def Camera "Eye" {}
+    def RectLight "NormRect"
+    {
+        float inputs:intensity = 100
+        float inputs:width = 2
+        float inputs:height = 2
+        bool inputs:normalize = true
+    }
+    def RectLight "UnnormRect"
+    {
+        float inputs:intensity = 100
+        float inputs:width = 2
+        float inputs:height = 2
+        bool inputs:normalize = false
+    }
+    def SphereLight "NormSphere"
+    {
+        float inputs:intensity = 100
+        float inputs:radius = 3
+        bool inputs:normalize = true
+    }
+    def DistantLight "NormDistant"
+    {
+        float inputs:intensity = 5
+        float inputs:angle = 0.53
+        bool inputs:normalize = true
+    }
+}
+)";
+    }
+    UsdSceneSession session;
+    const auto loaded = session.load_usd_file(usda, UsdLoadOptions{});
+    expect(loaded.ok, "check_usd_lux_area_normalization stage load failed");
+    const auto &snap = session.snapshot();
+    constexpr float kPi = 3.14159265358979323846f;
+    bool seen_norm_rect = false, seen_unnorm_rect = false;
+    bool seen_norm_sphere = false, seen_norm_distant = false;
+    for (const auto &[lid, l] : snap.lights) {
+        (void)lid;
+        if (l.name == "NormRect") {
+            seen_norm_rect = true;
+            expect(std::abs(l.power - 100.0f * kPi * 1.0e-4f) < 1.0e-5f,
+                   "NormRect power mismatch: " + std::to_string(l.power));
+        } else if (l.name == "UnnormRect") {
+            seen_unnorm_rect = true;
+            expect(std::abs(l.power - 100.0f * kPi) < 1.0e-3f,
+                   "UnnormRect power mismatch: " + std::to_string(l.power));
+        } else if (l.name == "NormSphere") {
+            seen_norm_sphere = true;
+            expect(std::abs(l.power - 100.0f * kPi * 1.0e-4f) < 1.0e-5f,
+                   "NormSphere power mismatch: " + std::to_string(l.power));
+            expect(std::abs(l.size - 0.03f) < 1.0e-6f && l.is_sphere,
+                   "NormSphere radius/sphere mismatch");
+        } else if (l.name == "NormDistant") {
+            seen_norm_distant = true;
+            expect(std::abs(l.power - 5.0f) < 1.0e-5f,
+                   "NormDistant power mismatch: " + std::to_string(l.power));
+        }
+    }
+    expect(seen_norm_rect && seen_unnorm_rect && seen_norm_sphere && seen_norm_distant,
+           "check_usd_lux_area_normalization missing expected lights");
+    std::cout << "[PASS] check_usd_lux_area_normalization\n";
+}
+
+void check_mdl_and_mtlx_ingestion(
+    const std::filesystem::path &dir,
+    luisa::compute::Device *compile_device = nullptr) {
+    const auto tex_dir = dir / "mdl_mtlx_tex";
+    std::filesystem::create_directories(tex_dir);
+    {
+        std::ofstream pf(tex_dir / "hero.1001.ppm", std::ios::binary);
+        pf << "P6\n1 1\n255\n\xff\x80\x20";
+    }
+    const auto mdl_file = dir / "Hero_MDL.mdl";
+    {
+        std::ofstream mf(mdl_file);
+        mf << R"(mdl 1.4;
+import ::OmniPBR::OmniPBR;
+export material Hero_MDL(*)
+ = OmniPBR::OmniPBR(
+    diffuse_color_constant: color(0.2f, 0.2f, 0.2f),
+    diffuse_texture: texture_2d("./mdl_mtlx_tex/hero.<UDIM>.ppm" /* tag 1 */, ::tex::gamma_srgb),
+    reflection_roughness_constant: 0.35f,
+    reflection_roughness_texture_influence: 0.f,
+    metallic_constant: 0.25f,
+    metallic_texture_influence: 0.f,
+    bump_factor: 1.f);
+)";
+    }
+    const auto mtlx_file = dir / "sample.mtlx";
+    {
+        std::ofstream xf(mtlx_file);
+        xf << R"(<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <geompropvalue name="st" type="vector2">
+    <input name="geomprop" type="string" value="st" />
+  </geompropvalue>
+  <image name="BaseCol" type="color3">
+    <input name="file" type="filename" colorspace="srgb_tx" value="./mdl_mtlx_tex/hero.<UDIM>.ppm" />
+    <input name="texcoord" type="vector2" nodename="st" />
+  </image>
+  <colorcorrect name="CC" type="color3">
+    <input name="in" type="color3" nodename="BaseCol" />
+    <input name="contrast" type="float" value="1.2" />
+    <input name="gamma" type="float" value="1.5" />
+  </colorcorrect>
+  <extract name="Ch0" type="float">
+    <input name="in" type="color3" nodename="CC" />
+  </extract>
+  <invert name="Inv0" type="float">
+    <input name="in" type="float" nodename="Ch0" />
+  </invert>
+  <combine3 name="NVec" type="vector3">
+    <input name="in1" type="float" nodename="Ch0" />
+    <input name="in2" type="float" nodename="Inv0" />
+    <input name="in3" type="float" value="1.0" />
+  </combine3>
+  <normalmap name="NMap" type="vector3">
+    <input name="in" type="vector3" nodename="NVec" />
+  </normalmap>
+  <ramp4 name="R4" type="float">
+    <input name="texcoord" type="vector2" nodename="st" />
+    <input name="valuebl" type="float" value="0.2" />
+    <input name="valuebr" type="float" value="0.4" />
+    <input name="valuetl" type="float" value="0.6" />
+    <input name="valuetr" type="float" value="0.8" />
+  </ramp4>
+  <remap name="Rem" type="color3">
+    <input name="in" type="color3" nodename="BaseCol" />
+    <input name="inlow" type="color3" value="0.1, 0.1, 0.1" />
+    <input name="outhigh" type="color3" value="2, 2, 2" />
+  </remap>
+  <extract name="Sss" type="float">
+    <input name="in" type="color3" nodename="Rem" />
+  </extract>
+  <open_pbr_surface name="Surf" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="CC" />
+    <input name="specular_roughness" type="float" nodename="R4" />
+    <input name="subsurface_weight" type="float" nodename="Sss" />
+    <input name="subsurface_color" type="color3" value="0.3, 0.5, 0.7" />
+    <input name="geometry_normal" type="vector3" nodename="NMap" />
+  </open_pbr_surface>
+  <surfacematerial name="MtlxMat" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="Surf" />
+  </surfacematerial>
+</materialx>
+)";
+    }
+    const auto usda_file = dir / "mdl_mtlx_stage.usda";
+    {
+        std::ofstream f(usda_file);
+        f << R"usd(#usda 1.0
+(defaultPrim = "Stage")
+def Material "MdlMat" {
+    token outputs:mdl:surface.connect = </MdlMat/MdlShader.outputs:out>
+    token outputs:surface.connect = </MdlMat/Preview.outputs:surface>
+    def Shader "MdlShader" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @./Hero_MDL.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "Hero_MDL"
+        token outputs:out
+    }
+    def Shader "Preview" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.1, 0.1, 0.1)
+        token outputs:surface
+    }
+}
+def Material "GlassMat" {
+    token outputs:mdl:surface.connect = </GlassMat/GlassShader.outputs:out>
+    def Shader "GlassShader" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @OmniGlass.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "OmniGlass"
+        float inputs:glass_ior = 1.52
+        bool inputs:thin_walled = 1
+        token outputs:out
+    }
+}
+def Material "MtlxMat" (prepend references = @./sample.mtlx@) {}
+def Material "EnvMat" {
+    token outputs:mdl:surface.connect = </EnvMat/EnvShader.outputs:out>
+    def Shader "EnvShader" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @OmniProject_Environment.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "OmniProject_Environment_SuperResolution"
+        asset inputs:skydome_map = @./mdl_mtlx_tex/hero.1001.ppm@
+        float inputs:exposure = 1.0
+        token outputs:out
+    }
+}
+def Material "MdlBlendMat" {
+    token outputs:mdl:surface.connect = </MdlBlendMat/Surf.outputs:out>
+    def Shader "Surf" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR"
+        color3f inputs:diffuse_color_constant = (0.1, 0.2, 0.9)
+        color3f inputs:diffuse_color_constant.connect = </MdlBlendMat/Blend.outputs:color>
+        token outputs:out
+    }
+    def NodeGraph "FileTex" {
+        asset inputs:texture = @./mdl_mtlx_tex/hero.1001.ppm@
+        color3f outputs:color.connect = </MdlBlendMat/FileTex/CC.outputs:out>
+        def Shader "Tex" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @nvidia/core_definitions.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "file_texture(texture_2d,::base::mono_mode,float,float,float2,float2,float,bool,int,bool)"
+            asset inputs:texture.connect = </MdlBlendMat/FileTex.inputs:texture>
+            token outputs:out
+        }
+        def Shader "CC" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @nvidia/aux_definitions.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "construct_color(::base::texture_return)"
+            token inputs:a.connect = </MdlBlendMat/FileTex/Tex.outputs:out>
+            color3f outputs:out
+        }
+    }
+    def Shader "TriTex" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @nvidia/core_definitions.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "triplanar_file_texture"
+        asset inputs:texture_1 = @./mdl_mtlx_tex/hero.1001.ppm@
+        float inputs:blend_range = 0.5
+        float2 inputs:scaling_1 = (0.01, 0.01)
+        token outputs:out
+    }
+    def NodeGraph "Blend" {
+        color3f inputs:color_1.connect = </MdlBlendMat/FileTex.outputs:color>
+        color3f inputs:color_2.connect = </MdlBlendMat/TriTex.outputs:out>
+        int inputs:mode = 2
+        float inputs:weight = 0.6
+        color3f outputs:color.connect = </MdlBlendMat/Blend/CC.outputs:out>
+        def Shader "Op" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @nvidia/core_definitions.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "blend_colors(color,color,::base::color_layer_mode,float,bool)"
+            color3f inputs:color_1.connect = </MdlBlendMat/Blend.inputs:color_1>
+            color3f inputs:color_2.connect = </MdlBlendMat/Blend.inputs:color_2>
+            int inputs:mode.connect = </MdlBlendMat/Blend.inputs:mode>
+            float inputs:weight.connect = </MdlBlendMat/Blend.inputs:weight>
+            token outputs:out
+        }
+        def Shader "CC" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @nvidia/aux_definitions.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "construct_color(::base::texture_return)"
+            token inputs:a.connect = </MdlBlendMat/Blend/Op.outputs:out>
+            color3f outputs:out
+        }
+    }
+}
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def Mesh "M1" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </MdlMat>
+    }
+    def Mesh "M2" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(2,0,0), (3,0,0), (2,1,0)]
+        rel material:binding = </GlassMat>
+    }
+    def Mesh "M3" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(4,0,0), (5,0,0), (4,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </MtlxMat>
+    }
+    def Mesh "M4" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(6,0,0), (7,0,0), (6,1,0)]
+        rel material:binding = </EnvMat>
+    }
+    def Mesh "M5" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(8,0,0), (9,0,0), (8,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </MdlBlendMat>
+    }
+}
+)usd";
+        expect(f.good(), "failed to write mdl/mtlx stage fixture");
+    }
+    UsdSceneSession session;
+    UsdLoadOptions opts;
+    opts.strict = true;
+    const auto res = session.load_usd_file(usda_file, opts);
+    for (const auto &d : res.diagnostics) { std::cout << "  diag: " << d << "\n"; }
+    expect(res.ok && res.stats.unknown_shader_ids.empty() && res.stats.emitted_images >= 1u,
+           "MDL wrapper + OmniGlass + referenced .mtlx must load under strict mode");
+    const auto glass_id = session.find_material("/GlassMat");
+    expect(glass_id.has_value(), "missing OmniGlass material");
+    const auto &gshader = session.snapshot().materials.at(*glass_id).shader;
+    bool found_glass_pbr = false;
+    for (const auto &n : gshader.nodes()) {
+        if (n.type == psycles::compiler::node_type::principled_bsdf) {
+            const float tw = std::get<float>(n.inputs.at("TransmissionWeight").value->value);
+            const float ior = std::get<float>(n.inputs.at("IOR").value->value);
+            const bool thin = std::get<bool>(n.inputs.at("ThinWall").value->value);
+            found_glass_pbr = (tw == 1.0f && std::abs(ior - 1.52f) < 1e-4f && thin);
+        }
+    }
+    expect(found_glass_pbr, "OmniGlass must lower to transmissive thin-walled Principled BSDF");
+    const auto blend_id = session.find_material("/MdlBlendMat");
+    expect(blend_id.has_value(), "missing MdlBlendMat material");
+    if (compile_device != nullptr) {
+        LuisaPathTracerOptions copts;
+        copts.scheduler = psycles::luisa_backend::detail::execution_policy(*compile_device).is_cpu()
+                              ? LuisaPathScheduler::megakernel
+                              : LuisaPathScheduler::wavefront_staged;
+        LuisaPathTracerBackend compiler_backend{
+            luisa::compute::Device{compile_device->impl_shared()}, copts};
+        const auto compiled = compiler_backend.compile_scene(session.snapshot());
+        std::string diag;
+        for (const auto &d : compiled.diagnostics) {
+            diag += " [" + d.message + "]";
+        }
+        expect(compiled.ok() && compiled.scene != nullptr,
+               "MDL/Mtlx SVM compilation failed:" + diag);
+    }
+    std::cout << "[PASS] Omniverse MDL wrappers, OmniGlass, and referenced MaterialX .mtlx\n";
+}
+
+void check_banked_svm_geometry_buffers(
+    const std::filesystem::path &dir,
+    luisa::compute::Device &device) {
+    const auto tex_path = dir / "banked_tex.ppm";
+    {
+        std::ofstream pf(tex_path, std::ios::binary);
+        pf << "P6\n2 2\n255\n"
+           << "\xff\x30\x20\x20\xff\x40"
+           << "\x30\x40\xff\xf0\xe0\x40";
+        expect(pf.good(), "failed to write banked_tex.ppm");
+    }
+    const auto usda_path = dir / "banked_svm.usda";
+    {
+        std::ofstream f(usda_path);
+        f << R"usd(#usda 1.0
+(
+    defaultPrim = "Stage"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+def Xform "Stage" {
+    def Camera "Eye" {
+        float focalLength = 24.0
+        float horizontalAperture = 24.0
+        float verticalAperture = 24.0
+        double3 xformOp:translate = (0, 0, 4.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def DomeLight "Sky" {
+        color3f inputs:color = (0.7, 0.75, 0.8)
+        float inputs:intensity = 1.2
+    }
+    def Material "MatA" {
+        token outputs:surface.connect = </Stage/MatA/Surf.outputs:surface>
+        def Shader "Surf" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Stage/MatA/Tex.outputs:rgb>
+            float inputs:roughness.connect = </Stage/MatA/Rough.outputs:result>
+            normal3f inputs:normal.connect = </Stage/MatA/Tex.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "St" {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            token inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "Rough" {
+            uniform token info:id = "UsdPrimvarReader_float"
+            token inputs:varname = "rough"
+            float outputs:result
+        }
+        def Shader "Tex" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./banked_tex.ppm@
+            token inputs:sourceColorSpace = "raw"
+            float2 inputs:st.connect = </Stage/MatA/St.outputs:result>
+            float3 outputs:rgb
+        }
+    }
+    def Material "MatB" {
+        token outputs:surface.connect = </Stage/MatB/Surf.outputs:surface>
+        def Shader "Surf" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Stage/MatB/Tint.outputs:result>
+            float inputs:roughness.connect = </Stage/MatB/Rough.outputs:result>
+            token outputs:surface
+        }
+        def Shader "Tint" {
+            uniform token info:id = "UsdPrimvarReader_float3"
+            token inputs:varname = "tint"
+            float3 outputs:result
+        }
+        def Shader "Rough" {
+            uniform token info:id = "UsdPrimvarReader_float"
+            token inputs:varname = "rough"
+            float outputs:result
+        }
+    }
+    def Mesh "GridA" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Stage/MatA>
+)usd";
+        // Emit two 4x4 grids (16 quads = 32 triangles, 96 corners each) so every
+        // SVM geometry table exceeds 96 bytes and splits into multiple banks.
+        auto emit_grid = [&](float x_off, bool with_uv_tint) {
+            f << "        int[] faceVertexCounts = [";
+            for (int i = 0; i < 16; ++i) { f << (i ? ",4" : "4"); }
+            f << "]\n        int[] faceVertexIndices = [";
+            for (int r = 0; r < 4; ++r) {
+                for (int c = 0; c < 4; ++c) {
+                    const int i0 = r * 5 + c;
+                    const int i1 = i0 + 1;
+                    const int i2 = i0 + 6;
+                    const int i3 = i0 + 5;
+                    f << ((r || c) ? "," : "") << i0 << "," << i1 << "," << i2 << "," << i3;
+                }
+            }
+            f << "]\n        point3f[] points = [";
+            for (int r = 0; r < 5; ++r) {
+                for (int c = 0; c < 5; ++c) {
+                    const float px = x_off + static_cast<float>(c) * 0.35f;
+                    const float py = -0.7f + static_cast<float>(r) * 0.35f;
+                    const float pz = ((r + c) & 1) ? 0.08f : -0.08f;
+                    f << ((r || c) ? ",(" : "(") << px << "," << py << "," << pz << ")";
+                }
+            }
+            f << "]\n        normal3f[] primvars:normals = [";
+            for (int k = 0; k < 64; ++k) {
+                const float nx = (k & 1) ? 0.15f : -0.15f;
+                f << (k ? ",(" : "(") << nx << ",0.1,0.98)";
+            }
+            f << "] (interpolation = \"faceVarying\")\n        float[] primvars:rough = [";
+            for (int k = 0; k < 64; ++k) {
+                f << (k ? "," : "") << (0.2f + 0.01f * static_cast<float>(k % 17));
+            }
+            f << "] (interpolation = \"faceVarying\")\n";
+            if (with_uv_tint) {
+                f << "        texCoord2f[] primvars:st = [";
+                for (int k = 0; k < 64; ++k) {
+                    f << (k ? ",(" : "(")
+                      << static_cast<float>(k % 4) * 0.3f << ","
+                      << static_cast<float>((k / 4) % 4) * 0.3f << ")";
+                }
+                f << "] (interpolation = \"faceVarying\")\n";
+            } else {
+                f << "        float3[] primvars:tint = [";
+                for (int k = 0; k < 64; ++k) {
+                    f << (k ? ",(" : "(")
+                      << 0.25f + 0.01f * static_cast<float>(k % 16) << ",0.55,0.85)";
+                }
+                f << "] (interpolation = \"faceVarying\")\n";
+            }
+            f << "    }\n";
+        };
+        emit_grid(-1.5f, true);
+        f << R"usd(    def Mesh "GridB" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Stage/MatB>
+)usd";
+        emit_grid(0.1f, false);
+        f << "}\n";
+        expect(f.good(), "failed to write banked_svm.usda");
+    }
+
+    UsdSceneSession usd;
+    UsdLoadOptions load_opts;
+    load_opts.merge_static_meshes = false;
+    load_opts.camera_name = "Eye";
+    load_opts.subdiv_level = 0;
+    const auto loaded = usd.load_usd_file(usda_path, load_opts);
+    expect(loaded.ok, "check_banked_svm_geometry_buffers USD load failed");
+
+    LuisaPathTracerOptions opts;
+    opts.scheduler = psycles::luisa_backend::detail::execution_policy(device).is_cpu()
+                         ? LuisaPathScheduler::megakernel
+                         : LuisaPathScheduler::wavefront_staged;
+    RenderSettings settings{
+        .full_extent = {.width = 32u, .height = 32u},
+        .seed = 23u,
+        .pixel_filter = PixelFilter::box,
+        .filter_width = 1.0f,
+        .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+
+    const auto render_with_limit = [&](const char *limit_override) {
+        struct EnvGuard {
+            std::optional<std::string> prev;
+            EnvGuard(const char *val) {
+                if (const char *cur = std::getenv("PSYCLES_INSTANCE_BUFFER_LIMIT_BYTES")) {
+                    prev = cur;
+                }
+                set(val);
+            }
+            ~EnvGuard() { set(prev ? prev->c_str() : nullptr); }
+            static void set(const char *val) {
+#ifdef _WIN32
+                static_cast<void>(::_putenv_s("PSYCLES_INSTANCE_BUFFER_LIMIT_BYTES", val ? val : ""));
+#else
+                if (val && val[0]) { static_cast<void>(::setenv("PSYCLES_INSTANCE_BUFFER_LIMIT_BYTES", val, 1)); }
+                else { static_cast<void>(::unsetenv("PSYCLES_INSTANCE_BUFFER_LIMIT_BYTES")); }
+#endif
+            }
+        } guard{limit_override};
+
+        LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, opts};
+        const auto compiled = backend.compile_scene(usd.snapshot());
+        expect(compiled.ok() && compiled.scene != nullptr,
+               "check_banked_svm_geometry_buffers compile failed");
+        auto session = backend.create_session(*compiled.scene, settings);
+        expect(session != nullptr, "check_banked_svm_geometry_buffers session failed");
+        return render_frame(*session, settings, 4u);
+    };
+
+    const auto single_bank = render_with_limit(nullptr);
+    const auto multi_bank = render_with_limit("96");
+    const double diff = rgb_max_abs_diff(single_bank, multi_bank);
+    expect(mean_lum(single_bank) > 0.01 && diff <= 1.0e-5,
+           "Banked SVM geometry parity mismatch: mean_lum=" +
+               std::to_string(mean_lum(single_bank)) + " max_abs_diff=" + std::to_string(diff));
+    std::cout << "[PASS] check_banked_svm_geometry_buffers: max_abs_diff=" << diff << "\n";
+}
+
+void check_omniverse_ray_visibility_primvars(
+    const std::filesystem::path &dir,
+    luisa::compute::Device &device) {
+    const auto usda_path = dir / "omniverse_ray_vis.usda";
+    {
+        std::ofstream f(usda_path);
+        f << R"usd(#usda 1.0
+(
+    defaultPrim = "Stage"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+def Xform "Stage" {
+    def Camera "Eye" {
+        float focalLength = 50.0
+        float horizontalAperture = 20.0
+        float verticalAperture = 20.0
+        double3 xformOp:translate = (0, 0, 3.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def SphereLight "KeyBulb" {
+        float inputs:radius = 0.2
+        float inputs:intensity = 150.0
+        color3f inputs:color = (1.0, 0.9, 0.8)
+        bool inputs:normalize = false
+        double3 xformOp:translate = (0, 3.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Mesh "Receiver" {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.8, -0.8, 0.0), (0.8, -0.8, 0.0), (0.8, 0.8, 0.0), (-0.8, 0.8, 0.0)]
+    }
+    def Xform "ShadowRoot" {
+        bool primvars:doNotCastShadows = 1
+        def Mesh "ChildInherit" {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-4.0, 1.5, -4.0), (4.0, 1.5, -4.0), (4.0, 1.5, 4.0), (-4.0, 1.5, 4.0)]
+        }
+        def Mesh "ChildOverride" {
+            bool primvars:doNotCastShadows = 0
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(9.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 1.0, 0.0), (9.0, 1.0, 0.0)]
+        }
+    }
+    def Mesh "InvisibleSec" {
+        bool primvars:invisibleToSecondaryRays = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(12.0, 0.0, 0.0), (13.0, 0.0, 0.0), (13.0, 1.0, 0.0), (12.0, 1.0, 0.0)]
+    }
+}
+)usd";
+        expect(f.good(), "failed to write omniverse_ray_vis.usda");
+    }
+
+    UsdSceneSession usd;
+    UsdLoadOptions load_opts;
+    load_opts.merge_static_meshes = false;
+    load_opts.camera_name = "Eye";
+    load_opts.subdiv_level = 0;
+    expect(usd.load_usd_file(usda_path, load_opts).ok, "omniverse_ray_vis USD load failed");
+
+    const auto &snap = usd.snapshot();
+    const auto inherit_iid = usd.find_instance("/Stage/ShadowRoot/ChildInherit");
+    const auto override_iid = usd.find_instance("/Stage/ShadowRoot/ChildOverride");
+    const auto invis_sec_iid = usd.find_instance("/Stage/InvisibleSec");
+    expect(inherit_iid.has_value() && override_iid.has_value() && invis_sec_iid.has_value(),
+           "omniverse_ray_vis missing expected instances");
+
+    using RV = psycles::contract::RayVisibility;
+    const auto cam_bit = psycles::contract::visibility_bit(RV::camera);
+    const auto diff_bit = psycles::contract::visibility_bit(RV::diffuse);
+    const auto gloss_bit = psycles::contract::visibility_bit(RV::glossy);
+    const auto trans_bit = psycles::contract::visibility_bit(RV::transmission);
+    const auto vol_bit = psycles::contract::visibility_bit(RV::volume_scatter);
+    const auto sh_bit = psycles::contract::visibility_bit(RV::shadow);
+
+    const auto inherit_mask = snap.instances.at(*inherit_iid).visibility_mask;
+    expect((inherit_mask & sh_bit) == 0u && (inherit_mask & cam_bit) != 0u &&
+               (inherit_mask & (diff_bit | gloss_bit | trans_bit | vol_bit)) ==
+                   (diff_bit | gloss_bit | trans_bit | vol_bit),
+           "inherited primvars:doNotCastShadows=1 must clear only shadow ray visibility");
+
+    const auto override_mask = snap.instances.at(*override_iid).visibility_mask;
+    expect((override_mask & sh_bit) != 0u,
+           "child primvars:doNotCastShadows=0 must restore shadow ray visibility");
+
+    const auto invis_mask = snap.instances.at(*invis_sec_iid).visibility_mask;
+    expect((invis_mask & (diff_bit | gloss_bit | trans_bit | vol_bit)) == 0u &&
+               (invis_mask & (cam_bit | sh_bit)) == (cam_bit | sh_bit),
+           "primvars:invisibleToSecondaryRays=1 must clear secondary rays and preserve camera+shadow");
+
+    LuisaPathTracerOptions opts;
+    opts.scheduler = psycles::luisa_backend::detail::execution_policy(device).is_cpu()
+                         ? LuisaPathScheduler::megakernel
+                         : LuisaPathScheduler::wavefront_staged;
+    LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, opts};
+    const auto compiled = backend.compile_scene(snap);
+    expect(compiled.ok() && compiled.scene != nullptr,
+           "check_omniverse_ray_visibility_primvars compile failed");
+    RenderSettings settings{
+        .full_extent = {.width = 32u, .height = 32u},
+        .seed = 29u,
+        .pixel_filter = PixelFilter::box,
+        .filter_width = 1.0f,
+        .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+    auto session = backend.create_session(*compiled.scene, settings);
+    expect(session != nullptr, "check_omniverse_ray_visibility_primvars session failed");
+    const auto frame = render_frame(*session, settings, 4u);
+    const double lum = mean_lum(frame);
+    expect(lum > 0.05,
+           "shadow ray must pass through doNotCastShadows=1 pane onto Receiver; lum=" +
+               std::to_string(lum));
+    std::cout << "[PASS] check_omniverse_ray_visibility_primvars: lum=" << lum << "\n";
+}
+
+void check_mdl_overloaded_subid_and_unmerged_st(
+    const std::filesystem::path &dir,
+    luisa::compute::Device *device) {
+    if (device == nullptr) {
+        return;
+    }
+    const auto tex_dir = dir / "mdl_overload_tex";
+    std::filesystem::create_directories(tex_dir);
+    {
+        std::ofstream pf(tex_dir / "split_rb.ppm", std::ios::binary);
+        const std::array<std::uint8_t, 6> rgb{
+            0xff, 0x00, 0x00, 0x00, 0x00, 0xff};
+        pf << "P6\n2 1\n255\n";
+        pf.write(reinterpret_cast<const char *>(rgb.data()),
+                 static_cast<std::streamsize>(rgb.size()));
+        expect(pf.good(), "failed to write split_rb.ppm");
+    }
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    {
+        std::ofstream tf(tex_dir / "white_alpha0.tga", std::ios::binary);
+        const std::array<std::uint8_t, 22> tga{
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0,
+            0xff, 0xff, 0xff, 0x00};
+        tf.write(reinterpret_cast<const char *>(tga.data()),
+                 static_cast<std::streamsize>(tga.size()));
+        expect(tf.good(), "failed to write white_alpha0.tga");
+    }
+#endif
+    const auto usda = dir / "mdl_overload_and_unmerged_st.usda";
+    {
+        std::ofstream f(usda);
+        f << R"usd(#usda 1.0
+(
+    defaultPrim = "Stage"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+def Xform "Stage" {
+    def Camera "Eye" {
+        float focalLength = 35
+        float horizontalAperture = 54
+        float verticalAperture = 18
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def DomeLight "Sky" {
+        float inputs:intensity = 1.0
+        color3f inputs:color = (1.0, 1.0, 1.0)
+    }
+    def Material "MatMdlOverload" {
+        token outputs:mdl:surface.connect = </Stage/MatMdlOverload/Mdl.outputs:out>
+        token outputs:surface.connect = </Stage/MatMdlOverload/Decoy.outputs:surface>
+        def Shader "Mdl" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR(color,texture_2d,float)"
+            color3f inputs:diffuse_color_constant = (0.9, 0.05, 0.05)
+            float inputs:reflection_roughness_constant = 0.9
+            token outputs:out
+        }
+        def Shader "Decoy" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.05, 0.9, 0.05)
+            token outputs:surface
+        }
+    }
+    def Material "MatUnmergedUv" {
+        token outputs:surface.connect = </Stage/MatUnmergedUv/Surface.outputs:surface>
+        def Shader "StReader" {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+        def Shader "SplitTex" {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./mdl_overload_tex/split_rb.ppm@
+            token inputs:wrapS = "clamp"
+            token inputs:wrapT = "clamp"
+            float2 inputs:st.connect = </Stage/MatUnmergedUv/StReader.outputs:result>
+            float3 outputs:rgb
+        }
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Stage/MatUnmergedUv/SplitTex.outputs:rgb>
+            float inputs:roughness = 0.9
+            token outputs:surface
+        }
+    }
+    def Material "MatBlueBack" {
+        token outputs:surface.connect = </Stage/MatBlueBack/Surface.outputs:surface>
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.05, 0.05, 0.9)
+            float inputs:roughness = 0.9
+            token outputs:surface
+        }
+    }
+    def Material "MatOpacityAlphaInt" {
+        token outputs:mdl:surface.connect = </Stage/MatOpacityAlphaInt/Mdl.outputs:out>
+        def Shader "Mdl" {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR(color,texture_2d,float)"
+            color3f inputs:diffuse_color_constant = (0.05, 0.9, 0.05)
+            bool inputs:enable_opacity = 1
+            int inputs:opacity_mode = 0
+            asset inputs:opacity_texture = @./mdl_overload_tex/white_alpha0.tga@
+            token outputs:out
+        }
+    }
+    def Mesh "LeftQuad" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3.4, -0.8, 0), (-1.4, -0.8, 0), (-1.4, 0.8, 0), (-3.4, 0.8, 0)]
+        rel material:binding = </Stage/MatMdlOverload>
+    }
+    def Mesh "MidBack" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.0, -0.8, 0), (1.0, -0.8, 0), (1.0, 0.8, 0), (-1.0, 0.8, 0)]
+        rel material:binding = </Stage/MatBlueBack>
+    }
+    def Mesh "MidOpacityCard" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.0, -0.8, 0.4), (1.0, -0.8, 0.4), (1.0, 0.8, 0.4), (-1.0, 0.8, 0.4)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "faceVarying")
+        rel material:binding = </Stage/MatOpacityAlphaInt>
+    }
+    def Mesh "RightQuad" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(1.4, -0.8, 0), (3.4, -0.8, 0), (3.4, 0.8, 0), (1.4, 0.8, 0)]
+        texCoord2f[] primvars:st = [(0.1, 0.5), (0.9, 0.5), (0.9, 0.5), (0.1, 0.5)] (interpolation = "faceVarying")
+        int[] primvars:st:indices = [0, 1, 2, 3]
+        rel material:binding = </Stage/MatUnmergedUv>
+    }
+}
+)usd";
+        expect(f.good(), "failed to write mdl_overload_and_unmerged_st.usda");
+    }
+
+    UsdSceneSession usd;
+    UsdLoadOptions opts;
+    opts.camera_name = "Eye";
+    opts.merge_static_meshes = false;
+    opts.texture_limit = 0u;
+    const auto loaded = usd.load_usd_file(usda, opts);
+    expect(loaded.ok, "mdl_overload_and_unmerged_st stage load failed");
+
+    LuisaPathTracerOptions ropts;
+    ropts.scheduler = psycles::luisa_backend::detail::execution_policy(*device).is_cpu()
+                          ? LuisaPathScheduler::megakernel
+                          : LuisaPathScheduler::wavefront_staged;
+    LuisaPathTracerBackend renderer{
+        luisa::compute::Device{device->impl_shared()}, ropts};
+    const auto compiled = renderer.compile_scene(usd.snapshot());
+    std::string diag;
+    for (const auto &d : compiled.diagnostics) {
+        diag += " [" + d.message + "]";
+    }
+    expect(compiled.ok() && compiled.scene != nullptr,
+           "mdl_overload_and_unmerged_st compile failed:" + diag);
+
+    RenderSettings rset{
+        .full_extent = {.width = 96u, .height = 32u},
+        .seed = 7u,
+        .passes = {PassRequest{.kind = PassKind::combined, .name = "Combined", .channels = 4u}}};
+    auto session = renderer.create_session(*compiled.scene, rset);
+    expect(session != nullptr, "mdl_overload_and_unmerged_st create_session failed");
+    const auto frame = render_frame(*session, rset, 8u);
+
+    const auto sample_rgb = [&](std::uint32_t px, std::uint32_t py) {
+        const std::size_t idx = (static_cast<std::size_t>(py) * 96u + px) * 4u;
+        return std::array<float, 3>{frame[idx + 0u], frame[idx + 1u], frame[idx + 2u]};
+    };
+    const auto left_mdl = sample_rgb(18u, 16u);
+    expect(left_mdl[0] > 0.35f && left_mdl[1] < 0.15f,
+           "Overloaded OmniPBR(...) subIdentifier fell back to green UsdPreviewSurface decoy: rgb=(" +
+               std::to_string(left_mdl[0]) + "," + std::to_string(left_mdl[1]) + "," +
+               std::to_string(left_mdl[2]) + ")");
+    const auto right_u_lo = sample_rgb(68u, 16u);
+    const auto right_u_hi = sample_rgb(88u, 16u);
+    expect(right_u_lo[0] > 0.35f && right_u_lo[2] < 0.15f &&
+               right_u_hi[2] > 0.35f && right_u_hi[0] < 0.15f,
+           "Unmerged faceVarying primvars:st collapsed UVs: left=(" +
+               std::to_string(right_u_lo[0]) + "," + std::to_string(right_u_lo[2]) + "), right=(" +
+               std::to_string(right_u_hi[0]) + "," + std::to_string(right_u_hi[2]) + ")");
+#if defined(PSYCLES_WITH_OPENIMAGEIO)
+    const auto mid_alpha = sample_rgb(48u, 16u);
+    expect(mid_alpha[2] > 0.35f && mid_alpha[1] < 0.15f,
+           "Integer opacity_mode=0 (mono_alpha) rendered opaque green instead of transparent: rgb=(" +
+               std::to_string(mid_alpha[0]) + "," + std::to_string(mid_alpha[1]) + "," +
+               std::to_string(mid_alpha[2]) + ")");
+#endif
+    std::cout << "[PASS] check_mdl_overloaded_subid_and_unmerged_st\n";
+}
+
 void check_cylinder_light(const std::filesystem::path &dir) {
     const auto path = dir / "cylinder.usda";
     std::ofstream file(path);
@@ -1176,9 +2278,10 @@ def Xform "Stage" {
     const auto &lights = session.snapshot().lights;
     expect(lights.size() == 1u, "expected one finite cylinder");
     const auto &lamp = lights.begin()->second;
+    // OpenUSD default metersPerUnit = 0.01 scales area-normalized power by 1e-4.
     expect(lamp.type == psycles::contract::LightType::cylinder &&
            lamp.size == 3.0f && lamp.size_y == 0.5f && lamp.normalize &&
-           std::abs(lamp.power - 12.5663706f) < 1.0e-5f,
+           std::abs(lamp.power - 12.5663706f * 1.0e-4f) < 1.0e-8f,
            "finite cylinder must retain authored length, radius and exposure");
 }
 
@@ -2002,6 +3105,13 @@ def Xform "Root" {
     check_light_link_membership(tmp_dir);
         check_dome_visibility(tmp_dir);
         check_dome_basis(tmp_dir);
+        check_nodegraph_lux_and_dof(tmp_dir);
+        check_strict_and_pre_subdiv(tmp_dir);
+        check_mdl_and_mtlx_ingestion(tmp_dir, &device);
+        check_banked_svm_geometry_buffers(tmp_dir, device);
+        check_omniverse_ray_visibility_primvars(tmp_dir, device);
+        check_mdl_overloaded_subid_and_unmerged_st(tmp_dir, &device);
+        check_usd_lux_area_normalization(tmp_dir);
 
         const fs::path main_path = tmp_dir / "stage.usda";
         {

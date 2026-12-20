@@ -1008,8 +1008,8 @@ int main(int argc, char **argv) {
          << scene->override_material_buffer.copy_from(overrides.data())
          << slot_buffer.copy_from(material_slots.data())
          << segment_buffer.copy_from(segments.data()) << hit_buffer.copy_from(hits.data())
-         << geometry.triangle_shader_buffer.copy_from(triangles.data())
-         << geometry.curve_buffer.copy_from(curves.data()) << scene->heap.update()
+         << geometry.triangle_shader_buffer.primary.copy_from(triangles.data())
+         << geometry.curve_buffer.primary.copy_from(curves.data()) << scene->heap.update()
          << synchronize();
 
   auto output = device.create_buffer<unsigned>(hits.size());

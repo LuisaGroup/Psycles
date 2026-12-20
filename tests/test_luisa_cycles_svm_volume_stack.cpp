@@ -79,8 +79,12 @@ bool run(const char *program, const char *backend) {
   auto &r = *scene->cycles_svm;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
-  const auto dummy = [&]<typename T>(Buffer<T> &buffer) {
+  const auto dummy_buf = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 1u>{});
+  };
+  const auto dummy = [&]<typename T>(BankedSvmBuffer<T> &buffer) {
+    buffer.additional.clear();
+    dummy_buf(buffer.primary);
   };
   auto &g = *r.geometry;
   dummy(g.attribute_map_buffer); dummy(g.attribute_float_buffer);
