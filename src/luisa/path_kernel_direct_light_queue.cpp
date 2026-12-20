@@ -634,6 +634,12 @@ public:
                 const DirectLightSpectrumExtension *spec_ext) noexcept {
               const auto value = evaluator.contribution(
                   task, task.shadow_throughput, parameters, spec_ext);
+              if (evaluator.nee_ris_table.enabled()) {
+                $if(parameters.nee_ris_probe_active != 0u) {
+                  evaluator.nee_ris_table.record_shadow_survived_pixel(
+                      task.pixel, task.path_depth, value, parameters);
+                };
+              }
               const DirectLightTaskFilm film{
                   .combined = combined,
                   .light_passes = light_passes,
@@ -776,6 +782,22 @@ public:
             $if(evaluator.shade_light_nee(
                     task, parameters, vt_enabled ? &vt_miss : nullptr,
                     spec ? &*spec : nullptr)) {
+              if (evaluator.nee_ris_table.enabled()) {
+                $if(parameters.nee_ris_probe_active != 0u) {
+                  task.pixel = film.x;
+                  if (_defer_mis) {
+                    task.shadow_mis_weight =
+                        read_chunk.operator()<float>(stride_shadow_mis());
+                  }
+                  const auto prop_rgb = evaluator.contribution(
+                      task, task.shadow_throughput, parameters,
+                      spec ? &*spec : nullptr);
+                  $if(any(prop_rgb != 0.0f)) {
+                    evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                        task.pixel, task.path_depth, prop_rgb, parameters);
+                  };
+                };
+              }
               write_chunk.operator()<luisa::float4>(
                   k_stride_throughput_and_term,
                   def(luisa::compute::make_float4(task.shadow_throughput, 0.0f)));

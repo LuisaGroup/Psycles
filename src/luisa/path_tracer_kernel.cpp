@@ -104,6 +104,10 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
         _stream << vt_clear::dispatch(*_clear_lod_pixels_shader, _lod_telemetry_pixels, px_slots)
                 << vt_clear::dispatch(*_clear_lod_stats_shader, _lod_telemetry_stats, st_slots);
     }
+    _nee_ris_initialized_for_film = false;
+    _nee_ris_table_frozen = false;
+    _nee_ris_probe_spp = 0u;
+    _kernel_parameters.nee_ris_probe_active = 0u;
     _stream << synchronize();
 }
 
@@ -187,6 +191,28 @@ void LuisaRenderSession::prepare_film_buffers(
         (need_lod_telemetry && _lod_telemetry_stats.size() != 64u * 66u)) {
         _lod_telemetry_stats = _scene->device.create_buffer<luisa::uint>(
             need_lod_telemetry ? (64u * 66u) : 1u);
+    }
+    const bool need_nee_ris =
+        _options.next_event_estimation &&
+        settings.integrator.direct_light_sampling !=
+            contract::DirectLightSampling::forward_path_tracing &&
+        !_options.path_trace.has_value() &&
+        settings.integrator.nee_ris_candidates != 1u &&
+        (settings.integrator.nee_ris_candidates > 1u ||
+         settings.integrator.nee_ris_adaptive);
+    const std::size_t target_nee_ris_slots =
+        need_nee_ris
+            ? nee_ris_slot_count(settings.full_extent.width, settings.full_extent.height)
+            : 1u;
+    const std::size_t target_nee_ris_stat_words =
+        need_nee_ris ? (target_nee_ris_slots * kNeeRisStatStride) : 1u;
+    if (target_nee_ris_slots != _allocated_nee_ris_slots ||
+        !_nee_ris_tile_m || !_nee_ris_tile_stats ||
+        _nee_ris_tile_stats.size() != target_nee_ris_stat_words) {
+        _nee_ris_tile_m = _scene->device.create_buffer<luisa::uint>(target_nee_ris_slots);
+        _nee_ris_tile_stats =
+            _scene->device.create_buffer<luisa::uint>(target_nee_ris_stat_words);
+        _allocated_nee_ris_slots = target_nee_ris_slots;
     }
 
     const bool rebuild_filter =
@@ -285,6 +311,27 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         next_event_estimation
             ? integrator.direct_light_sampling
             : contract::DirectLightSampling::forward_path_tracing;
+    const std::uint32_t nee_ris_max_m =
+        integrator.nee_ris_candidates == 0u
+            ? (integrator.nee_ris_adaptive ? 8u : 1u)
+            : std::clamp(integrator.nee_ris_candidates, 1u, 64u);
+    const std::uint32_t nee_emitter_count =
+        use_light_tree ? scene->light_tree_emitter_count
+                       : scene->light_distribution_count;
+    const bool nee_has_textured_env =
+        scene->environment_in_light_distribution &&
+        !scene->environment_emission_is_constant;
+    const bool mnee_or_sms_active =
+        (integrator.caustics_method == contract::CausticsMethod::mnee ||
+         integrator.caustics_method == contract::CausticsMethod::sms) &&
+        scene->scene_has_mnee_caustics();
+    const bool nee_ris_enabled =
+        next_event_estimation &&
+        !_options.path_trace.has_value() &&
+        !mnee_or_sms_active &&
+        nee_ris_max_m > 1u &&
+        (!integrator.nee_ris_adaptive || nee_emitter_count > 1u ||
+         nee_has_textured_env);
     const auto camera_transform = to_luisa(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera_model = camera_projection == CameraProjection::perspective
@@ -405,7 +452,11 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_film = camera_model == contract::CameraModelKind::classic_3de
                            ? luisa::make_float2(calibration.focal_over_radius,
                                                1.0f / calibration.anamorphic_squeeze)
-                           : luisa::make_float2(0.0f)};
+                           : luisa::make_float2(0.0f),
+        .nee_ris_max_candidates = nee_ris_enabled ? nee_ris_max_m : 1u,
+        .nee_ris_probe_active = 0u};
+    _configured_nee_ris_max_candidates =
+        _kernel_parameters.nee_ris_max_candidates;
 
     const auto diagnostics = diagnostic_pass_storage(
         optional_light_passes() && _options.scheduler == LuisaPathScheduler::wavefront_staged,
@@ -426,7 +477,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .next_event_estimation = next_event_estimation,
         .use_light_tree = use_light_tree,
         .direct_light_sampling = direct_light_sampling,
-        .nee_ris_candidates = std::max(1u, integrator.nee_ris_candidates),
+        .nee_ris_enabled = nee_ris_enabled,
+        .nee_ris_adaptive = nee_ris_enabled && integrator.nee_ris_adaptive,
         .reflective_caustics = reflective_caustics,
         .refractive_caustics = refractive_caustics,
         .has_filter_glossy = integrator.filter_glossy > 0.0f,
@@ -597,7 +649,11 @@ void LuisaRenderSession::initialize_executor(
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
         .sppm = signature.sppm,
-        .nee_ris_candidates = signature.nee_ris_candidates,
+        .nee_ris_table = signature.nee_ris_enabled
+                             ? NeeRisTileTableBinding{
+                                   .tile_m = &_nee_ris_tile_m,
+                                   .tile_stats = &_nee_ris_tile_stats}
+                             : NeeRisTileTableBinding{},
         .transparent_background = signature.transparent_background,
         .device_features = session_device_features};
 
@@ -672,6 +728,8 @@ void LuisaRenderSession::initialize_executor(
 
     const auto pso_t0 = std::chrono::steady_clock::now();
     _sppm.reset();
+    _render_executor = PathKernelExecutor{};
+    _stream << synchronize();
     if (signature.caustics_method == contract::CausticsMethod::sppm) {
         _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
                                signature.sppm_volume_pass);
@@ -689,6 +747,14 @@ void LuisaRenderSession::initialize_executor(
     _built_lod_stat_buffer_handle =
         signature.texture_lod_telemetry_enabled
             ? _lod_telemetry_stats.handle()
+            : luisa::compute::invalid_resource_handle;
+    _built_nee_ris_tile_m_handle =
+        signature.nee_ris_enabled
+            ? _nee_ris_tile_m.handle()
+            : luisa::compute::invalid_resource_handle;
+    _built_nee_ris_tile_stats_handle =
+        signature.nee_ris_enabled
+            ? _nee_ris_tile_stats.handle()
             : luisa::compute::invalid_resource_handle;
     const auto pso_t1 = std::chrono::steady_clock::now();
     preflight_handle.join();
@@ -762,12 +828,17 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         signature.texture_lod_telemetry_enabled &&
         (_built_lod_pixel_buffer_handle != _lod_telemetry_pixels.handle() ||
          _built_lod_stat_buffer_handle != _lod_telemetry_stats.handle());
+    const bool nee_ris_handles_changed =
+        signature.nee_ris_enabled &&
+        (_built_nee_ris_tile_m_handle != _nee_ris_tile_m.handle() ||
+         _built_nee_ris_tile_stats_handle != _nee_ris_tile_stats.handle());
     const bool needs_executor_rebuild =
         (_executor_build_count == 0u) ||
         !_kernel_signature.valid ||
         !(signature == _kernel_signature) ||
         (_built_structural_generation != target_generation) ||
-        lod_handles_changed;
+        lod_handles_changed ||
+        nee_ris_handles_changed;
     if (needs_executor_rebuild) {
         // Refresh only when the executor is rebuilt: rebuilding these runtime
         // buffers while reusing an existing executor would leave its captured
@@ -801,11 +872,17 @@ bool LuisaRenderSession::update_camera(
                  std::max(settings.full_extent.height, 1u)) *
              4u ==
          _allocated_lod_pixel_slots);
+    const bool same_nee_ris_extent =
+        !signature.nee_ris_enabled ||
+        (nee_ris_slot_count(settings.full_extent.width,
+                            settings.full_extent.height) ==
+         _allocated_nee_ris_slots);
     if (_executor_build_count > 0u &&
         _kernel_signature.valid &&
         signature == _kernel_signature &&
         _built_structural_generation == target_generation &&
-        same_lod_extent) {
+        same_lod_extent &&
+        same_nee_ris_extent) {
         if (_scene) {
             _synced_scene_revision = _scene->revision;
         }

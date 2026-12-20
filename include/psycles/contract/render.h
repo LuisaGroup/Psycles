@@ -100,10 +100,10 @@ struct SppmConfig {
     bool volume{false};
     // Zero inherits the surface radius. Each domain has its own photon map.
     float volume_radius{};
-    // Opt-in supply-side streaming RIS candidates per photon (<= 1 disables).
-    std::uint32_t ris_candidates{1u};
-    // Opt-in closed-loop caster-block guiding with area/frustum prior.
-    bool guiding{false};
+    // Supply-side streaming RIS candidates per photon (0 = auto, 1 = off, 2..128 = fixed).
+    std::uint32_t ris_candidates{0u};
+    // Closed-loop caster-block guiding with projective screen-area/frustum prior.
+    bool guiding{true};
 
     [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };
@@ -213,8 +213,10 @@ struct PathIntegratorSettings {
     // transmission consumes only the transmission and total limits. Unlike
     // Cycles socket values this is an actual event count. Zero disables it.
     std::uint32_t surface_reflection_limit{};
-    // Opt-in pre-shadow NEE streaming RIS candidates per bounce (<= 1 disables).
-    std::uint32_t nee_ris_candidates{1u};
+    // Pre-shadow NEE streaming RIS candidates per bounce (0 = auto, 1 = off, 2..64 = M).
+    std::uint32_t nee_ris_candidates{0u};
+    // Per-16x16 screen-tile x depth-band adaptive NEE RIS gated by early probe ESS and visibility survival.
+    bool nee_ris_adaptive{true};
 };
 
 [[nodiscard]] inline SpectrumConfig effective_spectrum_config(

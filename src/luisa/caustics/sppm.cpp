@@ -66,7 +66,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
       _matches{_scene->device.create_buffer<luisa::uint>(options.render_pixel_count)},
       _heads{_scene->device.create_buffer<luisa::uint>(_hash_mask + 1u)},
       _records{_scene->device.create_buffer<SppmPhoton>(_photons)},
-      _ris_candidates{std::clamp(_settings.ris_candidates, 1u, 128u)},
+      _ris_candidates{_settings.ris_candidates == 0u ? 1u : std::clamp(_settings.ris_candidates, 1u, 128u)},
       _counters{_scene->device.create_buffer<luisa::uint>(counter_count)},
       _retry_a{_scene->device.create_buffer<luisa::uint>(_photons)},
       _retry_b{_scene->device.create_buffer<luisa::uint>(_photons)},
@@ -86,8 +86,12 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
             _volume_radiance.emplace(_scene->device.create_buffer<luisa::float4>(pixels));
         }
     }
-    if (_settings.guiding && _scene->caustics_caster_triangle_count > 0u) {
-        _block_count = (_scene->caustics_caster_triangle_count + kGuidingBlockTris - 1u) / kGuidingBlockTris;
+    const std::uint32_t raw_blocks =
+        _scene->caustics_caster_triangle_count > 0u
+            ? (_scene->caustics_caster_triangle_count + kGuidingBlockTris - 1u) / kGuidingBlockTris
+            : 0u;
+    if (_settings.guiding && raw_blocks > 1u) {
+        _block_count = raw_blocks;
         _super_count = (_block_count + kGuidingSuperBlocks - 1u) / kGuidingSuperBlocks;
         _prior_weights.emplace(_scene->device.create_buffer<float>(_block_count));
         _super_prior.emplace(_scene->device.create_buffer<float>(_super_count));
@@ -180,13 +184,25 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
     }
     stream << _lights.view(0u, _light_indices.size()).copy_from(_light_indices.data())
            << _light_meta.view(0u, light_meta.size()).copy_from(light_meta.data());
+    const std::uint32_t raw_blocks =
+        _scene->caustics_caster_triangle_count > 0u
+            ? (_scene->caustics_caster_triangle_count + kGuidingBlockTris - 1u) / kGuidingBlockTris
+            : 0u;
+    if (_settings.ris_candidates == 0u) {
+        _ris_candidates = (_light_indices.size() > 1u || raw_blocks > 1u)
+                              ? 8u
+                              : 1u;
+    } else {
+        _ris_candidates = std::clamp(_settings.ris_candidates, 1u, 128u);
+    }
     LUISA_INFO("SPPM photons={} initial_radius={} cells={} lights={} photon_only={} caster_triangles={}",
                _photons, _settings.initial_radius, _hash_mask + 1u,
                _light_indices.size(), _scene->photon_only_light_count,
                _scene->caustics_caster_triangle_count);
-    if (_ris_candidates > 1u || _settings.guiding) {
-        LUISA_INFO("SPPM sampling ris_candidates={} guiding={} caster_blocks={} block_tris={}",
-                   _ris_candidates, _settings.guiding, _block_count, kGuidingBlockTris);
+    if (_ris_candidates > 1u || _block_count > 0u) {
+        LUISA_INFO("SPPM sampling ris_candidates={} guiding={} caster_blocks={} block_tris={} (configured_ris={})",
+                   _ris_candidates, _block_count > 0u, _block_count, kGuidingBlockTris,
+                   _settings.ris_candidates);
     }
 }
 

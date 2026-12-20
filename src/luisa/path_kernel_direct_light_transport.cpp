@@ -500,6 +500,19 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 };
 
             if (_task_sink) {
+                if (_evaluator.nee_ris_table.enabled()) {
+                    $if((invocation.parameters.nee_ris_probe_active != 0u) &
+                        (task.constant_light_shader != 0u)) {
+                        const auto prop_rgb = _evaluator.contribution(
+                            task, task.shadow_throughput, invocation.parameters,
+                            spectral_ptr);
+                        $if(any(prop_rgb != 0.0f)) {
+                            _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                task.pixel, task.path_depth, prop_rgb,
+                                invocation.parameters);
+                        };
+                    };
+                }
                 _task_sink->emit(
                     task, invocation.parameters.wavefront_frame_capacity,
                     spectral_ptr);
@@ -513,6 +526,18 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     _trace->record_transport(
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                            const auto prop_rgb = _evaluator.contribution(
+                                task, task.shadow_throughput,
+                                invocation.parameters, spectral_ptr);
+                            $if(any(prop_rgb != 0.0f)) {
+                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                    task.pixel, task.path_depth, prop_rgb,
+                                    invocation.parameters);
+                            };
+                        };
+                    }
 
                     if (is_coro) {
                         _evaluator.trace_shadow_loop(
@@ -543,6 +568,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         const auto contribution = _evaluator.contribution(
                             task, unclamped_contribution, invocation.parameters,
                             spectral_ptr);
+                        if (_evaluator.nee_ris_table.enabled()) {
+                            $if(invocation.parameters.nee_ris_probe_active != 0u) {
+                                _evaluator.nee_ris_table.record_shadow_survived_pixel(
+                                    task.pixel, task.path_depth, contribution,
+                                    invocation.parameters);
+                            };
+                        }
                         if (!is_coro) {
                             _trace->record_contribution(bounce, contribution);
                         }
@@ -556,6 +588,18 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     _trace->record_transport(
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                            const auto prop_rgb = _evaluator.contribution(
+                                task, task.shadow_throughput,
+                                invocation.parameters, spectral_ptr);
+                            $if(any(prop_rgb != 0.0f)) {
+                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                    task.pixel, task.path_depth, prop_rgb,
+                                    invocation.parameters);
+                            };
+                        };
+                    }
                     $if(active) {
                         if (cut_policy == PathCoroutineCutPolicy::none &&
                             invocation.stage_profile != nullptr) {
@@ -615,6 +659,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             const auto contribution = _evaluator.contribution(
                                 task, unclamped_contribution,
                                 invocation.parameters);
+                            if (_evaluator.nee_ris_table.enabled()) {
+                                $if(invocation.parameters.nee_ris_probe_active != 0u) {
+                                    _evaluator.nee_ris_table.record_shadow_survived_pixel(
+                                        task.pixel, task.path_depth, contribution,
+                                        invocation.parameters);
+                                };
+                            }
                             const LocalRegisterFilmAccumulator film_acc{sample};
                             accumulate_direct_light_to_film(
                                 film_acc, task, contribution);

@@ -344,6 +344,154 @@ def Material "GlossyPlate" {{
     return usd
 
 
+def make_split_adaptive_scene(folder: Path) -> Path:
+    """Split scene: left half unoccluded multi-light + decoys; right half occluded bright roof light + dim local bulb."""
+    decoys = []
+    for i in range(6):
+        x = -5.5 + i * 0.7
+        decoys.append(f'''
+def RectLight "LeftExcluded_{i}" (prepend apiSchemas = ["CollectionAPI:lightLink"]) {{
+    double3 xformOp:translate = ({x:.2f}, 3.2, 0.3)
+    float xformOp:rotateX = -90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    float inputs:width = 0.7
+    float inputs:height = 0.7
+    float inputs:intensity = 45
+    color3f inputs:color = (1.0, 0.25, 0.15)
+    rel collection:lightLink:excludes = </LeftPlate>
+}}''')
+    for i in range(6):
+        x = -5.2 + i * 0.65
+        decoys.append(f'''
+def RectLight "LeftBackfacing_{i}" {{
+    double3 xformOp:translate = ({x:.2f}, 3.0, -0.5)
+    float xformOp:rotateX = 90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    float inputs:width = 0.7
+    float inputs:height = 0.7
+    float inputs:intensity = 14
+    color3f inputs:color = (0.15, 1.0, 0.3)
+}}''')
+    # Right side: roof blocks gigantic overhead RectLight; local bulbs light the right plate directly.
+    right_blocked = []
+    for i in range(4):
+        x = 1.2 + i * 1.1
+        right_blocked.append(f'''
+def RectLight "RightBlockedBright_{i}" (prepend apiSchemas = ["CollectionAPI:lightLink"]) {{
+    double3 xformOp:translate = ({x:.2f}, 4.5, 0.0)
+    float xformOp:rotateX = -90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    float inputs:width = 1.2
+    float inputs:height = 1.2
+    float inputs:intensity = 280
+    color3f inputs:color = (1.0, 0.92, 0.85)
+    rel collection:lightLink:excludes = </LeftPlate>
+}}''')
+    right_local = []
+    for i in range(3):
+        x = 1.5 + i * 1.3
+        right_local.append(f'''
+def RectLight "RightLocal_{i}" (prepend apiSchemas = ["CollectionAPI:lightLink"]) {{
+    double3 xformOp:translate = ({x:.2f}, 2.2, 0.2)
+    float xformOp:rotateX = -90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    float inputs:width = 0.9
+    float inputs:height = 0.9
+    float inputs:intensity = 6.0
+    color3f inputs:color = (0.85, 0.90, 1.0)
+    rel collection:lightLink:excludes = </LeftPlate>
+}}''')
+
+    usda = f'''#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Camera "Camera" {{
+    float focalLength = 18
+    float horizontalAperture = 36
+    float verticalAperture = 18
+    float2 clippingRange = (0.05, 100)
+    double3 xformOp:translate = (0, 2.4, 7.2)
+    float xformOp:rotateX = -20
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+}}
+
+def Mesh "LeftPlate" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+    uniform token subdivisionScheme = "none"
+    point3f[] points = [(-6.5, 0, -4), (-0.05, 0, -4), (-0.05, 0, 4), (-6.5, 0, 4)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    rel material:binding = </GlossyMat>
+}}
+
+def Mesh "RightPlate" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+    uniform token subdivisionScheme = "none"
+    point3f[] points = [(0.05, 0, -4), (6.5, 0, -4), (6.5, 0, 4), (0.05, 0, 4)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    rel material:binding = </DiffuseMat>
+}}
+
+def Mesh "RightRoof" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+    uniform token subdivisionScheme = "none"
+    point3f[] points = [(-0.02, 3.2, -5.5), (7.5, 3.2, -5.5), (7.5, 3.2, 5.5), (-0.02, 3.2, 5.5)]
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    rel material:binding = </OccluderMat>
+}}
+
+def RectLight "LeftKey" (prepend apiSchemas = ["CollectionAPI:lightLink"]) {{
+    double3 xformOp:translate = (-2.6, 2.4, 0.4)
+    float xformOp:rotateX = -75
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    float inputs:width = 0.25
+    float inputs:height = 0.25
+    float inputs:intensity = 85
+    color3f inputs:color = (1.0, 0.88, 0.72)
+    rel collection:lightLink:excludes = </RightPlate>
+}}
+{"".join(decoys)}
+{"".join(right_blocked)}
+{"".join(right_local)}
+
+def Material "GlossyMat" {{
+    token outputs:surface.connect = </GlossyMat/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.5, 0.48, 0.44)
+        float inputs:metallic = 0.12
+        float inputs:roughness = 0.55
+        token outputs:surface
+    }}
+}}
+
+def Material "DiffuseMat" {{
+    token outputs:surface.connect = </DiffuseMat/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.65, 0.65, 0.65)
+        float inputs:roughness = 0.95
+        token outputs:surface
+    }}
+}}
+
+def Material "OccluderMat" {{
+    token outputs:surface.connect = </OccluderMat/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.05, 0.05, 0.05)
+        float inputs:roughness = 1.0
+        token outputs:surface
+    }}
+}}
+'''
+    usd = folder / "nee_split_adaptive.usda"
+    usd.write_text(usda, encoding="utf-8")
+    return usd
+
+
 def assert_unbiased_and_lower_var(name: str, base_imgs: list[np.ndarray], test_imgs: list[np.ndarray],
                                   ref_img: np.ndarray, roi=None, max_rel_diff: float = 0.02,
                                   min_mse_gain: float = 1.5, max_se: float = 2.5) -> dict:
@@ -406,37 +554,42 @@ def run(args):
     W, H = 64, 64
     caustic_roi = (22, 48, 16, 48)
 
-    # Check exact default off parity (flag omitted vs ris=1 --no-sppm-guiding)
-    default_a, _ = run_cli(args.renderer, sppm_usd, sppm_dir / "parity_default.exr",
-                           sppm_common, sppm_dir, W, H, spp=8, seed=11)
-    default_b, _ = run_cli(args.renderer, sppm_usd, sppm_dir / "parity_explicit_off.exr",
-                           sppm_common + ["--sppm-ris-candidates", "1", "--no-sppm-guiding"],
-                           sppm_dir, W, H, spp=8, seed=11)
+    # Check explicit off parity (--sppm-ris-candidates 1 --no-sppm-guiding repeatable across runs)
+    off_a, _ = run_cli(args.renderer, sppm_usd, sppm_dir / "parity_off_a.exr",
+                       sppm_common + ["--sppm-ris-candidates", "1", "--no-sppm-guiding"],
+                       sppm_dir, W, H, spp=8, seed=11)
+    off_b, _ = run_cli(args.renderer, sppm_usd, sppm_dir / "parity_off_b.exr",
+                       sppm_common + ["--sppm-ris-candidates", "1", "--no-sppm-guiding"],
+                       sppm_dir, W, H, spp=8, seed=11)
     # SPPM deposits photons via parallel atomic hash-list exchange; chain order
     # can differ across launches by ~1 FP32 ULP in floating-point accumulation.
-    np.testing.assert_allclose(default_a, default_b, rtol=1.0e-5, atol=1.0e-6)
-    print("[sppm_default_parity] match within FP32 ULP OK", flush=True)
+    np.testing.assert_allclose(off_a, off_b, rtol=1.0e-5, atol=1.0e-6)
+    print("[sppm_off_parity] match within FP32 ULP OK", flush=True)
 
     sppm_ref_c, sppm_ref_s, _ = run_cli(
         args.renderer, sppm_usd, sppm_dir / "ref.exr",
         sppm_common + ["--sppm-ris-candidates", "16", "--sppm-guiding"],
         sppm_dir, W, H, spp=256, seed=900, also_sppm=True)
-    sppm_base_c, sppm_ris_c, sppm_guide_c = [], [], []
-    sppm_base_s, sppm_ris_s, sppm_guide_s = [], [], []
+    sppm_base_c, sppm_ris_c, sppm_auto_c, sppm_guide_c = [], [], [], []
+    sppm_base_s, sppm_ris_s, sppm_auto_s, sppm_guide_s = [], [], [], []
     n_sppm_seeds = 10
     for s_idx in range(n_sppm_seeds):
         seed = 100 + s_idx * 7
         bc, bs, _ = run_cli(args.renderer, sppm_usd, sppm_dir / f"base_{seed}.exr",
-                            sppm_common, sppm_dir, W, H, spp=48, seed=seed, also_sppm=True)
-        rc, rs, _ = run_cli(args.renderer, sppm_usd, sppm_dir / f"ris_{seed}.exr",
-                            sppm_common + ["--sppm-ris-candidates", "16"],
+                            sppm_common + ["--sppm-ris-candidates", "1", "--no-sppm-guiding"],
                             sppm_dir, W, H, spp=48, seed=seed, also_sppm=True)
+        rc, rs, _ = run_cli(args.renderer, sppm_usd, sppm_dir / f"ris_{seed}.exr",
+                            sppm_common + ["--sppm-ris-candidates", "16", "--no-sppm-guiding"],
+                            sppm_dir, W, H, spp=48, seed=seed, also_sppm=True)
+        ac, as_img, log_a = run_cli(args.renderer, sppm_usd, sppm_dir / f"auto_{seed}.exr",
+                                    sppm_common, sppm_dir, W, H, spp=48, seed=seed, also_sppm=True)
         gc, gs, log_g = run_cli(args.renderer, sppm_usd, sppm_dir / f"guide_{seed}.exr",
                                 sppm_common + ["--sppm-ris-candidates", "16", "--sppm-guiding"],
                                 sppm_dir, W, H, spp=48, seed=seed, also_sppm=True)
+        assert "guiding=true" in log_a and "ris_candidates=8" in log_a, log_a
         assert "ris_candidates=16 guiding=true" in log_g
-        sppm_base_c.append(bc); sppm_ris_c.append(rc); sppm_guide_c.append(gc)
-        sppm_base_s.append(bs); sppm_ris_s.append(rs); sppm_guide_s.append(gs)
+        sppm_base_c.append(bc); sppm_ris_c.append(rc); sppm_auto_c.append(ac); sppm_guide_c.append(gc)
+        sppm_base_s.append(bs); sppm_ris_s.append(rs); sppm_auto_s.append(as_img); sppm_guide_s.append(gs)
 
     summary["sppm_ris_combined_parity"] = assert_unbiased_and_lower_var(
         "sppm_ris_combined_parity", sppm_base_c, sppm_ris_c, sppm_ref_c, roi=caustic_roi,
@@ -444,6 +597,12 @@ def run(args):
     summary["sppm_ris_caustic"] = assert_unbiased_and_lower_var(
         "sppm_ris_caustic", sppm_base_s, sppm_ris_s, sppm_ref_s, roi=caustic_roi,
         max_rel_diff=0.025, min_mse_gain=3.0, max_se=2.8)
+    summary["sppm_auto_default_combined_parity"] = assert_unbiased_and_lower_var(
+        "sppm_auto_default_combined_parity", sppm_base_c, sppm_auto_c, sppm_ref_c, roi=caustic_roi,
+        max_rel_diff=0.02, min_mse_gain=1.0, max_se=2.8)
+    summary["sppm_auto_default_caustic"] = assert_unbiased_and_lower_var(
+        "sppm_auto_default_caustic", sppm_base_s, sppm_auto_s, sppm_ref_s, roi=caustic_roi,
+        max_rel_diff=0.025, min_mse_gain=5.0, max_se=2.8)
     summary["sppm_guiding_combined_parity"] = assert_unbiased_and_lower_var(
         "sppm_guiding_combined_parity", sppm_base_c, sppm_guide_c, sppm_ref_c, roi=caustic_roi,
         max_rel_diff=0.02, min_mse_gain=1.0, max_se=2.8)
@@ -454,30 +613,31 @@ def run(args):
         "Guiding should reduce caustic MSE beyond uniform RIS alone on multi-block scene"
     )
 
-    # Extreme off-frustum glass stress test: verify finite & strong merged photon count gain
+    # Extreme off-frustum glass stress test: verify finite & strong merged photon count gain (defaults ON)
     ext_usd = make_sppm_ris_scene(sppm_dir, extreme_offscreen=True)
     _, ext_base_s, _ = run_cli(args.renderer, ext_usd, sppm_dir / "ext_base.exr",
-                               sppm_common, sppm_dir, W, H, spp=8, seed=21, also_sppm=True)
+                               sppm_common + ["--sppm-ris-candidates", "1", "--no-sppm-guiding"],
+                               sppm_dir, W, H, spp=8, seed=21, also_sppm=True)
     ext_g_img, ext_g_s, ext_g_log = run_cli(
         args.renderer, ext_usd, sppm_dir / "ext_guide.exr",
-        sppm_common + ["--sppm-ris-candidates", "16", "--sppm-guiding"],
-        sppm_dir, W, H, spp=8, seed=21, also_sppm=True)
+        sppm_common, sppm_dir, W, H, spp=8, seed=21, also_sppm=True)
     assert float(np.mean(ext_g_img)) > 0.0 and float(np.mean(ext_g_s)) > 0.0
     print("[sppm_extreme_offfrustum] finite and active OK", flush=True)
 
-    # 2. PT NEE Streaming RIS gates (LightTree ON, LightTree OFF, Spectral xyz3)
+    # 2. PT NEE Streaming RIS gates (default-ON adaptive + explicit fixed + spectral xyz3)
     nee_dir = root / "nee"
     nee_dir.mkdir(exist_ok=True)
     nee_usd = make_nee_ris_scene(nee_dir)
 
-    nee_default_a, _ = run_cli(args.renderer, nee_usd, nee_dir / "parity_default.exr",
-                               [], nee_dir, W, H, spp=8, seed=13, max_bounces=2)
-    nee_default_b, _ = run_cli(args.renderer, nee_usd, nee_dir / "parity_explicit_off.exr",
+    nee_default_a, _ = run_cli(args.renderer, nee_usd, nee_dir / "parity_off_a.exr",
                                ["--nee-ris-candidates", "1"], nee_dir, W, H, spp=8, seed=13, max_bounces=2)
+    nee_default_b, _ = run_cli(args.renderer, nee_usd, nee_dir / "parity_off_b.exr",
+                               ["--nee-ris-candidates", "1", "--no-nee-ris-adaptive"],
+                               nee_dir, W, H, spp=8, seed=13, max_bounces=2)
     # Wavefront-staged shadow/film queues accumulate samples in non-deterministic
     # parallel atomic order, causing up to a few FP32 ULPs (~3e-7 rel) between runs.
     np.testing.assert_allclose(nee_default_a, nee_default_b, rtol=1.0e-5, atol=1.0e-6)
-    print("[nee_default_parity] match within FP32 ULP OK", flush=True)
+    print("[nee_off_parity] match within FP32 ULP OK", flush=True)
 
     plate_roi = (28, 60, 4, 60)
     # Variant without DomeLight to verify pure many-light flat-CDF RIS variance gain cleanly
@@ -509,22 +669,59 @@ def run(args):
         mdir = nee_dir / mode_tag
         mdir.mkdir(exist_ok=True)
         ref_img, _ = run_cli(args.renderer, usd_case, mdir / "ref.exr",
-                             extra_mode + ["--nee-ris-candidates", "8"],
+                             extra_mode + ["--no-nee-ris-adaptive", "--nee-ris-candidates", "8"],
                              mdir, W, H, spp=256, seed=901, max_bounces=3)
         base_list, ris_list = [], []
         n_nee_seeds = 10
         for s_idx in range(n_nee_seeds):
             seed = 200 + s_idx * 11
             b_img, _ = run_cli(args.renderer, usd_case, mdir / f"base_{seed}.exr",
-                               extra_mode, mdir, W, H, spp=16, seed=seed, max_bounces=3)
-            r_img, _ = run_cli(args.renderer, usd_case, mdir / f"ris_{seed}.exr",
-                               extra_mode + ["--nee-ris-candidates", "8"],
+                               extra_mode + ["--nee-ris-candidates", "1"],
                                mdir, W, H, spp=16, seed=seed, max_bounces=3)
+            r_img, r_log = run_cli(args.renderer, usd_case, mdir / f"ris_{seed}.exr",
+                                   extra_mode,
+                                   mdir, W, H, spp=16, seed=seed, max_bounces=3)
+            if s_idx == 0:
+                assert "PSYCLES_NEE_RIS_TILES_JSON=" in r_log, r_log[-1000:]
             base_list.append(b_img)
             ris_list.append(r_img)
         summary[mode_tag] = assert_unbiased_and_lower_var(
             mode_tag, base_list, ris_list, ref_img, roi=plate_roi,
             max_rel_diff=0.02, min_mse_gain=min_gain, max_se=2.8)
+
+    # 3. Split Adaptive Tile Gate: activate M=8 on unoccluded left half, drop to M=1 on roof-blocked right half
+    split_dir = root / "split_adaptive"
+    split_dir.mkdir(exist_ok=True)
+    split_usd = make_split_adaptive_scene(split_dir)
+    split_ref, _ = run_cli(args.renderer, split_usd, split_dir / "ref.exr",
+                           ["--nee-ris-candidates", "1"],
+                           split_dir, 128, 64, spp=256, seed=902, max_bounces=3)
+    split_base, split_adap = [], []
+    split_tile_json = None
+    for s_idx in range(8):
+        seed = 400 + s_idx * 13
+        b_img, _ = run_cli(args.renderer, split_usd, split_dir / f"base_{seed}.exr",
+                           ["--nee-ris-candidates", "1"],
+                           split_dir, 128, 64, spp=16, seed=seed, max_bounces=3)
+        a_img, a_log = run_cli(args.renderer, split_usd, split_dir / f"adap_{seed}.exr",
+                               [], split_dir, 128, 64, spp=16, seed=seed, max_bounces=3)
+        if s_idx == 0:
+            for ln in a_log.splitlines():
+                if "PSYCLES_NEE_RIS_TILES_JSON=" in ln:
+                    split_tile_json = json.loads(ln.split("PSYCLES_NEE_RIS_TILES_JSON=", 1)[1])
+                    break
+        split_base.append(b_img)
+        split_adap.append(a_img)
+    assert split_tile_json is not None, "Missing PSYCLES_NEE_RIS_TILES_JSON on split adaptive scene"
+    print("[split_adaptive_tiles]", json.dumps(split_tile_json), flush=True)
+    assert split_tile_json["active_primary"] >= 4, split_tile_json
+    assert split_tile_json["rejected_occluded"] >= 4, split_tile_json
+    summary["nee_split_left_unoccluded"] = assert_unbiased_and_lower_var(
+        "nee_split_left_unoccluded", split_base, split_adap, split_ref,
+        roi=(34, 60, 8, 56), max_rel_diff=0.025, min_mse_gain=2.0, max_se=2.8)
+    summary["nee_split_right_occluded"] = assert_unbiased_and_lower_var(
+        "nee_split_right_occluded", split_base, split_adap, split_ref,
+        roi=(34, 60, 72, 120), max_rel_diff=0.025, min_mse_gain=0.85, max_se=2.8)
 
     (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print("test_usd_light_ris ALL PASSED", flush=True)

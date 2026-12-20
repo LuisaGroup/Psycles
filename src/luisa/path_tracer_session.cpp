@@ -1023,11 +1023,69 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _scene->device.impl()->query("timeline_mark:sobol_ready"));
   }
   LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
+  if (_kernel_signature.nee_ris_enabled && !_nee_ris_initialized_for_film) {
+    _kernel_parameters.nee_ris_max_candidates =
+        _configured_nee_ris_max_candidates;
+    const auto max_m = std::max(_kernel_parameters.nee_ris_max_candidates, 1u);
+    const auto slots = nee_ris_slot_count(
+        _settings.full_extent.width, _settings.full_extent.height);
+    if (!_kernel_signature.nee_ris_adaptive || samples.total < 8u) {
+      const luisa::uint fixed_m =
+          !_kernel_signature.nee_ris_adaptive ? max_m : 1u;
+      std::vector<luisa::uint> init_m(slots, fixed_m);
+      if (_nee_ris_tile_m.size() >= slots) {
+        _stream << _nee_ris_tile_m.view(0u, slots).copy_from(init_m.data())
+                << synchronize();
+      }
+      _nee_ris_probe_spp = 0u;
+      _nee_ris_table_frozen = true;
+      _kernel_parameters.nee_ris_probe_active = 0u;
+    } else {
+      _nee_ris_probe_spp = (samples.total >= 16u) ? 4u : 2u;
+      std::vector<luisa::uint> init_m(slots, max_m);
+      std::vector<luisa::uint> zero_stats(slots * kNeeRisStatStride, 0u);
+      if (_nee_ris_tile_m.size() >= slots) {
+        _stream << _nee_ris_tile_m.view(0u, slots).copy_from(init_m.data());
+      }
+      if (_nee_ris_tile_stats.size() >= zero_stats.size()) {
+        _stream << _nee_ris_tile_stats.view(0u, zero_stats.size())
+                       .copy_from(zero_stats.data());
+      }
+      _stream << synchronize();
+      _nee_ris_table_frozen = false;
+      _kernel_parameters.nee_ris_probe_active = 1u;
+    }
+    _nee_ris_initialized_for_film = true;
+  }
   auto batches = _integrator->plan_sample_batches(
       static_cast<std::uint32_t>(sample_begin), samples.count,
       _rendered_samples, samples.total, _volume_guiding_filter != nullptr);
   if (batches.empty()) {
     return false;
+  }
+  if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
+      !_nee_ris_table_frozen && _nee_ris_probe_spp > _rendered_samples) {
+    std::vector<SampleDispatchMilestone> split_batches;
+    split_batches.reserve(batches.size() + 1u);
+    std::uint32_t cursor = _rendered_samples;
+    for (const auto &b : batches) {
+      const std::uint32_t after = cursor + b.count;
+      if (cursor < _nee_ris_probe_spp && after > _nee_ris_probe_spp) {
+        const std::uint32_t head = _nee_ris_probe_spp - cursor;
+        split_batches.push_back(SampleDispatchMilestone{
+            .first = b.first,
+            .count = head,
+            .filter_volume_guiding = false});
+        split_batches.push_back(SampleDispatchMilestone{
+            .first = b.first + head,
+            .count = b.count - head,
+            .filter_volume_guiding = b.filter_volume_guiding});
+      } else {
+        split_batches.push_back(b);
+      }
+      cursor = after;
+    }
+    batches = std::move(split_batches);
   }
   // Use the whole render's sampling density, independent of the batch and
   // tile schedule. Never accumulate the scale across progressive calls.
@@ -1120,6 +1178,34 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     }
     batch_counts_log.push_back(batch.count);
     _rendered_samples += batch.count;
+    if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
+        !_nee_ris_table_frozen && _rendered_samples >= _nee_ris_probe_spp) {
+      const auto slots = nee_ris_slot_count(
+          _settings.full_extent.width, _settings.full_extent.height);
+      if (_rendered_samples < samples.total &&
+          _nee_ris_tile_stats.size() >= slots * kNeeRisStatStride &&
+          _nee_ris_tile_m.size() >= slots) {
+        std::vector<luisa::uint> stats_host(slots * kNeeRisStatStride);
+        _stream << _nee_ris_tile_stats.view(0u, stats_host.size())
+                       .copy_to(stats_host.data())
+                << synchronize();
+        std::vector<luisa::uint> next_tile_m;
+        const auto summary = compute_adaptive_nee_ris_tiles(
+            stats_host, _settings.full_extent.width, _settings.full_extent.height,
+            _nee_ris_probe_spp, _kernel_parameters.nee_ris_max_candidates,
+            next_tile_m);
+        _stream << _nee_ris_tile_m.view(0u, next_tile_m.size())
+                       .copy_from(next_tile_m.data())
+                << synchronize();
+        LUISA_INFO("PSYCLES_NEE_RIS_TILES_JSON={}",
+                   format_nee_ris_tiles_json(summary));
+        if (summary.active_primary == 0u && summary.active_indirect == 0u) {
+          _kernel_parameters.nee_ris_max_candidates = 1u;
+        }
+      }
+      _kernel_parameters.nee_ris_probe_active = 0u;
+      _nee_ris_table_frozen = true;
+    }
     if (batch.filter_volume_guiding) {
       _volume_guiding_filter->dispatch(
           _stream, _volume_guiding_raw, _sample_count,

@@ -20,6 +20,7 @@
 #include "path_tracer_volume_metadata.h"
 #include "surface_math_constants.h"
 #include "volume_guiding_filter.h"
+#include "nee_ris_tile_table.h"
 
 #include <algorithm>
 #include <array>
@@ -773,7 +774,8 @@ struct SessionKernelSignature {
     bool use_light_tree{false};
     contract::DirectLightSampling direct_light_sampling{
         contract::DirectLightSampling::multiple_importance_sampling};
-    std::uint32_t nee_ris_candidates{1u};
+    bool nee_ris_enabled{false};
+    bool nee_ris_adaptive{false};
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     bool has_filter_glossy{false};
@@ -824,6 +826,8 @@ private:
     Buffer<luisa::float4> _diagnostic_aovs;
     Buffer<luisa::float4> _lod_telemetry_pixels;
     Buffer<luisa::uint> _lod_telemetry_stats;
+    Buffer<luisa::uint> _nee_ris_tile_m;
+    Buffer<luisa::uint> _nee_ris_tile_stats;
     std::optional<luisa::compute::Shader1D<luisa::compute::Buffer<luisa::float4>,
                                            luisa::uint>>
         _clear_lod_pixels_shader;
@@ -842,9 +846,14 @@ private:
     std::size_t _allocated_path_trace_slots{};
     std::size_t _allocated_diagnostic_aov_slots{};
     std::size_t _allocated_lod_pixel_slots{};
+    std::size_t _allocated_nee_ris_slots{};
     std::uint64_t _built_lod_pixel_buffer_handle{
         luisa::compute::invalid_resource_handle};
     std::uint64_t _built_lod_stat_buffer_handle{
+        luisa::compute::invalid_resource_handle};
+    std::uint64_t _built_nee_ris_tile_m_handle{
+        luisa::compute::invalid_resource_handle};
+    std::uint64_t _built_nee_ris_tile_stats_handle{
         luisa::compute::invalid_resource_handle};
     contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
@@ -852,6 +861,10 @@ private:
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
     std::uint32_t _total_aa_samples{};
     std::uint32_t _rendered_samples{};
+    bool _nee_ris_initialized_for_film{false};
+    bool _nee_ris_table_frozen{false};
+    std::uint32_t _nee_ris_probe_spp{0u};
+    std::uint32_t _configured_nee_ris_max_candidates{1u};
     RenderKernelParameters _kernel_parameters{};
     SessionKernelSignature _kernel_signature{};
     std::shared_ptr<class SppmPass> _sppm;

@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -563,7 +564,8 @@ struct CliArgs {
     bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     SppmConfig sppm{};
-    std::uint32_t nee_ris_candidates{1u};
+    std::uint32_t nee_ris_candidates{0u};
+    bool nee_ris_adaptive{true};
     bool sppm_pass{};
     bool sppm_volume_pass{};
     bool save_light_aovs{false};
@@ -643,8 +645,8 @@ void print_usage(const char *argv0) {
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
         << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|sppm> --disable-lights <csv>\n"
         << "  --sppm-photons <per-iteration> --sppm-radius <world units> --sppm-stats --sppm-pass\n"
-        << "  --sppm-ris-candidates <M> --sppm-guiding | --no-sppm-guiding\n"
-        << "  --nee-ris-candidates <M>\n"
+        << "  --sppm-ris-candidates <0=auto|1..128> --sppm-guiding | --no-sppm-guiding (default: on)\n"
+        << "  --nee-ris-candidates <0=auto|1..64> --nee-ris-adaptive | --no-nee-ris-adaptive (default: on)\n"
         << "  --sppm-volume [--sppm-volume-radius <world units>] [--sppm-volume-pass]\n"
         << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
@@ -1214,8 +1216,8 @@ void print_usage(const char *argv0) {
             auto &cand = args.sppm.ris_candidates;
             const auto end = v->data() + v->size();
             const auto parsed = std::from_chars(v->data(), end, cand);
-            if (parsed.ec != std::errc{} || parsed.ptr != end || cand < 1u || cand > 128u) {
-                std::cerr << "Expected --sppm-ris-candidates in [1, 128]\n";
+            if (parsed.ec != std::errc{} || parsed.ptr != end || cand > 128u) {
+                std::cerr << "Expected --sppm-ris-candidates in [0, 128]\n";
                 return false;
             }
         } else if (a == "--sppm-guiding" || a == "--no-sppm-guiding") {
@@ -1226,10 +1228,12 @@ void print_usage(const char *argv0) {
             auto &cand = args.nee_ris_candidates;
             const auto end = v->data() + v->size();
             const auto parsed = std::from_chars(v->data(), end, cand);
-            if (parsed.ec != std::errc{} || parsed.ptr != end || cand < 1u || cand > 64u) {
-                std::cerr << "Expected --nee-ris-candidates in [1, 64]\n";
+            if (parsed.ec != std::errc{} || parsed.ptr != end || cand > 64u) {
+                std::cerr << "Expected --nee-ris-candidates in [0, 64]\n";
                 return false;
             }
+        } else if (a == "--nee-ris-adaptive" || a == "--no-nee-ris-adaptive") {
+            args.nee_ris_adaptive = a == "--nee-ris-adaptive";
         } else if (a == "--disable-lights") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -2598,6 +2602,22 @@ struct ViewRenderer {
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::set_terminate([]() {
+        if (const auto ep = std::current_exception()) {
+            try {
+                std::rethrow_exception(ep);
+            } catch (const std::exception &e) {
+                std::fprintf(stderr, "\n[FATAL std::terminate] std::exception: %s\n", e.what());
+            } catch (...) {
+                std::fprintf(stderr, "\n[FATAL std::terminate] unknown C++ exception\n");
+            }
+        } else {
+            std::fprintf(stderr, "\n[FATAL std::terminate] called without active exception\n");
+        }
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(134);
+    });
 
     CliArgs args;
     if (!parse_cli(argc, argv, args)) {
@@ -2934,6 +2954,7 @@ int main(int argc, char **argv) {
     rset.integrator.caustics_method = args.caustics_method;
     rset.integrator.sppm = args.sppm;
     rset.integrator.nee_ris_candidates = args.nee_ris_candidates;
+    rset.integrator.nee_ris_adaptive = args.nee_ris_adaptive;
     rset.passes = {PassRequest{
         .kind = PassKind::combined,
         .name = "Combined",

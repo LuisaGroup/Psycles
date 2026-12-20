@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_geometry.h"
+#include "nee_ris_tile_table.h"
 
 #include <psycles/luisa/spectrum.h>
 
@@ -126,6 +127,7 @@ struct DirectLightTaskEvaluator {
   bool defer_mis{};
   std::shared_ptr<const LuisaSceneData> photon_scene;
   bool volume_guiding{};
+  NeeRisTileTableBinding nee_ris_table{};
 
   [[nodiscard]] bool is_spectral() const noexcept {
     return spectrum && spectrum->is_spectral();

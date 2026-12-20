@@ -562,6 +562,8 @@ struct RenderKernelParameters {
     luisa::float2 camera_film{};
     // Top-left pixel of a drained rectangle in the full render-window film.
     luisa::uint wavefront_tile_first_pixel{};
+    luisa::uint nee_ris_max_candidates{1u};
+    luisa::uint nee_ris_probe_active{0u};
 };
 
 }// namespace psycles::luisa_backend::detail
@@ -797,7 +799,9 @@ LUISA_STRUCT(
     camera_differential_scale,
     camera_distortion,
     camera_film,
-    wavefront_tile_first_pixel) {};
+    wavefront_tile_first_pixel,
+    nee_ris_max_candidates,
+    nee_ris_probe_active) {};
 
 namespace psycles::luisa_backend::detail {
 
