@@ -1,6 +1,7 @@
 #include "cycles_light_endpoint_fixture.h"
 #include "cycles_light_visibility.h"
 #include "path_kernel_builder.h"
+#include "path_tracer_scene_upload.h"
 
 #include <psycles/luisa/sampler.h>
 
@@ -242,7 +243,210 @@ bool run(const char *program, const char *backend) {
       << f::count * 4u
       << " Cycles GPU endpoint checks, 2048 visibility predicates; failures="
       << failures << '\n';
-  return failures == 0u;
+  if (failures != 0u) {
+    return false;
+  }
+
+  // OPT-12 parity check: 64 mixed analytic lights traversed via Light BVH vs
+  // the linear bounding-sphere loop over 512 rays (including axis-aligned
+  // zero-component directions, overlapping multi-hit rays, and misses).
+  constexpr unsigned bvh_light_count = 64u;
+  constexpr unsigned bvh_ray_count = 512u;
+  luisa::vector<LightGpu> bvh_lights;
+  bvh_lights.reserve(bvh_light_count);
+  for (unsigned i = 0u; i < bvh_light_count; ++i) {
+    LightGpu light{};
+    const unsigned gx = i & 3u;
+    const unsigned gy = (i >> 2u) & 3u;
+    const unsigned gz = i >> 4u;
+    light.position = luisa::make_float3(
+        -4.5f + 3.0f * static_cast<float>(gx),
+        -4.5f + 3.0f * static_cast<float>(gy),
+        2.0f + 2.5f * static_cast<float>(gz));
+    light.type = static_cast<unsigned>(
+        (i % 3u == 0u) ? LightType::area
+                       : ((i % 3u == 1u) ? LightType::point : LightType::spot));
+    light.axis_x = luisa::make_float3(1.0f, 0.0f, 0.0f);
+    light.axis_y = luisa::make_float3(0.0f, 1.0f, 0.0f);
+    light.axis_z = luisa::make_float3(0.0f, 0.0f, -1.0f);
+    light.radius = 0.45f + 0.05f * static_cast<float>(i & 3u);
+    light.size_u = 1.1f;
+    light.size_v = 0.9f;
+    light.spot = psycles::luisa_backend::make_spot_light_parameters(
+        f::spot_angle, f::spot_smooth, light.radius, {1, 0, 0}, {0, 1, 0},
+        {0, 0, -1});
+    light.area = psycles::luisa_backend::make_area_light_parameters(f::spread);
+    light.flags = light_flag_normalize | light_flag_use_mis |
+                  ((i & 1u) != 0u ? light_flag_sphere : 0u) |
+                  ((i & 2u) != 0u ? light_flag_ellipse : 0u);
+    light.visibility_mask = psycles::contract::all_ray_visibility;
+    bvh_lights.push_back(light);
+  }
+  const auto guide = build_intersectable_lights_and_guide(
+      bvh_light_count, 0u, std::span<const LightGpu>{bvh_lights}, {});
+  if (guide.intersectable_light_count != bvh_light_count ||
+      guide.intersectable_light_bvh_node_count == 0u) {
+    std::cerr << "OPT-12 Light BVH failed to build for " << bvh_light_count
+              << " lights (nodes=" << guide.intersectable_light_bvh_node_count
+              << ")\n";
+    return false;
+  }
+
+  auto make_bvh_scene = [&](bool enable_bvh) {
+    auto s = std::make_shared<LuisaSceneData>();
+    s->light_count = bvh_light_count;
+    s->intersectable_light_count = guide.intersectable_light_count;
+    s->intersectable_light_type_mask = guide.intersectable_light_type_mask;
+    s->any_intersectable_light_camera_visible =
+        guide.any_intersectable_light_camera_visible;
+    s->any_intersectable_light_indirect_mis =
+        guide.any_intersectable_light_indirect_mis;
+    s->light_buffer = device.create_buffer<LightGpu>(bvh_lights.size());
+    s->intersectable_light_bounds =
+        device.create_buffer<luisa::float4>(guide.intersectable_light_bounds.size());
+    s->intersectable_light_indices =
+        device.create_buffer<unsigned>(guide.intersectable_light_indices.size());
+    s->intersectable_light_bvh_nodes =
+        device.create_buffer<luisa::uint4>(guide.intersectable_light_bvh_nodes.size());
+    s->intersectable_light_bvh_node_count =
+        enable_bvh ? guide.intersectable_light_bvh_node_count : 0u;
+    s->intersectable_light_bvh_max_depth =
+        enable_bvh ? guide.intersectable_light_bvh_max_depth : 0u;
+    stream << s->light_buffer.copy_from(luisa::span{bvh_lights})
+           << s->intersectable_light_bounds.copy_from(
+                  luisa::span{guide.intersectable_light_bounds})
+           << s->intersectable_light_indices.copy_from(
+                  luisa::span{guide.intersectable_light_indices})
+           << s->intersectable_light_bvh_nodes.copy_from(
+                  luisa::span{guide.intersectable_light_bvh_nodes});
+    return s;
+  };
+  auto linear_scene = make_bvh_scene(false);
+  auto bvh_scene = make_bvh_scene(true);
+  auto bvh_sampler =
+      psycles::luisa_backend::SamplerRegistry::instance().create(device, stream, {});
+  auto linear_cfg = make_config(linear_scene, bvh_sampler);
+  auto bvh_cfg = make_config(bvh_scene, bvh_sampler);
+
+  luisa::vector<luisa::float4> ray_origins(bvh_ray_count);
+  luisa::vector<luisa::float4> ray_dirs(bvh_ray_count);
+  for (unsigned r = 0u; r < bvh_ray_count; ++r) {
+    if (r < bvh_light_count * 2u) {
+      const unsigned li = r % bvh_light_count;
+      const auto &p = bvh_lights[li].position;
+      if (r < bvh_light_count) {
+        // Pure +Z axis-aligned ray (dx == 0, dy == 0) hitting a column of 4 lights.
+        ray_origins[r] = luisa::make_float4(p.x, p.y, -2.0f, 1.0e-4f);
+        ray_dirs[r] = luisa::make_float4(0.0f, 0.0f, 1.0f, 0.0f);
+      } else {
+        // Diagonal ray aimed at light center with slight offset.
+        const auto orig = luisa::make_float3(
+            -6.0f + 0.2f * static_cast<float>(r & 31u),
+            -6.0f + 0.3f * static_cast<float>((r >> 3u) & 15u), -3.0f);
+        const auto d = luisa::normalize(
+            p + luisa::make_float3(0.15f, -0.1f, 0.0f) - orig);
+        ray_origins[r] = luisa::make_float4(orig.x, orig.y, orig.z, 1.0e-4f);
+        ray_dirs[r] = luisa::make_float4(d.x, d.y, d.z, 0.0f);
+      }
+    } else {
+      const float a = static_cast<float>(r) * 0.61803398875f * 6.2831853f;
+      const float z = -0.3f + 1.3f * static_cast<float>((r * 37u) % 101u) / 100.0f;
+      const auto d = luisa::normalize(luisa::make_float3(
+          std::cos(a), std::sin(a), z));
+      ray_origins[r] = luisa::make_float4(0.0f, 0.0f, -1.5f, 1.0e-4f);
+      ray_dirs[r] = luisa::make_float4(d.x, d.y, d.z, 0.0f);
+    }
+  }
+  auto origins_buf = device.create_buffer<luisa::float4>(bvh_ray_count);
+  auto dirs_buf = device.create_buffer<luisa::float4>(bvh_ray_count);
+  auto linear_out = device.create_buffer<luisa::float4>(bvh_ray_count);
+  auto bvh_out = device.create_buffer<luisa::float4>(bvh_ray_count);
+  auto compile_batch = [&](const PathKernelConfig &cfg) {
+    Kernel1D k = [&](BufferFloat4 origins, BufferFloat4 dirs,
+                     BufferFloat4 out, BufferFloat dummy, BufferUInt counts) {
+      const auto tid = dispatch_x();
+      const auto o = origins.read(tid);
+      const auto d = dirs.read(tid);
+      UInt first = 0u;
+      Var<RenderKernelParameters> parameters;
+      PathKernelInvocation invocation{.config = cfg,
+                                      .film_accumulation =
+                                          PathFilmAccumulation::serial,
+                                      .combined = out,
+                                      .normal = out,
+                                      .albedo = out,
+                                      .light_passes = out,
+                                      .sample_count = counts,
+                                      .volume_guiding_raw = out,
+                                      .volume_guiding_denoised = counts,
+                                      .path_trace = out,
+                                      .diagnostic_aovs = out,
+                                      .sample_first = first,
+                                      .filter_table = dummy,
+                                      .parameters = parameters};
+      PathSampleContext sample{.invocation = invocation};
+      sample.ray = make_ray(o.xyz(), d.xyz(), o.w, f::maximum);
+      sample.cycles_path_visibility = path::visibility_camera;
+      sample.previous_mis_origin_normal = make_float3(0.0f, 0.0f, 1.0f);
+      UInt step = 0u;
+      Var<CommittedHit> hit;
+      hit->hit_type = static_cast<unsigned>(HitType::Miss);
+      hit->committed_ray_t = f::maximum;
+      PathBounceContext bounce{.sample = sample,
+                               .path_step = step,
+                               .random_state = nullptr,
+                               .hit = hit,
+                               .subsurface_exit = false};
+      const auto event = closest->emit(bounce, ~0u);
+      out.write(tid, make_float4(
+                         select(-1.0f, cast<float>(event.light_index),
+                                event.analytic_light),
+                         event.distance, event.light_evaluation_factor,
+                         event.light_pdf));
+    };
+    return device.compile(
+        k, ShaderOption{.enable_cache = false, .enable_fast_math = true});
+  };
+  auto linear_shader = compile_batch(linear_cfg);
+  auto bvh_shader = compile_batch(bvh_cfg);
+  luisa::vector<luisa::float4> linear_res(bvh_ray_count);
+  luisa::vector<luisa::float4> bvh_res(bvh_ray_count);
+  stream << origins_buf.copy_from(luisa::span{ray_origins})
+         << dirs_buf.copy_from(luisa::span{ray_dirs})
+         << linear_shader(origins_buf, dirs_buf, linear_out, unused_float,
+                          unused_uint)
+                .dispatch(bvh_ray_count)
+         << bvh_shader(origins_buf, dirs_buf, bvh_out, unused_float,
+                       unused_uint)
+                .dispatch(bvh_ray_count)
+         << linear_out.copy_to(luisa::span{linear_res})
+         << bvh_out.copy_to(luisa::span{bvh_res})
+         << synchronize();
+  unsigned bvh_hits = 0u;
+  unsigned bvh_failures = 0u;
+  for (unsigned r = 0u; r < bvh_ray_count; ++r) {
+    if (linear_res[r].x >= 0.0f) {
+      ++bvh_hits;
+    }
+    for (unsigned lane = 0u; lane < 4u; ++lane) {
+      const float a = bvh_res[r][lane];
+      const float e = linear_res[r][lane];
+      const float tol = lane == 0u ? 0.0f : 1.0e-4f * std::max(1.0f, std::abs(e));
+      if (!std::isfinite(a) || std::abs(a - e) > tol) {
+        if (bvh_failures < 8u) {
+          std::cerr << "OPT-12 BVH parity mismatch ray=" << r << " lane=" << lane
+                    << " linear=" << e << " bvh=" << a << '\n';
+        }
+        ++bvh_failures;
+      }
+    }
+  }
+  std::cout << "OPT-12 Light BVH parity (" << bvh_light_count << " lights, "
+            << guide.intersectable_light_bvh_node_count << " nodes, depth="
+            << guide.intersectable_light_bvh_max_depth << ", " << bvh_ray_count
+            << " rays, hits=" << bvh_hits << "): failures=" << bvh_failures
+            << '\n';
+  return bvh_hits > 0u && bvh_failures == 0u;
 }
 } // namespace
 

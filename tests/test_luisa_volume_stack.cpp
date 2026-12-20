@@ -91,6 +91,8 @@ int main(int argc, char **argv) {
             argc > 1 ? argv[1] : "fallback"};
     const auto minimum_shape =
         volume_stack_any_shape(2u);
+    const auto local_min_shape =
+        volume_stack_any_shape(6u);
     const auto maximum_shape = volume_stack_any_shape(
         maximum_volume_stack_size);
     if (std::getenv("PSYCLES_REPORT_VOLUME_STACK_SHAPE") != nullptr) {
@@ -98,16 +100,23 @@ int main(int argc, char **argv) {
             << "VolumeStack::any XIR: minimum={instructions="
             << minimum_shape.instructions
             << ", loops=" << minimum_shape.loops
+            << "}, local_min={instructions="
+            << local_min_shape.instructions
+            << ", loops=" << local_min_shape.loops
             << "}, maximum={instructions="
             << maximum_shape.instructions
             << ", loops=" << maximum_shape.loops << "}\n";
     }
-    if (minimum_shape != maximum_shape ||
-        minimum_shape.loops != 1u) {
+    if (minimum_shape.loops != 1u ||
+        minimum_shape.instructions > maximum_shape.instructions ||
+        local_min_shape != maximum_shape ||
+        maximum_shape.loops != 1u) {
         std::cerr
             << "VolumeStack::any capacity-dependent unroll: minimum={"
             << minimum_shape.instructions << ", "
-            << minimum_shape.loops << "}, maximum={"
+            << minimum_shape.loops << "}, local_min={"
+            << local_min_shape.instructions << ", "
+            << local_min_shape.loops << "}, maximum={"
             << maximum_shape.instructions << ", "
             << maximum_shape.loops << "}\n";
         return EXIT_FAILURE;

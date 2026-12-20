@@ -3,6 +3,7 @@
 #include "path_kernel_builder.h"
 #include "path_kernel_caustics_queue.h"
 #include "path_kernel_direct_light_queue.h"
+#include "path_kernel_film.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
@@ -816,6 +817,11 @@ build_path_kernel_executor(luisa::compute::Device &device,
         order = *parsed;
       }
     }
+    const bool same_pixel_adjacent =
+        order.mode == WavefrontPixelOrder::tile_spp ||
+        order.mode == WavefrontPixelOrder::drain_spp;
+    const ScopedFilmAtomicWarpAggGuard film_atomic_agg_guard{
+        same_pixel_adjacent ? 2u : 0u};
     const bool vt_active =
         vt_supported_scheduler && path.scene &&
         path.scene->virtual_texture_cache &&

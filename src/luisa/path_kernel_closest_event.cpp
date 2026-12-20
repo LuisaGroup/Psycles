@@ -5,6 +5,7 @@
 #include "cycles_shader_identity.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_triangle_primitive.h"
+#include "path_tracer_scene_upload.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/surface_ray.h>
@@ -115,6 +116,16 @@ class ClosestEventStageImpl final
                 (type_mask & (1u << static_cast<std::uint32_t>(
                                   LightType::spot))) != 0u;
             const bool has_point_or_spot = has_point | has_spot;
+            // OPT-12: host-stage choice. Scenes whose BVH was not built
+            // (intersectable_light_bvh_node_count == 0) keep the linear
+            // bounding-sphere loop unchanged.
+            const bool use_light_bvh =
+                scene->intersectable_light_count >
+                    intersectable_light_bvh_threshold() &&
+                scene->intersectable_light_bvh_node_count > 0u &&
+                scene->intersectable_light_bvh_max_depth > 0u &&
+                static_cast<bool>(
+                    scene->intersectable_light_bvh_nodes);
             const bool need_loop_guard =
                 !scene->any_intersectable_light_camera_visible ||
                 !scene->any_intersectable_light_indirect_mis;
@@ -131,15 +142,19 @@ class ClosestEventStageImpl final
             auto run_loop = [&]() {
                 const Float inv_dir_len_sq =
                     1.0f / max(dot(ray_direction, ray_direction), 1.0e-30f);
-                $for(compact_index, scene->intersectable_light_count) {
+                // OPT-12: the clamped upper distance bound only changes
+                // when a light candidate shrinks event_distance, so hoist
+                // it out of the per-light loop and keep it in sync on
+                // valid hits instead of recomputing per light.
+                Float max_t = max(event_distance, ray_t_min);
+                auto test_light_at = [&](const auto &compact_index) {
                     const Float4 bound =
                         scene->intersectable_light_bounds->read(compact_index);
                     const Float3 oc = bound.xyz() - ray_origin;
                     const Float t_proj =
                         dot(oc, ray_direction) * inv_dir_len_sq;
                     const Float t_clamped =
-                        min(max(t_proj, ray_t_min),
-                            max(event_distance, ray_t_min));
+                        min(max(t_proj, ray_t_min), max_t);
                     const Float3 diff = oc - ray_direction * t_clamped;
                     $if(dot(diff, diff) <= bound.w) {
                         const UInt light_index =
@@ -183,6 +198,7 @@ class ClosestEventStageImpl final
                                 $if(candidate.valid) {
                                     light_hit = true;
                                     event_distance = candidate.distance;
+                                    max_t = max(event_distance, ray_t_min);
                                     light_hit_index = light_index;
                                     light_hit_position = candidate.position;
                                     light_hit_normal = candidate.normal;
@@ -291,6 +307,7 @@ class ClosestEventStageImpl final
                                 $if(candidate.valid) {
                                     light_hit = true;
                                     event_distance = candidate.distance;
+                                    max_t = max(event_distance, ray_t_min);
                                     light_hit_index = light_index;
                                     light_hit_position = candidate.position;
                                     light_hit_normal = candidate.normal;
@@ -329,6 +346,7 @@ class ClosestEventStageImpl final
                                         $if(candidate.valid) {
                                             light_hit = true;
                                             event_distance = candidate.distance;
+                                            max_t = max(event_distance, ray_t_min);
                                             light_hit_index = light_index;
                                             light_hit_position = candidate.position;
                                             light_hit_normal = candidate.normal;
@@ -346,6 +364,153 @@ class ClosestEventStageImpl final
                         };
                     };
                 };
+                if (use_light_bvh) {
+                    const std::uint32_t bvh_max_depth =
+                        scene->intersectable_light_bvh_max_depth > 24u
+                            ? 24u
+                            : (scene->intersectable_light_bvh_max_depth == 0u
+                                   ? 1u
+                                   : scene->intersectable_light_bvh_max_depth);
+                    luisa::vector<UInt> bvh_stack;
+                    bvh_stack.reserve(bvh_max_depth);
+                    for (std::uint32_t i = 0u; i < bvh_max_depth; ++i) {
+                        bvh_stack.emplace_back(UInt{0u});
+                    }
+                    // Safe reciprocals keep the slab test NaN-free for
+                    // zero ray-direction components while preserving signs.
+                    const Float3 bvh_dir_sign = select(
+                        make_float3(-1.0f), make_float3(1.0f),
+                        ray_direction >= make_float3(0.0f));
+                    const Float3 bvh_inv_dir =
+                        make_float3(1.0f) /
+                        (bvh_dir_sign *
+                         max(max(ray_direction, -ray_direction),
+                             make_float3(1.0e-20f)));
+                    const Float3 bvh_neg_origin_inv_dir =
+                        -ray_origin * bvh_inv_dir;
+                    UInt bvh_stack_size = 0u;
+                    UInt bvh_entry = 0u;
+                    Bool bvh_running = true;
+                    const auto bvh_pop_or_finish = [&]() {
+                        $if(bvh_stack_size > 0u) {
+                            bvh_stack_size = bvh_stack_size - 1u;
+                            bvh_entry = bvh_stack[0];
+                            for (std::uint32_t i = 0u;
+                                 i + 1u < bvh_max_depth; ++i) {
+                                bvh_stack[i] = bvh_stack[i + 1u];
+                            }
+                        } $else {
+                            bvh_running = false;
+                        };
+                    };
+                    $while(bvh_running) {
+                        $if((bvh_entry & 0x80000000u) != 0u) {
+                            const auto first = bvh_entry & 0x0FFFFFFFu;
+                            const auto cnt = (bvh_entry >> 28u) & 7u;
+                            $for(bvh_leaf_index, cnt) {
+                                test_light_at(first + bvh_leaf_index);
+                            };
+                            bvh_pop_or_finish();
+                        } $else {
+                            const UInt node_base = bvh_entry * 4u;
+                            const luisa::compute::UInt4 c0_min_ref =
+                                scene->intersectable_light_bvh_nodes->read(
+                                    node_base + 0u);
+                            const luisa::compute::UInt4 c0_max_cnt =
+                                scene->intersectable_light_bvh_nodes->read(
+                                    node_base + 1u);
+                            const luisa::compute::UInt4 c1_min_ref =
+                                scene->intersectable_light_bvh_nodes->read(
+                                    node_base + 2u);
+                            const luisa::compute::UInt4 c1_max_cnt =
+                                scene->intersectable_light_bvh_nodes->read(
+                                    node_base + 3u);
+                            const auto ref0 = c0_min_ref.w;
+                            const auto cnt0 = c0_max_cnt.w;
+                            const auto ref1 = c1_min_ref.w;
+                            const auto cnt1 = c1_max_cnt.w;
+                            const auto bvh_slab_hit =
+                                [&](const auto &bmin, const auto &bmax,
+                                    Float &entry_t) -> Bool {
+                                const auto t0 =
+                                    bmin * bvh_inv_dir +
+                                    bvh_neg_origin_inv_dir;
+                                const auto t1 =
+                                    bmax * bvh_inv_dir +
+                                    bvh_neg_origin_inv_dir;
+                                const auto lo = make_float3(min(t0.x, t1.x),
+                                                            min(t0.y, t1.y),
+                                                            min(t0.z, t1.z));
+                                const auto hi = make_float3(max(t0.x, t1.x),
+                                                            max(t0.y, t1.y),
+                                                            max(t0.z, t1.z));
+                                entry_t = max(
+                                    max(lo.x, lo.y),
+                                    max(lo.z, ray_t_min));
+                                const auto tmax = min(
+                                    min(hi.x, hi.y),
+                                    min(hi.z, max_t));
+                                return entry_t <= tmax;
+                            };
+                            Float tmin0 = 0.0f;
+                            Float tmin1 = 0.0f;
+                            const Bool hit0 = bvh_slab_hit(
+                                make_float3(c0_min_ref.x.as<float>(),
+                                            c0_min_ref.y.as<float>(),
+                                            c0_min_ref.z.as<float>()),
+                                make_float3(c0_max_cnt.x.as<float>(),
+                                            c0_max_cnt.y.as<float>(),
+                                            c0_max_cnt.z.as<float>()),
+                                tmin0);
+                            const Bool hit1 = bvh_slab_hit(
+                                make_float3(c1_min_ref.x.as<float>(),
+                                            c1_min_ref.y.as<float>(),
+                                            c1_min_ref.z.as<float>()),
+                                make_float3(c1_max_cnt.x.as<float>(),
+                                            c1_max_cnt.y.as<float>(),
+                                            c1_max_cnt.z.as<float>()),
+                                tmin1);
+                            $if(hit0 | hit1) {
+                                const Bool swap_children =
+                                    hit1 & (!hit0 | (tmin1 < tmin0));
+                                const auto near_ref =
+                                    select(ref0, ref1, swap_children);
+                                const auto near_cnt =
+                                    select(cnt0, cnt1, swap_children);
+                                const auto far_ref =
+                                    select(ref1, ref0, swap_children);
+                                const auto far_cnt =
+                                    select(cnt1, cnt0, swap_children);
+                                const Bool far_hit =
+                                    select(hit1, hit0, swap_children);
+                                $if(far_hit) {
+                                    const auto far_entry = select(
+                                        far_ref,
+                                        (far_cnt << 28u) | far_ref |
+                                            0x80000000u,
+                                        far_cnt != 0u);
+                                    for (std::uint32_t i = bvh_max_depth;
+                                         i-- > 1u;) {
+                                        bvh_stack[i] = bvh_stack[i - 1u];
+                                    }
+                                    bvh_stack[0] = far_entry;
+                                    bvh_stack_size = bvh_stack_size + 1u;
+                                };
+                                bvh_entry = select(
+                                    near_ref,
+                                    (near_cnt << 28u) | near_ref |
+                                        0x80000000u,
+                                    near_cnt != 0u);
+                            } $else {
+                                bvh_pop_or_finish();
+                            };
+                        };
+                    };
+                } else {
+                    $for(compact_index, scene->intersectable_light_count) {
+                        test_light_at(compact_index);
+                    };
+                }
             };
             $outline_when_with_name(outline_lights,
                                     "simd_intersect_analytic_lights") {

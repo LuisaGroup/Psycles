@@ -101,6 +101,9 @@ struct SceneLightTableUpdateInput {
 struct IntersectableLightsAndGuide {
     luisa::vector<luisa::float4> intersectable_light_bounds;
     luisa::vector<luisa::uint> intersectable_light_indices;
+    luisa::vector<luisa::uint4> intersectable_light_bvh_nodes;
+    std::uint32_t intersectable_light_bvh_node_count{0u};
+    std::uint32_t intersectable_light_bvh_max_depth{0u};
     std::uint32_t intersectable_light_count{0u};
     std::uint32_t intersectable_light_type_mask{0u};
     bool any_intersectable_light_camera_visible{false};
@@ -110,6 +113,12 @@ struct IntersectableLightsAndGuide {
     luisa::vector<luisa::uint> light_distribution_cdf_guide;
     std::uint32_t light_distribution_cdf_guide_bins{0u};
 };
+
+// OPT-12: scenes with strictly more intersectable analytic lights than this
+// threshold build and traverse the compact light BVH. Cached from
+// PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD (default 16u; a large value such
+// as 999999 disables the BVH as an A/B kill switch).
+[[nodiscard]] std::uint32_t intersectable_light_bvh_threshold() noexcept;
 
 [[nodiscard]] IntersectableLightsAndGuide
 build_intersectable_lights_and_guide(

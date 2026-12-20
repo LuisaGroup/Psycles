@@ -1,10 +1,35 @@
 #include <psycles/luisa/volume_stack.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace psycles::luisa_backend {
 
 using namespace luisa::compute;
+
+namespace {
+
+// Default threshold keeps up to 2 active entries (3 storage slots including
+// the mandatory terminator) in registers. 0 disables SSA mode for A/B tests.
+[[nodiscard]] std::uint32_t parse_volume_stack_ssa_max_entries() noexcept {
+    const auto *raw = std::getenv("PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES");
+    if (raw == nullptr || *raw < '0' || *raw > '9') {
+        return 2u;
+    }
+    char *end = nullptr;
+    const auto parsed = std::strtoul(raw, &end, 10);
+    if (end == raw || *end != '\0') {
+        return 2u;
+    }
+    return parsed > 4ul ? 4u : static_cast<std::uint32_t>(parsed);
+}
+
+[[nodiscard]] std::uint32_t volume_stack_ssa_max_entries() noexcept {
+    static const auto limit = parse_volume_stack_ssa_max_entries();
+    return limit;
+}
+
+}// namespace
 
 VolumeStackEntry VolumeStackEntry::none() noexcept {
     return {
@@ -25,10 +50,27 @@ VolumeStack::VolumeStack(
               std::size_t{1u},
               static_cast<std::size_t>(
                   maximum_volume_stack_size))},
-      _identity{_storage_size},
-      _instances{_storage_size},
-      _sample_methods{_storage_size},
       _count{0u} {
+    const auto ssa_limit = volume_stack_ssa_max_entries();
+    if (ssa_limit != 0u && maximum_entries() <= ssa_limit) {
+        const auto slots = std::max<std::size_t>(1u, maximum_entries());
+        _ssa_identity.reserve(slots);
+        _ssa_instances.reserve(slots);
+        _ssa_sample_methods.reserve(slots);
+        for (std::size_t i = 0u; i < slots; ++i) {
+            _ssa_identity.emplace_back(make_uint4(
+                invalid_volume_identity,
+                invalid_volume_identity,
+                invalid_volume_identity,
+                0u));
+            _ssa_instances.emplace_back(invalid_volume_identity);
+            _ssa_sample_methods.emplace_back(volume_sample_none);
+        }
+        return;
+    }
+    _identity.emplace(_storage_size);
+    _instances.emplace(_storage_size);
+    _sample_methods.emplace(_storage_size);
     _write(0u, VolumeStackEntry::none());
 }
 
@@ -48,31 +90,123 @@ Bool VolumeStack::empty() const noexcept {
     return _count == 0u;
 }
 
+UInt4 VolumeStack::_read_identity(UInt index) const noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_identity.size() == 1u) {
+            return _ssa_identity[0u];
+        }
+        UInt4 result = _ssa_identity[0u];
+        for (std::size_t s = 1u; s < _ssa_identity.size(); ++s) {
+            result = select(
+                result,
+                _ssa_identity[s],
+                index == static_cast<std::uint32_t>(s));
+        }
+        return result;
+    }
+    return (*_identity).read(index);
+}
+
+UInt VolumeStack::_read_instance_id(UInt index) const noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_instances.size() == 1u) {
+            return _ssa_instances[0u];
+        }
+        UInt result = _ssa_instances[0u];
+        for (std::size_t s = 1u; s < _ssa_instances.size(); ++s) {
+            result = select(
+                result,
+                _ssa_instances[s],
+                index == static_cast<std::uint32_t>(s));
+        }
+        return result;
+    }
+    return (*_instances).read(index);
+}
+
+UInt VolumeStack::_read_object(UInt index) const noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_identity.size() == 1u) {
+            return _ssa_identity[0u].x;
+        }
+        UInt result = _ssa_identity[0u].x;
+        for (std::size_t s = 1u; s < _ssa_identity.size(); ++s) {
+            result = select(
+                result,
+                _ssa_identity[s].x,
+                index == static_cast<std::uint32_t>(s));
+        }
+        return result;
+    }
+    return (*_identity).read(index).x;
+}
+
+UInt VolumeStack::_read_sample_method(UInt index) const noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_sample_methods.size() == 1u) {
+            return _ssa_sample_methods[0u];
+        }
+        UInt result = _ssa_sample_methods[0u];
+        for (std::size_t s = 1u; s < _ssa_sample_methods.size(); ++s) {
+            result = select(
+                result,
+                _ssa_sample_methods[s],
+                index == static_cast<std::uint32_t>(s));
+        }
+        return result;
+    }
+    return (*_sample_methods).read(index);
+}
+
 void VolumeStack::_write(
     UInt index,
     const VolumeStackEntry &entry) noexcept {
-    _identity.write(
+    if (_ssa_mode()) {
+        const auto identity = make_uint4(
+            entry.object,
+            entry.shader,
+            entry.surface_tag,
+            entry.parameter_block);
+        if (_ssa_identity.size() == 1u) {
+            _ssa_identity[0u] = identity;
+            _ssa_instances[0u] = entry.instance_id;
+            _ssa_sample_methods[0u] = entry.sample_method;
+            return;
+        }
+        for (std::size_t s = 0u; s < _ssa_identity.size(); ++s) {
+            const auto mask =
+                index == static_cast<std::uint32_t>(s);
+            _ssa_identity[s] =
+                select(_ssa_identity[s], identity, mask);
+            _ssa_instances[s] =
+                select(_ssa_instances[s], entry.instance_id, mask);
+            _ssa_sample_methods[s] =
+                select(_ssa_sample_methods[s], entry.sample_method, mask);
+        }
+        return;
+    }
+    (*_identity).write(
         index,
         make_uint4(
             entry.object,
             entry.shader,
             entry.surface_tag,
             entry.parameter_block));
-    _instances.write(index, entry.instance_id);
-    _sample_methods.write(index, entry.sample_method);
+    (*_instances).write(index, entry.instance_id);
+    (*_sample_methods).write(index, entry.sample_method);
 }
 
 VolumeStackEntry VolumeStack::_read(
     UInt index) const noexcept {
-    const auto identity = _identity.read(index);
+    const auto identity = _read_identity(index);
     return {
         .object = identity.x,
         .shader = identity.y,
         .surface_tag = identity.z,
         .parameter_block = identity.w,
-        .instance_id = _instances.read(index),
+        .instance_id = _read_instance_id(index),
         .sample_method =
-            _sample_methods.read(index),
+            _read_sample_method(index),
         .valid =
             identity.y != invalid_volume_identity};
 }
@@ -124,7 +258,7 @@ UInt VolumeStack::sample_method() const noexcept {
     UInt index = 0u;
     $while(index < _count) {
         const auto entry_method =
-            _read(index).sample_method;
+            _read_sample_method(index);
         method |= entry_method;
         index += 1u;
     };
@@ -137,10 +271,10 @@ Bool VolumeStack::_contains_pair(
     Bool found = false;
     UInt index = 0u;
     $while((index < _count) & !found) {
-        const auto candidate = _read(index);
+        const auto identity = _read_identity(index);
         found =
-            (candidate.object == object) &
-            (candidate.shader == shader);
+            (identity.x == object) &
+            (identity.y == shader);
         index += 1u;
     };
     return found;
@@ -151,7 +285,7 @@ Bool VolumeStack::_contains_object(
     Bool found = false;
     UInt index = 0u;
     $while((index < _count) & !found) {
-        found = _read(index).object == object;
+        found = _read_object(index) == object;
         index += 1u;
     };
     return found;
@@ -171,7 +305,11 @@ void VolumeStack::_append(
         has_space) {
         _write(_count, entry);
         _count += 1u;
-        _write(_count, VolumeStackEntry::none());
+        // The terminator slot is never observed past _count; SSA mode keeps
+        // exactly maximum_entries() slots and skips terminator writes.
+        if (!_ssa_mode()) {
+            _write(_count, VolumeStackEntry::none());
+        }
     };
 }
 
@@ -183,10 +321,10 @@ void VolumeStack::_exit(
     UInt exit_index = 0u;
     UInt index = 0u;
     $while((index < _count) & !found) {
-        const auto candidate = _read(index);
+        const auto candidate = _read_identity(index);
         const auto matches =
-            (candidate.object == object) &
-            (candidate.shader == shader);
+            (candidate.x == object) &
+            (candidate.y == shader);
         exit_index =
             select(exit_index, index, matches);
         found = found | matches;
@@ -200,13 +338,17 @@ void VolumeStack::_exit(
                 _read(last_index));
         };
         _count -= 1u;
-        _write(_count, VolumeStackEntry::none());
+        if (!_ssa_mode()) {
+            _write(_count, VolumeStackEntry::none());
+        }
     };
 }
 
 void VolumeStack::clear() noexcept {
     _count = 0u;
-    _write(0u, VolumeStackEntry::none());
+    if (!_ssa_mode()) {
+        _write(0u, VolumeStackEntry::none());
+    }
 }
 
 void VolumeStack::initialize_background(
@@ -222,9 +364,11 @@ void VolumeStack::clean_for_background(
     bool keep_background) noexcept {
     if (keep_background) {
         _count = min(_count, 1u);
-        _write(
-            _count,
-            VolumeStackEntry::none());
+        if (!_ssa_mode()) {
+            _write(
+                _count,
+                VolumeStackEntry::none());
+        }
     } else {
         clear();
     }
@@ -266,7 +410,9 @@ void VolumeStack::copy_from(
         index += 1u;
     };
     _count = copied_count;
-    _write(_count, VolumeStackEntry::none());
+    if (!_ssa_mode()) {
+        _write(_count, VolumeStackEntry::none());
+    }
 }
 
 VolumeStackCameraInitializer::
@@ -280,9 +426,22 @@ VolumeStackCameraInitializer::
               std::size_t{1u},
               static_cast<std::size_t>(
                   maximum_volume_stack_size))},
-      _enclosed_objects{_enclosed_storage_size},
       _enclosed_count{0u} {
-    _enclosed_objects.write(
+    const auto maximum_enclosed =
+        _enclosed_storage_size - 1u;
+    const auto ssa_limit = volume_stack_ssa_max_entries();
+    if (ssa_limit != 0u && maximum_enclosed <= ssa_limit) {
+        const auto slots =
+            std::max<std::size_t>(1u, maximum_enclosed);
+        _ssa_enclosed_objects.reserve(slots);
+        for (std::size_t i = 0u; i < slots; ++i) {
+            _ssa_enclosed_objects.emplace_back(
+                invalid_volume_identity);
+        }
+        return;
+    }
+    _enclosed_objects.emplace(_enclosed_storage_size);
+    _enclosed_objects->write(
         0u, invalid_volume_identity);
 }
 
@@ -291,13 +450,53 @@ UInt VolumeStackCameraInitializer::
     return _enclosed_count;
 }
 
+UInt VolumeStackCameraInitializer::_read_enclosed_object(
+    UInt index) const noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_enclosed_objects.size() == 1u) {
+            return _ssa_enclosed_objects[0u];
+        }
+        UInt result = _ssa_enclosed_objects[0u];
+        for (std::size_t s = 1u;
+             s < _ssa_enclosed_objects.size(); ++s) {
+            result = select(
+                result,
+                _ssa_enclosed_objects[s],
+                index == static_cast<std::uint32_t>(s));
+        }
+        return result;
+    }
+    return _enclosed_objects->read(index);
+}
+
+void VolumeStackCameraInitializer::_write_enclosed_object(
+    UInt index,
+    UInt value) noexcept {
+    if (_ssa_mode()) {
+        if (_ssa_enclosed_objects.size() == 1u) {
+            _ssa_enclosed_objects[0u] = value;
+            return;
+        }
+        for (std::size_t s = 0u;
+             s < _ssa_enclosed_objects.size(); ++s) {
+            auto &dst = _ssa_enclosed_objects[s];
+            dst = select(
+                dst,
+                value,
+                index == static_cast<std::uint32_t>(s));
+        }
+        return;
+    }
+    _enclosed_objects->write(index, value);
+}
+
 Bool VolumeStackCameraInitializer::_was_entered(
     UInt object) const noexcept {
     Bool found = false;
     UInt index = 0u;
     $while((index < _enclosed_count) & !found) {
         found =
-            _enclosed_objects.read(index) == object;
+            _read_enclosed_object(index) == object;
         index += 1u;
     };
     return found;
@@ -340,13 +539,15 @@ void VolumeStackCameraInitializer::observe(
             static_cast<std::uint32_t>(
                 _enclosed_storage_size - 1u);
         $if(has_space) {
-            _enclosed_objects.write(
+            _write_enclosed_object(
                 _enclosed_count,
                 entry.object);
             _enclosed_count += 1u;
-            _enclosed_objects.write(
-                _enclosed_count,
-                invalid_volume_identity);
+            if (!_ssa_mode()) {
+                _write_enclosed_object(
+                    _enclosed_count,
+                    invalid_volume_identity);
+            }
         };
     };
 }

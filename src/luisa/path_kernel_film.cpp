@@ -1,28 +1,148 @@
 #include "path_kernel_film.h"
 #include "detail/optional_light_passes.h"
 
+#include <cstdlib>
+#include <string_view>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
 
+namespace {
+
+thread_local std::uint32_t g_scoped_film_atomic_warp_agg_mode = 0u;
+
+// OPT-10: Lightweight same-pixel warp aggregation for wavefront atomic film
+// accumulation. Controlled by PSYCLES_FILM_ATOMIC_WARP_AGG if set; otherwise
+// uses the scoped pixel-order default (mode 2 for tile-spp / drain-spp where
+// adjacent lanes share a pixel, mode 0 for current / plane where adjacent
+// lanes hit distinct pixels):
+//   0 = disabled (direct per-lane atomics)
+//   1 = warp_active_all_equal(index) fast path
+//   2 = all_equal fast path + active-lane safe (lane ^ 1u) paired reduction
+[[nodiscard]] std::uint32_t film_atomic_warp_agg_mode() noexcept {
+    static const std::uint32_t env_override = []() noexcept -> std::uint32_t {
+        const auto *value = std::getenv("PSYCLES_FILM_ATOMIC_WARP_AGG");
+        if (value == nullptr) {
+            return ~std::uint32_t{0u};
+        }
+        const std::string_view sv{value};
+        if (sv == "0") {
+            return 0u;
+        }
+        if (sv == "1") {
+            return 1u;
+        }
+        if (sv == "2") {
+            return 2u;
+        }
+        return ~std::uint32_t{0u};
+    }();
+    return env_override != ~std::uint32_t{0u}
+               ? env_override
+               : g_scoped_film_atomic_warp_agg_mode;
+}
+
+template<typename EmitPair>
+void emit_film_pair_reduced_lane(const UInt &index,
+                                 EmitPair &&emit_pair) noexcept {
+    const auto active_mask = luisa::compute::warp_active_bit_mask(true);
+    const auto lane = luisa::compute::warp_lane_id();
+    const auto partner = lane ^ 1u;
+    const auto word = select(active_mask.x, active_mask.y, (lane & 32u) != 0u);
+    const auto partner_active = ((word >> (partner & 31u)) & 1u) != 0u;
+    const auto safe_partner = select(lane, partner, partner_active);
+    const auto partner_index = luisa::compute::warp_read_lane(index, safe_partner);
+    const auto pair_match = partner_active & (partner_index == index);
+    const auto is_even = (lane & 1u) == 0u;
+    emit_pair(safe_partner, pair_match, is_even);
+}
+
+}// namespace
+
+ScopedFilmAtomicWarpAggGuard::ScopedFilmAtomicWarpAggGuard(
+    std::uint32_t mode) noexcept
+    : _previous{g_scoped_film_atomic_warp_agg_mode} {
+    g_scoped_film_atomic_warp_agg_mode = mode;
+}
+
+ScopedFilmAtomicWarpAggGuard::~ScopedFilmAtomicWarpAggGuard() noexcept {
+    g_scoped_film_atomic_warp_agg_mode = _previous;
+}
+
 void atomic_accumulate_float4(const BufferFloat4 &buffer, const UInt &index,
                        const Float4 &value) noexcept {
-    $if(any(value != make_float4(0.0f))) {
+    const auto emit_direct = [&](const Float4 &v) noexcept {
         auto destination = buffer.atomic(index);
-        $if(value.x != 0.0f) { destination.x.fetch_add(value.x); };
-        $if(value.y != 0.0f) { destination.y.fetch_add(value.y); };
-        $if(value.z != 0.0f) { destination.z.fetch_add(value.z); };
-        $if(value.w != 0.0f) { destination.w.fetch_add(value.w); };
+        $if(v.x != 0.0f) { destination.x.fetch_add(v.x); };
+        $if(v.y != 0.0f) { destination.y.fetch_add(v.y); };
+        $if(v.z != 0.0f) { destination.z.fetch_add(v.z); };
+        $if(v.w != 0.0f) { destination.w.fetch_add(v.w); };
+    };
+    $if(any(value != make_float4(0.0f))) {
+        const auto mode = film_atomic_warp_agg_mode();
+        if (mode == 0u) {
+            emit_direct(value);
+        } else {
+            $if(luisa::compute::warp_active_all_equal(index)) {
+                const auto sum = luisa::compute::warp_active_sum(value);
+                $if(luisa::compute::warp_is_first_active_lane()) {
+                    emit_direct(sum);
+                };
+            } $else {
+                if (mode >= 2u) {
+                    emit_film_pair_reduced_lane(
+                        index, [&](const UInt &safe_partner,
+                                   const Bool &pair_match,
+                                   const Bool &is_even) noexcept {
+                            const auto partner_value =
+                                luisa::compute::warp_read_lane(value, safe_partner);
+                            $if(!pair_match | is_even) {
+                                emit_direct(select(value, value + partner_value, pair_match));
+                            };
+                        });
+                } else {
+                    emit_direct(value);
+                }
+            };
+        }
     };
 }
 
 void atomic_accumulate_float3(const BufferFloat4 &buffer, const UInt &index,
                        const Float3 &value) noexcept {
-    $if(any(value != make_float3(0.0f))) {
+    const auto emit_direct = [&](const Float3 &v) noexcept {
         auto destination = buffer.atomic(index);
-        destination.x.fetch_add(value.x);
-        destination.y.fetch_add(value.y);
-        destination.z.fetch_add(value.z);
+        destination.x.fetch_add(v.x);
+        destination.y.fetch_add(v.y);
+        destination.z.fetch_add(v.z);
+    };
+    $if(any(value != make_float3(0.0f))) {
+        const auto mode = film_atomic_warp_agg_mode();
+        if (mode == 0u) {
+            emit_direct(value);
+        } else {
+            $if(luisa::compute::warp_active_all_equal(index)) {
+                const auto sum = luisa::compute::warp_active_sum(value);
+                $if(luisa::compute::warp_is_first_active_lane()) {
+                    emit_direct(sum);
+                };
+            } $else {
+                if (mode >= 2u) {
+                    emit_film_pair_reduced_lane(
+                        index, [&](const UInt &safe_partner,
+                                   const Bool &pair_match,
+                                   const Bool &is_even) noexcept {
+                            const auto partner_value =
+                                luisa::compute::warp_read_lane(value, safe_partner);
+                            $if(!pair_match | is_even) {
+                                emit_direct(select(value, value + partner_value, pair_match));
+                            };
+                        });
+                } else {
+                    emit_direct(value);
+                }
+            };
+        }
     };
 }
 
@@ -303,7 +423,34 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
       invocation.film_accumulation == PathFilmAccumulation::atomic;
     if (atomic_film) {
         $if(transparency != 0.0f) {
-            invocation.combined.atomic(invocation.pixel).w.fetch_add(transparency);
+            const auto mode = film_atomic_warp_agg_mode();
+            if (mode == 0u) {
+                invocation.combined.atomic(invocation.pixel).w.fetch_add(transparency);
+            } else {
+                $if(luisa::compute::warp_active_all_equal(invocation.pixel)) {
+                    const auto sum = luisa::compute::warp_active_sum(transparency);
+                    $if(luisa::compute::warp_is_first_active_lane()) {
+                        invocation.combined.atomic(invocation.pixel).w.fetch_add(sum);
+                    };
+                } $else {
+                    if (mode >= 2u) {
+                        emit_film_pair_reduced_lane(
+                            invocation.pixel,
+                            [&](const UInt &safe_partner, const Bool &pair_match,
+                                const Bool &is_even) noexcept {
+                                const auto partner_t =
+                                    luisa::compute::warp_read_lane(transparency, safe_partner);
+                                $if(!pair_match | is_even) {
+                                    invocation.combined.atomic(invocation.pixel)
+                                        .w.fetch_add(select(transparency, transparency + partner_t,
+                                                            pair_match));
+                                };
+                            });
+                    } else {
+                        invocation.combined.atomic(invocation.pixel).w.fetch_add(transparency);
+                    }
+                };
+            }
         };
     } else {
         sample_transparency += transparency;
@@ -345,7 +492,33 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
             make_float4(sample.optical_depth, 1.0f, 0.0f, 0.0f));
             };
         }
-    invocation.sample_count.atomic(invocation.pixel).fetch_add(1u);
+        const auto mode = film_atomic_warp_agg_mode();
+        if (mode == 0u) {
+            invocation.sample_count.atomic(invocation.pixel).fetch_add(1u);
+        } else {
+            $if(luisa::compute::warp_active_all_equal(invocation.pixel)) {
+                const auto active_count =
+                    luisa::compute::warp_active_count_bits(true);
+                $if(luisa::compute::warp_is_first_active_lane()) {
+                    invocation.sample_count.atomic(invocation.pixel)
+                        .fetch_add(active_count);
+                };
+            } $else {
+                if (mode >= 2u) {
+                    emit_film_pair_reduced_lane(
+                        invocation.pixel,
+                        [&](const UInt &, const Bool &pair_match,
+                            const Bool &is_even) noexcept {
+                            $if(!pair_match | is_even) {
+                                invocation.sample_count.atomic(invocation.pixel)
+                                    .fetch_add(select(1u, 2u, pair_match));
+                            };
+                        });
+                } else {
+                    invocation.sample_count.atomic(invocation.pixel).fetch_add(1u);
+                }
+            };
+        }
         return;
     }
 

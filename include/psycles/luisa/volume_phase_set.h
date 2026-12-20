@@ -6,10 +6,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include <psycles/luisa/cycles_volume_phase.h>
 #include <psycles/luisa/surface.h>
 
+#include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
 
 namespace psycles::luisa_backend {
@@ -53,11 +55,34 @@ class VolumePhaseSet final : public VolumePhaseCollector {
 
   private:
     std::size_t _capacity;
-    luisa::compute::Local<luisa::uint> _types;
-    luisa::compute::Local<luisa::float4> _parameters;
-    luisa::compute::Local<luisa::float4> _weights;
+    std::optional<luisa::compute::Local<luisa::uint>> _types;
+    std::optional<luisa::compute::Local<luisa::float4>> _parameters;
+    std::optional<luisa::compute::Local<luisa::float4>> _weights;
+    // Capacity <= 2 keeps every slot in SSA registers (never constructing a
+    // Local<T>, which would force an alloca/lmem allocation in XIR even when
+    // only constant/DirectJit indices are used). Capacity > 2 retains the
+    // dynamically indexed Local<T> arrays for arbitrary phase graphs.
+    luisa::vector<UInt> _ssa_types;
+    luisa::vector<Float4> _ssa_parameters;
+    luisa::vector<Float4> _ssa_weights;
     UInt _count;
     UInt _allocated;
+
+    [[nodiscard]] UInt _read_type(
+        Expr<std::uint32_t> index) const noexcept;
+    void _write_type(
+        Expr<std::uint32_t> index,
+        Expr<std::uint32_t> type) noexcept;
+    [[nodiscard]] Float4 _read_parameters(
+        Expr<std::uint32_t> index) const noexcept;
+    void _write_parameters(
+        Expr<std::uint32_t> index,
+        Expr<luisa::float4> parameters) noexcept;
+    [[nodiscard]] Float4 _read_weights(
+        Expr<std::uint32_t> index) const noexcept;
+    void _write_weights(
+        Expr<std::uint32_t> index,
+        Expr<luisa::float4> weights) noexcept;
 
     struct SampledComponent {
         Expr<std::uint32_t> index;

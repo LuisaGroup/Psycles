@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 
 #include <luisa/dsl/sugar.h>
@@ -37,6 +38,39 @@ static_assert(chiang_tint_slot + sizeof(std::uint32_t) <= layout::ShaderClosure_
 static constexpr auto closure_vec4s = layout::ShaderClosure_sizeof / 16u;
 static_assert(layout::ShaderClosure_sizeof % 16u == 0u);
 
+namespace {
+
+// Runtime-tunable kill switch / threshold for registerizing small closure
+// pools. 0 forces the legacy Local<T> arrays for A/B measurement; values up
+// to 4 are allowed (VGPR occupancy cliffs must be evaluated empirically).
+[[nodiscard]] std::uint32_t parse_closure_pool_ssa_max_slots(
+    const char *name, std::uint32_t default_value) noexcept {
+  const auto *raw = std::getenv(name);
+  if (raw == nullptr || *raw < '0' || *raw > '9') {
+    return default_value;
+  }
+  char *end = nullptr;
+  const auto parsed = std::strtoul(raw, &end, 10);
+  if (end == raw || *end != '\0') {
+    return default_value;
+  }
+  return parsed > 4ul ? 4u : static_cast<std::uint32_t>(parsed);
+}
+
+[[nodiscard]] std::uint32_t closure_pool_ssa_max_slots(
+    bool compact_64b_slots) noexcept {
+  // Non-compact 80-96B pools (20-24 regs/slot) default to 1-slot SSA to avoid
+  // OptiX/megakernel frame bloat when nested pools coexist in one kernel;
+  // compact 64B surface pools (16 regs/slot) default to 2-slot SSA.
+  static const auto full_limit = parse_closure_pool_ssa_max_slots(
+      "PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS", 1u);
+  static const auto compact_limit = parse_closure_pool_ssa_max_slots(
+      "PSYCLES_CLOSURE_POOL_SSA_MAX_COMPACT_SLOTS", 2u);
+  return compact_64b_slots ? compact_limit : full_limit;
+}
+
+}// namespace
+
 ClosurePool::ClosurePool(std::size_t capacity) noexcept
     : ClosurePool{capacity, Options{}} {}
 
@@ -46,18 +80,40 @@ ClosurePool::ClosurePool(std::size_t capacity, Options options) noexcept
       _slot_vec4s{_options.compact_64b_slots
                       ? 4u
                       : static_cast<std::uint32_t>(closure_vec4s)},
-      _storage{std::max(_capacity, std::size_t{1u}) * _slot_vec4s},
       _count{0u},
       _left{static_cast<std::uint32_t>(_capacity)} {
+  const auto slots = std::max(_capacity, std::size_t{1u});
+  const auto ssa_limit =
+      closure_pool_ssa_max_slots(_options.compact_64b_slots);
+  if (ssa_limit != 0u && _capacity <= ssa_limit) {
+    const auto total_vec4s = slots * _slot_vec4s;
+    _ssa_storage.reserve(total_vec4s);
+    for (std::size_t i = 0u; i < total_vec4s; ++i) {
+      _ssa_storage.emplace_back(make_uint4(0u));
+    }
+    if (is_spectral()) {
+      const auto chunk_count =
+          static_cast<std::size_t>(spectral_chunk_count());
+      const auto total_chunks = chunk_count * slots;
+      _ssa_spectral_chunks.reserve(total_chunks);
+      for (std::size_t i = 0u; i < total_chunks; ++i) {
+        _ssa_spectral_chunks.emplace_back(make_float4(0.0f));
+      }
+      _ssa_spectral_valid.reserve(slots);
+      for (std::size_t i = 0u; i < slots; ++i) {
+        _ssa_spectral_valid.emplace_back(0u);
+      }
+    }
+    return;
+  }
+  _storage.emplace(slots * _slot_vec4s);
   if (is_spectral()) {
-    const auto spectral_capacity = std::max(_capacity, std::size_t{1u});
-    const std::uint32_t chunk_count =
-        std::max(1u, (_options.spectral_dim + 3u) / 4u);
+    const std::uint32_t chunk_count = spectral_chunk_count();
     _spectral_weight_chunks.reserve(chunk_count);
     for (std::uint32_t c = 0u; c < chunk_count; ++c) {
-      _spectral_weight_chunks.emplace_back(spectral_capacity);
+      _spectral_weight_chunks.emplace_back(slots);
     }
-    _spectral_weight_valid.emplace(spectral_capacity);
+    _spectral_weight_valid.emplace(slots);
   }
 }
 
@@ -81,6 +137,25 @@ Expr<std::uint32_t> ClosurePool::slot_storage_index(
 
 UInt4 ClosurePool::load_vec4(Expr<std::uint32_t> slot,
                              std::uint32_t vec_index) const noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    if (capacity <= 1u) {
+      return _ssa_storage[vec_index];
+    }
+    if (const auto c = detail::try_const_uint(slot)) {
+      if (*c >= capacity) {
+        return luisa::compute::make_uint4(0u);
+      }
+      return _ssa_storage[*c * _slot_vec4s + vec_index];
+    }
+    UInt4 result = _ssa_storage[vec_index];
+    for (std::uint32_t s = 1u; s < capacity; ++s) {
+      result = select(result,
+                      _ssa_storage[s * _slot_vec4s + vec_index],
+                      slot == s);
+    }
+    return result;
+  }
   if (_capacity > 1u) {
     if (const auto c = detail::try_const_uint(slot)) {
       if (*c >= _capacity) {
@@ -88,12 +163,30 @@ UInt4 ClosurePool::load_vec4(Expr<std::uint32_t> slot,
       }
     }
   }
-  return _storage[slot_storage_index(slot, vec_index)];
+  return (*_storage)[slot_storage_index(slot, vec_index)];
 }
 
 void ClosurePool::store_vec4(Expr<std::uint32_t> slot,
                              std::uint32_t vec_index,
                              Expr<luisa::uint4> value) noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    if (capacity <= 1u) {
+      _ssa_storage[vec_index] = value;
+      return;
+    }
+    if (const auto c = detail::try_const_uint(slot)) {
+      if (*c < capacity) {
+        _ssa_storage[*c * _slot_vec4s + vec_index] = value;
+      }
+      return;
+    }
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      auto &dst = _ssa_storage[s * _slot_vec4s + vec_index];
+      dst = select(dst, value, slot == s);
+    }
+    return;
+  }
   if (_capacity > 1u) {
     if (const auto c = detail::try_const_uint(slot)) {
       if (*c >= _capacity) {
@@ -101,13 +194,41 @@ void ClosurePool::store_vec4(Expr<std::uint32_t> slot,
       }
     }
   }
-  _storage[slot_storage_index(slot, vec_index)] = value;
+  (*_storage)[slot_storage_index(slot, vec_index)] = value;
 }
 
 UInt ClosurePool::load_word(Expr<std::uint32_t> slot,
                             std::uint32_t byte_offset) const noexcept {
   const auto vec_offset = static_cast<std::uint32_t>(byte_offset / 16u);
   const auto lane = static_cast<std::uint32_t>((byte_offset / 4u) & 3u);
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    const auto lane_of = [lane](const UInt4 &v) noexcept -> UInt {
+      switch (lane) {
+        case 0u: return v.x;
+        case 1u: return v.y;
+        case 2u: return v.z;
+        default: return v.w;
+      }
+    };
+    if (capacity <= 1u) {
+      return lane_of(_ssa_storage[vec_offset]);
+    }
+    if (const auto c = detail::try_const_uint(slot)) {
+      if (*c >= capacity) {
+        return 0u;
+      }
+      return lane_of(_ssa_storage[*c * _slot_vec4s + vec_offset]);
+    }
+    UInt result = 0u;
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      result = select(
+          result,
+          lane_of(_ssa_storage[s * _slot_vec4s + vec_offset]),
+          slot == s);
+    }
+    return result;
+  }
   if (_capacity > 1u) {
     if (const auto c = detail::try_const_uint(slot)) {
       if (*c >= _capacity) {
@@ -115,7 +236,7 @@ UInt ClosurePool::load_word(Expr<std::uint32_t> slot,
       }
     }
   }
-  return _storage[slot_storage_index(slot, vec_offset)][lane];
+  return (*_storage)[slot_storage_index(slot, vec_offset)][lane];
 }
 
 void ClosurePool::store_word(Expr<std::uint32_t> slot,
@@ -123,6 +244,50 @@ void ClosurePool::store_word(Expr<std::uint32_t> slot,
                              Expr<std::uint32_t> value) noexcept {
   const auto vec_offset = static_cast<std::uint32_t>(byte_offset / 16u);
   const auto lane = static_cast<std::uint32_t>((byte_offset / 4u) & 3u);
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    // Rebuild the whole uint4 so XIR sees full-value stores on the SSA slot
+    // locals; single-lane swizzle writes would lower to GEPs and block
+    // mem2reg promotion.
+    const auto write_lane = [lane](UInt4 &dst,
+                                   Expr<std::uint32_t> lane_value,
+                                   Bool mask) noexcept {
+      switch (lane) {
+        case 0u:
+          dst = make_uint4(select(dst.x, lane_value, mask),
+                           dst.y, dst.z, dst.w);
+          break;
+        case 1u:
+          dst = make_uint4(dst.x, select(dst.y, lane_value, mask),
+                           dst.z, dst.w);
+          break;
+        case 2u:
+          dst = make_uint4(dst.x, dst.y,
+                           select(dst.z, lane_value, mask), dst.w);
+          break;
+        default:
+          dst = make_uint4(dst.x, dst.y, dst.z,
+                           select(dst.w, lane_value, mask));
+          break;
+      }
+    };
+    if (capacity <= 1u) {
+      write_lane(_ssa_storage[vec_offset], value, true);
+      return;
+    }
+    if (const auto c = detail::try_const_uint(slot)) {
+      if (*c < capacity) {
+        write_lane(_ssa_storage[*c * _slot_vec4s + vec_offset],
+                   value, true);
+      }
+      return;
+    }
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      write_lane(_ssa_storage[s * _slot_vec4s + vec_offset],
+                 value, slot == s);
+    }
+    return;
+  }
   if (_capacity > 1u) {
     if (const auto c = detail::try_const_uint(slot)) {
       if (*c >= _capacity) {
@@ -130,7 +295,7 @@ void ClosurePool::store_word(Expr<std::uint32_t> slot,
       }
     }
   }
-  _storage[slot_storage_index(slot, vec_offset)][lane] = value;
+  (*_storage)[slot_storage_index(slot, vec_offset)][lane] = value;
 }
 
 Float ClosurePool::load_float(Expr<std::uint32_t> slot,
@@ -159,6 +324,140 @@ void ClosurePool::store_float3(Expr<std::uint32_t> slot,
   store_float(slot, byte_offset + 8u, value.z);
 }
 
+UInt ClosurePool::load_spectral_valid(
+    Expr<std::uint32_t> index) const noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    if (capacity <= 1u) {
+      return _ssa_spectral_valid[0u];
+    }
+    if (const auto c = detail::try_const_uint(index)) {
+      if (*c >= capacity) {
+        return 0u;
+      }
+      return _ssa_spectral_valid[*c];
+    }
+    UInt result = 0u;
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      result = select(result, _ssa_spectral_valid[s], index == s);
+    }
+    return result;
+  }
+  if (_capacity <= 1u) {
+    return (*_spectral_weight_valid)[0u];
+  }
+  if (const auto c = detail::try_const_uint(index)) {
+    if (*c >= _capacity) {
+      return 0u;
+    }
+    return (*_spectral_weight_valid)[*c];
+  }
+  return (*_spectral_weight_valid)[index];
+}
+
+void ClosurePool::store_spectral_valid(Expr<std::uint32_t> index,
+                                       Expr<std::uint32_t> value) noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    if (capacity <= 1u) {
+      _ssa_spectral_valid[0u] = value;
+      return;
+    }
+    if (const auto c = detail::try_const_uint(index)) {
+      if (*c < capacity) {
+        _ssa_spectral_valid[*c] = value;
+      }
+      return;
+    }
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      auto &dst = _ssa_spectral_valid[s];
+      dst = select(dst, value, index == s);
+    }
+    return;
+  }
+  if (_capacity <= 1u) {
+    (*_spectral_weight_valid)[0u] = value;
+    return;
+  }
+  if (const auto c = detail::try_const_uint(index)) {
+    if (*c < _capacity) {
+      (*_spectral_weight_valid)[*c] = value;
+    }
+    return;
+  }
+  (*_spectral_weight_valid)[index] = value;
+}
+
+Float4 ClosurePool::load_spectral_chunk(
+    Expr<std::uint32_t> index, std::uint32_t chunk) const noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    const auto slots = std::max(_capacity, std::size_t{1u});
+    const auto base = static_cast<std::size_t>(chunk) * slots;
+    if (capacity <= 1u) {
+      return _ssa_spectral_chunks[base];
+    }
+    if (const auto c = detail::try_const_uint(index)) {
+      if (*c >= capacity) {
+        return make_float4(0.0f);
+      }
+      return _ssa_spectral_chunks[base + *c];
+    }
+    Float4 result = make_float4(0.0f);
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      result =
+          select(result, _ssa_spectral_chunks[base + s], index == s);
+    }
+    return result;
+  }
+  if (_capacity <= 1u) {
+    return _spectral_weight_chunks[chunk][0u];
+  }
+  if (const auto c = detail::try_const_uint(index)) {
+    if (*c >= _capacity) {
+      return make_float4(0.0f);
+    }
+    return _spectral_weight_chunks[chunk][*c];
+  }
+  return _spectral_weight_chunks[chunk][index];
+}
+
+void ClosurePool::store_spectral_chunk(
+    Expr<std::uint32_t> index, std::uint32_t chunk,
+    Expr<luisa::float4> value) noexcept {
+  if (_ssa_mode()) {
+    const auto capacity = static_cast<std::uint32_t>(_capacity);
+    const auto slots = std::max(_capacity, std::size_t{1u});
+    const auto base = static_cast<std::size_t>(chunk) * slots;
+    if (capacity <= 1u) {
+      _ssa_spectral_chunks[base] = value;
+      return;
+    }
+    if (const auto c = detail::try_const_uint(index)) {
+      if (*c < capacity) {
+        _ssa_spectral_chunks[base + *c] = value;
+      }
+      return;
+    }
+    for (std::uint32_t s = 0u; s < capacity; ++s) {
+      auto &dst = _ssa_spectral_chunks[base + s];
+      dst = select(dst, value, index == s);
+    }
+    return;
+  }
+  if (_capacity <= 1u) {
+    _spectral_weight_chunks[chunk][0u] = value;
+    return;
+  }
+  if (const auto c = detail::try_const_uint(index)) {
+    if (*c < _capacity) {
+      _spectral_weight_chunks[chunk][*c] = value;
+    }
+    return;
+  }
+  _spectral_weight_chunks[chunk][index] = value;
+}
+
 std::size_t ClosurePool::capacity() const noexcept { return _capacity; }
 
 UInt ClosurePool::count() const noexcept { return _count; }
@@ -181,16 +480,8 @@ ClosurePool::allocate(Expr<std::uint32_t> closure_type,
                make_uint4(weight.x.as<luisa::uint>(),
                           weight.y.as<luisa::uint>(),
                           weight.z.as<luisa::uint>(), closure_type));
-    if (is_spectral() && _spectral_weight_valid.has_value()) {
-      if (_capacity <= 1u) {
-        (*_spectral_weight_valid)[0u] = 0u;
-      } else if (const auto c = detail::try_const_uint(allocation.index)) {
-        if (*c < _capacity) {
-          (*_spectral_weight_valid)[*c] = 0u;
-        }
-      } else {
-        (*_spectral_weight_valid)[allocation.index] = 0u;
-      }
+    if (has_spectral_storage()) {
+      store_spectral_valid(allocation.index, 0u);
     }
     // Native closure_alloc initializes only type/weight. Scattering setup
     // owns sample_weight/N; other closure kinds must not clobber those lanes.
@@ -203,19 +494,17 @@ ClosurePool::allocate(Expr<std::uint32_t> closure_type,
 
 void ClosurePool::set_spectral_weight(Expr<std::uint32_t> index,
                                       const SampledSpectrum &weight) noexcept {
-  if (!is_spectral() || _spectral_weight_chunks.empty() ||
-      !_spectral_weight_valid.has_value()) {
+  if (!has_spectral_storage()) {
     return;
   }
-  const auto chunk_count =
-      static_cast<std::uint32_t>(_spectral_weight_chunks.size());
+  const auto chunk_count = spectral_chunk_count();
   LUISA_ASSERT(weight.chunk_count() == chunk_count,
                "ClosurePool spectral chunk count mismatch.");
-  const auto write_at = [&](const auto &slot_idx) noexcept {
+  const auto write_at = [&](Expr<std::uint32_t> slot_idx) noexcept {
     for (std::uint32_t c = 0u; c < chunk_count; ++c) {
-      _spectral_weight_chunks[c][slot_idx] = weight.chunk_at(c);
+      store_spectral_chunk(slot_idx, c, weight.chunk_at(c));
     }
-    (*_spectral_weight_valid)[slot_idx] = 1u;
+    store_spectral_valid(slot_idx, 1u);
   };
   if (_capacity <= 1u) {
     write_at(0u);
@@ -227,24 +516,33 @@ void ClosurePool::set_spectral_weight(Expr<std::uint32_t> index,
     }
     return;
   }
-  $if(index < static_cast<std::uint32_t>(_capacity)) {
+  if (_ssa_mode()) {
+    // SSA stores are branchless per-slot selects; out-of-range indices leave
+    // every slot unchanged.
     write_at(index);
-  };
+  } else {
+    $if(index < static_cast<std::uint32_t>(_capacity)) {
+      write_at(index);
+    };
+  }
 }
 
 Bool ClosurePool::has_spectral_weight(
     Expr<std::uint32_t> index) const noexcept {
-  if (!is_spectral() || !_spectral_weight_valid.has_value()) {
+  if (!has_spectral_storage()) {
     return false;
   }
   if (_capacity <= 1u) {
-    return (*_spectral_weight_valid)[0u] != 0u;
+    return load_spectral_valid(0u) != 0u;
   }
   if (const auto c = detail::try_const_uint(index)) {
     if (*c >= _capacity) {
       return false;
     }
-    return (*_spectral_weight_valid)[*c] != 0u;
+    return load_spectral_valid(*c) != 0u;
+  }
+  if (_ssa_mode()) {
+    return load_spectral_valid(index) != 0u;
   }
   Bool result = false;
   $if(index < static_cast<std::uint32_t>(_capacity)) {
@@ -255,11 +553,10 @@ Bool ClosurePool::has_spectral_weight(
 
 SampledSpectrum ClosurePool::spectral_weight(
     Expr<std::uint32_t> index) const noexcept {
-  if (!is_spectral() || _spectral_weight_chunks.empty()) {
+  if (!has_spectral_storage()) {
     return SampledSpectrum::zero(_options.spectral_dim);
   }
-  const auto chunk_count =
-      static_cast<std::uint32_t>(_spectral_weight_chunks.size());
+  const auto chunk_count = spectral_chunk_count();
   const auto from_chunks = [&](const luisa::vector<Float4> &vals) noexcept {
     if (_options.spectral_dim == 1u) {
       return SampledSpectrum::from_scalar(vals[0u].x);
@@ -279,7 +576,7 @@ SampledSpectrum ClosurePool::spectral_weight(
     luisa::vector<Float4> vals;
     vals.reserve(chunk_count);
     for (std::uint32_t c = 0u; c < chunk_count; ++c) {
-      vals.emplace_back(Float4{_spectral_weight_chunks[c][0u]});
+      vals.emplace_back(load_spectral_chunk(0u, c));
     }
     return from_chunks(vals);
   }
@@ -290,7 +587,17 @@ SampledSpectrum ClosurePool::spectral_weight(
     luisa::vector<Float4> vals;
     vals.reserve(chunk_count);
     for (std::uint32_t k = 0u; k < chunk_count; ++k) {
-      vals.emplace_back(Float4{_spectral_weight_chunks[k][*c]});
+      vals.emplace_back(load_spectral_chunk(*c, k));
+    }
+    return from_chunks(vals);
+  }
+  if (_ssa_mode()) {
+    // Out-of-range SSA indices fold to zero chunks, matching the zero-default
+    // Local<T> path below.
+    luisa::vector<Float4> vals;
+    vals.reserve(chunk_count);
+    for (std::uint32_t k = 0u; k < chunk_count; ++k) {
+      vals.emplace_back(load_spectral_chunk(index, k));
     }
     return from_chunks(vals);
   }

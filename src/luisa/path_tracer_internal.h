@@ -556,6 +556,14 @@ struct LuisaSceneData {
   std::optional<Buffer<luisa::float2>> light_contributions;
     Buffer<luisa::float4> intersectable_light_bounds;
     Buffer<luisa::uint> intersectable_light_indices;
+    // OPT-12: compact internal-node table for the analytic light BVH.
+    // Each internal node is 4 x uint4 (64 B) storing both child AABBs (as raw
+    // IEEE-754 float bits in .xyz) and their uint32 child descriptors in .w
+    // (avoiding GPU FTZ flushing of subnormal small-integer leaf counts);
+    // node_count == 0 falls back to the linear bounding-sphere loop.
+    Buffer<luisa::uint4> intersectable_light_bvh_nodes;
+    std::uint32_t intersectable_light_bvh_node_count{};
+    std::uint32_t intersectable_light_bvh_max_depth{};
     std::uint32_t light_count{};
     std::uint32_t light_type_mask{0xfu};
     std::uint32_t intersectable_light_count{};

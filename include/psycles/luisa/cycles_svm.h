@@ -1034,12 +1034,33 @@ private:
   std::size_t _capacity;
   Options _options;
   std::uint32_t _slot_vec4s;
-  luisa::compute::Local<luisa::uint4> _storage;
+  // Small pools (capacity <= PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS, default 2)
+  // keep every 16-byte slot vector in SSA registers and leave the Local<T>
+  // optionals disengaged so no local-memory alloca is emitted. Larger pools
+  // retain the dynamically indexed Local<T> arrays.
+  std::optional<luisa::compute::Local<luisa::uint4>> _storage;
   luisa::vector<luisa::compute::Local<luisa::float4>> _spectral_weight_chunks;
   std::optional<luisa::compute::Local<luisa::uint>> _spectral_weight_valid;
+  luisa::vector<luisa::compute::UInt4> _ssa_storage;
+  luisa::vector<luisa::compute::Float4> _ssa_spectral_chunks;
+  luisa::vector<luisa::compute::UInt> _ssa_spectral_valid;
   luisa::compute::UInt _count;
   luisa::compute::UInt _left;
 
+  [[nodiscard]] bool _ssa_mode() const noexcept {
+    return !_ssa_storage.empty();
+  }
+  [[nodiscard]] std::uint32_t spectral_chunk_count() const noexcept {
+    const auto chunks = (_options.spectral_dim + 3u) / 4u;
+    return chunks != 0u ? chunks : 1u;
+  }
+  [[nodiscard]] bool has_spectral_storage() const noexcept {
+    return is_spectral() &&
+           (_ssa_mode()
+                ? !_ssa_spectral_chunks.empty()
+                : (_spectral_weight_valid.has_value() &&
+                   !_spectral_weight_chunks.empty()));
+  }
   [[nodiscard]] luisa::compute::Expr<std::uint32_t> slot_storage_index(
       luisa::compute::Expr<std::uint32_t> slot,
       std::uint32_t vec_index) const noexcept;
@@ -1067,6 +1088,18 @@ private:
   void store_float3(luisa::compute::Expr<std::uint32_t> slot,
                     std::uint32_t byte_offset,
                     luisa::compute::Expr<luisa::float3> value) noexcept;
+  [[nodiscard]] luisa::compute::UInt load_spectral_valid(
+      luisa::compute::Expr<std::uint32_t> index) const noexcept;
+  void store_spectral_valid(
+      luisa::compute::Expr<std::uint32_t> index,
+      luisa::compute::Expr<std::uint32_t> value) noexcept;
+  [[nodiscard]] luisa::compute::Float4 load_spectral_chunk(
+      luisa::compute::Expr<std::uint32_t> index,
+      std::uint32_t chunk) const noexcept;
+  void store_spectral_chunk(
+      luisa::compute::Expr<std::uint32_t> index,
+      std::uint32_t chunk,
+      luisa::compute::Expr<luisa::float4> value) noexcept;
 
 public:
   explicit ClosurePool(std::size_t capacity) noexcept;

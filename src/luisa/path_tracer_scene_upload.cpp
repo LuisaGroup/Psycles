@@ -6,7 +6,9 @@
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
+#include <algorithm>
 #include <atomic>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <vector>
 
 namespace psycles::luisa_backend::detail {
 
@@ -433,6 +436,9 @@ bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
         scene->device, scene->intersectable_light_indices,
         guide.intersectable_light_indices.size(), force_recreate);
     all_reused &= prepare_light_buffer(
+        scene->device, scene->intersectable_light_bvh_nodes,
+        guide.intersectable_light_bvh_nodes.size(), force_recreate);
+    all_reused &= prepare_light_buffer(
         scene->device, scene->emissive_triangle_buffer,
         input.emissive_triangles.size(), force_recreate);
     all_reused &= prepare_optional_light_buffer(
@@ -486,6 +492,8 @@ void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
     upload(scene->light_buffer, input.lights);
     upload(scene->intersectable_light_bounds, guide.intersectable_light_bounds);
     upload(scene->intersectable_light_indices, guide.intersectable_light_indices);
+    upload(scene->intersectable_light_bvh_nodes,
+           guide.intersectable_light_bvh_nodes);
     upload(scene->emissive_triangle_buffer, input.emissive_triangles);
     upload(*scene->emissive_triangle_geometry_buffer,
            input.emissive_triangle_geometries);
@@ -507,7 +515,228 @@ void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
            input.light_tree_triangle_lookup);
 }
 
+struct IntersectableLightAabb {
+    luisa::float3 min;
+    luisa::float3 max;
+};
+
+[[nodiscard]] bool make_intersectable_light_aabb(
+    luisa::float3 center, double half_x, double half_y, double half_z,
+    IntersectableLightAabb &out) noexcept {
+    const auto axis = [&](double half, float c, float &lo, float &hi) noexcept {
+        const double half_d = std::max(half, 0.0);
+        if (!std::isfinite(half_d) || half_d > 1.0e15) { return false; }
+        const double pad = half_d * 0.01 + 1.0e-2 +
+                           1.0e-5 * (std::fabs(static_cast<double>(c)) +
+                                     half_d);
+        const double lo_d = static_cast<double>(c) - half_d - pad;
+        const double hi_d = static_cast<double>(c) + half_d + pad;
+        if (!std::isfinite(lo_d) || !std::isfinite(hi_d) ||
+            std::fabs(lo_d) > 1.0e15 || std::fabs(hi_d) > 1.0e15) {
+            return false;
+        }
+        // Round the stored bounds outward so float truncation can never
+        // shrink the conservative AABB.
+        lo = std::nextafter(static_cast<float>(lo_d),
+                            -std::numeric_limits<float>::infinity());
+        hi = std::nextafter(static_cast<float>(hi_d),
+                            std::numeric_limits<float>::infinity());
+        return std::isfinite(lo) && std::isfinite(hi) && lo < hi;
+    };
+    return axis(half_x, center.x, out.min.x, out.max.x) &&
+           axis(half_y, center.y, out.min.y, out.max.y) &&
+           axis(half_z, center.z, out.min.z, out.max.z);
+}
+
+struct IntersectableLightBuildItem {
+    luisa::float4 bound;
+    luisa::uint light_index;
+    luisa::float3 aabb_min;
+    luisa::float3 aabb_max;
+};
+
+struct IntersectableLightBvhChild {
+    luisa::float3 min;
+    luisa::float3 max;
+    std::uint32_t ref{0u};
+    std::uint32_t count{0u};
+};
+
+// OPT-12 host-side BVH for analytic lights. Internal nodes store BOTH child
+// AABBs in 4 x uint4 (one 64 B cache line) so integer descriptors never pass
+// through float registers (immune to GPU FTZ subnormal flushing):
+//   [0] = (as_uint(left.min.xyz),  left.ref)
+//   [1] = (as_uint(left.max.xyz),  left.count)
+//   [2] = (as_uint(right.min.xyz), right.ref)
+//   [3] = (as_uint(right.max.xyz), right.count)
+// count == 0 marks an internal child (ref = internal node index); count > 0
+// marks a leaf child (ref = first compact light index, count = leaf size).
+// Splitting at the element-count median keeps the tree balanced by count, so
+// the GPU traversal stack depth is bounded by the maximum leaf depth.
+class IntersectableLightBvhBuilder {
+  public:
+    static constexpr std::uint32_t max_leaf_size = 4u;
+    static constexpr std::uint32_t max_stack_depth = 24u;
+
+    explicit IntersectableLightBvhBuilder(
+        std::vector<IntersectableLightBuildItem> &items) noexcept
+        : _items{items} {}
+
+    [[nodiscard]] bool build(std::size_t count) noexcept {
+        if (count < 2u) { return false; }
+        _nodes.reserve(count * 4u);
+        const auto root = build_range(0u, count, 0u);
+        return !_failed && root.count == 0u && !_nodes.empty();
+    }
+
+    [[nodiscard]] luisa::vector<luisa::uint4> &nodes() noexcept {
+        return _nodes;
+    }
+    [[nodiscard]] std::uint32_t max_depth() const noexcept {
+        return std::max(1u, _max_depth);
+    }
+
+  private:
+    [[nodiscard]] static float centroid_component(
+        const IntersectableLightBuildItem &item,
+        std::uint32_t axis) noexcept {
+        if (axis == 0u) { return 0.5f * (item.aabb_min.x + item.aabb_max.x); }
+        if (axis == 1u) { return 0.5f * (item.aabb_min.y + item.aabb_max.y); }
+        return 0.5f * (item.aabb_min.z + item.aabb_max.z);
+    }
+
+    [[nodiscard]] IntersectableLightBvhChild build_range(
+        std::size_t begin, std::size_t end,
+        std::uint32_t level) noexcept {
+        IntersectableLightBvhChild child{};
+        if (_failed || begin >= end) {
+            _failed = true;
+            return child;
+        }
+        const auto count = end - begin;
+        auto mn = _items[begin].aabb_min;
+        auto mx = _items[begin].aabb_max;
+        float cmin[3] = {
+            centroid_component(_items[begin], 0u),
+            centroid_component(_items[begin], 1u),
+            centroid_component(_items[begin], 2u)};
+        float cmax[3] = {cmin[0], cmin[1], cmin[2]};
+        for (std::size_t i = begin + 1u; i < end; ++i) {
+            const auto &item = _items[i];
+            mn.x = std::min(mn.x, item.aabb_min.x);
+            mn.y = std::min(mn.y, item.aabb_min.y);
+            mn.z = std::min(mn.z, item.aabb_min.z);
+            mx.x = std::max(mx.x, item.aabb_max.x);
+            mx.y = std::max(mx.y, item.aabb_max.y);
+            mx.z = std::max(mx.z, item.aabb_max.z);
+            for (std::uint32_t a = 0u; a < 3u; ++a) {
+                const float c = centroid_component(item, a);
+                cmin[a] = std::min(cmin[a], c);
+                cmax[a] = std::max(cmax[a], c);
+            }
+        }
+        child.min = mn;
+        child.max = mx;
+        if (count <= max_leaf_size) {
+            if (level > max_stack_depth || begin > 0x0FFFFFFFu) {
+                _failed = true;
+                return child;
+            }
+            child.ref = static_cast<std::uint32_t>(begin);
+            child.count = static_cast<std::uint32_t>(count);
+            _max_depth = std::max(_max_depth, level);
+            return child;
+        }
+        if (level >= max_stack_depth) {
+            _failed = true;
+            return child;
+        }
+        const auto node_index =
+            static_cast<std::uint32_t>(_nodes.size() / 4u);
+        if (node_index >= 0x7FFFFFFFu) {
+            _failed = true;
+            return child;
+        }
+        const float extent[3] = {cmax[0] - cmin[0],
+                                 cmax[1] - cmin[1],
+                                 cmax[2] - cmin[2]};
+        const std::uint32_t axis =
+            extent[0] >= extent[1]
+                ? (extent[0] >= extent[2] ? 0u : 2u)
+                : (extent[1] >= extent[2] ? 1u : 2u);
+        const auto mid = begin + count / 2u;
+        std::nth_element(
+            _items.begin() + static_cast<std::ptrdiff_t>(begin),
+            _items.begin() + static_cast<std::ptrdiff_t>(mid),
+            _items.begin() + static_cast<std::ptrdiff_t>(end),
+            [axis](const IntersectableLightBuildItem &a,
+                   const IntersectableLightBuildItem &b) noexcept {
+                const auto ca =
+                    IntersectableLightBvhBuilder::centroid_component(a, axis);
+                const auto cb =
+                    IntersectableLightBvhBuilder::centroid_component(b, axis);
+                if (ca != cb) { return ca < cb; }
+                return a.light_index < b.light_index;
+            });
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            _nodes.emplace_back(luisa::make_uint4(0u));
+        }
+        const auto left = build_range(begin, mid, level + 1u);
+        const auto right = build_range(mid, end, level + 1u);
+        if (_failed) { return child; }
+        const auto base = static_cast<std::size_t>(node_index) * 4u;
+        _nodes[base + 0u] = luisa::make_uint4(
+            std::bit_cast<luisa::uint>(left.min.x),
+            std::bit_cast<luisa::uint>(left.min.y),
+            std::bit_cast<luisa::uint>(left.min.z),
+            left.ref);
+        _nodes[base + 1u] = luisa::make_uint4(
+            std::bit_cast<luisa::uint>(left.max.x),
+            std::bit_cast<luisa::uint>(left.max.y),
+            std::bit_cast<luisa::uint>(left.max.z),
+            left.count);
+        _nodes[base + 2u] = luisa::make_uint4(
+            std::bit_cast<luisa::uint>(right.min.x),
+            std::bit_cast<luisa::uint>(right.min.y),
+            std::bit_cast<luisa::uint>(right.min.z),
+            right.ref);
+        _nodes[base + 3u] = luisa::make_uint4(
+            std::bit_cast<luisa::uint>(right.max.x),
+            std::bit_cast<luisa::uint>(right.max.y),
+            std::bit_cast<luisa::uint>(right.max.z),
+            right.count);
+        child.ref = node_index;
+        child.count = 0u;
+        return child;
+    }
+
+    std::vector<IntersectableLightBuildItem> &_items;
+    luisa::vector<luisa::uint4> _nodes;
+    std::uint32_t _max_depth{0u};
+    bool _failed{false};
+};
+
 }// namespace
+
+std::uint32_t intersectable_light_bvh_threshold() noexcept {
+    static const std::uint32_t threshold = []() noexcept -> std::uint32_t {
+        const auto *text =
+            std::getenv("PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD");
+        if (text == nullptr || *text == '\0') { return 16u; }
+        const auto *end = text + std::strlen(text);
+        std::uint64_t value{};
+        const auto result = std::from_chars(text, end, value);
+        if (result.ec != std::errc{} || result.ptr != end ||
+            value > std::numeric_limits<std::uint32_t>::max()) {
+            LUISA_WARNING(
+                "Invalid PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD='{}', using 16.",
+                text);
+            return 16u;
+        }
+        return static_cast<std::uint32_t>(value);
+    }();
+    return threshold;
+}
 
 IntersectableLightsAndGuide
 build_intersectable_lights_and_guide(
@@ -520,6 +749,9 @@ build_intersectable_lights_and_guide(
         light_count, lights.size());
     out.intersectable_light_bounds.reserve(regular_light_count);
     out.intersectable_light_indices.reserve(regular_light_count);
+    std::vector<IntersectableLightAabb> light_aabbs;
+    light_aabbs.reserve(regular_light_count);
+    bool has_unbounded_light = false;
     constexpr auto area_type = static_cast<std::uint32_t>(LightType::area);
     constexpr auto point_type = static_cast<std::uint32_t>(LightType::point);
     constexpr auto spot_type = static_cast<std::uint32_t>(LightType::spot);
@@ -531,6 +763,10 @@ build_intersectable_lights_and_guide(
             continue;
         }
         float bound_w = 0.0f;
+        double aabb_half_x = 0.0;
+        double aabb_half_y = 0.0;
+        double aabb_half_z = 0.0;
+        bool aabb_supported = false;
         if (light.type == area_type) {
             if (!(light.size_u > 0.0f && light.size_v > 0.0f)) {
                 continue;
@@ -596,12 +832,41 @@ build_intersectable_lights_and_guide(
                 bound_w = std::isfinite(bound_w_d)
                               ? static_cast<float>(bound_w_d)
                               : 1.0e38f;
+                // Exact area-light corners are center +/- su*e +/- sv*f, so
+                // the tight world-space half-extent per axis is |hu| + |hv|.
+                aabb_half_x = std::abs(hux) + std::abs(hvx);
+                aabb_half_y = std::abs(huy) + std::abs(hvy);
+                aabb_half_z = std::abs(huz) + std::abs(hvz);
+                aabb_supported = true;
             } else {
                 bound_w = 1.0e38f;
+                has_unbounded_light = true;
             }
         } else if (light.type == static_cast<std::uint32_t>(LightType::cylinder)) {
             const double r = cylinder_light::bound_radius(light) * 1.01 + 1.0e-2;
             bound_w = static_cast<float>(std::min(r * r, 1.0e38));
+            const auto axis_extent = [](double half_u, double half_v,
+                                        double half_w, luisa::float3 ax,
+                                        luisa::float3 ay, luisa::float3 az,
+                                        std::uint32_t component) noexcept {
+                const auto comp = [component](luisa::float3 v) noexcept {
+                    return component == 0u ? v.x
+                                           : (component == 1u ? v.y : v.z);
+                };
+                return half_u * std::abs(comp(ax)) +
+                       half_v * std::abs(comp(ay)) +
+                       half_w * std::abs(comp(az));
+            };
+            const double half_u = 0.5 * static_cast<double>(light.size_u);
+            const double half_v = static_cast<double>(light.size_v);
+            const double half_w = static_cast<double>(light.radius);
+            aabb_half_x = axis_extent(half_u, half_v, half_w, light.axis_x,
+                                      light.axis_y, light.axis_z, 0u);
+            aabb_half_y = axis_extent(half_u, half_v, half_w, light.axis_x,
+                                      light.axis_y, light.axis_z, 1u);
+            aabb_half_z = axis_extent(half_u, half_v, half_w, light.axis_x,
+                                      light.axis_y, light.axis_z, 2u);
+            aabb_supported = true;
         } else if (light.type == point_type || light.type == spot_type) {
             if (!(light.radius > 0.0f)) {
                 continue;
@@ -612,6 +877,10 @@ build_intersectable_lights_and_guide(
             bound_w = std::isfinite(bound_w_d)
                           ? static_cast<float>(bound_w_d)
                           : 1.0e38f;
+            aabb_half_x = static_cast<double>(light.radius);
+            aabb_half_y = aabb_half_x;
+            aabb_half_z = aabb_half_x;
+            aabb_supported = true;
         } else {
             continue;
         }
@@ -620,6 +889,15 @@ build_intersectable_lights_and_guide(
                                light.position.z, bound_w));
         out.intersectable_light_indices.emplace_back(
             static_cast<luisa::uint>(light_index));
+        IntersectableLightAabb aabb{
+            luisa::make_float3(0.0f), luisa::make_float3(0.0f)};
+        if (!aabb_supported ||
+            !make_intersectable_light_aabb(light.position, aabb_half_x,
+                                           aabb_half_y, aabb_half_z,
+                                           aabb)) {
+            has_unbounded_light = true;
+        }
+        light_aabbs.emplace_back(aabb);
         out.intersectable_light_type_mask |= (1u << light.type);
         out.any_intersectable_light_camera_visible |=
             ((light.visibility_mask & camera_visibility) != 0u);
@@ -627,6 +905,47 @@ build_intersectable_lights_and_guide(
     }
     out.intersectable_light_count =
         static_cast<std::uint32_t>(out.intersectable_light_indices.size());
+    if (out.intersectable_light_count >
+            intersectable_light_bvh_threshold() &&
+        out.intersectable_light_count >
+            IntersectableLightBvhBuilder::max_leaf_size &&
+        out.intersectable_light_count <= 0x0FFFFFFFu &&
+        !has_unbounded_light &&
+        light_aabbs.size() == out.intersectable_light_indices.size()) {
+        std::vector<IntersectableLightBuildItem> items;
+        items.reserve(out.intersectable_light_indices.size());
+        for (std::size_t i = 0u;
+             i < out.intersectable_light_indices.size(); ++i) {
+            items.push_back(IntersectableLightBuildItem{
+                .bound = out.intersectable_light_bounds[i],
+                .light_index = out.intersectable_light_indices[i],
+                .aabb_min = light_aabbs[i].min,
+                .aabb_max = light_aabbs[i].max});
+        }
+        auto builder = IntersectableLightBvhBuilder{items};
+        if (builder.build(items.size())) {
+            // Reorder bounds and indices into BVH leaf order so every leaf
+            // range [first, first + count) is contiguous on the device.
+            for (std::size_t i = 0u; i < items.size(); ++i) {
+                out.intersectable_light_bounds[i] = items[i].bound;
+                out.intersectable_light_indices[i] = items[i].light_index;
+            }
+            out.intersectable_light_bvh_nodes =
+                std::move(builder.nodes());
+            out.intersectable_light_bvh_node_count =
+                static_cast<std::uint32_t>(
+                    out.intersectable_light_bvh_nodes.size() / 4u);
+            out.intersectable_light_bvh_max_depth = builder.max_depth();
+        }
+    }
+    if (out.intersectable_light_bvh_nodes.empty()) {
+        for (std::uint32_t i = 0u; i < 4u; ++i) {
+            out.intersectable_light_bvh_nodes.emplace_back(
+                luisa::make_uint4(0u));
+        }
+        out.intersectable_light_bvh_node_count = 0u;
+        out.intersectable_light_bvh_max_depth = 0u;
+    }
     if (out.intersectable_light_bounds.empty()) {
         out.intersectable_light_bounds.emplace_back(luisa::make_float4(0.0f));
         out.intersectable_light_indices.emplace_back(0u);
@@ -711,6 +1030,10 @@ bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
 
     scene->intersectable_light_count = guide.intersectable_light_count;
     scene->intersectable_light_type_mask = guide.intersectable_light_type_mask;
+    scene->intersectable_light_bvh_node_count =
+        guide.intersectable_light_bvh_node_count;
+    scene->intersectable_light_bvh_max_depth =
+        guide.intersectable_light_bvh_max_depth;
     scene->any_intersectable_light_camera_visible =
         guide.any_intersectable_light_camera_visible;
     scene->any_intersectable_light_indirect_mis =
@@ -872,6 +1195,10 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     scene->intersectable_light_count = light_guide.intersectable_light_count;
     scene->intersectable_light_type_mask =
         light_guide.intersectable_light_type_mask;
+    scene->intersectable_light_bvh_node_count =
+        light_guide.intersectable_light_bvh_node_count;
+    scene->intersectable_light_bvh_max_depth =
+        light_guide.intersectable_light_bvh_max_depth;
     scene->any_intersectable_light_camera_visible =
         light_guide.any_intersectable_light_camera_visible;
     scene->any_intersectable_light_indirect_mis =

@@ -504,6 +504,10 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             _data->any_intersectable_light_camera_visible;
         const auto old_intersectable_mis =
             _data->any_intersectable_light_indirect_mis;
+        const auto old_intersectable_bvh_node_count =
+            _data->intersectable_light_bvh_node_count;
+        const auto old_intersectable_bvh_max_depth =
+            _data->intersectable_light_bvh_max_depth;
 
         _data->background = to_luisa(analytic_lights.background);
         if (_data->cycles_background_shader_id != ~0u && _data->cycles_svm) {
@@ -587,7 +591,11 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             (old_intersectable_cam !=
              _data->any_intersectable_light_camera_visible) ||
             (old_intersectable_mis !=
-             _data->any_intersectable_light_indirect_mis);
+             _data->any_intersectable_light_indirect_mis) ||
+            (old_intersectable_bvh_node_count !=
+             _data->intersectable_light_bvh_node_count) ||
+            (old_intersectable_bvh_max_depth !=
+             _data->intersectable_light_bvh_max_depth);
         if (!reused_all || intersectable_changed) {
             ++_data->structural_generation;
         }

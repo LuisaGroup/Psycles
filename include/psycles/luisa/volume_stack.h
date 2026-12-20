@@ -7,8 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 #include <luisa/core/basic_types.h>
+#include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
 #include <luisa/dsl/sugar.h>
 
@@ -50,15 +52,32 @@ class VolumeStack {
 
   private:
     std::size_t _storage_size;
-    luisa::compute::Local<luisa::uint4> _identity;
-    luisa::compute::Local<luisa::uint> _instances;
-    luisa::compute::Local<luisa::uint> _sample_methods;
+    // Small stacks keep every slot in SSA registers and leave the Local<T>
+    // optionals disengaged so XIR never emits a zero-initialized local alloca.
+    // Larger stacks retain the dynamically indexed Local<T> arrays.
+    std::optional<luisa::compute::Local<luisa::uint4>> _identity;
+    std::optional<luisa::compute::Local<luisa::uint>> _instances;
+    std::optional<luisa::compute::Local<luisa::uint>> _sample_methods;
+    luisa::vector<luisa::compute::UInt4> _ssa_identity;
+    luisa::vector<luisa::compute::UInt> _ssa_instances;
+    luisa::vector<luisa::compute::UInt> _ssa_sample_methods;
     luisa::compute::UInt _count;
 
+    [[nodiscard]] bool _ssa_mode() const noexcept {
+        return !_ssa_identity.empty();
+    }
     void _write(
         luisa::compute::UInt index,
         const VolumeStackEntry &entry) noexcept;
     [[nodiscard]] VolumeStackEntry _read(
+        luisa::compute::UInt index) const noexcept;
+    [[nodiscard]] luisa::compute::UInt4 _read_identity(
+        luisa::compute::UInt index) const noexcept;
+    [[nodiscard]] luisa::compute::UInt _read_object(
+        luisa::compute::UInt index) const noexcept;
+    [[nodiscard]] luisa::compute::UInt _read_instance_id(
+        luisa::compute::UInt index) const noexcept;
+    [[nodiscard]] luisa::compute::UInt _read_sample_method(
         luisa::compute::UInt index) const noexcept;
     [[nodiscard]] luisa::compute::Bool _contains_pair(
         luisa::compute::UInt object,
@@ -126,9 +145,18 @@ class VolumeStackCameraInitializer {
   private:
     VolumeStack &_stack;
     std::size_t _enclosed_storage_size;
-    luisa::compute::Local<luisa::uint> _enclosed_objects;
+    std::optional<luisa::compute::Local<luisa::uint>> _enclosed_objects;
+    luisa::vector<luisa::compute::UInt> _ssa_enclosed_objects;
     luisa::compute::UInt _enclosed_count;
 
+    [[nodiscard]] bool _ssa_mode() const noexcept {
+        return !_ssa_enclosed_objects.empty();
+    }
+    [[nodiscard]] luisa::compute::UInt _read_enclosed_object(
+        luisa::compute::UInt index) const noexcept;
+    void _write_enclosed_object(
+        luisa::compute::UInt index,
+        luisa::compute::UInt value) noexcept;
     [[nodiscard]] luisa::compute::Bool _was_entered(
         luisa::compute::UInt object) const noexcept;
 

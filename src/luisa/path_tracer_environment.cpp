@@ -3,7 +3,11 @@
 #include "path_tracer_cycles_svm_emission.h"
 #include "virtual_texture_cache.h"
 
+#include <algorithm>
+#include <bit>
+#include <cstdlib>
 #include <set>
+#include <string_view>
 
 #include <psycles/luisa/background_sampling.h>
 #include <psycles/luisa/cost_model.h>
@@ -32,6 +36,123 @@ namespace {
         direction.x * inverse_length,
         direction.y * inverse_length,
         direction.z * inverse_length};
+}
+
+// D3D12 caps one dimension of a 1D compute dispatch at 65,535 thread groups.
+constexpr std::uint32_t background_cdf_block_size = 256u;
+constexpr std::uint32_t background_cdf_max_blocks = 65535u;
+
+// Kill switch for A/B verification of the device-built environment CDF.
+// Enabled by default; PSYCLES_GPU_ENV_CDF=0 restores the scalar importance
+// readback and host-side CDF construction.
+[[nodiscard]] bool gpu_environment_cdf_enabled() noexcept {
+    const auto *value = std::getenv("PSYCLES_GPU_ENV_CDF");
+    return value == nullptr || std::string_view{value} != "0";
+}
+
+// One 256-thread block builds the 1D exclusive CDF for `count` non-negative
+// weights (one conditional row, or the marginal distribution). `fetch(i)`
+// returns element i's unscaled weight; `store(i, weight, cdf)` writes the
+// element with its normalized exclusive cumulative; `store_sentinel(total)`
+// writes the trailing (total, 1) entry. All 256 threads must call this with
+// block-uniform control flow: every sync_block() below is unconditional.
+template<typename Fetch, typename Store, typename StoreSentinel>
+void build_background_cdf_block_256(
+    const UInt &count, const Float &inv_count,
+    std::uint32_t ws, std::uint32_t warp_shift, std::uint32_t warp_mask,
+    std::uint32_t num_warps,
+    const luisa::compute::Shared<float> &warp_sums,
+    const luisa::compute::Shared<float> &block_scalar,
+    Fetch &&fetch, Store &&store, StoreSentinel &&store_sentinel) noexcept {
+
+    const auto tid = luisa::compute::thread_x();
+    const auto warp_id = tid >> warp_shift;
+    const auto lane_id = tid & warp_mask;
+
+    // Pass 1: total = sum_{i} weight(i) * inv_count, matching the host
+    // builder's accumulation of previous.function / float(width|height).
+    Float local_sum = 0.0f;
+    $for (x, tid, count, background_cdf_block_size) {
+        local_sum += fetch(x) * inv_count;
+    };
+    const auto warp_total =
+        luisa::compute::warp_active_sum(local_sum);
+    $if (lane_id == ws - 1u) {
+        warp_sums.write(warp_id, warp_total);
+    };
+    luisa::compute::sync_block();
+    // Thread 0 folds the warp totals in warp order. At most 128 warps
+    // (SIMD W2) and 16 or fewer for GPU wave sizes, so a serial fold costs
+    // nothing here and keeps one code path for every supported warp size.
+    $if (tid == 0u) {
+        Float total = 0.0f;
+        $for (w, num_warps) {
+            total += warp_sums.read(w);
+        };
+        block_scalar.write(0u, total);
+    };
+    luisa::compute::sync_block();
+    const auto total = block_scalar.read(0u);
+    const auto inv_total =
+        select(0.0f, 1.0f / total, total > 0.0f);
+    $if (tid == 0u) {
+        store_sentinel(total);
+    };
+
+    // Pass 2: block-uniform chunked exclusive prefix scan. `warp_sums` is
+    // double buffered so consecutive chunks alternate halves; the two
+    // barriers per chunk order each half's warp totals, offsets, and reads.
+    const auto chunk_count =
+        (count + (background_cdf_block_size - 1u)) / background_cdf_block_size;
+    Float running_prefix = 0.0f;
+    $for (chunk, chunk_count) {
+        const auto x = chunk * background_cdf_block_size + tid;
+        const auto in_bounds = x < count;
+        Float weight = 0.0f;
+        $if (in_bounds) {
+            weight = fetch(x);
+        };
+        const auto value = weight * inv_count;
+        const auto lane_prefix =
+            luisa::compute::warp_prefix_sum(value);
+        const auto buffer_offset = (chunk & 1u) * num_warps;
+        $if (lane_id == ws - 1u) {
+            warp_sums.write(buffer_offset + warp_id, lane_prefix + value);
+        };
+        luisa::compute::sync_block();
+        // Sequential exclusive warp offsets keep the scan monotone across
+        // warp and chunk boundaries regardless of the device warp-scan
+        // rounding order.
+        $if (tid == 0u) {
+            Float chunk_total = 0.0f;
+            $for (w, num_warps) {
+                const auto warp_value =
+                    warp_sums.read(buffer_offset + w);
+                warp_sums.write(buffer_offset + w, chunk_total);
+                chunk_total += warp_value;
+            };
+            block_scalar.write(0u, chunk_total);
+        };
+        luisa::compute::sync_block();
+        // Add lane_prefix before running_prefix so a warp's first element is
+        // never rounded below the previous warp's last element.
+        const auto exclusive =
+            running_prefix +
+            (warp_sums.read(buffer_offset + warp_id) + lane_prefix);
+        $if (in_bounds) {
+            // Clamp against fast-math reciprocal rounding so the cumulative
+            // remains a valid [0, 1] monotone lookup table.
+            const auto normalized =
+                clamp(exclusive * inv_total, 0.0f, 1.0f);
+            const auto cdf =
+                select(0.0f, normalized, (x != 0u) & (total > 0.0f));
+            store(x, weight, cdf);
+        };
+        running_prefix += block_scalar.read(0u);
+    };
+    // Quiesce shared state before the caller reuses these arrays for another
+    // row of the same block.
+    luisa::compute::sync_block();
 }
 
 }// namespace
@@ -158,6 +279,47 @@ Float3 evaluate_background_importance(
     return select(not_nan, make_float3(0.0f), luisa::compute::dsl::isinf(value));
 }
 
+namespace {
+
+[[nodiscard]] auto make_background_importance_kernel(
+    const std::shared_ptr<LuisaSceneData> &data,
+    std::uint32_t width, std::uint32_t height) noexcept {
+    Kernel2D kernel =
+        [data, width, height](
+            BufferFloat output,
+            Var<RenderKernelParameters> parameters) noexcept {
+            set_block_size(16u, 16u, 1u);
+            const auto coordinate = dispatch_id().xy();
+            const auto u = (cast<float>(coordinate.x) + 0.5f) / float(width);
+            const auto v = (cast<float>(coordinate.y) + 0.5f) / float(height);
+            const auto value = evaluate_background_importance(data, parameters, u, v);
+            const auto fx = select(0.0f, value.x,
+                                   !luisa::compute::dsl::isnan(value.x) &
+                                       !luisa::compute::dsl::isinf(value.x));
+            const auto fy = select(0.0f, value.y,
+                                   !luisa::compute::dsl::isnan(value.y) &
+                                       !luisa::compute::dsl::isinf(value.y));
+            const auto fz = select(0.0f, value.z,
+                                   !luisa::compute::dsl::isnan(value.z) &
+                                       !luisa::compute::dsl::isinf(value.z));
+            const auto avg_abs =
+                (abs(fx) + abs(fy) + abs(fz)) * (1.0f / 3.0f);
+            const auto importance =
+                avg_abs * sin(3.14159265358979323846f * v);
+            // Match sampling::sanitize_importance: keep finite, strictly
+            // positive weights so device and host CDF builders agree.
+            const auto finite =
+                !luisa::compute::dsl::isnan(importance) &
+                !luisa::compute::dsl::isinf(importance);
+            const auto sanitized =
+                select(0.0f, importance, finite & (importance > 0.0f));
+            output.write(coordinate.y * width + coordinate.x, sanitized);
+        };
+    return kernel;
+}
+
+}// namespace
+
 void configure_background_sampling(
     LuisaSceneData &data,
     const SceneSnapshot &snapshot,
@@ -243,6 +405,142 @@ build_background_sampling_distribution(
     const auto env_image_ids = data->virtual_texture_cache
         ? world_surface_image_ids(*data) : std::set<contract::ImageId>{};
     TemporaryDirectTextureScope vt_temp_direct_textures{data, stream, env_image_ids};
+    auto result = std::make_shared<BackgroundSamplingDistribution>();
+    const auto ws =
+        static_cast<std::uint32_t>(data->device.compute_warp_size());
+    // Scalar CPU devices (ws == 1) and warp sizes that do not tile the
+    // 256-thread block keep the host-side builder; GPU wave/simd widths
+    // (16/32/64, SIMD W8/W4/W2) build the full 2D CDF on device with zero
+    // importance or CDF readback.
+    const bool use_gpu_cdf =
+        data->background_map_weight > 0.0f &&
+        gpu_environment_cdf_enabled() &&
+        ws >= 2u && ws <= 64u &&
+        (ws & (ws - 1u)) == 0u &&
+        (background_cdf_block_size % ws) == 0u;
+    if (use_gpu_cdf) {
+        const auto width = data->background_map_width;
+        const auto height = data->background_map_height;
+        const auto pixel_count =
+            static_cast<std::size_t>(width) *
+            static_cast<std::size_t>(height);
+        auto importance_buffer =
+            data->device.create_buffer<float>(pixel_count);
+        result->conditional =
+            data->device.create_buffer<luisa::float2>(
+                (static_cast<std::size_t>(width) + 1u) *
+                static_cast<std::size_t>(height));
+        result->marginal =
+            data->device.create_buffer<luisa::float2>(
+                static_cast<std::size_t>(height) + 1u);
+
+        const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+            data->tuning.native_sfu_fast_math};
+        const ScopedDeviceFeaturesGuard device_features_guard{
+            data->device_features};
+        auto evaluate_importance =
+            make_background_importance_kernel(data, width, height);
+        const std::uint32_t warp_shift =
+            static_cast<std::uint32_t>(std::countr_zero(ws));
+        const std::uint32_t warp_mask = ws - 1u;
+        const std::uint32_t num_warps =
+            background_cdf_block_size / ws;
+
+        Kernel1D build_conditional_cdf =
+            [ws, warp_shift, warp_mask, num_warps](
+                BufferFloat importance,
+                luisa::compute::BufferFloat2 conditional,
+                UInt width, UInt height) noexcept {
+                set_block_size(background_cdf_block_size);
+                luisa::compute::Shared<float> warp_sums{2u * num_warps};
+                luisa::compute::Shared<float> block_scalar{1u};
+                const auto inv_width = 1.0f / cast<float>(width);
+                const UInt grid_stride =
+                    luisa::compute::dispatch_size_x() /
+                    background_cdf_block_size;
+                UInt y = luisa::compute::block_x();
+                $while (y < height) {
+                    const auto row_pixel_offset = y * width;
+                    const auto row_offset = y * (width + 1u);
+                    build_background_cdf_block_256(
+                        width, inv_width, ws, warp_shift, warp_mask, num_warps,
+                        warp_sums, block_scalar,
+                        [&](const UInt &x) noexcept -> Float {
+                            return importance.read(row_pixel_offset + x);
+                        },
+                        [&](const UInt &x, const Float &weight,
+                            const Float &cdf) noexcept {
+                            conditional.write(
+                                row_offset + x, make_float2(weight, cdf));
+                        },
+                        [&](const Float &total) noexcept {
+                            conditional.write(
+                                row_offset + width, make_float2(total, 1.0f));
+                        });
+                    $if (height - y <= grid_stride) { $break; };
+                    y += grid_stride;
+                };
+            };
+
+        Kernel1D build_marginal_cdf =
+            [ws, warp_shift, warp_mask, num_warps](
+                luisa::compute::BufferFloat2 conditional,
+                luisa::compute::BufferFloat2 marginal,
+                UInt width, UInt height) noexcept {
+                set_block_size(background_cdf_block_size);
+                luisa::compute::Shared<float> warp_sums{2u * num_warps};
+                luisa::compute::Shared<float> block_scalar{1u};
+                const auto inv_height = 1.0f / cast<float>(height);
+                const UInt row_stride = width + 1u;
+                build_background_cdf_block_256(
+                    height, inv_height, ws, warp_shift, warp_mask, num_warps,
+                    warp_sums, block_scalar,
+                    [&](const UInt &y) noexcept -> Float {
+                        const auto row =
+                            conditional.read(y * row_stride + width);
+                        return row.x;
+                    },
+                    [&](const UInt &y, const Float &weight,
+                        const Float &cdf) noexcept {
+                        marginal.write(y, make_float2(weight, cdf));
+                    },
+                    [&](const Float &total) noexcept {
+                        marginal.write(height, make_float2(total, 1.0f));
+                    });
+            };
+
+#ifdef PSYCLES_COST_MODEL_ENABLE
+        evaluate_importance.function()->set_name("environment_importance_eval");
+        build_conditional_cdf.function()->set_name("environment_conditional_cdf");
+        build_marginal_cdf.function()->set_name("environment_marginal_cdf");
+#endif
+        auto importance_shader = data->device.compile(
+            evaluate_importance,
+            make_cost_model_option(
+                data->device, "environment_importance_eval"));
+        auto conditional_shader = data->device.compile(
+            build_conditional_cdf,
+            make_cost_model_option(
+                data->device, "environment_conditional_cdf"));
+        auto marginal_shader = data->device.compile(
+            build_marginal_cdf,
+            make_cost_model_option(
+                data->device, "environment_marginal_cdf"));
+        const auto conditional_blocks =
+            std::min(height, background_cdf_max_blocks);
+        luisa::compute::CommandList commands;
+        commands
+            << importance_shader(importance_buffer, parameters)
+                   .dispatch(width, height)
+            << conditional_shader(
+                   importance_buffer, result->conditional, width, height)
+                   .dispatch(conditional_blocks * background_cdf_block_size)
+            << marginal_shader(
+                   result->conditional, result->marginal, width, height)
+                   .dispatch(background_cdf_block_size);
+        stream << commands.commit() << synchronize();
+        return result;
+    }
     sampling::CyclesBackgroundMapDistribution distribution;
     if (data->background_map_weight > 0.0f) {
         const auto width = data->background_map_width;
@@ -259,28 +557,8 @@ build_background_sampling_distribution(
             data->tuning.native_sfu_fast_math};
         const ScopedDeviceFeaturesGuard device_features_guard{
             data->device_features};
-        Kernel2D evaluate_importance = [data, width, height](
-            BufferFloat output, Var<RenderKernelParameters> parameters) noexcept {
-            set_block_size(16u, 16u, 1u);
-            const auto coordinate = dispatch_id().xy();
-            const auto u = (cast<float>(coordinate.x) + 0.5f) / float(width);
-            const auto v = (cast<float>(coordinate.y) + 0.5f) / float(height);
-            const auto value = evaluate_background_importance(data, parameters, u, v);
-            const auto fx = select(0.0f, value.x,
-                                   !luisa::compute::dsl::isnan(value.x) &
-                                       !luisa::compute::dsl::isinf(value.x));
-            const auto fy = select(0.0f, value.y,
-                                   !luisa::compute::dsl::isnan(value.y) &
-                                       !luisa::compute::dsl::isinf(value.y));
-            const auto fz = select(0.0f, value.z,
-                                   !luisa::compute::dsl::isnan(value.z) &
-                                       !luisa::compute::dsl::isinf(value.z));
-            const auto avg_abs =
-                (abs(fx) + abs(fy) + abs(fz)) * (1.0f / 3.0f);
-            const auto importance =
-                avg_abs * sin(3.14159265358979323846f * v);
-            output.write(coordinate.y * width + coordinate.x, importance);
-        };
+        auto evaluate_importance =
+            make_background_importance_kernel(data, width, height);
 #ifdef PSYCLES_COST_MODEL_ENABLE
         evaluate_importance.function()->set_name("environment_importance_eval");
 #endif
@@ -325,7 +603,6 @@ build_background_sampling_distribution(
             entry.function,
             entry.cumulative);
     }
-    auto result = std::make_shared<BackgroundSamplingDistribution>();
     result->conditional =
         data->device.create_buffer<luisa::float2>(
             conditional.size());
