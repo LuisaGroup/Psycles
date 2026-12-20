@@ -269,9 +269,9 @@ public:
             const auto unpack_v = [](Var<abi::packed_float3> pv) noexcept {
               return make_float3(pv.x, pv.y, pv.z);
             };
-            Float3 p0 = unpack_v(vbuf->read(pos_offset + indices.x));
-            Float3 p1 = unpack_v(vbuf->read(pos_offset + indices.y));
-            Float3 p2 = unpack_v(vbuf->read(pos_offset + indices.z));
+            Float3 p0 = unpack_v(vbuf.read(pos_offset + indices.x));
+            Float3 p1 = unpack_v(vbuf.read(pos_offset + indices.y));
+            Float3 p2 = unpack_v(vbuf.read(pos_offset + indices.z));
             const auto tfm_applied =
                 (obj_flag &
                  static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;

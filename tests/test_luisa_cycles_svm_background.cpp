@@ -44,10 +44,14 @@ bool run(const char *program, const char *backend) {
   auto &r = *scene->cycles_svm;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
-  const auto dummy = [&]<typename T>(Buffer<T> &buffer) {
+  const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 1u>{});
   };
-  dummy(r.objects->object_buffer); dummy(r.objects->object_flag_buffer);
+  const auto dummy = [&]<typename T>(BankedSvmBuffer<T> &buffer) {
+    buffer.additional.clear();
+    dummy_raw(buffer.primary);
+  };
+  dummy_raw(r.objects->object_buffer); dummy_raw(r.objects->object_flag_buffer);
   auto &g = *r.geometry;
   dummy(g.attribute_map_buffer); dummy(g.attribute_float_buffer);
   dummy(g.attribute_float2_buffer); dummy(g.attribute_float3_buffer);
@@ -394,11 +398,15 @@ bool run(const char *program, const char *backend) {
   auto &r = *scene->cycles_svm;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
-  const auto dummy = [&]<typename T>(Buffer<T> &buffer) {
+  const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 16u>{});
   };
-  dummy(r.objects->object_buffer);
-  dummy(r.objects->object_flag_buffer);
+  const auto dummy = [&]<typename T>(BankedSvmBuffer<T> &buffer) {
+    buffer.additional.clear();
+    dummy_raw(buffer.primary);
+  };
+  dummy_raw(r.objects->object_buffer);
+  dummy_raw(r.objects->object_flag_buffer);
   auto &g = *r.geometry;
   dummy(g.attribute_map_buffer);
   dummy(g.attribute_float_buffer);

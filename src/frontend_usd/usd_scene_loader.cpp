@@ -1030,6 +1030,10 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
                 prop_float(prim, "inputs:exposure").value_or(0.0f);
             const bool norm = prop_bool(prim, "inputs:normalize").value_or(false);
             const float power = intensity * std::exp2(exposure);
+            const float usd_area_norm_scale =
+                (_space.meters_per_unit > 0.0f)
+                    ? (_space.meters_per_unit * _space.meters_per_unit)
+                    : 1.0f;
             const auto lt = usd_light_transform_to_core(_space, world_usd);
 
             LightDesc light;
@@ -1040,10 +1044,16 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
             light.normalize = norm;
             if (prim.type_name == "RectLight") {
                 light.type = LightType::area;
+                if (light.normalize) {
+                    light.power *= usd_area_norm_scale;
+                }
                 light.size = prop_float(prim, "inputs:width").value_or(1.0f) * lt.scale.x;
                 light.size_y = prop_float(prim, "inputs:height").value_or(1.0f) * lt.scale.y;
             } else if (prim.type_name == "DiskLight") {
                 light.type = LightType::area;
+                if (light.normalize) {
+                    light.power *= usd_area_norm_scale;
+                }
                 light.ellipse = true;
                 const float r = prop_float(prim, "inputs:radius").value_or(0.5f);
                 light.size = 2.0f * r * lt.scale.x;
@@ -1053,9 +1063,16 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
                 const bool as_pt =
                     prop_bool(prim, "inputs:treatAsPoint").value_or(false);
                 const float r = prop_float(prim, "inputs:radius").value_or(0.5f);
-                light.is_sphere = !as_pt;
-                light.size = as_pt ? 0.0f : (r * lt.scale.x);
+                light.size = as_pt ? 0.0f : std::max(r * lt.scale.x, 0.0f);
+                light.is_sphere = !as_pt && (light.size > 0.0f);
                 light.normalize = as_pt || norm;
+                if (light.size > 0.0f) {
+                    if (light.normalize) {
+                        light.power *= usd_area_norm_scale;
+                    }
+                } else {
+                    light.power *= usd_area_norm_scale;
+                }
             } else {
                 light.type = LightType::distant;
                 const float ang_deg =

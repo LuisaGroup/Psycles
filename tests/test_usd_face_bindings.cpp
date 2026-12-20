@@ -122,12 +122,13 @@ void verify(const std::string &body, const UsdLoadOptions &options, int blue_fac
     }
 }
 
-void invalid(const std::string &extra, const std::string &message) {
+void invalid(const std::string &extra, const std::string &message, bool strict = false) {
     File layer(mesh(extra));
     UsdSceneSession session;
     UsdLoadOptions opts;
     opts.camera_name = "Camera";
     opts.time_code = 1.;
+    opts.strict = strict;
     auto result = session.load_usd_file(layer.path, opts);
     require(!result.ok && std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
         [&](const auto &s) { return s.find(message) != std::string::npos; }), "missing error for " + message);
@@ -323,7 +324,8 @@ def Xform "B" (
 )usd" + mesh() + "\n}\n", opt, 0, 2);
         opt.include_point_instancers = false;
     }
-    invalid("    uniform token subsetFamily:materialBind:familyType = \"partition\"", "incomplete face partition");
+    verify(mesh("    uniform token subsetFamily:materialBind:familyType = \"partition\""), opt, 0);
+    invalid("    uniform token subsetFamily:materialBind:familyType = \"partition\"", "incomplete face partition", true);
     for (int face : {-1, 1, 2}) {
         invalid(R"usd(
     def GeomSubset "Invalid" {

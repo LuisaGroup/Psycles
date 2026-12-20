@@ -800,7 +800,7 @@ UInt PathCyclesSvmKernelGlobals::object_attribute_map_offset(
 
 Var<abi::AttributeMap> PathCyclesSvmKernelGlobals::attribute_map(
     Expr<std::uint32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_map_buffer->read(offset);
+  return _scene->cycles_svm->geometry->attribute_map_buffer.read(offset);
 }
 
 std::optional<luisa::compute::UInt2>
@@ -828,8 +828,10 @@ PathCyclesSvmKernelGlobals::find_attribute_map_offset(
         };
         return make_uint2(found, attr_offset);
       };
-  return find_attr_callable(
-      _scene->cycles_svm->geometry->attribute_map_buffer, start_offset, id);
+  if (const auto *buf = _scene->cycles_svm->geometry->attribute_map_buffer.contiguous()) {
+    return find_attr_callable(*buf, start_offset, id);
+  }
+  return std::nullopt;
 }
 
 std::optional<svm::SurfaceAttributeBuffers>
@@ -844,20 +846,20 @@ PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
   const auto &cs = _scene->shader_color_space;
   return svm::SurfaceAttributeBuffers{
       .object_buffer = _scene->cycles_svm->objects->contiguous_objects(),
-      .attribute_map_buffer = &geom.attribute_map_buffer,
-      .triangle_index_buffer = &geom.triangle_index_buffer,
-      .curve_buffer = &geom.curve_buffer,
-      .attribute_float_buffer = &geom.attribute_float_buffer,
-      .attribute_float2_buffer = &geom.attribute_float2_buffer,
-      .attribute_float3_buffer = &geom.attribute_float3_buffer,
-      .attribute_float4_buffer = &geom.attribute_float4_buffer,
-      .attribute_uchar4_buffer = &geom.attribute_uchar4_buffer,
-      .attribute_normal_buffer = &geom.attribute_normal_buffer,
+      .attribute_map_buffer = geom.attribute_map_buffer.contiguous(),
+      .triangle_index_buffer = geom.triangle_index_buffer.contiguous(),
+      .curve_buffer = geom.curve_buffer.contiguous(),
+      .attribute_float_buffer = geom.attribute_float_buffer.contiguous(),
+      .attribute_float2_buffer = geom.attribute_float2_buffer.contiguous(),
+      .attribute_float3_buffer = geom.attribute_float3_buffer.contiguous(),
+      .attribute_float4_buffer = geom.attribute_float4_buffer.contiguous(),
+      .attribute_uchar4_buffer = geom.attribute_uchar4_buffer.contiguous(),
+      .attribute_normal_buffer = geom.attribute_normal_buffer.contiguous(),
       .is_rec709 = is_rec709(cs),
       .rec709_to_r = luisa::make_float3(cs.rec709_to_r.x, cs.rec709_to_r.y, cs.rec709_to_r.z),
       .rec709_to_g = luisa::make_float3(cs.rec709_to_g.x, cs.rec709_to_g.y, cs.rec709_to_g.z),
       .rec709_to_b = luisa::make_float3(cs.rec709_to_b.x, cs.rec709_to_b.y, cs.rec709_to_b.z),
-      .triangle_directory = geom.image.triangle_pairs ? &geom.triangle_shader_buffer : nullptr,
+      .triangle_directory = geom.image.triangle_pairs ? geom.triangle_shader_buffer.contiguous() : nullptr,
       .packed_float = geom.image.packed_float,
       .packed_float2 = geom.image.packed_float2,
       .packed_float3 = geom.image.packed_float3,
@@ -875,7 +877,7 @@ Float PathCyclesSvmKernelGlobals::attribute_float(
   const auto &buffer = geom.attribute_float_buffer;
   const auto dense = [&]() -> Float {
     if (geom.image.packed_float) { return packed_geometry::scalar(buffer, i); }
-    return buffer->read(i);
+    return buffer.read(i);
   };
   if (!_scene->indexed_quads) { return dense(); }
   Float result;
@@ -891,7 +893,7 @@ Float2 PathCyclesSvmKernelGlobals::attribute_float2(
   const auto &buffer = geom.attribute_float2_buffer;
   const auto dense = [&]() -> Float2 {
     if (geom.image.packed_float2) { return packed_geometry::vector2(buffer, i); }
-    const auto v = buffer->read(i);
+    const auto v = buffer.read(i);
     return make_float2(v.x, v.y);
   };
   if (!_scene->indexed_quads) { return dense(); }
@@ -910,7 +912,7 @@ Var<abi::packed_float3> PathCyclesSvmKernelGlobals::attribute_float3(
   const auto &buffer = geom.attribute_float3_buffer;
   const auto dense = [&]() -> Var<abi::packed_float3> {
     if (geom.image.packed_float3) { return packed_geometry::vector3(buffer, i); }
-    return buffer->read(i);
+    return buffer.read(i);
   };
   if (!_scene->indexed_quads) { return dense(); }
   Var<abi::packed_float3> result;
@@ -942,13 +944,13 @@ Var<abi::packed_float3> PathCyclesSvmKernelGlobals::attribute_float3(
 
 Float4 PathCyclesSvmKernelGlobals::attribute_float4(
     Expr<std::int32_t> offset) const noexcept {
-  return unpack(_scene->cycles_svm->geometry->attribute_float4_buffer->read(
+  return unpack(_scene->cycles_svm->geometry->attribute_float4_buffer.read(
       offset.cast<std::uint32_t>()));
 }
 
 Var<abi::uchar4> PathCyclesSvmKernelGlobals::attribute_uchar4(
     Expr<std::int32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_uchar4_buffer->read(
+  return _scene->cycles_svm->geometry->attribute_uchar4_buffer.read(
       offset.cast<std::uint32_t>());
 }
 
@@ -1042,7 +1044,7 @@ Float3 PathCyclesSvmKernelGlobals::camera_world_to_ndc(
 
 Var<abi::KernelCurve> PathCyclesSvmKernelGlobals::curve(
     Expr<std::uint32_t> prim) const noexcept {
-  return _scene->cycles_svm->geometry->curve_buffer->read(prim);
+  return _scene->cycles_svm->geometry->curve_buffer.read(prim);
 }
 
 Int PathCyclesSvmKernelGlobals::object_position_offset(
@@ -1052,7 +1054,7 @@ Int PathCyclesSvmKernelGlobals::object_position_offset(
 
 Float4 PathCyclesSvmKernelGlobals::curve_key(
     Expr<std::int32_t> key) const noexcept {
-  return unpack(_scene->cycles_svm->geometry->curve_key_buffer->read(
+  return unpack(_scene->cycles_svm->geometry->curve_key_buffer.read(
       key.cast<std::uint32_t>()));
 }
 
@@ -1753,16 +1755,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
       _scene->cycles_svm->geometry->image.volume_grids.empty()) {
     return make_float4(0.0f);
   }
-  const Expr<Buffer<CyclesSvmVolumeGridGpu>> grid_buf{
-      _scene->cycles_svm->geometry->volume_grid_buffer};
-  const Expr<Buffer<float>> voxel_buf{
-      _scene->cycles_svm->geometry->volume_voxel_buffer};
+  const auto &grid_buf = _scene->cycles_svm->geometry->volume_grid_buffer;
+  const auto &voxel_buf = _scene->cycles_svm->geometry->volume_voxel_buffer;
   const UInt grid_count = static_cast<std::uint32_t>(
       _scene->cycles_svm->geometry->image.volume_grids.size());
 
   Float out_val = 0.0f;
   $if((id >= 0) & (id.cast<std::uint32_t>() < grid_count)) {
-    const auto g = grid_buf->read(id.cast<std::uint32_t>());
+    const auto g = grid_buf.read(id.cast<std::uint32_t>());
     const Float3 uvw =
         (P - g.bounds_min_pad.xyz()) * g.bounds_inv_extent_pad.xyz();
     $if(all(uvw >= 0.0f) & all(uvw <= 1.0f)) {
@@ -1787,7 +1787,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
                                     Expr<std::uint32_t> vy,
                                     Expr<std::uint32_t> vz) noexcept {
         const UInt idx = g.data_offset + (vz * g.dim_y + vy) * g.dim_x + vx;
-        return voxel_buf->read(idx);
+        return voxel_buf.read(idx);
       };
 
       const Float c000 = sample_voxel(i0.x, i0.y, i0.z);
@@ -1939,7 +1939,7 @@ Float3 PathCyclesSvmKernelGlobals::point_position(
   Float3 result = make_float3(0.0f);
   $if((shader_data.type & svm::primitive_point) != 0u) {
     const auto object = object_record(*_scene, shader_data.object);
-    const auto point = _scene->cycles_svm->geometry->point_buffer->read(
+    const auto point = _scene->cycles_svm->geometry->point_buffer.read(
         (object.position_offset + shader_data.prim.cast<std::int32_t>())
             .cast<std::uint32_t>());
     result = make_float3(point.x, point.y, point.z);
@@ -1956,7 +1956,7 @@ Float PathCyclesSvmKernelGlobals::point_radius(
   Float result = 0.0f;
   $if((shader_data.type & svm::primitive_point) != 0u) {
     const auto object = object_record(*_scene, shader_data.object);
-    const auto point = _scene->cycles_svm->geometry->point_buffer->read(
+    const auto point = _scene->cycles_svm->geometry->point_buffer.read(
         (object.position_offset + shader_data.prim.cast<std::int32_t>())
             .cast<std::uint32_t>());
     result = point.w;

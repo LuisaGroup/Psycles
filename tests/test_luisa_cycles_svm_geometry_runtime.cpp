@@ -543,6 +543,17 @@ template <typename T>
   return result;
 }
 
+template <typename T>
+[[nodiscard]] std::vector<T> download(Stream &stream,
+                                      BankedSvmBuffer<T> &buffer) {
+  std::vector<T> result = download(stream, buffer.primary);
+  for (auto &part : buffer.additional) {
+    auto tail = download(stream, part);
+    result.insert(result.end(), tail.begin(), tail.end());
+  }
+  return result;
+}
+
 void verify_attribute_map(const std::vector<AttributeMap> &actual,
                           const std::vector<AttributeMap> &expected) {
   require(actual.size() == expected.size(),
@@ -848,8 +859,8 @@ void test_runtime(Device &device) {
   g.host_mapped_tables = 1ull << (pos - tables.begin());
   const std::vector<luisa::uint> sentinel(4u, 0x17197b81u);
   const std::vector<packed_uint3> empty(4u);
-  stream << g.triangle_shader_buffer.copy_from(sentinel.data())
-         << g.triangle_index_buffer.copy_from(empty.data()) << synchronize();
+  stream << g.triangle_shader_buffer.primary.copy_from(sentinel.data())
+         << g.triangle_index_buffer.primary.copy_from(empty.data()) << synchronize();
   upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
   const auto restored = download(stream, g.triangle_index_buffer);
   require(download(stream, g.triangle_shader_buffer) == sentinel &&

@@ -219,7 +219,7 @@ struct BinaryCursor {
                 diag = "Corrupt single Blosc1 stream";
                 return false;
             }
-            if (csz0 < 0) {
+            if (csz0 < 0 || abs0 == blen) {
                 if (abs0 != blen) {
                     diag = "Mismatched uncompressed Blosc1 stream size";
                     return false;
@@ -257,7 +257,7 @@ struct BinaryCursor {
                     diag = "Truncated split Blosc1 stream payload";
                     return false;
                 }
-                if (csz < 0) {
+                if (csz < 0 || acsz == nelems) {
                     if (acsz != nelems) {
                         diag = "Mismatched split raw Blosc1 stream size";
                         return false;

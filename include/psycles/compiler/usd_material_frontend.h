@@ -68,6 +68,8 @@ struct UsdMaterialLowerOptions {
     float meters_per_unit{1.0f};
     bool albedo_only_override{false};
     bool raw_ptex_only_override{false};
+    bool strict{false};
+    bool stage_y_up{true};
     contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
     // Path tracing evaluates geometric visibility. Enable only to reproduce
     // baked diffuseColor * occlusion in assets that deliberately rely on it.

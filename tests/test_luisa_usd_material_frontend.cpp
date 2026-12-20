@@ -732,6 +732,62 @@ int main(int argc, char **argv) {
         pv.inputs.erase("densityFloatPrimVar");
         check_density("", 8.0f);
         std::cout << "[PASS] Moana PxrSurface, PxrPtexture ColorSpace & PxrVolume (" << backend << ")\n";
+
+        {
+            UsdShaderNetwork omni_black;
+            omni_black.material_name = "PaperBlackEm";
+            auto &ob = omni_black.add_node("Shader", "OmniPBR");
+            ob.inputs["enable_emission"].value = true;
+            ob.inputs["emissive_color"].value = Vec3f{0.0f, 0.0f, 0.0f};
+            ob.inputs["emissive_intensity"].value = 3250.0f;
+            omni_black.surface_output = UsdShaderConnection{"Shader", "out"};
+            const auto black_res = usd_fe.lower(omni_black);
+            expect(black_res.ok(), "OmniPBR constant-black emission lowering failed");
+            const auto *black_pbr = black_res.material->shader.find(
+                black_res.material->shader.root(ShaderDomain::surface).value().node);
+            expect(black_pbr != nullptr &&
+                       black_pbr->type == node_type::principled_bsdf &&
+                       std::get<float>(black_pbr->inputs.at("EmissionStrength").value.value().value) == 0.0f,
+                   "OmniPBR with emissive_color=(0,0,0) and no texture must set EmissionStrength=0");
+
+            UsdShaderNetwork omni_tinted;
+            omni_tinted.material_name = "AshesEm";
+            auto &ot = omni_tinted.add_node("Shader", "OmniPBR");
+            ot.inputs["enable_emission"].value = true;
+            ot.inputs["emissive_color_texture"].value = std::string{"ashes_emissive.png"};
+            ot.inputs["emissive_color"].value = Vec3f{1.0f, 0.1f, 0.1f};
+            ot.inputs["emissive_intensity"].value = 1000.0f;
+            omni_tinted.surface_output = UsdShaderConnection{"Shader", "out"};
+            const auto tinted_res = usd_fe.lower(
+                omni_tinted,
+                [&](std::string_view, ImageColorSpace) -> std::optional<ImageId> {
+                    return ImageId{7u};
+                });
+            expect(tinted_res.ok(), "OmniPBR tinted emissive texture lowering failed");
+            const auto &tgraph = tinted_res.material->shader;
+            const auto *tpbr = tgraph.find(tgraph.root(ShaderDomain::surface).value().node);
+            expect(tpbr != nullptr &&
+                       std::get<float>(tpbr->inputs.at("EmissionStrength").value.value().value) == 1000.0f,
+                   "OmniPBR tinted emission strength mismatch");
+            const auto &tem_in = tpbr->inputs.at("EmissionColor");
+            expect(tem_in.source.has_value(), "OmniPBR textured emission must connect EmissionColor");
+            const auto *tmul = tgraph.find(tem_in.source->node);
+            expect(tmul != nullptr && tmul->type == node_type::multiply_color,
+                   "OmniPBR emissive_color_texture with non-white emissive_color must insert multiply_color");
+            std::cout << "[PASS] OmniPBR emission black guard & texture tint (" << backend << ")\n";
+
+            UsdShaderNetwork dome_net;
+            dome_net.material_name = "SkydomeBackdrop";
+            auto &dp = dome_net.add_node("Shader", "OmniProject_Environment");
+            dp.inputs["skydome_color_tint"].value = Vec3f{0.5f, 0.7f, 1.0f};
+            dp.inputs["exposure"].value = 9.0f;
+            dome_net.surface_output = UsdShaderConnection{"Shader", "out"};
+            const auto dome_res = usd_fe.lower(dome_net);
+            expect(dome_res.ok() &&
+                       dome_res.material->emission_sampling == EmissionSampling::none,
+                   "OmniProject_Environment must set EmissionSampling::none");
+            std::cout << "[PASS] OmniProject_Environment EmissionSampling::none (" << backend << ")\n";
+        }
     }
 
     return 0;

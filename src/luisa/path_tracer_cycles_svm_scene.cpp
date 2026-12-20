@@ -857,38 +857,62 @@ bool finalize_cycles_svm_scene_runtime(
   const bool trace_allocations = scene->indexed_quads && std::getenv("PSYCLES_VRAM_TRACE");
   const auto is_mapped = mapped_geometry_tables(geometry_image, mapped_tables);
   const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source) {
-    const bool mapped = pinned && is_mapped(source);
+    const bool mapped = pinned && !source.empty() && is_mapped(source);
+    const auto total_elems =
+        mapped ? source.size() : device_scene_extent(source.size());
+    const auto max_per_bank =
+        std::max<std::size_t>(1u, instance_buffer_limit() / sizeof(T));
+    const auto banks = 1u + (total_elems - 1u) / max_per_bank;
+    const auto stride = 1u + (total_elems - 1u) / banks;
     if (trace_allocations && !source.empty()) {
       LUISA_INFO("SVM geometry allocation: elements={} stride={} bytes={} mapped={}",
                  source.size(), sizeof(T), source.size() * sizeof(T), mapped);
     }
+    if (banks > 1u) {
+      LUISA_INFO("Cycles SVM geometry storage: elem_bytes={} elements={} banks={} max_bank_bytes={} mapped={}",
+                 sizeof(T), total_elems, banks, stride * sizeof(T), mapped);
+    }
+    BankedSvmBuffer<T> out;
     if (!mapped) {
-      return scene->device.create_buffer<T>(device_scene_extent(source.size()));
+      out.primary = scene->device.create_buffer<T>(stride);
+      for (std::size_t offset = stride; offset < total_elems; offset += stride) {
+        out.additional.emplace_back(
+            scene->device.create_buffer<T>(std::min(stride, total_elems - offset)));
+      }
+      return out;
     }
     // These buffers are read-only for the lifetime of this scene image.
     // Initialize once before publication and preserve the exact typed layout.
-    std::uint64_t before{}, before_budget{}, after{}, after_budget{};
-    query_usage(before, before_budget);
-    // DX requires a write-combined UPLOAD resource (not a READBACK heap);
-    // HIP allocates mapped host memory in the rendering context.
-    auto buffer = pinned->allocate_pinned_memory<T>(
-        source.size(), {.write_combined = true, .prefer_host = true});
-    const auto bytes = source.size() * sizeof(T);
-    if (!buffer.native_handle() || buffer.size_bytes() != bytes) {
-      throw std::runtime_error{"Invalid mapped Cycles geometry buffer"};
+    const auto alloc_mapped_part = [&](std::size_t offset, std::size_t count) {
+      std::uint64_t before{}, before_budget{}, after{}, after_budget{};
+      query_usage(before, before_budget);
+      // DX requires a write-combined UPLOAD resource (not a READBACK heap);
+      // HIP allocates mapped host memory in the rendering context.
+      auto buffer = pinned->allocate_pinned_memory<T>(
+          count, {.write_combined = true, .prefer_host = true});
+      const auto bytes = count * sizeof(T);
+      if (!buffer.native_handle() || buffer.size_bytes() != bytes) {
+        throw std::runtime_error{"Invalid mapped Cycles geometry buffer"};
+      }
+      std::memcpy(buffer.native_handle(), source.data() + offset, bytes);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      pinned->flush_range(buffer.handle(), 0ull, bytes);
+      host_backed_bytes += bytes;
+      // PREFER_HOST is a preference. Debit measured local growth for this
+      // allocation only. Local arrays never contribute any residency credit.
+      query_usage(after, after_budget);
+      if (before && after && before_budget && after_budget) {
+        const auto growth = after - std::min(before, after);
+        host_backing_credit += bytes - std::min<std::uint64_t>(bytes, growth);
+      }
+      return buffer;
+    };
+    out.primary = alloc_mapped_part(0u, stride);
+    for (std::size_t offset = stride; offset < total_elems; offset += stride) {
+      out.additional.emplace_back(
+          alloc_mapped_part(offset, std::min(stride, total_elems - offset)));
     }
-    std::memcpy(buffer.native_handle(), source.data(), bytes);
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-    pinned->flush_range(buffer.handle(), 0ull, bytes);
-    host_backed_bytes += bytes;
-    // PREFER_HOST is a preference. Debit measured local growth for this
-    // allocation only. Local arrays never contribute any residency credit.
-    query_usage(after, after_budget);
-    if (before && after && before_budget && after_budget) {
-      const auto growth = after - std::min(before, after);
-      host_backing_credit += bytes - std::min<std::uint64_t>(bytes, growth);
-    }
-    return buffer;
+    return out;
   };
   auto attribute_map_buffer =
       allocate_geometry(attributes.attribute_map);
@@ -1079,9 +1103,23 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   // from live budgets or equal sizes after moving the scene image.
   const auto is_mapped = mapped_geometry_tables(geometry.image, geometry.host_mapped_tables);
   const auto upload_geometry = [&](auto &buffer, const auto &source) {
-    if (!is_mapped(source)) {
-      upload_device_scene_array(stream, buffer, source, queued_bytes);
+    if (is_mapped(source)) {
+      return;
     }
+    if (buffer.additional.empty()) {
+      upload_device_scene_array(stream, buffer.primary, source, queued_bytes);
+      return;
+    }
+    auto remaining = luisa::span{source};
+    auto copy_bank = [&](auto &part) {
+      upload_device_scene_array(stream, part, remaining.first(part.size()), queued_bytes);
+      remaining = remaining.subspan(part.size());
+    };
+    copy_bank(buffer.primary);
+    for (auto &part : buffer.additional) {
+      copy_bank(part);
+    }
+    LUISA_ASSERT(remaining.empty(), "Incomplete Cycles geometry upload.");
   };
   upload_geometry(geometry.attribute_map_buffer,
                   attributes.attribute_map);

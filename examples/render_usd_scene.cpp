@@ -561,6 +561,8 @@ struct CliArgs {
     bool use_authored_camera_model{false};
     std::optional<double> time_code;
     bool enable_depth_of_field{true};
+    bool explicit_depth_of_field{false};
+    bool strict{false};
     psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
@@ -594,7 +596,7 @@ void print_usage(const char *argv0) {
         << "  --camera-model <standard|authored>  Opt in to authored lens distortion (default standard)\n"
         << "  --frame <time-code>                   (default: authored default or earliest)\n"
         << "  --exr-color-space <linear|srgb|acescg>  Untagged EXR color maps (default: linear)\n"
-        << "  --disable-depth-of-field --multiply-baked-occlusion\n"
+        << "  --disable-depth-of-field --enable-depth-of-field --multiply-baked-occlusion --strict\n"
         << "  --material-purpose <all|preview|full>  (default: all)\n"
         << "  --light-camera-default <visible|hidden>  Unmarked finite analytic lights (default: visible)\n"
         << "  --next-camera <name_or_path> <new_output_dir> (repeatable, reuses the compiled scene)\n"
@@ -637,9 +639,6 @@ void print_usage(const char *argv0) {
         << "  --subdiv-offscreen <auto|adaptive>    outside the full gate (default: auto)\n"
         << "  --subdiv-level <auto|adaptive|0|1|2|3> --subdiv-pixel-error <px> --flat-cage\n"
         << "  --enable-displacement | --no-displacement\n"
-#if defined(PSYCLES_HAS_PTEX) && defined(PSYCLES_USD_WITH_OPENSUBDIV)
-        << "  A single named camera with --enable-ptex defaults to adaptive (0.25 px) and displacement.\n"
-#endif
         << "  --debug-material-match <prim-or-material-substring> --debug-material-color <r,g,b> --inspect-prims\n"
         << "  --no-merge [--share-identical-meshes | --no-share-identical-meshes]\n"
         << "  --no-payloads --no-light-tree\n"
@@ -712,6 +711,12 @@ void print_usage(const char *argv0) {
             args.time_code = frame;
         } else if (a == "--disable-depth-of-field") {
             args.enable_depth_of_field = false;
+            args.explicit_depth_of_field = true;
+        } else if (a == "--enable-depth-of-field") {
+            args.enable_depth_of_field = true;
+            args.explicit_depth_of_field = true;
+        } else if (a == "--strict") {
+            args.strict = true;
         } else if (a == "--multiply-baked-occlusion") {
             args.multiply_baked_occlusion = true;
         } else if (a == "--exr-color-space") {
@@ -1313,15 +1318,6 @@ void print_usage(const char *argv0) {
         print_usage(argv[0]);
         return false;
     }
-#if defined(PSYCLES_HAS_PTEX) && defined(PSYCLES_USD_WITH_OPENSUBDIV)
-    // Keep unprojected inspection, shared multi-camera geometry and
-    // explicit cage renders independent of camera-dependent tessellation.
-    if (args.enable_ptex && !args.camera.empty() && args.additional_views.empty() &&
-        !args.flat_cage && !args.inspect_prims && args.inspect_ptex_path.empty()) {
-        if (!args.explicit_subdivision) { args.adaptive_subdivision = true; }
-        if (!args.explicit_displacement) { args.enable_displacement = true; }
-    }
-#endif
     if (!args.additional_views.empty() &&
         (args.camera.empty() || args.pi_cull_frustum_margin_deg >= 0.0f || args.enable_displacement ||
          args.adaptive_subdivision || !args.verify_reconcile_json.empty() || args.inspect_prims || !args.inspect_ptex_path.empty())) {
@@ -2709,6 +2705,8 @@ int main(int argc, char **argv) {
     load_opts.material_purpose = args.material_purpose;
     load_opts.time_code = args.time_code;
     load_opts.enable_depth_of_field = args.enable_depth_of_field;
+    load_opts.explicit_depth_of_field = args.explicit_depth_of_field;
+    load_opts.strict = args.strict;
     load_opts.exr_color_space = args.exr_color_space;
     load_opts.multiply_baked_occlusion = args.multiply_baked_occlusion;
     load_opts.default_light_camera_visibility = args.default_light_camera_visibility;
@@ -2847,7 +2845,9 @@ int main(int argc, char **argv) {
         std::cout << '\n';
     }
 
-    if (args.load_only) { return EXIT_SUCCESS; }
+    if (args.load_only) {
+        return EXIT_SUCCESS;
+    }
 
     LuisaEngineConfig backend_opts{};
     if (const auto sched = parse_luisa_path_scheduler(args.scheduler)) {

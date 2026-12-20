@@ -318,6 +318,54 @@ struct NishitaEnvironmentRuntime {
     float angular_radius{};
 };
 
+template <typename T>
+struct BankedSvmBuffer {
+    using element_type = T;
+    Buffer<T> primary;
+    std::vector<Buffer<T>> additional;
+
+    BankedSvmBuffer() = default;
+    BankedSvmBuffer(Buffer<T> &&buffer) noexcept : primary{std::move(buffer)} {}
+    BankedSvmBuffer &operator=(Buffer<T> &&buffer) noexcept {
+        primary = std::move(buffer);
+        additional.clear();
+        return *this;
+    }
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return static_cast<bool>(primary);
+    }
+    [[nodiscard]] const Buffer<T> *contiguous() const noexcept {
+        return additional.empty() ? &primary : nullptr;
+    }
+    [[nodiscard]] std::size_t total_size() const noexcept {
+        std::size_t n = primary ? primary.size() : 0u;
+        for (const auto &part : additional) { n += part.size(); }
+        return n;
+    }
+    [[nodiscard]] std::size_t size_bytes() const noexcept {
+        return total_size() * sizeof(T);
+    }
+    [[nodiscard]] auto read(Expr<luisa::uint> index) const noexcept {
+        if (additional.empty()) { return primary->read(index); }
+        using Result = decltype(primary->read(index));
+        Result result;
+        const auto capacity = primary.size();
+        const auto cap_u = static_cast<luisa::uint>(capacity);
+        $if (index < cap_u) {
+            result = primary->read(index);
+        };
+        for (std::size_t i = 0u; i < additional.size(); ++i) {
+            const auto &part = additional[i];
+            const UInt local = index - static_cast<luisa::uint>((i + 1u) * capacity);
+            $if (local < static_cast<luisa::uint>(part.size())) {
+                result = part->read(local);
+            };
+        }
+        return result;
+    }
+};
+
 // Transactional host/device image of Cycles' native scene-wide SVM program.
 // `material_shader_indices` is required only for renderer-authored scenes that
 // lack Blender's source index; Blender bundles preserve their exact
@@ -325,21 +373,21 @@ struct NishitaEnvironmentRuntime {
 // as in Cycles DeviceScene.
 struct CyclesSvmGeometryRuntime {
     CyclesSvmGeometrySceneImage image;
-    Buffer<compiler::cycles_svm::AttributeMap> attribute_map_buffer;
-    Buffer<float> attribute_float_buffer;
-    Buffer<compiler::cycles_svm::packed_float2> attribute_float2_buffer;
-    Buffer<compiler::cycles_svm::packed_float3> attribute_float3_buffer;
-    Buffer<compiler::cycles_svm::packed_float4> attribute_float4_buffer;
-    Buffer<compiler::cycles_svm::uchar4> attribute_uchar4_buffer;
-    Buffer<compiler::cycles_svm::packed_normal> attribute_normal_buffer;
-    Buffer<compiler::cycles_svm::packed_float3> triangle_vertex_buffer;
-    Buffer<compiler::cycles_svm::packed_float4> curve_key_buffer;
-    Buffer<compiler::cycles_svm::packed_float4> point_buffer;
-    Buffer<compiler::cycles_svm::packed_uint3> triangle_index_buffer;
-    Buffer<luisa::uint> triangle_shader_buffer;
-    Buffer<compiler::cycles_svm::KernelCurve> curve_buffer;
-    Buffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
-    Buffer<float> volume_voxel_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::AttributeMap> attribute_map_buffer;
+    BankedSvmBuffer<float> attribute_float_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float2> attribute_float2_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float3> attribute_float3_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float4> attribute_float4_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::uchar4> attribute_uchar4_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_normal> attribute_normal_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float3> triangle_vertex_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float4> curve_key_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_float4> point_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::packed_uint3> triangle_index_buffer;
+    BankedSvmBuffer<luisa::uint> triangle_shader_buffer;
+    BankedSvmBuffer<compiler::cycles_svm::KernelCurve> curve_buffer;
+    BankedSvmBuffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
+    BankedSvmBuffer<float> volume_voxel_buffer;
     // Immutable geometry initialized directly in mapped host memory.
     std::uint64_t host_backed_bytes{};
     std::uint64_t host_backing_credit{};

@@ -140,7 +140,7 @@ CurveControlPoints load_curve_control_points(
             .position_offset.cast<luisa::uint>();
     const auto load_key = [&](Expr<luisa::uint> k) noexcept -> Float4 {
       const auto p =
-          scene->cycles_svm->geometry->curve_key_buffer->read(pos_offset + k);
+          scene->cycles_svm->geometry->curve_key_buffer.read(pos_offset + k);
       return make_float4(p.x, p.y, p.z, p.w);
     };
     return {.before = load_key(key_before),

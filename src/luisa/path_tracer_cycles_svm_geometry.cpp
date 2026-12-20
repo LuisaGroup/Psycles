@@ -359,6 +359,20 @@ template <typename Geometry>
               uv->second.values, [](Vec2f value) { return pack(value); })});
       continue;
     }
+    if ((name == "st" || name == "st0") && upload.default_uv_available &&
+        !upload.uv.empty()) {
+      input.attributes.emplace_back(GeometryAttributeSource{
+          .named_id = id,
+          .element = (upload.attribute_domains & geometry_uv_corner) != 0u
+                         ? ATTR_ELEMENT_CORNER
+                         : ATTR_ELEMENT_VERTEX,
+          .type = NODE_ATTR_FLOAT2,
+          .payload = convert_values<packed_float2>(
+              upload.uv, [](luisa::float2 value) {
+                return packed_float2{value.x, value.y};
+              })});
+      continue;
+    }
     if (const auto *bytes_map =
             contract::cycles_byte_color_attributes_of(geometry);
         bytes_map != nullptr) {
@@ -430,6 +444,36 @@ template <typename Geometry>
       }
       const auto base = name.substr(0u, name.size() - suffix.suffix.size());
       if (!geometry.uv_layers.contains(base)) {
+        if ((base == "st" || base == "st0") && upload.default_uv_available) {
+          const auto &src_tangents =
+              suffix.undisplaced && !upload.undisplaced_uv_tangents.empty()
+                  ? upload.undisplaced_uv_tangents
+                  : upload.uv_tangents;
+          if (!src_tangents.empty()) {
+            const auto element =
+                (upload.attribute_domains & geometry_uv_tangent_corner) != 0u
+                    ? ATTR_ELEMENT_CORNER
+                    : ATTR_ELEMENT_VERTEX;
+            if (suffix.sign) {
+              input.attributes.emplace_back(GeometryAttributeSource{
+                  .named_id = id,
+                  .element = element,
+                  .type = NODE_ATTR_FLOAT,
+                  .payload = convert_values<float>(
+                      src_tangents,
+                      [](luisa::float4 value) { return value.w; })});
+            } else {
+              input.attributes.emplace_back(GeometryAttributeSource{
+                  .named_id = id,
+                  .element = element,
+                  .type = NODE_ATTR_FLOAT3,
+                  .payload = convert_values<packed_float3>(
+                      src_tangents, [](luisa::float4 value) {
+                        return packed_float3{value.x, value.y, value.z};
+                      })});
+            }
+          }
+        }
         break;
       }
       const auto legacy_id =
