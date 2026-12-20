@@ -917,7 +917,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           (pool.format == VtTileFormat::bc1 || pool.format == VtTileFormat::bc3 ||
            pool.format == VtTileFormat::bc4 || pool.format == VtTileFormat::bc5 ||
            pool.format == VtTileFormat::bc6h || pool.format == VtTileFormat::bc7);
-      if (count >= (is_compressed ? 2u : 16u)) {
+      if (count >= (is_compressed ? 2u : (batch_has_ptex ? 4u : 16u))) {
         psycles::parallel_for(count, pack_one);
       } else {
         for (std::size_t offset = 0u; offset < count; ++offset) {
