@@ -42,6 +42,7 @@ struct Options {
     LuisaTextureMipMode mip{LuisaTextureMipMode::anisotropic};
     std::string scheduler;
     float exposure{};
+    std::optional<float> subdiv_pixel_error;
     bool inspect{}, verify_refinement{};
 };
 
@@ -73,7 +74,8 @@ Options parse(int argc, char **argv) {
                          "  [--out-exr FILE] [--out-png FILE] [--exposure STOPS] [--backend NAME]\n"
                          "  [--texture-root DIR]  Mirror missing archive texture keys under DIR\n"
                          "  [--ignore-render-settings]  Ignore file depth and pixel filter defaults\n"
-                         "  [--subdivision authored|indexed|control]  Dense or indexed file levels, or control polygons only\n"
+                         "  [--subdivision authored|indexed|adaptive|control]  Dense, indexed, adaptive or control polygons\n"
+              "  [--subdiv-pixel-error F]  Adaptive full-film error target (default 0.25 px, authored minimum)\n"
                          "  [--verify-refinement]  Evaluate and inspect topology without a render\n"
                          "  [--transmission-depth N | --shared-depth] [--window X Y W H]\n"
                          "  [--no-fast-math]  Disable shader fast math for numerical comparisons\n"
@@ -101,12 +103,15 @@ Options parse(int argc, char **argv) {
         else if (key == "--max-bounces") { o.bounces = number<unsigned>(arg()); }
         else if (key == "--subdivision") {
             const std::string_view mode{arg()};
-            if (mode != "control" && mode != "authored" && mode != "indexed") {
-                throw std::runtime_error{"expected --subdivision authored, indexed or control"};
+            if (mode != "control" && mode != "authored" && mode != "indexed" && mode != "adaptive") {
+                throw std::runtime_error{"expected --subdivision authored, indexed, adaptive or control"};
             }
             o.load.control_mesh_only = mode == "control";
-            o.load.defer_uniform_quads = mode == "indexed";
+            o.load.defer_uniform_quads = mode == "indexed" || mode == "adaptive";
+            if (mode == "adaptive") { o.load.adaptive.emplace(); }
+            else { o.load.adaptive.reset(); }
         }
+        else if (key == "--subdiv-pixel-error") { o.subdiv_pixel_error = number<float>(arg()); }
         else if (key == "--window") {
             o.window = PixelWindow{number<unsigned>(arg()), number<unsigned>(arg()),
                                    number<unsigned>(arg()), number<unsigned>(arg())};
@@ -150,6 +155,14 @@ Options parse(int argc, char **argv) {
     if (o.input.empty() || !o.width || !o.height || !o.samples ||
         std::uint64_t{o.width} * o.height > UINT32_MAX) {
         throw std::runtime_error{"need --sms FILE and valid dimensions and sample count"};
+    }
+    if (o.subdiv_pixel_error && (!o.load.adaptive || *o.subdiv_pixel_error <= 0.f)) {
+        throw std::runtime_error{"positive --subdiv-pixel-error requires --subdivision adaptive"};
+    }
+    if (o.load.adaptive) {
+        o.load.adaptive->width = o.width;
+        o.load.adaptive->height = o.height;
+        if (o.subdiv_pixel_error) { o.load.adaptive->pixel_error = *o.subdiv_pixel_error; }
     }
     if (o.window) {
         const auto w = *o.window;
@@ -228,6 +241,12 @@ int main(int argc, char **argv) try {
               << " external_textures=" << s.external_textures
               << " lights=" << s.lights << " cameras=" << s.cameras << " load_s=" << elapsed(start) << std::endl;
     if (!result.ok) { return 1; }
+    if (o.load.adaptive) {
+        std::cout << "SMS adaptive target_px=" << o.load.adaptive->pixel_error
+                  << " evaluated=" << s.adaptive_evaluated << " raised=" << s.adaptive_raised
+                  << " offscreen=" << s.adaptive_offscreen << " max_level=" << s.adaptive_max_level
+                  << " extra_triangles=" << s.adaptive_extra_triangles << std::endl;
+    }
     const auto &scene = frontend.snapshot();
     std::cout << "Scene meshes=" << scene.geometries.size() << " curves=" << scene.curve_geometries.size()
               << " instances=" << scene.instances.size() << " materials=" << scene.materials.size()

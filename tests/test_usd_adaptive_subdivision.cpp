@@ -1,5 +1,18 @@
 #include "../src/frontend_usd/adaptive_subdivision.h"
 
+#ifdef PSYCLES_HAS_PTEX
+#include <Ptexture.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+
+#include <chrono>
+#include <filesystem>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -137,7 +150,7 @@ void test_inflected_edge() {
     }
 }
 
-void test_parallel_windows() {
+void test_parallel_windows(bool clip = false) {
     // Multiple windows plus a partial tail. Vary the rate across shared
     // edges and exercise a large face next to a window boundary.
     constexpr int width = 97, height = 89;
@@ -178,6 +191,11 @@ void test_parallel_windows() {
     settings.view = {Mat4f{}, 1100.f, .001f, .7f};
     settings.pixel_error = .1f;
     settings.holes = holes;
+    if (clip) {
+        settings.outside_rate = 2;
+        settings.view.tan_x = .12f;
+        settings.view.tan_y = .28f;
+    }
     settings.placements = std::span{&transform, 1u};
     settings.uv_indices = uv_ids;
     settings.face_varying_linear = "all";
@@ -187,7 +205,11 @@ void test_parallel_windows() {
     check(tessellate_catmull_clark(mesh, settings, a, x, error), "serial mesh failed");
     settings.parallel_faces = true;
     check(tessellate_catmull_clark(mesh, settings, b, y, error), "parallel mesh failed");
-    check(x.max_edge_rate > 8 && x.varying_rate_faces && x.faces == faces.size() &&
+    if (clip) {
+        check(x.outside_faces && x.outside_faces < x.faces &&
+              x.outside_faces == y.outside_faces, "parallel view classification");
+    }
+    check((clip || x.max_edge_rate > 8) && x.varying_rate_faces && x.faces == faces.size() &&
           x.meshes == y.meshes && x.faces == y.faces && x.triangles == y.triangles &&
           x.max_edge_rate == y.max_edge_rate && x.varying_rate_faces == y.varying_rate_faces,
           "lost adaptive edge rates");
@@ -202,7 +224,201 @@ void test_parallel_windows() {
           a.corner_uvs == b.corner_uvs, "parallel mesh changed ordered output");
 }
 
+#ifdef PSYCLES_HAS_PTEX
+void test_displaced_patches() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = std::filesystem::temp_directory_path() /
+        ("psycles-adaptive-" + std::to_string(stamp) + ".ptx");
+    struct Cleanup {
+        std::filesystem::path name;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove(name, ec); }
+    } cleanup{file};
+
+    // Differing tile resolutions and discontinuous values. G/B are sentinels
+    // for an accidental color conversion or averaging instead of raw R.
+    Ptex::String error;
+    Ptex::PtexPtr<Ptex::PtexWriter> writer{Ptex::PtexWriter::open(
+        file.string().c_str(), Ptex::mt_quad, Ptex::dt_uint8, 3, -1, 6, error, true)};
+    check(writer != nullptr, "Ptex test writer");
+    for (int tile = 0; tile < 6; ++tile) {
+        const auto log = static_cast<std::int8_t>(tile == 0 ? 6 : 3);
+        const int n = 1 << log;
+        std::vector<unsigned char> rgb;
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const auto r = tile == 1 ? 128 : (tile == 0 ? (255 * i / (n-1)) : 12 * tile);
+                rgb.insert(rgb.end(), {static_cast<unsigned char>(r), 17, 239});
+            }
+        }
+        check(writer->writeFace(tile, Ptex::FaceInfo{Ptex::Res{log, log}}, rgb.data()),
+              "Ptex test face");
+    }
+    check(writer->close(error), "Ptex test close");
+    writer.reset();
+
+    Cage cage;
+    cage.faces = {2, 0, 5, 3, 4, 1};
+    auto mesh = cage.mesh();
+    mesh.displacement.enabled = true;
+    mesh.displacement.amount = .08f;
+    mesh.displacement.multiply_terms.push_back({file});
+    mesh.subdiv_level = 1;
+    Mat4f near_xf, far_xf;
+    near_xf.elements[14] = -10.f;
+    far_xf.elements[14] = -45.f;
+    far_xf.elements[0] = 14.f;
+    AdaptiveSubdivision s;
+    s.view = {Mat4f{}, 140.f, .001f, .7f};
+    s.pixel_error = 1.f;
+    s.uv_indices = cage.uv_ids;
+    s.face_varying_linear = "all";
+    s.placements = std::span{&near_xf, 1u};
+    const auto nearby = evaluate(mesh, s);
+    const std::array both{near_xf, far_xf};
+    s.placements = both;
+    const auto combined = evaluate(mesh, s);
+    check(combined.positions.size() > nearby.positions.size(), "magnified distant instance ignored");
+    const std::array reversed{far_xf, near_xf};
+    s.placements = reversed;
+    const auto other = evaluate(mesh, s);
+    check(combined.positions == other.positions &&
+          combined.face_vertex_indices == other.face_vertex_indices, "placement order changed tessellation");
+
+    const std::array<Vec3f,4> quad{{{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}}};
+    const std::array count{4};
+    const std::array indices{0,1,2,3};
+    std::array tile{1u};
+    CatmullClarkInput plane;
+    plane.positions = quad;
+    plane.face_vertex_counts = count;
+    plane.face_vertex_indices = indices;
+    plane.face_ptex_ids = tile;
+    plane.displacement = mesh.displacement;
+    plane.subdiv_level = 2;
+    s.uv_indices = {};
+    s.placements = std::span{&near_xf, 1u};
+    const auto grey = evaluate(plane, s, false);
+    for (const auto p : grey.positions) {
+        check(std::abs(p.z - .08f*(2.f*128.f/255.f-1.f)) < 1.e-6f, "raw centered Ptex displacement");
+    }
+    tile[0] = 0;
+    const auto ramp = evaluate(plane, s, false);
+    check(ramp.positions.size() > grey.positions.size(), "no response to texture detail");
+    auto border = near_xf;
+    border.elements[12] = 6.01f;
+    auto gate = s;
+    gate.placements = std::span{&border, 1u};
+    gate.outside_rate = 1 << plane.subdiv_level;
+    gate.view.tan_x = gate.view.tan_y = .5f;
+    check(evaluate(plane, gate, false).positions.size() > grey.positions.size(),
+          "displacement not included in gate");
+    border.elements[12] = 6.25f;
+    const auto outside = evaluate(plane, gate, false);
+    check(outside.positions.size() == grey.positions.size(), "offscreen displaced rate");
+    check(std::abs(outside.positions.front().z) > .07f, "offscreen displacement dropped");
+    for (std::size_t c = 0; c < ramp.face_vertex_indices.size(); ++c) {
+        const auto p = ramp.positions[ramp.face_vertex_indices[c]];
+        const auto uv = ramp.corner_parameters[c];
+        if (uv.x < .0001f) { check(std::abs(p.z + .08f) < 1.e-6f, "ramp u0"); }
+        if (uv.x > .9999f) { check(std::abs(p.z - .08f) < 1.e-6f, "ramp u1"); }
+        if (std::abs(uv.x-.5f) < .2f && std::abs(uv.y-.5f) < .2f) {
+            check(ramp.corner_normals[c].x < -.04f, "displaced normal unchanged");
+        }
+    }
+    plane.transpose_ptex_uvs = true;
+    plane.is_left_handed = true;
+    const auto flip = evaluate(plane, s, false);
+    for (std::size_t c = 0; c < flip.face_vertex_indices.size(); ++c) {
+        const auto p = flip.positions[flip.face_vertex_indices[c]];
+        const auto uv = flip.corner_parameters[c];
+        if (uv.y < .0001f) { check(std::abs(p.z - .08f) < 1.e-6f, "left handed v0"); }
+        if (uv.y > .9999f) { check(std::abs(p.z + .08f) < 1.e-6f, "left handed v1"); }
+    }
+    tile[0] = 6;
+    std::string why;
+    CatmullClarkOutput bad;
+    AdaptiveSubdivisionStats stats;
+    check(!tessellate_catmull_clark(plane, s, bad, stats, why) && !why.empty(),
+          "out-of-range Ptex face silently ignored");
+    std::cout << "Ptex displaced patches passed. Nearest-only vs all "
+              << nearby.face_vertex_counts.size() << '/' << combined.face_vertex_counts.size() << '\n';
+}
+#endif
+
+void test_gate_and_instances() {
+    Cage cage;
+    const auto mesh = cage.mesh();
+    Mat4f front, side, behind;
+    front.elements[14] = -15.f;
+    side.elements[12] = 40.f;
+    side.elements[14] = -3.f;
+    side.elements[0] = -8.f;
+    behind.elements[14] = 4.f;
+    AdaptiveSubdivision s;
+    s.view = {Mat4f{}, 600.f, .001f, .7f, .6f, .4f};
+    s.uv_indices = cage.uv_ids;
+    s.face_varying_linear = "all";
+    s.pixel_error = .2f;
+    s.outside_rate = 1;
+    s.placements = std::span{&front, 1u};
+    const auto a = evaluate(mesh, s);
+    const std::array both{side, front};
+    s.placements = both;
+    const auto b = evaluate(mesh, s);
+    check(a.positions == b.positions && a.face_vertex_indices == b.face_vertex_indices,
+          "a magnified off-camera instance raised the visible rate");
+    const std::array hidden{side, behind};
+    s.placements = hidden;
+    s.outside_rate = 2;
+    const auto regular = evaluate(mesh, s);
+    check(regular.face_source_indices.size() == 48u, "lost outside geometry or its regular rate");
+    s.minimum_rate = 4;
+    check(evaluate(mesh, s).face_source_indices.size() == 192u, "artist minimum lost");
+    s.minimum_rate = 1;
+    s.outside_rate = 0;
+    check(evaluate(mesh, s).positions.size() > regular.positions.size(), "full adaptive override ignored");
+
+    // At the film edge the control hull or a lens origin may reach the
+    // frame even when the center of the limit patch is offscreen.
+    Mat4f border;
+    border.elements[14] = -5.f;
+    border.elements[12] = 4.5f;
+    s.placements = std::span{&border, 1u};
+    s.outside_rate = 1;
+    check(evaluate(mesh, s).positions.size() > 8u, "gate sliced a straddling patch");
+    border.elements[12] = 4.7f;
+    check(evaluate(mesh, s).positions.size() == 8u, "outside side plane ignored");
+    s.view.lens_radius = .25f;
+    check(evaluate(mesh, s).positions.size() > 8u, "lens radius ignored");
+
+    // A small triangular patch needs no extra center fan. Its edges and
+    // normals still come from the Catmull-Clark limit surface.
+    const std::array<Vec3f,4> points{{{0,0,1},{0,1,0},{1,0,0},{0,0,0}}};
+    const std::array counts{3,3,3,3};
+    const std::array ids{0,1,2, 0,2,3, 0,3,1, 1,3,2};
+    const std::array faces{0u,1u,2u,3u};
+    CatmullClarkInput tri;
+    tri.positions = points;
+    tri.face_vertex_counts = counts;
+    tri.face_vertex_indices = ids;
+    tri.face_ptex_ids = faces;
+    s.uv_indices = {};
+    s.outside_rate = 0;
+    s.placements = std::span{&front, 1u};
+    front.elements[14] = -20000.f;
+    const auto tetra = evaluate(tri, s);
+    check(tetra.positions.size() == 4 && tetra.face_source_indices.size() == 4, "extra triangle fan");
+    check(tetra.positions[0] != points[0], "returned a control point instead of a limit point");
+    front.elements[14] = -2.f;
+    check(evaluate(tri, s).positions.size() > 4u, "near triangles never refined");
+}
+
 void test() {
+    test_gate_and_instances();
+    test_parallel_windows(true);
+#ifdef PSYCLES_HAS_PTEX
+    test_displaced_patches();
+#endif
     test_inflected_edge();
     test_parallel_windows();
     Cage cage;

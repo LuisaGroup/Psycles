@@ -1,4 +1,5 @@
 #include <psycles/luisa/device_execution.h>
+#include "caustics/sppm.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "curve_ribbon_component.h"
@@ -250,27 +251,17 @@ template<bool UseByteBuffer>
          UInt pass_kind,
          UInt channels,
          Float exposure) noexcept {
-        set_block_size(256u);
-        constexpr auto block_size = 256u;
-        // Stage each thread's resolved float4 in shared memory, then write it
-        // back as 256-wide channel planes. This converts the per-thread
-        // strided AoS stores into fully coalesced 128-byte warp stores.
-        // 256 * 4 floats = 4 KiB of shared memory (no occupancy impact).
+        constexpr auto block_size = FilmPassAccessorGpu::resolve_block_size;
+        set_block_size(block_size);
         luisa::compute::Shared<float> stage_out{block_size * 3u};
         const auto tx = luisa::compute::thread_x();
         const auto grid_stride = luisa::compute::dispatch_size_x();
-        // Block-uniform predicates: block index, grid extent, channel count
-        // and element count are identical for every thread of the block.
-        // Luisa's entry bounds guard exits threads with
-        // dispatch_x() >= dispatch_size_x() before the kernel body, so a
-        // partial block can have fewer than `block_size` live threads; only
-        // blocks whose threads are all alive may enter sync_block().
-        const Bool block_all_alive =
-            (luisa::compute::block_x() * block_size + block_size) <= grid_stride;
         UInt block_base = luisa::compute::block_x() * block_size;
-        // Grid-stride loop over blocks so a 1D dispatch clamped to
-        // 65,535 * 256 threads still resolves every pixel.
-        $while (block_base < count) {
+        // Grid-stride loop over full blocks so a 1D dispatch clamped to
+        // 65,535 * 256 threads still resolves every pixel while keeping every
+        // lane in the workgroup alive for sync_block() on all execution models.
+        UInt remaining = select(0u, count - block_base, block_base < count);
+        $while (remaining > 0u) {
           const auto local = block_base + tx;
 
           auto value = def(make_float4(0.0f));
@@ -389,17 +380,18 @@ template<bool UseByteBuffer>
             };
           };
 
-          // Stage 3-channel (RGB) outputs through shared memory so each warp
-          // emits 3 coalesced 128-byte stores instead of uncoalesced 96-bit AoS
-          // writes (gcd(3, 32) == 1 -> zero bank conflicts). 4-channel passes
-          // keep direct 16-byte-aligned 128-bit stores, avoiding 4-way SMEM
-          // bank conflicts and barrier overhead.
-          $if (block_all_alive & (channels == 3u) &
-               ((block_base + block_size) <= count)) {
+          // Transpose complete RGB blocks into coalesced stores. Keep the
+          // barrier outside conditional control flow on all execution models.
+          // 4-channel ByteBuffer passes keep direct 16-byte-aligned 128-bit
+          // stores (STG.128), avoiding 4-way SMEM bank conflicts.
+          const Bool transpose = (channels == 3u) & (remaining >= block_size);
+          $if (transpose) {
             stage_out.write(tx * 3u + 0u, value.x);
             stage_out.write(tx * 3u + 1u, value.y);
             stage_out.write(tx * 3u + 2u, value.z);
-            luisa::compute::sync_block();
+          };
+          luisa::compute::sync_block();
+          $if (transpose) {
             if constexpr (UseByteBuffer) {
               resolved_out.write(
                   (block_base * 3u + 0u * block_size + tx) * 4u,
@@ -420,15 +412,10 @@ template<bool UseByteBuffer>
               resolved_out.write(
                   block_base * 3u + 2u * block_size + tx,
                   stage_out.read(2u * block_size + tx));
-            };
-            // Keep the next grid-stride iteration from overwriting stage_out
-            // before every warp has finished reading it.
-            $if (count - block_base > grid_stride) {
-              luisa::compute::sync_block();
-            };
+            }
           } $else {
             // Partial tail blocks and 1-channel / arbitrary-channel passes keep
-            // the direct scalar stores.
+            // the direct scalar stores (128-bit float4 for 4-channel ByteBuffer).
             $if (local < count) {
               if constexpr (UseByteBuffer) {
                 $if (channels == 4u) {
@@ -484,9 +471,12 @@ template<bool UseByteBuffer>
             };
           };
 
-          // Compare the remaining distance before adding to avoid wraparound.
-          $if (count - block_base <= grid_stride) { $break; };
+          // Advance without an early $break so every lane in the block stays
+          // converged at both the transpose barrier and this WAR barrier.
+          const Bool has_next = remaining > grid_stride;
           block_base += grid_stride;
+          remaining = select(0u, remaining - grid_stride, has_next);
+          luisa::compute::sync_block();
         };
       };
   return resolve_kernel;
@@ -990,6 +980,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
 
     struct PassChunkPlan {
       const PassRequest *pass{};
+      const Buffer<luisa::float4> *source_film{};
+      PassKind resolved_kind{PassKind::combined};
       std::uint32_t channels{};
       std::size_t element_count{};
       std::size_t chunk_pixels{};
@@ -1006,6 +998,15 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
     bool any_multi_chunk = false;
     for (const auto *pass : supported_passes) {
       const auto channels = pass_channels(*pass);
+      const bool volume_caustic = pass->kind == PassKind::sppm_volume_caustic;
+      const bool caustic =
+          pass->kind == PassKind::sppm_caustic || volume_caustic;
+      const auto *caustic_film =
+          caustic && _sppm ? _sppm->radiance(volume_caustic) : nullptr;
+      if (caustic && !caustic_film) {
+        output.end(true);
+        return false;
+      }
       const auto channel_count = static_cast<std::size_t>(channels);
       const auto element_count = count * channel_count;
       const auto whole_chunk_pixels = staging_floats / channel_count;
@@ -1023,6 +1024,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       max_element_count = std::max(max_element_count, element_count);
       plans.emplace_back(PassChunkPlan{
           .pass = pass,
+          .source_film = caustic ? caustic_film : &_combined,
+          .resolved_kind = caustic ? PassKind::combined : pass->kind,
           .channels = channels,
           .element_count = element_count,
           .chunk_pixels = chunk_pixels,
@@ -1074,7 +1077,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       luisa::compute::CommandList command_list;
       command_list
           << accessor->resolve_pass(
-                 _combined,
+                 *plan.source_film,
                  _normal,
                  _albedo,
                  _light_passes,
@@ -1083,10 +1086,10 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                  staging_view,
                  static_cast<std::uint32_t>(first),
                  static_cast<std::uint32_t>(n),
-                 static_cast<std::uint32_t>(plan.pass->kind),
+                 static_cast<std::uint32_t>(plan.resolved_kind),
                  plan.channels,
                  exposure)
-                 .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads))
+                 .dispatch(accessor->resolve_dispatch_size(n))
           << staging_view.copy_to(luisa::span{
                  host_buffer.data() + first * channel_count,
                  floats});
@@ -1204,6 +1207,13 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       continue;
     }
     const auto channels = pass_channels(pass);
+    const bool volume_caustic = pass.kind == PassKind::sppm_volume_caustic;
+    const bool caustic = pass.kind == PassKind::sppm_caustic || volume_caustic;
+    const auto *caustic_film = caustic && _sppm ? _sppm->radiance(volume_caustic) : nullptr;
+    if (caustic && !caustic_film) {
+      output.end(true);
+      return false;
+    }
     const auto element_count = count * static_cast<std::size_t>(channels);
     _resolved_pass_host.resize(element_count);
     const auto chunk_pixels = _resolved_pass_staging.size() / channels;
@@ -1211,6 +1221,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       output.end(true);
       return false;
     }
+    const auto &source_film = caustic ? *caustic_film : _combined;
+    const auto resolved_kind = caustic ? PassKind::combined : pass.kind;
     bool downloaded_via_dstorage = false;
     if (want_dstorage_download && count > 0u) {
       // Plan 3 D1 (opt-in): use double-buffered DStorage download ring across
@@ -1240,7 +1252,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
             const auto slot_view =
                 _resolved_pass_staging.view(slot * half_floats, floats);
             _stream << accessor->resolve_pass(
-                           _combined,
+                           source_film,
                            _normal,
                            _albedo,
                            _light_passes,
@@ -1249,10 +1261,10 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                            slot_view,
                            static_cast<std::uint32_t>(first),
                            static_cast<std::uint32_t>(n),
-                           static_cast<std::uint32_t>(pass.kind),
+                           static_cast<std::uint32_t>(resolved_kind),
                            channels,
                            exposure)
-                           .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads));
+                           .dispatch(accessor->resolve_dispatch_size(n));
             if (!ring.enqueue_chunk(
                     _stream, slot_view, floats,
                     _resolved_pass_host.data() + first * channels)) {
@@ -1269,7 +1281,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto floats = count * channels;
         const auto view = _resolved_pass_staging.view(0u, floats);
         _stream << accessor->resolve_pass(
-                       _combined,
+                       source_film,
                        _normal,
                        _albedo,
                        _light_passes,
@@ -1278,10 +1290,10 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        view,
                        0u,
                        static_cast<std::uint32_t>(count),
-                       static_cast<std::uint32_t>(pass.kind),
+                       static_cast<std::uint32_t>(resolved_kind),
                        channels,
                        exposure)
-                       .dispatch(std::min<std::size_t>(count, max_1d_dispatch_threads));
+                       .dispatch(accessor->resolve_dispatch_size(count));
         downloaded_via_dstorage =
             _scene->dstorage_runtime->download_buffer_floats(
                 _stream, view, floats,
@@ -1293,7 +1305,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto n = std::min<std::size_t>(chunk_pixels, count - first);
         const auto floats = n * channels;
         _stream << accessor->resolve_pass(
-                       _combined,
+                       source_film,
                        _normal,
                        _albedo,
                        _light_passes,
@@ -1302,10 +1314,10 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                        _resolved_pass_staging,
                        static_cast<std::uint32_t>(first),
                        static_cast<std::uint32_t>(n),
-                       static_cast<std::uint32_t>(pass.kind),
+                       static_cast<std::uint32_t>(resolved_kind),
                        channels,
                        exposure)
-                       .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads))
+                       .dispatch(accessor->resolve_dispatch_size(n))
                 << _resolved_pass_staging.view(0u, floats)
                        .copy_to(luisa::span{_resolved_pass_host.data() + first * channels, floats})
                 << synchronize();
@@ -1391,11 +1403,69 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _scene->device.impl()->query("timeline_mark:sobol_ready"));
   }
   LUISA_ASSERT(_integrator != nullptr, "RenderSession requires an IntegratorInstance.");
+  if (_kernel_signature.nee_ris_enabled && !_nee_ris_initialized_for_film) {
+    _kernel_parameters.nee_ris_max_candidates =
+        _configured_nee_ris_max_candidates;
+    const auto max_m = std::max(_kernel_parameters.nee_ris_max_candidates, 1u);
+    const auto slots = nee_ris_slot_count(
+        _settings.full_extent.width, _settings.full_extent.height);
+    if (!_kernel_signature.nee_ris_adaptive || samples.total < 8u) {
+      const luisa::uint fixed_m =
+          !_kernel_signature.nee_ris_adaptive ? max_m : 1u;
+      std::vector<luisa::uint> init_m(slots, fixed_m);
+      if (_nee_ris_tile_m.size() >= slots) {
+        _stream << _nee_ris_tile_m.view(0u, slots).copy_from(init_m.data())
+                << synchronize();
+      }
+      _nee_ris_probe_spp = 0u;
+      _nee_ris_table_frozen = true;
+      _kernel_parameters.nee_ris_probe_active = 0u;
+    } else {
+      _nee_ris_probe_spp = (samples.total >= 16u) ? 4u : 2u;
+      std::vector<luisa::uint> init_m(slots, max_m);
+      std::vector<luisa::uint> zero_stats(slots * kNeeRisStatStride, 0u);
+      if (_nee_ris_tile_m.size() >= slots) {
+        _stream << _nee_ris_tile_m.view(0u, slots).copy_from(init_m.data());
+      }
+      if (_nee_ris_tile_stats.size() >= zero_stats.size()) {
+        _stream << _nee_ris_tile_stats.view(0u, zero_stats.size())
+                       .copy_from(zero_stats.data());
+      }
+      _stream << synchronize();
+      _nee_ris_table_frozen = false;
+      _kernel_parameters.nee_ris_probe_active = 1u;
+    }
+    _nee_ris_initialized_for_film = true;
+  }
   auto batches = _integrator->plan_sample_batches(
       static_cast<std::uint32_t>(sample_begin), samples.count,
       _rendered_samples, samples.total, _volume_guiding_filter != nullptr);
   if (batches.empty()) {
     return false;
+  }
+  if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
+      !_nee_ris_table_frozen && _nee_ris_probe_spp > _rendered_samples) {
+    std::vector<SampleDispatchMilestone> split_batches;
+    split_batches.reserve(batches.size() + 1u);
+    std::uint32_t cursor = _rendered_samples;
+    for (const auto &b : batches) {
+      const std::uint32_t after = cursor + b.count;
+      if (cursor < _nee_ris_probe_spp && after > _nee_ris_probe_spp) {
+        const std::uint32_t head = _nee_ris_probe_spp - cursor;
+        split_batches.push_back(SampleDispatchMilestone{
+            .first = b.first,
+            .count = head,
+            .filter_volume_guiding = false});
+        split_batches.push_back(SampleDispatchMilestone{
+            .first = b.first + head,
+            .count = b.count - head,
+            .filter_volume_guiding = b.filter_volume_guiding});
+      } else {
+        split_batches.push_back(b);
+      }
+      cursor = after;
+    }
+    batches = std::move(split_batches);
   }
   // Use the whole render's sampling density, independent of the batch and
   // tile schedule. Never accumulate the scale across progressive calls.
@@ -1444,26 +1514,30 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       static constexpr std::array<luisa::uint, CurveRibbonProbe::audit_word_count> zero{};
       _stream << _scene->curve_profile->copy_from(zero.data());
     }
-    _render_executor.dispatch(
-        _stream,
-        PathKernelDispatch{
-            .combined = _combined.view(0u, total_pixels),
-            .normal = _normal.view(),
-            .albedo = _albedo.view(),
-            .light_passes = _light_passes.view(0u, light_count),
-            .sample_count = _sample_count.view(0u, total_pixels),
-            .volume_guiding_raw = _volume_guiding_raw.view(),
-            .volume_guiding_denoised = _volume_guiding_denoised.view(),
-            .path_trace = _path_trace.view(),
-            .diagnostic_aovs = _diagnostic_aovs.view(
-                0u, _allocated_diagnostic_aov_slots),
-            .sample_first = batch.first,
-            .samples = batch.count,
-            .filter_table = _pixel_filter_table.view(),
-            .parameters = _kernel_parameters,
-            .width = _window.width,
-            .height = _window.height,
-            .pixel_count = static_cast<std::uint32_t>(total_pixels)});
+    const PathKernelDispatch dispatch{
+        .combined = _combined.view(0u, total_pixels),
+        .normal = _normal.view(),
+        .albedo = _albedo.view(),
+        .light_passes = _light_passes.view(0u, light_count),
+        .sample_count = _sample_count.view(0u, total_pixels),
+        .volume_guiding_raw = _volume_guiding_raw.view(),
+        .volume_guiding_denoised = _volume_guiding_denoised.view(),
+        .path_trace = _path_trace.view(),
+        .diagnostic_aovs = _diagnostic_aovs.view(
+            0u, _allocated_diagnostic_aov_slots),
+        .sample_first = batch.first,
+        .samples = batch.count,
+        .filter_table = _pixel_filter_table.view(),
+        .parameters = _kernel_parameters,
+        .width = _window.width,
+        .height = _window.height,
+        .pixel_count = static_cast<std::uint32_t>(total_pixels)};
+    if (_sppm) {
+      _sppm->render(_render_executor, _stream, dispatch,
+                    _rendered_samples == 0u && batch.first == sample_begin);
+    } else {
+      _render_executor.dispatch(_stream, dispatch);
+    }
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }
@@ -1484,6 +1558,43 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     }
     batch_counts_log.push_back(batch.count);
     _rendered_samples += batch.count;
+    if (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
+        !_nee_ris_table_frozen && _rendered_samples >= _nee_ris_probe_spp) {
+      const auto slots = nee_ris_slot_count(
+          _settings.full_extent.width, _settings.full_extent.height);
+      if (_rendered_samples < samples.total &&
+          _nee_ris_tile_stats.size() >= slots * kNeeRisStatStride &&
+          _nee_ris_tile_m.size() >= slots) {
+        std::vector<luisa::uint> stats_host(slots * kNeeRisStatStride);
+        _stream << _nee_ris_tile_stats.view(0u, stats_host.size())
+                       .copy_to(stats_host.data())
+                << synchronize();
+        std::vector<luisa::uint> next_tile_m;
+        const auto summary = compute_adaptive_nee_ris_tiles(
+            stats_host, _settings.full_extent.width, _settings.full_extent.height,
+            _nee_ris_probe_spp, _kernel_parameters.nee_ris_max_candidates,
+            next_tile_m);
+        _stream << _nee_ris_tile_m.view(0u, next_tile_m.size())
+                       .copy_from(next_tile_m.data())
+                << synchronize();
+        LUISA_INFO("PSYCLES_NEE_RIS_TILES_JSON={}",
+                   format_nee_ris_tiles_json(summary));
+        if (summary.active_primary == 0u && summary.active_indirect == 0u) {
+          _kernel_parameters.nee_ris_max_candidates = 1u;
+          if (!_sppm && (samples.total - _rendered_samples) >= 64u) {
+            auto lean_sig = _kernel_signature;
+            lean_sig.nee_ris_enabled = false;
+            lean_sig.nee_ris_adaptive = false;
+            initialize_executor(lean_sig, std::max<std::size_t>(total_pixels, 1u),
+                                /*clear_film_on_build=*/false,
+                                /*skip_vt_preflight=*/true);
+            _kernel_signature = lean_sig;
+          }
+        }
+      }
+      _kernel_parameters.nee_ris_probe_active = 0u;
+      _nee_ris_table_frozen = true;
+    }
     if (batch.filter_volume_guiding) {
       _volume_guiding_filter->dispatch(
           _stream, _volume_guiding_raw, _sample_count,

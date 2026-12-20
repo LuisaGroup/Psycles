@@ -1,8 +1,11 @@
 #include <psycles/luisa/device_execution.h>
 #include "path_light_links.h"
 #include "cycles_light_visibility.h"
+#include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include "path_kernel_builder.h"
+#include "path_kernel_volume_boundary.h"
+#include "caustics/sppm.h"
 #include "path_kernel_caustics_manifold.h"
 #include "path_kernel_coro_transitions.h"
 #include "path_kernel_cycles_svm_surface_scatter.h"
@@ -23,6 +26,7 @@
 #include <psycles/luisa/cycles_volume_boundary.h>
 #include <psycles/sampling/light_distribution.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <optional>
@@ -350,12 +354,21 @@ void emit_per_sample_path_program(
 // test. Unlinked lights retain the normal continuation and NEE paths.
 static void prepare_linked_direction(DirectLightingContext &lighting,
                                      PathBounceRandomState &random,
-                                     Bool has_continuous_lobe) noexcept {
+                                     Bool has_continuous_lobe,
+                                     const Float3 *override_bsdf_xi = nullptr) noexcept {
   auto &sample = lighting.bounce.sample;
   const auto &config = sample.invocation.config;
   const auto &scene = *config.scene;
-  auto &linked = lighting.linked.emplace(
-      config.spectrum.get(), scene.has_dispersive_materials);
+  auto &linked = lighting.linked
+      ? *lighting.linked
+      : lighting.linked.emplace(config.spectrum.get(),
+                                scene.has_dispersive_materials);
+  linked.active = false;
+  linked.sample_bsdf = false;
+  linked.candidate_probability = 1.0f;
+  linked.keep_probability = 1.0f;
+  linked.valid = false;
+  linked.use_delta = false;
   const auto &selected = random.selected_light;
   using Emitter = sampling::LightDistributionEmitterKind;
   if (scene.light_count != 0u) {
@@ -375,7 +388,8 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
     };
   }
   $if(linked.active) {
-    const auto xi = sample.surface_bsdf_sample();
+    const auto xi = override_bsdf_xi != nullptr ? *override_bsdf_xi
+                                                : sample.surface_bsdf_sample();
     const auto bs = lighting.shading.sample(
         sample.invocation, lighting.surface.surface_tag,
         lighting.surface.point, xi.z, xi.xy(),
@@ -433,6 +447,9 @@ DirectLightTransportState emit_direct_light_nee(
     sample_lighting |= (lighting.shading.cycles_surface_runtime_flags &
                         cycles_closure::runtime_bsdf) != 0u;
   }
+  const bool use_nee_ris = config.nee_ris_table.enabled() &&
+                           !config.caustics_active() &&
+                           !config.path_trace_enabled;
   bounce_random.with_active_state(
       sample, sample_lighting, [&](PathBounceRandomState &random) {
         bounce.random_state = &random;
@@ -442,16 +459,6 @@ DirectLightTransportState emit_direct_light_nee(
           lighting.opaque_upper_hemisphere_only = guard.valid;
           lighting.opaque_upper_hemisphere_normal = guard.normal;
         }
-        if (config.use_light_tree) {
-          random.selected_light = config.light_tree.surface_sample(
-              random.light_sample.z, lighting.surface.hit_position,
-              lighting.shading.shading_normal, 0.0f,
-              (lighting.shading.cycles_surface_runtime_flags &
-               cycles_closure::runtime_bsdf_has_transmission) != 0u);
-        }
-        if (config.scene->has_shadow_links) {
-          prepare_linked_direction(lighting, random, has_evaluable_bsdf);
-        }
         auto direct_light = DirectLightSampleState::empty(config.spectrum.get());
         std::vector<std::unique_ptr<DirectLightProvider>> light_providers;
         light_providers.reserve(direct_lighting.size());
@@ -459,6 +466,9 @@ DirectLightTransportState emit_direct_light_nee(
           light_providers.emplace_back(
               component->make_light_provider(lighting, direct_light));
         }
+        const auto run_single_candidate = [&](DirectLightTransportState &cand_transport,
+                                              bool count_shadow_bump,
+                                              Float *out_ris_y = nullptr) noexcept {
         for (const auto &provider : light_providers) {
           provider->sample();
         }
@@ -479,7 +489,42 @@ DirectLightTransportState emit_direct_light_nee(
               *config.scene, direct_light.light_object);
         }
 
-        if (allow_caustics && config.caustics_active()) {
+        Bool cand_photon_conn = false;
+        Float cand_shadow_mis = 1.0f;
+        if (allow_caustics && config.photon_map) {
+          $if(direct_light.valid &
+              (direct_light.emitter_kind == static_cast<unsigned>(
+                  sampling::LightDistributionEmitterKind::analytic_light))) {
+            const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
+            const auto marked = (l.flags & light_flag_caustics) != 0u;
+            cand_photon_conn =
+                (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
+            // A light sample from the caster after scattering at the
+            // visible point is also covered by light-side transport.
+        const auto parent = (sample.path_flags &
+                             (cycles_path_state::flag_caustic_receiver_parent |
+                              cycles_path_state::flag_caustic_caster_chain)) != 0u;
+            const auto flags = lighting.surface.cycles_object_flags
+                ? *lighting.surface.cycles_object_flags
+                : config.scene->cycles_svm->objects->object_flag_buffer
+                      ->read(lighting.surface.cycles_object_index);
+            const auto caster = (flags & unsigned(
+                compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+        // Exclude the light-side lobes only. A mixed diffuse layer on
+        // the same caster must retain its ordinary NEE contribution.
+        $if(cand_photon_conn & parent & caster) {
+          direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
+                                       cycles_svm::shader_exclude_transmit;
+          if (lighting.linked) {
+            direct_light.valid &= !lighting.linked->use_delta;
+          }
+        };
+          };
+          if (out_ris_y == nullptr) {
+            cand_transport.photon_connection = cand_photon_conn;
+          }
+        }
+        if (!use_nee_ris && allow_caustics && config.caustics_active()) {
           $if(direct_light.valid &
               (direct_light.emitter_kind ==
                static_cast<std::uint32_t>(
@@ -693,8 +738,19 @@ DirectLightTransportState emit_direct_light_nee(
                          .diffuse = evaluation.diffuse_f,
                          .glossy = evaluation.glossy_f});
           }
-          const auto mis_weight =
-              select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          if (config.scene->needs_shadow_mis()) {
+            // Ordinary cutouts and volume boundaries retain MIS. Delay it
+            // until we know whether this connection has a forward proposal.
+            // Never divide by the weight after roulette or underflow.
+            cand_shadow_mis = mis_weight;
+            if (out_ris_y == nullptr) {
+              cand_transport.shadow_mis_weight = cand_shadow_mis;
+            }
+            mis_weight = 1.f;
+          }
+          Float ris_w_norm = 0.0f;
+          Bool ris_cand_valid = false;
           if (config.is_spectral()) {
             const auto &spec = sample.spectrum();
             const auto eval_spec = sample.spectrum_from_eval(
@@ -718,19 +774,26 @@ DirectLightTransportState emit_direct_light_nee(
               direct_light_trace->record_weighted_bsdf(bounce, trace_w);
             }
             $if(any_nonzero(weighted_bsdf_spec)) {
-              if (prof != nullptr) {
-                prof->bump(MegakernelStageProfileState::count_shadow_traces);
+              if (out_ris_y != nullptr) {
+                ris_cand_valid = true;
+                for (std::uint32_t k = 0u; k < weighted_bsdf_spec.dim(); ++k) {
+                  ris_w_norm += abs(weighted_bsdf_spec.lane(k));
+                }
+              } else {
+                if (count_shadow_bump && prof != nullptr) {
+                  prof->bump(MegakernelStageProfileState::count_shadow_traces);
+                }
+                const auto deferred_light_shader_spec =
+                    spec_select(shader_spec, spec.one(),
+                                direct_light.constant_light_shader);
+                cand_transport.accept(
+                    evaluation, weighted_bsdf_spec, deferred_light_shader_spec,
+                    direct_light.direction, direct_light.target_position,
+                    direct_light.distant, direct_light.light_object,
+                    direct_light.light_primitive, direct_light.shader_flags,
+                    direct_light.constant_light_shader, &sample);
+                cand_transport.light_terminate_sample = random.light_terminate_sample;
               }
-              const auto deferred_light_shader_spec =
-                  spec_select(shader_spec, spec.one(),
-                              direct_light.constant_light_shader);
-              transport.accept(
-                  evaluation, weighted_bsdf_spec, deferred_light_shader_spec,
-                  direct_light.direction, direct_light.target_position,
-                  direct_light.distant, direct_light.light_object,
-                  direct_light.light_primitive, direct_light.shader_flags,
-                  direct_light.constant_light_shader, &sample);
-              transport.light_terminate_sample = random.light_terminate_sample;
             };
           } else {
             const auto constant_emission_factor =
@@ -744,22 +807,283 @@ DirectLightTransportState emit_direct_light_nee(
               direct_light_trace->record_weighted_bsdf(bounce, weighted_bsdf);
             }
             $if(any(weighted_bsdf != 0.0f)) {
-              if (prof != nullptr) {
-                prof->bump(MegakernelStageProfileState::count_shadow_traces);
+              if (out_ris_y != nullptr) {
+                ris_cand_valid = true;
+                ris_w_norm = abs(weighted_bsdf.x) + abs(weighted_bsdf.y) + abs(weighted_bsdf.z);
+              } else {
+                if (count_shadow_bump && prof != nullptr) {
+                  prof->bump(MegakernelStageProfileState::count_shadow_traces);
+                }
+                const auto deferred_light_shader =
+                    select(direct_light.light_shader, make_float3(1.0f),
+                           direct_light.constant_light_shader);
+                cand_transport.accept(
+                    evaluation, weighted_bsdf, deferred_light_shader,
+                    direct_light.direction, direct_light.target_position,
+                    direct_light.distant, direct_light.light_object,
+                    direct_light.light_primitive, direct_light.shader_flags,
+                    direct_light.constant_light_shader);
+                cand_transport.light_terminate_sample = random.light_terminate_sample;
               }
-              const auto deferred_light_shader =
-                  select(direct_light.light_shader, make_float3(1.0f),
-                         direct_light.constant_light_shader);
-              transport.accept(
-                  evaluation, weighted_bsdf, deferred_light_shader,
-                  direct_light.direction, direct_light.target_position,
-                  direct_light.distant, direct_light.light_object,
-                  direct_light.light_primitive, direct_light.shader_flags,
-                  direct_light.constant_light_shader);
-              transport.light_terminate_sample = random.light_terminate_sample;
             };
           }
+          if (out_ris_y != nullptr) {
+            const Float eff_mis =
+                config.scene->needs_shadow_mis()
+                    ? max(cand_shadow_mis, 1.0e-4f)
+                    : Float{1.0f};
+            Float nonconst_scale = 1.0f;
+            $if(ris_cand_valid & !direct_light.constant_light_shader) {
+              $if(direct_light.emitter_kind ==
+                  static_cast<std::uint32_t>(
+                      sampling::LightDistributionEmitterKind::environment)) {
+                Float env_flux = 1.0f;
+                if (config.scene->light_tree_emitter_count > 0u) {
+                  const auto dist_idx = min(
+                      random.selected_light.emitter_id,
+                      std::max(config.scene->light_distribution_count, 1u) - 1u);
+                  const auto map_idx =
+                      config.scene->light_tree_emitter_mapping_buffer->read(dist_idx).x;
+                  const auto emitter =
+                      config.scene->light_tree_emitter_buffer->read(map_idx);
+                  env_flux = 4.0f * max(emitter.bounds_min_energy.w, 1.0e-4f);
+                } else {
+                  env_flux = 4.0f * cycles_sample_mapping::pi *
+                             std::max(config.scene->background_map_weight +
+                                          config.scene->background_guided_sun_weight,
+                                      0.25f);
+                }
+                nonconst_scale =
+                    (direct_light.normalization_pdf /
+                     max(random.selected_light.selection_pdf, 1.0e-20f)) *
+                    env_flux;
+              }
+              $elif(direct_light.emitter_kind ==
+                    static_cast<std::uint32_t>(
+                        sampling::LightDistributionEmitterKind::emissive_triangle)) {
+                if (config.scene->light_tree_emitter_count > 0u &&
+                    config.scene->light_tree_node_count > 0u &&
+                    config.scene->emissive_triangle_count > 0u) {
+                  const auto dist_idx = min(
+                      random.selected_light.emitter_id,
+                      std::max(config.scene->light_distribution_count, 1u) - 1u);
+                  const auto top =
+                      config.scene->light_tree_emitter_mapping_buffer->read(dist_idx);
+                  const auto top_emit =
+                      config.scene->light_tree_emitter_buffer->read(top.x);
+                  const auto top_kind =
+                      (top_emit.identity.y & light_tree_emitter_kind_mask) >>
+                      light_tree_emitter_kind_shift;
+                  const auto tri_idx = min(
+                      direct_light.emitter_index,
+                      std::max(config.scene->emissive_triangle_count, 1u) - 1u);
+                  Float tri_energy = top_emit.bounds_min_energy.w;
+                  $if(top_kind == static_cast<std::uint32_t>(
+                                      LightTreeEmitterKind::mesh_instance)) {
+                    const auto local =
+                        config.scene->light_tree_triangle_emitter_mapping_buffer
+                            ->read(tri_idx);
+                    const auto local_emit =
+                        config.scene->light_tree_emitter_buffer->read(local.x);
+                    const auto root_node =
+                        config.scene->light_tree_node_buffer->read(
+                            top_emit.identity.z);
+                    tri_energy = local_emit.bounds_min_energy.w *
+                                 (top_emit.bounds_min_energy.w /
+                                  max(root_node.bounds_min_energy.w, 1.0e-20f));
+                  };
+                  Float inv_area = 1.0f;
+                  if (config.scene->emissive_triangle_geometry_buffer.has_value()) {
+                    const auto geom =
+                        (*config.scene->emissive_triangle_geometry_buffer)
+                            ->read(tri_idx);
+                    inv_area = 1.0f / max(as<float>(geom.p0_area.w), 1.0e-20f);
+                  } else {
+                    inv_area =
+                        (direct_light.normalization_pdf /
+                         max(random.selected_light.selection_pdf, 1.0e-20f)) *
+                        (max(abs(dot(direct_light.direction,
+                                     direct_light.light_normal)),
+                             1.0e-3f) /
+                         max(direct_light.distance * direct_light.distance,
+                             1.0e-8f));
+                  }
+                  nonconst_scale = clamp(tri_energy * inv_area, 1.0e-3f, 1.0e6f);
+                }
+              };
+            };
+            *out_ris_y = select(
+                0.0f, max(ris_w_norm * eff_mis * nonconst_scale, 1.0e-30f),
+                ris_cand_valid & (ris_w_norm > 0.0f));
+          }
         };
+        };
+
+        const auto run_baseline_single = [&]() noexcept {
+          if (config.use_light_tree) {
+            random.selected_light = config.light_tree.surface_sample(
+                random.light_sample.z, lighting.surface.hit_position,
+                lighting.shading.shading_normal, 0.0f,
+                (lighting.shading.cycles_surface_runtime_flags &
+                 cycles_closure::runtime_bsdf_has_transmission) != 0u);
+          }
+          if (config.scene->has_shadow_links) {
+            prepare_linked_direction(lighting, random, has_evaluable_bsdf);
+          }
+          run_single_candidate(transport, true);
+        };
+        const auto run_streaming_ris = [&](const UInt &tile_m) noexcept {
+          const auto base_light_sample = random.light_sample;
+          const auto base_selected_light = random.selected_light;
+          const auto base_terminate = random.light_terminate_sample;
+          const auto has_transmissive =
+              (lighting.shading.cycles_surface_runtime_flags &
+               cycles_closure::runtime_bsdf_has_transmission) != 0u;
+          const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
+          const Float mf = m.cast<float>();
+          const Float inv_m = 1.0f / mf;
+          Float3 win_light_sample = base_light_sample;
+          Bool win_is_zero = true;
+          Float3 win_xi_linked = make_float3(0.0f);
+          Float y_sum = 0.0f;
+          Float win_y = 0.0f;
+          Float ess_scale = 0.0f;
+          Float ess_s1 = 0.0f;
+          Float ess_s2 = 0.0f;
+          Bool has_win = false;
+
+          $for(ris_i, m) {
+            Float3 cand_light_sample = base_light_sample;
+            $if(ris_i == 0u) {
+              cand_light_sample = base_light_sample;
+              random.light_sample = base_light_sample;
+              if (!config.use_light_tree) {
+                random.selected_light = base_selected_light;
+              }
+            }
+            $else {
+              const auto u_raw = base_light_sample.z +
+                                 ris_i.cast<float>() * inv_m;
+              const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
+              const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
+              const auto hx = cycles_noise::hash_uint3(
+                  sample.rng_hash, sample.sample_index, ris_key);
+              const auto hy = cycles_noise::hash_uint3(
+                  sample.rng_hash, sample.sample_index, ris_key + 1u);
+              const auto ux = (hx >> 8u).cast<float>() * 0x1p-24f;
+              const auto uy = (hy >> 8u).cast<float>() * 0x1p-24f;
+              cand_light_sample = make_float3(ux, uy, uz);
+              random.light_sample = cand_light_sample;
+              if (!config.use_light_tree) {
+                random.selected_light = config.light_distribution_sample(uz);
+              }
+            };
+            if (config.use_light_tree) {
+              random.selected_light = config.light_tree.surface_sample(
+                  random.light_sample.z, lighting.surface.hit_position,
+                  lighting.shading.shading_normal, 0.0f, has_transmissive);
+            }
+            Float3 xi_linked = make_float3(0.0f);
+            if (config.scene->has_shadow_links) {
+              const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
+              const auto lx = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
+              const auto ly = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
+              const auto lz = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
+              xi_linked = make_float3(lx, ly, lz);
+              prepare_linked_direction(lighting, random, has_evaluable_bsdf, &xi_linked);
+            }
+            direct_light = DirectLightSampleState::empty(config.spectrum.get());
+            Float cand_y = 0.0f;
+            run_single_candidate(transport, false, &cand_y);
+
+            const auto h_coin = cycles_noise::hash_uint3(
+                sample.rng_hash, sample.sample_index,
+                sample.cycles_rng_offset * 977u + 900u + ris_i);
+            const auto u_coin = (h_coin >> 8u).cast<float>() * 0x1p-24f;
+            y_sum += cand_y;
+            $if(cand_y > 0.0f) {
+              $if(cand_y > ess_scale) {
+                const auto r = select(0.0f, ess_scale / cand_y, ess_scale > 0.0f);
+                ess_s1 = ess_s1 * r + 1.0f;
+                ess_s2 = ess_s2 * (r * r) + 1.0f;
+                ess_scale = cand_y;
+              }
+              $else {
+                const auto r = cand_y / ess_scale;
+                ess_s1 += r;
+                ess_s2 += r * r;
+              };
+              $if(!has_win | (u_coin * y_sum < cand_y)) {
+                has_win = true;
+                win_y = cand_y;
+                win_light_sample = cand_light_sample;
+                win_is_zero = (ris_i == 0u);
+                if (config.scene->has_shadow_links) {
+                  win_xi_linked = xi_linked;
+                }
+              };
+            };
+          };
+
+          $if(has_win & (win_y > 0.0f) & (y_sum > 0.0f)) {
+            random.light_sample = win_light_sample;
+            if (config.use_light_tree) {
+              random.selected_light = config.light_tree.surface_sample(
+                  random.light_sample.z, lighting.surface.hit_position,
+                  lighting.shading.shading_normal, 0.0f, has_transmissive);
+            } else {
+              $if(win_is_zero) {
+                random.selected_light = base_selected_light;
+              }
+              $else {
+                random.selected_light =
+                    config.light_distribution_sample(win_light_sample.z);
+              };
+            }
+            if (config.scene->has_shadow_links) {
+              prepare_linked_direction(lighting, random, has_evaluable_bsdf, &win_xi_linked);
+            }
+            direct_light = DirectLightSampleState::empty(config.spectrum.get());
+            run_single_candidate(transport, true, nullptr);
+            $if(transport.valid) {
+              const Float ris_weight = y_sum / (mf * win_y);
+              transport.weighted_bsdf *= ris_weight;
+              if (transport.spectral_weighted_bsdf.has_value()) {
+                *transport.spectral_weighted_bsdf *= ris_weight;
+              }
+              transport.light_terminate_sample = base_terminate;
+              $if(sample.invocation.parameters.nee_ris_probe_active != 0u) {
+                const Float ess_norm = clamp(
+                    (ess_s1 * ess_s1) * inv_m / max(ess_s2, 1.0e-30f),
+                    0.0f, 1.0f);
+                config.nee_ris_table.record_eval(
+                    sample.invocation.full_x, sample.invocation.full_y,
+                    sample.path_depth, ess_norm, sample.invocation.parameters);
+              };
+            };
+          };
+          random.light_sample = base_light_sample;
+          random.selected_light = base_selected_light;
+        };
+        if (!use_nee_ris) {
+          run_baseline_single();
+        } else {
+          UInt tile_m = 1u;
+          $if(sample.invocation.parameters.nee_ris_max_candidates > 1u) {
+            tile_m = config.nee_ris_table.read_tile_m(
+                sample.invocation.full_x, sample.invocation.full_y,
+                sample.path_depth, sample.invocation.parameters);
+          };
+          if (config.scene->has_shadow_links) {
+            lighting.linked.emplace(config.spectrum.get(),
+                                    config.scene->has_dispersive_materials);
+            $if(!has_evaluable_bsdf | (tile_m <= 1u)) { run_baseline_single(); }
+            $else { run_streaming_ris(tile_m); };
+          } else {
+            $if(tile_m <= 1u) { run_baseline_single(); }
+            $else { run_streaming_ris(tile_m); };
+          }
+        }
         bounce.random_state = nullptr;
       });
   return transport;
@@ -1203,6 +1527,10 @@ void PathKernelPipeline::emit(
           sample.volume_bounds_bounce = next.bounds_bounce;
           sample.cycles_rng_offset = next.rng_offset;
           const auto commit_volume_continue = [&]() noexcept {
+            cross_coincident_volume_boundaries(
+                scene, *sample.volume.stack, sample.ray,
+                sample.traversal_ray_visibility(),
+                surface.volume_stack_entry.instance_id, bounce.hit->committed_ray_t);
             sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
                                   next.ray_tmin, sample.ray->t_max());
             sample.ray_source_object = surface.traversal_source_object();
@@ -1229,6 +1557,11 @@ void PathKernelPipeline::emit(
 
       const auto emit_nee_closure_eval =
           [&](DirectLightingContext &lighting) noexcept {
+        if (config.photon_map) {
+          // The receiver need not be linked to the emitter. The first
+          // surface illuminated by the light is the specular caster.
+          config.photon_map->gather(lighting);
+        }
         return emit_direct_light_nee(
             lighting, *_impl->bounce_random, _impl->direct_lighting,
             _impl->direct_light_transport.get(),
@@ -1630,6 +1963,10 @@ void PathKernelPipeline::emit(
               _impl->direct_light_transport->emit(
                   bounce, std::move(*direct_light_preparation), cut_policy);
             }
+          } else if (config.photon_map) {
+            // All emitters can be photon-only. In that case the scene has
+            // no direct-light distribution and never schedules an NEE task.
+            config.photon_map->gather(lighting);
           }
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_bsdf_scatter);

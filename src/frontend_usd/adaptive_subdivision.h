@@ -13,6 +13,7 @@ struct SubdivisionView {
     float focal_pixels{};
     float near_clip{};
     float gate_cosine{};
+    float tan_x{}, tan_y{}, lens_radius{};
 };
 
 struct AdaptiveSubdivision {
@@ -26,6 +27,10 @@ struct AdaptiveSubdivision {
     std::string_view face_varying_linear{"cornersPlus1"};
     bool smooth_triangles{};
     bool parallel_faces{};
+    // Segment counts, not logarithmic subdivision levels. Zero disables
+    // the offscreen policy. The minimum is shared by all placements.
+    int outside_rate{};
+    int minimum_rate{1};
 };
 
 struct AdaptiveSubdivisionStats {
@@ -33,6 +38,7 @@ struct AdaptiveSubdivisionStats {
     std::uint64_t faces{};
     std::uint64_t triangles{};
     std::uint64_t varying_rate_faces{};
+    std::uint64_t outside_faces{};
     std::uint32_t max_edge_rate{};
 };
 

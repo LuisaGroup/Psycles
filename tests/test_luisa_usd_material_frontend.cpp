@@ -522,6 +522,29 @@ int main(int argc, char **argv) {
             renderer, *lowered.material, false, {0.1f, 0.1f, 0.1f}, true, SpectrumKind::srgb);
         expect(st_moana.mean_g > st_moana.mean_b * 1.2 && st_moana.mean_g > 0.02,
                "Moana frond PxrDisneyBsdf render should remain greenish and sunlit");
+        // Verify PxrDisneyBsdf sheen=1.0 on dark basalt uses subtle Burley scale without heavy washout.
+        {
+            UsdShaderNetwork rock_no_sheen;
+            rock_no_sheen.material_name = "LavaRockNoSheen";
+            auto &b0 = rock_no_sheen.add_node("B", "PxrDisneyBsdf");
+            b0.inputs["baseColor"].value = Vec3f{0.07f, 0.054f, 0.049f};
+            b0.inputs["roughness"].value = 0.65f;
+            b0.inputs["sheen"].value = 0.0f;
+            rock_no_sheen.surface_output = UsdShaderConnection{"B", "bxdf_out"};
+            const auto r0 = usd_fe.lower(rock_no_sheen);
+            expect(r0.ok(), "LavaRockNoSheen lowering failed");
+            UsdShaderNetwork rock_sheen = rock_no_sheen;
+            rock_sheen.material_name = "LavaRockSheen1";
+            rock_sheen.find_node("B")->inputs["sheen"].value = 1.0f;
+            const auto r1 = usd_fe.lower(rock_sheen);
+            expect(r1.ok(), "LavaRockSheen1 lowering failed");
+            const auto st0 = render_single_object_scene(
+                renderer, *r0.material, false, {0.35f, 0.35f, 0.35f}, false, SpectrumKind::srgb);
+            const auto st1 = render_single_object_scene(
+                renderer, *r1.material, false, {0.35f, 0.35f, 0.35f}, false, SpectrumKind::srgb);
+            expect(st0.mean_lum() > 0.005 && st1.mean_lum() < st0.mean_lum() * 1.35,
+                   "PxrDisneyBsdf sheen=1.0 on dark basalt washed out excessively");
+        }
         std::cout << "[PASS] Moana PxrDisneyBsdf network (" << backend << "): rgb=("
                   << st_moana.mean_r << ", " << st_moana.mean_g << ", " << st_moana.mean_b << ")\n";
     }
@@ -536,6 +559,7 @@ int main(int argc, char **argv) {
         auto &surf = water.add_node("Water", "PxrSurface");
         surf.inputs["diffuseGain"].value = 0.0f;
         surf.inputs["diffuseTransmitColor"].connection = UsdShaderConnection{"CC_dt", "resultRGB"};
+        surf.inputs["diffuseDoubleSided"].value = 1.0f;
         surf.inputs["diffuseTransmitGain"].value = 0.4f;
         surf.inputs["glassIor"].value = 1.33f;
         surf.inputs["glassRoughness"].value = 0.001f;
@@ -544,31 +568,64 @@ int main(int argc, char **argv) {
         water.surface_output = UsdShaderConnection{"Water", "bxdf_out"};
         const auto w_res = usd_fe.lower(water);
         expect(w_res.ok(), "PxrSurface water lowering failed");
-        bool checked_water_base_color = false;
+        bool white_glass = false, translucent = false, fresnel = false, sum = false;
         for (const auto &n : w_res.material->shader.nodes()) {
-            if (n.type == node_type::principled_bsdf) {
-                const auto it = n.inputs.find("BaseColor");
-                expect(it != n.inputs.end() && !it->second.source.has_value() &&
-                           it->second.value.has_value(),
-                       "PxrSurface pure refractive water must bind constant BaseColor rather than diffuseTransmitColor");
-                const auto *c = std::get_if<Vec3f>(&it->second.value->value);
-                expect(c != nullptr &&
-                           std::abs(c->x - 1.0f) < 1.0e-5f &&
-                           std::abs(c->y - 1.0f) < 1.0e-5f &&
-                           std::abs(c->z - 1.0f) < 1.0e-5f,
-                       "PxrSurface pure refractive water BaseColor must default to white (1,1,1)");
-                checked_water_base_color = true;
+            if (n.type == node_type::glass_bsdf) {
+                const auto rit = n.inputs.find("ReflectionTint");
+                expect(rit != n.inputs.end() && !rit->second.source && rit->second.value,
+                       "Unit reflection gain must be constant");
+                const auto *rc = std::get_if<Vec3f>(&rit->second.value->value);
+                expect(rc && *rc == Vec3f{1.f, 1.f, 1.f},
+                       "ReflectionTint must stay unattenuated");
+                const auto tit = n.inputs.find("TransmissionTint");
+                expect(tit != n.inputs.end() && !tit->second.source && tit->second.value,
+                       "Constant glass transmission partition must stay constant");
+                const auto *tc = std::get_if<Vec3f>(&tit->second.value->value);
+                const float inv_total = 1.0f / 1.4f;
+                expect(tc && std::abs(tc->x - inv_total) < 1.e-5f &&
+                           std::abs(tc->y - inv_total) < 1.e-5f &&
+                           std::abs(tc->z - inv_total) < 1.e-5f,
+                       "TransmissionTint must partition (1-F) cleanly without color tint");
+                white_glass = true;
             }
+            translucent |= n.type == node_type::translucent_bsdf;
+            fresnel |= n.type == node_type::fresnel;
+            sum |= n.type == node_type::add_closure;
         }
-        expect(checked_water_base_color, "Missing principled_bsdf node in lowered PxrSurface water");
+        expect(white_glass && translucent && fresnel && sum,
+               "PxrSurface ocean water must pair glass with Fresnel-gated translucent_bsdf");
+        UsdShaderNetwork sheet = water;
+        sheet.material_name = "NonRefractiveDoubleSidedSheet";
+        sheet.find_node("Water")->inputs["reflectionGain"].value = 0.0f;
+        sheet.find_node("Water")->inputs["refractionGain"].value = 0.0f;
+        const auto sheet_res = usd_fe.lower(sheet);
+        expect(sheet_res.ok(), "Non-refractive double-sided PxrSurface lowering failed");
+        bool sheet_has_translucent = false;
+        for (const auto &n : sheet_res.material->shader.nodes()) {
+            sheet_has_translucent |= n.type == node_type::translucent_bsdf;
+        }
+        expect(sheet_has_translucent, "Non-refractive double-sided PxrSurface must retain translucent_bsdf");
+        auto single = water;
+        single.find_node("Water")->inputs.erase("diffuseDoubleSided");
+        const auto s_res = usd_fe.lower(single);
+        expect(s_res.ok(), "Single-sided PxrSurface lowering failed");
+        for (const auto &n : s_res.material->shader.nodes()) {
+            expect(n.type != node_type::translucent_bsdf,
+                   "Single-sided diffuse must ignore transmit gain");
+        }
         const auto st_water = render_single_object_scene(
             renderer, *w_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
-        expect(st_water.mean_lum() > 0.02, "PxrSurface water render failed");
+        expect(st_water.mean_lum() > 0.02 && st_water.mean_g > st_water.mean_r * 1.08,
+               "PxrSurface ocean water must tint emerald under neutral light");
 
         UsdShaderNetwork water_pure = water;
         water_pure.find_node("Water")->inputs["diffuseTransmitGain"].value = 0.0f;
         const auto w_pure_res = usd_fe.lower(water_pure);
         expect(w_pure_res.ok(), "PxrSurface pure refractive water lowering failed");
+        for (const auto &n : w_pure_res.material->shader.nodes()) {
+            expect(n.type != node_type::translucent_bsdf,
+                   "Zero diffuseTransmitGain water must omit translucent_bsdf");
+        }
         const auto st_water_pure = render_single_object_scene(
             renderer, *w_pure_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
         expect(std::abs(st_water_pure.mean_g - st_water_pure.mean_r) < 0.02 * std::max(st_water_pure.mean_g, 1e-4),
@@ -607,6 +664,8 @@ int main(int argc, char **argv) {
                     const auto *s = (pit != n.properties.end()) ? std::get_if<std::string>(&pit->second.value) : nullptr;
                     expect(s != nullptr && *s == "Non-Color",
                            "PxrPtexture(linearize=0) image_texture node must use Non-Color");
+                    expect(std::get<std::string>(n.properties.at("Projection").value) == "PTEX",
+                           "PxrPtexture must preserve implicit face coordinate sampling");
                     checked_tex_cs = true;
                 }
             }
@@ -648,10 +707,30 @@ int main(int argc, char **argv) {
         auto &pv = vol.add_node("Vol", "PxrVolume");
         pv.inputs["diffuseColor"].value = Vec3f{0.2f, 0.6f, 0.5f};
         pv.inputs["densityFloatPrimVar"].value = std::string{"density"};
+        pv.inputs["densityFloat"].value = 2.0f;
         vol.surface_output = UsdShaderConnection{"Vol", "bxdf_out"};
         const auto v_res = usd_fe.lower(vol);
         expect(v_res.ok() && v_res.material->shader.root(ShaderDomain::volume).has_value(),
                "PxrVolume lowering failed to produce volume root");
+        const auto check_density = [&](const std::string &field, float expected) {
+            const auto result = usd_fe.lower(
+                vol, {}, UsdMaterialLowerOptions{.meters_per_unit = 0.25f});
+            expect(result.ok(), "PxrVolume density translation failed");
+            const auto &graph = result.material->shader;
+            const auto *node = graph.find(graph.root(ShaderDomain::volume).value().node);
+            expect(node && node->type == node_type::principled_volume,
+                   "missing volume node");
+            expect(std::get<std::string>(node->properties.at("DensityAttribute").value) == field,
+                   "unexpected volume field binding");
+            const auto &density = node->inputs.at("Density");
+            expect(!density.source && std::get<float>(density.value.value().value) == expected,
+                   "wrong density precedence or unit conversion");
+        };
+        check_density("density", 1.0f);
+        pv.inputs["densityFloatPrimVar"].value = std::string{};
+        check_density("", 8.0f);
+        pv.inputs.erase("densityFloatPrimVar");
+        check_density("", 8.0f);
         std::cout << "[PASS] Moana PxrSurface, PxrPtexture ColorSpace & PxrVolume (" << backend << ")\n";
     }
 

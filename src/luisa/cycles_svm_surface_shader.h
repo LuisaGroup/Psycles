@@ -75,11 +75,13 @@ void surface_shader_prepare_closures(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> wo,
     luisa::compute::Expr<std::uint32_t> light_shader_flags,
-    ClosureTypeMask closure_types = all_closure_types) noexcept;
+    ClosureTypeMask closure_types = all_closure_types,
+    BsdfTransport transport = cycles_radiance) noexcept;
 
 [[nodiscard]] SurfaceShaderClosurePick surface_shader_bsdf_bssrdf_pick(
     const ShaderData &shader_data,
-    luisa::compute::Expr<luisa::float3> random) noexcept;
+    luisa::compute::Expr<luisa::float3> random,
+    ClosureDomain domain = ClosureDomain::All) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 surface_shader_bssrdf_sample_weight(
     const ShaderData &shader_data,
@@ -94,6 +96,32 @@ void surface_shader_prepare_closures(
 [[nodiscard]] SurfaceShaderBsdfSample surface_shader_bsdf_sample_closure(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     const SurfaceShaderClosurePick &pick,
-    ClosureTypeMask closure_types = all_closure_types) noexcept;
+    ClosureTypeMask closure_types = all_closure_types,
+    BsdfTransport transport = cycles_radiance) noexcept;
+
+// Evaluate both shader data sets at the same vertex, from opposite ends
+// of the path (including the IOR flip when crossing an interface). This
+// captures view-dependent weights, normals, VNDF and lobe probabilities.
+// Delta events have zero solid angle density. In physical modes the sampler
+// reports their joint discrete mass including the selected closure.
+struct BsdfPdfPair {
+  luisa::compute::Float forward;
+  luisa::compute::Float reverse;
+};
+
+[[nodiscard]] BsdfPdfPair surface_shader_bsdf_pdf_pair(
+    const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
+    ClosureTypeMask types = all_closure_types,
+    ClosureDomain domain = ClosureDomain::All) noexcept;
+
+// Discrete joint mass of a matched (closure, branch) pair. The caller
+// identifies corresponding slots separately because the reverse shader
+// can reorder or remove closures. Pass an invalid slot for a missing one.
+// These numbers are not solid-angle densities.
+[[nodiscard]] BsdfPdfPair surface_shader_bsdf_atom_pair(
+    const KernelGlobals &kg, ShaderData &forward, ShaderData &reverse,
+    luisa::compute::Expr<unsigned> forward_index, luisa::compute::Expr<unsigned> reverse_index,
+    ClosureTypeMask types = all_closure_types,
+    ClosureDomain domain = ClosureDomain::All) noexcept;
 
 } // namespace psycles::luisa_backend::cycles_svm::detail

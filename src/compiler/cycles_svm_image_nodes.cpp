@@ -105,7 +105,7 @@ image_extension(std::string_view name) noexcept {
 
 [[nodiscard]] std::optional<NodeImageProjection>
 image_projection(std::string_view name) noexcept {
-  if (name == "FLAT" || name == "flat") {
+  if (name == "FLAT" || name == "flat" || name == "PTEX") {
     return NODE_IMAGE_PROJ_FLAT;
   }
   if (name == "BOX" || name == "box") {
@@ -211,15 +211,22 @@ public:
               .out_offset = compiler.output("Color"),
               .alpha_offset = compiler.output("Alpha")});
     } else {
-      compiler.add_node(
-          this, NODE_TEX_IMAGE,
-          SVMNodeTexImage{
-              .id = image_id,
-              .projection = *projection,
-              .flags = *flags,
-              .co = vector_offset,
-              .out_offset = compiler.output("Color"),
-              .alpha_offset = compiler.output("Alpha")});
+      SVMNodeTexImage sample{
+          .id = image_id,
+          .projection = *projection,
+          .flags = *flags,
+          .co = vector_offset,
+          .out_offset = compiler.output("Color"),
+          .alpha_offset = compiler.output("Alpha")};
+      // UV-producing nodes offset ordinary texture samples. Ptex uses
+      // implicit coordinates, so carry the probe on the image node itself.
+      if (*projection_name == "PTEX" &&
+          (bump == SHADER_BUMP_DX || bump == SHADER_BUMP_DY)) {
+        sample.flags |= bump == SHADER_BUMP_DX ? NODE_IMAGE_PTEX_BUMP_DX
+                                              : NODE_IMAGE_PTEX_BUMP_DY;
+        sample.bump_filter_width = bump_filter_width;
+      }
+      compiler.add_node(this, NODE_TEX_IMAGE, sample);
     }
     tex_mapping.compile_end(compiler, vector_in, vector_offset);
   }

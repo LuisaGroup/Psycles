@@ -30,6 +30,10 @@ inline constexpr float kMinStepBeta = 1.0e-3f;
 inline constexpr float kRayEps = 1.0e-4f;
 inline constexpr std::uint32_t kTargetAnyCausticsCaster =
     surface_ray::invalid_primitive - 1u;
+inline constexpr std::uint32_t kTargetAnyCausticsReceiver =
+    surface_ray::invalid_primitive - 2u;
+inline constexpr std::uint32_t kTargetCausticsVertex =
+    surface_ray::invalid_primitive - 3u;
 
 // Compact geometric state for a smooth specular caster vertex during manifold
 // seed discovery and Newton iteration. Keeping closure payload out of this
@@ -287,7 +291,7 @@ void evaluate_masked_svm(
     std::span<const std::uint8_t> shader_mask) noexcept;
 
 using CasterSvmCallback = std::function<void(
-    const cycles_svm::ShaderData &,
+    cycles_svm::ShaderData &,
     const cycles_svm::ClosurePool &,
     const cycles_svm::TransformState &,
     const cycles_svm::TriangleVertices &,
@@ -300,7 +304,7 @@ void evaluate_caster_surface_svm(
     const luisa::compute::Var<RenderKernelParameters> &parameters,
     const MnTraceHit &hit,
     const luisa::compute::Var<luisa::compute::Ray> &ray,
-    const CasterSvmCallback &on_evaluated) noexcept;
+    const CasterSvmCallback &on_evaluated, bool light_path = false) noexcept;
 
 void build_caster_geometry_frame(
     const cycles_svm::ShaderData &sd,

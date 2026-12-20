@@ -85,7 +85,8 @@ inline void record(const PathKernelConfig &config,
       evaluator.accumulate_passes(sample, task, value);
     }
   } else if (operation == f::volume_nee) {
-    accumulate_volume_nee_film(sample, invocation.clamp_contribution(contribution, depth));
+    accumulate_volume_light_film(sample, invocation.clamp_contribution(contribution, depth),
+                                 sample.path_depth == 0u);
   } else {
     const auto value = invocation.clamp_emission_contribution(contribution, depth);
     sample.accumulate_radiance(value);

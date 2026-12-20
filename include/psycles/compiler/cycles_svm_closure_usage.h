@@ -21,6 +21,7 @@ struct ClosureUsage {
   static constexpr std::uint32_t fresnel_positive_exponent = 1u << 8u;
   static constexpr std::uint32_t fresnel_anisotropic = 1u << 9u;
   static constexpr std::uint32_t fresnel_custom_generalized_schlick = 1u << 10u;
+  static constexpr std::uint32_t fresnel_split_glass_tint = 1u << 11u;
   static constexpr std::uint32_t fresnel_all = ~0u;
 
   static constexpr std::uint32_t principled_alpha = 1u << 0u;
@@ -44,7 +45,8 @@ struct ClosureUsage {
   static constexpr std::uint32_t principled_alpha_transmission = 1u << 18u;
   static constexpr std::uint32_t principled_metal_constant_color = 1u << 19u;
   static constexpr std::uint32_t principled_specular_rgb_f0 = 1u << 20u;
-  static constexpr std::uint32_t principled_all = (1u << 21u) - 1u;
+  static constexpr std::uint32_t principled_anisotropic_transmission = 1u << 21u;
+  static constexpr std::uint32_t principled_all = (1u << 22u) - 1u;
 
   static constexpr std::uint32_t diffuse_lambertian = 1u << 0u;
   static constexpr std::uint32_t diffuse_oren_nayar = 1u << 1u;

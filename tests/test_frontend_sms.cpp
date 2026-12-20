@@ -97,7 +97,7 @@ struct Writer {
         array(std::array{0u, 1u, 2u, 3u, 3u, 2u, 4u});
         array(std::array{4u, 3u});
     }
-    void indexed_surface() {
+    void indexed_surface(int level) {
         // Single-material bent strip crossing the 1001/1002 seam. Off-origin
         // coordinates and a narrow UV span exercise compact bit-exact groups.
         text("/strip"); text("red"); text("default");
@@ -108,7 +108,7 @@ struct Writer {
                             Vec2f{1.0078125f,.5078125f}, Vec2f{1.0078125f,.4921875f}};
         const std::array corners{0u,1u,2u,3u,3u,2u,4u,5u};
         n(sizeof(uv)); put(uv); array(corners); put(6u);
-        bit(false); put(1.f); put(1.f); put(1u); put(6); put(0u);
+        bit(false); put(1.f); put(1.f); put(1u); put(level); put(0u);
         bit(false); bit(false); bit(true); bit(false);
         n(1); text("red");
         array(std::array{Vec4f{7,7.5f,8,0}, Vec4f{7,8.5f,8,0}, Vec4f{8,8.5f,8.25f,0},
@@ -118,18 +118,20 @@ struct Writer {
     void fixture(bool invalid_index = false, bool textured = false, bool lights = false,
                  std::string_view sky = {}, unsigned scheme = 0u, int level = 0,
                  bool partial_glass = false, int curve_flags = -1, bool linear = false,
-                 bool indexed = false) {
+                 bool indexed = false, std::vector<Mat4f> placements = {}) {
         put(3u); put(std::array<char, 252>{});
         text("native scene"); bit(false); bit(false); bit(false);
         n(1);
         if (indexed) {
-            indexed_surface();
+            indexed_surface(level > 0 ? level : 6);
         } else {
             two_faces(invalid_index, textured, scheme, level);
         }
         bit(true); bit(true);
         n(1); put(0.f); put(Mat4f{}); put(std::array<float, 12>{});
-        put(0.f); put(0.f); n(0); n(0);
+        put(0.f); put(0.f); n(placements.size());
+        for (const auto &m : placements) { put(m); put(std::array<float, 12>{}); }
+        n(0);
         n(curve_flags < 0 ? 0 : 1);
         if (curve_flags >= 0) {
             text("/groom"); text("fur"); text("default");
@@ -322,6 +324,51 @@ void run(const fs::path &dir) {
                 }
             }
             check(rounded == (scheme == 1u), "Catmull-Clark and bilinear geometry differ");
+        }
+        if (subdivision_available()) {
+            SmsLoadOptions adaptive{.defer_uniform_quads = true};
+            adaptive.adaptive = SmsLoadOptions::Adaptive{1024, 512, 0.25f};
+            const auto view = [&](std::vector<Mat4f> transforms, bool indexed, int level) {
+                Writer{sub}.fixture(false, indexed, false, {}, 1u, level,
+                                    false, -1, false, indexed, std::move(transforms));
+                const auto load = sub_scene.load_sms_file(sub, adaptive);
+                if (!load.ok) { for (const auto &d : load.diagnostics) { std::cerr << d << '\n'; } }
+                check(load.ok && load.stats.adaptive_evaluated == 1, "adaptive view");
+                check(load.stats.triangles == load.stats.authored_triangles +
+                      load.stats.adaptive_extra_triangles, "adaptive triangle count");
+                return load.stats;
+            };
+            Mat4f outside;
+            outside.elements[12] = 1000.f;
+            const auto behind = view({outside}, true, 1);
+            check(behind.adaptive_offscreen == 1 && behind.triangles == 16 &&
+                  behind.deferred_meshes == 1 && behind.adaptive_raised == 0, "offscreen minimum");
+            const auto near_view = view({}, true, 1);
+            check(near_view.adaptive_raised == 1 && near_view.triangles > 16 &&
+                  near_view.triangles == near_view.deferred_triangles, "adaptive indexed");
+            const auto both = view({outside, Mat4f{}}, true, 1);
+            check(near_view.triangles == both.triangles && both.placements == 2 &&
+                  sub_scene.snapshot().instances.size() == 2, "shared visible placement");
+            const auto &bent = sub_scene.snapshot().geometries.begin()->second;
+            const auto quads = bent.refinement->evaluate(bent.positions);
+            check(quads.quads.size() * 2 == both.triangles, "adaptive indexed topology");
+            adaptive.adaptive->width = 64;
+            adaptive.adaptive->height = 32;
+            const auto small = view({}, true, 1);
+            check(small.triangles < near_view.triangles, "full film sets adaptive rate");
+            check(view({}, true, 6).triangles == 16384, "never reduce authored refinement");
+            adaptive.adaptive = SmsLoadOptions::Adaptive{1024, 512, 0.25f};
+            const auto dense = view({}, false, 1);
+            check(dense.adaptive_raised && dense.refined_meshes == 1, "adaptive multi-material");
+            const auto &out = sub_scene.snapshot().geometries.begin()->second;
+            const auto split = dense.triangles / 7 * 4;
+            for (std::size_t k = 0; k < out.triangles.size(); ++k) {
+                check(out.triangle_material_slots[k] == (k < split ? 1u : 0u), "adaptive material");
+                const auto uv = out.uv.values[3*k];
+                check(k < split ? uv.x <= 1.f : uv.x >= 2.f, "adaptive UV seam");
+            }
+            adaptive.adaptive->pixel_error = 0.f;
+            check(!sub_scene.load_sms_file(sub, adaptive).ok, "invalid adaptive target");
         }
         Writer{sub}.fixture(true, false, false, {}, 1u, 1);
         check(!sub_scene.load_sms_file(sub).ok, "invalid corner index before refinement");

@@ -555,7 +555,9 @@ private:
       const auto hit = candidate.hit();
       const auto instance = scene->traversal_instance_buffer->read(hit->inst);
       const auto base = instance.cycles_primitive_offset;
-      $if((base & IndexedQuads::tag) != 0u) {
+      const auto kind = instance.primitive_kind_and_curve_subdivision &
+                        scene_traversal_primitive_kind_mask;
+      $if((kind != geometry_kind_curve) & indexed::is_primitive(*scene, base)) {
         Bool found = false;
         const auto object = instance.cycles_object_index;
         indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
@@ -945,7 +947,8 @@ private:
       const auto hit = candidate.hit();
       const auto metadata = emit_primitive_metadata(scene, hit->inst);
       const auto base = metadata.instance.cycles_primitive_offset;
-      $if((base & IndexedQuads::tag) != 0u) {
+      $if((metadata.primitive_kind != geometry_kind_curve) &
+          indexed::is_primitive(*scene, base)) {
         const auto object = metadata.instance.cycles_object_index;
         const auto flags = resolve_material_flags(scene, metadata, 0u);
         const auto transparent = (flags & material_flag_has_transparent_shadow) != 0u;
@@ -1658,7 +1661,9 @@ private:
       const auto hit = candidate.hit();
       const auto instance = scene->traversal_instance_buffer->read(hit->inst);
       const auto base = instance.cycles_primitive_offset;
-      $if((base & IndexedQuads::tag) != 0u) {
+      const auto kind = instance.primitive_kind_and_curve_subdivision &
+                        scene_traversal_primitive_kind_mask;
+      $if((kind != geometry_kind_curve) & indexed::is_primitive(*scene, base)) {
         indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
             [&](Expr<luisa::uint> tri, Expr<float>, Expr<luisa::float2>, Bool &stop) {
               $if(!source.matches(instance.cycles_object_index, base + tri)) {
@@ -2026,7 +2031,7 @@ public:
           }
           Bool proxy = metadata.primitive_kind != geometry_kind_curve;
           if (scene->indexed_quads) {
-            proxy &= (metadata.instance.cycles_primitive_offset & IndexedQuads::tag) == 0u;
+            proxy &= !indexed::is_primitive(*scene, metadata.instance.cycles_primitive_offset);
           }
           $if(proxy) { visit_proxy(); };
         } else {

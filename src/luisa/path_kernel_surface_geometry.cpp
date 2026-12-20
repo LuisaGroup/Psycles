@@ -1,5 +1,6 @@
 #include "detail/indexed_quad_access.h"
 #include "path_kernel_builder.h"
+#include "path_camera_footprint.h"
 #include "path_kernel_surface_primitive.h"
 #include "cycles_svm_internal.h"
 
@@ -63,21 +64,8 @@ public:
       const Float scale = config.camera_model == contract::CameraModelKind::standard
                               ? Float{p.camera_differential_scale}
                               : Float{1.0f};
-      if (config.camera_projection == CameraProjection::orthographic) {
-        ray_dP = 0.5f * (length(p.camera_dx) + length(p.camera_dy)) * scale;
-      } else {
-        const Float3 world_hit = ray->origin() + hit->committed_ray_t * ray->direction();
-        const Float distance = length(world_hit - p.camera_transform[3u].xyz());
-        const Float width = cast<float>(p.full_width);
-        const Float height = cast<float>(p.full_height);
-        // Use a unit projection plane. Changing the near clip or world units
-        // must not change the relative size of the texture filter.
-        const Float angle = config.camera_projection == CameraProjection::perspective
-                                ? Float{p.camera_horizontal_tangent / width +
-                                        p.camera_vertical_tangent / height}
-                                : Float{pi / width + (0.5f * pi) / height};
-        ray_dP = distance * angle * scale;
-      }
+      const Float3 world_hit = ray->origin() + hit->committed_ray_t * ray->direction();
+      ray_dP = projected_pixel_width(config.camera_projection, p, world_hit) * scale;
       ray_dD = 0.0f;
     };
   }

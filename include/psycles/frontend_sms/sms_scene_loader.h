@@ -27,6 +27,13 @@ struct SmsLoadOptions {
     bool control_mesh_only{};
     // Retain compact uniform cages for a consumer supporting indexed quads.
     bool defer_uniform_quads{};
+    // Optional screen-error refinement. Use the whole film and the selected
+    // camera, never a render window. Authored levels remain lower bounds.
+    struct Adaptive {
+        std::uint32_t width{}, height{};
+        float pixel_error{0.25f};
+    };
+    std::optional<Adaptive> adaptive;
 };
 
 [[nodiscard]] bool subdivision_available() noexcept;
@@ -43,6 +50,9 @@ struct SmsLoadStats {
     std::uint64_t left_handed_meshes{};
     std::uint64_t face_varying_uv_meshes{};
     std::uint64_t subdivision_meshes{};
+    std::uint64_t adaptive_evaluated{}, adaptive_raised{}, adaptive_offscreen{};
+    std::uint64_t adaptive_extra_triangles{};
+    std::uint32_t adaptive_max_level{};
     std::uint64_t refined_meshes{};
     std::uint64_t deferred_meshes{};
     std::uint64_t deferred_triangles{};

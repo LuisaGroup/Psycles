@@ -154,6 +154,9 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/caustics/manifold_walk_core.cpp
     src/luisa/caustics/mnee_caustics_solver.cpp
     src/luisa/caustics/sms_caustics_solver.cpp
+    src/luisa/caustics/sppm.cpp
+    src/luisa/caustics/sppm_emit.cpp
+    src/luisa/caustics/sppm_volume.cpp
     src/luisa/path_kernel_caustics_queue.cpp
     src/luisa/path_kernel_closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp

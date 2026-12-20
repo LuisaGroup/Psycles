@@ -226,6 +226,28 @@ public:
       const std::function<void(luisa::compute::Expr<luisa::uint>)>
           &part_wait_resident) const noexcept;
 
+  [[nodiscard]] bool has_caustics_receiver_templates(
+      const struct LuisaSceneData &scene) const noexcept;
+
+  void emit_trace_caustics_receiver_step(
+      const struct LuisaSceneData &scene,
+      const luisa::compute::Var<luisa::compute::Ray> &ray,
+      luisa::compute::Expr<luisa::uint> visibility_mask,
+      luisa::compute::Expr<luisa::uint> source_object,
+      luisa::compute::Expr<luisa::uint> source_primitive,
+      luisa::compute::UInt4 &tested_lo,
+      luisa::compute::UInt4 &tested_hi,
+      luisa::compute::Float &best_t,
+      luisa::compute::Bool &hit_is_part,
+      luisa::compute::UInt &part_tpl_obj,
+      luisa::compute::UInt &part_prim,
+      luisa::compute::UInt &part_gid,
+      luisa::compute::Float2 &part_bary,
+      luisa::compute::Float4 &o2w_r0,
+      luisa::compute::Float4 &o2w_r1,
+      luisa::compute::Float4 &o2w_r2,
+      luisa::compute::UInt *miss_cell = nullptr) const noexcept;
+
   [[nodiscard]] OocPartitionShadowStepResult emit_trace_shadow_any_step(
       const luisa::compute::Var<luisa::compute::Ray> &ray,
       luisa::compute::Expr<luisa::uint> visibility_mask,

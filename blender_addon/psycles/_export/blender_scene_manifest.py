@@ -21,6 +21,14 @@ import bpy
 from . import cycles_hash
 
 
+def image_export_name(image: Any) -> str:
+    """Return a globally unique image name across main and linked libraries."""
+    library = getattr(image, "library", None)
+    if library is None:
+        return str(image.name)
+    return f"{image.name} [{library.name}]"
+
+
 def _column_major(matrix: Any) -> list[float]:
     return [
         float(matrix[row][column])
@@ -332,7 +340,7 @@ def _node_tree_manifest(node_tree: Any) -> dict[str, Any] | None:
                     else None
                 ),
                 "image": (
-                    node.image.name
+                    image_export_name(node.image)
                     if hasattr(node, "image") and node.image
                     else None
                 ),
@@ -372,9 +380,36 @@ def _node_tree_manifest(node_tree: Any) -> dict[str, Any] | None:
     }
 
 
-def _material_manifest(material: Any) -> dict[str, Any]:
+class MaterialNames:
+    """Bind slots to original Blender IDs, even across linked libraries."""
+
+    def __init__(self, materials: Any) -> None:
+        counts = collections.Counter(mat.name for mat in materials)
+        taken = set(counts)
+        self._names: dict[int, str] = {}
+        for mat in materials:
+            name = mat.name
+            if counts[name] > 1 and mat.library is not None:
+                # Reserve every authored name, including local lookalikes.
+                base = f"{name} [{mat.library.name}]"
+                name = base
+                index = 1
+                while name in taken:
+                    name = f"{base} #{index}"
+                    index += 1
+                taken.add(name)
+            self._names[mat.as_pointer()] = name
+
+    def __call__(self, material: Any) -> str | None:
+        if material is None:
+            return None
+        original = getattr(material, "original", None) or material
+        return self._names[original.as_pointer()]
+
+
+def _material_manifest(material: Any, names: MaterialNames) -> dict[str, Any]:
     return {
-        "name": material.name,
+        "name": names(material),
         "use_nodes": material.use_nodes,
         "surface_render_method": getattr(
             material, "surface_render_method", None
@@ -386,7 +421,7 @@ def _material_manifest(material: Any) -> dict[str, Any]:
     }
 
 
-def _object_manifest(obj: Any) -> dict[str, Any]:
+def _object_manifest(obj: Any, names: MaterialNames) -> dict[str, Any]:
     result: dict[str, Any] = {
         "name": obj.name,
         "type": obj.type,
@@ -395,7 +430,7 @@ def _object_manifest(obj: Any) -> dict[str, Any]:
             value for row in obj.matrix_world for value in row
         ],
         "materials": [
-            slot.material.name if slot.material else None
+            names(slot.material)
             for slot in obj.material_slots
         ],
         "modifiers": [
@@ -475,7 +510,7 @@ def _image_manifest(image: Any) -> dict[str, Any]:
     if image.packed_file is not None:
         packed_size = image.packed_file.size
     return {
-        "name": image.name,
+        "name": image_export_name(image),
         "source": image.source,
         "filepath": image.filepath,
         "filepath_raw": image.filepath_raw,
@@ -572,6 +607,7 @@ def _main() -> None:
         )
     output = pathlib.Path(argv[0]).resolve()
     scene = bpy.context.scene
+    names = MaterialNames(bpy.data.materials)
     node_counts: collections.Counter[str] = collections.Counter()
     for material in bpy.data.materials:
         if material.use_nodes and material.node_tree:
@@ -627,11 +663,11 @@ def _main() -> None:
             "node_types": dict(sorted(node_counts.items())),
         },
         "objects": [
-            _object_manifest(obj)
+            _object_manifest(obj, names)
             for obj in sorted(bpy.data.objects, key=lambda item: item.name)
         ],
         "materials": [
-            _material_manifest(material)
+            _material_manifest(material, names)
             for material in sorted(
                 bpy.data.materials, key=lambda item: item.name
             )

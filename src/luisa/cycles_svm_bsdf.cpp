@@ -113,6 +113,85 @@ inline constexpr auto spectral_microfacet_type_mask =
 
 [[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
 
+// wi points back to the previous vertex, wo towards the newly sampled
+// vertex. The value already includes abs(wo.Ns). The refractive half-vector
+// Jacobian multiplies BOTH value and solid-angle PDF. Do not move that
+// Jacobian here or apply eta^2 to the PDF a second time.
+[[nodiscard]] Bool dielectric_interface(Expr<unsigned> type) noexcept {
+  return closure_type::is_refraction_microfacet(type) |
+         closure_type::is_glass_microfacet(type);
+}
+
+template<bool spectral, bool sampling, typename Result>
+void transport_value(BsdfTransport transport, const KernelGlobals &kg,
+                     const ShaderData &sd, Expr<unsigned> index,
+                     const ShaderClosureCommon &common, Expr<luisa::float3> wo,
+                     Result &result, const SpectrumInstance *spec = nullptr,
+                     const SampledWavelengths *swl = nullptr) noexcept {
+  if (transport.legacy()) { return; }
+
+  const auto wi_ns = dot(sd.wi, common.N);
+  const auto wo_ns = dot(wo, common.N);
+  const Float3 ng = kg.has_curves() ? select(sd.Ng, common.N, is_curve(kg, sd))
+                                    : sd.Ng;
+  const auto wi_ng = dot(sd.wi, ng);
+  const auto wo_ng = dot(wo, ng);
+  const auto surface = closure_type::is_reflection_microfacet(common.type) |
+                       dielectric_interface(common.type) |
+                       (common.type == closure_type::type_thin_glass_transmission);
+  const auto valid = (wi_ns * wi_ng > 0.0f) & (wo_ns * wo_ng > 0.0f);
+  if constexpr (sampling) {
+    // Cycles represents a microfacet atom with the same proxy in value
+    // and PDF. Undo it once. Preserve the Fresnel branch probability.
+    const auto delta = (surface & ((result.label & closure_type::label_singular) != 0u)) |
+                       ((result.label & closure_type::label_transparent) != 0u);
+    $if(delta) {
+      result.value *= 1.0e-6f;
+      result.pdf *= 1.0e-6f;
+      if constexpr (spectral) {
+        if (result.lane_pdf) { *result.lane_pdf *= 1.0e-6f; }
+      }
+    };
+  }
+
+  $if(surface & !valid) {
+    result.pdf = 0.0f;
+    if constexpr (spectral) {
+      result.value = spec->zero();
+      if (result.lane_pdf) { *result.lane_pdf = spec->zero(); }
+    } else {
+      result.value = make_float3(0.0f);
+    }
+  }
+  $else {
+    if (transport.mode == TransportMode::importance) {
+      // Veach's adjoint shading-normal correction. Apply before combining
+      // closures: e.g. a coat and its substrate can have different normals.
+      const auto denom = abs(wi_ng * wo_ns);
+      const auto ratio = abs(wi_ns * wo_ng) / select(1.0f, denom, denom > 0.0f);
+      const auto corrected = select(0.0f, ratio, valid & !luisa::compute::isinf(ratio) & !luisa::compute::isnan(ratio));
+      const auto directional = surface | closure_type::is_bsdf_diffuse(common.type) |
+                               (common.type == closure_type::type_translucent);
+      result.value *= select(1.0f, corrected, directional);
+    } else {
+      $if(dielectric_interface(common.type) & (wo_ns < 0.0f)) {
+        const Float eta = sd.closure->microfacet_param(index).ior;
+        if constexpr (spectral) {
+          if (kg.has_dispersive_materials()) {
+            const auto ior = spec->lane_iors(eta, kg.shader_dispersion_abbe(sd.shader),
+                                             swl->lambdas);
+            result.value = result.value / (ior * ior);
+          } else {
+            result.value *= 1.0f / square(eta);
+          }
+        } else {
+          result.value *= 1.0f / square(eta);
+        }
+      };
+    }
+  };
+}
+
 [[nodiscard]] Float ggx_masking(Expr<float> alpha_squared,
                                 Expr<float> cosine) noexcept {
   const auto squared_alpha_tangent =
@@ -278,7 +357,8 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
                        ShaderData &shader_data,
                        Expr<std::uint32_t> closure_index,
                        Expr<luisa::float3> random,
-                       ClosureTypeMask closure_types) noexcept {
+                       ClosureTypeMask closure_types,
+    BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   const auto geometric_normal =
@@ -450,6 +530,8 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
     result.value *= bump_shadowing_term(kernel_globals, shader_data, common,
                                         result.wo, false);
   };
+  transport_value<false, true>(transport, kernel_globals, shader_data, closure_index,
+                                common, result.wo, result);
   return result;
 }
 
@@ -670,12 +752,19 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
                          ShaderData &shader_data,
                          Expr<std::uint32_t> closure_index,
                          Expr<luisa::float3> wo,
-                         ClosureTypeMask closure_types) noexcept {
+                         ClosureTypeMask closure_types,
+    BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
-  const auto bump =
+  Float bump =
       bump_shadowing_term(kernel_globals, shader_data, common, wo, true);
+  if (!transport.legacy()) {
+    // The reflection terminator must not reject a transmitted direction.
+    $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
+      bump = 1.0f;
+    };
+  }
   $if(bump != 0.0f) {
     $switch(common.type) {
       if (closure_enabled(closure_types, closure_type::type_diffuse)) {
@@ -814,6 +903,8 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
       };
     }
   };
+  transport_value<false, false>(transport, kernel_globals, shader_data, closure_index,
+                                common, wo, result);
   return result;
 }
 
@@ -942,7 +1033,8 @@ BsdfSpectralSample bsdf_sample_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    ClosureTypeMask closure_types) noexcept {
+    ClosureTypeMask closure_types,
+    BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   const auto geometric_normal =
@@ -1047,6 +1139,8 @@ BsdfSpectralSample bsdf_sample_spectral(
                                           result.wo, false);
     };
   };
+  transport_value<true, true>(transport, kernel_globals, shader_data, closure_index,
+                                common, result.wo, result, &spectrum, &swl);
   return result;
 }
 
@@ -1054,15 +1148,22 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    ClosureTypeMask closure_types) noexcept {
+    ClosureTypeMask closure_types,
+    BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   BsdfSpectralEvaluation result{.value = spectrum.zero(), .pdf = 0.0f};
   if (kernel_globals.xyz3_rough_dispersion()) {
     result.lane_pdf.emplace(spectrum.zero());
   }
-  const auto bump =
+  Float bump =
       bump_shadowing_term(kernel_globals, shader_data, common, wo, true);
+  if (!transport.legacy()) {
+    // The reflection terminator must not reject a transmitted direction.
+    $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
+      bump = 1.0f;
+    };
+  }
   const Float abbe = kernel_globals.has_dispersive_materials()
                          ? kernel_globals.shader_dispersion_abbe(
                                shader_data.shader)
@@ -1130,6 +1231,8 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
       }
     };
   };
+  transport_value<true, false>(transport, kernel_globals, shader_data, closure_index,
+                                common, wo, result, &spectrum, &swl);
   return result;
 }
 

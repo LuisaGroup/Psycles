@@ -2,6 +2,7 @@
 
 #include <psycles/luisa/device_execution.h>
 #include "path_kernel_direct_light_task.h"
+#include "../nee_ris_tile_table.h"
 #include "path_kernel_scene_geometry_plan.h"
 #include "path_kernel_stage_policy.h"
 #include "path_kernel_volume_state.h"
@@ -150,6 +151,9 @@ struct PathKernelConfig {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    contract::SppmConfig sppm{};
+    NeeRisTileTableBinding nee_ris_table{};
+    std::shared_ptr<class SppmPass> photon_map{};
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read
     // only these booleans; kernel code never re-probes.

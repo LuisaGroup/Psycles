@@ -27,6 +27,7 @@ struct UsdLoadOptions {
     bool include_point_instancers{false};
     bool include_curves{false};
     bool include_volumes{false};
+    std::uint32_t volume_grid_max_dim{512u}; // 0 preserves the original axis-aligned lattice.
     bool enable_ptex_textures{false};
     bool enable_displacement{false};
     int subdiv_level{0};
@@ -53,6 +54,7 @@ struct UsdLoadOptions {
     std::string caustics_casters;
     std::string caustics_receivers;
     std::string caustics_lights;
+    std::string photon_only_lights;
     std::string disable_lights;
     std::optional<Vec3f> debug_material_color;
     std::string debug_material_match;
@@ -80,6 +82,9 @@ struct UsdLoadOptions {
     std::optional<UsdCurveUvPair> curve_uv_pair;
     // Optional limit-surface tessellation. Pixel spacing uses the entire film.
     bool adaptive_subdivision{false};
+    // With adaptive subdivision, retain the regular mesh rate outside
+    // the full camera gate unless explicitly requesting adaptive rates.
+    bool adaptive_offscreen{false};
     std::uint32_t film_width{};
     std::uint32_t film_height{};
     float subdivision_pixel_error{0.5f};

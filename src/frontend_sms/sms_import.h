@@ -4,6 +4,7 @@
 #include <psycles/frontend_sms/sms_scene_loader.h>
 
 #include <cmath>
+#include <functional>
 #include <utility>
 #include <variant>
 
@@ -61,6 +62,9 @@ struct Import {
     std::set<std::string, std::less<>> hidden;
     std::map<std::string, std::pair<std::size_t, std::string>, std::less<>> warnings;
     std::uint64_t instance_count{};
+    // SMS stores the camera list after geometry. Command indices, unlike
+    // references to SceneDelta entries, survive vector growth while parsing.
+    std::vector<std::function<void(const CameraDesc &)>> pending_subdivision;
 
     Import(const std::filesystem::path &file, const SmsLoadOptions &opts, SmsLoadResult &out)
         : r{file}, options{opts}, result{out}, stats{out.stats} {}

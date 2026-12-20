@@ -3,12 +3,14 @@
 #include "cycles_svm_scene_image.h"
 #include "detail/attribute_packing.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/indexed_quads.h"
 #include "detail/triangle_packing.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
 #include "path_tracer_scene_geometry.h"
 
+#include <psycles/compiler/shader_program.h>
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/cycles_svm.h>
 
@@ -217,6 +219,60 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
   }
   return true;
 }
+
+// A straight shadow ray through this switch is a distinct path. The
+// forward sampler cannot generate the same transparent skip when all
+// closures on the non-shadow branch have zero transparency. Be conservative
+// about dynamic alpha, custom closures and ordinary alpha cutouts.
+[[nodiscard]] bool has_shadow_only_skip(const contract::ShaderGraph &graph) {
+  namespace node = compiler::node_type;
+  const auto &root = graph.root(contract::ShaderDomain::surface);
+  const auto *mix = root ? graph.find(root->node) : nullptr;
+  if (!mix || mix->type != node::mix_closure) { return false; }
+  const auto source = [](const contract::ShaderNode &n, std::string_view key)
+      -> const contract::OutputRef * {
+    const auto it = n.inputs.find(key);
+    return it != n.inputs.end() && it->second.source ? &*it->second.source : nullptr;
+  };
+  const auto *factor = source(*mix, "Factor");
+  if (!factor || factor->socket != "IsShadowRay") { return false; }
+  const auto *path = graph.find(factor->node);
+  const auto *shadow = source(*mix, "B");
+  const auto *forward = source(*mix, "A");
+  const auto *skip = shadow ? graph.find(shadow->node) : nullptr;
+  if (!path || path->type != node::light_path || !skip ||
+      skip->type != node::transparent_bsdf || !forward) { return false; }
+  std::vector<contract::NodeId> pending{forward->node};
+  std::set<contract::NodeId> visited;
+  while (!pending.empty()) {
+    const auto id = pending.back();
+    pending.pop_back();
+    if (!visited.insert(id).second) { continue; }
+    const auto *n = graph.find(id);
+    if (!n) { return false; }
+    if (n->type == node::principled_bsdf) {
+      if (const auto it = n->inputs.find("Alpha"); it != n->inputs.end()) {
+        if (it->second.source) { return false; }
+        if (it->second.value) {
+          const auto *alpha = std::get_if<float>(&it->second.value->value);
+          if (!alpha || *alpha != 1.f) { return false; }
+        }
+      }
+    } else if (n->type == node::mix_closure || n->type == node::add_closure) {
+      for (const auto key : {"A", "B"}) {
+        const auto *child = source(*n, key);
+        if (!child) { return false; }
+        pending.push_back(child->node);
+      }
+    } else if (n->type != node::glass_bsdf && n->type != node::refraction_bsdf &&
+               n->type != node::diffuse_bsdf && n->type != node::translucent_bsdf &&
+               n->type != node::glossy_bsdf && n->type != node::metallic_bsdf) {
+      return false;
+    }
+  }
+  return true;
+}
+
 
 } // namespace
 
@@ -496,6 +552,19 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   runtime->particle_buffer.emplace(
       scene->device.create_buffer<CyclesSvmParticleGpu>(
           runtime->particle_records.size()));
+  for (const auto &unit : units) {
+    if (unit.kernel.use_transparent_shadow && unit.shader &&
+        has_shadow_only_skip(unit.shader->graph())) {
+      if (runtime->shadow_only_skip.empty()) {
+        runtime->shadow_only_skip.resize(runtime->compilation.kernel_shaders.size());
+      }
+      runtime->shadow_only_skip.at(unit.shader_index) = 1u;
+    }
+  }
+  if (!runtime->shadow_only_skip.empty()) {
+    runtime->shadow_only_skip_buffer.emplace(scene->device.create_buffer<luisa::uint>(
+        runtime->shadow_only_skip.size()));
+  }
   bool any_dispersive = false;
   for (const auto [shader_index, material_id] : shader_compile_order) {
     static_cast<void>(shader_index);
@@ -525,6 +594,9 @@ void upload_cycles_svm_runtime(Stream &stream,
   if (runtime.word_buffer) {
     stream << runtime.word_buffer->copy_from(
         luisa::span{runtime.compilation.table.words});
+  }
+  if (runtime.shadow_only_skip_buffer) {
+    stream << runtime.shadow_only_skip_buffer->copy_from(luisa::span{runtime.shadow_only_skip});
   }
   if (runtime.kernel_shader_buffer) {
     stream << runtime.kernel_shader_buffer->copy_from(
@@ -581,6 +653,13 @@ bool finalize_cycles_svm_scene_runtime(
       curve_primitive_offsets);
   if (!geometry_image.valid) {
     diagnostic = std::move(geometry_image.diagnostic);
+    return false;
+  }
+  // Triangle ids can borrow unused dense space, but vertex ids still
+  // use the original high bit to distinguish indexed attribute reads.
+  if (scene->indexed_quads &&
+      geometry_image.attributes.tri_verts.size() > IndexedQuads::tag) {
+    diagnostic = "Dense vertex indices overlap the indexed vertex range";
     return false;
   }
   auto object_image = build_cycles_svm_object_scene_image(

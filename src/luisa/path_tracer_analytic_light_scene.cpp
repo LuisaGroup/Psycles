@@ -185,6 +185,7 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
   try {
     luisa::vector<LightGpu> regular;
     luisa::vector<LightGpu> portals;
+    luisa::vector<LightGpu> photon_only;
     regular.reserve(snapshot.lights.size());
     portals.reserve(snapshot.lights.size());
     result.regular_shader_emission_estimates.reserve(snapshot.lights.size());
@@ -193,7 +194,18 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
     for (const auto &[light_id, light] : snapshot.lights) {
       static_cast<void>(light_id);
       const auto estimate = shader_emission_estimate(scene, light);
-      switch (classify_analytic_light(light, estimate)) {
+      const auto role = classify_analytic_light(light, estimate);
+      if (light.photon_only && role != AnalyticLightRole::disabled) {
+        if (role != AnalyticLightRole::regular ||
+            (light.type != contract::LightType::area &&
+             light.type != contract::LightType::distant)) {
+          result.diagnostic = "Photon-only emitters must be area or distant lights";
+          return result;
+        }
+        photon_only.emplace_back(make_device_light(light_id, light, scene));
+        continue;
+      }
+      switch (role) {
       case AnalyticLightRole::disabled:
         break;
       case AnalyticLightRole::background:
@@ -219,24 +231,61 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
     constexpr auto maximum =
         static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max());
     if (regular.size() > maximum || portals.size() > maximum ||
-        regular.size() + portals.size() > maximum) {
+        regular.size() + portals.size() + photon_only.size() > maximum) {
       result.diagnostic =
           "analytic light population exceeds the 32-bit device ABI";
       return result;
     }
     result.regular_count = static_cast<std::uint32_t>(regular.size());
     result.portal_count = static_cast<std::uint32_t>(portals.size());
-    result.device_lights.reserve(regular.size() + portals.size());
+    result.photon_only_count = static_cast<std::uint32_t>(photon_only.size());
+    result.device_lights.reserve(regular.size() + portals.size() + photon_only.size());
     result.device_lights.insert(result.device_lights.end(), regular.begin(),
                                 regular.end());
     result.device_lights.insert(result.device_lights.end(), portals.begin(),
                                 portals.end());
+    result.device_lights.insert(result.device_lights.end(), photon_only.begin(),
+                                photon_only.end());
   } catch (const std::exception &error) {
     result.diagnostic = error.what();
   } catch (...) {
     result.diagnostic = "unknown analytic-light scene construction error";
   }
   return result;
+}
+
+void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
+                                 const LuisaSceneData &scene) noexcept {
+  const auto photon_begin = upload.regular_count + upload.portal_count;
+  const auto photon_end = photon_begin + upload.photon_only_count;
+  const auto is_directional_caustic = [](std::uint32_t type) noexcept {
+    return type == static_cast<std::uint32_t>(contract::LightType::distant) ||
+           type == static_cast<std::uint32_t>(contract::LightType::area);
+  };
+  for (std::uint32_t i = 0u; i < upload.regular_count; ++i) {
+    auto &light = upload.device_lights[i];
+    if ((light.flags & light_flag_caustics) != 0u) {
+      light.flags |= light_flag_caustics_shadow;
+      continue;
+    }
+    if (!scene.has_caustics_casters || upload.photon_only_count == 0u ||
+        !is_directional_caustic(light.type)) {
+      continue;
+    }
+    for (std::uint32_t p = photon_begin; p < photon_end; ++p) {
+      const auto &pl = upload.device_lights[p];
+      if (!is_directional_caustic(pl.type)) {
+        continue;
+      }
+      const float alignment = light.axis_z.x * pl.axis_z.x +
+                              light.axis_z.y * pl.axis_z.y +
+                              light.axis_z.z * pl.axis_z.z;
+      if (alignment > 0.999f) {
+        light.flags |= light_flag_caustics_shadow;
+        break;
+      }
+    }
+  }
 }
 
 } // namespace psycles::luisa_backend::detail

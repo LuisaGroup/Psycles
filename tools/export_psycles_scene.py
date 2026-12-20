@@ -416,6 +416,7 @@ def _geometry(
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
     required_geometry_attributes: set[str],
     required_uv_map_names: set[str],
+    material_name: manifest.MaterialNames,
 ) -> dict[str, Any] | None:
     try:
         mesh = evaluated_obj.to_mesh(
@@ -700,7 +701,7 @@ def _geometry(
                 "edges": _write_ndarray(stream, edge_vertices),
             },
             "material_slots": [
-                mat.name if mat else None
+                material_name(mat)
                 for mat in resolved_slots
             ],
         }
@@ -720,6 +721,7 @@ def _particle_hair_geometry(
     stream: Any,
     shape: str,
     subdivisions: int,
+    material_name: manifest.MaterialNames,
 ) -> dict[str, Any] | None:
     """Extract Cycles legacy particle hair without tessellating or baking it."""
 
@@ -944,7 +946,7 @@ def _particle_hair_geometry(
         "length": _write_array(stream, lengths),
         "random": _write_array(stream, randoms),
         "material_slots": [
-            slot.material.name if slot.material else None
+            material_name(slot.material)
             for slot in obj.material_slots
         ],
     }
@@ -978,6 +980,7 @@ def _curves_object_geometry(
     stream: Any,
     shape: str,
     subdivisions: int,
+    material_name: manifest.MaterialNames,
 ) -> dict[str, Any] | None:
     """Export an evaluated Blender CURVES object vectorized with NumPy."""
     evaluated = obj.evaluated_get(depsgraph)
@@ -1141,7 +1144,7 @@ def _curves_object_geometry(
         "length": _write_ndarray(stream, lengths),
         "random": _write_ndarray(stream, randoms),
         "material_slots": [
-            slot.material.name if slot.material else None
+            material_name(slot.material)
             for slot in obj.material_slots
         ],
     }
@@ -1436,6 +1439,7 @@ def _export_scene(
     curve_geometry_by_source: dict[tuple[Any, ...], int] = {}
     instances: list[dict[str, Any]] | InstanceStream = []
     lights: list[dict[str, Any]] = []
+    material_name = manifest.MaterialNames(bpy.data.materials)
     light_shader_indices, material_shader_indices = (
         _cycles_shader_indices(depsgraph)
     )
@@ -1559,6 +1563,7 @@ def _export_scene(
                         stream,
                         curve_shape,
                         curve_subdivisions,
+                        material_name,
                     )
                     if curve_geometry is not None:
                         curve_geometry["cycles_sync"] = {
@@ -1609,6 +1614,7 @@ def _export_scene(
                         rec709_to_rgb,
                         required_geometry_attributes,
                         required_uv_map_names,
+                        material_name,
                     )
                     if geometry_data is not None:
                         geometry_data["cycles_sync"] = {
@@ -1649,6 +1655,7 @@ def _export_scene(
                         stream,
                         curve_shape,
                         curve_subdivisions,
+                        material_name,
                     )
                     if curve_geometry is not None:
                         curve_geometry["cycles_sync"] = {
@@ -1795,14 +1802,14 @@ def _export_scene(
     }
     materials = []
     for material in sorted(bpy.data.materials, key=lambda item: item.name):
-        if material.name not in used_material_names:
+        if material_name(material) not in used_material_names:
             continue
         cycles = getattr(material, "cycles", None)
         shader_index = material_shader_indices.get(_id_key(material))
         mat_ps = getattr(material, "psycles", None)
         materials.append(
             {
-                "name": material.name,
+                "name": material_name(material),
                 "use_transparent_shadow": bool(
                     getattr(material, "use_transparent_shadow", True)
                 ),

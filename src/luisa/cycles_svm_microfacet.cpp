@@ -1038,7 +1038,7 @@ void principled_metallic_setup(
 void principled_transmission_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Expr<luisa::float3> weight, Expr<luisa::float3> normal,
-    Expr<float> roughness, Expr<float> ior,
+    Expr<luisa::float3> tangent, Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
     Expr<luisa::float3> specular_tint,
     Expr<luisa::float3> transmission_tint,
@@ -1064,15 +1064,14 @@ void principled_transmission_setup(
         const auto adjusted_ior = select(ior, 1.0f / ior, backfacing);
         const auto adjusted_film_ior =
             select(thin_film_ior, thin_film_ior * adjusted_ior, backfacing);
-        const auto alpha = clamp(square(roughness), 0.0f, 1.0f);
         MicrofacetParam microfacet{
-            .alpha_x = alpha,
-            .alpha_y = alpha,
+            .alpha_x = clamp(alpha_x, 0.0f, 1.0f),
+            .alpha_y = clamp(alpha_y, 0.0f, 1.0f),
             .ior = adjusted_ior,
             .energy_scale = 1.0f,
             .fresnel_type = static_cast<std::uint32_t>(
                 MicrofacetFresnel::generalized_schlick),
-            .T = make_float3(0.0f)};
+            .T = tangent};
         const FresnelGeneralizedSchlick fresnel{
             .thin_film = {.thickness = thin_film_thickness,
                           .ior = adjusted_film_ior},
@@ -1271,16 +1270,35 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
             maybe_ensure_valid_specular_reflection(shader_data, normal);
 
         const auto color = data.load_float3<offsetof(Data, color)>(stack);
+        // Apply independent tint *after* computing the dielectric Fresnel
+        // split. A dark reflection cannot make the other lobe brighter.
+        const auto tinted = [&]<std::size_t index>() -> Expr<luisa::float3> {
+          if (!kernel_globals.closure_usage().has_fresnel(
+                  compiler::cycles_svm::ClosureUsage::fresnel_split_glass_tint)) {
+            return color;
+          }
+          const auto encoded = data.stack_offset<offsetof(Data, _pad) + index>();
+          // Decode static addresses on the host. A DSL subtraction here
+          // would turn a literal into an unsupported dynamic DirectJIT load.
+          if (const auto slot = try_const_uint(encoded)) {
+            if (*slot == 0u) { return color; }
+            return color * stack_load_float3(stack, *slot - 1u);
+          }
+          const auto offset = (encoded - 1u) & 0xffu;
+          return color * stack_load_float3_default(stack, offset, make_float3(1.0f));
+        };
+        const auto reflect = tinted.template operator()<Data::reflection_tint>();
+        const auto transmit = tinted.template operator()<Data::transmission_tint>();
         FresnelGeneralizedSchlick fresnel{
             .thin_film = {.thickness = thin_film_thickness,
                           .ior =
                               select(thin_film_ior, thin_film_ior / original_ior,
                                      backfacing)},
             .reflection_tint =
-                select(make_float3(0.0f), max(color, make_float3(0.0f)),
+                select(make_float3(0.0f), max(reflect, make_float3(0.0f)),
                        reflective_caustics),
             .transmission_tint =
-                select(make_float3(0.0f), max(color, make_float3(0.0f)),
+                select(make_float3(0.0f), max(transmit, make_float3(0.0f)),
                        refractive_caustics),
             .f0 = clamp(make_float3(f0_from_ior(original_ior)), make_float3(0.0f),
                         make_float3(1.0f)),

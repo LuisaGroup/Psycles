@@ -467,6 +467,7 @@ struct ShadowSurfaceEvaluationCall {
     luisa::uint primitive{};
     luisa::uint kind{};
     luisa::uint volume_boundary{};
+    luisa::uint shadow_only_skip{};
     luisa::uint vt_miss_page{0xffffffffu};
 };
 
@@ -475,6 +476,7 @@ struct ShadowTraceResultCall {
     // diagnostics. Native direct lighting consumes the canonical throughput.
     luisa::float3 transmittance{};
     luisa::float3 throughput{};
+    luisa::uint shadow_only_skip{};
     luisa::uint first_hit{};
     luisa::uint first_object{};
     luisa::uint first_primitive{};
@@ -560,6 +562,8 @@ struct RenderKernelParameters {
     luisa::float2 camera_film{};
     // Top-left pixel of a drained rectangle in the full render-window film.
     luisa::uint wavefront_tile_first_pixel{};
+    luisa::uint nee_ris_max_candidates{1u};
+    luisa::uint nee_ris_probe_active{0u};
 };
 
 }// namespace psycles::luisa_backend::detail
@@ -723,12 +727,13 @@ LUISA_STRUCT(psycles::luisa_backend::detail::ShadowIntersectionBatchCall, hits,
 LUISA_STRUCT(psycles::luisa_backend::detail::CompactTriangleShadowState, inst,
              prim, dist, bx, by, packed_state, max_dist){};
 LUISA_STRUCT(psycles::luisa_backend::detail::ShadowSurfaceEvaluationCall,
-             transmittance, object, primitive, kind, volume_boundary,
+             transmittance, object, primitive, kind, volume_boundary, shadow_only_skip,
              vt_miss_page){};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::ShadowTraceResultCall,
     transmittance,
     throughput,
+    shadow_only_skip,
     first_hit,
     first_object,
     first_primitive,
@@ -794,7 +799,9 @@ LUISA_STRUCT(
     camera_differential_scale,
     camera_distortion,
     camera_film,
-    wavefront_tile_first_pixel) {};
+    wavefront_tile_first_pixel,
+    nee_ris_max_candidates,
+    nee_ris_probe_active) {};
 
 namespace psycles::luisa_backend::detail {
 

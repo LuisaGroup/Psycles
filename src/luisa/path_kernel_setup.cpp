@@ -585,7 +585,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             LUISA_ASSERT(config.sampler != nullptr,
                          "Spectral path requires a SamplerInstance.");
             u_lambda = config.sampler->sample_1d(
-                sample_index, rng_hash ^ 0x51a7b9d3u, 0u);
+                sample_index, (config.photon_map ? kernel_parameters.seed
+                                                  : rng_hash) ^ 0x51a7b9d3u, 0u);
         }
         config.spectrum->init_wavefront_state(
             config.scene && config.scene->has_dispersive_materials,
@@ -797,7 +798,8 @@ void reset_path_sample(PathSampleContext &sample,
             LUISA_ASSERT(config.sampler != nullptr,
                          "Spectral path requires a SamplerInstance.");
             u_lambda = config.sampler->sample_1d(
-                sample.sample_index, sample.rng_hash ^ 0x51a7b9d3u, 0u);
+                sample.sample_index, (config.photon_map ? kernel_parameters.seed
+                                                  : sample.rng_hash) ^ 0x51a7b9d3u, 0u);
         }
         config.spectrum->init_wavefront_state(
             config.scene && config.scene->has_dispersive_materials,

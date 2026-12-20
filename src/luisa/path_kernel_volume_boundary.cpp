@@ -4,6 +4,7 @@
 
 #include <psycles/luisa/surface_ray.h>
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -87,6 +88,53 @@ class TriangleVolumeBoundaryComponentImpl final
                 std::move(back_facing)};
     }
 };
+
+// Visit the closest eligible crossing of each closed instance. Keeping
+// the ray fixed matters when different objects share a face. Each word
+// covers a group of local TLAS indices, not a scene-wide instance cap.
+template<typename Visitor>
+void visit_volume_instances(const std::shared_ptr<LuisaSceneData> &scene,
+                            const TriangleVolumeBoundaryComponent &boundary,
+                            const Var<luisa::compute::Ray> &probe,
+                            Expr<std::uint32_t> visibility,
+                            const Visitor &visit,
+                            const Float *at = nullptr,
+                            const UInt *skip = nullptr) noexcept {
+    const auto &accel = *scene->volume_boundary_accel;
+    const auto groups = static_cast<unsigned>((accel.size() + 31u) / 32u);
+    UInt group = 0u;
+    UInt seen = 0u;
+    $while(group < groups) {
+        const auto hit = accel->traverse(probe, {.visibility_mask = visibility})
+            .on_surface_candidate([&](luisa::compute::SurfaceCandidate &candidate) noexcept {
+                const auto h = candidate.hit();
+                const auto index = h->inst;
+                Bool accept = ((index >> 5u) == group) &
+                              ((seen & (UInt{1u} << (index & 31u))) == 0u);
+                if (at) {
+                    const auto t = h->committed_ray_t;
+                    accept &= (t >= *at) & (t <= surface_ray::intersection_t_offset(*at));
+                }
+                if (skip || !scene->all_volume_boundary_primitives_have_volume) {
+                    const auto primary = accel->instance_user_id(index);
+                    if (skip) { accept &= (primary != *skip); }
+                    if (!scene->all_volume_boundary_primitives_have_volume) {
+                        accept &= boundary.has_volume(scene, primary, h->prim);
+                    }
+                }
+                $if(accept) { candidate.commit(); };
+            }).trace();
+        $if(hit->miss()) {
+            group += 1u;
+            seen = 0u;
+        }
+        $else {
+            seen |= UInt{1u} << (hit->inst & 31u);
+            visit(boundary.resolve(scene, accel->instance_user_id(hit->inst),
+                                   hit->prim, probe->direction()));
+        };
+    };
+}
 
 class CameraVolumeStackComponentImpl final
     : public CameraVolumeStackComponent {
@@ -184,37 +232,22 @@ class CameraVolumeStackComponentImpl final
                 0.0f,
                 std::numeric_limits<float>::
                     max());
+        if (scene->volume_boundary_accel) {
+            visit_volume_instances(
+                scene, *_boundary, probe, visibility,
+                [&](const TriangleVolumeBoundary &b) noexcept {
+                    initializer.observe(b.primitive.volume_stack_entry(),
+                                        b.back_facing, b.primitive.has_volume);
+                    intersection_count += 1u;
+                });
+            return {.intersection_count = std::move(intersection_count),
+                    .enclosed_count = initializer.enclosed_count()};
+        }
         $while(
             active &
             initializer.can_continue(
                 intersection_count)) {
-            const auto hit = [&]() noexcept {
-                if (scene->volume_boundary_accel.has_value()) {
-                    return (*scene->volume_boundary_accel)
-                        ->traverse(
-                            probe,
-                            {.visibility_mask = visibility})
-                        .on_surface_candidate(
-                            [&](luisa::compute::SurfaceCandidate &candidate) noexcept {
-                                const auto candidate_hit = candidate.hit();
-                                auto accept = !surface_ray::same_primitive(
-                                    candidate_hit->inst,
-                                    candidate_hit->prim,
-                                    source_instance,
-                                    source_primitive);
-                                if (!scene->all_volume_boundary_primitives_have_volume) {
-                                    const auto primary_inst =
-                                        (*scene->volume_boundary_accel)
-                                            ->instance_user_id(candidate_hit->inst);
-                                    accept = accept & _boundary->has_volume(
-                                                          scene, primary_inst,
-                                                          candidate_hit->prim);
-                                }
-                                $if(accept) { candidate.commit(); };
-                            })
-                        .trace();
-                }
-                return scene->accel
+            const auto hit = scene->accel
                     ->traverse(
                         probe,
                         {.visibility_mask =
@@ -249,16 +282,11 @@ class CameraVolumeStackComponentImpl final
                     .on_procedural_candidate(
                         [](auto &) noexcept {})
                     .trace();
-            }();
             $if(hit->miss()) {
                 active = false;
             }
             $else {
-                const auto resolved_inst =
-                    scene->volume_boundary_accel.has_value()
-                        ? (*scene->volume_boundary_accel)
-                              ->instance_user_id(hit->inst)
-                        : hit->inst;
+                const auto resolved_inst = hit->inst;
                 auto boundary =
                     _boundary->resolve(
                         scene,
@@ -295,6 +323,32 @@ class CameraVolumeStackComponentImpl final
 };
 
 }// namespace
+
+void cross_coincident_volume_boundaries(
+    const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
+    const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,
+    UInt primary, Float distance) noexcept {
+    // The committed event is already accounted for. A continuation
+    // advances t_min by one ULP. The lower bound of a traversal may
+    // be exclusive. Process the complete range a continuation can skip,
+    // including an event exactly at the new minimum. A repeated enter or
+    // exit is idempotent. Do not use a scene-scale epsilon.
+    if (!scene->volume_boundary_accel || scene->volume_boundary_accel->size() < 2u) { return; }
+    const auto &objects = scene->volume_metadata.objects;
+    if (std::none_of(objects.begin(), objects.end(), [](const auto &v) {
+            return v.intersects_volume;
+        })) { return; }
+    const auto boundary = make_triangle_volume_boundary_component();
+    // Reuse the ray interval that produced the primary hit. Clipping
+    // t_max tightly to the hit can discard a transformed instance in
+    // the BVH box test. Only the candidate's distance decides membership.
+    visit_volume_instances(
+        scene, *boundary, ray, visibility,
+        [&](const TriangleVolumeBoundary &b) noexcept {
+            stack.cross_boundary(b.primitive.volume_stack_entry(), b.back_facing,
+                                 b.primitive.has_volume, true);
+        }, &distance, &primary);
+}
 
 std::shared_ptr<const TriangleVolumeBoundaryComponent>
 make_triangle_volume_boundary_component(

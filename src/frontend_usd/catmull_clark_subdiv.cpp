@@ -1,8 +1,6 @@
 #include "catmull_clark_subdiv.h"
 
-#ifdef PSYCLES_HAS_PTEX
-#include <Ptexture.h>
-#endif
+#include "ptex_displacement.h"
 
 #include <algorithm>
 #include <array>
@@ -852,68 +850,6 @@ struct CornerSectorResult {
     return res;
 }
 
-#ifdef PSYCLES_HAS_PTEX
-struct PtexDispHandle {
-    Ptex::PtexTexture *tex{nullptr};
-    bool owned_tex{false};
-    Ptex::PtexFilter *filter{nullptr};
-};
-
-[[nodiscard]] bool open_ptex_for_disp(
-    const std::filesystem::path &path,
-    Ptex::PtexCache *cache,
-    PtexDispHandle &out) {
-    if (path.empty() || !std::filesystem::exists(path)) return false;
-    Ptex::String err;
-    Ptex::PtexTexture *tex = cache != nullptr
-                                 ? cache->get(path.string().c_str(), err)
-                                 : Ptex::PtexTexture::open(path.string().c_str(), err, false);
-    if (tex == nullptr) return false;
-    Ptex::PtexFilter::Options opts(Ptex::PtexFilter::f_bilinear, false, 0.0f, false);
-    Ptex::PtexFilter *flt = Ptex::PtexFilter::getFilter(tex, opts);
-    if (flt == nullptr) {
-        tex->release();
-        return false;
-    }
-    out.tex = tex;
-    out.owned_tex = true;
-    out.filter = flt;
-    return true;
-}
-
-void close_ptex_for_disp(PtexDispHandle &h) {
-    if (h.filter != nullptr) {
-        h.filter->release();
-        h.filter = nullptr;
-    }
-    if (h.tex != nullptr && h.owned_tex) {
-        h.tex->release();
-    }
-    h.tex = nullptr;
-    h.owned_tex = false;
-}
-
-[[nodiscard]] float remap_pxr_displacement(
-    float raw_val,
-    const PtexDisplacementSpec &spec) noexcept {
-    float remapped = raw_val;
-    if (spec.remap_mode == 0) {
-        remapped = raw_val * (raw_val >= 0.0f ? spec.height : spec.depth);
-    } else if (spec.remap_mode == 1) {
-        const float d = raw_val - spec.center;
-        remapped = d * (d >= 0.0f ? spec.height : spec.depth);
-    } else {
-        const float d = raw_val - spec.center;
-        if (d >= 0.0f) {
-            remapped = (d / std::max(1.0f - spec.center, 1.0e-5f)) * spec.height;
-        } else {
-            remapped = (d / std::max(spec.center, 1.0e-5f)) * spec.depth;
-        }
-    }
-    return spec.amount * remapped;
-}
-#endif
-
 } // namespace
 
 bool subdivide_catmull_clark(
@@ -1038,7 +974,8 @@ bool subdivide_catmull_clark(
         (input.displacement.enabled && !input.flat_cage);
 
     CornerSectorResult limit_res = evaluate_limit_and_normals(
-        state, bmode, input.is_left_handed, need_limit_pos, need_normals);
+        state, bmode, input.is_left_handed, need_limit_pos,
+        need_normals || input.displacement.enabled);
     if (need_limit_pos) {
         state.positions = std::move(limit_res.limit_positions);
     }
@@ -1048,19 +985,8 @@ bool subdivide_catmull_clark(
     if (input.displacement.enabled &&
         std::abs(input.displacement.amount) > 1.0e-7f &&
         !input.displacement.multiply_terms.empty()) {
-        auto *ptex_cache = static_cast<Ptex::PtexCache *>(input.ptex_cache);
-        std::vector<PtexDispHandle> handles;
-        handles.reserve(input.displacement.multiply_terms.size());
-        bool all_opened = true;
-        for (const auto &term : input.displacement.multiply_terms) {
-            PtexDispHandle h;
-            if (!open_ptex_for_disp(term.ptex_path, ptex_cache, h)) {
-                all_opened = false;
-                break;
-            }
-            handles.push_back(h);
-        }
-        if (all_opened && !handles.empty()) {
+        PtexDisplacementSampler sampler{input.displacement};
+        if (sampler.open(input.ptex_cache)) {
             const std::size_t nv = state.positions.size();
             std::vector<double> disp_sum(nv, 0.0);
             std::vector<std::uint32_t> disp_count(nv, 0u);
@@ -1068,7 +994,7 @@ bool subdivide_catmull_clark(
             for (std::size_t f = 0u; f < nf; ++f) {
                 const std::uint32_t off = state.face_offsets[f];
                 const std::uint32_t vc = state.face_vertex_counts[f];
-                const int ptex_id = static_cast<int>(state.face_ptex_ids[f]);
+                const auto ptex_id = state.face_ptex_ids[f];
                 const auto [u0, v0_uv, u1, v1_uv] = state.face_ptex_uv_bounds[f];
                 if (vc == 0u) continue;
                 for (std::uint32_t k = 0u; k < vc; ++k) {
@@ -1082,27 +1008,9 @@ bool subdivide_catmull_clark(
                         else { fu = u0; fv = v1_uv; }
                     }
                     if (input.transpose_ptex_uvs) std::swap(fu, fv);
-                    fu = std::clamp(fu, 0.0f, 1.0f);
-                    fv = std::clamp(fv, 0.0f, 1.0f);
-                    float combined_val = 1.0f;
-                    bool ok_sample = true;
-                    for (const auto &h : handles) {
-                        const int n_faces = h.tex->numFaces();
-                        if (ptex_id < 0 || ptex_id >= n_faces) {
-                            ok_sample = false;
-                            break;
-                        }
-                        float sample = 0.0f;
-                        h.filter->eval(&sample, 0, 1, ptex_id, fu, fv,
-                                       0.0f, 0.0f, 0.0f, 0.0f);
-                        if (!std::isfinite(sample)) {
-                            ok_sample = false;
-                            break;
-                        }
-                        combined_val *= sample;
-                    }
-                    if (ok_sample) {
-                        disp_sum[vi] += remap_pxr_displacement(combined_val, input.displacement);
+                    float height;
+                    if (sampler.evaluate(ptex_id, fu, fv, height)) {
+                        disp_sum[vi] += height;
                         ++disp_count[vi];
                     }
                 }
@@ -1120,9 +1028,6 @@ bool subdivide_catmull_clark(
             }
             applied_displacement = true;
         }
-        for (auto &h : handles) {
-            close_ptex_for_disp(h);
-        }
     }
 #endif
 
@@ -1137,6 +1042,8 @@ bool subdivide_catmull_clark(
     output.face_vertex_indices = std::move(state.face_vertex_indices);
     output.face_ptex_ids = std::move(state.face_ptex_ids);
     output.face_ptex_uv_bounds = std::move(state.face_ptex_uv_bounds);
+    // Flat shading still needs a local direction for displacing the cage.
+    if (!need_normals) { limit_res.corner_normals.clear(); }
     output.corner_normals = std::move(limit_res.corner_normals);
     output.face_smooth = std::move(limit_res.face_smooth);
     output.face_source_indices = std::move(state.face_source_indices);

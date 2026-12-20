@@ -13,27 +13,54 @@ using Quad = std::array<std::uint32_t, 4>;
 inline constexpr std::uint32_t block_bits = 6u;
 inline constexpr std::uint32_t block_size = 1u << block_bits;
 
-// A spatially reordered block uses two uint4 map words per 8-quad leaf.
-// The block stores count - 1 in six bits and a one-based starting leaf
-// in the other 26 bits. Even the final block at the virtual address limit
-// starts at most at 2^26 - 8. A zero link preserves source order.
+// The SVM uses non-negative signed primitive ids. Keep the historical
+// split when both streams fit. Otherwise move the boundary, preserving
+// the low bit that identifies the two triangles of a quad.
+inline constexpr std::uint64_t primitive_limit = 1ull << 31u;
+inline constexpr std::uint32_t default_base = 1u << 30u;
+inline constexpr std::uint32_t triangles_per_block = block_size * 2u;
+[[nodiscard]] constexpr std::uint32_t primitive_base(
+    std::uint64_t dense_end, std::uint64_t blocks) {
+    if (!blocks || blocks > primitive_limit / triangles_per_block) {
+        throw std::overflow_error{"invalid indexed triangle block count"};
+    }
+    const auto start = primitive_limit - blocks * triangles_per_block;
+    if (dense_end > start) {
+        throw std::overflow_error{"dense and indexed triangles exceed signed primitive range"};
+    }
+    const auto aligned = (dense_end + 1u) & ~std::uint64_t{1u};
+    return static_cast<std::uint32_t>(std::clamp<std::uint64_t>(default_base, aligned, start));
+}
+
+// Reordered leaves store four source quad ids per word. Align the first
+// word to a complete block so a one-based block link fits alongside the
+// six count bits. Zero continues to indicate implicit source order.
+inline constexpr std::uint32_t map_alignment = block_size / 4u;
+inline constexpr std::uint32_t quad_limit = 1u << 30u;
 [[nodiscard]] constexpr std::uint32_t pack_leaf_block(
     std::uint32_t count, bool reordered, std::uint64_t first_map_word) {
     if (!count || count > block_size) { throw std::invalid_argument{"invalid indexed quad count"}; }
     if (!reordered) { return count - 1u; }
-    if ((first_map_word & 1u) || first_map_word / 2u >= (UINT32_MAX >> block_bits)) {
+    if (first_map_word % map_alignment || first_map_word >= quad_limit / 4u) {
         throw std::overflow_error{"invalid indexed leaf order address"};
     }
-    const auto link = static_cast<std::uint32_t>(first_map_word / 2u + 1u);
+    const auto link = static_cast<std::uint32_t>(first_map_word / map_alignment + 1u);
     return (link << block_bits) | (count - 1u);
 }
 
-// There are at most 2^29 virtual quads. The high three bits of the
-// physical index offset are therefore available for the encoding.
+// Every representation occupies a multiple of the smallest encoded block.
 inline constexpr std::uint32_t grid = 1u << 31u;
 inline constexpr std::uint32_t reverse = 1u << 30u;
 inline constexpr std::uint32_t wide = 1u << 29u;
 inline constexpr std::uint32_t address_mask = wide - 1u;
+inline constexpr std::uint32_t index_alignment = block_size / 4u;
+static_assert(quad_limit / index_alignment <= address_mask);
+[[nodiscard]] constexpr std::uint32_t pack_address(std::uint64_t first_word) {
+    if (first_word % index_alignment || first_word >= quad_limit) {
+        throw std::overflow_error{"invalid indexed quad address"};
+    }
+    return static_cast<std::uint32_t>(first_word / index_alignment);
+}
 // The 16-bit window includes every newly emitted vertex, and as many
 // previous vertices as possible. Addition and subtraction wrap modulo 2^32.
 inline constexpr std::uint32_t history = 65536u - 4u * block_size;

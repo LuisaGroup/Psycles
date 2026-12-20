@@ -6,6 +6,7 @@
 #include "path_kernel_film_accumulator.h"
 #include "virtual_texture_cache.h"
 #include "path_kernel_transitions.h"
+#include "path_kernel_volume_shadow.h"
 
 #include <psycles/luisa/cycles_ray_differential.h>
 #include <psycles/luisa/surface_ray.h>
@@ -123,6 +124,9 @@ void DirectLightTransportState::accept(
     shader_flags = other.shader_flags;
     average_roughness_squared = other.average_roughness_squared;
     light_terminate_sample = other.light_terminate_sample;
+    shadow_mis_weight = other.shadow_mis_weight;
+    spectral_terminated_secondary = other.spectral_terminated_secondary;
+    photon_connection = other.photon_connection;
     constant_light_shader = other.constant_light_shader;
     distant = other.distant;
     valid = other.valid;
@@ -194,6 +198,8 @@ void DirectLightTransportState::accept(
                    ? spectral_sample->spectrum_from_eval(*ev)
                    : *ev;
     };
+    spectral_terminated_secondary =
+        evaluation.spectral_terminated_secondary.value_or(Bool{false});
     if (spectral_weighted_bsdf.has_value()) {
         *spectral_weighted_bsdf = proposal_weighted_bsdf;
     }
@@ -265,19 +271,39 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 light_shader_spec.emplace(sample.spectrum().zero());
             }
             Bool publish = false;
+            const bool may_collapse = spectral && config.scene->has_shadow_links &&
+                                      config.scene->has_dispersive_materials;
+            UInt shadow_flags = sample.path_flags;
             if (spectral) {
                 const auto &spec_inst = sample.spectrum();
-                const auto weighted_spec =
-                    transport.spectral_weighted_bsdf.value_or(
-                        spec_inst.zero());
+                auto weighted_spec = transport.spectral_weighted_bsdf.value_or(spec_inst.zero());
                 *light_shader_spec =
                     transport.spectral_light_shader.value_or(spec_inst.zero());
+                auto &path_factor = preparation.spectral->nee_path_throughput;
+                path_factor = sample.throughput;
+                if (may_collapse) {
+                    // A linked delta proposal may have sampled dispersive
+                    // transmission. Collapse this branch only, before
+                    // roulette, deferred emission and shadow attenuation.
+                    $if(transport.spectral_terminated_secondary) {
+                        auto local_state = sample.spectrum_state;
+                        const auto swl = sample.effective_wavelengths();
+                        spec_inst.collapse_to_hero(
+                            path_factor, local_state, swl, shadow_flags, 1.f);
+                        if (spec_inst.is_xyz3()) {
+                            weighted_spec = spec_inst.constant(
+                                spec_inst.to_eval_order(weighted_spec, swl).hero());
+                            *light_shader_spec = spec_inst.constant(
+                                spec_inst.to_eval_order(*light_shader_spec, swl).hero());
+                        }
+                    };
+                }
                 const auto local_unshadowed_spec =
                     weighted_spec * *light_shader_spec;
                 const auto constant_spec = finalize_direct_light_sample_spectral(
                     config.light_transport.light_sample_roulette_weight,
-                    local_unshadowed_spec, sample.throughput,
-                    sample.spectral_secondary_terminated(),
+                    local_unshadowed_spec, path_factor,
+                    (shadow_flags & cycles_path_state::flag_spectral_secondary_terminated) != 0u,
                     light_terminate_sample,
                     invocation.parameters.light_inv_rr_threshold);
                 *initial_spec = spec_select(weighted_spec, constant_spec,
@@ -331,11 +357,10 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task.unshadowed_contribution =
                         initial_spec->chunk_at(0u).xyz();
                     task.nee_path_throughput =
-                        sample.throughput.chunk_at(0u).xyz();
+                        preparation.spectral->nee_path_throughput.chunk_at(0u).xyz();
                     task.light_shader = light_shader_spec->chunk_at(0u).xyz();
                     task.shadow_throughput = task.unshadowed_contribution;
                     preparation.spectral->unshadowed_contribution = *initial_spec;
-                    preparation.spectral->nee_path_throughput = sample.throughput;
                     preparation.spectral->light_shader = *light_shader_spec;
                     preparation.spectral->shadow_throughput = *initial_spec;
                 } else {
@@ -344,13 +369,51 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task.light_shader = transport.light_shader;
                     task.shadow_throughput = initial_rgb;
                 }
+                if (sample.volume.enabled()) {
+                    // Before scattering or suspension the path still has its
+                    // incoming stack. Constant lights already carry a weighted
+                    // shadow contribution. For deferred emission, attenuate
+                    // only the path factor, preserving local light roulette.
+                    auto tr = surface_volume_transmittance(
+                        surface, make_ray(shadow.position, shadow_direction,
+                                          0.0f, shadow_maximum));
+                    if (may_collapse && sample.is_xyz3()) {
+                        $if(transport.spectral_terminated_secondary) {
+                            const auto &spec = sample.spectrum();
+                            tr = spec.constant(spec.to_eval_order(
+                                tr, sample.effective_wavelengths()).hero());
+                        };
+                    }
+                    if (spectral) {
+                        auto &ext = *preparation.spectral;
+                        ext.shadow_throughput *= tr;
+                        ext.nee_path_throughput *= tr;
+                        task.shadow_throughput =
+                            ext.shadow_throughput.chunk_at(0u).xyz();
+                        task.nee_path_throughput =
+                            ext.nee_path_throughput.chunk_at(0u).xyz();
+                    } else {
+                        task.shadow_throughput *= tr.vec3();
+                        task.nee_path_throughput *= tr.vec3();
+                    }
+                }
                 prepare_surface_shadow_pass(task, sample, transport);
+                if (may_collapse) {
+                    task.path_flags |= shadow_flags &
+                        cycles_path_state::flag_spectral_secondary_terminated;
+                }
+                if (_evaluator.photon_scene) {
+                    $if(!transport.photon_connection) {
+                        task.path_flags &= ~cycles_path_state::flag_photon_visible_point;
+                    };
+                }
                 task.ray_minimum = 0.0f;
                 task.ray_maximum = shadow_maximum;
                 task.ray_dP = shadow_differential.position;
                 task.ray_dD = shadow_differential.direction;
                 task.ray_time = surface.point.time;
                 task.light_terminate_sample = light_terminate_sample;
+                task.shadow_mis_weight = transport.shadow_mis_weight;
                 task.sample_index = sample.sample_index;
                 task.rng_hash = sample.rng_hash;
                 task.rng_offset = sample.cycles_rng_offset;
@@ -364,8 +427,8 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 task.pixel = invocation.pixel;
                 task.path_depth = sample.path_depth;
                 task.path_visibility = sample.cycles_path_visibility;
-                task.diffuse_depth = sample.diffuse_depth;
-                task.glossy_depth = sample.glossy_depth;
+                task.diffuse_depth = min(sample.diffuse_depth, 0xffffu).cast<std::uint16_t>();
+                task.glossy_depth = min(sample.glossy_depth, 0xffffu).cast<std::uint16_t>();
                 task.transparent_depth = sample.transparent_depth.cast<std::uint16_t>();
                 task.transmission_depth = sample.transmission_depth;
                 task.portal_depth = sample.portal_depth.cast<std::uint16_t>();
@@ -437,19 +500,44 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 };
 
             if (_task_sink) {
+                if (_evaluator.nee_ris_table.enabled()) {
+                    $if((invocation.parameters.nee_ris_probe_active != 0u) &
+                        (task.constant_light_shader != 0u)) {
+                        const auto prop_rgb = _evaluator.contribution(
+                            task, task.shadow_throughput, invocation.parameters,
+                            spectral_ptr);
+                        $if(any(prop_rgb != 0.0f)) {
+                            _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                task.pixel, task.path_depth, prop_rgb,
+                                invocation.parameters);
+                        };
+                    };
+                }
                 _task_sink->emit(
                     task, invocation.parameters.wavefront_frame_capacity,
                     spectral_ptr);
             } else {
                 const bool is_coro =
                     defer_until_after_surface_scatter(cut_policy);
-                if (is_coro || spectral_ptr != nullptr) {
+                if (is_coro || spectral_ptr != nullptr || _evaluator.photon_scene) {
                     Bool active = true;
                     Bool visible = false;
                     run_shade_light_nee(active, is_coro);
                     _trace->record_transport(
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                            const auto prop_rgb = _evaluator.contribution(
+                                task, task.shadow_throughput,
+                                invocation.parameters, spectral_ptr);
+                            $if(any(prop_rgb != 0.0f)) {
+                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                    task.pixel, task.path_depth, prop_rgb,
+                                    invocation.parameters);
+                            };
+                        };
+                    }
 
                     if (is_coro) {
                         _evaluator.trace_shadow_loop(
@@ -480,6 +568,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         const auto contribution = _evaluator.contribution(
                             task, unclamped_contribution, invocation.parameters,
                             spectral_ptr);
+                        if (_evaluator.nee_ris_table.enabled()) {
+                            $if(invocation.parameters.nee_ris_probe_active != 0u) {
+                                _evaluator.nee_ris_table.record_shadow_survived_pixel(
+                                    task.pixel, task.path_depth, contribution,
+                                    invocation.parameters);
+                            };
+                        }
                         if (!is_coro) {
                             _trace->record_contribution(bounce, contribution);
                         }
@@ -493,6 +588,18 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     _trace->record_transport(
                         bounce, {.light_shader = task.light_shader,
                                  .unshadowed = task.unshadowed_contribution});
+                    if (_evaluator.nee_ris_table.enabled()) {
+                        $if(active & (invocation.parameters.nee_ris_probe_active != 0u)) {
+                            const auto prop_rgb = _evaluator.contribution(
+                                task, task.shadow_throughput,
+                                invocation.parameters, spectral_ptr);
+                            $if(any(prop_rgb != 0.0f)) {
+                                _evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                                    task.pixel, task.path_depth, prop_rgb,
+                                    invocation.parameters);
+                            };
+                        };
+                    }
                     $if(active) {
                         if (cut_policy == PathCoroutineCutPolicy::none &&
                             invocation.stage_profile != nullptr) {
@@ -515,6 +622,11 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                         const auto shadow_result =
                             _evaluator.trace(task, invocation.parameters, &sample);
                         const auto transmittance = shadow_result->transmittance;
+                        if (_evaluator.defer_mis) {
+                            $if(shadow_result->shadow_only_skip != 0u) {
+                                task.shadow_mis_weight = 1.f;
+                            };
+                        }
                         _trace->record_shadow(
                             bounce,
                             {.origin = task.ray_origin,
@@ -547,6 +659,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                             const auto contribution = _evaluator.contribution(
                                 task, unclamped_contribution,
                                 invocation.parameters);
+                            if (_evaluator.nee_ris_table.enabled()) {
+                                $if(invocation.parameters.nee_ris_probe_active != 0u) {
+                                    _evaluator.nee_ris_table.record_shadow_survived_pixel(
+                                        task.pixel, task.path_depth, contribution,
+                                        invocation.parameters);
+                                };
+                            }
                             const LocalRegisterFilmAccumulator film_acc{sample};
                             accumulate_direct_light_to_film(
                                 film_acc, task, contribution);

@@ -20,6 +20,7 @@
 #include "path_tracer_volume_metadata.h"
 #include "surface_math_constants.h"
 #include "volume_guiding_filter.h"
+#include "nee_ris_tile_table.h"
 
 #include <algorithm>
 #include <array>
@@ -206,6 +207,7 @@ constexpr std::uint32_t light_flag_constant_emission =
     1u << 6u;
 constexpr std::uint32_t light_flag_caustics = 1u << 7u;
 constexpr std::uint32_t light_flag_opaque_to_camera = 1u << 8u;
+constexpr std::uint32_t light_flag_caustics_shadow = 1u << 9u;
 
 
 struct MaterialBinding {
@@ -405,6 +407,8 @@ struct CyclesSvmRuntime {
     std::optional<Buffer<luisa::uint>> word_buffer;
     std::optional<Buffer<compiler::cycles_svm::KernelShader>>
         kernel_shader_buffer;
+    std::vector<luisa::uint> shadow_only_skip;
+    std::optional<Buffer<luisa::uint>> shadow_only_skip_buffer;
     std::optional<Buffer<float>> ies_buffer;
     std::optional<Buffer<CyclesSvmImageBindingGpu>>
         image_binding_buffer;
@@ -469,6 +473,9 @@ struct LuisaSceneData {
     Buffer<float> cycles_bsdf_table_buffer;
     std::shared_ptr<SpectrumTableCache> spectrum_cache;
     bool has_dispersive_materials{false};
+    [[nodiscard]] bool needs_shadow_mis() const noexcept {
+        return cycles_svm && cycles_svm->shadow_only_skip_buffer.has_value();
+    }
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};
     bool has_caustics_lights{false};
@@ -573,6 +580,7 @@ struct LuisaSceneData {
     // Portal records follow regular lights in light_buffer and never enter
     // the direct-light distribution. Their offset is exactly light_count.
     std::uint32_t portal_count{};
+    std::uint32_t photon_only_light_count{};
     Buffer<EmissiveTriangleGpu> emissive_triangle_buffer;
     std::optional<Buffer<EmissiveTriangleGeometryGpu>> emissive_triangle_geometry_buffer;
     bool emissive_triangle_geometry_has_packed_meta{false};
@@ -774,19 +782,20 @@ struct FilmPassResolvePass {
         float exposure;
 
         [[nodiscard]] luisa::unique_ptr<luisa::compute::ShaderDispatchCommand>
-        dispatch(std::uint32_t size_x) const noexcept {
+        dispatch(std::size_t size_x) const noexcept {
+            const auto dispatch_x = static_cast<std::uint32_t>(size_x);
             if (self->typed_shader) {
                 return self->typed_shader(
                     combined, normal, albedo, light_passes, diagnostic_aovs,
                     sample_count, resolved_out, first_pixel, count, pass_kind,
                     channels, exposure)
-                    .dispatch(size_x);
+                    .dispatch(dispatch_x);
             }
             return self->byte_shader(
                 combined, normal, albedo, light_passes, diagnostic_aovs,
                 sample_count, luisa::compute::ByteBufferView{resolved_out},
                 first_pixel, count, pass_kind, channels, exposure)
-                .dispatch(size_x);
+                .dispatch(dispatch_x);
         }
     };
 
@@ -819,6 +828,19 @@ struct FilmPassResolvePass {
 };
 
 struct FilmPassAccessorGpu {
+    // All lanes must reach the RGB transpose barrier. The last block
+    // uses count to suppress out-of-range reads and writes. Clamp to
+    // D3D12's 65,535-group 1D dispatch limit; the kernel's grid-stride
+    // loop resolves any remaining blocks while keeping every block full.
+    static constexpr unsigned resolve_block_size = 256u;
+    static constexpr std::size_t max_resolve_dispatch_threads =
+        65535u * resolve_block_size;
+    [[nodiscard]] static constexpr std::size_t resolve_dispatch_size(std::size_t count) noexcept {
+        const auto rounded =
+            (count + resolve_block_size - 1u) / resolve_block_size * resolve_block_size;
+        return rounded < max_resolve_dispatch_threads ? rounded : max_resolve_dispatch_threads;
+    }
+
     FilmSampleVerifyShader verify_sample_count;
     FilmPassResolvePass resolve_pass;
     FilmClearShader clear_film;
@@ -848,6 +870,8 @@ struct SessionKernelSignature {
     bool use_light_tree{false};
     contract::DirectLightSampling direct_light_sampling{
         contract::DirectLightSampling::multiple_importance_sampling};
+    bool nee_ris_enabled{false};
+    bool nee_ris_adaptive{false};
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     bool has_filter_glossy{false};
@@ -863,6 +887,10 @@ struct SessionKernelSignature {
     contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    contract::SppmConfig sppm{};
+    std::uint32_t sppm_pixels{};
+    bool sppm_pass{};
+    bool sppm_volume_pass{};
     bool diagnostic_aovs_enabled{false};
     bool camera_depth_pass{};
     bool texture_lod_telemetry_enabled{false};
@@ -894,6 +922,8 @@ private:
     Buffer<luisa::float4> _diagnostic_aovs;
     Buffer<luisa::float4> _lod_telemetry_pixels;
     Buffer<luisa::uint> _lod_telemetry_stats;
+    Buffer<luisa::uint> _nee_ris_tile_m;
+    Buffer<luisa::uint> _nee_ris_tile_stats;
     std::optional<luisa::compute::Shader1D<luisa::compute::Buffer<luisa::float4>,
                                            luisa::uint>>
         _clear_lod_pixels_shader;
@@ -915,9 +945,14 @@ private:
     std::size_t _allocated_path_trace_slots{};
     std::size_t _allocated_diagnostic_aov_slots{};
     std::size_t _allocated_lod_pixel_slots{};
+    std::size_t _allocated_nee_ris_slots{};
     std::uint64_t _built_lod_pixel_buffer_handle{
         luisa::compute::invalid_resource_handle};
     std::uint64_t _built_lod_stat_buffer_handle{
+        luisa::compute::invalid_resource_handle};
+    std::uint64_t _built_nee_ris_tile_m_handle{
+        luisa::compute::invalid_resource_handle};
+    std::uint64_t _built_nee_ris_tile_stats_handle{
         luisa::compute::invalid_resource_handle};
     contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
@@ -925,8 +960,13 @@ private:
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
     std::uint32_t _total_aa_samples{};
     std::uint32_t _rendered_samples{};
+    bool _nee_ris_initialized_for_film{false};
+    bool _nee_ris_table_frozen{false};
+    std::uint32_t _nee_ris_probe_spp{0u};
+    std::uint32_t _configured_nee_ris_max_candidates{1u};
     RenderKernelParameters _kernel_parameters{};
     SessionKernelSignature _kernel_signature{};
+    std::shared_ptr<class SppmPass> _sppm;
     PathKernelExecutor _render_executor;
     std::unique_ptr<VolumeGuidingFilter>
         _volume_guiding_filter;
@@ -953,7 +993,8 @@ private:
     [[nodiscard]] SessionKernelSignature update_kernel_parameters(
         const RenderSettings &settings);
     void initialize_executor(const SessionKernelSignature &signature,
-                             std::size_t count, bool clear_film_on_build);
+                             std::size_t count, bool clear_film_on_build,
+                             bool skip_vt_preflight = false);
     void initialize(const RenderSettings &settings,
                     const CameraDesc *camera_override = nullptr);
     [[nodiscard]] bool write_passes(contract::OutputSink &output);

@@ -8,9 +8,10 @@ namespace psycles::luisa_backend::detail {
 struct SceneUploadBuildState;
 
 // A virtual primitive is an exact triangle of a finite quad, never a cage face.
-// Reserve a positive signed range for the SVM (which also indexes with int).
+// Vertices keep a fixed tag. Primitive ids use disjoint positive signed ranges.
 struct IndexedQuads {
     static constexpr std::uint32_t tag = 1u << 30u;
+    std::uint32_t primitive_base{tag};
     static constexpr std::uint32_t page_bits = 22u;
     static constexpr std::uint32_t page_size = 1u << page_bits;
     static constexpr std::uint32_t page_count = tag >> page_bits;
@@ -29,11 +30,10 @@ struct IndexedQuads {
     enum class LeafFormat { direct, xyz, delta, adaptive };
     LeafFormat leaf_format{};
     bool use_leaf_mask{};
-    // The address space holds at most tag / 2 quads. A raw leaf occupies
-    // two words, so the page decisions fit in one kernel constant.
-    static constexpr auto leaf_page_count = tag / (leaf_size * page_size);
-    static_assert(leaf_page_count <= 32u);
-    std::uint32_t xyz_pages{};
+    // Up to 2^30 quads, eight per leaf and two raw words per leaf.
+    static constexpr auto leaf_page_count = 2u * tag / (leaf_size * page_size);
+    static_assert(leaf_page_count <= 64u);
+    std::uint64_t xyz_pages{};
     [[nodiscard]] bool has_delta_pages() const noexcept {
         return leaf_format == LeafFormat::delta || leaf_format == LeafFormat::adaptive;
     }

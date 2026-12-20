@@ -811,6 +811,63 @@ make_dual_pole_kernel() {
   return true;
 }
 
+class PtexCoordinateProbe final
+    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+public:
+  [[nodiscard]] Float4 kernel_image_interp_with_udim(
+      device_svm::ShaderData &sd, Expr<std::int32_t>,
+      const device_svm::Dual2 &) const noexcept override {
+    return make_float4(sd.u, sd.v, 0.0f, 1.0f);
+  }
+};
+
+[[nodiscard]] bool test_ptex_bump_coordinates(
+    Device &device, Stream &stream, std::string_view backend) {
+  constexpr auto step = std::bit_cast<std::uint32_t>(0.5f);
+  const std::array words{
+      0u, 0u, pack_image_offsets(NODE_IMAGE_BUMP_SAMPLE),
+      0u, step, pack_image_offsets(NODE_IMAGE_BUMP_SAMPLE | NODE_IMAGE_PTEX_BUMP_DX),
+      0u, step, pack_image_offsets(NODE_IMAGE_BUMP_SAMPLE | NODE_IMAGE_PTEX_BUMP_DY)};
+  auto codes = device.create_buffer<std::uint32_t>(words.size());
+  auto results = device.create_buffer<luisa::float4>(3u);
+  Kernel1D kernel = [](BufferUInt program, BufferFloat4 out) noexcept {
+    auto sd = make_shader_data(make_float3(0.0f, 0.0f, 1.0f));
+    sd.u = 0.25f;
+    sd.v = 0.5f;
+    sd.du.dx = 0.10f;
+    sd.du.dy = 0.04f;
+    sd.dv.dx = -0.20f;
+    sd.dv.dy = 0.14f;
+    svm_detail::Stack stack{SVM_STACK_SIZE};
+    svm_detail::stack_store_float3(stack, coordinate_offset, make_float3(0.0f));
+    const PtexCoordinateProbe kg;
+    const device_svm::PathState path{0u, 0u};
+    const UInt i = dispatch_x();
+    UInt pos = i * node_word_count;
+    svm_detail::Cursor cursor{program, pos};
+    svm_detail::node_tex_image(cursor, stack, kg, sd, path, false);
+    const auto c = svm_detail::stack_load_float3(stack, color_offset);
+    out.write(i, make_float4(c.x, c.y, sd.u, sd.v));
+  };
+  auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
+  std::array<luisa::float4, 3u> actual{};
+  stream << codes.copy_from(luisa::span{words})
+         << shader(codes, results).dispatch(3u)
+         << results.copy_to(actual.data()) << synchronize();
+  const std::array<luisa::float4, 3u> expected{{
+      {0.25f, 0.50f, 0.25f, 0.50f},
+      {0.30f, 0.40f, 0.25f, 0.50f},
+      {0.27f, 0.57f, 0.25f, 0.50f}}};
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    if (!approximately_equal(actual[i], expected[i])) {
+      std::cerr << "Ptex bump coordinate or center restore failed for probe "
+                << i << " on " << backend << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
 [[nodiscard]] bool test_bump_sample_mip0_visibility(
     Device &device, Stream &stream, std::string_view backend) {
   static constexpr std::uint32_t bump_case_count = 6u;
@@ -948,6 +1005,7 @@ int main(int argc, char **argv) {
   return test_sampling_modes(device, stream, backend) &&
                  test_projections(device, stream, backend) &&
                  test_dual_mirrorball_pole(device, stream, backend) &&
+                 test_ptex_bump_coordinates(device, stream, backend) &&
                  test_bump_sample_mip0_visibility(device, stream, backend)
              ? EXIT_SUCCESS
              : EXIT_FAILURE;

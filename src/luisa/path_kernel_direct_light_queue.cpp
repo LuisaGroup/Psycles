@@ -88,6 +88,7 @@ private:
   bool _may_have_shade_shadow{true};
   bool _may_continue_shadow{true};
   bool _has_fallback_light_shader{false};
+  bool _defer_mis{false};
   std::optional<std::uint32_t> _shadow_chain_max_rounds;
   std::shared_ptr<const SpectrumInstance> _spectrum;
   struct Readback {
@@ -204,11 +205,14 @@ private:
   [[nodiscard]] std::uint32_t stride_part_tested_hi() const noexcept {
     return stride_part_tested_lo() + 16u;
   }
-  [[nodiscard]] std::uint32_t total_slot_stride() const noexcept {
+  [[nodiscard]] std::uint32_t stride_shadow_mis() const noexcept {
     if (_ooc_instance_partition_cache != nullptr) {
       return stride_part_tested_hi() + 16u;
     }
     return stride_after_16() + 16u + extra_spectral_bytes();
+  }
+  [[nodiscard]] std::uint32_t total_slot_stride() const noexcept {
+    return stride_shadow_mis() + (_defer_mis ? 4u : 0u);
   }
 
   [[nodiscard]] static constexpr std::uint32_t
@@ -249,25 +253,7 @@ public:
       std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
       std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
       const DeviceFeatureSet &device_features = {}) noexcept
-      : _task_buffer{device.create_byte_buffer(
-            static_cast<std::size_t>(
-                (evaluator.light_emission == nullptr ? 160u : 144u) + 16u +
-                (evaluator.is_spectral()
-                     ? evaluator.spectrum->extra_direct_light_queue_bytes()
-                     : 0u) +
-                (ooc_instance_partition_cache
-                     ? (((((evaluator.is_spectral()
-                                ? evaluator.spectrum->extra_direct_light_queue_bytes()
-                                : 0u) +
-                           15u) &
-                          ~15u) -
-                         (evaluator.is_spectral()
-                              ? evaluator.spectrum->extra_direct_light_queue_bytes()
-                              : 0u)) +
-                        32u)
-                     : 0u)) *
-            static_cast<std::size_t>(capacity))},
-        _shadow_storage{shadow_storage
+      : _shadow_storage{shadow_storage
                             ? std::move(shadow_storage)
                             : std::make_shared<ShadowIntersectionBatchStorage>(
                                   device, (may_have_shade_shadow || ooc_accel_cache)
@@ -305,8 +291,14 @@ public:
         _may_have_shade_shadow{may_have_shade_shadow},
         _may_continue_shadow{may_continue_shadow},
         _has_fallback_light_shader{evaluator.light_emission == nullptr},
+        _defer_mis{evaluator.defer_mis},
         _shadow_chain_max_rounds{shadow_chain_max_rounds},
         _spectrum{evaluator.spectrum} {
+    // Derive allocation and offsets from one layout, including optional
+    // spectral, partition and delayed MIS fields.
+    const auto bytes = static_cast<std::size_t>(capacity) * total_slot_stride();
+    LUISA_ASSERT(bytes <= 0xffffffffull, "Shadow queue exceeds 32-bit byte offsets.");
+    _task_buffer = device.create_byte_buffer(bytes);
     if (producer_continuations.empty()) {
       _producers.push_back(
           {.continuation = path_transition::shade_surface,
@@ -605,6 +597,10 @@ public:
                 read_chunk.operator()<luisa::float2>(stride_glossy_yz());
             const auto transp_and_vol =
                 read_chunk.operator()<luisa::uint>(stride_transp_and_vol());
+            std::optional<Float> shadow_mis;
+            if (_defer_mis) {
+              shadow_mis = read_chunk.operator()<float>(stride_shadow_mis());
+            }
             write_chunk.operator()<luisa::float4>(k_stride_ray_origin_tmin,
                                                   ray_origin_tmin);
             write_chunk.operator()<luisa::float4>(k_stride_ray_dir_tmax,
@@ -618,6 +614,9 @@ public:
             write_chunk.operator()<luisa::float2>(stride_glossy_yz(), glossy_yz);
             write_chunk.operator()<luisa::uint>(stride_transp_and_vol(),
                                                 transp_and_vol);
+            if (shadow_mis) {
+              write_chunk.operator()<float>(stride_shadow_mis(), *shadow_mis);
+            }
             const auto copy_shader_context = [&] {
               const auto diff_time_flags =
                   read_chunk.operator()<luisa::float4>(
@@ -831,6 +830,12 @@ public:
                 const DirectLightSpectrumExtension *spec_ext) noexcept {
               const auto value = evaluator.contribution(
                   task, task.shadow_throughput, parameters, spec_ext);
+              if (evaluator.nee_ris_table.enabled()) {
+                $if(parameters.nee_ris_probe_active != 0u) {
+                  evaluator.nee_ris_table.record_shadow_survived_pixel(
+                      task.pixel, task.path_depth, value, parameters);
+                };
+              }
               const DirectLightTaskFilm film{
                   .combined = combined,
                   .light_passes = light_passes,
@@ -882,7 +887,10 @@ public:
           };
           // Film-pass weights are untouched by shade_shadow; load them lazily
           // at accumulation so they stay out of the traversal/shading live range.
-          const auto load_film_pass_weights = [&](Var<DirectLightTaskCall> &task) noexcept {
+          const auto load_film_pass_weights = [&](Var<DirectLightTaskCall> &task, bool after_shade = false) noexcept {
+            if (_defer_mis && !after_shade) {
+              task.shadow_mis_weight = read_chunk.operator()<float>(stride_shadow_mis());
+            }
             const auto dg0 = read_chunk.operator()<luisa::float4>(k_stride_diffuse_glossy_0);
             const auto gyz = read_chunk.operator()<luisa::float2>(stride_glossy_yz());
             const auto film = read_chunk.operator()<luisa::uint4>(k_stride_film_meta);
@@ -934,8 +942,8 @@ public:
             task.sample_index = rng_d.x;
             task.rng_hash = rng_d.y;
             task.rng_offset = rng_d.z;
-            task.diffuse_depth = rng_d.w & 0xffffu;
-            task.glossy_depth = rng_d.w >> 16u;
+            task.diffuse_depth = (rng_d.w & 0xffffu).cast<std::uint16_t>();
+            task.glossy_depth = (rng_d.w >> 16u).cast<std::uint16_t>();
             task.transmission_depth = tp & 0xffffu;
             task.portal_depth = (tp >> 16u).cast<std::uint16_t>();
             const auto nee_chunk =
@@ -970,6 +978,22 @@ public:
             $if(evaluator.shade_light_nee(
                     task, parameters, vt_enabled ? &vt_miss : nullptr,
                     spec ? &*spec : nullptr)) {
+              if (evaluator.nee_ris_table.enabled()) {
+                $if(parameters.nee_ris_probe_active != 0u) {
+                  task.pixel = film.x;
+                  if (_defer_mis) {
+                    task.shadow_mis_weight =
+                        read_chunk.operator()<float>(stride_shadow_mis());
+                  }
+                  const auto prop_rgb = evaluator.contribution(
+                      task, task.shadow_throughput, parameters,
+                      spec ? &*spec : nullptr);
+                  $if(any(prop_rgb != 0.0f)) {
+                    evaluator.nee_ris_table.record_shadow_proposed_pixel(
+                        task.pixel, task.path_depth, prop_rgb, parameters);
+                  };
+                };
+              }
               write_chunk.operator()<luisa::float4>(
                   k_stride_throughput_and_term,
                   def(luisa::compute::make_float4(task.shadow_throughput, 0.0f)));
@@ -1248,8 +1272,8 @@ public:
                 task.sample_index = rng_d.x;
                 task.rng_hash = rng_d.y;
                 task.rng_offset = rng_d.z;
-                task.diffuse_depth = rng_d.w & 0xffffu;
-                task.glossy_depth = rng_d.w >> 16u;
+                task.diffuse_depth = (rng_d.w & 0xffffu).cast<std::uint16_t>();
+                task.glossy_depth = (rng_d.w >> 16u).cast<std::uint16_t>();
                 task.transmission_depth = tp & 0xffffu;
                 task.portal_depth = (tp >> 16u).cast<std::uint16_t>();
                 Var<ShadowIntersectionBatchCall> batch;
@@ -1279,6 +1303,12 @@ public:
                       spec->u_lambda);
                 }
                 luisa::compute::UInt2 last_triangle = luisa::compute::make_uint2(~0u);
+                if (_defer_mis) {
+                  task.shadow_mis_weight = read_chunk.operator()<float>(stride_shadow_mis());
+                  if (evaluator.photon_scene && evaluator.photon_scene->has_receiver_links) {
+                    task.light_object = read_chunk.operator()<luisa::uint4>(k_stride_ray_ids).z;
+                  }
+                }
                 const auto step = evaluator.shade_shadow(
                     task, batch, parameters, vt_enabled ? &vt_miss : nullptr,
                     spec ? &*spec : nullptr,
@@ -1295,6 +1325,9 @@ public:
                 $if(!row_vt_missed) {
                   if (_may_continue_shadow) {
                     $if(step.continue_shadow) {
+                      if (_defer_mis) {
+                        write_chunk.operator()<float>(stride_shadow_mis(), task.shadow_mis_weight);
+                      }
                       if (_previous_shadow_triangle) {
                         _previous_shadow_triangle->write(slot, last_triangle);
                       }
@@ -1331,17 +1364,17 @@ public:
                           k_stride_rng_and_depths,
                           def(luisa::compute::make_uint4(
                               task.sample_index, task.rng_hash, task.rng_offset,
-                              (task.diffuse_depth & 0xffffu) |
-                                  (task.glossy_depth << 16u))));
+                              task.diffuse_depth.cast<unsigned>() |
+                                  (task.glossy_depth.cast<unsigned>() << 16u))));
                       next = 2u;
                     }
                     $elif(step.visible) {
-                      load_film_pass_weights(task);
+                      load_film_pass_weights(task, true);
                       accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   } else {
                     $if(step.visible) {
-                      load_film_pass_weights(task);
+                      load_film_pass_weights(task, true);
                       accumulate_visible(task, spec ? &*spec : nullptr);
                     };
                   }
@@ -1597,6 +1630,10 @@ public:
                                         stride_transp_and_vol(), slot),
           (task.transparent_depth.cast<luisa::uint>() & 0xffffu) |
               (luisa::compute::min(task.volume_bounds_bounce, 0xffffu) << 16u));
+      if (_defer_mis) {
+        buf.write(slot_byte_offset<float>(runtime_capacity, stride_shadow_mis(), slot),
+                  task.shadow_mis_weight);
+      }
       const auto initial_throughput = select(
           task.unshadowed_contribution, task.shadow_throughput, is_const_light);
       buf.write(slot_byte_offset<luisa::float4>(
@@ -1627,8 +1664,8 @@ public:
                                            k_stride_rng_and_depths, slot),
             luisa::compute::make_uint4(
                 task.sample_index, task.rng_hash, task.rng_offset,
-                luisa::compute::min(task.diffuse_depth, 0xffffu) |
-                    (luisa::compute::min(task.glossy_depth, 0xffffu) << 16u)));
+                task.diffuse_depth.cast<unsigned>() |
+                    (task.glossy_depth.cast<unsigned>() << 16u)));
         buf.write(
             slot_byte_offset<luisa::uint>(runtime_capacity,
                                           stride_transm_and_portal(), slot),

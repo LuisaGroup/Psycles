@@ -17,6 +17,8 @@
 
 #include <psycles/luisa/spectrum.h>
 
+#include <bit>
+
 namespace psycles::luisa_backend {
 using namespace detail;
 
@@ -242,9 +244,40 @@ CompiledSceneDataResult compile_scene_data(
             optional_light_passes() && options.scheduler == LuisaPathScheduler::wavefront_staged,
             data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u,
             light_pass_buffer_count);
-        data->ooc_post_geometry_reserve = post_geometry_reserve(frames, film.bytes());
-        LUISA_INFO("OOC render memory: pixels={} film_bytes={} wavefront_frames={} reserve_bytes={}",
-                   film.pixels, film.bytes(), frames, data->ooc_post_geometry_reserve);
+        std::uint64_t sppm_bytes = 0u;
+        if (initial_render.integrator.caustics_method == contract::CausticsMethod::sppm) {
+            const auto &sppm_cfg = initial_render.integrator.sppm;
+            const auto photons = std::clamp<std::uint64_t>(
+                sppm_cfg.photons_per_iteration ? sppm_cfg.photons_per_iteration : film.pixels,
+                1u, 1ull << 30u);
+            const auto cells = std::bit_ceil(photons);
+            const bool want_sppm_pass = std::any_of(
+                initial_render.passes.begin(), initial_render.passes.end(),
+                [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
+            const bool want_sppm_vol_pass = std::any_of(
+                initial_render.passes.begin(), initial_render.passes.end(),
+                [](const auto &p) { return p.kind == contract::PassKind::sppm_volume_caustic; });
+            sppm_bytes += static_cast<std::uint64_t>(film.pixels) *
+                          (sizeof(luisa::float2) + sizeof(luisa::uint));
+            // Shared emit/CSR scratch + retry queues.
+            sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) * 3u) +
+                          cells * sizeof(luisa::uint);
+            // Surface CSR photon map + optional pass film.
+            sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) + 64u) +
+                          cells * sizeof(luisa::uint) +
+                          (want_sppm_pass ? static_cast<std::uint64_t>(film.pixels) * sizeof(luisa::float4) : 0u);
+            if (sppm_cfg.volume) {
+                sppm_bytes += photons * (sizeof(luisa::float4) + sizeof(luisa::uint) + 48u) +
+                              cells * sizeof(luisa::uint) +
+                              (want_sppm_vol_pass ? static_cast<std::uint64_t>(film.pixels) * sizeof(luisa::float4) : 0u);
+            }
+            if (sppm_cfg.guiding) {
+                sppm_bytes += photons * sizeof(luisa::uint) * (sppm_cfg.volume ? 2u : 1u);
+            }
+        }
+        data->ooc_post_geometry_reserve = post_geometry_reserve(frames, film.bytes() + sppm_bytes);
+        LUISA_INFO("OOC render memory: pixels={} film_bytes={} sppm_bytes={} wavefront_frames={} reserve_bytes={}",
+                   film.pixels, film.bytes(), sppm_bytes, frames, data->ooc_post_geometry_reserve);
     }
     for (const auto &vobj : data->volume_metadata.objects) {
         state.volume_object_instances.emplace(vobj.instance);

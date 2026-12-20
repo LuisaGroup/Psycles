@@ -1,4 +1,5 @@
 #include "path_kernel_direct_light_task.h"
+#include "path_light_links.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_film.h"
 #include "path_kernel_film_accumulator.h"
@@ -15,8 +16,28 @@
 
 namespace psycles::luisa_backend::detail {
 
-ShadowTraceEmitter make_resident_shadow_trace(const PathSampleContext &sample) noexcept {
+ShadowTraceEmitter make_resident_shadow_trace(const PathSampleContext &sample,
+                                              bool volume) noexcept {
   const auto &config = sample.invocation.config;
+  const auto photons = volume && config.photon_map && config.sppm.volume &&
+                       (config.scene->has_caustics_lights ||
+                        config.scene->photon_only_light_count != 0u) &&
+                       config.scene->needs_shadow_mis()
+      ? config.scene : nullptr;
+  if (!sample.ooc_wait_resident && photons) {
+    auto trace = make_fused_shadow_trace_emitter(config.intersect_shadow, config.shade_shadow_surface,
+                                                static_cast<bool>(sample.vt_wait_resident), {}, {}, photons);
+    if (!sample.vt_wait_resident) { return trace; }
+    return [trace, wait_texture = sample.vt_wait_resident](auto &&...args) {
+      Var<ShadowTraceResultCall> result;
+      $loop {
+        result = trace(args...);
+        $if(result->vt_miss_page == vt_invalid_page) { $break; };
+        wait_texture(result->vt_miss_page);
+      };
+      return result;
+    };
+  }
   if (!sample.vt_wait_resident && !sample.ooc_wait_resident) {
     return [trace = config.trace_shadow](auto &&...args) { return trace(args...); };
   }
@@ -33,7 +54,7 @@ ShadowTraceEmitter make_resident_shadow_trace(const PathSampleContext &sample) n
   }
   return make_fused_shadow_trace_emitter(config.intersect_shadow, config.shade_shadow_surface,
                                          static_cast<bool>(sample.vt_wait_resident),
-                                         sample.ooc_wait_resident, sample.vt_wait_resident);
+                                         sample.ooc_wait_resident, sample.vt_wait_resident, photons);
 }
 
 Float3 finalize_direct_light_sample(
@@ -73,7 +94,7 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
       task.shadow_throughput,
       make_shadow_shader_context(
           pack_shader_evaluation_state(cycles_path_state::shadow_shader_state(
-              task.path_depth, task.diffuse_depth, task.glossy_depth,
+              task.path_depth, task.diffuse_depth.cast<unsigned>(), task.glossy_depth.cast<unsigned>(),
               task.transparent_depth.cast<unsigned>(), task.transmission_depth,
               task.portal_depth.cast<unsigned>())),
           task.ray_time, task.sample_index, task.rng_hash, task.rng_offset,
@@ -289,7 +310,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
                               task.ray_minimum, task.ray_maximum);
     auto context = make_shadow_shader_context(
         pack_shader_evaluation_state(cycles_path_state::shadow_shader_state(
-            task.path_depth, task.diffuse_depth, task.glossy_depth,
+            task.path_depth, task.diffuse_depth.cast<unsigned>(), task.glossy_depth.cast<unsigned>(),
             task.transparent_depth.cast<unsigned>(), task.transmission_depth,
             task.portal_depth.cast<unsigned>())),
         task.ray_time, task.sample_index, task.rng_hash, task.rng_offset,
@@ -302,6 +323,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
       swl.emplace(spectrum->reconstruct_wavelengths_from_u(spectral->u_lambda,
                                                            task.path_flags));
     }
+    Float mis = task.shadow_mis_weight;
     $for(index, ordered_batch->count) {
       $if(!carries_light) { $break; };
       const auto hit = ordered_batch->hits[index];
@@ -314,6 +336,20 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
           vt_missed = true;
           carries_light = false;
           $break;
+        };
+      }
+      if (defer_mis) {
+        $if(surface->shadow_only_skip != 0u) {
+          mis = 1.f;
+          if (photon_scene) {
+            // Retain direct light that misses a marked caster, including
+            // partial coverage by the caster and ordinary alpha cutouts.
+            $if((task.path_flags & cycles_path_state::flag_photon_visible_point) != 0u) {
+              const auto mask = shadow_skip_mask(photon_scene, surface->shadow_only_skip,
+                                                 surface->object, task.light_object);
+              $if((mask & shadow_skip_caustic) != 0u) { carries_light = false; $break; };
+            };
+          }
         };
       }
       if (use_spectral) {
@@ -346,6 +382,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
       };
     };
     const auto commit_shadow = [&]() noexcept {
+      if (defer_mis) { task.shadow_mis_weight = mis; }
       if (use_spectral) {
         spectral->shadow_throughput = *throughput_spec;
         task.shadow_throughput = throughput_spec->chunk_at(0u).xyz();
@@ -392,11 +429,13 @@ Float3 DirectLightTaskEvaluator::contribution(
   if (spectral != nullptr && is_spectral()) {
     const auto swl = spectrum->reconstruct_wavelengths_from_u(
         spectral->u_lambda, task.path_flags);
-    const auto rgb = spectrum->to_rgb(spectral->shadow_throughput, swl);
+    auto rgb = spectrum->to_rgb(spectral->shadow_throughput, swl);
+    if (defer_mis) { rgb *= task.shadow_mis_weight; }
     return clamp_contribution(rgb, task.path_depth,
                               parameters.sample_clamp_direct,
                               parameters.sample_clamp_indirect);
   }
+  if (defer_mis) { throughput *= task.shadow_mis_weight; }
   return clamp_contribution(throughput,
                             task.path_depth, parameters.sample_clamp_direct,
                             parameters.sample_clamp_indirect);
@@ -421,7 +460,10 @@ make_direct_light_task_evaluator(const PathKernelConfig &config,
           .ooc_part_cache =
               config.scene ? config.scene->ooc_instance_partition_cache
                            : nullptr,
-          .volume_guiding = config.volume_state != nullptr};
+          .defer_mis = config.scene && config.scene->needs_shadow_mis(),
+          .photon_scene = config.photon_map ? config.scene : nullptr,
+          .volume_guiding = config.volume_state != nullptr,
+          .nee_ris_table = config.nee_ris_table};
 }
 
 } // namespace psycles::luisa_backend::detail

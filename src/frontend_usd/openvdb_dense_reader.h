@@ -29,9 +29,9 @@ namespace psycles::frontend_usd {
 /// @param meters_per_unit        Stage linear unit in meters (e.g., 0.0254).
 ///                               Scalar density values stored per stage unit
 ///                               are scaled by `1.0f / meters_per_unit`.
-/// @param max_dim                Maximum dense voxel dimension along any axis
-///                               (e.g., 512 keeps vertical lagoon detail while
-///                               bounding VRAM to ~10 MiB).
+/// @param max_dim                Maximum dense voxel dimension along any axis.
+///                               Zero preserves the source lattice and requires
+///                               an axis-aligned transform up to sign/permutation.
 /// @param out_grid               Populated `VolumeGridDesc` on success.
 /// @param out_active_voxel_count Optional output count of active voxels + active
 ///                               tile voxels decoded from the tree.

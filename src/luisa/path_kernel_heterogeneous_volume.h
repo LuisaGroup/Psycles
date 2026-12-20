@@ -54,6 +54,8 @@ struct PathHeterogeneousVolumeInputSpectral {
         *direct_light;
     Bool terminate;
     Bool secondary_terminated;
+    // Host-side packet width, independent of hero termination at run time.
+    unsigned lane_count{4u};
 };
 
 // Production host-stage adapter between path state, scene majorant resources,

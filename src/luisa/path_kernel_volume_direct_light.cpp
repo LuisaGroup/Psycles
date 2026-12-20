@@ -137,6 +137,12 @@ class AnalyticVolumeLightProvider final
             _result.light_primitive, light_index, valid);
         _result.emission_is_constant = select(
             _result.emission_is_constant, _emission_is_constant, valid);
+        if (_config.photon_map && _config.sppm.volume) {
+            _result.caustics = select(
+                _result.caustics,
+                (light.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u,
+                valid);
+        }
         _sample_valid |= valid;
     }
 
@@ -1062,7 +1068,7 @@ class PathVolumeDirectLightingComponent final
                 }
                 contribution_out = make_float3(0.0f);
                 $if(!part_occluded) {
-                const auto surface_shadow = make_resident_shadow_trace(sample)(
+                const auto surface_shadow = make_resident_shadow_trace(sample, true)(
                         surface_shadow_ray,
                         0.0f,
                         0.0f,
@@ -1085,6 +1091,19 @@ class PathVolumeDirectLightingComponent final
                             sample.cycles_rng_offset, sample.volume_bounds_bounce),
                         invocation.parameters);
                 const auto surface_transmittance = surface_shadow->transmittance;
+                if (_config.scene->needs_shadow_mis()) {
+                    $if(surface_shadow->shadow_only_skip != 0u) { mis_weight = 1.f; };
+                }
+                if (_config.photon_map && _config.sppm.volume) {
+                    // Alpha cutouts and unlinked casters do not claim NEE.
+                    const auto eligible_depth = (sample.path_depth + 1u < invocation.parameters.max_bounces) &
+                        ((sample.transmission_depth < invocation.parameters.max_transmission_bounces) |
+                         (sample.glossy_depth < invocation.parameters.max_glossy_bounces));
+                    $if(light.caustics & eligible_depth &
+                        ((surface_shadow->shadow_only_skip & shadow_skip_caustic) != 0u)) {
+                        mis_weight = 0.f;
+                    };
+                }
                 if (sample.is_spectral()) {
                     const auto sec_term =
                         sample.spectrum().dimension() == 1u
@@ -1177,7 +1196,7 @@ class PathVolumeDirectLightingComponent final
                     run_shadow_and_accumulate(contribution_unclamped);
                     const auto contribution = invocation.clamp_contribution(
                         contribution_unclamped, sample.path_depth);
-                    accumulate_volume_nee_film(sample, contribution);
+                    accumulate_volume_light_film(sample, contribution, sample.path_depth == 0u);
                 };
             } else {
                 const auto unshadowed =
@@ -1198,7 +1217,7 @@ class PathVolumeDirectLightingComponent final
                     run_shadow_and_accumulate(contribution_unclamped);
                     const auto contribution = invocation.clamp_contribution(
                         contribution_unclamped, sample.path_depth);
-                    accumulate_volume_nee_film(sample, contribution);
+                    accumulate_volume_light_film(sample, contribution, sample.path_depth == 0u);
                 };
             }
         };

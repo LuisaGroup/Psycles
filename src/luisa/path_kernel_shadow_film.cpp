@@ -50,8 +50,8 @@ void DirectLightTaskEvaluator::accumulate_passes_atomic(
                                            task.path_depth == 0u);
 }
 
-void accumulate_volume_nee_film(PathSampleContext &sample,
-                                Float3 contribution) noexcept {
+void accumulate_volume_light_film(PathSampleContext &sample,
+                                  Float3 contribution, Bool direct) noexcept {
   sample.accumulate_radiance(contribution, true);
   UInt shadow_flag = sample.path_flags;
   Float3 diffuse = sample.path_diffuse_weight;
@@ -63,8 +63,7 @@ void accumulate_volume_nee_film(PathSampleContext &sample,
   };
   // The independent Combined guiding operation above already applies the
   // native primary-volume shadow visibility/PRIMARY_TRANSMIT override.
-  sample.accumulate_scattered_light_at_state(contribution, shadow_flag, diffuse, glossy,
-                                              sample.path_depth == 0u);
+  sample.accumulate_scattered_light_at_state(contribution, shadow_flag, diffuse, glossy, direct);
 }
 
 } // namespace psycles::luisa_backend::detail

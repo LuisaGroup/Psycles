@@ -1650,6 +1650,28 @@ struct OocInstancePartitionCache::Impl {
     }
     finish_trace();
   }
+
+  void emit_trace_closest_step_impl(
+      const std::shared_ptr<const TriangleSelfMap> &triangle_self_map,
+      const LuisaSceneData *caustics_receiver_scene,
+      const luisa::compute::Var<luisa::compute::Ray> &ray,
+      luisa::compute::Expr<luisa::uint> visibility_mask,
+      luisa::compute::Expr<luisa::uint> source_object,
+      luisa::compute::Expr<luisa::uint> source_primitive,
+      luisa::compute::UInt4 &tested_lo,
+      luisa::compute::UInt4 &tested_hi,
+      luisa::compute::Float &best_t,
+      luisa::compute::Bool &hit_is_part,
+      luisa::compute::UInt &part_tpl_obj,
+      luisa::compute::UInt &part_prim,
+      luisa::compute::UInt &part_gid,
+      luisa::compute::Float2 &part_bary,
+      luisa::compute::Float4 &o2w_r0,
+      luisa::compute::Float4 &o2w_r1,
+      luisa::compute::Float4 &o2w_r2,
+      const std::function<void(luisa::compute::Expr<luisa::uint>)>
+          &part_wait_resident,
+      luisa::compute::UInt *miss_cell) const noexcept;
 };
 
 OocInstancePartitionCache::OocInstancePartitionCache(
@@ -1950,7 +1972,29 @@ void OocInstancePartitionCache::begin_aux_intersections(luisa::compute::CommandL
   }
 }
 
-void OocInstancePartitionCache::emit_trace_closest_step(
+bool OocInstancePartitionCache::has_caustics_receiver_templates(
+    const LuisaSceneData &scene) const noexcept {
+  if (!scene.has_caustics_receivers || !_impl->partition_set ||
+      !scene.cycles_svm || !scene.cycles_svm->objects) {
+    return false;
+  }
+  const auto &id_map = scene.cycles_svm->object_identities.instance_indices;
+  const auto &flags = scene.cycles_svm->objects->image.object_flags;
+  for (const auto &ptpl : _impl->partition_set->templates) {
+    const auto it = id_map.find(ptpl.template_instance_id);
+    if (it != id_map.end() && it->second < flags.size() &&
+        (flags[it->second] &
+         static_cast<std::uint32_t>(
+             compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
+    const std::shared_ptr<const TriangleSelfMap> &triangle_self_map,
+    const LuisaSceneData *caustics_receiver_scene,
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<luisa::uint> visibility_mask,
     luisa::compute::Expr<luisa::uint> source_object,
@@ -1967,7 +2011,9 @@ void OocInstancePartitionCache::emit_trace_closest_step(
     luisa::compute::Float4 &o2w_r1,
     luisa::compute::Float4 &o2w_r2,
     const std::function<void(luisa::compute::Expr<luisa::uint>)>
-        &part_wait_resident) const noexcept {
+        &part_wait_resident,
+    luisa::compute::UInt *miss_cell) const noexcept {
+  const auto *_impl = this;
   using namespace luisa::compute;
   const auto ray_orig = ray->origin();
   const auto ray_dir = ray->direction();
@@ -1996,9 +2042,22 @@ void OocInstancePartitionCache::emit_trace_closest_step(
             const auto ch = cand.hit();
             const auto test_source = [&] {
               Bool visible = true;
-              $if(is_part_src) {
+              if (caustics_receiver_scene != nullptr &&
+                  caustics_receiver_scene->cycles_svm &&
+                  caustics_receiver_scene->cycles_svm->objects) {
+                const auto tpl = _impl->mapped_banks
+                    ? _impl->slots[k].host_hits->read(ch->inst * 4u).z
+                    : _impl->slots[k].accel->instance_user_id(ch->inst);
+                const auto cobj =
+                    caustics_receiver_scene->instance_buffer->read(tpl).cycles_object_index;
+                const auto flags =
+                    caustics_receiver_scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+                visible &= (flags & static_cast<unsigned>(
+                    compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
+              }
+              $if(visible & is_part_src) {
                 const auto meta = _impl->identity(k, ch->inst);
-                visible = !matches_triangle_endpoint(_triangle_self_map.get(),
+                visible = !matches_triangle_endpoint(triangle_self_map.get(),
                     meta.x == src_gid, source_primitive, meta.y + ch->prim);
               };
               $if(visible) { visit(ch); };
@@ -2224,6 +2283,9 @@ void OocInstancePartitionCache::emit_trace_closest_step(
         part_wait_resident(best_miss_cell);
         $continue;
       } else {
+        if (miss_cell != nullptr) {
+          *miss_cell = best_miss_cell;
+        }
         $break;
       }
     } $else {
@@ -2232,6 +2294,56 @@ void OocInstancePartitionCache::emit_trace_closest_step(
     };
   };
   resolve_winner();
+}
+
+void OocInstancePartitionCache::emit_trace_closest_step(
+    const luisa::compute::Var<luisa::compute::Ray> &ray,
+    luisa::compute::Expr<luisa::uint> visibility_mask,
+    luisa::compute::Expr<luisa::uint> source_object,
+    luisa::compute::Expr<luisa::uint> source_primitive,
+    luisa::compute::UInt4 &tested_lo,
+    luisa::compute::UInt4 &tested_hi,
+    luisa::compute::Float &best_t,
+    luisa::compute::Bool &hit_is_part,
+    luisa::compute::UInt &part_tpl_obj,
+    luisa::compute::UInt &part_prim,
+    luisa::compute::UInt &part_gid,
+    luisa::compute::Float2 &part_bary,
+    luisa::compute::Float4 &o2w_r0,
+    luisa::compute::Float4 &o2w_r1,
+    luisa::compute::Float4 &o2w_r2,
+    const std::function<void(luisa::compute::Expr<luisa::uint>)>
+        &part_wait_resident) const noexcept {
+  _impl->emit_trace_closest_step_impl(
+      _triangle_self_map, nullptr, ray, visibility_mask,
+      source_object, source_primitive, tested_lo, tested_hi, best_t,
+      hit_is_part, part_tpl_obj, part_prim, part_gid, part_bary,
+      o2w_r0, o2w_r1, o2w_r2, part_wait_resident, nullptr);
+}
+
+void OocInstancePartitionCache::emit_trace_caustics_receiver_step(
+    const LuisaSceneData &scene,
+    const luisa::compute::Var<luisa::compute::Ray> &ray,
+    luisa::compute::Expr<luisa::uint> visibility_mask,
+    luisa::compute::Expr<luisa::uint> source_object,
+    luisa::compute::Expr<luisa::uint> source_primitive,
+    luisa::compute::UInt4 &tested_lo,
+    luisa::compute::UInt4 &tested_hi,
+    luisa::compute::Float &best_t,
+    luisa::compute::Bool &hit_is_part,
+    luisa::compute::UInt &part_tpl_obj,
+    luisa::compute::UInt &part_prim,
+    luisa::compute::UInt &part_gid,
+    luisa::compute::Float2 &part_bary,
+    luisa::compute::Float4 &o2w_r0,
+    luisa::compute::Float4 &o2w_r1,
+    luisa::compute::Float4 &o2w_r2,
+    luisa::compute::UInt *miss_cell) const noexcept {
+  _impl->emit_trace_closest_step_impl(
+      _triangle_self_map, &scene, ray, visibility_mask,
+      source_object, source_primitive, tested_lo, tested_hi, best_t,
+      hit_is_part, part_tpl_obj, part_prim, part_gid, part_bary,
+      o2w_r0, o2w_r1, o2w_r2, {}, miss_cell);
 }
 
 void OocInstancePartitionCache::bind_shadow_scene(

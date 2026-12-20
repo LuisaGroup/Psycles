@@ -130,6 +130,8 @@ struct HeterogeneousVolumeSegmentInputSpectral {
     UInt tracking_rng_offset;
     Bool terminate;
     Bool secondary_terminated;
+    // Host-side packet width, independent of hero termination at run time.
+    unsigned lane_count{4u};
 };
 
 struct HeterogeneousVolumeSegmentResultSpectral {

@@ -1072,7 +1072,7 @@ public:
             static_cast<void>(graph.set_property(
                 tex_id, "Interpolation", SocketValue::string("Linear")));
             static_cast<void>(graph.set_property(
-                tex_id, "Projection", SocketValue::string("FLAT")));
+                tex_id, "Projection", SocketValue::string("PTEX")));
             static_cast<void>(graph.set_property(
                 tex_id, "ProjectionBlend", SocketValue::floating(0.0f)));
             static_cast<void>(graph.set_property(
@@ -1615,8 +1615,31 @@ public:
             node, {"specular_weight", "specular"}, pbr, "SpecularIORLevel", 0.5f);
         bind_color_input(node, {"specular_color"}, pbr, "SpecularTint",
                          {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
-        bind_float_input(node, {"specular_anisotropy"}, pbr, "Anisotropic", 0.0f);
+        // MaterialX uses the base NDF for both reflection and refraction.
+        // Preserve the older spelling on OpenPBR networks as a fallback.
+        static_cast<void>(graph.set_property(
+            pbr, "AnisotropyModel",
+            SocketValue::string(is_open_pbr ? "OPENPBR" : "STANDARD_SURFACE")));
+        bind_float_input(node, {"specular_roughness_anisotropy", "specular_anisotropy"},
+                         pbr, "Anisotropic", 0.0f);
         bind_float_input(node, {"specular_rotation"}, pbr, "AnisotropicRotation", 0.0f);
+        const auto *tangent = resolve_direct_material_input(
+            find_any_input(node, {"geometry_tangent", "tangent"}));
+        if (tangent && tangent->connection) {
+            if (const auto out = lower_connection(*tangent->connection, ImageColorSpace::data)) {
+                const auto t = convert_output(graph, *out, SocketType::vector, node.name + "_tan");
+                static_cast<void>(graph.connect(t.ref, pbr, "Tangent"));
+            }
+        } else if (tangent && tangent->value) {
+            if (const auto v = value_as_vec3(*tangent->value)) {
+                // A Principled tangent is a link-valued SVM input.
+                const auto t = graph.add_node(node_type::combine_xyz, unique_name(node.name + "_tan"));
+                static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
+                static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
+                static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
+                static_cast<void>(graph.connect(OutputRef{.node = t, .socket = "Vector"}, pbr, "Tangent"));
+            }
+        }
 
         bind_float_input(
             node, {"transmission_weight", "transmission"},
@@ -1795,7 +1818,38 @@ public:
         bind_float_input(node, {"anisotropic"}, pbr, "Anisotropic", 0.0f);
         bind_scalar_tinted_color(
             node, {"specularTint"}, {"baseColor"}, pbr, "SpecularTint");
-        bind_float_input(node, {"sheen"}, pbr, "SheenWeight", 0.0f);
+        static_cast<void>(graph.set_input(
+            pbr, "SheenRoughness", SocketValue::floating(0.25f)));
+        constexpr float kDisneySheenWeightScale = 0.07f;
+        if (const auto sh = resolved_constant_float(node, {"sheen"})) {
+            static_cast<void>(graph.set_input(
+                pbr, "SheenWeight",
+                SocketValue::floating(std::max(0.0f, *sh) * kDisneySheenWeightScale)));
+        } else if (has_resolvable_connection(node, {"sheen"})) {
+            const auto *sh_in = find_any_input(node, {"sheen"});
+            if (const auto out =
+                    lower_connection(*sh_in->connection, ImageColorSpace::data)) {
+                const auto flt = convert_output(
+                    graph, *out, SocketType::floating, node.name + "_sh");
+                const auto mul = graph.add_node(
+                    node_type::math, unique_name(node.name + "_shw"));
+                static_cast<void>(graph.set_property(
+                    mul, "Operation", SocketValue::string("MULTIPLY")));
+                static_cast<void>(graph.set_property(
+                    mul, "Clamp", SocketValue::boolean(false)));
+                static_cast<void>(graph.connect(flt.ref, mul, "A"));
+                static_cast<void>(graph.set_input(
+                    mul, "B", SocketValue::floating(kDisneySheenWeightScale)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mul, .socket = "Value"}, pbr, "SheenWeight"));
+            } else {
+                static_cast<void>(graph.set_input(
+                    pbr, "SheenWeight", SocketValue::floating(0.0f)));
+            }
+        } else {
+            static_cast<void>(graph.set_input(
+                pbr, "SheenWeight", SocketValue::floating(0.0f)));
+        }
         bind_scalar_tinted_color(
             node, {"sheenTint"}, {"baseColor"}, pbr, "SheenTint");
         bind_float_input(node, {"clearcoat"}, pbr, "CoatWeight", 0.0f);
@@ -1910,6 +1964,25 @@ public:
         return OutputRef{.node = pbr, .socket = "Closure"};
     }
 
+    // PxrSurface gains are lobe multipliers. Scale the color after any
+    // texture or color correction, including connected parameter values.
+    void bind_pxr_lobe(const UsdShaderNode &node, std::string_view color,
+                       std::string_view gain, NodeId target,
+                       std::string_view socket, Vec3f base, float scale) {
+        const auto v = resolved_constant_float(node, {gain});
+        if (v.value_or(scale) == 1.0f &&
+            (v || !has_resolvable_connection(node, {gain}))) {
+            bind_color_input(node, {color}, target, socket, base, ImageColorSpace::data);
+            return;
+        }
+        const auto mul = graph.add_node(
+            node_type::multiply_color, unique_name(node.name + "_" + std::string{gain}));
+        bind_color_input(node, {color}, mul, "A", base, ImageColorSpace::data);
+        bind_color_input(node, {gain}, mul, "B", {scale, scale, scale}, ImageColorSpace::data);
+        static_cast<void>(graph.connect(
+            OutputRef{.node = mul, .socket = "Color"}, target, std::string{socket}));
+    }
+
     [[nodiscard]] std::optional<OutputRef> lower_pxr_surface(
         const UsdShaderNode &node) {
         if (options.albedo_only_override || options.raw_ptex_only_override) {
@@ -1922,107 +1995,305 @@ public:
                 graph.set_input(em, "Strength", SocketValue::floating(1.0f)));
             return OutputRef{em, "Closure"};
         }
-        const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
+        const auto enabled = [&](std::string_view name, float fallback) {
+            const auto v = resolved_constant_float(node, {name});
+            return v ? *v > 0.0f
+                     : (fallback > 0.0f || has_resolvable_connection(node, {name}));
+        };
+        const bool refract = enabled("refractionGain", 0.0f);
+        const float default_reflection = refract ? 1.0f : 0.0f;
+        const bool reflect = enabled("reflectionGain", default_reflection);
+        const bool glass_inputs = find_any_input(node, {"reflectionGain", "refractionGain"}) != nullptr;
+        const bool two_sided = resolved_constant_float(
+            node, {"diffuseDoubleSided"}).value_or(0.0f) != 0.0f;
+        const bool has_interface = reflect || refract;
+        const bool diffuse = enabled("diffuseGain", 1.0f);
+        const bool dtrans = two_sided && enabled("diffuseTransmitGain", 0.0f);
+        const bool has_under = diffuse || dtrans;
 
-        const float diff_gain =
-            resolved_constant_float(node, {"diffuseGain"}).value_or(1.0f);
-        const float refr_gain =
-            resolved_constant_float(node, {"refractionGain"}).value_or(0.0f);
-        const float refl_gain =
-            resolved_constant_float(node, {"reflectionGain"}).value_or(1.0f);
-        const float diff_trans_gain =
-            resolved_constant_float(node, {"diffuseTransmitGain"}).value_or(0.0f);
+        std::optional<OutputRef> normal;
+        if (const auto *n = find_any_input(node, {"bumpNormal", "normal"});
+            n != nullptr && n->connection) {
+            if (const auto o = lower_connection(*n->connection, ImageColorSpace::data)) {
+                normal = convert_output(graph, *o, SocketType::normal, node.name + "_nrm").ref;
+            }
+        }
 
-        if (diff_gain <= 1.0e-5f && refr_gain > 0.0f) {
-            // Purely refractive water/glass: keep dielectric transmission white (or authored refractionColor)
-            // rather than dyeing refraction with diffuseTransmitColor.
-            if (has_resolvable_connection(node, {"refractionColor"}) ||
-                resolved_constant_vec3(node, {"refractionColor"}).has_value()) {
-                bind_color_input(node, {"refractionColor"}, pbr, "BaseColor",
-                                 {1.0f, 1.0f, 1.0f}, ImageColorSpace::data);
+        float inv_s_const = 1.0f;
+        std::optional<OutputRef> inv_s_color;
+        std::optional<OutputRef> under_weight_color;
+        if (has_interface && has_under) {
+            float const_sum = 0.0f;
+            std::vector<OutputRef> dyn_terms;
+            const auto accum_gain = [&](bool active, std::string_view name, float fallback) {
+                if (!active) { return; }
+                if (const auto v = resolved_constant_float(node, {name})) {
+                    const_sum += std::max(0.0f, *v);
+                    return;
+                }
+                if (has_resolvable_connection(node, {name})) {
+                    if (const auto *in = find_any_input(node, {name}); in && in->connection) {
+                        if (const auto out = lower_connection(*in->connection, ImageColorSpace::data)) {
+                            const auto flt = convert_output(
+                                graph, *out, SocketType::floating, node.name + "_" + std::string{name});
+                            const auto pos = graph.add_node(
+                                node_type::math, unique_name(node.name + "_" + std::string{name} + "_pos"));
+                            static_cast<void>(graph.set_property(
+                                pos, "Operation", SocketValue::string("MAXIMUM")));
+                            static_cast<void>(graph.set_property(
+                                pos, "Clamp", SocketValue::boolean(false)));
+                            static_cast<void>(graph.connect(flt.ref, pos, "A"));
+                            static_cast<void>(graph.set_input(
+                                pos, "B", SocketValue::floating(0.0f)));
+                            dyn_terms.push_back(OutputRef{.node = pos, .socket = "Value"});
+                            return;
+                        }
+                    }
+                }
+                const_sum += std::max(0.0f, fallback);
+            };
+            accum_gain(refract, "refractionGain", 0.0f);
+            accum_gain(diffuse, "diffuseGain", 1.0f);
+            accum_gain(dtrans, "diffuseTransmitGain", 0.0f);
+
+            std::optional<OutputRef> inv_s_dyn;
+            if (dyn_terms.empty()) {
+                inv_s_const = 1.0f / std::max(1.0f, const_sum);
+            } else {
+                OutputRef sum_ref = dyn_terms[0];
+                for (std::size_t i = 1; i < dyn_terms.size(); ++i) {
+                    const auto add = graph.add_node(
+                        node_type::math, unique_name(node.name + "_sg_add"));
+                    static_cast<void>(graph.set_property(
+                        add, "Operation", SocketValue::string("ADD")));
+                    static_cast<void>(graph.set_property(
+                        add, "Clamp", SocketValue::boolean(false)));
+                    static_cast<void>(graph.connect(sum_ref, add, "A"));
+                    static_cast<void>(graph.connect(dyn_terms[i], add, "B"));
+                    sum_ref = OutputRef{.node = add, .socket = "Value"};
+                }
+                if (const_sum > 0.0f) {
+                    const auto add = graph.add_node(
+                        node_type::math, unique_name(node.name + "_sg_cadd"));
+                    static_cast<void>(graph.set_property(
+                        add, "Operation", SocketValue::string("ADD")));
+                    static_cast<void>(graph.set_property(
+                        add, "Clamp", SocketValue::boolean(false)));
+                    static_cast<void>(graph.connect(sum_ref, add, "A"));
+                    static_cast<void>(graph.set_input(
+                        add, "B", SocketValue::floating(const_sum)));
+                    sum_ref = OutputRef{.node = add, .socket = "Value"};
+                }
+                const auto total = graph.add_node(
+                    node_type::math, unique_name(node.name + "_sg_max"));
+                static_cast<void>(graph.set_property(
+                    total, "Operation", SocketValue::string("MAXIMUM")));
+                static_cast<void>(graph.set_property(
+                    total, "Clamp", SocketValue::boolean(false)));
+                static_cast<void>(graph.connect(sum_ref, total, "A"));
+                static_cast<void>(graph.set_input(
+                    total, "B", SocketValue::floating(1.0f)));
+                const auto inv = graph.add_node(
+                    node_type::math, unique_name(node.name + "_sg_inv"));
+                static_cast<void>(graph.set_property(
+                    inv, "Operation", SocketValue::string("DIVIDE")));
+                static_cast<void>(graph.set_property(
+                    inv, "Clamp", SocketValue::boolean(false)));
+                static_cast<void>(graph.set_input(
+                    inv, "A", SocketValue::floating(1.0f)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = total, .socket = "Value"}, inv, "B"));
+                inv_s_dyn = OutputRef{.node = inv, .socket = "Value"};
+                if (refract) {
+                    inv_s_color = convert_output(
+                        graph, TypedOutput{.ref = *inv_s_dyn, .type = SocketType::floating},
+                        SocketType::color, node.name + "_invs").ref;
+                }
+            }
+
+            const auto fres = graph.add_node(
+                node_type::fresnel, unique_name(node.name + "_fres"));
+            bind_float_input(node, {"glassIor", "ior"}, fres, "IOR", 1.5f);
+            if (normal) {
+                static_cast<void>(graph.connect(*normal, fres, "Normal"));
+                static_cast<void>(graph.set_property(
+                    fres, "NormalLinked", SocketValue::boolean(true)));
+            }
+            const auto omf = graph.add_node(
+                node_type::math, unique_name(node.name + "_omf"));
+            static_cast<void>(graph.set_property(
+                omf, "Operation", SocketValue::string("SUBTRACT")));
+            static_cast<void>(graph.set_property(
+                omf, "Clamp", SocketValue::boolean(true)));
+            static_cast<void>(graph.set_input(
+                omf, "A", SocketValue::floating(1.0f)));
+            static_cast<void>(graph.connect(
+                OutputRef{.node = fres, .socket = "Factor"}, omf, "B"));
+            OutputRef under_f{.node = omf, .socket = "Value"};
+            if (inv_s_dyn || std::abs(inv_s_const - 1.0f) > 1.0e-6f) {
+                const auto sc = graph.add_node(
+                    node_type::math, unique_name(node.name + "_uw_scale"));
+                static_cast<void>(graph.set_property(
+                    sc, "Operation", SocketValue::string("MULTIPLY")));
+                static_cast<void>(graph.set_property(
+                    sc, "Clamp", SocketValue::boolean(false)));
+                static_cast<void>(graph.connect(under_f, sc, "A"));
+                if (inv_s_dyn) {
+                    static_cast<void>(graph.connect(*inv_s_dyn, sc, "B"));
+                } else {
+                    static_cast<void>(graph.set_input(
+                        sc, "B", SocketValue::floating(inv_s_const)));
+                }
+                under_f = OutputRef{.node = sc, .socket = "Value"};
+            }
+            under_weight_color = convert_output(
+                graph, TypedOutput{.ref = under_f, .type = SocketType::floating},
+                SocketType::color, node.name + "_uw").ref;
+        }
+
+        const auto bind_scaled_pxr_lobe = [&](std::string_view color,
+                                              std::string_view gain,
+                                              NodeId target,
+                                              std::string_view socket,
+                                              Vec3f base,
+                                              float scale,
+                                              float extra_const,
+                                              std::optional<OutputRef> extra_color) {
+            if (!extra_color && std::abs(extra_const - 1.0f) <= 1.0e-6f) {
+                bind_pxr_lobe(node, color, gain, target, socket, base, scale);
+                return;
+            }
+            if (!extra_color) {
+                const auto v = resolved_constant_float(node, {gain});
+                const auto c = resolved_constant_vec3(node, {color});
+                const bool g_const = v || !has_resolvable_connection(node, {gain});
+                const bool c_const = c || !has_resolvable_connection(node, {color});
+                if (g_const && c_const) {
+                    const float g_val = v.value_or(scale) * extra_const;
+                    const Vec3f c_val = c.value_or(base);
+                    static_cast<void>(graph.set_input(
+                        target, std::string{socket},
+                        SocketValue::color({c_val.x * g_val, c_val.y * g_val, c_val.z * g_val})));
+                    return;
+                }
+            }
+            const auto mul = graph.add_node(
+                node_type::multiply_color,
+                unique_name(node.name + "_" + std::string{gain} + "_part"));
+            bind_pxr_lobe(node, color, gain, mul, "A", base, scale);
+            if (extra_color) {
+                static_cast<void>(graph.connect(*extra_color, mul, "B"));
             } else {
                 static_cast<void>(graph.set_input(
-                    pbr, "BaseColor", SocketValue::color({1.0f, 1.0f, 1.0f})));
+                    mul, "B", SocketValue::color({extra_const, extra_const, extra_const})));
             }
-        } else if (diff_gain < 0.9999f) {
-            const auto mul = graph.add_node(
-                node_type::multiply_color, unique_name(node.name + "_dg"));
-            static_cast<void>(
-                graph.set_input(mul, "Factor", SocketValue::floating(1.0f)));
-            bind_color_input(node, {"diffuseColor"}, mul, "A",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-            static_cast<void>(graph.set_input(
-                mul, "B", SocketValue::color({diff_gain, diff_gain, diff_gain})));
             static_cast<void>(graph.connect(
-                OutputRef{.node = mul, .socket = "Color"}, pbr, "BaseColor"));
-        } else {
-            bind_color_input(node, {"diffuseColor"}, pbr, "BaseColor",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-        }
+                OutputRef{.node = mul, .socket = "Color"}, target, std::string{socket}));
+        };
 
-        static_cast<void>(graph.set_input(
-            pbr, "Metallic", SocketValue::floating(0.0f)));
-        bind_float_input(node, {"glassRoughness", "roughness"},
-                         pbr, "Roughness", 0.5f);
-        bind_float_input(node, {"glassIor", "ior"}, pbr, "IOR", 1.5f);
-        bind_float_input(node, {"refractionGain"},
-                         pbr, "TransmissionWeight", 0.0f);
-        static_cast<void>(graph.set_input(
-            pbr, "SpecularIORLevel",
-            SocketValue::floating(std::clamp(0.5f * refl_gain, 0.0f, 1.0f))));
-        bind_float_input(node, {"anisotropic"}, pbr, "Anisotropic", 0.0f);
-        bind_float_input(node, {"clearcoat"}, pbr, "CoatWeight", 0.0f);
-        if (const auto ccg = resolved_constant_float(node, {"clearcoatGloss"})) {
-            static_cast<void>(graph.set_input(
-                pbr, "CoatRoughness",
-                SocketValue::floating(std::clamp(1.0f - *ccg, 0.0f, 1.0f))));
-        }
-
-        if (has_resolvable_connection(node, {"bumpNormal", "normal"})) {
-            const auto *n_in = find_any_input(node, {"bumpNormal", "normal"});
-            if (const auto out =
-                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
-                const auto nrm = convert_output(
-                    graph, *out, SocketType::normal, node.name + "_nrm");
-                static_cast<void>(graph.connect(nrm.ref, pbr, "Normal"));
+        std::optional<OutputRef> result;
+        const auto append = [&](NodeId id) {
+            if (normal) {
+                static_cast<void>(graph.connect(*normal, id, "Normal"));
             }
+            const OutputRef out{.node = id, .socket = "Closure"};
+            if (!result) {
+                result = out;
+                return;
+            }
+            const auto sum = graph.add_node(node_type::add_closure, unique_name(node.name + "_sum"));
+            static_cast<void>(graph.connect(*result, sum, "A"));
+            static_cast<void>(graph.connect(out, sum, "B"));
+            result = OutputRef{.node = sum, .socket = "Closure"};
+        };
+
+        // Use one dielectric interface. Specular reflection preserves full F;
+        // the (1 - F) budget is partitioned energy-conservingly across
+        // specular refraction, diffuse, and double-sided diffuse transmission.
+        constexpr Vec3f white{1.0f, 1.0f, 1.0f};
+        if (has_interface) {
+            const auto glass = graph.add_node(node_type::glass_bsdf, unique_name(node.name + "_glass"));
+            bind_float_input(node, {"glassRoughness", "roughness"}, glass, "Roughness", 0.0f);
+            bind_float_input(node, {"glassIor", "ior"}, glass, "IOR", 1.5f);
+            bind_color_input(node, {"reflectionGain"}, glass, "ReflectionTint",
+                             {default_reflection, default_reflection, default_reflection},
+                             ImageColorSpace::data);
+            bind_scaled_pxr_lobe("refractionColor", "refractionGain", glass,
+                                 "TransmissionTint", white, 0.0f, inv_s_const, inv_s_color);
+            append(glass);
         }
 
-        OutputRef surf_out{.node = pbr, .socket = "Closure"};
-        if (diff_trans_gain > 1.0e-5f) {
+        const auto face = resolved_constant_vec3(node, {"specularFaceColor"});
+        // Preserve the general opaque specular/coat approximation where
+        // present. Glass reflection already has its own Fresnel response.
+        const bool opaque_specular = enabled("clearcoat", 0.0f) ||
+            (face ? *face != Vec3f{} : (!glass_inputs ||
+             has_resolvable_connection(node, {"specularFaceColor"})));
+        if (diffuse || opaque_specular) {
+            const auto id = graph.add_node(
+                opaque_specular ? node_type::principled_bsdf : node_type::diffuse_bsdf,
+                unique_name(node.name + "_base"));
+            const auto socket = opaque_specular ? "BaseColor" : "Color";
+            constexpr Vec3f gray{0.5f, 0.5f, 0.5f};
+            const bool back_color = two_sided &&
+                !enabled("diffuseBackUseDiffuseColor", 1.0f);
+            if (diffuse && (!two_sided || back_color)) {
+                const auto geom = graph.add_node(node_type::geometry, unique_name(node.name + "_side"));
+                const auto side = graph.add_node(node_type::mix_color, unique_name(node.name + "_sides"));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = geom, .socket = "Backfacing"}, side, "Factor"));
+                bind_scaled_pxr_lobe("diffuseColor", "diffuseGain", side, "A", gray, 1.0f,
+                                     1.0f, under_weight_color);
+                if (back_color) {
+                    bind_scaled_pxr_lobe("diffuseBackColor", "diffuseGain", side, "B", gray, 1.0f,
+                                         1.0f, under_weight_color);
+                }
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = side, .socket = "Color"}, id, socket));
+            } else if (diffuse) {
+                bind_scaled_pxr_lobe("diffuseColor", "diffuseGain", id, socket, gray, 1.0f,
+                                     1.0f, under_weight_color);
+            } else {
+                static_cast<void>(graph.set_input(
+                    id, socket, SocketValue::color({0.0f, 0.0f, 0.0f})));
+            }
+            if (opaque_specular) {
+                bind_float_input(node, {"roughness"}, id, "Roughness", 0.5f);
+                bind_float_input(node, {"ior"}, id, "IOR", 1.5f);
+                bind_float_input(node, {"anisotropic"}, id, "Anisotropic", 0.0f);
+                bind_float_input(node, {"clearcoat"}, id, "CoatWeight", 0.0f);
+                if (const auto gloss = resolved_constant_float(node, {"clearcoatGloss"})) {
+                    static_cast<void>(graph.set_input(
+                        id, "CoatRoughness", SocketValue::floating(std::clamp(1.0f - *gloss, 0.0f, 1.0f))));
+                }
+            } else {
+                bind_float_input(node, {"diffuseRoughness"}, id, "Roughness", 0.0f);
+            }
+            append(id);
+        }
+
+        // RenderMan's diffuse transmission is a separate backlighting term.
+        // Only double-sided diffuse materials expose it. Under a dielectric
+        // interface, scale diffuse and diffuseTransmit by (1 - F) / max(1, sum).
+        if (dtrans) {
             const auto trans = graph.add_node(
                 node_type::translucent_bsdf, unique_name(node.name + "_dtrans"));
-            bind_color_input(node, {"diffuseTransmitColor"}, trans, "Color",
-                             {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
-            const auto mix = graph.add_node(
-                node_type::mix_closure, unique_name(node.name + "_mix"));
-            // Keep refractive Fresnel reflections intact when refractionGain == 1.
-            const float factor = (refr_gain > 0.5f)
-                                     ? std::clamp(diff_trans_gain * 0.25f, 0.0f, 0.35f)
-                                     : std::clamp(diff_trans_gain * 0.5f, 0.0f, 1.0f);
-            static_cast<void>(
-                graph.set_input(mix, "Factor", SocketValue::floating(factor)));
-            static_cast<void>(graph.connect(surf_out, mix, "A"));
-            static_cast<void>(graph.connect(
-                OutputRef{.node = trans, .socket = "Closure"}, mix, "B"));
-            surf_out = OutputRef{.node = mix, .socket = "Closure"};
+            bind_scaled_pxr_lobe("diffuseTransmitColor", "diffuseTransmitGain",
+                                 trans, "Color", white, 0.0f, 1.0f, under_weight_color);
+            append(trans);
         }
-        const float thin_shadow =
-            resolved_constant_float(node, {"thinShadow"}).value_or(1.0f);
-        if (refr_gain > 1.0e-5f && thin_shadow > 0.5f) {
+        if (!result) {
+            const auto black = graph.add_node(node_type::diffuse_bsdf, unique_name(node.name + "_black"));
+            static_cast<void>(graph.set_input(black, "Color", SocketValue::color({0.0f, 0.0f, 0.0f})));
+            append(black);
+        }
+        auto surf_out = *result;
+        if (refract && enabled("thinShadow", 1.0f)) {
             const auto lp = graph.add_node(
                 node_type::light_path, unique_name(node.name + "_thin_lp"));
             const auto tr = graph.add_node(
                 node_type::transparent_bsdf, unique_name(node.name + "_thin_tr"));
-            const float t_w = std::clamp(refr_gain, 0.0f, 1.0f);
-            if (has_resolvable_connection(node, {"refractionColor"}) ||
-                resolved_constant_vec3(node, {"refractionColor"}).has_value()) {
-                bind_color_input(node, {"refractionColor"}, tr, "Color",
-                                 {t_w, t_w, t_w}, ImageColorSpace::data);
-            } else {
-                static_cast<void>(graph.set_input(
-                    tr, "Color", SocketValue::color({t_w, t_w, t_w})));
-            }
+            bind_pxr_lobe(node, "refractionColor", "refractionGain", tr, "Color", white, 0.0f);
             const auto sh_mix = graph.add_node(
                 node_type::mix_closure, unique_name(node.name + "_thin_sh_mix"));
             static_cast<void>(graph.connect(
@@ -2040,18 +2311,46 @@ public:
         const auto vol = graph.add_node(node_type::principled_volume, node.name);
         bind_color_input(node, {"diffuseColor"}, vol, "Color",
                          {0.8f, 0.8f, 0.8f}, ImageColorSpace::data);
-        bind_float_input(node, {"densityFloat"}, vol, "Density", 1.0f);
         bind_float_input(node, {"anisotropy"}, vol, "Anisotropy", 0.0f);
         static_cast<void>(graph.set_input(
             vol, "AbsorptionColor", SocketValue::color({0.0f, 0.0f, 0.0f})));
         static_cast<void>(graph.set_input(
             vol, "EmissionStrength", SocketValue::floating(0.0f)));
-        std::string density_attr = "density";
+        std::string density_attr;
         if (const auto *da_in = find_any_input(node, {"densityFloatPrimVar"});
             da_in != nullptr && da_in->value) {
             if (const auto s = value_as_string(*da_in->value);
                 s && !s->empty()) {
                 density_attr = *s;
+            }
+        }
+        // PxrVolume's densityFloatPrimVar overrides densityFloat. Our grid
+        // reader already converts inverse stage units to inverse metres.
+        if (!density_attr.empty()) {
+            static_cast<void>(graph.set_input(
+                vol, "Density", SocketValue::floating(1.0f)));
+        } else {
+            const float scale =
+                options.meters_per_unit > 0.0f ? 1.0f / options.meters_per_unit : 1.0f;
+            if (scale != 1.0f && has_resolvable_connection(node, {"densityFloat"})) {
+                const auto mul = graph.add_node(
+                    node_type::math, unique_name(node.name + "_density_per_meter"));
+                static_cast<void>(graph.set_property(
+                    mul, "Operation", SocketValue::string("MULTIPLY")));
+                static_cast<void>(graph.set_property(
+                    mul, "Clamp", SocketValue::boolean(false)));
+                bind_float_input(node, {"densityFloat"}, mul, "A", 1.0f);
+                static_cast<void>(
+                    graph.set_input(mul, "B", SocketValue::floating(scale)));
+                static_cast<void>(graph.connect(
+                    OutputRef{.node = mul, .socket = "Value"}, vol, "Density"));
+            } else if (scale != 1.0f) {
+                const float value =
+                    resolved_constant_float(node, {"densityFloat"}).value_or(1.0f);
+                static_cast<void>(graph.set_input(
+                    vol, "Density", SocketValue::floating(value * scale)));
+            } else {
+                bind_float_input(node, {"densityFloat"}, vol, "Density", 1.0f);
             }
         }
         static_cast<void>(graph.set_property(

@@ -24,6 +24,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         diagnose(state.diagnostics, analytic_lights.diagnostic);
         return false;
     }
+    mark_caustics_shadow_lights(analytic_lights, *data);
     data->background = to_luisa(analytic_lights.background);
     data->light_count = analytic_lights.regular_count;
     {
@@ -40,6 +41,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         data->has_caustics_lights = has_caustics_lights;
     }
     data->portal_count = analytic_lights.portal_count;
+    data->photon_only_light_count = analytic_lights.photon_only_count;
     data->emissive_triangle_count =
         static_cast<std::uint32_t>(state.emissive_triangles.size());
     if (data->cycles_background_shader_id != ~0u) {

@@ -95,7 +95,7 @@ struct PageWriter {
             packed = vertex_packing::encode_field<vertex_packing::Field::bounds>(data, stats);
             if (layout.leaf_format == Layout::LeafFormat::adaptive &&
                 vertex_packing::replace_with_xyz_if_smaller_or_equal(data, packed)) {
-                layout.xyz_pages |= 1u << page;
+                layout.xyz_pages |= std::uint64_t{1u} << page;
             }
         }
         if (!packed.empty()) { data = packed; }
@@ -331,19 +331,19 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     if (pinned && pinned->device() != scene.device.impl()) { pinned = nullptr; }
     std::vector<contract::GeometryId> order;
     std::uint64_t block_count = 0;
+    std::uint64_t dense_end = 0;
     for (const auto &[id, mesh] : snapshot.geometries) {
-        if (std::uint64_t{state.cycles_primitive_offsets.at(id)} + mesh.triangles.size() > Layout::tag) {
-            throw std::overflow_error{"dense mesh and indexed primitive ranges overlap"};
-        }
+        const auto end = std::uint64_t{state.cycles_primitive_offsets.at(id)} + mesh.triangles.size();
+        dense_end = std::max(dense_end, end);
         if (!mesh.refinement) { continue; }
         const auto faces = mesh.refinement->quad_count();
-        if (!faces || faces > Layout::tag / 2u) { throw std::runtime_error{"invalid refined face count"}; }
+        if (!faces || faces > quad_packing::quad_limit) { throw std::runtime_error{"invalid refined face count"}; }
         block_count += (faces + Layout::block_size - 1u) >> Layout::block_bits;
         order.emplace_back(id);
     }
-    if (!block_count || block_count > Layout::tag / (Layout::block_size * 2u)) {
-        throw std::overflow_error{"indexed primitive range"};
-    }
+    out.primitive_base = quad_packing::primitive_base(dense_end, block_count);
+    LUISA_INFO("Indexed primitive layout: dense_end={} first={} padded_triangles={}",
+               dense_end, out.primitive_base, block_count * quad_packing::triangles_per_block);
     // Build larger meshes before committing the remaining mapped memory.
     std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) {
         return snapshot.geometries.at(a).refinement->quad_count() >
@@ -378,7 +378,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     std::vector<luisa::uint2> blocks;
     blocks.reserve(block_count);
     static_assert(Layout::block_size == quad_packing::block_size);
-    static_assert(Layout::tag / 2u == quad_packing::address_mask + 1u);
+    static_assert(Layout::tag == quad_packing::quad_limit);
     const auto *compact_env = std::getenv("PSYCLES_INDEXED_QUAD_PACKING");
     static_assert(Layout::leaf_size == 8u && Layout::block_bits == quad_packing::block_bits);
     const std::string_view mode{compact_env ? compact_env : ""};
@@ -489,7 +489,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         };
         const auto shader_index = state.cycles_primitive_offsets.at(id);
         const auto first_quad = static_cast<std::uint32_t>(blocks.size() * Layout::block_size);
-        state.geometry_gpu[index].cycles_primitive_offset = Layout::tag | (first_quad * 2u);
+        state.geometry_gpu[index].cycles_primitive_offset = out.primitive_base + first_quad * 2u;
         if (compact) {
             quad_packing::Encoder encoder{n, start};
             quad_packing::Block packed;
@@ -497,7 +497,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
                 const auto group = std::span{refined.quads}.subspan(i, std::min<std::size_t>(Layout::block_size, count - i));
                 encoder.encode(group, packed, append_vertex);
                 directory.emplace_back(luisa::make_uint2(
-                    static_cast<std::uint32_t>(indices.size) | packed.flags, packed.first_center));
+                    quad_packing::pack_address(indices.size) | packed.flags, packed.first_center));
                 if (packed.flags & quad_packing::grid) {
                     (packed.flags & quad_packing::wide ? wide_blocks : narrow_blocks)++;
                 }
@@ -528,9 +528,10 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
         after.leaves += prep.after.leaves;
         if (!sorted.empty()) {
             ++permuted;
-            // Only a partial last leaf can require padding, at most one
-            // word per reordered mesh. All full blocks have even length.
-            if (out.packed_bounds() && (maps.size & 1u)) { maps.append(Word{}); }
+            // Only a partial final block needs padding between prototypes.
+            if (out.packed_bounds()) {
+                while (maps.size % quad_packing::map_alignment) { maps.append(Word{}); }
+            }
         }
         auto &batch = pending.emplace_back();
         batch.index = index;

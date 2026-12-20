@@ -29,8 +29,13 @@ private:
       table.emplace_back(luisa::make_float4(s.x, s.y, s.z, s.w));
     }
     if (!_table || sequence_size > _allocated_seq) {
-      _table = device.create_buffer<luisa::float4>(table.size());
-      _allocated_seq = sequence_size;
+      static constexpr std::uint32_t initial_allocated_seq = 1024u;
+      const std::uint32_t alloc_seq =
+          std::max(sequence_size, initial_allocated_seq);
+      _table = device.create_buffer<luisa::float4>(
+          static_cast<std::size_t>(alloc_seq) *
+          sampling::tabulated_sobol::pattern_count);
+      _allocated_seq = alloc_seq;
       reallocated = true;
     }
     if (!_sequence_size_buf) {

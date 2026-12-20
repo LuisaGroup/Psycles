@@ -72,7 +72,9 @@ struct DiagnosticPassStorage {
         using contract::PassKind;
         return pass.kind == PassKind::combined || pass.kind == PassKind::depth ||
                pass.kind == PassKind::geometric_normal || pass.kind == PassKind::object_id ||
-               pass.kind == PassKind::sample_count;
+               pass.kind == PassKind::sample_count ||
+               pass.kind == PassKind::sppm_caustic ||
+               pass.kind == PassKind::sppm_volume_caustic;
       });
   return omit ? 1u : pixels;
 }
@@ -104,7 +106,9 @@ struct FilmStoragePlan {
         return p.kind == PassKind::combined || p.kind == PassKind::normal ||
                p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
                p.kind == PassKind::object_id || p.kind == PassKind::depth ||
-               p.kind == PassKind::sample_count;
+               p.kind == PassKind::sample_count ||
+               p.kind == PassKind::sppm_caustic ||
+               p.kind == PassKind::sppm_volume_caustic;
       });
   const bool omit_guiding = optional_staged && !volume_state;
   return {.pixels = pixels,

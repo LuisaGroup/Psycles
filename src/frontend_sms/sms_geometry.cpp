@@ -164,6 +164,160 @@ void compute_normals(TriangleMeshDesc &mesh) {
     }
 }
 
+// The archive puts cameras after the geometry stream. Hold the original
+// corner arrays until the selected view is known, without triangulating
+// twice or changing command, material or instance ordering.
+struct MeshInput {
+    Object obj;
+    std::size_t command, placement_count;
+    std::vector<std::uint32_t> indices, degrees;
+    std::uint32_t scheme;
+    std::int32_t refinement;
+    bool smooth, preserve_edge, preserve_corner, adaptive, volume, left_handed;
+
+    void finish(Import &job, const CameraDesc *camera) const;
+};
+
+void MeshInput::finish(Import &job, const CameraDesc *camera) const {
+    auto &mesh = std::get<UpsertGeometry>(job.delta.commands[command]).value;
+    auto &r = job.r;
+    auto &stats = job.stats;
+    const auto &options = job.options;
+    const auto triangle_count = indices.size() - 2u * degrees.size();
+    const Primvar *uv = nullptr, *slots = nullptr;
+    for (const auto &[name, a] : obj.primvars) {
+        if (name == "uv" && a.type == 1u && a.varying != 1u) {
+            uv = &a;
+            stats.face_varying_uv_meshes += a.varying == 4u;
+        } else if (name == "material_id" && a.type == 4u && a.varying == 2u) {
+            slots = &a;
+        } else if (a.type == 0u && a.varying == 3u) {
+            auto &attr = mesh.float_attributes[name];
+            attr.values.reserve(mesh.positions.size());
+            for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+                attr.values.push_back(a.get<float>(r, i));
+            }
+        } else {
+            job.warn("unsupported mesh primvar " + name, mesh.name);
+        }
+    }
+    if (!slots && mesh.material_slots.size() > 1u) { r.fail("missing material_id " + mesh.name); }
+    mesh.default_uv_available = uv != nullptr;
+    mesh.uv.domain = MeshAttributeDomain::corner;
+    if (scheme && refinement > 0 && !options.control_mesh_only) {
+        SubdivisionCage cage{scheme, static_cast<unsigned>(refinement), smooth,
+                             preserve_edge, preserve_corner, degrees, indices};
+        if (camera) {
+            std::vector<Mat4f> transforms;
+            transforms.reserve(placement_count);
+            for (std::size_t i = 0; i < placement_count; ++i) {
+                const auto &instance = std::get<UpsertInstance>(job.delta.commands[command + 1 + i]);
+                transforms.push_back(instance.value.transform);
+            }
+            cage.level = choose_level(mesh, cage, transforms, *camera, *options.adaptive, stats);
+        }
+        const auto level = cage.level;
+        if (uv && (uv->varying == 3u || uv->varying == 4u)) {
+            const bool fvar = uv->varying == 4u;
+            const auto values = fvar ? std::size_t{uv->elements} : mesh.positions.size();
+            cage.coordinates.resize(values);
+            if (fvar) {
+                if ((!uv->indices.empty() && uv->indices.size() != indices.size()) ||
+                    (uv->indices.empty() && uv->elements != indices.size())) {
+                    r.fail("SMS face-varying UV count mismatch " + mesh.name);
+                }
+                std::memcpy(cage.coordinates.data(), uv->data.data(), uv->data.size());
+                cage.corner_values.reserve(indices.size());
+                for (std::size_t i = 0; i < indices.size(); ++i) {
+                    auto index = uv->indices.empty() ? i : uv->indices[i];
+                    if (index >= values || index > INT32_MAX) { r.fail("invalid SMS UV index " + mesh.name); }
+                    cage.corner_values.push_back(static_cast<int>(index));
+                }
+            } else {
+                for (std::size_t i = 0; i < values; ++i) { cage.coordinates[i] = uv->get<Vec2f>(r, i); }
+            }
+            for (const auto &v : cage.coordinates) {
+                if (!std::isfinite(v.x) || !std::isfinite(v.y)) { r.fail("invalid UV " + mesh.name); }
+            }
+        }
+        if (options.defer_uniform_quads && mesh.material_slots.size() == 1 && smooth &&
+            mesh.float_attributes.empty() && !cage.coordinates.empty() && !adaptive && !volume) {
+            if (!subdivision_available()) { r.fail("uniform subdivision requires OpenSubdiv"); }
+            mesh.refinement = defer_quads(std::move(cage), left_handed, mesh.name);
+            ++stats.deferred_meshes;
+            stats.deferred_triangles += mesh.refinement->quad_count() * 2u;
+        } else {
+            const auto refined = refine_mesh(mesh, std::move(cage));
+            const auto n = refined.faces.size() * 2u;
+            mesh.triangles.reserve(n);
+            mesh.triangle_material_slots.reserve(n);
+            if (uv) { mesh.uv.values.reserve(n * 3u); }
+            const auto factor = std::size_t{1} << (2u * (level - 1u));
+            std::size_t child = 0;
+            // Uniform refinement emits children in coarse face order, with one
+            // quad per initial corner, then four descendants per quad per level.
+            for (std::size_t face = 0; face < degrees.size(); ++face) {
+                const auto slot = slots ? slots->get<std::uint32_t>(r, face) : 0u;
+                if (slot >= mesh.material_slots.size()) { r.fail("invalid face material " + mesh.name); }
+                const auto end = child + factor * degrees[face];
+                for (; child < end; ++child) {
+                    const auto &f = refined.faces[child];
+                    const auto &st = refined.uv_faces.empty() ? f : refined.uv_faces[child];
+                    for (unsigned k = 1; k < 3; ++k) {
+                        const unsigned b = left_handed ? k + 1 : k, c = left_handed ? k : k + 1;
+                        mesh.triangles.push_back({f[0], f[b], f[c]});
+                        mesh.triangle_material_slots.push_back(slot);
+                        if (uv) {
+                            for (auto v : {0u, b, c}) {
+                                const auto value = refined.coordinates.empty() ?
+                                    uv->get<Vec2f>(r, uv->varying == 2u ? face : 0u) : refined.coordinates[st[v]];
+                                mesh.uv.values.push_back(value);
+                            }
+                        }
+                    }
+                }
+            }
+            ++stats.refined_meshes;
+            mesh.triangle_smooth.assign(n, smooth);
+            if (smooth) { compute_normals(mesh); }
+            stats.triangles += n;
+            return;
+        }
+    }
+    if (uv) { mesh.uv.values.reserve(triangle_count * 3u); }
+    mesh.triangles.reserve(triangle_count);
+    mesh.triangle_material_slots.reserve(triangle_count);
+    std::size_t corner = 0;
+    for (std::size_t face = 0; face < degrees.size(); ++face) {
+        const auto slot = slots ? slots->get<std::uint32_t>(r, face) : 0u;
+        if (slot >= mesh.material_slots.size()) { r.fail("invalid face material " + mesh.name); }
+        // SMS tessellates a fan in source corner order. Handedness must affect
+        // the same corners in every face-varying attribute, including UV seams.
+        for (std::size_t j = 1; j + 1 < degrees[face]; ++j) {
+            std::array<std::size_t, 3> corners{corner, corner + j, corner + j + 1};
+            if (left_handed) { std::swap(corners[1], corners[2]); }
+            std::array<std::uint32_t, 3> tri;
+            for (unsigned k = 0; k < 3; ++k) {
+                const auto c = corners[k];
+                tri[k] = indices[c];
+                if (uv) {
+                    const auto i = uv->varying == 4u ? c : uv->varying == 3u ? tri[k] :
+                                   uv->varying == 2u ? face : 0u;
+                    const auto v = uv->get<Vec2f>(r, i);
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y)) { r.fail("invalid UV " + mesh.name); }
+                    mesh.uv.values.push_back(v);
+                }
+            }
+            mesh.triangles.push_back(tri);
+            mesh.triangle_material_slots.push_back(slot);
+        }
+        corner += degrees[face];
+    }
+    mesh.triangle_smooth.assign(triangle_count, smooth);
+    if (smooth) { compute_normals(mesh); }
+    stats.triangles += mesh.refinement ? mesh.refinement->quad_count() * 2u : mesh.triangles.size();
+}
+
 } // namespace
 
 void Import::read_mesh(GeometryId id) {
@@ -184,8 +338,8 @@ void Import::read_mesh(GeometryId id) {
     }
     if (mesh.material_slots.empty()) { r.fail("missing mesh material " + mesh.name); }
     const auto positions = r.array<Vec4f>();
-    const auto indices = r.array<std::uint32_t>();
-    const auto degrees = r.array<std::uint32_t>();
+    auto indices = r.array<std::uint32_t>();
+    auto degrees = r.array<std::uint32_t>();
     const auto visible = r.flag(), left_handed = r.flag();
     obj.read_placements(*this, true);
     const auto placements = std::max<std::size_t>(obj.instances.size(), 1u);
@@ -228,132 +382,18 @@ void Import::read_mesh(GeometryId id) {
     for (auto index : indices) {
         if (index >= positions.size()) { r.fail("vertex index out of range " + mesh.name); }
     }
-    const Primvar *uv = nullptr, *slots = nullptr;
-    for (const auto &[name, a] : obj.primvars) {
-        if (name == "uv" && a.type == 1u && a.varying != 1u) {
-            uv = &a;
-            stats.face_varying_uv_meshes += a.varying == 4u;
-        } else if (name == "material_id" && a.type == 4u && a.varying == 2u) {
-            slots = &a;
-        } else if (a.type == 0u && a.varying == 3u) {
-            auto &attr = mesh.float_attributes[name];
-            attr.values.reserve(positions.size());
-            for (std::size_t i = 0; i < positions.size(); ++i) {
-                attr.values.push_back(a.get<float>(r, i));
-            }
-        } else {
-            warn("unsupported mesh primvar " + name, mesh.name);
-        }
-    }
-    if (!slots && mesh.material_slots.size() > 1u) { r.fail("missing material_id " + mesh.name); }
-    mesh.default_uv_available = uv != nullptr;
-    mesh.uv.domain = MeshAttributeDomain::corner;
-    if (scheme && refinement > 0 && !options.control_mesh_only) {
-        SubdivisionCage cage{scheme, static_cast<unsigned>(refinement), smooth,
-                             preserve_edge, preserve_corner, degrees, indices};
-        if (uv && (uv->varying == 3u || uv->varying == 4u)) {
-            const bool fvar = uv->varying == 4u;
-            const auto values = fvar ? std::size_t{uv->elements} : positions.size();
-            cage.coordinates.resize(values);
-            if (fvar) {
-                if ((!uv->indices.empty() && uv->indices.size() != indices.size()) ||
-                    (uv->indices.empty() && uv->elements != indices.size())) {
-                    r.fail("SMS face-varying UV count mismatch " + mesh.name);
-                }
-                std::memcpy(cage.coordinates.data(), uv->data.data(), uv->data.size());
-                cage.corner_values.reserve(indices.size());
-                for (std::size_t i = 0; i < indices.size(); ++i) {
-                    auto index = uv->indices.empty() ? i : uv->indices[i];
-                    if (index >= values || index > INT32_MAX) { r.fail("invalid SMS UV index " + mesh.name); }
-                    cage.corner_values.push_back(static_cast<int>(index));
-                }
-            } else {
-                for (std::size_t i = 0; i < values; ++i) { cage.coordinates[i] = uv->get<Vec2f>(r, i); }
-            }
-            for (const auto &v : cage.coordinates) {
-                if (!std::isfinite(v.x) || !std::isfinite(v.y)) { r.fail("invalid UV " + mesh.name); }
-            }
-        }
-        if (options.defer_uniform_quads && mesh.material_slots.size() == 1 && smooth &&
-            mesh.float_attributes.empty() && !cage.coordinates.empty() && !adaptive && !volume) {
-            if (!subdivision_available()) { r.fail("uniform subdivision requires OpenSubdiv"); }
-            mesh.refinement = defer_quads(std::move(cage), left_handed, mesh.name);
-            ++stats.deferred_meshes;
-            stats.deferred_triangles += mesh.refinement->quad_count() * 2u;
-        } else {
-            const auto refined = refine_mesh(mesh, std::move(cage));
-            const auto n = refined.faces.size() * 2u;
-            mesh.triangles.reserve(n);
-            mesh.triangle_material_slots.reserve(n);
-            if (uv) { mesh.uv.values.reserve(n * 3u); }
-            const auto factor = std::size_t{1} << (2u * (refinement - 1u));
-            std::size_t child = 0;
-            // Uniform refinement emits children in coarse face order, with one
-            // quad per initial corner, then four descendants per quad per level.
-            for (std::size_t face = 0; face < degrees.size(); ++face) {
-                const auto slot = slots ? slots->get<std::uint32_t>(r, face) : 0u;
-                if (slot >= mesh.material_slots.size()) { r.fail("invalid face material " + mesh.name); }
-                const auto end = child + factor * degrees[face];
-                for (; child < end; ++child) {
-                    const auto &f = refined.faces[child];
-                    const auto &st = refined.uv_faces.empty() ? f : refined.uv_faces[child];
-                    for (unsigned k = 1; k < 3; ++k) {
-                        const unsigned b = left_handed ? k + 1 : k, c = left_handed ? k : k + 1;
-                        mesh.triangles.push_back({f[0], f[b], f[c]});
-                        mesh.triangle_material_slots.push_back(slot);
-                        if (uv) {
-                            for (auto v : {0u, b, c}) {
-                                const auto value = refined.coordinates.empty() ?
-                                    uv->get<Vec2f>(r, uv->varying == 2u ? face : 0u) : refined.coordinates[st[v]];
-                                mesh.uv.values.push_back(value);
-                            }
-                        }
-                    }
-                }
-            }
-            ++stats.refined_meshes;
-            mesh.triangle_smooth.assign(n, smooth);
-            if (smooth) { compute_normals(mesh); }
-            stats.triangles += n;
-            delta.emplace<UpsertGeometry>(id, std::move(mesh));
-            obj.place(*this, id);
-            return;
-        }
-    }
-    if (uv) { mesh.uv.values.reserve(triangle_count * 3u); }
-    mesh.triangles.reserve(triangle_count);
-    mesh.triangle_material_slots.reserve(triangle_count);
-    std::size_t corner = 0;
-    for (std::size_t face = 0; face < degrees.size(); ++face) {
-        const auto slot = slots ? slots->get<std::uint32_t>(r, face) : 0u;
-        if (slot >= mesh.material_slots.size()) { r.fail("invalid face material " + mesh.name); }
-        // SMS tessellates a fan in source corner order. Handedness must affect
-        // the same corners in every face-varying attribute, including UV seams.
-        for (std::size_t j = 1; j + 1 < degrees[face]; ++j) {
-            std::array<std::size_t, 3> corners{corner, corner + j, corner + j + 1};
-            if (left_handed) { std::swap(corners[1], corners[2]); }
-            std::array<std::uint32_t, 3> tri;
-            for (unsigned k = 0; k < 3; ++k) {
-                const auto c = corners[k];
-                tri[k] = indices[c];
-                if (uv) {
-                    const auto i = uv->varying == 4u ? c : uv->varying == 3u ? tri[k] :
-                                   uv->varying == 2u ? face : 0u;
-                    const auto v = uv->get<Vec2f>(r, i);
-                    if (!std::isfinite(v.x) || !std::isfinite(v.y)) { r.fail("invalid UV " + mesh.name); }
-                    mesh.uv.values.push_back(v);
-                }
-            }
-            mesh.triangles.push_back(tri);
-            mesh.triangle_material_slots.push_back(slot);
-        }
-        corner += degrees[face];
-    }
-    mesh.triangle_smooth.assign(triangle_count, smooth);
-    if (smooth) { compute_normals(mesh); }
-    stats.triangles += mesh.refinement ? mesh.refinement->quad_count() * 2u : mesh.triangles.size();
+    const auto command = delta.commands.size();
     delta.emplace<UpsertGeometry>(id, std::move(mesh));
     obj.place(*this, id);
+    MeshInput input{std::move(obj), command, placements, std::move(indices), std::move(degrees),
+                    scheme, refinement, smooth, preserve_edge, preserve_corner, adaptive, volume, left_handed};
+    if (options.adaptive && scheme && refinement > 0) {
+        pending_subdivision.emplace_back([this, input = std::move(input)](const CameraDesc &camera) {
+            input.finish(*this, &camera);
+        });
+    } else {
+        input.finish(*this, nullptr);
+    }
 }
 
 void Import::read_curves(GeometryId id) {

@@ -10,6 +10,7 @@
 #include "cycles_svm_simple_closure.h"
 
 #include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/native_vector_math.h>
 
 #include <bit>
@@ -363,6 +364,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       usage.has_principled(ClosureUsage::principled_emission);
   const bool has_anisotropic =
       usage.has_principled(ClosureUsage::principled_anisotropic);
+  const bool has_anisotropic_transmission =
+      usage.has_principled(ClosureUsage::principled_anisotropic_transmission);
   const bool has_metallic =
       usage.has_principled(ClosureUsage::principled_metallic);
   const bool has_constant_metal =
@@ -669,6 +672,22 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           const auto aspect = sqrt(1.0f - anisotropic * 0.9f);
           ax /= aspect;
           ay *= aspect;
+          if (has_anisotropic_transmission) {
+            using Data = SVMNodePrincipledBsdfData;
+            const auto flags = data.flags();
+            $if((flags & unsigned(Data::anisotropic_transmission)) != 0u) {
+              tan = cycles_sample_mapping::make_orthonormals_safe_tangent(
+                        valid_reflection_normal, tan).tangent;
+              $if((flags & unsigned(Data::open_pbr_anisotropy)) != 0u) {
+                // OpenPBR base NDF uses a constant RMS alpha, unlike
+                // Principled's constant product. The line distribution
+                // at a=1 needs a positive width for a 2D GGX density.
+                const auto q = 1.0f - anisotropic;
+                ax = base_alpha * sqrt(2.0f / (1.0f + q * q));
+                ay = max(q, 1.e-6f) * ax;
+              };
+            };
+          }
             const auto rotation = data.anisotropic_rotation(stack);
             $if(rotation != 0.0f) {
               tan = rotate_around_axis_turns(tan, normal, rotation);
@@ -679,6 +698,17 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       const Expr<float> alpha_x = aniso.alpha_x;
       const Expr<float> alpha_y = aniso.alpha_y;
       const Expr<float3> tangent = aniso.tangent;
+      // Keep Blender's original isotropic glass in a mixed shader.
+      // Only MaterialX base interfaces share the anisotropic NDF.
+      const auto glass = [&]() noexcept -> AnisotropicLobeParams {
+        if (!has_anisotropic_transmission) {
+          return {base_alpha, base_alpha, make_float3(0.0f)};
+        }
+        const auto shared = (data.flags() & unsigned(
+            SVMNodePrincipledBsdfData::anisotropic_transmission)) != 0u;
+        return {select(base_alpha, alpha_x, shared), select(base_alpha, alpha_y, shared),
+                select(make_float3(0.0f), tangent, shared)};
+      }();
 
       /* Metallic component. Cycles' closure allocation is conditional on
        * reflective caustics, but attenuation of all lower BSDF components is
@@ -737,7 +767,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               $else {
                 principled_transmission_setup(
                     kernel_globals, shader_data, transmission_weight * weight,
-                    valid_reflection_normal, roughness, ior,
+                    valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior,
                     reflective_caustics, refractive_caustics, specular_tint,
                     sqrt(clamped_base_color), thin_film_thickness,
                     thin_film_ior, preserve_energy);
@@ -745,7 +775,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             } else {
               principled_transmission_setup(
                   kernel_globals, shader_data, transmission_weight * weight,
-                  valid_reflection_normal, roughness, ior, reflective_caustics,
+                  valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
                   refractive_caustics, specular_tint, sqrt(clamped_base_color),
                   thin_film_thickness, thin_film_ior, preserve_energy);
             }

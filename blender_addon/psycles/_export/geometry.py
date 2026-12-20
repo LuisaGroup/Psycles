@@ -12,6 +12,7 @@ import bpy
 import numpy as np
 
 from . import cycles_hash
+from .blender_scene_manifest import MaterialNames
 from .blender_cycles_object import (
     light_group as _cycles_light_group,
     object_ao_distance as _cycles_object_ao_distance,
@@ -149,6 +150,7 @@ def _extract_mesh_geometry_to_local_stream(
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
     *,
     is_viewport: bool,
+    material_name: MaterialNames,
     pointiness_cache: dict[int, bool] | None,
 ) -> tuple[dict[str, Any], bytes] | None:
     evaluated = obj.evaluated_get(depsgraph)
@@ -382,7 +384,7 @@ def _extract_mesh_geometry_to_local_stream(
             "triangle_material_slots": materials_sec,
             "triangle_smooth": smooth_sec,
             "material_slots": [
-                slot.material.name if slot.material else None
+                material_name(slot.material)
                 for slot in obj.material_slots
             ],
         }
@@ -399,6 +401,7 @@ def extract_mesh_geometry(
     *,
     is_viewport: bool = False,
     pointiness_cache: dict[int, bool] | None = None,
+    material_name: MaterialNames,
     mesh_cache: Any = None,
     scene: Any = None,
 ) -> dict[str, Any] | None:
@@ -409,7 +412,7 @@ def extract_mesh_geometry(
             for slot in obj.material_slots
         )
         material_names = tuple(
-            slot.material.name if slot.material is not None else None
+            material_name(slot.material)
             for slot in obj.material_slots
         )
         mesh_ptr = (
@@ -472,6 +475,7 @@ def extract_mesh_geometry(
             rec709_to_rgb,
             is_viewport=is_viewport,
             pointiness_cache=pointiness_cache,
+            material_name=material_name,
         )
         if extracted is None:
             return None
@@ -488,6 +492,7 @@ def extract_mesh_geometry(
         rec709_to_rgb,
         is_viewport=is_viewport,
         pointiness_cache=pointiness_cache,
+        material_name=material_name,
     )
     if extracted is None:
         return None
@@ -516,6 +521,7 @@ def extract_particle_hair_geometry(
     shape: str,
     subdivisions: int,
     *,
+    material_name: MaterialNames,
     is_viewport: bool = False,
 ) -> dict[str, Any] | None:
     evaluated = obj.evaluated_get(depsgraph)
@@ -676,7 +682,7 @@ def extract_particle_hair_geometry(
         "length": write_array(stream, lengths),
         "random": write_array(stream, randoms),
         "material_slots": [
-            slot.material.name if slot.material else None for slot in obj.material_slots
+            material_name(slot.material) for slot in obj.material_slots
         ],
     }
 
