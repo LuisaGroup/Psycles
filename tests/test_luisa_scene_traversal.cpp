@@ -261,7 +261,7 @@ inline constexpr std::size_t record_count = 23u;
   const auto *env = std::getenv("PSYCLES_CURVE_BOUNDS");
   const bool had_env = env != nullptr;
   const std::string saved = env ? env : "";
-  if (set_bounds(nullptr)) { return false; }
+  if (set_bounds("control")) { return false; }
   const auto wide = build_curve_geometry_upload(geometry, 17u, 0u);
   const bool changed = set_bounds(bounds_mode) == 0;
   const auto tight = build_curve_geometry_upload(geometry, 17u, 0u);

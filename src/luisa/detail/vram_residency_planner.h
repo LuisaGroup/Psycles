@@ -174,19 +174,18 @@ struct SteadyBudgetEstimate {
   const bool pre_clamp_early =
       telemetry.device_local_total_bytes.has_value() &&
       *telemetry.device_local_total_bytes >= (2ull << 30u) && !already_clamped &&
-      usage < (*telemetry.device_local_total_bytes / 2ull) &&
-      budget >= ((*telemetry.device_local_total_bytes * 85ull) / 100ull);
+      budget >= ((*telemetry.device_local_total_bytes * 86ull) / 100ull);
 
   const auto live_ceiling = saturating_sub_u64(budget, out.safety_margin_bytes);
   if (pre_clamp_early) {
-    // Before process usage crosses ~50% VRAM or OS clamping begins on shared
-    // OS display adapters, initial local_budget_bytes reflects an idle ceiling
-    // (~90-95% of physical VRAM) that the OS clamps toward ~85-86% under full
-    // single-process load; guarding pre-clamp decisions at 84% preserves a
-    // ~200-340 MiB safety margin below active OS limits without starving
-    // full-VRAM scenes.
-    const auto shared_os_ceiling =
-        (*telemetry.device_local_total_bytes * 84ull) / 100ull;
+    // On shared OS display adapters (e.g. Windows WDDM), local_budget_bytes
+    // often remains at an idle ceiling (~90-95% of physical VRAM) even after
+    // process usage crosses 50% VRAM, clamping down toward ~84-86% under full
+    // multi-stage load; guard pre-clamp decisions at 83% minus safety_margin_bytes
+    // so Stage-B SVM placement cannot trust transient idle headroom.
+    const auto shared_os_ceiling = saturating_sub_u64(
+        (*telemetry.device_local_total_bytes * 83ull) / 100ull,
+        out.safety_margin_bytes);
     out.steady_local_ceiling_bytes =
         std::min(live_ceiling, shared_os_ceiling);
     out.health = BudgetHealth::pre_clamp_guarded;

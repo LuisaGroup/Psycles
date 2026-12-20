@@ -29,7 +29,7 @@ struct IndexedQuads {
     static constexpr std::uint32_t frame_page_words = (page_size + page_size / frame_group) / 4u * 3u;
     enum class LeafFormat { direct, xyz, delta, adaptive };
     LeafFormat leaf_format{};
-    bool use_leaf_mask{};
+    bool use_leaf_mask{true};
     // Up to 2^30 quads, eight per leaf and two raw words per leaf.
     static constexpr auto leaf_page_count = 2u * tag / (leaf_size * page_size);
     static_assert(leaf_page_count <= 64u);

@@ -24,9 +24,9 @@ namespace {
 enum class CurveBounds { control, bezier, guarded };
 [[nodiscard]] CurveBounds curve_bounds_mode() noexcept {
   const auto *mode = std::getenv("PSYCLES_CURVE_BOUNDS");
-  if (mode && std::strcmp(mode, "guarded") == 0) return CurveBounds::guarded;
+  if (mode && std::strcmp(mode, "control") == 0) return CurveBounds::control;
   if (mode && std::strcmp(mode, "bezier") == 0) return CurveBounds::bezier;
-  return CurveBounds::control;
+  return CurveBounds::guarded;
 }
 
 [[nodiscard]] double surface_area(const luisa::compute::AABB &box) noexcept {

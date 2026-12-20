@@ -278,21 +278,13 @@ template<typename ScenePtr, typename AccelT>
     Var<luisa::compute::CommittedHit> candidate_hit;
     UInt primary_hit_instance = surface_ray::invalid_primitive;
     if (scene->indexed_quads) {
-        candidate_hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
-        candidate_hit->committed_ray_t = trace_maximum;
-        indexed::visit_subsurface(*scene, query_ray, entry_primary_instance, path.ray_source_object,
-            [&](Expr<luisa::uint> primary, Expr<luisa::uint> local, Expr<luisa::uint> tri,
-                Expr<float> t, Expr<luisa::float2> bary) {
-                const auto self = (primary == entry_primary_instance) & (tri == entry_primitive);
-                $if((!(reject_entry_primitive & self)) &
-                    (candidate_hit->miss() | (t < candidate_hit->committed_ray_t))) {
-                    candidate_hit->inst = local;
-                    candidate_hit->prim = tri;
-                    candidate_hit->bary = bary;
-                    candidate_hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Surface);
-                    candidate_hit->committed_ray_t = t;
-                    primary_hit_instance = primary;
-                };
+        indexed::trace_closest_subsurface(
+            *scene, query_ray, entry_primary_instance, path.ray_source_object,
+            candidate_hit, primary_hit_instance,
+            [&](Expr<luisa::uint> primary, Expr<luisa::uint> tri) {
+                return !(reject_entry_primitive &
+                         (primary == entry_primary_instance) &
+                         (tri == entry_primitive));
             });
     } else if (can_use_local_subsurface_id) {
         const UInt instance_mask = 1u << (entry_local_instance & 7u);

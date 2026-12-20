@@ -208,6 +208,8 @@ void test_bezier_bspline_envelopes() {
   const auto *mode = std::getenv("PSYCLES_CURVE_BOUNDS");
   const std::string saved = mode ? mode : "";
   set_curve_bounds("");
+  const auto default_upload = build_curve_geometry_upload(geometry, 11u, 37u);
+  set_curve_bounds("control");
   const auto baseline = build_curve_geometry_upload(geometry, 11u, 37u);
   set_curve_bounds("bezier");
   const auto tight = build_curve_geometry_upload(geometry, 11u, 37u);
@@ -216,6 +218,15 @@ void test_bezier_bspline_envelopes() {
   const auto whole = build_curve_geometry_bounds(geometry);
   test_bounds_match_cycles_segment_radius_rule();
   set_curve_bounds(saved.c_str());
+  expect(default_upload.bounds.size() == guarded.bounds.size(),
+         "default curve bounds segment count changed");
+  for (size_t i = 0; i < guarded.bounds.size(); ++i) {
+    for (unsigned axis = 0; axis < 3u; ++axis) {
+      expect(default_upload.bounds[i].packed_min[axis] == guarded.bounds[i].packed_min[axis] &&
+                 default_upload.bounds[i].packed_max[axis] == guarded.bounds[i].packed_max[axis],
+             "default B-spline bounds did not match guarded mode");
+    }
+  }
   expect(whole.valid && tight.bounds.size() == 4u && baseline.bounds.size() == 4u,
          "B-spline segment count changed");
   expect(guarded.bounds.size() == 4u && guarded.segments.size() == 4u &&

@@ -571,7 +571,8 @@ private:
                 refined->distance = t;
                 found = true;
               };
-            });
+            },
+            &refined->distance);
         $if(found) {
           refined->instance = hit->inst;
           refined->block = hit->prim;
