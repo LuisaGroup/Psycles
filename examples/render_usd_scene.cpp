@@ -509,6 +509,7 @@ struct CliArgs {
     bool explicit_displacement{};
     bool flat_cage{false};
     bool merge_static_meshes{true};
+    std::optional<bool> share_identical_meshes;
     bool load_payloads{true};
     bool use_light_tree{true};
     bool inspect_prims{false};
@@ -640,7 +641,8 @@ void print_usage(const char *argv0) {
         << "  A single named camera with --enable-ptex defaults to adaptive (0.25 px) and displacement.\n"
 #endif
         << "  --debug-material-match <prim-or-material-substring> --debug-material-color <r,g,b> --inspect-prims\n"
-        << "  --no-merge --no-payloads --no-light-tree\n"
+        << "  --no-merge [--share-identical-meshes | --no-share-identical-meshes]\n"
+        << "  --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
         << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|sppm> --disable-lights <csv>\n"
@@ -1241,6 +1243,13 @@ void print_usage(const char *argv0) {
             args.disable_lights.append(*v);
         } else if (a == "--no-merge") {
             args.merge_static_meshes = false;
+        } else if (a == "--share-identical-meshes" || a == "--no-share-identical-meshes") {
+            const bool enabled = (a == "--share-identical-meshes");
+            if (args.share_identical_meshes && *args.share_identical_meshes != enabled) {
+                std::cerr << "Conflicting " << a << " option\n";
+                return false;
+            }
+            args.share_identical_meshes = enabled;
         } else if (a == "--no-payloads") {
             args.load_payloads = false;
         } else if (a == "--no-light-tree") {
@@ -2672,6 +2681,8 @@ int main(int argc, char **argv) {
     load_opts.flat_cage = args.flat_cage;
     load_opts.load_payloads = args.load_payloads;
     load_opts.merge_static_meshes = args.merge_static_meshes;
+    load_opts.share_identical_meshes = args.share_identical_meshes.value_or(
+        args.ooc_budget_mb != 0u && args.include_pi && args.merge_static_meshes);
     load_opts.texture_limit = args.texture_limit;
     load_opts.camera_name = args.camera;
     load_opts.use_authored_camera_model = args.use_authored_camera_model;

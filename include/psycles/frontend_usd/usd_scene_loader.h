@@ -34,6 +34,9 @@ struct UsdLoadOptions {
     bool flat_cage{false};
     bool load_payloads{true};
     bool merge_static_meshes{true};
+    // Reuse identical immutable prototype payloads across distinct placements.
+    // Regular meshes can also share storage when static merging is disabled.
+    bool share_identical_meshes{false};
     std::uint32_t static_merge_max_tris{500000u};
     std::uint32_t texture_limit{2048u};
     std::string camera_name;
