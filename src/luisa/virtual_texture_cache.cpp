@@ -570,7 +570,14 @@ bool vt_pack_ptex_page(
     std::span<std::uint8_t> dst_bytes,
     VtPtexTexture *preopened_tx,
     std::string *error_out) noexcept {
-  vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
+  const std::size_t expected_tile_bytes =
+      static_cast<std::size_t>(physical_tile_size) * physical_tile_size *
+      (fmt == VtTileFormat::float4 ? 16u : 4u);
+  const bool need_prezero =
+      page_desc.is_shelf || dst_bytes.size() != expected_tile_bytes;
+  if (need_prezero) {
+    vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
+  }
 #ifndef PSYCLES_HAS_PTEX
   static_cast<void>(ptex_ctx);
   static_cast<void>(source_paths);
@@ -645,6 +652,9 @@ bool vt_pack_ptex_page(
 
   struct FaceTileEntry {
     Ptex::PtexFaceData *fd{nullptr};
+    bool loaded{false};
+    bool is_const{false};
+    const std::uint8_t *data_ptr{nullptr};
     FaceTileEntry() = default;
     ~FaceTileEntry() {
       if (fd != nullptr) {
@@ -653,14 +663,29 @@ bool vt_pack_ptex_page(
     }
     FaceTileEntry(const FaceTileEntry &) = delete;
     FaceTileEntry &operator=(const FaceTileEntry &) = delete;
-    FaceTileEntry(FaceTileEntry &&o) noexcept : fd{o.fd} { o.fd = nullptr; }
+    FaceTileEntry(FaceTileEntry &&o) noexcept
+        : fd{o.fd},
+          loaded{o.loaded},
+          is_const{o.is_const},
+          data_ptr{o.data_ptr} {
+      o.fd = nullptr;
+      o.loaded = false;
+      o.is_const = false;
+      o.data_ptr = nullptr;
+    }
     FaceTileEntry &operator=(FaceTileEntry &&o) noexcept {
       if (this != &o) {
         if (fd != nullptr) {
           fd->release();
         }
         fd = o.fd;
+        loaded = o.loaded;
+        is_const = o.is_const;
+        data_ptr = o.data_ptr;
         o.fd = nullptr;
+        o.loaded = false;
+        o.is_const = false;
+        o.data_ptr = nullptr;
       }
       return *this;
     }
@@ -677,7 +702,7 @@ bool vt_pack_ptex_page(
     int tile_vlog2{0};
     int ntiles_u{1};
     const std::uint8_t *flat_ptr{nullptr};
-    std::unordered_map<int, FaceTileEntry> tiles;
+    std::vector<FaceTileEntry> tiles;
     CachedFaceData() = default;
     ~CachedFaceData() {
       tiles.clear();
@@ -730,7 +755,11 @@ bool vt_pack_ptex_page(
         entry.tile_ulog2 = static_cast<int>(tres.ulog2);
         entry.tile_vlog2 = static_cast<int>(tres.vlog2);
         const int shift_u = static_cast<int>(ul2) - entry.tile_ulog2;
+        const int shift_v = static_cast<int>(vl2) - entry.tile_vlog2;
         entry.ntiles_u = (shift_u > 0) ? (1 << shift_u) : 1;
+        const int ntiles_v = (shift_v > 0) ? (1 << shift_v) : 1;
+        entry.tiles.resize(
+            static_cast<std::size_t>(entry.ntiles_u) * ntiles_v);
       } else {
         entry.flat_ptr =
             reinterpret_cast<const std::uint8_t *>(entry.fd->getData());
@@ -752,6 +781,7 @@ bool vt_pack_ptex_page(
     std::uint8_t u8[4]{0u, 0u, 0u, 255u};
   };
 
+  const bool out_float4 = (fmt == VtTileFormat::float4);
   auto read_texel_from_buf = [&](CachedFaceData &fd, int x, int y) noexcept -> RgbaVal {
     if (fd.fd == nullptr) {
       fail_pack("null face data");
@@ -774,23 +804,27 @@ bool vt_pack_ptex_page(
       const int th = 1 << fd.tile_vlog2;
       const int tx_idx = cx >> fd.tile_ulog2;
       const int ty_idx = cy >> fd.tile_vlog2;
-      const int tile_idx = ty_idx * fd.ntiles_u + tx_idx;
-      auto it_tile = fd.tiles.find(tile_idx);
-      if (it_tile == fd.tiles.end()) {
-        FaceTileEntry te;
-        te.fd = fd.fd->getTile(tile_idx);
-        it_tile = fd.tiles.emplace(tile_idx, std::move(te)).first;
-      }
-      Ptex::PtexFaceData *tfd = it_tile->second.fd;
-      if (tfd != nullptr) {
-        const auto *tp = reinterpret_cast<const std::uint8_t *>(tfd->getData());
-        if (tp != nullptr) {
-          if (tfd->isConstant()) {
-            p = tp;
+      const std::size_t tile_idx =
+          static_cast<std::size_t>(ty_idx) * fd.ntiles_u + tx_idx;
+      if (tile_idx < fd.tiles.size()) {
+        auto &te = fd.tiles[tile_idx];
+        if (!te.loaded) {
+          te.fd = fd.fd->getTile(static_cast<int>(tile_idx));
+          te.loaded = true;
+          if (te.fd != nullptr) {
+            te.is_const = te.fd->isConstant();
+            te.data_ptr =
+                reinterpret_cast<const std::uint8_t *>(te.fd->getData());
+          }
+        }
+        if (te.data_ptr != nullptr) {
+          if (te.is_const) {
+            p = te.data_ptr;
           } else {
             const int lx = cx & (tw - 1);
             const int ly = cy & (th - 1);
-            p = tp + (static_cast<std::size_t>(ly) * tw + lx) * texel_bytes;
+            p = te.data_ptr +
+                (static_cast<std::size_t>(ly) * tw + lx) * texel_bytes;
           }
         }
       }
@@ -820,9 +854,11 @@ bool vt_pack_ptex_page(
         out.u8[2] = p[2];
         out.u8[3] = (nch >= 4) ? ((alpha_ch >= 0 && alpha_ch < nch) ? p[alpha_ch] : p[3]) : 255u;
       }
-      constexpr float inv255 = 1.0f / 255.0f;
-      for (int i = 0; i < 4; ++i) {
-        out.c[i] = static_cast<float>(out.u8[i]) * inv255;
+      if (out_float4) {
+        constexpr float inv255 = 1.0f / 255.0f;
+        for (int i = 0; i < 4; ++i) {
+          out.c[i] = static_cast<float>(out.u8[i]) * inv255;
+        }
       }
       return out;
     }
@@ -864,10 +900,12 @@ bool vt_pack_ptex_page(
         out.c[3] = 1.0f;
       }
     }
-    for (int i = 0; i < 4; ++i) {
-      out.u8[i] = static_cast<std::uint8_t>(
-          std::clamp(std::lround(std::clamp(out.c[i], 0.0f, 1.0f) * 255.0f),
-                     0l, 255l));
+    if (!out_float4) {
+      for (int i = 0; i < 4; ++i) {
+        out.u8[i] = static_cast<std::uint8_t>(
+            std::clamp(std::lround(std::clamp(out.c[i], 0.0f, 1.0f) * 255.0f),
+                       0l, 255l));
+      }
     }
     return out;
   };
@@ -1050,42 +1088,81 @@ bool vt_pack_ptex_page(
       const auto &slot = shelf_slots[si];
       const int w = 1 << slot.ulog2;
       const int h = 1 << slot.vlog2;
-      if (get_face(static_cast<int>(slot.face_id), slot.ulog2, slot.vlog2) ==
-          nullptr) {
+      auto *const slot_fd =
+          get_face(static_cast<int>(slot.face_id), slot.ulog2, slot.vlog2);
+      if (slot_fd == nullptr) {
         fail_pack("failed to load shelf face");
+        continue;
       }
       for (int ly = -1; ly <= h; ++ly) {
         const std::uint32_t py = static_cast<std::uint32_t>(
             static_cast<int>(slot.inner_y) + ly);
-        for (int lx = -1; lx <= w; ++lx) {
-          const std::uint32_t px = static_cast<std::uint32_t>(
-              static_cast<int>(slot.inner_x) + lx);
-          write_pixel(px, py,
-                      resolve_texel(resolve_texel,
-                                    static_cast<int>(slot.face_id),
-                                    slot.ulog2, slot.vlog2, lx, ly, 0));
+        if (ly >= 0 && ly < h) {
+          for (int lx = -1; lx <= w; ++lx) {
+            const std::uint32_t px = static_cast<std::uint32_t>(
+                static_cast<int>(slot.inner_x) + lx);
+            if (lx >= 0 && lx < w) {
+              write_pixel(px, py, read_texel_from_buf(*slot_fd, lx, ly));
+            } else {
+              write_pixel(px, py,
+                          resolve_texel(resolve_texel,
+                                        static_cast<int>(slot.face_id),
+                                        slot.ulog2, slot.vlog2, lx, ly, 0));
+            }
+          }
+        } else {
+          for (int lx = -1; lx <= w; ++lx) {
+            const std::uint32_t px = static_cast<std::uint32_t>(
+                static_cast<int>(slot.inner_x) + lx);
+            write_pixel(px, py,
+                        resolve_texel(resolve_texel,
+                                      static_cast<int>(slot.face_id),
+                                      slot.ulog2, slot.vlog2, lx, ly, 0));
+          }
         }
       }
     }
   } else {
-    if (get_face(
-            static_cast<int>(page_desc.face_id), page_desc.ulog2,
-            page_desc.vlog2) == nullptr) {
+    auto *const main_fd = get_face(
+        static_cast<int>(page_desc.face_id), page_desc.ulog2,
+        page_desc.vlog2);
+    if (main_fd == nullptr) {
       fail_pack("failed to load tiled face");
+      vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
+      return false;
     }
+    const int face_w = 1 << page_desc.ulog2;
+    const int face_h = 1 << page_desc.vlog2;
     const int base_x = static_cast<int>(page_desc.tile_x * logical_tile_size) -
                        static_cast<int>(border);
     const int base_y = static_cast<int>(page_desc.tile_y * logical_tile_size) -
                        static_cast<int>(border);
     for (std::uint32_t py = 0u; py < physical_tile_size; ++py) {
       const int gy = base_y + static_cast<int>(py);
-      for (std::uint32_t px = 0u; px < physical_tile_size; ++px) {
-        const int gx = base_x + static_cast<int>(px);
-        write_pixel(px, py,
-                    resolve_texel(resolve_texel,
-                                  static_cast<int>(page_desc.face_id),
-                                  page_desc.ulog2, page_desc.vlog2, gx, gy, 0));
+      if (gy >= 0 && gy < face_h) {
+        for (std::uint32_t px = 0u; px < physical_tile_size; ++px) {
+          const int gx = base_x + static_cast<int>(px);
+          if (gx >= 0 && gx < face_w) {
+            write_pixel(px, py, read_texel_from_buf(*main_fd, gx, gy));
+          } else {
+            write_pixel(px, py,
+                        resolve_texel(resolve_texel,
+                                      static_cast<int>(page_desc.face_id),
+                                      page_desc.ulog2, page_desc.vlog2, gx, gy, 0));
+          }
+        }
+      } else {
+        for (std::uint32_t px = 0u; px < physical_tile_size; ++px) {
+          const int gx = base_x + static_cast<int>(px);
+          write_pixel(px, py,
+                      resolve_texel(resolve_texel,
+                                    static_cast<int>(page_desc.face_id),
+                                    page_desc.ulog2, page_desc.vlog2, gx, gy, 0));
+        }
       }
+    }
+    if (!pack_ok && !need_prezero) {
+      vt_fill_zero_tile(physical_tile_size, fmt, dst_bytes);
     }
   }
   return pack_ok;
