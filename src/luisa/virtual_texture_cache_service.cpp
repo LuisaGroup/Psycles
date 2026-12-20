@@ -1107,12 +1107,20 @@ void VirtualTextureCache::Impl::service_misses_impl(
       // always clears the histogram or overwrites the whole ID prefix.
       // Borrow it only between those two operations.
       if (_aux_pair_words != 0u) {
+        // The pair collector aggregates per-warp totals in shared memory and
+        // uses sync_block(), so every launched block must be a full
+        // 256-thread block. Keep the 1D grid within the 65,535-block limit;
+        // the shader's grid-stride loop covers any remaining pages.
+        const auto collect_blocks =
+            (static_cast<std::uint64_t>(total_pages) + 255ull) / 256ull;
+        const auto collect_threads = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(collect_blocks * 256ull,
+                                    65535ull * 256ull));
         cmd << clear_u32(_demand_hist, 1u)
             << _collect_aux_pairs_shader(_aux_demand_hist, _demand_hist,
                                          (_aux_pair_words - 1u) / 2u,
                                          total_pages)
-                   .dispatch(std::min<std::uint32_t>(
-                       total_pages, 65535u * 256u));
+                   .dispatch(collect_threads);
       }
       auto &src = _aux_pair_words != 0u ? _demand_hist : _aux_demand_hist;
       if (_use_pinned_readback) {

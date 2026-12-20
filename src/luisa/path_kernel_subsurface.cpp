@@ -12,6 +12,7 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
+#include <array>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
@@ -170,6 +171,32 @@ void conditional_swap(Value &left, Value &right, Bool predicate) noexcept {
     const auto right_value = right;
     left = select(left_value, right_value, predicate);
     right = select(right_value, left_value, predicate);
+}
+
+// The reservoir lives in fixed-size ArrayVar locals whose elements are only
+// promoted to SSA registers by XIR SROA when every index is a compile-time
+// constant. Runtime reservoir writes/reads are therefore lowered to
+// host-unrolled select networks over the constant-indexed slots. Since every
+// generated predicate is `index == i` for i < maximum_hits, an out-of-range
+// index leaves all slots unchanged (matching the guarded dynamic store).
+template<typename Value, typename Rhs>
+void store_reservoir_slot(
+    luisa::compute::Var<std::array<Value, maximum_hits>> &slots,
+    Expr<std::uint32_t> index, Rhs &&value) noexcept {
+    for (std::uint32_t i = 0u; i < maximum_hits; ++i) {
+        slots[i] = select(slots[i], value, index == i);
+    }
+}
+
+template<typename Value>
+[[nodiscard]] luisa::compute::Var<Value> load_reservoir_slot(
+    const luisa::compute::Var<std::array<Value, maximum_hits>> &slots,
+    Expr<std::uint32_t> index) noexcept {
+    luisa::compute::Var<Value> value = slots[0u];
+    for (std::uint32_t i = 1u; i < maximum_hits; ++i) {
+        value = select(value, slots[i], index == i);
+    }
+    return value;
 }
 
 class SubsurfaceTransportStageImpl final
@@ -438,12 +465,10 @@ public:
                             hit_count += 1u;
                             UInt record = hit_count - 1u;
                             $if(hit_count > maximum_hits) { record = lcg_step(lcg_state) % hit_count; };
-                            $if(record < maximum_hits) {
-                                hit_instances[record] = primary;
-                                hit_primitives[record] = tri;
-                                hit_barycentrics[record] = bary;
-                                hit_distances[record] = t;
-                            };
+                            store_reservoir_slot(hit_instances, record, primary);
+                            store_reservoir_slot(hit_primitives, record, tri);
+                            store_reservoir_slot(hit_barycentrics, record, bary);
+                            store_reservoir_slot(hit_distances, record, t);
                         };
                     });
             } else if (scene->primary_to_subsurface_local_buffer.has_value() &&
@@ -480,16 +505,18 @@ public:
                                         record = lcg_step(lcg_state) %
                                                  hit_count;
                                     };
-                                    $if(record < maximum_hits) {
-                                        hit_instances[record] =
-                                            entry_primary_instance;
-                                        hit_primitives[record] =
-                                            hit->prim;
-                                        hit_barycentrics[record] =
-                                            hit->bary;
-                                        hit_distances[record] =
-                                            hit->committed_ray_t;
-                                    };
+                                    store_reservoir_slot(
+                                        hit_instances, record,
+                                        entry_primary_instance);
+                                    store_reservoir_slot(
+                                        hit_primitives, record,
+                                        hit->prim);
+                                    store_reservoir_slot(
+                                        hit_barycentrics, record,
+                                        hit->bary);
+                                    store_reservoir_slot(
+                                        hit_distances, record,
+                                        hit->committed_ray_t);
                                 };
                             };
                         };
@@ -544,16 +571,18 @@ public:
                                             lcg_step(lcg_state) %
                                             hit_count;
                                     };
-                                    $if(record < maximum_hits) {
-                                        hit_instances[record] =
-                                            primary_instance;
-                                        hit_primitives[record] =
-                                            hit->prim;
-                                        hit_barycentrics[record] =
-                                            hit->bary;
-                                        hit_distances[record] =
-                                            hit->committed_ray_t;
-                                    };
+                                    store_reservoir_slot(
+                                        hit_instances, record,
+                                        primary_instance);
+                                    store_reservoir_slot(
+                                        hit_primitives, record,
+                                        hit->prim);
+                                    store_reservoir_slot(
+                                        hit_barycentrics, record,
+                                        hit->bary);
+                                    store_reservoir_slot(
+                                        hit_distances, record,
+                                        hit->committed_ray_t);
                                 };
                             })
                         .trace();
@@ -717,7 +746,8 @@ public:
 
                 success = selected & (weight_sum > 0.0f);
                 $if(success) {
-                    const auto selected_weight = hit_weights[selected_index];
+                    const auto selected_weight =
+                        load_reservoir_slot(hit_weights, selected_index);
                     const auto weight_factor =
                         selected_weight * weight_sum /
                         max(selected_sample_weight, 1.0e-20f);
@@ -728,17 +758,26 @@ public:
                         throughput = SampledSpectrum::from_vec3(
                             throughput.vec3() * weight_factor);
                     }
+                    const auto selected_instance =
+                        load_reservoir_slot(hit_instances, selected_index);
+                    const auto selected_primitive =
+                        load_reservoir_slot(hit_primitives, selected_index);
+                    const auto selected_barycentric =
+                        load_reservoir_slot(hit_barycentrics, selected_index);
+                    const auto selected_distance =
+                        load_reservoir_slot(hit_distances, selected_index);
                     pending_hit.store_surface(
-                        hit_instances[selected_index],
-                        hit_primitives[selected_index],
-                        hit_barycentrics[selected_index],
-                        hit_distances[selected_index]);
+                        selected_instance,
+                        selected_primitive,
+                        selected_barycentric,
+                        selected_distance);
                     pending_exit = true;
 
-                    const auto exit_normal = hit_normals[selected_index];
+                    const auto exit_normal =
+                        load_reservoir_slot(hit_normals, selected_index);
                     const auto exit_position =
                         probe->origin() + probe->direction() *
-                                              hit_distances[selected_index];
+                                              selected_distance;
                     ray = make_ray(exit_position + 2.0f * exit_normal,
                                    -exit_normal,
                                    0.0f,

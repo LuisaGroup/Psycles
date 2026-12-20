@@ -1110,16 +1110,15 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 coroutine.frame().frame_field_count(),
                 coroutine.frame().frame_type()->size(),
                 config.wavefront_frame_capacity);
-    bool has_surface_block_override = false;
-    // Use one native wave for register-heavy surfaces, and two short
-    // waves for simpler closures. Explicit tuning continues to win.
-    const bool short_wave = execution.is_gpu() && execution.width > 1u && execution.width <= 32u;
-    auto shade_surface_block_size = short_wave ? 32u : 64u;
+    // OPT-13: Default to 64 threads per block (2 Wave32 warps on NVIDIA/RDNA,
+    // 1 Wave64 on GCN/CDNA) to avoid NVIDIA's Max-Blocks-per-SM occupancy cap
+    // at 32 threads/block and satisfy AMD's 64-multiple guideline. Explicit
+    // tuning (`PSYCLES_SHADE_SURFACE_BLOCK_SIZE` / bucket0 override) still wins.
+    auto shade_surface_block_size = 64u;
     if (config.tuning.shade_surface_block_size.has_value() &&
         valid_luisa_execution_block_size(
             *config.tuning.shade_surface_block_size)) {
       shade_surface_block_size = *config.tuning.shade_surface_block_size;
-      has_surface_block_override = true;
     }
     bool has_bucket0_block_override = false;
     auto bucket0_block_size = shade_surface_block_size;
@@ -1145,11 +1144,6 @@ build_path_kernel_executor(luisa::compute::Device &device,
         std::uint32_t block_size = shade_surface_block_size;
         if (b == 0u && has_bucket0_block_override) {
           block_size = bucket0_block_size;
-        } else if (!has_surface_block_override && short_wave) {
-          const auto &spec = surface_buckets.buckets[b];
-          block_size =
-              (spec.max_surface_closures <= 4u && !spec.may_have_bssrdf) ? 64u
-                                                                         : 32u;
         }
         scheduler_config.continuation_block_sizes.push_back(
             {.continuation = surface_buckets.buckets[b].continuation_name,

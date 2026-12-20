@@ -15,11 +15,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
 namespace {
 
+using luisa::compute::as;
 using luisa::compute::Buffer;
 using luisa::compute::BufferFloat4;
 using luisa::compute::BufferUInt;
@@ -27,7 +29,10 @@ using luisa::compute::BufferView;
 using luisa::compute::Callable;
 using luisa::compute::CommandList;
 using luisa::compute::Device;
+using luisa::compute::Expr;
 using luisa::compute::Kernel1D;
+using luisa::compute::make_float4;
+using luisa::compute::make_uint4;
 using luisa::compute::Shader1D;
 using luisa::compute::ShaderOption;
 using luisa::compute::Stream;
@@ -36,6 +41,98 @@ using luisa::compute::Var;
 using luisa::compute::def;
 using luisa::compute::dispatch_x;
 using luisa::compute::set_block_size;
+
+// ---------------------------------------------------------------------------
+// CausticTaskCall 16-byte SoA layout.
+//
+// Column c of slot s lives at flat uint4 index c * capacity + s. Adjacent
+// lanes access contiguous 16-byte vectors instead of AoS-strided cache lines,
+// and the typed Buffer<luisa::uint4> binding produces native 128-bit loads and
+// stores on DX, VK (no byte-splitting), and CUDA.
+// ---------------------------------------------------------------------------
+inline constexpr std::uint32_t k_caustic_col_path_throughput = 0u;
+inline constexpr std::uint32_t k_caustic_col_light_shader = 1u;
+inline constexpr std::uint32_t k_caustic_col_receiver_p_time = 2u;
+inline constexpr std::uint32_t k_caustic_col_receiver_wi_dp = 3u;
+inline constexpr std::uint32_t k_caustic_col_receiver_ng_dd = 4u;
+inline constexpr std::uint32_t k_caustic_col_light_p_selection = 5u;
+inline constexpr std::uint32_t k_caustic_col_light_dir_area = 6u;
+inline constexpr std::uint32_t k_caustic_col_light_normal_distance = 7u;
+inline constexpr std::uint32_t k_caustic_col_path_diffuse_pad = 8u;
+inline constexpr std::uint32_t k_caustic_col_path_glossy_pad = 9u;
+inline constexpr std::uint32_t k_caustic_col_bary_uv = 10u;
+inline constexpr std::uint32_t k_caustic_col_receiver_ids = 11u;
+inline constexpr std::uint32_t k_caustic_col_light_ids = 12u;
+inline constexpr std::uint32_t k_caustic_col_path_meta = 13u;
+inline constexpr std::uint32_t k_caustic_col_depths = 14u;
+inline constexpr std::uint32_t k_caustic_col_portal_rng = 15u;
+inline constexpr std::uint32_t k_caustic_col_u_lambda_pads = 16u;
+inline constexpr std::uint32_t k_caustic_base_columns = 17u;
+// Spectral sidecar columns (hero_8: extra_caustics_queue_bytes == 32): the
+// second Float4 chunk of path_throughput and light_shader.
+inline constexpr std::uint32_t k_caustic_col_spectral_path_throughput_hi =
+    k_caustic_base_columns;
+inline constexpr std::uint32_t k_caustic_col_spectral_light_shader_hi =
+    k_caustic_base_columns + 1u;
+inline constexpr std::uint32_t k_caustic_spectral_columns = 2u;
+
+[[nodiscard]] UInt caustic_soa_index(Expr<luisa::uint> slot,
+                                     std::uint32_t capacity,
+                                     std::uint32_t column) noexcept {
+  return slot + static_cast<luisa::uint>(
+                    static_cast<std::uint64_t>(capacity) * column);
+}
+
+// Second Float4 chunk (chunk 1) of a spectral payload, matching the hero_8
+// sidecar convention of SpectrumInstance::pack_caustics_ext().
+[[nodiscard]] const Var<luisa::float4> &
+caustic_spectral_chunk1(const SampledSpectrum &spectrum) noexcept {
+  if (spectrum.is_vec8()) {
+    return spectrum.vec8()[1u];
+  }
+  if (spectrum.is_chunked() && spectrum.chunks().size() > 1u) {
+    return spectrum.chunks()[1u];
+  }
+  LUISA_ERROR_WITH_LOCATION(
+      "Caustics spectral sidecar requires a second spectrum chunk (dim={}).",
+      spectrum.dim());
+}
+
+// Mirrors SpectrumInstance::unpack_caustics_ext() for every in-tree spectral
+// representation: chunk 0 comes from the base task columns, chunk 1 (hero_8)
+// from the SoA sidecar columns.
+void assign_caustic_spectrum_base(SampledSpectrum &spectrum,
+                                  const Var<luisa::float4> &chunk) noexcept {
+  if (spectrum.is_scalar()) {
+    spectrum.scalar() = chunk.x;
+  } else if (spectrum.is_vec3()) {
+    spectrum.vec3() = chunk.xyz();
+  } else if (spectrum.is_vec4()) {
+    spectrum.vec4() = chunk;
+  } else if (spectrum.is_vec8()) {
+    spectrum.vec8()[0u] = chunk;
+  } else if (spectrum.is_chunked() && !spectrum.chunks().empty()) {
+    spectrum.chunks()[0u] = chunk;
+  } else {
+    LUISA_ERROR_WITH_LOCATION(
+        "Unsupported caustics spectrum representation (dim={}).",
+        spectrum.dim());
+  }
+}
+
+void assign_caustic_spectrum_chunk1(SampledSpectrum &spectrum,
+                                    const Var<luisa::float4> &chunk) noexcept {
+  if (spectrum.is_vec8()) {
+    spectrum.vec8()[1u] = chunk;
+  } else if (spectrum.is_chunked() && spectrum.chunks().size() > 1u) {
+    spectrum.chunks()[1u] = chunk;
+  } else {
+    LUISA_ERROR_WITH_LOCATION(
+        "Caustics spectral sidecar requires an 8-lane or chunked spectrum "
+        "(dim={}).",
+        spectrum.dim());
+  }
+}
 
 class CausticsTaskQueue final : public RenderAuxiliaryWork,
                                 public CausticsTaskSink {
@@ -47,8 +144,9 @@ private:
   DeviceFeatureSet _device_features{};
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
-  std::uint32_t _task_stride_bytes{};
-  luisa::compute::ByteBuffer _tasks;
+  std::uint32_t _spectral_columns{};
+  std::uint32_t _column_count{};
+  Buffer<luisa::uint4> _tasks;
   // _count[0]: total emitted tasks; _count[1]: overflow diagnostic counter;
   // _count[2]: pending strict-VT replay count.
   Buffer<luisa::uint> _count;
@@ -70,17 +168,16 @@ private:
            luisa::uint>
       _consumer;
 
-  [[nodiscard]] static std::uint32_t compute_task_stride(
+  [[nodiscard]] static std::uint32_t compute_spectral_columns(
       const CausticsTaskEvaluator &evaluator) noexcept {
-    const std::uint32_t extra =
-        evaluator.is_spectral() ? evaluator.spectrum->extra_caustics_queue_bytes()
-                                : 0u;
-    const auto stride =
-        static_cast<std::uint32_t>(sizeof(CausticTaskCall)) + extra;
-    LUISA_ASSERT(stride % 16u == 0u,
-                 "CausticTaskCall ByteBuffer stride {} must be 16-byte aligned.",
-                 stride);
-    return stride;
+    if (!evaluator.is_spectral()) { return 0u; }
+    const auto extra = evaluator.spectrum->extra_caustics_queue_bytes();
+    if (extra == 0u) { return 0u; }
+    LUISA_ASSERT(extra == k_caustic_spectral_columns * 16u,
+                 "Unsupported caustics spectral sidecar size {} bytes "
+                 "(expected {}).",
+                 extra, k_caustic_spectral_columns * 16u);
+    return k_caustic_spectral_columns;
   }
 
 public:
@@ -99,9 +196,10 @@ public:
         _device_features{device_features},
         _capacity{capacity},
         _warp_size{device.compute_warp_size()},
-        _task_stride_bytes{compute_task_stride(_evaluator)},
-        _tasks{device.create_byte_buffer(
-            static_cast<std::size_t>(_task_stride_bytes) *
+        _spectral_columns{compute_spectral_columns(_evaluator)},
+        _column_count{k_caustic_base_columns + _spectral_columns},
+        _tasks{device.create_buffer<luisa::uint4>(
+            static_cast<std::size_t>(_column_count) *
             static_cast<std::size_t>(capacity))},
         _count{device.create_buffer<luisa::uint>(3u)},
         _retry_idx_a{device.create_buffer<luisa::uint>(
@@ -155,9 +253,126 @@ public:
                 slot = idx_in.read(x);
               };
             }
-            const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
-            const UInt base = slot * _task_stride_bytes;
-            const auto task = buf.read<CausticTaskCall>(base);
+            const auto tasks = Expr<Buffer<luisa::uint4>>{_tasks};
+            const auto read_column = [&](std::uint32_t column) noexcept {
+              return tasks.read(caustic_soa_index(slot, _capacity, column));
+            };
+            // Read every 16-byte SoA column before unpacking (MLP): the
+            // independent LDG.128 requests have no intervening store or alias
+            // barrier and are issued back to back.
+            const auto c_path_throughput =
+                read_column(k_caustic_col_path_throughput);
+            const auto c_light_shader =
+                read_column(k_caustic_col_light_shader);
+            const auto c_receiver_p_time =
+                read_column(k_caustic_col_receiver_p_time);
+            const auto c_receiver_wi_dp =
+                read_column(k_caustic_col_receiver_wi_dp);
+            const auto c_receiver_ng_dd =
+                read_column(k_caustic_col_receiver_ng_dd);
+            const auto c_light_p_selection =
+                read_column(k_caustic_col_light_p_selection);
+            const auto c_light_dir_area =
+                read_column(k_caustic_col_light_dir_area);
+            const auto c_light_normal_distance =
+                read_column(k_caustic_col_light_normal_distance);
+            const auto c_path_diffuse_pad =
+                read_column(k_caustic_col_path_diffuse_pad);
+            const auto c_path_glossy_pad =
+                read_column(k_caustic_col_path_glossy_pad);
+            const auto c_bary_uv = read_column(k_caustic_col_bary_uv);
+            const auto c_receiver_ids =
+                read_column(k_caustic_col_receiver_ids);
+            const auto c_light_ids = read_column(k_caustic_col_light_ids);
+            const auto c_path_meta = read_column(k_caustic_col_path_meta);
+            const auto c_depths = read_column(k_caustic_col_depths);
+            const auto c_portal_rng = read_column(k_caustic_col_portal_rng);
+            const auto c_u_lambda_pads =
+                read_column(k_caustic_col_u_lambda_pads);
+            // Spectral payloads are rebuilt from chunk 0 (base columns) and
+            // chunk 1 (hero_8 sidecar columns), mirroring unpack_caustics_ext.
+            std::optional<SampledSpectrum> spectral_path_throughput;
+            std::optional<SampledSpectrum> spectral_light_shader;
+            if (_evaluator.is_spectral()) {
+              spectral_path_throughput.emplace(_evaluator.spectrum->zero());
+              spectral_light_shader.emplace(_evaluator.spectrum->zero());
+              assign_caustic_spectrum_base(
+                  *spectral_path_throughput,
+                  as<luisa::float4>(c_path_throughput));
+              assign_caustic_spectrum_base(
+                  *spectral_light_shader,
+                  as<luisa::float4>(c_light_shader));
+              if (_spectral_columns != 0u) {
+                const auto tp_hi = as<luisa::float4>(read_column(
+                    k_caustic_col_spectral_path_throughput_hi));
+                const auto ls_hi = as<luisa::float4>(read_column(
+                    k_caustic_col_spectral_light_shader_hi));
+                assign_caustic_spectrum_chunk1(*spectral_path_throughput,
+                                               tp_hi);
+                assign_caustic_spectrum_chunk1(*spectral_light_shader,
+                                               ls_hi);
+              }
+            }
+            // Unpack the 16-byte SoA columns into a fresh CausticTaskCall.
+            Var<CausticTaskCall> task;
+            task.path_throughput = as<luisa::float4>(c_path_throughput);
+            task.light_shader = as<luisa::float4>(c_light_shader);
+            const auto receiver_p_time = as<luisa::float4>(c_receiver_p_time);
+            task.receiver_p = receiver_p_time.xyz();
+            task.ray_time = receiver_p_time.w;
+            const auto receiver_wi_dp = as<luisa::float4>(c_receiver_wi_dp);
+            task.receiver_wi = receiver_wi_dp.xyz();
+            task.ray_dP = receiver_wi_dp.w;
+            const auto receiver_ng_dd = as<luisa::float4>(c_receiver_ng_dd);
+            task.receiver_ng = receiver_ng_dd.xyz();
+            task.ray_dD = receiver_ng_dd.w;
+            const auto light_p_selection =
+                as<luisa::float4>(c_light_p_selection);
+            task.light_p = light_p_selection.xyz();
+            task.light_selection_pdf = light_p_selection.w;
+            const auto light_dir_area = as<luisa::float4>(c_light_dir_area);
+            task.light_dir = light_dir_area.xyz();
+            task.light_area_pdf = light_dir_area.w;
+            const auto light_normal_distance =
+                as<luisa::float4>(c_light_normal_distance);
+            task.light_normal = light_normal_distance.xyz();
+            task.light_distance = light_normal_distance.w;
+            const auto path_diffuse_pad =
+                as<luisa::float4>(c_path_diffuse_pad);
+            task.path_diffuse_weight = path_diffuse_pad.xyz();
+            task.pad_d = path_diffuse_pad.w;
+            const auto path_glossy_pad =
+                as<luisa::float4>(c_path_glossy_pad);
+            task.path_glossy_weight = path_glossy_pad.xyz();
+            task.pad_g = path_glossy_pad.w;
+            const auto bary_uv = as<luisa::float4>(c_bary_uv);
+            task.receiver_bary = bary_uv.xy();
+            task.light_uv = bary_uv.zw();
+            task.receiver_inst = c_receiver_ids.x;
+            task.receiver_prim = c_receiver_ids.y;
+            task.receiver_cycles_object = c_receiver_ids.z;
+            task.receiver_cycles_shader = c_receiver_ids.w;
+            task.light_index = c_light_ids.x;
+            task.light_cycles_object = c_light_ids.y;
+            task.light_shader_flags = c_light_ids.z;
+            task.light_constant_shader = c_light_ids.w;
+            task.pixel = c_path_meta.x;
+            task.path_depth = c_path_meta.y;
+            task.path_flags = c_path_meta.z;
+            task.path_visibility = c_path_meta.w;
+            task.diffuse_depth = c_depths.x;
+            task.glossy_depth = c_depths.y;
+            task.transmission_depth = c_depths.z;
+            task.transparent_depth = c_depths.w;
+            task.portal_depth = c_portal_rng.x;
+            task.sample_index = c_portal_rng.y;
+            task.rng_hash = c_portal_rng.z;
+            task.rng_offset = c_portal_rng.w;
+            const auto u_lambda_pads = as<luisa::float4>(c_u_lambda_pads);
+            task.u_lambda = u_lambda_pads.x;
+            task.pad0 = u_lambda_pads.y;
+            task.pad1 = c_u_lambda_pads.z;
+            task.pad2 = c_u_lambda_pads.w;
             const DirectLightTaskFilm film{
                 .combined = combined,
                 .light_passes = light_passes,
@@ -166,15 +381,10 @@ public:
             UInt *const vt_miss_ptr = _vt_cache ? &vt_miss : nullptr;
             UInt ooc_miss = ooc_invalid_geometry;
             UInt *const ooc_miss_ptr = _ooc_cache ? &ooc_miss : nullptr;
-            if (_evaluator.is_spectral()) {
-              auto path_tp = _evaluator.spectrum->zero();
-              auto light_sh = _evaluator.spectrum->zero();
-              _evaluator.spectrum->unpack_caustics_ext(
-                  buf, base, static_cast<std::uint32_t>(sizeof(CausticTaskCall)),
-                  task.path_throughput, task.light_shader, path_tp, light_sh);
+            if (spectral_path_throughput.has_value()) {
               _evaluator.evaluate_and_accumulate_atomic(
-                  task, film, parameters, &path_tp, &light_sh, vt_miss_ptr,
-                  ooc_miss_ptr);
+                  task, film, parameters, &*spectral_path_throughput,
+                  &*spectral_light_shader, vt_miss_ptr, ooc_miss_ptr);
             } else {
               _evaluator.evaluate_and_accumulate_atomic(
                   task, film, parameters, nullptr, nullptr, vt_miss_ptr,
@@ -242,21 +452,117 @@ public:
         luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{_count}, 0u,
         _warp_size);
     $if(slot < runtime_capacity) {
-      const auto buf = luisa::compute::Expr<luisa::compute::ByteBuffer>{_tasks};
-      const UInt base = slot * _task_stride_bytes;
       if (_partition_cache && _partition_cache->sample_milestones_enabled()) {
         _partition_cache->change_sample_credit(task.sample_index, task.pixel, true);
       }
-      buf.write(base, task);
-      if (_evaluator.is_spectral() &&
-          _evaluator.spectrum->extra_caustics_queue_bytes() > 0u) {
+      // Pack every 16-byte SoA column into SSA locals before the store burst
+      // (MLP): the STG.128 writes are independent with no alias barrier.
+      const auto c_path_throughput = as<luisa::uint4>(task.path_throughput);
+      const auto c_light_shader = as<luisa::uint4>(task.light_shader);
+      const auto c_receiver_p_time =
+          as<luisa::uint4>(make_float4(task.receiver_p, task.ray_time));
+      const auto c_receiver_wi_dp =
+          as<luisa::uint4>(make_float4(task.receiver_wi, task.ray_dP));
+      const auto c_receiver_ng_dd =
+          as<luisa::uint4>(make_float4(task.receiver_ng, task.ray_dD));
+      const auto c_light_p_selection = as<luisa::uint4>(
+          make_float4(task.light_p, task.light_selection_pdf));
+      const auto c_light_dir_area = as<luisa::uint4>(
+          make_float4(task.light_dir, task.light_area_pdf));
+      const auto c_light_normal_distance = as<luisa::uint4>(
+          make_float4(task.light_normal, task.light_distance));
+      const auto c_path_diffuse_pad = as<luisa::uint4>(
+          make_float4(task.path_diffuse_weight, task.pad_d));
+      const auto c_path_glossy_pad = as<luisa::uint4>(
+          make_float4(task.path_glossy_weight, task.pad_g));
+      const auto c_bary_uv =
+          as<luisa::uint4>(make_float4(task.receiver_bary, task.light_uv));
+      const auto c_receiver_ids = make_uint4(
+          task.receiver_inst, task.receiver_prim,
+          task.receiver_cycles_object, task.receiver_cycles_shader);
+      const auto c_light_ids = make_uint4(
+          task.light_index, task.light_cycles_object,
+          task.light_shader_flags, task.light_constant_shader);
+      const auto c_path_meta = make_uint4(
+          task.pixel, task.path_depth, task.path_flags, task.path_visibility);
+      const auto c_depths = make_uint4(
+          task.diffuse_depth, task.glossy_depth,
+          task.transmission_depth, task.transparent_depth);
+      const auto c_portal_rng = make_uint4(
+          task.portal_depth, task.sample_index, task.rng_hash,
+          task.rng_offset);
+      const auto c_u_lambda_pads = make_uint4(
+          as<luisa::uint>(task.u_lambda), as<luisa::uint>(task.pad0),
+          task.pad1, task.pad2);
+      std::optional<Var<luisa::uint4>> c_spectral_tp_hi;
+      std::optional<Var<luisa::uint4>> c_spectral_ls_hi;
+      if (_spectral_columns != 0u) {
         LUISA_ASSERT(ext_path_throughput != nullptr &&
                          ext_light_shader != nullptr,
                      "Caustics queue with extra spectral lanes requires "
                      "ext_path_throughput and ext_light_shader.");
-        _evaluator.spectrum->pack_caustics_ext(
-            buf, base, static_cast<std::uint32_t>(sizeof(CausticTaskCall)),
-            *ext_path_throughput, *ext_light_shader);
+        c_spectral_tp_hi.emplace(
+            as<luisa::uint4>(caustic_spectral_chunk1(*ext_path_throughput)));
+        c_spectral_ls_hi.emplace(
+            as<luisa::uint4>(caustic_spectral_chunk1(*ext_light_shader)));
+      }
+      const auto tasks = Expr<Buffer<luisa::uint4>>{_tasks};
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_path_throughput),
+                  c_path_throughput);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_light_shader),
+                  c_light_shader);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_receiver_p_time),
+                  c_receiver_p_time);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_receiver_wi_dp),
+                  c_receiver_wi_dp);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_receiver_ng_dd),
+                  c_receiver_ng_dd);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_light_p_selection),
+                  c_light_p_selection);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_light_dir_area),
+                  c_light_dir_area);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_light_normal_distance),
+                  c_light_normal_distance);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_path_diffuse_pad),
+                  c_path_diffuse_pad);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_path_glossy_pad),
+                  c_path_glossy_pad);
+      tasks.write(caustic_soa_index(slot, _capacity, k_caustic_col_bary_uv),
+                  c_bary_uv);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_receiver_ids),
+                  c_receiver_ids);
+      tasks.write(caustic_soa_index(slot, _capacity, k_caustic_col_light_ids),
+                  c_light_ids);
+      tasks.write(caustic_soa_index(slot, _capacity, k_caustic_col_path_meta),
+                  c_path_meta);
+      tasks.write(caustic_soa_index(slot, _capacity, k_caustic_col_depths),
+                  c_depths);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_portal_rng),
+                  c_portal_rng);
+      tasks.write(caustic_soa_index(slot, _capacity,
+                                    k_caustic_col_u_lambda_pads),
+                  c_u_lambda_pads);
+      if (c_spectral_tp_hi.has_value()) {
+        tasks.write(caustic_soa_index(
+                        slot, _capacity,
+                        k_caustic_col_spectral_path_throughput_hi),
+                    *c_spectral_tp_hi);
+        tasks.write(caustic_soa_index(
+                        slot, _capacity,
+                        k_caustic_col_spectral_light_shader_hi),
+                    *c_spectral_ls_hi);
       }
     }
     $else {
@@ -277,6 +583,15 @@ public:
 
   [[nodiscard]] std::uint32_t capacity() const noexcept override {
     return _capacity;
+  }
+
+  [[nodiscard]] std::uint32_t task_soa_columns() const noexcept {
+    return _column_count;
+  }
+
+  [[nodiscard]] std::size_t task_storage_bytes() const noexcept {
+    return static_cast<std::size_t>(_column_count) *
+           static_cast<std::size_t>(_capacity) * sizeof(luisa::uint4);
   }
 
   [[nodiscard]] luisa::span<const luisa::compute::coro::WavefrontCoroAuxiliaryProducer>
@@ -508,7 +823,8 @@ CausticsTaskQueueBinding make_caustics_task_queue(
       config.device_features);
   LUISA_INFO("Psycles caustics manifold queue: method={} unbiased={} "
              "max_trials={} capacity={} payload_fields={} "
-             "payload_aos_bytes={} stages=1 vt_replay={} ooc_replay={} "
+             "payload_aos_bytes={} task_soa_columns={} task_soa_bytes={} "
+             "stages=1 vt_replay={} ooc_replay={} "
              "replay_rounds=0 replayed_tasks=0 spectrum={}.",
              config.caustics_is_sms() ? "sms" : "mnee",
              config.sms_unbiased,
@@ -516,6 +832,8 @@ CausticsTaskQueueBinding make_caustics_task_queue(
              capacity,
              luisa::compute::Type::of<CausticTaskCall>()->members().size(),
              luisa::compute::Type::of<CausticTaskCall>()->size(),
+             queue->task_soa_columns(),
+             queue->task_storage_bytes(),
              vt_replay,
              ooc_replay,
              config.spectrum ? config.spectrum->name() : "srgb");

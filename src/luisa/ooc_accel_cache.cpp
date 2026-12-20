@@ -193,6 +193,83 @@ void pad_degenerate_bounds(luisa::float3 &bmin, luisa::float3 &bmax) noexcept {
   return true;
 }
 
+// Warp-coalesced global atomic increment: active lanes hitting the same key
+// merge their increments into one atomic. Coherent warps take the equal-key
+// fast path; otherwise up to four distinct keys per warp are peeled and
+// aggregated before any remaining lanes fall back to individual atomics.
+// `warp_size` is host-computed so scalar (CPU) devices never execute warp ops.
+void warp_aggregated_increment(
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> &buffer,
+    const luisa::compute::Expr<luisa::uint> &key,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    return;
+  }
+  $if (luisa::compute::warp_active_all_equal(key)) {
+    const auto total = luisa::compute::warp_active_count_bits(true);
+    $if (luisa::compute::warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_add(total));
+    };
+  } $else {
+    luisa::compute::Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key =
+            luisa::compute::warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto group_total =
+            luisa::compute::warp_active_count_bits(match);
+        $if (match & luisa::compute::warp_is_first_active_lane()) {
+          static_cast<void>(
+              buffer.atomic(peer_key).fetch_add(group_total));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    };
+  };
+}
+
+// Warp-coalesced global atomic fetch_or for bitset words.
+void warp_aggregated_fetch_or(
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> &buffer,
+    const luisa::compute::Expr<luisa::uint> &key,
+    const luisa::compute::Expr<luisa::uint> &value,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_or(value));
+    return;
+  }
+  $if (luisa::compute::warp_active_all_equal(key)) {
+    const auto merged = luisa::compute::warp_active_bit_or(value);
+    $if (luisa::compute::warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_or(merged));
+    };
+  } $else {
+    luisa::compute::Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key =
+            luisa::compute::warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto merged = luisa::compute::warp_active_bit_or(
+            luisa::compute::select(luisa::compute::def(0u), value, match));
+        $if (match & luisa::compute::warp_is_first_active_lane()) {
+          static_cast<void>(
+              buffer.atomic(peer_key).fetch_or(merged));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_or(value));
+    };
+  };
+}
+
 struct CollectShaderKey {
   bool soa{};
   bool single_field{};
@@ -420,6 +497,7 @@ struct OocAccelCache::Impl {
   };
 
   luisa::compute::Device device;
+  std::uint32_t warp_size{0u};
   LuisaOocAccelCacheOptions options;
   std::unique_ptr<DStorageRuntime> dstorage_runtime;
   luisa::compute::AccelArchiveExt *ext{nullptr};
@@ -471,7 +549,9 @@ struct OocAccelCache::Impl {
   std::uint64_t peak_os_budget_bytes{0ull};
 
   Impl(luisa::compute::Device dev, const LuisaOocAccelCacheOptions &opts)
-      : device{std::move(dev)}, options{opts} {
+      : device{std::move(dev)},
+        warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
+        options{opts} {
     stats.gpu_budget_bytes = options.gpu_budget_bytes;
     dstorage_runtime = std::make_unique<DStorageRuntime>(
         device, query_device_features(device));
@@ -2459,8 +2539,10 @@ void OocAccelCache::record_resident_hit(
     const auto bit = 1u << (geometry_index & 31u);
     const auto prev = _impl->resident_used_bitset_gpu->read(word);
     $if((prev & bit) == 0u) {
-      static_cast<void>(
-          _impl->resident_used_bitset_gpu->atomic(word).fetch_or(bit));
+      warp_aggregated_fetch_or(
+          luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+              _impl->resident_used_bitset_gpu},
+          word, bit, _impl->warp_size);
     };
   };
 }
@@ -2469,8 +2551,10 @@ void OocAccelCache::record_aux_miss(
     luisa::compute::Expr<luisa::uint> geometry_index) const noexcept {
   const auto n = static_cast<luisa::uint>(_impl->geometries.size());
   $if(geometry_index < n) {
-    static_cast<void>(
-        _impl->aux_demand_counts_gpu->atomic(geometry_index).fetch_add(1u));
+    warp_aggregated_increment(
+        luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+            _impl->aux_demand_counts_gpu},
+        geometry_index, _impl->warp_size);
   };
 }
 
@@ -2603,8 +2687,9 @@ OocAccelCache::make_wavefront_extension_handler() {
           return binding_ptr->read<luisa::uint>(frame);
         };
 
+        const auto warp_size = self->_impl->warp_size;
         luisa::compute::Kernel1D collect =
-            [total_geoms, emit_read_geom_id](
+            [total_geoms, emit_read_geom_id, warp_size](
                 luisa::compute::ByteBufferVar storage,
                 luisa::compute::BufferUInt indices,
                 luisa::compute::BufferUInt demand_counts,
@@ -2616,8 +2701,7 @@ OocAccelCache::make_wavefront_extension_handler() {
               const auto idx = indices.read(x);
               const auto geom_id = emit_read_geom_id(storage, idx, capacity);
               $if(geom_id < total_geoms) {
-                static_cast<void>(
-                    demand_counts.atomic(geom_id).fetch_add(1u));
+                warp_aggregated_increment(demand_counts, geom_id, warp_size);
               };
             };
 

@@ -469,10 +469,21 @@ public:
     // both lists fit in the existing index allocation without overlapping.
     std::optional<luisa::compute::Kernel1D<luisa::uint, luisa::uint>>
         collect_kernel;
-    if (ws > 1u) {
-      collect_kernel.emplace([this, ws](UInt live, UInt extent) {
+    if (ws >= 16u && ws <= 64u && (256u % ws) == 0u) {
+      const std::uint32_t warp_shift =
+          static_cast<std::uint32_t>(std::countr_zero(ws));
+      const std::uint32_t warp_mask = ws - 1u;
+      const std::uint32_t num_warps = 256u / ws;
+      collect_kernel.emplace([this, ws, warp_shift, warp_mask, num_warps](
+                                 UInt live, UInt extent) {
         luisa::compute::set_block_size(256u);
+        luisa::compute::Shared<luisa::uint> warp_holes{num_warps};
+        luisa::compute::Shared<luisa::uint> warp_srcs{num_warps};
+        luisa::compute::Shared<luisa::uint> block_bases{2u};
         const auto slot = dispatch_x();
+        const auto tid = luisa::compute::thread_x();
+        const auto warp_id = tid >> warp_shift;
+        const auto lane_id = tid & warp_mask;
         Bool is_hole = false;
         Bool is_src = false;
         $if(slot < extent) {
@@ -480,33 +491,55 @@ public:
           is_hole = (slot < live) & (token == 0u);
           is_src = (slot >= live) & (token != 0u);
         };
-        const auto hole_prefix = luisa::compute::warp_prefix_count_bits(is_hole);
-        const auto hole_count = luisa::compute::warp_read_lane(
-            hole_prefix + luisa::compute::select(0u, 1u, is_hole),
-            ws - 1u);
-        UInt hole_base = 0u;
-        $if(luisa::compute::warp_is_first_active_lane()) {
-          $if(hole_count != 0u) {
-            hole_base = _relocation_counts->atomic(0u).fetch_add(hole_count);
-          };
-        };
-        hole_base = luisa::compute::warp_read_first_active_lane(hole_base);
-        $if(is_hole) {
-          _indices->write(live + hole_base + hole_prefix, slot);
-        };
+        const auto hole_prefix =
+            luisa::compute::warp_prefix_count_bits(is_hole);
+        const auto hole_total = luisa::compute::warp_read_lane(
+            hole_prefix + luisa::compute::select(0u, 1u, is_hole), ws - 1u);
         const auto src_prefix = luisa::compute::warp_prefix_count_bits(is_src);
-        const auto src_count = luisa::compute::warp_read_lane(
-            src_prefix + luisa::compute::select(0u, 1u, is_src),
-            ws - 1u);
-        UInt src_base = 0u;
-        $if(luisa::compute::warp_is_first_active_lane()) {
-          $if(src_count != 0u) {
-            src_base = _relocation_counts->atomic(1u).fetch_add(src_count);
+        const auto src_total = luisa::compute::warp_read_lane(
+            src_prefix + luisa::compute::select(0u, 1u, is_src), ws - 1u);
+        $if(lane_id == ws - 1u) {
+          warp_holes[warp_id] = hole_total;
+          warp_srcs[warp_id] = src_total;
+        };
+        luisa::compute::sync_block();
+        $if(warp_id == 0u) {
+          UInt my_holes = 0u;
+          UInt my_srcs = 0u;
+          $if(lane_id < num_warps) {
+            my_holes = warp_holes[lane_id];
+            my_srcs = warp_srcs[lane_id];
+          };
+          const auto holes_w_prefix =
+              luisa::compute::warp_prefix_sum(my_holes);
+          const auto srcs_w_prefix =
+              luisa::compute::warp_prefix_sum(my_srcs);
+          $if(lane_id < num_warps) {
+            warp_holes[lane_id] = holes_w_prefix;
+            warp_srcs[lane_id] = srcs_w_prefix;
+          };
+          $if(lane_id == num_warps - 1u) {
+            const auto block_holes = holes_w_prefix + my_holes;
+            $if(block_holes != 0u) {
+              block_bases[0u] =
+                  _relocation_counts->atomic(0u).fetch_add(block_holes);
+            };
+            const auto block_srcs = srcs_w_prefix + my_srcs;
+            $if(block_srcs != 0u) {
+              block_bases[1u] =
+                  _relocation_counts->atomic(1u).fetch_add(block_srcs);
+            };
           };
         };
-        src_base = luisa::compute::warp_read_first_active_lane(src_base);
+        luisa::compute::sync_block();
+        $if(is_hole) {
+          _indices->write(
+              live + block_bases[0u] + warp_holes[warp_id] + hole_prefix,
+              slot);
+        };
         $if(is_src) {
-          _indices->write(src_base + src_prefix, slot);
+          _indices->write(
+              block_bases[1u] + warp_srcs[warp_id] + src_prefix, slot);
         };
       });
     } else {
@@ -1756,8 +1789,8 @@ public:
       // Use the proven host bound instead of reading H back or using HIP
       // indirect dispatch, both of which require an extra host synchronization.
       const auto bound = std::min(live, extent - live);
-      // The collect kernel broadcasts warp totals with warp_read_lane from the
-      // last lane, so every launched block must contain whole active warps.
+      // The collect kernel aggregates warp totals in shared memory and uses
+      // sync_block(), so every launched block must contain 256 live threads.
       // Round the dispatch up to the 256-thread block size.
       const auto collect_threads = ((extent + 255u) / 256u) * 256u;
       _host_counts[3] = plan.extent;

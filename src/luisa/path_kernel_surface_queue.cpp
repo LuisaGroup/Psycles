@@ -4,6 +4,7 @@
 #include "cycles_shader_identity.h"
 #include "cycles_surface_sort.h"
 #include "path_kernel_primitive_material.h"
+#include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/luisa/cost_model.h>
@@ -324,7 +325,18 @@ public:
               sync_block();
 
               UInt active_mask = 0u;
-              ArrayUInt<16u> cached_keys;
+              // Single-block sort is dispatched only with
+              // scan_count <= single_block_max_scan (4096) and 256 threads per
+              // block, i.e. at most 16 iterations. shader_range <=
+              // max_fused_shader_range (256), so every s_key fits in 8 bits
+              // (s_key <= shader_range - 1 <= 255). Pack 16 keys into 4 scalar
+              // UInt registers (4 x 8-bit per word) instead of dynamically
+              // indexing an ArrayUInt<16u>, which XIR cannot SROA without a
+              // loop-unroll pass and would spill 64 B/thread to local memory.
+              UInt packed_keys0 = 0u;
+              UInt packed_keys1 = 0u;
+              UInt packed_keys2 = 0u;
+              UInt packed_keys3 = 0u;
               UInt iter = 0u;
               UInt base_pos = 0u;
               $while(base_pos < scan_count) {
@@ -336,16 +348,17 @@ public:
                     const auto s_key = min(read_shader(pos, storage, capacity),
                                            shader_range - 1u);
                     active_mask |= (1u << iter);
-                    cached_keys[iter] = s_key;
-                    $if(warp_active_all_equal(s_key)) {
-                      const auto total = warp_active_count_bits(true);
-                      $if(warp_is_first_active_lane()) {
-                        hist.atomic(s_key).fetch_add(total);
-                      };
-                    }
-                    $else {
-                      hist.atomic(s_key).fetch_add(1u);
-                    };
+                    const auto key_bits = s_key << ((iter & 3u) << 3u);
+                    const auto word_idx = iter >> 2u;
+                    packed_keys0 = select(packed_keys0, packed_keys0 | key_bits,
+                                          word_idx == 0u);
+                    packed_keys1 = select(packed_keys1, packed_keys1 | key_bits,
+                                          word_idx == 1u);
+                    packed_keys2 = select(packed_keys2, packed_keys2 | key_bits,
+                                          word_idx == 2u);
+                    packed_keys3 = select(packed_keys3, packed_keys3 | key_bits,
+                                          word_idx == 3u);
+                    warp_atomic_histogram_add_lds(hist, s_key, ws);
                   };
                 };
                 base_pos += 256u;
@@ -374,20 +387,14 @@ public:
               base_pos = 0u;
               $while(base_pos < scan_count) {
                 $if((active_mask & (1u << iter)) != 0u) {
-                  const auto s_key = cached_keys[iter];
-                  UInt dst = 0u;
-                  $if(warp_active_all_equal(s_key)) {
-                    const auto total = warp_active_count_bits(true);
-                    const auto prefix = warp_prefix_count_bits(true);
-                    UInt base_dst = 0u;
-                    $if(prefix == 0u) {
-                      base_dst = hist.atomic(s_key).fetch_add(total);
-                    };
-                    dst = warp_read_first_active_lane(base_dst) + prefix;
-                  }
-                  $else {
-                    dst = hist.atomic(s_key).fetch_add(1u);
-                  };
+                  const auto word_lo = select(packed_keys0, packed_keys1,
+                                              (iter & 4u) != 0u);
+                  const auto word_hi = select(packed_keys2, packed_keys3,
+                                              (iter & 4u) != 0u);
+                  const auto packed =
+                      select(word_lo, word_hi, (iter & 8u) != 0u);
+                  const auto s_key = (packed >> ((iter & 3u) << 3u)) & 0xFFu;
+                  const auto dst = warp_atomic_alloc_slot_lds(hist, s_key, ws);
                   indices_out.write(dst, base_pos + tid);
                 };
                 base_pos += 256u;
@@ -397,7 +404,7 @@ public:
 
         Kernel1D fused_bucket_kernel =
             [read_shader, layout = context.frame_layout,
-             soa = context.global_memory_soa](
+             soa = context.global_memory_soa, ws](
                 ByteBufferVar storage, BufferUInt block_hist, UInt capacity,
                 UInt source_queue, UInt scan_count, UInt partition_eff,
                 UInt subblocks_per_part, UInt shader_range) noexcept {
@@ -448,13 +455,7 @@ public:
                   $if(tok == source_queue) {
                     const auto s_key = min(read_shader(pos, storage, capacity),
                                            shader_range - 1u);
-                    $if(warp_active_all_equal(s_key)) {
-                      const auto total = warp_active_count_bits(true);
-                      $if(warp_is_first_active_lane()) {
-                        local_hist.atomic(s_key).fetch_add(total);
-                      };
-                    }
-                    $else { local_hist.atomic(s_key).fetch_add(1u); };
+                    warp_atomic_histogram_add_lds(local_hist, s_key, ws);
                   };
                 };
                 count_match(pos0, tok0);
@@ -619,7 +620,7 @@ public:
 
         Kernel1D fused_scatter_kernel =
             [read_shader, layout = context.frame_layout,
-             soa = context.global_memory_soa](
+             soa = context.global_memory_soa, ws](
                 ByteBufferVar storage, BufferUInt block_offsets,
                 BufferUInt indices_out, UInt capacity, UInt source_queue,
                 UInt scan_count, UInt partition_eff,
@@ -675,17 +676,8 @@ public:
                   $if(tok == source_queue) {
                     const auto s_key = min(read_shader(pos, storage, capacity),
                                            shader_range - 1u);
-                    UInt dst = 0u;
-                    $if(warp_active_all_equal(s_key)) {
-                      const auto total = warp_active_count_bits(true);
-                      const auto prefix = warp_prefix_count_bits(true);
-                      UInt base_dst = 0u;
-                      $if(prefix == 0u) {
-                        base_dst = local_offsets.atomic(s_key).fetch_add(total);
-                      };
-                      dst = warp_read_first_active_lane(base_dst) + prefix;
-                    }
-                    $else { dst = local_offsets.atomic(s_key).fetch_add(1u); };
+                  const auto dst =
+                      warp_atomic_alloc_slot_lds(local_offsets, s_key, ws);
                     indices_out.write(dst, pos);
                   };
                 };
@@ -841,33 +833,78 @@ public:
     }
     using namespace luisa::compute;
     const auto buckets = _composite_range;
+    const auto ws = _device->compute_warp_size();
+    // OPT-06: privatize the histogram in block-local LDS when it fits (<= 1024
+    // bins = 4 KiB per 256-thread block), and aggregate the global fallback
+    // with warp match-peeling otherwise. `use_lds_hist` and `lds_bins` are
+    // baked into the kernel closure, so the generated AST (and Luisa's
+    // content-addressed shader cache) is specialized by regime and bucket
+    // count.
+    constexpr unsigned lds_hist_max_bins = 1024u;
+    const bool use_lds_hist = buckets <= lds_hist_max_bins;
+    const auto lds_bins = use_lds_hist ? buckets : 1u;
     Kernel1D clear_kernel = [](BufferUInt hist, UInt n) noexcept {
       set_block_size(256u);
       $if(dispatch_x() < n) { hist.write(dispatch_x(), 0u); };
     };
     Kernel1D hist_kernel =
-        [key = *_key_callable, buckets](
+        [key = *_key_callable, buckets, lds_bins, use_lds_hist, ws](
             BufferUInt indices, ByteBufferVar storage, BufferUInt keys_out,
             BufferUInt global_hist, UInt count, UInt capacity, UInt range_arg,
             UInt partition_arg) noexcept {
-          set_block_size(128u);
+          set_block_size(256u);
           const auto slot = dispatch_x();
-          $if(slot >= count) { $return(); };
-          auto k =
-              key(slot, indices, storage, capacity, range_arg, partition_arg);
-          k = min(k, buckets - 1u);
-          keys_out.write(slot, k);
-          global_hist.atomic(k).fetch_add(1u);
+          if (use_lds_hist) {
+            // Block-private LDS histogram: the host rounds the dispatch up to
+            // whole 256-thread blocks, so every dispatched thread participates
+            // in the block-uniform barriers. Only `slot < count` threads run
+            // the payload; no thread returns early before `sync_block()`.
+            Shared<uint> local_hist{lds_bins};
+            const auto tid = thread_x();
+            UInt bin = tid;
+            $while(bin < lds_bins) {
+              local_hist[bin] = 0u;
+              bin += 256u;
+            };
+            sync_block();
+            $if(slot < count) {
+              auto k = key(slot, indices, storage, capacity, range_arg,
+                           partition_arg);
+              k = min(k, buckets - 1u);
+              keys_out.write(slot, k);
+              warp_atomic_histogram_add_lds(local_hist, k, ws);
+            };
+            sync_block();
+            bin = tid;
+            UInt bin_count = 0u;
+            $while(bin < lds_bins) {
+              bin_count = local_hist[bin];
+              $if(bin_count != 0u) {
+                global_hist.atomic(bin).fetch_add(bin_count);
+              };
+              bin += 256u;
+            };
+          } else {
+            $if(slot < count) {
+              auto k = key(slot, indices, storage, capacity, range_arg,
+                           partition_arg);
+              k = min(k, buckets - 1u);
+              keys_out.write(slot, k);
+              warp_atomic_histogram_add(global_hist, k, ws);
+            };
+          };
         };
     Kernel1D scatter_kernel =
-        [](BufferUInt indices_in, BufferUInt keys_in, BufferUInt indices_out,
-           BufferUInt global_offsets, UInt count) noexcept {
-          set_block_size(128u);
+        [ws](BufferUInt indices_in, BufferUInt keys_in, BufferUInt indices_out,
+             BufferUInt global_offsets, UInt count) noexcept {
+          set_block_size(256u);
           const auto slot = dispatch_x();
-          $if(slot >= count) { $return(); };
-          const auto k = keys_in.read(slot);
-          const auto rank = global_offsets.atomic(k).fetch_add(1u);
-          indices_out.write(rank, indices_in.read(slot));
+          $if(slot < count) {
+            const auto k = keys_in.read(slot);
+            const auto rank =
+                warp_atomic_alloc_slot(global_offsets, k, ws);
+            indices_out.write(rank, indices_in.read(slot));
+          };
         };
     if (clear_kernel.function()->name().empty()) {
       clear_kernel.function()->set_name("surface_sort_bucket_clear");
@@ -1026,13 +1063,19 @@ public:
       auto out_indices = _indices.view().subview(0u, context.frame_count);
       auto hist_view = _bucket_offsets.view().subview(0u, _composite_range);
       auto encode_fallback = [&](luisa::compute::CommandList &cmds) noexcept {
+        // The LDS-privatized histogram path executes block-uniform
+        // `sync_block()` barriers, so cover whole 256-thread blocks: every
+        // dispatched thread reaches both barriers while out-of-range threads
+        // skip payload work via `$if(slot < count)`.
+        const auto hist_dispatch =
+            ((context.frame_count + 255u) / 256u) * 256u;
         cmds << _bucket_clear_shader(hist_view, _composite_range)
                     .dispatch(_composite_range)
              << _bucket_hist_shader(context.frame_indices, context.frame_buffer,
                                     _keys[0].view(), hist_view,
                                     context.frame_count, context.frame_capacity,
                                     _range, _partition)
-                    .dispatch(context.frame_count);
+                    .dispatch(hist_dispatch);
         if (_fused_shaders->prefix_bytes.has_value()) {
           cmds << (*_fused_shaders->prefix_bytes)(
                       luisa::compute::ByteBufferView{hist_view}, _composite_range)

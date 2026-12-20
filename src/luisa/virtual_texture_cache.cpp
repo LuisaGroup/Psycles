@@ -45,8 +45,44 @@
 
 namespace psycles::luisa_backend::detail {
 namespace {
-
 using namespace luisa::compute;
+
+// Warp-coalesced global atomic increment: active lanes hitting the same key
+// merge their increments into one atomic. Coherent warps take the equal-key
+// fast path; otherwise up to four distinct keys per warp are peeled and
+// aggregated before any remaining lanes fall back to individual atomics.
+// `warp_size` is host-computed so scalar (CPU) devices never execute warp ops.
+void warp_aggregated_increment(
+    const Expr<Buffer<luisa::uint>> &buffer,
+    const Expr<luisa::uint> &key,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    return;
+  }
+  $if (warp_active_all_equal(key)) {
+    const auto total = warp_active_count_bits(true);
+    $if (warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_add(total));
+    };
+  } $else {
+    Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key = warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto group_total = warp_active_count_bits(match);
+        $if (match & warp_is_first_active_lane()) {
+          static_cast<void>(buffer.atomic(peer_key).fetch_add(group_total));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    };
+  };
+}
 
 [[nodiscard]] std::uint32_t atlas_axis_limit(bool high_precision, std::uint32_t side) noexcept {
   return std::max((high_precision ? 4096u : 8192u) / side, 1u);
@@ -2955,26 +2991,89 @@ VirtualTextureCache::Impl::Impl(
   _clear_u32_shader = vt_clear::compile(_device);
   _aux_pair_words = vt_aux_pair_words(total_pages, std::getenv("PSYCLES_VT_AUX_PAIRS"));
   if (_aux_pair_words != 0u) {
-    _collect_aux_pairs_shader = _device.compile<1>(
-        [](BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
-           UInt capacity, UInt total_pages) noexcept {
-          set_block_size(256u, 1u, 1u);
-          UInt page_id = dispatch_x();
-          const UInt stride = dispatch_size().x;
-          $while(page_id < total_pages) {
-            const auto count = histogram.read(page_id);
-            $if(count != 0u) {
-              const auto index = pairs.atomic(0u).fetch_add(1u);
-              $if(index < capacity) {
-                pairs.write(1u + index * 2u, page_id);
-                pairs.write(2u + index * 2u, count);
+    const auto ws = static_cast<std::uint32_t>(_device.compute_warp_size());
+    if (ws >= 16u && ws <= 64u && (256u % ws) == 0u) {
+      // Two-level LDS privatization: each warp counts its nonzero pages,
+      // warp 0 prefix-sums the per-warp totals and issues one global atomic
+      // per 256-thread block per grid-stride iteration.
+      const std::uint32_t warp_shift =
+          static_cast<std::uint32_t>(std::countr_zero(ws));
+      const std::uint32_t warp_mask = ws - 1u;
+      const std::uint32_t num_warps = 256u / ws;
+      _collect_aux_pairs_shader = _device.compile<1>(
+          [ws, warp_shift, warp_mask, num_warps](
+              BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
+              UInt capacity, UInt total_pages) noexcept {
+            set_block_size(256u, 1u, 1u);
+            Shared<luisa::uint> warp_counts{num_warps};
+            Shared<luisa::uint> block_base{1u};
+            const auto tid = thread_x();
+            const auto warp_id = tid >> warp_shift;
+            const auto lane_id = tid & warp_mask;
+            const auto stride = dispatch_size().x;
+            UInt block_start = block_x() * 256u;
+            $while(block_start < total_pages) {
+              const UInt page_id = block_start + tid;
+              Bool active = false;
+              UInt count = 0u;
+              $if(page_id < total_pages) {
+                count = histogram.read(page_id);
+                active = count != 0u;
               };
+              const auto lane_prefix = warp_prefix_count_bits(active);
+              $if(lane_id == ws - 1u) {
+                warp_counts[warp_id] =
+                    lane_prefix + select(0u, 1u, active);
+              };
+              sync_block();
+              $if(warp_id == 0u) {
+                UInt c = 0u;
+                $if(lane_id < num_warps) { c = warp_counts[lane_id]; };
+                const auto wp = warp_prefix_sum(c);
+                $if(lane_id < num_warps) { warp_counts[lane_id] = wp; };
+                $if(lane_id == num_warps - 1u) {
+                  const auto total = wp + c;
+                  $if(total != 0u) {
+                    block_base[0u] = pairs.atomic(0u).fetch_add(total);
+                  };
+                };
+              };
+              sync_block();
+              $if(active) {
+                const auto index =
+                    block_base[0u] + warp_counts[warp_id] + lane_prefix;
+                $if(index < capacity) {
+                  pairs.write(1u + index * 2u, page_id);
+                  pairs.write(2u + index * 2u, count);
+                };
+              };
+              // Compare the remaining distance before adding to avoid wraparound.
+              $if(total_pages - block_start <= stride) { $break; };
+              block_start += stride;
             };
-            // Compare the remaining distance before adding to avoid wraparound.
-            $if(total_pages - page_id <= stride) { $break; };
-            page_id += stride;
-          };
-        });
+          });
+    } else {
+      _collect_aux_pairs_shader = _device.compile<1>(
+          [](BufferVar<luisa::uint> histogram, BufferVar<luisa::uint> pairs,
+             UInt capacity, UInt total_pages) noexcept {
+            set_block_size(256u, 1u, 1u);
+            UInt page_id = dispatch_x();
+            const UInt stride = dispatch_size().x;
+            $while(page_id < total_pages) {
+              const auto count = histogram.read(page_id);
+              $if(count != 0u) {
+                const auto index = pairs.atomic(0u).fetch_add(1u);
+                $if(index < capacity) {
+                  pairs.write(1u + index * 2u, page_id);
+                  pairs.write(2u + index * 2u, count);
+                };
+              };
+              // Compare the remaining distance before adding to avoid wraparound.
+              $if(total_pages - page_id <= stride) { $break; };
+              page_id += stride;
+            };
+          });
+    }
   }
 
   bool need_b4_shader = false;
@@ -3014,25 +3113,25 @@ VirtualTextureCache::Impl::Impl(
   if (!_pages.empty()) {
     _sample_linear_repeat.emplace(record_linear_repeat_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        decode_words != 0u, "vt_sample_linear_repeat"));
+        decode_words != 0u, "vt_sample_linear_repeat", _warp_size));
     _sample_linear_any_ext.emplace(record_linear_any_ext_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        decode_words != 0u, "vt_sample_linear_any_ext"));
+        decode_words != 0u, "vt_sample_linear_any_ext", _warp_size));
     _sample_general.emplace(record_general_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size,
-        "vt_sample_general", decode_words != 0u));
+        "vt_sample_general", decode_words != 0u, _warp_size));
     _preflight_demand_callable.emplace(record_preflight_demand_callable(
-        _logical_tile_size, "vt_preflight_demand"));
+        _logical_tile_size, "vt_preflight_demand", _warp_size));
     if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
       _sample_mip_linear_repeat.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
-          "vt_sample_mip_linear_repeat", decode_words != 0u));
+          "vt_sample_mip_linear_repeat", decode_words != 0u, _warp_size));
       _sample_mip_general.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, false,
-          "vt_sample_mip_general", decode_words != 0u));
+          "vt_sample_mip_general", decode_words != 0u, _warp_size));
       _preflight_mip_demand_callable.emplace(
           record_preflight_mip_demand_callable(
-              _logical_tile_size, "vt_preflight_mip_demand"));
+              _logical_tile_size, "vt_preflight_mip_demand", _warp_size));
     }
   }
   if (_has_ptex_images) {
@@ -3040,21 +3139,22 @@ VirtualTextureCache::Impl::Impl(
       const auto max_aniso = std::max(_options.ptex_max_anisotropy, 1u);
       _sample_ptex_aniso.emplace(record_ptex_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
-          max_aniso, true, "vt_sample_ptex_aniso"));
+          max_aniso, true, "vt_sample_ptex_aniso", _warp_size));
       _preflight_ptex_aniso.emplace(record_preflight_ptex_demand_callable(
-          _logical_tile_size, true, max_aniso, "vt_preflight_ptex_aniso"));
+          _logical_tile_size, true, max_aniso, "vt_preflight_ptex_aniso",
+          _warp_size));
     } else if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
       _sample_ptex_iso.emplace(record_ptex_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, true,
-          "vt_sample_ptex_iso"));
+          "vt_sample_ptex_iso", _warp_size));
       _preflight_ptex_iso.emplace(record_preflight_ptex_demand_callable(
-          _logical_tile_size, true, 1u, "vt_preflight_ptex_iso"));
+          _logical_tile_size, true, 1u, "vt_preflight_ptex_iso", _warp_size));
     } else {
       _sample_ptex_mip0.emplace(record_ptex_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, false, 1u, true,
-          "vt_sample_ptex_mip0"));
+          "vt_sample_ptex_mip0", _warp_size));
       _preflight_ptex_mip0.emplace(record_preflight_ptex_demand_callable(
-          _logical_tile_size, false, 1u, "vt_preflight_ptex_mip0"));
+          _logical_tile_size, false, 1u, "vt_preflight_ptex_mip0", _warp_size));
     }
   }
 
@@ -3678,7 +3778,8 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
         return binding_ptr->read<luisa::uint>(frame);
       };
       const auto id_limit = self->_impl->_demand_id_limit;
-      Kernel1D collect = [total_pages, emit_read_page_id, id_limit](
+      const auto warp_size = self->_impl->_warp_size;
+      Kernel1D collect = [total_pages, emit_read_page_id, id_limit, warp_size](
                              ByteBufferVar storage, BufferUInt indices,
                              BufferUInt demand_hist, UInt capacity,
                              UInt n) noexcept {
@@ -3696,7 +3797,7 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
           };
         }
         $if(page_id < total_pages) {
-          demand_hist.atomic(page_id).fetch_add(1u);
+          warp_aggregated_increment(demand_hist, page_id, warp_size);
         };
       };
       Kernel1D filter_ready = [total_pages, emit_read_page_id](
@@ -4425,18 +4526,20 @@ DirectPtexStore::Impl::Impl(
   }
 #endif
 
+  const auto ptex_warp_size = _device.compute_warp_size();
   if (_mip_mode == LuisaTextureMipMode::anisotropic) {
     _sample_ptex_aniso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size, true,
-        _ptex_max_anisotropy, false, "direct_ptex_sample_aniso"));
+        _ptex_max_anisotropy, false, "direct_ptex_sample_aniso",
+        ptex_warp_size));
   } else if (_mip_mode == LuisaTextureMipMode::isotropic) {
     _sample_ptex_iso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, false,
-        "direct_ptex_sample_iso"));
+        "direct_ptex_sample_iso", ptex_warp_size));
   } else {
     _sample_ptex_mip0.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size, false, 1u, false,
-        "direct_ptex_sample_mip0"));
+        "direct_ptex_sample_mip0", ptex_warp_size));
   }
   LUISA_INFO(
       "DirectPtexStore: pages={} const_faces={} vram_mib={:.2f} pack_ms={:.2f} upload_ms={:.2f}",

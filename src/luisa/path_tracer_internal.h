@@ -900,6 +900,9 @@ private:
     Buffer<luisa::uint> _off_camera_partition_witness;
     Buffer<float> _resolved_pass_staging;
     std::vector<float> _resolved_pass_host;
+    // Second host pass buffer for OPT-19 cross-pass ping-pong: lets the CPU
+    // emit pass p while the device resolves and downloads pass p+1.
+    std::vector<float> _resolved_pass_host_secondary;
     std::size_t _allocated_pixel_count{};
     std::size_t _allocated_path_trace_slots{};
     std::size_t _allocated_diagnostic_aov_slots{};

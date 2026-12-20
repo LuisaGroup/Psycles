@@ -9,6 +9,8 @@
 #include "ooc_instance_partition_cache.h"
 
 #include <luisa/core/logging.h>
+#include <luisa/runtime/command_list.h>
+#include <luisa/runtime/event.h>
 
 #include <psycles/core/parallel.h>
 #include <psycles/luisa/cost_model.h>
@@ -926,15 +928,17 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
   if (count > 0u) {
     const luisa::uint zero = 0u;
     luisa::uint mismatch = 0u;
-    _stream << _sample_mismatch_flag.copy_from(luisa::span{&zero, 1u})
-            << accessor->verify_sample_count(
-                   _sample_count,
-                   _sample_mismatch_flag,
-                   static_cast<std::uint32_t>(count),
-                   _rendered_samples)
-                   .dispatch(std::min<std::size_t>(count, max_1d_dispatch_threads))
-            << _sample_mismatch_flag.copy_to(luisa::span{&mismatch, 1u})
-            << synchronize();
+    luisa::compute::CommandList verify_command_list;
+    verify_command_list
+        << _sample_mismatch_flag.copy_from(luisa::span{&zero, 1u})
+        << accessor->verify_sample_count(
+               _sample_count,
+               _sample_mismatch_flag,
+               static_cast<std::uint32_t>(count),
+               _rendered_samples)
+               .dispatch(std::min<std::size_t>(count, max_1d_dispatch_threads))
+        << _sample_mismatch_flag.copy_to(luisa::span{&mismatch, 1u});
+    _stream << verify_command_list.commit() << synchronize();
     if (mismatch != 0u) {
       LUISA_WARNING("Film sample count verification failed (expected {}).", _rendered_samples);
       return false;
@@ -954,6 +958,247 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       (_options.tuning.film_download_dstorage == DStoragePathMode::Auto ||
        _scene->tuning.film_download_dstorage == DStoragePathMode::Auto) &&
       _scene->dstorage_runtime && _scene->dstorage_runtime->can_download();
+  if (!want_dstorage_download) {
+    // OPT-19: on the non-DStorage path, batch each chunk's resolve and
+    // copy_to into one CommandList and ping-pong the two half-slices of
+    // `_resolved_pass_staging` with a pair of events so at most two chunks
+    // are in flight without blocking the device between chunks. Across
+    // passes, a second host pass buffer lets `output.write` of pass p
+    // overlap the resolve/download of pass p+1.
+    std::vector<const PassRequest *> supported_passes;
+    supported_passes.reserve(_settings.passes.size());
+    for (const auto &pass : _settings.passes) {
+      if (supported_pass(pass.kind)) {
+        supported_passes.emplace_back(&pass);
+      }
+    }
+    if (supported_passes.empty()) {
+      output.end(_cancelled.load());
+      return true;
+    }
+    if (count == 0u) {
+      _resolved_pass_host.clear();
+      for (const auto *pass : supported_passes) {
+        output.write(PassTile{.pass = *pass,
+                              .window = _window,
+                              .full_extent = _settings.full_extent,
+                              .pixels = std::span<const float>{_resolved_pass_host}});
+      }
+      output.end(_cancelled.load());
+      return true;
+    }
+
+    struct PassChunkPlan {
+      const PassRequest *pass{};
+      std::uint32_t channels{};
+      std::size_t element_count{};
+      std::size_t chunk_pixels{};
+      bool split_staging{false};
+      std::size_t host_slot{0u};
+    };
+    const auto staging_floats = _resolved_pass_staging.size();
+    // Two disjoint 256-byte-aligned half-buffers for chunk ping-pong.
+    const auto half_floats =
+        (staging_floats / 2u) & ~std::size_t{63u};
+    std::vector<PassChunkPlan> plans;
+    plans.reserve(supported_passes.size());
+    std::size_t max_element_count = 0u;
+    bool any_multi_chunk = false;
+    for (const auto *pass : supported_passes) {
+      const auto channels = pass_channels(*pass);
+      const auto channel_count = static_cast<std::size_t>(channels);
+      const auto element_count = count * channel_count;
+      const auto whole_chunk_pixels = staging_floats / channel_count;
+      if (whole_chunk_pixels == 0u) {
+        output.end(true);
+        return false;
+      }
+      const bool multi_chunk = whole_chunk_pixels < count;
+      const bool split_staging =
+          multi_chunk && half_floats >= channel_count;
+      const auto chunk_pixels =
+          split_staging ? (half_floats / channel_count)
+                        : whole_chunk_pixels;
+      any_multi_chunk = any_multi_chunk || multi_chunk;
+      max_element_count = std::max(max_element_count, element_count);
+      plans.emplace_back(PassChunkPlan{
+          .pass = pass,
+          .channels = channels,
+          .element_count = element_count,
+          .chunk_pixels = chunk_pixels,
+          .split_staging = split_staging});
+    }
+
+    // Keep cross-pass host buffering bounded: use the second host pass
+    // buffer only when doubling host storage is cheap (<= 128 MiB each).
+    // `OutputSink::write` consumes a complete pass tile, so host-side
+    // overlap is across passes; the two staging half-slices below provide
+    // chunk-level ping-pong on the device side.
+    constexpr std::size_t kPassHostPingPongMaxFloats = 32u << 20u;
+    const bool use_host_ping_pong =
+        plans.size() > 1u &&
+        max_element_count <= kPassHostPingPongMaxFloats;
+    if (use_host_ping_pong) {
+      for (std::size_t i = 0u; i < plans.size(); ++i) {
+        plans[i].host_slot = i & 1u;
+      }
+    }
+    auto host_buffer_for_slot = [&](std::size_t slot) noexcept
+        -> std::vector<float> & {
+      return slot == 0u ? _resolved_pass_host
+                        : _resolved_pass_host_secondary;
+    };
+
+    const bool needs_events = use_host_ping_pong || any_multi_chunk;
+    std::array<luisa::compute::Event, 2> chunk_events;
+    if (needs_events) {
+      chunk_events[0] = _scene->device.create_event();
+      chunk_events[1] = _scene->device.create_event();
+    }
+
+    auto submit_chunk = [&](const PassChunkPlan &plan,
+                            std::size_t first,
+                            std::size_t n,
+                            std::size_t chunk_serial,
+                            std::vector<float> &host_buffer,
+                            luisa::compute::Event *signal_event) {
+      const auto channel_count = static_cast<std::size_t>(plan.channels);
+      const auto floats = n * channel_count;
+      const auto staging_slot =
+          plan.split_staging ? (chunk_serial & 1u) : 0u;
+      const auto staging_view =
+          plan.split_staging
+              ? _resolved_pass_staging.view(
+                    staging_slot * half_floats, floats)
+              : _resolved_pass_staging.view(0u, floats);
+      luisa::compute::CommandList command_list;
+      command_list
+          << accessor->resolve_pass(
+                 _combined,
+                 _normal,
+                 _albedo,
+                 _light_passes,
+                 _diagnostic_aovs,
+                 _sample_count,
+                 staging_view,
+                 static_cast<std::uint32_t>(first),
+                 static_cast<std::uint32_t>(n),
+                 static_cast<std::uint32_t>(plan.pass->kind),
+                 plan.channels,
+                 exposure)
+                 .dispatch(std::min<std::size_t>(n, max_1d_dispatch_threads))
+          << staging_view.copy_to(luisa::span{
+                 host_buffer.data() + first * channel_count,
+                 floats});
+      if (signal_event != nullptr) {
+        auto signal = signal_event->signal();
+        _stream << command_list.commit() << std::move(signal);
+      } else {
+        _stream << command_list.commit() << synchronize();
+      }
+    };
+
+    if (!needs_events) {
+      // Every pass fits in one chunk: one CommandList submission per pass
+      // with a single synchronization before handing the tile to the sink.
+      for (auto &plan : plans) {
+        auto &host = host_buffer_for_slot(0u);
+        host.resize(plan.element_count);
+        submit_chunk(plan, 0u, count, 0u, host, nullptr);
+        output.write(PassTile{.pass = *plan.pass,
+                              .window = _window,
+                              .full_extent = _settings.full_extent,
+                              .pixels = std::span<const float>{host}});
+      }
+      output.end(_cancelled.load());
+      return true;
+    }
+
+    std::size_t chunk_serial = 0u;
+    struct PendingChunk {
+      std::size_t plan_index{};
+      bool is_last_of_pass{false};
+      bool valid{false};
+    };
+    PendingChunk previous;
+    if (use_host_ping_pong) {
+      // Cross-pass pipeline: submit chunk k, then wait only for chunk k-1.
+      // When chunk k-1 finishes a pass, the CPU emits that pass while the
+      // device is already resolving/downloading the next pass.
+      for (std::size_t plan_index = 0u;
+           plan_index < plans.size();
+           ++plan_index) {
+        auto &plan = plans[plan_index];
+        auto &host = host_buffer_for_slot(plan.host_slot);
+        host.resize(plan.element_count);
+        for (std::size_t first = 0u;
+             first < count;
+             first += plan.chunk_pixels) {
+          const auto n = std::min(plan.chunk_pixels, count - first);
+          const auto is_last = first + n >= count;
+          auto &event = chunk_events[chunk_serial & 1u];
+          submit_chunk(plan, first, n, chunk_serial, host, &event);
+          if (previous.valid) {
+            chunk_events[(chunk_serial - 1u) & 1u].synchronize();
+            if (previous.is_last_of_pass) {
+              auto &previous_plan = plans[previous.plan_index];
+              auto &previous_host =
+                  host_buffer_for_slot(previous_plan.host_slot);
+              output.write(PassTile{
+                  .pass = *previous_plan.pass,
+                  .window = _window,
+                  .full_extent = _settings.full_extent,
+                  .pixels = std::span<const float>{previous_host}});
+            }
+          }
+          previous = PendingChunk{plan_index, is_last, true};
+          ++chunk_serial;
+        }
+      }
+      chunk_events[(chunk_serial - 1u) & 1u].synchronize();
+      if (previous.valid && previous.is_last_of_pass) {
+        auto &previous_plan = plans[previous.plan_index];
+        auto &previous_host =
+            host_buffer_for_slot(previous_plan.host_slot);
+        output.write(PassTile{
+            .pass = *previous_plan.pass,
+            .window = _window,
+            .full_extent = _settings.full_extent,
+            .pixels = std::span<const float>{previous_host}});
+      }
+    } else {
+      // Single host pass buffer (one pass, or a pass too large to double).
+      // Chunks of each pass ping-pong the two staging half-buffers with at
+      // most two in flight before the completed pass is emitted.
+      for (std::size_t plan_index = 0u;
+           plan_index < plans.size();
+           ++plan_index) {
+        auto &plan = plans[plan_index];
+        auto &host = host_buffer_for_slot(0u);
+        host.resize(plan.element_count);
+        bool has_previous_chunk = false;
+        for (std::size_t first = 0u;
+             first < count;
+             first += plan.chunk_pixels) {
+          const auto n = std::min(plan.chunk_pixels, count - first);
+          auto &event = chunk_events[chunk_serial & 1u];
+          submit_chunk(plan, first, n, chunk_serial, host, &event);
+          if (has_previous_chunk) {
+            chunk_events[(chunk_serial - 1u) & 1u].synchronize();
+          }
+          has_previous_chunk = true;
+          ++chunk_serial;
+        }
+        chunk_events[(chunk_serial - 1u) & 1u].synchronize();
+        output.write(PassTile{.pass = *plan.pass,
+                              .window = _window,
+                              .full_extent = _settings.full_extent,
+                              .pixels = std::span<const float>{host}});
+      }
+    }
+    output.end(_cancelled.load());
+    return true;
+  }
   for (const auto &pass : _settings.passes) {
     if (!supported_pass(pass.kind)) {
       continue;

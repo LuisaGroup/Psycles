@@ -48,6 +48,46 @@ namespace psycles::luisa_backend::detail {
 
 namespace {
 
+// Warp-coalesced global atomic increment: active lanes hitting the same key
+// merge their increments into one atomic. Coherent warps take the equal-key
+// fast path; otherwise up to four distinct keys per warp are peeled and
+// aggregated before any remaining lanes fall back to individual atomics.
+// `warp_size` is host-computed so scalar (CPU) devices never execute warp ops.
+void warp_aggregated_increment(
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> &buffer,
+    const luisa::compute::Expr<luisa::uint> &key,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    return;
+  }
+  $if (luisa::compute::warp_active_all_equal(key)) {
+    const auto total = luisa::compute::warp_active_count_bits(true);
+    $if (luisa::compute::warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_add(total));
+    };
+  } $else {
+    luisa::compute::Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key =
+            luisa::compute::warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto group_total =
+            luisa::compute::warp_active_count_bits(match);
+        $if (match & luisa::compute::warp_is_first_active_lane()) {
+          static_cast<void>(
+              buffer.atomic(peer_key).fetch_add(group_total));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_add(1u));
+    };
+  };
+}
+
 [[nodiscard]] double steady_ms_since(
     std::chrono::steady_clock::time_point start) noexcept {
   return std::chrono::duration<double, std::milli>(
@@ -475,6 +515,7 @@ struct OocInstancePartitionCache::Impl {
   };
 
   luisa::compute::Device device;
+  std::uint32_t warp_size{0u};
   LuisaOocInstancePartitionOptions options;
   std::shared_ptr<const contract::InstancedPartitionSet> partition_set;
   luisa::vector<OocInstancePartitionTemplateInit> templates;
@@ -537,6 +578,7 @@ struct OocInstancePartitionCache::Impl {
        std::shared_ptr<const contract::InstancedPartitionSet> pset,
        luisa::vector<OocInstancePartitionTemplateInit> tpls, bool allow_static = true)
       : device{std::move(dev)},
+        warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
         options{opts},
         partition_set{std::move(pset)},
         templates{std::move(tpls)} {
@@ -1882,7 +1924,10 @@ void OocInstancePartitionCache::service_aux_misses(
 void OocInstancePartitionCache::record_aux_miss(
     luisa::compute::Expr<luisa::uint> cell_index) const noexcept {
   $if(cell_index < _impl->cell_count) {
-    static_cast<void>(_impl->aux_miss_counts_gpu->atomic(cell_index).fetch_add(1u));
+    warp_aggregated_increment(
+        luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+            _impl->aux_miss_counts_gpu},
+        cell_index, _impl->warp_size);
   };
 }
 
@@ -2511,8 +2556,9 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
           return binding_ptr->read<luisa::uint>(frame);
         };
 
+        const auto warp_size = self->_impl->warp_size;
         luisa::compute::Kernel1D collect =
-            [total_cells, emit_read_cell_id](
+            [total_cells, emit_read_cell_id, warp_size](
                 luisa::compute::ByteBufferVar storage,
                 luisa::compute::BufferUInt indices,
                 luisa::compute::BufferUInt demand_counts,
@@ -2524,8 +2570,7 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
               const auto idx = indices.read(x);
               const auto cell_id = emit_read_cell_id(storage, idx, capacity);
               $if(cell_id < total_cells) {
-                static_cast<void>(
-                    demand_counts.atomic(cell_id).fetch_add(1u));
+                warp_aggregated_increment(demand_counts, cell_id, warp_size);
               };
             };
 

@@ -213,6 +213,15 @@ first_objects_by_geometry(
 constexpr std::uint32_t k_block_size = 64u;
 constexpr std::uint32_t k_max_dispatch_lanes = 65535u * k_block_size;
 
+using DisplacementEvalShader = luisa::compute::Shader1D<
+    luisa::compute::Buffer<luisa::uint4>,
+    luisa::compute::Buffer<luisa::float3>,
+    luisa::uint,
+    luisa::uint,
+    luisa::uint,
+    luisa::float4x4,
+    luisa::float4x4>;
+
 [[nodiscard]] Float3 ensure_finite_device(
     Float3 value) noexcept {
     using namespace luisa::compute;
@@ -375,8 +384,80 @@ MeshDisplacementSceneComponent::build(
                       compiler::cycles_svm::SHADER_TYPE_DISPLACEMENT)
                 : std::set<contract::ImageId>{}};
 
-        for (auto &work : work_items) {
-            auto &upload = uploads[work.geometry_index];
+        // Cache compiled displacement shaders by their complete pass-time
+        // specialization. The finalized scene runtime, camera transforms, SVM
+        // compilation strategy, device features and fast-math guard are fixed
+        // for this loop; the only compile-time input that varies per mesh is
+        // `active_shader_mask`, so an exact mask key is complete.
+        std::map<std::vector<std::uint8_t>, DisplacementEvalShader> shader_cache;
+
+        struct DisplacementEvalJob {
+            std::size_t work_index{};
+            luisa::vector<luisa::uint4> evaluations;
+            luisa::vector<luisa::float3> output;
+            luisa::compute::Buffer<luisa::uint4> evaluation_buffer;
+            luisa::compute::Buffer<luisa::float3> output_buffer;
+            DisplacementEvalShader shader;
+            std::uint32_t cycles_object_index{};
+            std::uint32_t primitive_offset{};
+            luisa::float4x4 object_to_world{};
+            luisa::float4x4 world_to_object{};
+            std::uint32_t dispatch_lanes{};
+        };
+        // Meshes are independent displacement evaluations (no mesh reads
+        // another's displaced vertices), so all upload/dispatch/readback
+        // commands can share one CommandList submission. Cap transient
+        // staging memory so huge scenes flush in bounded batches.
+        constexpr std::size_t kMaxDisplacementBatchBytes = 256ull << 20u;
+        std::vector<DisplacementEvalJob> batch;
+        batch.reserve(work_items.size());
+        std::size_t batch_gpu_bytes = 0u;
+
+        auto flush_batch = [&]() {
+            if (batch.empty()) {
+                return;
+            }
+            luisa::compute::CommandList command_list;
+            for (auto &job : batch) {
+                command_list
+                    << job.evaluation_buffer.copy_from(
+                           luisa::span{job.evaluations})
+                    << job.shader(
+                           job.evaluation_buffer,
+                           job.output_buffer,
+                           job.cycles_object_index,
+                           job.primitive_offset,
+                           static_cast<luisa::uint>(job.evaluations.size()),
+                           job.object_to_world,
+                           job.world_to_object)
+                           .dispatch(job.dispatch_lanes)
+                    << job.output_buffer.copy_to(luisa::span{job.output});
+            }
+            // Every host vector and GPU buffer referenced by the command list
+            // stays alive in `batch` until this synchronization completes.
+            stream << command_list.commit() << synchronize();
+            for (auto &job : batch) {
+                auto &work = work_items[job.work_index];
+                auto &upload = uploads[work.geometry_index];
+                for (std::size_t index = 0u; index < job.evaluations.size(); ++index) {
+                    const auto vertex = job.evaluations[index].x;
+                    upload.positions[vertex] = host_add(
+                        upload.positions[vertex], job.output[index]);
+                }
+                recompute_cycles_displaced_normals(
+                    upload, work.plan, work.pre_displacement_vertex_normals);
+                // Cycles regenerates current MikkTSpace after positions and any
+                // affected normals change. ORIGINAL-base bindings remain on the
+                // immutable pre-displacement frames captured above.
+                recompute_cycles_tangent_space(upload);
+                result.displaced_geometry_indices.emplace_back(work.geometry_index);
+            }
+            batch.clear();
+            batch_gpu_bytes = 0u;
+        };
+
+        for (std::size_t work_index = 0u; work_index < work_items.size(); ++work_index) {
+            auto &work = work_items[work_index];
             luisa::vector<luisa::uint4> evaluations;
             evaluations.reserve(work.plan.evaluations.size());
             std::vector<std::uint8_t> active_shader_mask(shader_count, 0u);
@@ -390,6 +471,7 @@ MeshDisplacementSceneComponent::build(
                     result.diagnostic =
                         "geometry '" + work.geometry->name +
                         "' displacement references an unavailable material";
+                    flush_batch();
                     reset_cycles_svm_scene_runtime(*scene->cycles_svm);
                     return result;
                 }
@@ -402,19 +484,13 @@ MeshDisplacementSceneComponent::build(
                     shader_index));
             }
 
-            auto evaluation_buffer =
-                scene->device.create_buffer<luisa::uint4>(evaluations.size());
-            auto output_buffer =
-                scene->device.create_buffer<luisa::float3>(evaluations.size());
-            luisa::vector<luisa::float3> output(evaluations.size());
-
-            const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
-                scene->tuning.native_sfu_fast_math};
-            const ScopedDeviceFeaturesGuard device_features_guard{
-                scene->device_features};
-            const auto o2w = to_luisa(work.object.instance->transform);
-            const auto w2o = luisa::inverse(o2w);
-            Kernel1D evaluate =
+            auto shader_iter = shader_cache.find(active_shader_mask);
+            if (shader_iter == shader_cache.end()) {
+                const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+                    scene->tuning.native_sfu_fast_math};
+                const ScopedDeviceFeaturesGuard device_features_guard{
+                    scene->device_features};
+                Kernel1D evaluate =
                 [scene,
                  &active_shader_mask,
                  camera_transform,
@@ -554,58 +630,62 @@ MeshDisplacementSceneComponent::build(
                     };
                 };
 
-            luisa::compute::ShaderOption shader_options;
-            shader_options.enable_cache = true;
-            // Cycles builds device displacement with the same fast-math
-            // policy as its render kernels. Displacement has a structural
-            // finite-value contract, but no cross-backend last-bit contract;
-            // do not serialize arithmetic merely to freeze an oracle hash.
-            shader_options.enable_fast_math = true;
+                luisa::compute::ShaderOption shader_options;
+                shader_options.enable_cache = true;
+                // Cycles builds device displacement with the same fast-math
+                // policy as its render kernels. Displacement has a structural
+                // finite-value contract, but no cross-backend last-bit contract;
+                // do not serialize arithmetic merely to freeze an oracle hash.
+                shader_options.enable_fast_math = true;
 #ifdef PSYCLES_COST_MODEL_ENABLE
-            // Each work item specializes the inlined SVM graph via its own
-            // active_shader_mask, so multi-mesh scenes need distinct names.
-            const auto cost_model_name =
-                work_items.size() == 1u
-                    ? luisa::string{"displacement_eval"}
-                    : luisa::format(
-                          "displacement_eval_{}", work.geometry_index);
-            evaluate.function()->set_name(cost_model_name);
-            auto shader = scene->device.compile(
-                evaluate,
-                with_cost_model_option(
-                    scene->device, shader_options, cost_model_name));
+                // Distinct specializations need distinct cost-model names;
+                // meshes sharing a mask reuse this compiled shader.
+                const auto cost_model_name =
+                    work_items.size() == 1u
+                        ? luisa::string{"displacement_eval"}
+                        : luisa::format(
+                              "displacement_eval_{}", work.geometry_index);
+                evaluate.function()->set_name(cost_model_name);
+                auto compiled = scene->device.compile(
+                    evaluate,
+                    with_cost_model_option(
+                        scene->device, shader_options, cost_model_name));
 #else
-            auto shader = scene->device.compile(evaluate, shader_options);
+                auto compiled = scene->device.compile(evaluate, shader_options);
 #endif
-            stream
-                << evaluation_buffer.copy_from(luisa::span{evaluations})
-                << shader(
-                       evaluation_buffer,
-                       output_buffer,
-                       work.cycles_object_index,
-                       work.primitive_offset,
-                       static_cast<luisa::uint>(evaluations.size()),
-                       o2w,
-                       w2o)
-                       .dispatch(std::min<std::size_t>(
-                           evaluations.size(), k_max_dispatch_lanes))
-                << output_buffer.copy_to(luisa::span{output})
-                << synchronize();
-
-            for (std::size_t index = 0u; index < evaluations.size(); ++index) {
-                const auto vertex = evaluations[index].x;
-                upload.positions[vertex] = host_add(
-                    upload.positions[vertex], output[index]);
+                shader_iter = shader_cache.emplace(
+                    active_shader_mask, std::move(compiled)).first;
             }
 
-            recompute_cycles_displaced_normals(
-                upload, work.plan, work.pre_displacement_vertex_normals);
-            // Cycles regenerates current MikkTSpace after positions and any
-            // affected normals change. ORIGINAL-base bindings remain on the
-            // immutable pre-displacement frames captured above.
-            recompute_cycles_tangent_space(upload);
-            result.displaced_geometry_indices.emplace_back(work.geometry_index);
+            const auto evaluation_count = evaluations.size();
+            const auto job_gpu_bytes =
+                evaluation_count *
+                (sizeof(luisa::uint4) + sizeof(luisa::float3));
+            if (!batch.empty() &&
+                (batch_gpu_bytes >= kMaxDisplacementBatchBytes ||
+                 job_gpu_bytes > kMaxDisplacementBatchBytes - batch_gpu_bytes)) {
+                flush_batch();
+            }
+
+            DisplacementEvalJob job;
+            job.work_index = work_index;
+            job.evaluations = std::move(evaluations);
+            job.output.resize(job.evaluations.size());
+            job.shader = shader_iter->second;
+            job.cycles_object_index = work.cycles_object_index;
+            job.primitive_offset = work.primitive_offset;
+            job.object_to_world = to_luisa(work.object.instance->transform);
+            job.world_to_object = luisa::inverse(job.object_to_world);
+            job.dispatch_lanes = static_cast<std::uint32_t>(
+                std::min<std::size_t>(job.evaluations.size(), k_max_dispatch_lanes));
+            job.evaluation_buffer =
+                scene->device.create_buffer<luisa::uint4>(job.evaluations.size());
+            job.output_buffer =
+                scene->device.create_buffer<luisa::float3>(job.evaluations.size());
+            batch.emplace_back(std::move(job));
+            batch_gpu_bytes += job_gpu_bytes;
         }
+        flush_batch();
 
         // Clear the pre-displacement DeviceScene geometry/object upload so
         // the main finalize_cycles_svm_scene_runtime call packs the displaced

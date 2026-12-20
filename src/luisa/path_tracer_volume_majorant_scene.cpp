@@ -7,6 +7,7 @@
 #include "path_tracer_cycles_svm_volume.h"
 
 #include <luisa/core/logging.h>
+#include <luisa/runtime/command_list.h>
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_noise.h>
@@ -952,11 +953,6 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    auto extrema_buffer =
-        scene->device.create_buffer<luisa::float2>(
-            extrema_count);
-    luisa::vector<luisa::float2> readback(
-        extrema_count);
     const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         scene->tuning.native_sfu_fast_math};
     const ScopedDeviceFeaturesGuard device_features_guard{
@@ -997,70 +993,141 @@ VolumeMajorantSceneComponent::build(
     std::vector<VolumeMajorantExtrema>
         extrema(extrema_count);
     const VolumeMajorantHierarchyBuilder builder;
-    for (const auto &root : plan.roots) {
+
+    // Precompute per-root grid resolution and cell count. All roots only read
+    // the immutable scene runtime and write disjoint slices of a per-batch
+    // output buffer, so their dispatches and readbacks can be batched into
+    // one CommandList submission.
+    std::vector<std::uint32_t> root_resolutions(plan.roots.size());
+    std::vector<std::size_t> root_extrema_counts(plan.roots.size());
+    for (std::size_t root_index = 0u;
+         root_index < plan.roots.size();
+         ++root_index) {
+        const auto &root = plan.roots[root_index];
         const auto resolution =
             root.heterogeneous
                 ? volume_majorant_grid_resolution
                 : volume_majorant_homogeneous_resolution;
-        const auto root_extrema_count =
+        root_resolutions[root_index] = resolution;
+        root_extrema_counts[root_index] =
             VolumeMajorantHierarchyBuilder::
-                required_extrema_count(
-                    resolution);
-        stream
-            << shader(
-                   extrema_buffer,
-                   parameters,
-                   root.object,
-                   root.shader,
-                   root.bounds.minimum,
-                   root.bounds.maximum,
-                   resolution)
-                   .dispatch(root_extrema_count)
-            << extrema_buffer
-                   .view(
-                       0u,
-                       root_extrema_count)
-                   .copy_to(
-                       luisa::span{
-                           readback.data(),
-                           root_extrema_count})
-            << synchronize();
-        for (auto index = std::size_t{0u};
-             index < root_extrema_count;
-             ++index) {
-            extrema[index] = {
-                .minimum =
-                    readback[index].x,
-                .maximum =
-                    readback[index].y};
-        }
-        auto built =
-            builder.build(
-                root.bounds,
-                std::span{
-                    extrema.data(),
-                    root_extrema_count},
-                root.volume_scale,
-                resolution);
-        if (!built.ok()) {
-            result.diagnostic =
-                root_label(root) + ": " +
-                built.diagnostic;
-            return result;
-        }
-        if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
-            trace && std::string_view{trace} == "1") {
-            std::size_t positive = 0u;
-            float maximum = 0.0f;
-            for (std::size_t i = 0; i < root_extrema_count; ++i) {
-                positive += readback[i].y > 0.0f;
-                maximum = std::max(maximum, readback[i].y);
+                required_extrema_count(resolution);
+    }
+
+    // A heterogeneous root reads back 16 MiB of extrema. Bound the combined
+    // per-submission output buffer (and its mirrored host readback) so scenes
+    // with many volume roots stream through bounded batches instead of
+    // allocating one huge transient pair.
+    constexpr std::size_t kMaxVolumeMajorantBatchBytes = 128ull << 20u;
+    for (std::size_t batch_begin = 0u;
+         batch_begin < plan.roots.size();) {
+        std::size_t batch_end = batch_begin;
+        std::size_t batch_elements = 0u;
+        while (batch_end < plan.roots.size()) {
+            const auto root_elements = root_extrema_counts[batch_end];
+            const auto current_bytes =
+                batch_elements * sizeof(luisa::float2);
+            const auto added_bytes =
+                root_elements * sizeof(luisa::float2);
+            if (batch_end > batch_begin &&
+                (current_bytes >= kMaxVolumeMajorantBatchBytes ||
+                 added_bytes >
+                     kMaxVolumeMajorantBatchBytes - current_bytes)) {
+                break;
             }
-            LUISA_INFO("Volume density bake: resolution={} cells={} positive={} maximum={} nodes={}",
-                       resolution, root_extrema_count, positive, maximum, built.hierarchy.nodes.size());
+            batch_elements += root_elements;
+            ++batch_end;
         }
-        hierarchies.emplace_back(
-            std::move(built.hierarchy));
+        {
+            auto extrema_buffer =
+                scene->device.create_buffer<luisa::float2>(
+                    batch_elements);
+            luisa::vector<luisa::float2> readback(
+                batch_elements);
+            luisa::compute::CommandList command_list;
+            std::size_t offset = 0u;
+            for (std::size_t root_index = batch_begin;
+                 root_index < batch_end;
+                 ++root_index) {
+                const auto &root = plan.roots[root_index];
+                const auto resolution =
+                    root_resolutions[root_index];
+                const auto root_extrema_count =
+                    root_extrema_counts[root_index];
+                const auto slice =
+                    extrema_buffer.view(offset, root_extrema_count);
+                command_list
+                    << shader(
+                           slice,
+                           parameters,
+                           root.object,
+                           root.shader,
+                           root.bounds.minimum,
+                           root.bounds.maximum,
+                           resolution)
+                           .dispatch(
+                               static_cast<luisa::uint>(
+                                   root_extrema_count))
+                    << slice.copy_to(
+                           luisa::span{
+                               readback.data() + offset,
+                               root_extrema_count});
+                offset += root_extrema_count;
+            }
+            // Keep the combined GPU buffer and host readback alive until the
+            // single batched submission has completed.
+            stream << command_list.commit() << synchronize();
+
+            offset = 0u;
+            for (std::size_t root_index = batch_begin;
+                 root_index < batch_end;
+                 ++root_index) {
+                const auto &root = plan.roots[root_index];
+                const auto resolution =
+                    root_resolutions[root_index];
+                const auto root_extrema_count =
+                    root_extrema_counts[root_index];
+                for (auto index = std::size_t{0u};
+                     index < root_extrema_count;
+                     ++index) {
+                    extrema[index] = {
+                        .minimum =
+                            readback[offset + index].x,
+                        .maximum =
+                            readback[offset + index].y};
+                }
+                auto built =
+                    builder.build(
+                        root.bounds,
+                        std::span{
+                            extrema.data(),
+                            root_extrema_count},
+                        root.volume_scale,
+                        resolution);
+                if (!built.ok()) {
+                    result.diagnostic =
+                        root_label(root) + ": " +
+                        built.diagnostic;
+                    return result;
+                }
+                if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+                    trace && std::string_view{trace} == "1") {
+                    std::size_t positive = 0u;
+                    float maximum = 0.0f;
+                    for (std::size_t i = 0; i < root_extrema_count; ++i) {
+                        positive += readback[offset + i].y > 0.0f;
+                        maximum =
+                            std::max(maximum, readback[offset + i].y);
+                    }
+                    LUISA_INFO("Volume density bake: resolution={} cells={} positive={} maximum={} nodes={}",
+                               resolution, root_extrema_count, positive, maximum, built.hierarchy.nodes.size());
+                }
+                hierarchies.emplace_back(
+                    std::move(built.hierarchy));
+                offset += root_extrema_count;
+            }
+        }
+        batch_begin = batch_end;
     }
 
     auto flattened =

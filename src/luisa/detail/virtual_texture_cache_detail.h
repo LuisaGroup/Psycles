@@ -1005,34 +1005,40 @@ struct VirtualTextureCache::Impl final {
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
       bool has_ranges,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static SampleCallable record_linear_any_ext_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
       bool has_ranges,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static SampleCallable record_general_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
       luisa::string_view name,
-      bool has_ranges) noexcept;
+      bool has_ranges,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static PreflightDemandCallable
   record_preflight_demand_callable(
       std::uint32_t logical_tile_size,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static SampleMipCallable record_mip_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
       std::uint32_t logical_tile_size,
       bool linear_repeat_only,
       luisa::string_view name,
-      bool has_ranges) noexcept;
+      bool has_ranges,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static PreflightMipDemandCallable
   record_preflight_mip_demand_callable(
       std::uint32_t logical_tile_size,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static SamplePtexCallable record_ptex_sampler(
       std::uint32_t physical_tile_size,
       std::uint32_t tile_border,
@@ -1040,13 +1046,15 @@ struct VirtualTextureCache::Impl final {
       bool isotropic_mips,
       std::uint32_t max_anisotropy,
       bool virtual_mode,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
   [[nodiscard]] static PreflightPtexDemandCallable
   record_preflight_ptex_demand_callable(
       std::uint32_t logical_tile_size,
       bool isotropic_mips,
       std::uint32_t max_anisotropy,
-      luisa::string_view name) noexcept;
+      luisa::string_view name,
+      std::uint32_t warp_size) noexcept;
 
 
   Impl(

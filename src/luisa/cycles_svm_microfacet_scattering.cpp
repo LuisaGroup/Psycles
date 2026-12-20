@@ -630,19 +630,20 @@ template<MicrofacetDistribution Distribution>
   const std::uint32_t dim = spectrum.dimension();
   LUISA_ASSERT(dim <= 4u,
                "xyz3_rough_dispersive_transmission_eval expects dim <= 4.");
-  luisa::compute::ArrayFloat<4> eta_arr;
-  for (std::uint32_t i = 0u; i < 4u; ++i) {
-    eta_arr[i] = i < dim ? eta_lambda.lane(i) : eta_lambda.hero();
-  }
-  luisa::compute::ArrayFloat<4> f_arr;
-  luisa::compute::ArrayFloat<4> p_arr;
-  for (std::uint32_t i = 0u; i < 4u; ++i) {
-    f_arr[i] = 0.0f;
-    p_arr[i] = 0.0f;
-  }
-  const UInt lane_limit = select(dim, 1u, swl.secondary_terminated);
-  $for(k, lane_limit) {
-    const Float eta_k = eta_arr[k];
+  // Lane results live in scalar SSA registers. Dynamically indexed
+  // ArrayFloat<4> locals would block XIR SROA and spill to local memory even
+  // though dim is a host compile-time constant.
+  Float f0 = 0.0f;
+  Float f1 = 0.0f;
+  Float f2 = 0.0f;
+  Float f3 = 0.0f;
+  Float p0 = 0.0f;
+  Float p1 = 0.0f;
+  Float p2 = 0.0f;
+  Float p3 = 0.0f;
+  const auto eval_lane = [&](std::uint32_t k, Float &f_out,
+                             Float &p_out) noexcept {
+    const Float eta_k = eta_lambda.lane(k);
     const Float3 raw_h = eta_k * wo + wi;
     const Float len2_k = dot(raw_h, raw_h);
     $if(len2_k > 1.0e-12f) {
@@ -662,38 +663,48 @@ template<MicrofacetDistribution Distribution>
                               .transmittance.hero();
         const Float j_k = d_k / cosine_incoming *
                           square(eta_k * inv_k) * abs(chi * cho);
-        f_arr[k] = t_k * j_k / (1.0f + lambda_incoming + lambda_outgoing);
-        p_arr[k] = j_k * (1.0f - refl_prob) / (1.0f + lambda_incoming);
+        f_out = t_k * j_k / (1.0f + lambda_incoming + lambda_outgoing);
+        p_out = j_k * (1.0f - refl_prob) / (1.0f + lambda_incoming);
       };
     };
   };
-  SampledSpectrum value_s = spectrum.constant(f_arr[0u]);
-  SampledSpectrum pdf_s = spectrum.constant(p_arr[0u]);
+  // The former device loop bound was select(dim, 1u, swl.secondary_terminated):
+  // only the hero lane is evaluated when the secondary wavelengths have
+  // terminated. Host-unroll over the compile-time dim and gate lanes >= 1 on
+  // the same predicate so unused lanes stay zero.
+  eval_lane(0u, f0, p0);
+  if (dim > 1u) {
+    $if(!swl.secondary_terminated) { eval_lane(1u, f1, p1); };
+  }
+  if (dim > 2u) {
+    $if(!swl.secondary_terminated) { eval_lane(2u, f2, p2); };
+  }
+  if (dim > 3u) {
+    $if(!swl.secondary_terminated) { eval_lane(3u, f3, p3); };
+  }
+  SampledSpectrum value_s = spectrum.constant(f0);
+  SampledSpectrum pdf_s = spectrum.constant(p0);
   if (dim == 3u) {
     value_s = spec_select(
-        SampledSpectrum::from_vec3(
-            make_float3(f_arr[0u], f_arr[1u], f_arr[2u])),
-        SampledSpectrum::from_vec3(make_float3(f_arr[0u])),
+        SampledSpectrum::from_vec3(make_float3(f0, f1, f2)),
+        SampledSpectrum::from_vec3(make_float3(f0)),
         swl.secondary_terminated);
     pdf_s = spec_select(
-        SampledSpectrum::from_vec3(
-            make_float3(p_arr[0u], p_arr[1u], p_arr[2u])),
-        SampledSpectrum::from_vec3(make_float3(p_arr[0u])),
+        SampledSpectrum::from_vec3(make_float3(p0, p1, p2)),
+        SampledSpectrum::from_vec3(make_float3(p0)),
         swl.secondary_terminated);
   } else if (dim == 4u) {
     value_s = spec_select(
-        SampledSpectrum::from_vec4(
-            make_float4(f_arr[0u], f_arr[1u], f_arr[2u], f_arr[3u])),
-        SampledSpectrum::from_vec4(make_float4(f_arr[0u])),
+        SampledSpectrum::from_vec4(make_float4(f0, f1, f2, f3)),
+        SampledSpectrum::from_vec4(make_float4(f0)),
         swl.secondary_terminated);
     pdf_s = spec_select(
-        SampledSpectrum::from_vec4(
-            make_float4(p_arr[0u], p_arr[1u], p_arr[2u], p_arr[3u])),
-        SampledSpectrum::from_vec4(make_float4(p_arr[0u])),
+        SampledSpectrum::from_vec4(make_float4(p0, p1, p2, p3)),
+        SampledSpectrum::from_vec4(make_float4(p0)),
         swl.secondary_terminated);
   }
   return BsdfSpectralEvaluation{
-      .value = value_s, .pdf = p_arr[0u], .lane_pdf = pdf_s};
+      .value = value_s, .pdf = p0, .lane_pdf = pdf_s};
 }
 
 template<MicrofacetDistribution Distribution>

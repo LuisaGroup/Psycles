@@ -16,6 +16,81 @@ namespace {
 
 using namespace luisa::compute;
 
+// Warp-coalesced global atomic fetch_add: active lanes hitting the same key
+// merge their weights into one atomic. Coherent warps take the equal-key fast
+// path; otherwise up to four distinct keys per warp are peeled and aggregated
+// before any remaining lanes fall back to individual atomics. Callers pass the
+// host-computed warp size so scalar (CPU) devices never execute warp ops.
+void emit_warp_aggregated_fetch_add(
+    const Expr<Buffer<luisa::uint>> &buffer,
+    const Expr<luisa::uint> &key,
+    const Expr<luisa::uint> &weight,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_add(weight));
+    return;
+  }
+  $if (warp_active_all_equal(key)) {
+    const auto total = warp_active_sum(weight);
+    $if (warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_add(total));
+    };
+  } $else {
+    Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key = warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto group_total = warp_active_sum(
+            select(def(0u), weight, match));
+        $if (match & warp_is_first_active_lane()) {
+          static_cast<void>(buffer.atomic(peer_key).fetch_add(group_total));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_add(weight));
+    };
+  };
+}
+
+// Warp-coalesced global atomic fetch_or for the miss bitset. Same 2-level
+// aggregation scheme as emit_warp_aggregated_fetch_add.
+void emit_warp_aggregated_fetch_or(
+    const BufferUInt &buffer,
+    const Expr<luisa::uint> &key,
+    const Expr<luisa::uint> &value,
+    std::uint32_t warp_size) noexcept {
+  if (warp_size <= 1u) {
+    static_cast<void>(buffer.atomic(key).fetch_or(value));
+    return;
+  }
+  $if (warp_active_all_equal(key)) {
+    const auto merged = warp_active_bit_or(value);
+    $if (warp_is_first_active_lane()) {
+      static_cast<void>(buffer.atomic(key).fetch_or(merged));
+    };
+  } $else {
+    Bool remaining = true;
+    for (std::uint32_t round = 0u; round < 4u; ++round) {
+      $if (remaining) {
+        const auto peer_key = warp_read_first_active_lane(key);
+        const auto match = key == peer_key;
+        const auto merged =
+            warp_active_bit_or(select(def(0u), value, match));
+        $if (match & warp_is_first_active_lane()) {
+          static_cast<void>(buffer.atomic(peer_key).fetch_or(merged));
+        };
+        remaining = remaining & (!match);
+      };
+    }
+    $if (remaining) {
+      static_cast<void>(buffer.atomic(key).fetch_or(value));
+    };
+  };
+}
+
 void emit_vt_stamp_slot_epoch(
     const Var<VtPoolConfigGpu> &cfg,
     const BufferUInt &slot_epoch,
@@ -132,11 +207,12 @@ void emit_vt_pool_hit_coords(
 }
 
 void emit_vt_record_miss_bitset(const BufferUInt &miss_bitset,
-                                 const UInt &page_id) noexcept {
+                                 const UInt &page_id,
+                                 std::uint32_t warp_size) noexcept {
   const auto word = page_id >> 5u;
   const auto bit = 1u << (page_id & 31u);
   $if((miss_bitset.read(word) & bit) == 0u) {
-    miss_bitset.atomic(word).fetch_or(bit);
+    emit_warp_aggregated_fetch_or(miss_bitset, word, bit, warp_size);
   };
 }
 
@@ -148,9 +224,11 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     bool has_ranges,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
+       warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -203,7 +281,7 @@ VirtualTextureCache::Impl::record_linear_repeat_sampler(
                 cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
           } $else {
             out.miss_page = page_id;
-            emit_vt_record_miss_bitset(miss_bitset, page_id);
+            emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
           };
         };
         return out;
@@ -218,9 +296,11 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     bool has_ranges,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
+       warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -285,7 +365,7 @@ VirtualTextureCache::Impl::record_linear_any_ext_sampler(
                   cfg.channel_swizzle, has_ranges, desc.decode_offset, entry, page_table);
             } $else {
               out.miss_page = page_id;
-              emit_vt_record_miss_bitset(miss_bitset, page_id);
+              emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
             };
           };
         };
@@ -301,9 +381,11 @@ VirtualTextureCache::Impl::record_general_sampler(
     std::uint32_t tile_border,
     std::uint32_t logical_tile_size,
     luisa::string_view name,
-    bool has_ranges) noexcept {
+    bool has_ranges,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SampleCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, has_ranges](
+      [physical_tile_size, tile_border, logical_tile_size, has_ranges,
+       warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferUInt page_table,
@@ -437,7 +519,7 @@ VirtualTextureCache::Impl::record_general_sampler(
               };
             } $else {
               out.miss_page = page_id;
-              emit_vt_record_miss_bitset(miss_bitset, page_id);
+              emit_vt_record_miss_bitset(miss_bitset, page_id, warp_size);
             };
           };
         };
@@ -579,16 +661,18 @@ void VirtualTextureCache::Impl::record_aux_miss(
   }
   const auto total_pages = static_cast<luisa::uint>(_pages.size());
   $if(page_id < total_pages) {
-    _aux_demand_hist->atomic(page_id).fetch_add(1u);
+    emit_warp_aggregated_fetch_add(
+        _aux_demand_hist, page_id, 1u, _warp_size);
   };
 }
 
 VirtualTextureCache::Impl::PreflightDemandCallable
 VirtualTextureCache::Impl::record_preflight_demand_callable(
     std::uint32_t logical_tile_size,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::PreflightDemandCallable fn{
-      [logical_tile_size](
+      [logical_tile_size, warp_size](
           BufferVar<VtImageDescGpu> descs,
           BufferUInt aux_demand_hist,
           UInt binding_id,
@@ -621,7 +705,8 @@ VirtualTextureCache::Impl::record_preflight_demand_callable(
             const auto tx = min(cast<uint>(ix) / T, tx_count - 1u);
             const auto ty = min(cast<uint>(iy) / T, ty_count - 1u);
             const auto page_id = pt_offset + ty * tx_count + tx;
-            aux_demand_hist.atomic(page_id).fetch_add(weight);
+            emit_warp_aggregated_fetch_add(
+                aux_demand_hist, page_id, weight, warp_size);
           };
         };
       }};
@@ -651,9 +736,11 @@ VirtualTextureCache::Impl::record_mip_sampler(
     std::uint32_t logical_tile_size,
     bool linear_repeat_only,
     luisa::string_view name,
-    bool has_ranges) noexcept {
+    bool has_ranges,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SampleMipCallable fn{
-      [physical_tile_size, tile_border, logical_tile_size, linear_repeat_only, has_ranges](
+      [physical_tile_size, tile_border, logical_tile_size, linear_repeat_only, has_ranges,
+       warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtMipLevelGpu> mip_levels,
@@ -811,7 +898,7 @@ VirtualTextureCache::Impl::record_mip_sampler(
                 out.lod_valid = 1u;
               } $else {
                 out.miss_page = c0.page_id;
-                emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
               };
             } $else {
               out.sampled_mip = out.requested_mip;
@@ -849,13 +936,13 @@ VirtualTextureCache::Impl::record_mip_sampler(
               };
               $if(!hit0) {
                 out.miss_page = c0.page_id;
-                emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
               };
               $if(!hit1) {
                 $if(out.miss_page == vt_invalid_page) {
                   out.miss_page = c1.page_id;
                 };
-                emit_vt_record_miss_bitset(miss_bitset, c1.page_id);
+                emit_vt_record_miss_bitset(miss_bitset, c1.page_id, warp_size);
               };
             };
           };
@@ -869,9 +956,10 @@ VirtualTextureCache::Impl::record_mip_sampler(
 VirtualTextureCache::Impl::PreflightMipDemandCallable
 VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
     std::uint32_t logical_tile_size,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::PreflightMipDemandCallable fn{
-      [logical_tile_size](
+      [logical_tile_size, warp_size](
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtMipLevelGpu> mip_levels,
           BufferUInt aux_demand_hist,
@@ -896,7 +984,8 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
               uv, ml0.width, ml0.height, ml0.tiles_x, ml0.tiles_y,
               ml0.page_table_offset, logical_tile_size, dyn_ext, &dyn_interp);
           $if(!c0.clipped) {
-            aux_demand_hist.atomic(c0.page_id).fetch_add(weight);
+            emit_warp_aggregated_fetch_add(
+                aux_demand_hist, c0.page_id, weight, warp_size);
           };
           $if(sel.mip1 != sel.mip0) {
             const auto ml1 = mip_levels.read(desc.mip_table_offset + sel.mip1);
@@ -904,7 +993,8 @@ VirtualTextureCache::Impl::record_preflight_mip_demand_callable(
                 uv, ml1.width, ml1.height, ml1.tiles_x, ml1.tiles_y,
                 ml1.page_table_offset, logical_tile_size, dyn_ext, &dyn_interp);
             $if((!c1.clipped) & (c1.clipped | (c1.page_id != c0.page_id) | c0.clipped)) {
-              aux_demand_hist.atomic(c1.page_id).fetch_add(weight);
+              emit_warp_aggregated_fetch_add(
+                  aux_demand_hist, c1.page_id, weight, warp_size);
             };
           };
         };
@@ -1125,10 +1215,11 @@ VirtualTextureCache::Impl::record_ptex_sampler(
     bool isotropic_mips,
     std::uint32_t max_anisotropy,
     bool virtual_mode,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::SamplePtexCallable fn{
       [physical_tile_size, tile_border, logical_tile_size, isotropic_mips,
-       max_anisotropy, virtual_mode](
+       max_anisotropy, virtual_mode, warp_size](
           BufferVar<VtPoolConfigGpu> pool_cfgs,
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtPtexFaceGpu> ptex_faces,
@@ -1275,7 +1366,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
               } $else {
                 if (virtual_mode) {
                   out.miss_page = c0.page_id;
-                  emit_vt_record_miss_bitset(miss_bitset, c0.page_id);
+                  emit_vt_record_miss_bitset(miss_bitset, c0.page_id, warp_size);
                 }
               };
             } else {
@@ -1313,7 +1404,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                       $if(out.miss_page == vt_invalid_page) {
                         out.miss_page = c.page_id;
                       };
-                      emit_vt_record_miss_bitset(miss_bitset, c.page_id);
+                      emit_vt_record_miss_bitset(miss_bitset, c.page_id, warp_size);
                     }
                   };
                   return;
@@ -1379,7 +1470,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                       $if(out.miss_page == vt_invalid_page) {
                         out.miss_page = mip.page_offset;
                       };
-                      emit_vt_record_miss_bitset(miss_bitset, mip.page_offset);
+                      emit_vt_record_miss_bitset(miss_bitset, mip.page_offset, warp_size);
                     }
                   };
                 } $else {
@@ -1402,7 +1493,7 @@ VirtualTextureCache::Impl::record_ptex_sampler(
                         $if(out.miss_page == vt_invalid_page) {
                           out.miss_page = c.page_id;
                         };
-                        emit_vt_record_miss_bitset(miss_bitset, c.page_id);
+                        emit_vt_record_miss_bitset(miss_bitset, c.page_id, warp_size);
                       }
                     };
                   };
@@ -1445,9 +1536,11 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
     std::uint32_t logical_tile_size,
     bool isotropic_mips,
     std::uint32_t max_anisotropy,
-    luisa::string_view name) noexcept {
+    luisa::string_view name,
+    std::uint32_t warp_size) noexcept {
   VirtualTextureCache::Impl::PreflightPtexDemandCallable fn{
-      [logical_tile_size, isotropic_mips, max_anisotropy](
+      [logical_tile_size, isotropic_mips, max_anisotropy,
+       warp_size](
           BufferVar<VtImageDescGpu> descs,
           BufferVar<VtPtexFaceGpu> ptex_faces,
           BufferVar<VtPtexMipGpu> ptex_mips,
@@ -1490,7 +1583,8 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
             if (!isotropic_mips) {
               const auto mip0 = ptex_mips.read(face.mip_or_const_offset);
               const auto p0 = resolve_page_id_at(mip0, uv_clamped);
-              aux_demand_hist.atomic(p0).fetch_add(weight);
+              emit_warp_aggregated_fetch_add(
+                  aux_demand_hist, p0, weight, warp_size);
             } else {
               const auto is_closest = (desc.flags & vt_desc_interp_mask) == 0u;
               const auto base_w = 1u << (face.packed_res & 0xffu);
@@ -1506,12 +1600,14 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
                     ptex_mips.read(face.mip_or_const_offset + mip_idx);
                 if (eff_max_aniso <= 1u) {
                   const auto p = resolve_page_id_at(mip, uv_clamped);
-                  aux_demand_hist.atomic(p).fetch_add(weight);
+                  emit_warp_aggregated_fetch_add(
+                      aux_demand_hist, p, weight, warp_size);
                   return;
                 }
                 const auto is_shelf = (mip.packed_info & (1u << 16u)) != 0u;
                 $if(is_shelf) {
-                  aux_demand_hist.atomic(mip.page_offset).fetch_add(weight);
+                  emit_warp_aggregated_fetch_add(
+                      aux_demand_hist, mip.page_offset, weight, warp_size);
                 } $else {
                   UInt last_pid = vt_invalid_page;
                   const Float taps_f = cast<float>(max(fp.tap_count, 1u));
@@ -1523,7 +1619,8 @@ VirtualTextureCache::Impl::record_preflight_ptex_demand_callable(
                         make_float2(0.0f), make_float2(1.0f));
                     const auto p = resolve_page_id_at(mip, tap_uv);
                     $if(p != last_pid) {
-                      aux_demand_hist.atomic(p).fetch_add(weight);
+                      emit_warp_aggregated_fetch_add(
+                          aux_demand_hist, p, weight, warp_size);
                       last_pid = p;
                     };
                   };
