@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -150,6 +151,81 @@ namespace {
 
 using namespace psycles::contract;
 using namespace psycles::compiler;
+
+// Exact deduplication for PointInstancer prototypes and unmerged static meshes.
+// Candidate bucket hits always undergo full field-by-field verification.
+class StaticMeshInterner {
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> _buckets;
+
+    template<typename T>
+    static bool same(const std::vector<T> &a, const std::vector<T> &b) noexcept {
+        static_assert(std::is_trivially_copyable_v<T>);
+        return a.size() == b.size() &&
+               (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+    }
+
+    template<typename T>
+    static bool same(const contract::MeshAttribute<T> &a,
+                     const contract::MeshAttribute<T> &b) noexcept {
+        return a.domain == b.domain && same(a.values, b.values);
+    }
+
+    template<typename Map>
+    static bool layers(const Map &a, const Map &b) noexcept {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const auto &x, const auto &y) {
+            return x.first == y.first && same(x.second, y.second);
+        });
+    }
+
+    static bool equal(const contract::TriangleMeshDesc &a,
+                      const contract::TriangleMeshDesc &b) noexcept {
+        return a.material_slots == b.material_slots &&
+               a.default_uv_available == b.default_uv_available &&
+               a.default_color_attribute == b.default_color_attribute &&
+               same(a.triangle_material_slots, b.triangle_material_slots) &&
+               same(a.triangles, b.triangles) && same(a.positions, b.positions) &&
+               same(a.normals, b.normals) && same(a.triangle_smooth, b.triangle_smooth) &&
+               same(a.uv, b.uv) && same(a.uv_tangents, b.uv_tangents) &&
+               layers(a.uv_layers, b.uv_layers) &&
+               layers(a.uv_tangent_layers, b.uv_tangent_layers) &&
+               same(a.generated, b.generated) && layers(a.color_attributes, b.color_attributes) &&
+               layers(a.float_attributes, b.float_attributes) &&
+               layers(a.float2_attributes, b.float2_attributes) &&
+               layers(a.float3_attributes, b.float3_attributes) &&
+               same(a.triangle_random_per_island, b.triangle_random_per_island) &&
+               same(a.triangle_ptex_face_data, b.triangle_ptex_face_data) &&
+               same(a.triangle_ptex_face_id, b.triangle_ptex_face_id) &&
+               same(a.ptex_uv, b.ptex_uv);
+    }
+
+public:
+    std::optional<contract::GeometryId> find_or_record(
+        const contract::SceneDelta &delta,
+        const contract::TriangleMeshDesc &mesh) {
+        if (mesh.refinement || mesh.pointiness_source || mesh.generated_transform ||
+            mesh.cycles_compat || mesh.uses_adaptive_subdivision ||
+            !mesh.volume_grids.empty() || mesh.positions.empty()) {
+            return std::nullopt;
+        }
+        std::uint64_t key = mesh.triangles.size();
+        const auto mix = [&](std::uint64_t word) { key = (key ^ word) * 1099511628211ull; };
+        mix(mesh.positions.size());
+        for (auto id : mesh.material_slots) mix(id.value);
+        for (auto i : {std::size_t{0}, mesh.positions.size() / 2u, mesh.positions.size() - 1u}) {
+            const auto &p = mesh.positions[i];
+            mix(std::bit_cast<std::uint32_t>(p.x));
+            mix(std::bit_cast<std::uint32_t>(p.y));
+            mix(std::bit_cast<std::uint32_t>(p.z));
+        }
+        auto &candidates = _buckets[key];
+        for (auto idx : candidates) {
+            const auto &entry = std::get<contract::UpsertGeometry>(delta.commands.at(idx));
+            if (equal(entry.value, mesh)) return entry.id;
+        }
+        candidates.push_back(delta.commands.size());
+        return std::nullopt;
+    }
+};
 
 // Load-local accounting. The intervals cover the same span as parse_ms.
 // Inner timers overlap (for instance lowering may load an image) and never
@@ -2814,6 +2890,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
 
     contract::SceneDelta delta;
     delta.base_revision = _database.snapshot().revision;
+    StaticMeshInterner static_meshes;
 
     const auto filter_tokens = split_filter_tokens(options.element_filter);
     auto root_prim = stage->GetDefaultPrim();
@@ -5979,12 +6056,21 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     }
                     mesh_tris = mesh.triangles.size();
                     out.stats.logical_triangles += mesh_tris;
-                    out.stats.emitted_triangles += mesh_tris;
                     gid = contract::GeometryId{_next_id++};
-                    delta.emplace<contract::UpsertGeometry>(gid, std::move(mesh));
+                    std::optional<contract::GeometryId> shared;
+                    if (options.share_identical_meshes && !prim.IsInstanceProxy() &&
+                        !volume_boundary && !(options.enable_displacement && resolved_mat.disp.enabled)) {
+                        shared = static_meshes.find_or_record(delta, mesh);
+                    }
+                    if (shared) {
+                        gid = *shared;
+                    } else {
+                        out.stats.emitted_triangles += mesh_tris;
+                        delta.emplace<contract::UpsertGeometry>(gid, std::move(mesh));
+                        ++out.stats.emitted_geometries;
+                    }
                     _geometry_ids.try_emplace(proto_key, gid);
                     prototype_geometries.emplace(proto_key, gid);
-                    ++out.stats.emitted_geometries;
                 }
                 ++out.stats.logical_meshes;
                 reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
@@ -7200,6 +7286,24 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             int max_depth{0};
         };
 
+        auto publish_prototype = [&](const contract::TriangleMeshDesc &mesh,
+                                     bool can_share) -> contract::GeometryId {
+            const contract::GeometryId gid{_next_id++};
+            // Partition templates are keyed by (geometry, visibility).
+            // Retain that identity even when two payloads compare equal.
+            if (can_share && options.share_identical_meshes) {
+                if (auto found = static_meshes.find_or_record(delta, mesh)) {
+                    _geometry_ids.try_emplace(mesh.name, *found);
+                    return *found;
+                }
+            }
+            out.stats.emitted_triangles += mesh.triangles.size();
+            delta.emplace<contract::UpsertGeometry>(gid, mesh);
+            _geometry_ids.try_emplace(mesh.name, gid);
+            ++out.stats.emitted_geometries;
+            return gid;
+        };
+
         auto ensure_proto_mesh_gid = [&](PreparedProto &pp) -> contract::GeometryId {
             if (pp.mesh_gid.has_value()) {
                 return *pp.mesh_gid;
@@ -7207,14 +7311,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             if (!pp.merged_mesh.has_value() || pp.merged_mesh->triangles.empty()) {
                 return contract::GeometryId{};
             }
-            const contract::GeometryId gid{_next_id++};
-            const std::string pkey = pp.merged_mesh->name;
-            out.stats.emitted_triangles += pp.merged_mesh->triangles.size();
-            delta.emplace<contract::UpsertGeometry>(gid, *pp.merged_mesh);
-            _geometry_ids.try_emplace(pkey, gid);
-            pp.mesh_gid = gid;
-            ++out.stats.emitted_geometries;
-            return gid;
+            pp.mesh_gid = publish_prototype(
+                *pp.merged_mesh,
+                !pp.partition_eligible || !options.lossless_pi_partition);
+            return *pp.mesh_gid;
         };
 
         auto ensure_extra_mesh_gid = [&](ProtoExtraMesh &em) -> contract::GeometryId {
@@ -7224,14 +7324,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             if (em.mesh.triangles.empty()) {
                 return contract::GeometryId{};
             }
-            const contract::GeometryId gid{_next_id++};
-            const std::string pkey = em.mesh.name;
-            out.stats.emitted_triangles += em.mesh.triangles.size();
-            delta.emplace<contract::UpsertGeometry>(gid, em.mesh);
-            _geometry_ids.try_emplace(pkey, gid);
-            em.gid = gid;
-            ++out.stats.emitted_geometries;
-            return gid;
+            em.gid = publish_prototype(em.mesh, true);
+            return *em.gid;
         };
 
         struct ParsedPiCacheEntry {

@@ -1183,6 +1183,126 @@ def Xform "Stage" {
 }
 
 
+void check_share_identical_meshes(const std::filesystem::path &dir) {
+    // 1. Unmerged static meshes: Card0 authors ptexFaceOffset = 17, whereas
+    // Card1..Card7 omit it, yielding 2 distinct payloads across 8 placements.
+    const auto path = dir / "share_cards.usda";
+    constexpr unsigned count = 8u;
+    {
+        std::ofstream file(path);
+        file << "#usda 1.0\n(defaultPrim = \"Stage\")\ndef Xform \"Stage\" {\n    def Camera \"Eye\" {}\n";
+        for (unsigned i = 0; i < count; ++i) {
+            file << "    def Mesh \"Card" << i << "\" {\n"
+                 << R"usda(        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0,0,0), (1,0,0), (1,1,0), (0,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (1,1), (0,1)] (
+            interpolation = "faceVarying"
+        )
+)usda";
+            if (i == 0u) { file << "        int primvars:ptexFaceOffset = 17\n"; }
+            file << "    }\n";
+        }
+        file << "}\n";
+    }
+    UsdLoadOptions opts;
+    opts.merge_static_meshes = false;
+    opts.enable_ptex_textures = true;
+    UsdSceneSession session;
+    expect(session.load_usd_file(path, opts).ok && session.snapshot().geometries.size() == count &&
+               session.snapshot().instances.size() == count,
+           "baseline unmerged import failed");
+    auto reuse = opts;
+    reuse.share_identical_meshes = true;
+    UsdSceneSession shared;
+    const auto imported = shared.load_usd_file(path, reuse);
+    expect(imported.ok && shared.snapshot().geometries.size() == 2u &&
+               shared.snapshot().instances.size() == count &&
+               imported.stats.logical_triangles == count * 2u &&
+               imported.stats.emitted_triangles == 4u,
+           "sharing lost logical placements or aliased distinct Ptex metadata");
+    for (unsigned i = 0; i < count; ++i) {
+        const auto name = "/Stage/Card" + std::to_string(i);
+        const auto id = session.find_instance(name);
+        expect(id && shared.find_instance(name) == id, "sharing changed placement IDs");
+        const auto gid = shared.snapshot().instances.at(*id).geometry;
+        const auto &mesh = shared.snapshot().geometries.at(gid);
+        expect(mesh.triangle_ptex_face_id ==
+                   std::vector<std::uint32_t>{i == 0u ? 17u : 0u, i == 0u ? 17u : 0u},
+               "sharing lost per-geometry Ptex metadata");
+    }
+
+    // 2. Identical PointInstancer prototypes reuse one GeometryId.
+    const auto duplicates = dir / "repeated_prototypes.usda";
+    {
+        std::ofstream pi(duplicates);
+        pi << R"usda(#usda 1.0
+(defaultPrim = "Stage")
+def Xform "Stage" {
+    def Camera "Eye" {}
+    def PointInstancer "Scatter" {
+        rel prototypes = [</Stage/Scatter/First>, </Stage/Scatter/Second>]
+        int[] protoIndices = [0, 1, 0, 1]
+        point3f[] positions = [(-1, 0, 1), (2, 0, 0), (3, 1, 1), (5, 3, 0)]
+)usda";
+        for (const char *name : {"First", "Second"}) {
+            pi << "        def Mesh \"" << name << "\" {\n";
+            pi << R"usda(            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0,0,0), (1,0,0), (1,1,0)]
+        }
+)usda";
+        }
+        pi << "    }\n}\n";
+    }
+    opts.include_point_instancers = true;
+    opts.pi_spatial_batch = false;
+    UsdSceneSession regular_pi, shared_pi;
+    const auto pi_import = regular_pi.load_usd_file(duplicates, opts);
+    opts.share_identical_meshes = true;
+    const auto pi_shared = shared_pi.load_usd_file(duplicates, opts);
+    expect(pi_import.ok && pi_shared.ok && pi_import.stats.emitted_pi_instances == 4u &&
+               pi_shared.stats.emitted_pi_instances == 4u &&
+               regular_pi.snapshot().geometries.size() == 2u &&
+               shared_pi.snapshot().geometries.size() == 1u,
+           "sharing changed prototype count or placements");
+    auto merged_opts = opts;
+    merged_opts.merge_static_meshes = true;
+    UsdSceneSession merged_pi;
+    const auto merged = merged_pi.load_usd_file(duplicates, merged_opts);
+    expect(merged.ok && merged.stats.emitted_pi_instances == 4u &&
+               merged_pi.snapshot().geometries.size() == 1u,
+           "world-space merging disabled identical prototype reuse");
+    for (const auto &[id, placement] : regular_pi.snapshot().instances) {
+        const auto &other = shared_pi.snapshot().instances.at(id);
+        const auto &combined = merged_pi.snapshot().instances.at(id);
+        expect(placement.transform.elements == other.transform.elements &&
+                   placement.visibility_mask == other.visibility_mask &&
+                   placement.transform.elements == combined.transform.elements &&
+                   placement.visibility_mask == combined.visibility_mask,
+               "prototype reuse changed transform or visibility");
+    }
+
+    // 3. Same positions and material, reversed index winding: bucket collision must not collapse.
+    const auto distinct = dir / "different_winding.usda";
+    {
+        std::ifstream input{duplicates};
+        std::string usd{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        const auto index = usd.rfind("[0, 1, 2]");
+        expect(index != std::string::npos, "missing prototype topology in fixture");
+        usd.replace(index, 9u, "[0, 2, 1]");
+        std::ofstream{distinct} << usd;
+    }
+    UsdSceneSession distinct_pi;
+    const auto different = distinct_pi.load_usd_file(distinct, merged_opts);
+    expect(different.ok && different.stats.emitted_pi_instances == 4u &&
+               distinct_pi.snapshot().geometries.size() == 2u,
+           "prototype reuse collapsed different winding topology");
+    std::cout << "[PASS] share_identical_meshes\n";
+}
+
 void check_render_purposes(const std::filesystem::path &dir) {
     for (const bool authored : {false, true}) {
         const auto path = dir / (authored ? "selected.usda" : "purposes.usda");
@@ -1872,6 +1992,7 @@ def Xform "Root" {
 #endif
 
         check_stage_selection(tmp_dir);
+        check_share_identical_meshes(tmp_dir);
         check_render_purposes(tmp_dir);
         check_cylinder_light(tmp_dir);
         check_basis_curve_domains(tmp_dir);
