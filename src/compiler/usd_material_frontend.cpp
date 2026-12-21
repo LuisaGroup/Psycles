@@ -3379,7 +3379,8 @@ public:
 
         // Geometry opacity / thin-walled / normal
         bind_float_input(node, {"geometry_opacity", "opacity"}, pbr, "Alpha", 1.0f);
-        if (const auto *thin_in = find_any_input(node, {"geometry_thin_walled", "thin_walled"});
+        if (const auto *thin_in = resolve_direct_material_input(
+                find_any_input(node, {"geometry_thin_walled", "thin_walled"}));
             thin_in != nullptr && thin_in->value) {
             static_cast<void>(graph.set_input(
                 pbr, "ThinWall",

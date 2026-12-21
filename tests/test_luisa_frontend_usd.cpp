@@ -2368,8 +2368,13 @@ export material Hero_MDL(*)
     <input name="in1" type="float" nodename="R4" />
     <input name="in2" type="float" value="0.5" />
   </multiply>
+  <constant name="Opacity" type="float">
+    <input name="value" type="float" value="0.75" />
+  </constant>
   <open_pbr_surface name="Surf" type="surfaceshader">
+    <input name="geometry_opacity" type="float" nodename="Opacity" />
     <input name="base_color" type="color3" nodename="CC" />
+    <input name="emission_luminance" type="float" value="3" />
     <input name="specular_roughness" type="float" nodename="ScaleRoughness" />
     <input name="subsurface_weight" type="float" nodename="Sss" />
     <input name="subsurface_color" type="color3" value="0.3, 0.5, 0.7" />
@@ -2450,7 +2455,32 @@ def Material "GlassMat" {
         token outputs:out
     }
 }
-def Material "MtlxMat" (prepend references = @./sample.mtlx@) {}
+def Material "MtlxMat" (prepend references = @./sample.mtlx@) {
+    over "NodeGraphs" {
+        over "Opacity" {
+            float inputs:value = 0.5
+        }
+    }
+    over "Opacity" {
+        float inputs:value = 0.25
+    }
+    over "Surf" {
+        float inputs:coat_weight = 0.75
+        float inputs:emission_luminance = 1
+        bool inputs:geometry_thin_walled = true
+        float inputs:transmission_weight = 0.25
+        float inputs:transmission_weight.connect = </MtlxMat/Missing.outputs:out>
+    }
+}
+def Material "OtherMtlx" (
+    prepend references = @./sample.mtlx@</MaterialX/Materials/MtlxMat>
+) {
+    float inputs:emission_luminance = 0.125
+    bool inputs:geometry_thin_walled = false
+    over "Surf" {
+        bool inputs:geometry_thin_walled = true
+    }
+}
 def Material "EnvMat" {
     token outputs:mdl:surface.connect = </EnvMat/EnvShader.outputs:out>
     def Shader "EnvShader" {
@@ -2545,6 +2575,13 @@ def Xform "Stage" {
         point3f[] points = [(4,0,0), (5,0,0), (4,1,0)]
         texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
         rel material:binding = </MtlxMat>
+    }
+    def Mesh "Other" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-6,0,0), (-5,0,0), (-6,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </OtherMtlx>
     }
     def Mesh "M4" (prepend apiSchemas = ["MaterialBindingAPI"]) {
         int[] faceVertexCounts = [3]
@@ -2659,6 +2696,30 @@ def Xform "Stage" {
     };
     check_maps("/DefaultTextures", true);
     check_maps("/OverriddenTextures", false);
+    // Surface values, generated Material interfaces and the cached XML
+    // graph must remain independent across two references to one document.
+    const auto check_mtlx = [&](const char *path, bool first) {
+        const auto id = session.find_material(path);
+        expect(id.has_value(), "missing referenced MaterialX binding");
+        const auto &graph = session.snapshot().materials.at(*id).shader;
+        const auto *surface = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        const auto scalar = [&](const char *socket) {
+            return std::get<float>(surface->inputs.at(socket).value->value);
+        };
+        expect(scalar("CoatWeight") == (first ? .75f : 0.f), "lost or leaked MaterialX coat override");
+        expect(scalar("TransmissionWeight") == (first ? .25f : 0.f), "dangling source lost shader value");
+        expect(scalar("EmissionStrength") == (first ? 3.f : .125f), "MaterialX interface must win");
+        expect(std::get<bool>(surface->inputs.at("ThinWall").value->value) == first,
+               "incorrect thin-wall override precedence");
+        expect(surface->inputs.at("BaseColor").source.has_value(), "lost MaterialX graph connection");
+        const auto alpha = surface->inputs.at("Alpha").source;
+        expect(alpha.has_value(), "lost the connected opacity node");
+        const auto &opacity = graph.find(alpha->node)->inputs.at("Value");
+        expect(std::get<float>(opacity.value->value) == (first ? .5f : .75f),
+               "only the NodeGraphs path can override upstream values");
+    };
+    check_mtlx("/MtlxMat", true);
+    check_mtlx("/OtherMtlx", false);
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {

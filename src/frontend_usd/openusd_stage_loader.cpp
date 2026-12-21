@@ -3598,8 +3598,9 @@ struct MdlWrapperParsed {
                         sid = tag;
                     } else if (tag == "image") {
                         sid = ntype.empty() ? "ND_image_color3" : ("ND_image_" + ntype);
-                    } else if (tag == "multiply" && (ntype == "float" || ntype == "color3")) {
-                        sid = "ND_multiply_" + ntype;
+                    } else if ((tag == "multiply" || tag == "constant") &&
+                               (ntype == "float" || ntype == "color3")) {
+                        sid = "ND_" + tag + "_" + ntype;
                     } else if (tag == "geompropvalue") {
                         sid = ntype.empty() ? "ND_geompropvalue_vector2" : ("ND_geompropvalue_" + ntype);
                     } else {
@@ -3725,6 +3726,91 @@ struct MdlWrapperParsed {
         }
     }
     return recovered;
+}
+
+// usdMtlx exposes surface parameters as Material inputs. Values assigned
+// there drive the connected Shader inputs even if the Shader has a local
+// value. Upstream nodes instead live under the NodeGraphs child. Recreate
+// that precedence on the per-material copy, never on the shared XML cache.
+template<class Enqueue>
+void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
+                         const UsdSample &sample,
+                         const std::filesystem::path &stage_dir,
+                         UsdShaderNetwork &net,
+                         const Enqueue &enqueue) {
+    const auto root = mat.GetPrim();
+    const auto graph = root.GetChild(pxr::TfToken{"NodeGraphs"});
+    const auto graph_path = root.GetPath().AppendChild(pxr::TfToken{"NodeGraphs"});
+    for (auto &node : net.nodes) {
+        const bool surface = node.name == net.surface_output->node;
+        const auto parent = surface ? root : graph;
+        if (surface) {
+            for (const auto &[key, input] : net.material_inputs) {
+                if (!input.value && !input.connection) continue;
+                // A node-graph connection replaces the generated interface.
+                if (const auto it = node.inputs.find(key);
+                    it != node.inputs.end() && it->second.connection) continue;
+                node.inputs[key] = UsdShaderInput{
+                    .value = {}, .connection = UsdShaderConnection{"__material__", key}};
+            }
+        }
+        if (!parent || !pxr::SdfPath::IsValidIdentifier(node.name)) continue;
+        const auto prim = parent.GetChild(pxr::TfToken{node.name});
+        if (!prim || !prim.IsActive()) continue;
+        for (const auto &attr : prim.GetAuthoredAttributes()) {
+            const auto &name = attr.GetName().GetString();
+            if (!name.starts_with("inputs:")) continue;
+            const auto key = name.substr(7u);
+            const bool rewired = attr.HasAuthoredConnections();
+            const auto existing = node.inputs.find(key);
+            if (!rewired && existing != node.inputs.end() &&
+                (existing->second.connection || (surface && existing->second.value))) {
+                continue;
+            }
+            UsdShaderInput input;
+            if (rewired) {
+                // The file-format plugin is absent. Connections to parsed
+                // XML nodes have paths but no USD Shader prim to traverse.
+                pxr::SdfPathVector paths;
+                attr.GetConnections(&paths);
+                if (paths.size() == 1u && paths.front().IsPropertyPath()) {
+                    const auto &path = paths.front();
+                    const auto owner = path.GetPrimPath();
+                    const auto &socket = path.GetName();
+                    if (owner.GetParentPath() == graph_path && socket.starts_with("outputs:") &&
+                        net.find_node(owner.GetName())) {
+                        input.connection = UsdShaderConnection{owner.GetName(), socket.substr(8u)};
+                    } else if (owner == root.GetPath() && socket.starts_with("inputs:") &&
+                               net.material_inputs.contains(socket.substr(7u))) {
+                        input.connection = UsdShaderConnection{"__material__", socket.substr(7u)};
+                    } else {
+                        pxr::UsdShadeConnectableAPI source;
+                        pxr::TfToken output;
+                        pxr::UsdShadeAttributeType type{};
+                        if (pxr::UsdShadeInput(attr).GetConnectedSource(&source, &output, &type)) {
+                            input.connection = enqueue(source, output, type, &input.value);
+                        }
+                    }
+                }
+            }
+            pxr::VtValue value;
+            if (!input.value && sample.attribute(attr, &value) && !value.IsEmpty()) {
+                input.value = vt_to_usd_shader_value(value, attr, sample, stage_dir);
+            }
+            if (input.connection || input.value) {
+                node.inputs.insert_or_assign(key, std::move(input));
+            } else if (rewired || attr.GetResolveInfo().ValueIsBlocked()) {
+                node.inputs.erase(key);
+            }
+            if (key == "file") {
+                const auto color_space = attr.GetColorSpace();
+                if (!color_space.IsEmpty()) {
+                    node.inputs["colorspace"] = UsdShaderInput{
+                        .value = color_space.GetString(), .connection = {}};
+                }
+            }
+        }
+    }
 }
 
 [[nodiscard]] bool extract_usd_shader_network(
@@ -3874,7 +3960,9 @@ struct MdlWrapperParsed {
     if ((!surf_out || !surf_out.HasConnectedSource()) &&
         (!vol_out || !vol_out.HasConnectedSource())) {
         // Fallback for referenced MaterialX (.mtlx) assets when OpenUSD lacks usdMtlx.
-        const auto check_asset_arc = [&](const std::string &asset, const pxr::SdfLayerHandle &layer) {
+        const auto check_asset_arc = [&](const std::string &asset,
+                                         const pxr::SdfLayerHandle &layer,
+                                         const pxr::SdfPath &target) {
             if (!to_lower_ascii(asset).ends_with(".mtlx")) return false;
             std::filesystem::path mp = io::image_path_from_utf8(asset);
             if (mp.is_relative()) {
@@ -3885,34 +3973,21 @@ struct MdlWrapperParsed {
             }
             mp = mp.lexically_normal();
             if (!std::filesystem::exists(mp)) return false;
-            return parse_mtlx_file(mp, mat.GetPrim().GetName().GetString(), net, unknown_shaders);
+            const auto name = target.IsEmpty() ? mat.GetPrim().GetName().GetString() : target.GetName();
+            return parse_mtlx_file(mp, name, net, unknown_shaders);
         };
         for (const auto &spec : mat.GetPrim().GetPrimStack()) {
-            const auto layer = spec->GetLayer();
-            for (const auto &ref : spec->GetReferenceList().GetAppliedItems()) {
-                if (check_asset_arc(ref.GetAssetPath(), layer)) {
-                    if (mesh_prim != nullptr) {
-                        read_mesh_overrides(sample, *mesh_prim, stage_dir, net, override_sig, profile,
-                            [&](const std::string &base, UsdShaderInput ov) {
-                                net.material_inputs.insert_or_assign(base, std::move(ov));
-                            });
+            const auto try_arcs = [&](const auto &arcs) {
+                for (const auto &arc : arcs.GetAppliedItems()) {
+                    if (check_asset_arc(arc.GetAssetPath(), spec->GetLayer(), arc.GetPrimPath())) {
+                        return true;
                     }
-                    return true;
                 }
-            }
-            for (const auto &pay : spec->GetPayloadList().GetAppliedItems()) {
-                if (check_asset_arc(pay.GetAssetPath(), layer)) {
-                    if (mesh_prim != nullptr) {
-                        read_mesh_overrides(sample, *mesh_prim, stage_dir, net, override_sig, profile,
-                            [&](const std::string &base, UsdShaderInput ov) {
-                                net.material_inputs.insert_or_assign(base, std::move(ov));
-                            });
-                    }
-                    return true;
-                }
-            }
+                return false;
+            };
+            if (try_arcs(spec->GetReferenceList()) || try_arcs(spec->GetPayloadList())) break;
         }
-        return false;
+        if (!net.surface_output) return false;
     }
 
     std::vector<pxr::UsdPrim> worklist;
@@ -3961,6 +4036,10 @@ struct MdlWrapperParsed {
         }
         net.material_inputs.insert_or_assign(in.GetBaseName().GetString(),
                                              std::move(uin));
+    }
+
+    if (net.surface_output) {
+        compose_mtlx_inputs(mat, sample, stage_dir, net, enqueue_source);
     }
 
     // Match authored mesh primvars to the material interface.
