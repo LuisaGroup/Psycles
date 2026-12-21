@@ -2286,7 +2286,7 @@ struct OocAccelCache::Impl {
         thrash_detected = true;
         const auto horizon =
             service_step + base_thrash_pin + (static_cast<std::uint64_t>(g) % 5ull);
-        entry.thrash_pin_until = std::max(entry.thrash_pin_until, horizon);
+        entry.thrash_pin_until = std::max<std::uint64_t>(entry.thrash_pin_until, horizon);
       }
     }
     if (thrash_detected) {
@@ -2297,7 +2297,7 @@ struct OocAccelCache::Impl {
             (demanded_now[g] || entry.last_used_step == service_step)) {
           const auto horizon =
               service_step + base_thrash_pin + (static_cast<std::uint64_t>(g) % 5ull);
-          entry.thrash_pin_until = std::max(entry.thrash_pin_until, horizon);
+          entry.thrash_pin_until = std::max<std::uint64_t>(entry.thrash_pin_until, horizon);
         }
       }
     }

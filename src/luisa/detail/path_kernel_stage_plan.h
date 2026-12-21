@@ -1,19 +1,19 @@
 #pragma once
 
 #include <psycles/luisa/device_execution.h>
-#include "path_kernel_direct_light_task.h"
+#include "../path_kernel_direct_light_task.h"
 #include "../nee_ris_tile_table.h"
-#include "path_kernel_scene_geometry_plan.h"
-#include "path_kernel_stage_policy.h"
-#include "path_kernel_volume_state.h"
-#include "path_tracer_camera.h"
-#include "path_tracer_environment.h"
-#include "path_tracer_geometry.h"
-#include "path_tracer_light_distribution.h"
-#include "path_tracer_light_tree.h"
-#include "path_tracer_lighting.h"
-#include "path_tracer_surfaces.h"
-#include "ray_spatial_order.h"
+#include "../path_kernel_scene_geometry_plan.h"
+#include "../path_kernel_stage_policy.h"
+#include "../path_kernel_volume_state.h"
+#include "../path_tracer_camera.h"
+#include "../path_tracer_environment.h"
+#include "../path_tracer_geometry.h"
+#include "../path_tracer_light_distribution.h"
+#include "../path_tracer_light_tree.h"
+#include "../path_tracer_lighting.h"
+#include "../path_tracer_surfaces.h"
+#include "../ray_spatial_order.h"
 
 #include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>
