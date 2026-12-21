@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -257,6 +259,43 @@ void test_native_packed_normal_oracle() {
           "Cycles packed-normal octahedral encoding changed");
 }
 
+void test_owned_attribute_packing() {
+  std::vector<GeometryAttributeInput> inputs{mesh_input(), hair_input()};
+  const auto original = build_geometry_attribute_table(inputs);
+  require(original.valid && !inputs[0].attributes.empty() &&
+              !inputs[1].attributes.empty(),
+          "borrowed attribute inputs were consumed");
+  const auto owned = build_geometry_attribute_table(std::move(inputs));
+  require(owned.valid && inputs[0].attributes.empty() &&
+              inputs[1].attributes.empty(),
+          "consumed attribute payloads retained during triangle packing");
+  const auto same = [](const auto &a, const auto &b) {
+    return a.size() == b.size() &&
+           (a.empty() || std::memcmp(a.data(), b.data(),
+                                     a.size() * sizeof(a[0])) == 0);
+  };
+  require(same(owned.geometries, original.geometries) &&
+              same(owned.attribute_map, original.attribute_map) &&
+              same(owned.attributes_float, original.attributes_float) &&
+              same(owned.attributes_float2, original.attributes_float2) &&
+              same(owned.attributes_float3, original.attributes_float3) &&
+              same(owned.attributes_float4, original.attributes_float4) &&
+              same(owned.attributes_uchar4, original.attributes_uchar4) &&
+              same(owned.attributes_normal, original.attributes_normal) &&
+              same(owned.tri_verts, original.tri_verts) &&
+              same(owned.curve_keys, original.curve_keys) &&
+              same(owned.points, original.points),
+          "owned attribute packing changed the geometry image");
+
+  std::vector<GeometryAttributeInput> invalid{mesh_input(), hair_input()};
+  invalid[1].attributes.push_back(invalid[1].attributes.front());
+  const auto expected = build_geometry_attribute_table(invalid);
+  const auto actual = build_geometry_attribute_table(std::move(invalid));
+  require(!expected.valid && !actual.valid &&
+              actual.diagnostic == expected.diagnostic,
+          "consuming inputs changed a later geometry diagnostic");
+}
+
 void test_invalid_type_states_are_rejected() {
   auto missing_radius = hair_input();
   missing_radius.attributes.erase(missing_radius.attributes.begin() + 1);
@@ -282,6 +321,7 @@ int main() {
   test_mesh_map_and_typed_arrays_match_cycles_algebra();
   test_hair_position_radius_and_curve_corrections_match_cycles();
   test_native_packed_normal_oracle();
+  test_owned_attribute_packing();
   test_invalid_type_states_are_rejected();
   std::cout << "Cycles SVM geometry attribute scene tests passed\n";
   return 0;

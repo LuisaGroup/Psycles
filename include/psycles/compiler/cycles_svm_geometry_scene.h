@@ -101,4 +101,9 @@ struct GeometryAttributeTableImage {
 [[nodiscard]] GeometryAttributeTableImage build_geometry_attribute_table(
     const std::vector<GeometryAttributeInput> &geometries);
 
+// Release each consumed prototype after packing it. This keeps scratch
+// attributes out of the peak working set of the following triangle build.
+[[nodiscard]] GeometryAttributeTableImage build_geometry_attribute_table(
+    std::vector<GeometryAttributeInput> &&geometries);
+
 } // namespace psycles::compiler::cycles_svm

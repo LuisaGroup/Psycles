@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace psycles::compiler::cycles_svm {
@@ -553,8 +554,8 @@ packed_normal pack_transformed_geometry_normal(
                                transformed.z * inverse_length});
 }
 
-GeometryAttributeTableImage build_geometry_attribute_table(
-    const std::vector<GeometryAttributeInput> &geometries) {
+template<typename Inputs>
+static GeometryAttributeTableImage build_attribute_table(Inputs &geometries) {
   GeometryAttributeTableImage result;
   result.geometries.reserve(geometries.size());
 
@@ -578,7 +579,7 @@ GeometryAttributeTableImage build_geometry_attribute_table(
     result.curve_keys.reserve(keys);
   }
 
-  for (const auto &geometry : geometries) {
+  for (auto &geometry : geometries) {
     std::string diagnostic;
     if ((geometry.kind == GeometryAttributeKind::mesh ||
          geometry.kind == GeometryAttributeKind::volume) &&
@@ -643,9 +644,25 @@ GeometryAttributeTableImage build_geometry_attribute_table(
         .position_offset =
             find_map_offset(result.attribute_map, begin, ATTR_STD_POSITION),
         .normal_offset = normal});
+
+    // Positions and radii can depend on another source on the same
+    // geometry. Drop the payloads only once every request is finalized.
+    if constexpr (!std::is_const_v<Inputs>) {
+      geometry.attributes.clear();
+    }
   }
   result.valid = true;
   return result;
+}
+
+GeometryAttributeTableImage build_geometry_attribute_table(
+    const std::vector<GeometryAttributeInput> &geometries) {
+  return build_attribute_table(geometries);
+}
+
+GeometryAttributeTableImage build_geometry_attribute_table(
+    std::vector<GeometryAttributeInput> &&geometries) {
+  return build_attribute_table(geometries);
 }
 
 } // namespace psycles::compiler::cycles_svm

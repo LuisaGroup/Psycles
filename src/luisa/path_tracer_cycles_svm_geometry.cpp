@@ -1536,7 +1536,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   const auto *fast_env = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
   const bool fast = fast_env && std::string_view{fast_env} == "1";
   const auto attr_begin = Clock::now();
-  result.attributes = build_geometry_attribute_table(inputs);
+  result.attributes = build_geometry_attribute_table(std::move(inputs));
   if (!result.attributes.valid) {
     return reject(result.attributes.diagnostic);
   }
