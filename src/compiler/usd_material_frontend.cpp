@@ -530,15 +530,19 @@ public:
     [[nodiscard]] std::optional<ImageId> resolve_image(
         std::string_view asset_path,
         ImageColorSpace color_space,
-        std::string_view node_name) {
+        std::string_view node_name,
+        std::optional<Vec4f> missing_tile = std::nullopt) {
         if (asset_path.empty()) {
             add_error("Image node '" + std::string{node_name} +
                           "' has empty file path",
                       std::string{node_name}, "file");
             return std::nullopt;
         }
-        if (image_resolver) {
-            auto id = image_resolver(asset_path, color_space);
+        const bool resolve_tiled = missing_tile && options.resolve_uv_texture &&
+                                   asset_path.find("<UDIM>") != std::string_view::npos;
+        if (resolve_tiled || image_resolver) {
+            auto id = resolve_tiled ? options.resolve_uv_texture(asset_path, color_space, *missing_tile)
+                                    : image_resolver(asset_path, color_space);
             if (!id || !id->valid()) {
                 add_error("Failed to resolve shader image asset '" +
                               std::string{asset_path} + "'",
@@ -895,7 +899,10 @@ public:
             if (hint == "srgb") cs = ImageColorSpace::srgb;
             else if (hint == "raw" || hint == "linear") cs = ImageColorSpace::data;
         }
-        const auto img_id = resolve_image(path, cs, node.name + "_" + std::string{param});
+        // MDL 1.10 section 20.3 selects the UV tile before filtering. Holes in
+        // a valid tile set return zero, even with wrap_repeat.
+        const auto img_id = resolve_image(
+            path, cs, node.name + "_" + std::string{param}, Vec4f{0.f, 0.f, 0.f, 0.f});
         if (!img_id || !img_id->valid()) return std::nullopt;
         const auto tex = graph.add_node(
             node_type::image_texture, unique_name(node.name + "_" + std::string{param}));

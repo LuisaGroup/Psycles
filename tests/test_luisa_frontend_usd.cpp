@@ -2641,6 +2641,12 @@ def Xform "Stage" {
         const auto &image = session.snapshot().images.at(psycles::contract::ImageId{tex});
         expect(std::get<std::string>(map->properties.at("ColorSpace").value) == "Non-Color" &&
                    image.udim.has_value() == inherit, "preset UDIM or connected USD asset was ignored");
+        if (inherit) {
+            const auto &missing = image.udim->missing_value;
+            expect(missing && missing->x == 0.f && missing->y == 0.f &&
+                       missing->z == 0.f && missing->w == 0.f,
+                   "missing MDL UV tiles must return zero in every channel");
+        }
         const auto &metal = pbr->inputs.at("Metallic");
         expect(metal.source.has_value() == inherit, "MDL metallic map or explicit zero influence lost");
         if (!inherit) {

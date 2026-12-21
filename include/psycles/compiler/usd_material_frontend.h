@@ -74,8 +74,8 @@ struct UsdMaterialLowerOptions {
     // Path tracing evaluates geometric visibility. Enable only to reproduce
     // baked diffuseColor * occlusion in assets that deliberately rely on it.
     bool multiply_baked_occlusion{false};
-    // UsdUVTexture can define a per-node fallback for holes in a tiled
-    // asset. Other shader families keep using the ordinary image resolver.
+    // Optional resolver for shader-defined missing tiles. UsdUVTexture
+    // supplies its fallback input, and MDL texture lookups supply zero.
     std::function<std::optional<contract::ImageId>(
         std::string_view, contract::ImageColorSpace, Vec4f)> resolve_uv_texture;
 };
