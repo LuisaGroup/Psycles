@@ -1386,6 +1386,127 @@ def Xform "Stage" {
                "strict mode must reject missing UsdUVTexture");
     }
 
+    // A typed blank implementation must not erase valid sibling inputs.
+    {
+        const auto path = dir / "preview_empty_implementation.usda";
+        std::ofstream{path} << R"(#usda 1.0
+def Camera "Eye" {}
+def Material "Partial" {
+    token outputs:surface.connect = </Partial/Surface.outputs:surface>
+    def Shader "Empty" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @@
+        float outputs:result
+        normal3f outputs:n
+    }
+    def Shader "Surface" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.21, 0.34, 0.81)
+        float inputs:metallic = 0.25
+        float inputs:metallic.connect = </Partial/Empty.outputs:result>
+        normal3f inputs:normal.connect = </Partial/Empty.outputs:n>
+        token outputs:surface
+    }
+}
+def Mesh "Panel" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+    rel material:binding = </Partial>
+}
+)";
+        UsdSceneSession regular, strict;
+        const auto result = regular.load_usd_file(path, {.strict = false});
+        const auto id = regular.find_material("/Partial");
+        expect(result.ok && id.has_value(), "empty optional input replaced the whole material");
+        bool kept = false;
+        for (const auto &n : regular.snapshot().materials.at(*id).shader.nodes()) {
+            if (n.type != psycles::compiler::node_type::principled_bsdf) continue;
+            const auto c = std::get<psycles::Vec3f>(n.inputs.at("BaseColor").value->value);
+            const auto m = std::get<float>(n.inputs.at("Metallic").value->value);
+            kept = std::abs(c.z - .81f) < 1e-5f && std::abs(m - .25f) < 1e-5f;
+        }
+        expect(kept, "failed to preserve color or authored fallback input");
+        expect(std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
+                             [](const auto &s) { return s.find("empty sourceAsset") != std::string::npos; }) == 2,
+               "unimplemented PreviewSurface sources went unreported");
+        expect(!strict.load_usd_file(path, {.strict = true}).ok,
+               "strict mode must still reject empty shader implementations");
+        std::cout << "[PASS] optional USD input recovery and strict rejection\n";
+    }
+
+    // Unbound export swatches and varying display primvars. Two equal
+    // cages using the same shader must retain their distinct corner data.
+    {
+        const auto path = dir / "unbound_display_mesh.usda";
+        std::ofstream stream{path};
+        stream << R"(#usda 1.0
+def Camera "Eye" {}
+def Mesh "Swatch" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]
+    uniform token subdivisionScheme = "none"
+    color3f[] primvars:displayColor = [(1,0,0), (0.25,0.5,0.125)] (interpolation="vertex")
+    int[] primvars:displayColor:indices = [1,1,1]
+    float[] primvars:displayOpacity = [0.625] (interpolation="constant")
+}
+)";
+        for (const auto *name : {"First", "Second"}) {
+            stream << "def Mesh \"" << name << R"(" {
+    int[] faceVertexCounts = [3, 3]
+    int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+    point3f[] points = [(0,0,0), (1,0,0), (1,1,0), (0,1,0)]
+    uniform token subdivisionScheme = "none"
+    color3f[] primvars:displayColor = [(1,0,0), (0,1,0)] (interpolation="uniform")
+    int[] primvars:displayColor:indices = )" << (name[0] == 'F' ? "[0,1]" : "[1,0]") << R"(
+    float[] primvars:displayOpacity = [0.25, 0.75] (interpolation="faceVarying")
+    int[] primvars:displayOpacity:indices = [0,0,0,1,1,1]
+}
+)";
+        }
+        stream.close();
+        UsdSceneSession scene;
+        const auto loaded = scene.load_usd_file(path, {.merge_static_meshes = false,
+                                                      .share_identical_meshes = true});
+        expect(loaded.ok, "display swatch fixture did not load");
+        const auto &snap = scene.snapshot();
+        const auto &mesh = [&](const char *name) -> const TriangleMeshDesc & {
+            const auto iid = scene.find_instance(name);
+            expect(iid.has_value(), "display swatch placement missing");
+            return snap.geometries.at(snap.instances.at(*iid).geometry);
+        };
+        const auto &shader = snap.materials.at(mesh("/Swatch").material_slots[0]).shader;
+        const auto &inputs = shader.nodes().front().inputs;
+        const auto rgb = std::get<psycles::Vec3f>(inputs.at("BaseColor").value->value);
+        expect(rgb.x == .25f && rgb.y == .5f && rgb.z == .125f &&
+                   std::get<float>(inputs.at("Alpha").value->value) == .625f,
+               "indexed mesh swatch or opacity lost");
+        const auto &first = mesh("/First").color_attributes.at("displayColor").values;
+        const auto &second = mesh("/Second").color_attributes.at("displayColor").values;
+        expect(first.size() == 6u && second.size() == 6u &&
+                   first[0].x == 1.f && first[3].y == 1.f &&
+                   second[0].y == 1.f && second[3].x == 1.f &&
+                   first[0].w == .25f && second[3].w == .75f,
+               "mesh sharing aliased display primvars or dropped opacity");
+        UsdSceneSession merged;
+        expect(merged.load_usd_file(path, {.merge_static_meshes = true,
+                                          .share_identical_meshes = false}).ok,
+               "failed to merge display-color mesh");
+        std::size_t colored = 0;
+        for (const auto &[id, g] : merged.snapshot().geometries) {
+            if (const auto it = g.color_attributes.find("displayColor"); it != g.color_attributes.end()) {
+                expect(it->second.values.size() == g.triangles.size() * 3u,
+                       "merged display-color attribute lost alignment");
+                for (const auto &v : it->second.values) {
+                    if (v.w == .25f || v.w == .75f) ++colored;
+                }
+            }
+        }
+        expect(colored == 12u, "merge dropped varying display color");
+        std::cout << "[PASS] unbound mesh displayColor and displayOpacity\n";
+    }
+
     // 3. Default merge_static_meshes=true + share_identical_meshes=true shares duplicate cages and merges singletons.
     const auto mixed_path = dir / "pre_subdiv_merge_mixed.usda";
     {

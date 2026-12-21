@@ -472,6 +472,31 @@ struct UsdLoadProfile {
     return {cr.x / len, cr.y / len, cr.z / len};
 }
 
+// Only unbound Gprims consume these display primvars. When one source in
+// a merge has a color layer the destination needs one value per corner,
+// including earlier faces that do not read it.
+constexpr const char *display_layer = "displayColor";
+constexpr Vec4f default_display{0.5f, 0.5f, 0.5f, 1.f};
+
+void append_display_colors(TriangleMeshDesc &dst, const TriangleMeshDesc &src, bool flip = false) {
+    const auto it = src.color_attributes.find(display_layer);
+    if (it == src.color_attributes.end() && !dst.color_attributes.contains(display_layer)) return;
+    auto &layer = dst.color_attributes[display_layer];
+    layer.domain = MeshAttributeDomain::corner;
+    auto &out = layer.values;
+    const auto first = dst.triangles.size() * 3u;
+    out.resize(first, default_display);
+    if (it == src.color_attributes.end()) {
+        out.resize(first + src.triangles.size() * 3u, default_display);
+        return;
+    }
+    const auto &values = it->second.values;
+    out.insert(out.end(), values.begin(), values.end());
+    if (flip) {
+        for (auto i = first; i < out.size(); i += 3u) std::swap(out[i+1u], out[i+2u]);
+    }
+}
+
 void append_transformed_mesh(
     const contract::TriangleMeshDesc &src,
     const Mat4f &xf,
@@ -503,6 +528,7 @@ void append_transformed_mesh(
     }
 
     const bool flip = mat3_determinant_mat4(xf) < 0.0f;
+    append_display_colors(dst, src, flip);
     const std::array<float, 9u> nmat = normal_matrix_3x3(xf);
 
     std::vector<std::uint32_t> local_slot_map;
@@ -3509,6 +3535,41 @@ struct MdlWrapperParsed {
     return true;
 }
 
+// Some exporters leave a typed output wired to an explicitly empty
+// implementation. This is different from an unsupported, real shader.
+// In permissive mode, recover only the affected PreviewSurface inputs.
+// Keep authored values on those inputs, and preserve every other edge.
+[[nodiscard]] bool recover_empty_preview_inputs(
+    UsdShaderNetwork &net,
+    const pxr::UsdStageRefPtr &stage,
+    const UsdSample &sample,
+    std::vector<std::string> &diagnostics) {
+    static const pxr::TfToken asset_token{"info:sourceAsset"};
+    static const pxr::TfToken implementation{"sourceAsset"};
+    bool recovered = false;
+    for (auto &node : net.nodes) {
+        if (node.shader_id != "UsdPreviewSurface") continue;
+        for (auto &[socket, input] : node.inputs) {
+            if (!input.connection) continue;
+            const auto &name = input.connection->node;
+            if (name.empty() || name.front() != '/' || net.find_node(name)) continue;
+            const pxr::UsdShadeShader shader{stage->GetPrimAtPath(pxr::SdfPath{name})};
+            if (!shader || shader.GetImplementationSource() != implementation) continue;
+            const auto attr = shader.GetPrim().GetAttribute(asset_token);
+            pxr::SdfAssetPath asset;
+            if (!attr || !attr.HasAuthoredValueOpinion() ||
+                !sample.attribute(attr, &asset) || !asset.GetAssetPath().empty()) continue;
+            diagnostics.emplace_back(
+                "Material '" + net.material_name + "': empty sourceAsset at '" +
+                name + "' for " + socket +
+                (input.value ? ", using the authored input value" : ", using the socket default"));
+            input.connection.reset();
+            recovered = true;
+        }
+    }
+    return recovered;
+}
+
 [[nodiscard]] bool extract_usd_shader_network(
     const UsdSample &sample,
     const pxr::UsdShadeMaterial &mat,
@@ -4890,38 +4951,103 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         profile.material.elapsed += elapsed;
     };
 
-    // UsdGeomGprim display color is a fallback, not a layer on a bound shader.
-    // An indexed or vertex color set may still describe a single swatch.
-    // Only fold a set after proving that every addressed value is identical.
-    auto curve_display_material = [&](const pxr::UsdPrim &prim) -> contract::MaterialId {
-        const pxr::UsdGeomPrimvarsAPI api{prim};
-        PbrMaterialParams pbr;
-        pbr.name = "UsdCurveDisplayColor";
-        pbr.base_color = {0.5f, 0.5f, 0.5f};
-        bool authored = false;
-        auto read_constant = [&]<typename T>(const char *name, T &value) {
-            const auto attr = api.FindPrimvarWithInheritance(pxr::TfToken{name});
-            if (!attr || !attr.HasValue()) { return; }
-            pxr::VtArray<T> values;
-            if (attr.GetElementSize() != 1 || !sample.flattened(attr, &values) || values.empty() ||
-                !std::all_of(values.cbegin(), values.cend(),
-                             [&](const auto &v) { return v == values.cdata()[0]; })) {
-                out.diagnostics.emplace_back(prim.GetPath().GetString() +
-                    " cannot fold nonconstant or invalid primvars:" + name + " on unbound curves");
-                return;
+    // Keep displayColor and displayOpacity separate until a corner is
+    // requested. They can have different indices or interpolation modes.
+    enum class DisplayDomain { constant, face, point, corner };
+    struct DisplayData {
+        pxr::VtArray<pxr::GfVec3f> color;
+        pxr::VtArray<float> opacity;
+        DisplayDomain rgb_domain{}, alpha_domain{};
+        bool operator==(const DisplayData &) const = default;
+
+        static std::size_t index(DisplayDomain d, std::size_t face, std::size_t point,
+                                 std::size_t corner) noexcept {
+            switch (d) {
+                case DisplayDomain::face: return face;
+                case DisplayDomain::point: return point;
+                case DisplayDomain::corner: return corner;
+                default: return 0u;
             }
-            value = values.cdata()[0];
-            authored = true;
-        };
-        pxr::GfVec3f rgb{0.5f};
-        read_constant("displayColor", rgb);
-        read_constant("displayOpacity", pbr.alpha);
-        if (!authored || !std::isfinite(rgb[0]) || !std::isfinite(rgb[1]) ||
-            !std::isfinite(rgb[2]) || !std::isfinite(pbr.alpha)) {
-            return default_mat_id;
         }
-        pbr.base_color = {rgb[0], rgb[1], rgb[2]};
+        Vec4f get(std::size_t face, std::size_t point, std::size_t corner) const {
+            const auto c = index(rgb_domain, face, point, corner);
+            const auto a = index(alpha_domain, face, point, corner);
+            auto v = default_display;
+            if (c < color.size()) {
+                v.x = color[c][0]; v.y = color[c][1]; v.z = color[c][2];
+            }
+            if (a < opacity.size()) v.w = opacity[a];
+            return v;
+        }
+    };
+    std::map<pxr::SdfPath, DisplayData> display_data;
+    const auto find_display = [&](const pxr::UsdPrim &prim) -> const DisplayData * {
+        if (display_data.empty()) return nullptr;
+        const auto it = display_data.find(prim.GetPath());
+        return it == display_data.end() ? nullptr : &it->second;
+    };
+    // A composed material always wins. Only fold a primvar when every
+    // addressed element is the same, including for indexed swatches.
+    auto unbound_display_material = [&](const pxr::UsdPrim &prim) -> contract::MaterialId {
+        const bool mesh = prim.IsA<pxr::UsdGeomMesh>();
+        if (!mesh && !prim.IsA<pxr::UsdGeomCurves>()) return default_mat_id;
+        const pxr::UsdGeomPrimvarsAPI api{prim};
+        DisplayData data;
+        auto read = [&](const char *name, auto &values, DisplayDomain &domain) {
+            const auto attr = api.FindPrimvarWithInheritance(pxr::TfToken{name});
+            if (!attr || !attr.HasValue()) return;
+            if (attr.GetElementSize() == 1 && sample.flattened(attr, &values) && !values.empty()) {
+                const auto finite = [](const auto &v) {
+                    if constexpr (std::is_arithmetic_v<std::decay_t<decltype(v)>>) {
+                        return std::isfinite(v);
+                    } else {
+                        return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+                    }
+                };
+                if (std::all_of(values.cbegin(), values.cend(), finite)) {
+                    if (std::all_of(values.cbegin(), values.cend(),
+                                    [&](const auto &v) { return v == values.cdata()[0]; })) {
+                        return;
+                    }
+                    const auto t = attr.GetInterpolation();
+                    if (mesh && t == pxr::UsdGeomTokens->uniform) {
+                        domain = DisplayDomain::face;
+                        return;
+                    }
+                    if (mesh && (t == pxr::UsdGeomTokens->vertex || t == pxr::UsdGeomTokens->varying)) {
+                        domain = DisplayDomain::point;
+                        return;
+                    }
+                    if (mesh && t == pxr::UsdGeomTokens->faceVarying) {
+                        domain = DisplayDomain::corner;
+                        return;
+                    }
+                }
+            }
+            values.clear();
+            out.diagnostics.emplace_back(prim.GetPath().GetString() +
+                " cannot use invalid or unsupported primvars:" + name + " on unbound geometry");
+        };
+        read("displayColor", data.color, data.rgb_domain);
+        read("displayOpacity", data.opacity, data.alpha_domain);
+        if (data.color.empty() && data.opacity.empty()) return default_mat_id;
+        const auto rgba = data.get(0, 0, 0);
+        PbrMaterialParams pbr;
+        pbr.name = mesh ? "UsdMeshDisplayColor" : "UsdCurveDisplayColor";
+        const bool varying_rgb = data.rgb_domain != DisplayDomain::constant;
+        const bool varying_alpha = data.alpha_domain != DisplayDomain::constant;
+        pbr.base_color = varying_rgb ? Vec3f{.5f, .5f, .5f} : Vec3f{rgba.x, rgba.y, rgba.z};
+        pbr.alpha = varying_alpha ? 1.f : rgba.w;
         auto material = dmb.build_pbr(pbr);
+        if (varying_rgb || varying_alpha) {
+            auto &g = material.shader;
+            const auto id = g.root(ShaderDomain::surface)->node;
+            const auto vc = g.add_node(node_type::vertex_color, "Display");
+            static_cast<void>(g.set_property(vc, "Layer Name", SocketValue::string(display_layer)));
+            if (varying_rgb) static_cast<void>(g.connect({vc, "Color"}, id, "BaseColor"));
+            if (varying_alpha) static_cast<void>(g.connect({vc, "Alpha"}, id, "Alpha"));
+            display_data.insert_or_assign(prim.GetPath(), std::move(data));
+        }
         const auto signature = canonical_material_signature(material);
         if (const auto it = lowered_material_cache.find(signature);
             it != lowered_material_cache.end()) { return it->second; }
@@ -4955,7 +5081,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     "Strict mode rejected unbound material fallback at '" +
                     target_prim.GetPath().GetString() + "'");
             }
-            return {prim.IsA<pxr::UsdGeomCurves>() ? curve_display_material(prim) : default_mat_id, {}};
+            return {unbound_display_material(prim), {}};
         }
         const std::string mat_path = bound.GetPrim().GetPath().GetString();
         UsdShaderNetwork local_net;
@@ -5035,7 +5161,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }};
         auto res = [&] {
             const auto lowering_timer = profile.measure(profile.lowering);
-            return usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
+            auto result = usd_mat_fe.lower(net, resolve_image_asset, lower_opts);
+            if (!result.ok() && !options.strict) {
+                auto recovered = net;
+                if (recover_empty_preview_inputs(recovered, stage, sample, out.diagnostics)) {
+                    return usd_mat_fe.lower(recovered, resolve_image_asset, lower_opts);
+                }
+            }
+            return result;
         }();
         if (!options.dump_material_substr.empty()) {
             const std::string ppath = prim.GetPath().GetString();
@@ -5585,6 +5718,25 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             (eff_subdiv_level > 0 || mesh_has_disp ||
              (!options.flat_cage && !has_authored_normals && has_authored_creases_or_corners));
 
+        const auto *display = find_display(mesh_prim.GetPrim());
+        MeshAttribute<Vec4f> *display_out = nullptr;
+        if (display) {
+            display_out = &dst_mesh.color_attributes[display_layer];
+            display_out->domain = MeshAttributeDomain::corner;
+            auto &messages = report ? report->diagnostics : out.diagnostics;
+            const auto validate = [&](DisplayDomain d, std::size_t count, const char *name) {
+                if (d == DisplayDomain::constant) return;
+                const auto expected = d == DisplayDomain::face ? n_faces :
+                                      d == DisplayDomain::point ? points.size() : indices.size();
+                if (count != expected || ((use_catmull_clark || adaptive) && d != DisplayDomain::face)) {
+                    messages.emplace_back(mesh_prim.GetPath().GetString() +
+                        " invalid domain size or unsupported subdivided primvars:" + name);
+                }
+            };
+            validate(display->rgb_domain, display->color.size(), "displayColor");
+            validate(display->alpha_domain, display->opacity.size(), "displayOpacity");
+        }
+
         // Keep one slot per subset until instance overrides are resolved. Two
         // identical bindings on the first placement may differ on the next.
         dst_mesh.material_slots.push_back(mat_id);
@@ -5834,6 +5986,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                             base_vertex + i0, base_vertex + i1, base_vertex + i2});
                         dst_mesh.triangle_material_slots.push_back(
                             face_slots.empty() ? 0u : face_slots[cc_out.face_source_indices[f]]);
+                        if (display_out) {
+                            const auto face = cc_out.face_source_indices[f];
+                            const auto absent = std::numeric_limits<std::size_t>::max();
+                            display_out->values.insert(display_out->values.end(), 3u,
+                                                           display->get(face, absent, absent));
+                        }
                         dst_mesh.triangle_smooth.push_back(
                             use_cc_normals ? is_smooth : 0u);
                         const std::uint32_t sub_tri =
@@ -6020,6 +6178,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     const std::uint32_t vi2 = base_vertex + static_cast<std::uint32_t>(i2);
                     dst_mesh.triangles.push_back({vi0, vi1, vi2});
                     dst_mesh.triangle_material_slots.push_back(face_slots.empty() ? 0u : face_slots[f]);
+                    if (display_out) {
+                        auto &colors = display_out->values;
+                        colors.push_back(display->get(f, i0, corner_cursor));
+                        colors.push_back(display->get(f, i1, c1));
+                        colors.push_back(display->get(f, i2, c2));
+                    }
 
                     const std::uint32_t sub_tri =
                         (vc == 4u && k == 2u) ? 1u : 0u;
@@ -6140,6 +6304,12 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             chunk.normals.domain = src.normals.domain;
             chunk.uv.domain = src.uv.domain;
             chunk.ptex_uv.domain = src.ptex_uv.domain;
+            if (const auto it = src.color_attributes.find(display_layer); it != src.color_attributes.end()) {
+                auto &dst = chunk.color_attributes[display_layer];
+                dst.domain = MeshAttributeDomain::corner;
+                dst.values.assign(it->second.values.begin() + static_cast<std::ptrdiff_t>(t0 * 3u),
+                                  it->second.values.begin() + static_cast<std::ptrdiff_t>(t1 * 3u));
+            }
             chunk.triangles.reserve(c_tris);
             chunk.positions.reserve(std::min(n_pts, c_tris * 2u));
             rev_verts.clear();
@@ -6342,6 +6512,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
 
+        append_display_colors(b.mesh, local_mesh);
         profile.reserve_merge(b.mesh.triangles, ntris);
         for (const auto &tri : local_mesh.triangles) {
             b.mesh.triangles.push_back({v_off + tri[0], v_off + tri[1], v_off + tri[2]});
@@ -6485,6 +6656,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             b.mesh.positions.end(),
             local_mesh.positions.begin(),
             local_mesh.positions.end());
+        append_display_colors(b.mesh, local_mesh);
         profile.reserve_merge(b.mesh.triangles, ntris);
         for (const auto &tri : local_mesh.triangles) {
             b.mesh.triangles.push_back(
@@ -6625,6 +6797,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     };
 
     struct RawCageKey {
+        const DisplayData *display{};
         pxr::VtArray<pxr::GfVec3f> points;
         pxr::VtArray<int> counts;
         pxr::VtArray<int> indices;
@@ -6687,6 +6860,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                (a.cdata() == b.cdata() || std::equal(a.cbegin(), a.cend(), b.cbegin()));
     };
     auto raw_cage_equal = [&](const RawCageKey &a, const RawCageKey &b) {
+        if (a.display != b.display &&
+            (!a.display || !b.display || *a.display != *b.display)) return false;
         if (a.mat_id != b.mat_id || a.is_left_handed != b.is_left_handed ||
             a.subdiv_scheme != b.subdiv_scheme || a.normals_interp != b.normals_interp ||
             a.st_interp != b.st_interp || a.has_ptex_offsets != b.has_ptex_offsets ||
@@ -6855,6 +7030,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 mesh_schema.GetCreaseIndicesAttr().HasAuthoredValue() ||
                 mesh_schema.GetCornerIndicesAttr().HasAuthoredValue();
         }
+        key.display = find_display(mesh_schema.GetPrim());
         key.mat_id = mat_id;
         if (!bindings.empty()) {
             key.subset_family = pxr::UsdShadeMaterialBindingAPI(mesh_schema.GetPrim())
@@ -8651,6 +8827,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         merged.positions.push_back(pos);
                     }
                     const std::size_t ntris = cm.mesh.triangles.size();
+                    append_display_colors(merged, cm.mesh);
                     profile.reserve_merge(merged.triangles, ntris);
                     for (const auto &tri : cm.mesh.triangles) {
                         merged.triangles.push_back(
