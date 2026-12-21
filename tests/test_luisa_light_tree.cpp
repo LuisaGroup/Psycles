@@ -344,6 +344,44 @@ constexpr std::uint32_t sample_count = 8192u;
                   << sampling.diagnostic << '\n';
         return false;
     }
+    auto &panel = snapshot.lights.at(LightId{1u});
+    panel.type = LightType::area;
+    panel.size = 2.f;
+    panel.two_sided = true;
+    snapshot.lights.at(LightId{2u}).two_sided = true; // A portal is never an emitter.
+    const auto pair = AnalyticLightSceneComponent{}.build(snapshot, scene);
+    if (!pair.ok() || pair.regular_count != 2u || pair.portal_count != 1u ||
+        pair.regular_light_ids.size() != 2u ||
+        pair.regular_light_ids[0] != LightId{1u} || pair.regular_light_ids[1] != LightId{1u} ||
+        pair.regular_shader_emission_estimates.size() != 2u) {
+        std::cerr << "two-sided population lost its logical light identity\n";
+        return false;
+    }
+    const auto &front = pair.device_lights[0];
+    const auto &back = pair.device_lights[1];
+    if (front.cycles_object_index != 11u || back.cycles_object_index != 11u ||
+        front.axis_z.z != -back.axis_z.z || front.axis_z.z == 0.f ||
+        front.axis_x.x != back.axis_x.x || front.axis_y.y != back.axis_y.y ||
+        front.power != panel.power || back.power != panel.power) {
+        std::cerr << "two-sided face orientation, UVs or power changed\n";
+        return false;
+    }
+    const auto paired_sampling = build_light_sampling_scene_upload(
+        snapshot, scene, std::span<const GeometryUpload>{}, pair.regular_lights(),
+        pair.regular_light_ids, pair.regular_shader_emission_estimates,
+        std::span<const EmissiveTriangleGpu>{}, std::span<const float>{}, false);
+    if (!paired_sampling.ok() || paired_sampling.tree_emitters.size() != 2u ||
+        paired_sampling.distribution_count != 2u) {
+        std::cerr << "two-sided sampling population mismatch\n";
+        return false;
+    }
+    panel.photon_only = true;
+    const auto photons = AnalyticLightSceneComponent{}.build(snapshot, scene);
+    if (!photons.ok() || photons.regular_count != 0u || photons.photon_only_count != 2u ||
+        photons.portal_count != 1u || !photons.regular_light_ids.empty()) {
+        std::cerr << "photon-only faces leaked into direct lighting\n";
+        return false;
+    }
     return true;
 }
 

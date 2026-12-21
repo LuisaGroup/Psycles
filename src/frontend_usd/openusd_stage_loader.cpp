@@ -1660,6 +1660,29 @@ struct RetainedOpenUsdStage {
     std::vector<AnimatedLightEntry> animated_lights;
 };
 
+// Only authored light options participate. A renderer schema fallback
+// must not change the stage's default camera visibility or sidedness.
+[[nodiscard]] std::optional<bool> light_bool_opinion(
+    const UsdSample &sample, const pxr::UsdPrim &prim,
+    const pxr::TfToken &input, const pxr::TfToken &legacy) {
+    for (const auto &name : {input, legacy}) {
+        const auto attr = prim.GetAttribute(name);
+        bool value{};
+        if (attr && attr.HasAuthoredValue() && attr.GetTypeName() == pxr::SdfValueTypeNames->Bool &&
+            sample.attribute(attr, &value)) {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<bool> render_light_geometry(
+    const UsdSample &sample, const pxr::UsdPrim &prim) {
+    static const pxr::TfToken input("inputs:karma:light:renderlightgeo");
+    static const pxr::TfToken legacy("karma:light:renderlightgeo");
+    return light_bool_opinion(sample, prim, input, legacy);
+}
+
 [[nodiscard]] std::optional<contract::LightDesc> evaluate_usd_analytic_light(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
@@ -1693,9 +1716,12 @@ struct RetainedOpenUsdStage {
     light.power = intensity * std::exp2(exposure);
     light.normalize = normalize;
     const auto opinions = ray_visibility.resolve(sample, prim);
-    bool primary_default = true;
-    if (!prim.IsA<pxr::UsdLuxDistantLight>()) {
-        primary_default = options.default_light_camera_visibility;
+    // Ray-specific primvars take precedence, then visibleInPrimaryRay.
+    // Rendering the emitter has no bearing on direct illumination or linking.
+    const bool distant = prim.IsA<pxr::UsdLuxDistantLight>();
+    bool primary_default = render_light_geometry(sample, prim).value_or(
+        distant || options.default_light_camera_visibility);
+    if (!distant) {
         static const pxr::TfToken visible_token("visibleInPrimaryRay");
         const auto attr = prim.GetAttribute(visible_token);
         bool visible = false;
@@ -1720,6 +1746,11 @@ struct RetainedOpenUsdStage {
     const bool is_disk = prim.IsA<pxr::UsdLuxDiskLight>();
     const bool is_rect = prim.IsA<pxr::UsdLuxRectLight>();
     const bool is_sphere = prim.IsA<pxr::UsdLuxSphereLight>();
+    if (is_disk || is_rect) {
+        static const pxr::TfToken input("inputs:karma:light:singlesided");
+        static const pxr::TfToken legacy("karma:light:singlesided");
+        light.two_sided = !light_bool_opinion(sample, prim, input, legacy).value_or(true);
+    }
     if (is_disk || is_rect || is_sphere) {
         float half_deg = 90.0f;
         float softness = 0.0f;
@@ -1833,6 +1864,7 @@ struct RetainedOpenUsdStage {
            a.spot_angle == b.spot_angle &&
            a.spot_smooth == b.spot_smooth &&
            a.angular_cone == b.angular_cone &&
+           a.two_sided == b.two_sided &&
            a.is_sphere == b.is_sphere &&
            a.ellipse == b.ellipse &&
            a.cast_shadow == b.cast_shadow &&
@@ -7734,8 +7766,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             rec.is_srgb = is_srgb;
             rec.rotation_rad = euler;
             const auto rays = ray_visibility.resolve(sample, prim);
-            rec.cam_vis = rays.primary;
-            rec.lighting.visibility_mask = rays.resolved();
+            rec.cam_vis = rays.primary ? rays.primary : render_light_geometry(sample, prim);
+            rec.lighting.visibility_mask = rays.resolved(rec.camera_visible());
             sample.attribute(dome.GetDiffuseAttr(), &rec.lighting.diffuse);
             sample.attribute(dome.GetSpecularAttr(), &rec.lighting.specular);
             if (const auto shadow = prim.GetAttribute(pxr::TfToken("inputs:shadow:enable"))) {

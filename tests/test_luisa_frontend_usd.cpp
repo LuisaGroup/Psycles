@@ -1210,11 +1210,14 @@ def Xform "Stage" {
         float focusDistance = 4
     }
     def DistantLight "WarmSun" {
+        bool karma:light:renderlightgeo = 0
         color3f inputs:color = (1, 1, 1)
         bool enableColorTemperature = 1
         float colorTemperature = 3200
     }
     def DiskLight "KeySpot" (prepend apiSchemas = ["ShapingAPI"]) {
+        bool karma:light:renderlightgeo = 1
+        bool karma:light:singlesided = 1
         float inputs:radius = 0.5
         float inputs:intensity = 10
         bool inputs:normalize = 1
@@ -1222,11 +1225,17 @@ def Xform "Stage" {
         float shaping:cone:softness = 0.5
     }
     def RectLight "SoftBox" (prepend apiSchemas = ["ShapingAPI"]) {
+        bool karma:light:singlesided = 0
+        bool karma:light:renderlightgeo = 1
+        bool primvars:glimpse:visibility:primary = 0
         float inputs:shaping:cone:angle = 45
         float inputs:shaping:cone:softness = 0
         float inputs:intensity = 1
     }
     def SphereLight "PlainSphere" {
+        bool karma:light:singlesided = 0
+        bool inputs:karma:light:renderlightgeo = 0
+        bool visibleInPrimaryRay = 1
         float inputs:intensity = 1
     }
     def SphereLight "Hemisphere" (prepend apiSchemas = ["ShapingAPI"]) {
@@ -1296,6 +1305,15 @@ def Xform "Stage" {
                std::abs(snap.lights.at(*hemi).spot_angle - 3.14159265f) < 1.e-5f &&
                snap.lights.at(*hemi).spot_smooth == 0.f,
            "an explicit hemisphere must differ from an unrestricted sphere");
+    constexpr auto cam_bit = psycles::contract::visibility_bit(psycles::contract::RayVisibility::camera);
+    expect(sun_id && spot_id && rect_id && plain &&
+               !(snap.lights.at(*sun_id).visibility_mask & cam_bit) &&
+               (snap.lights.at(*spot_id).visibility_mask & cam_bit) &&
+               !snap.lights.at(*spot_id).two_sided && snap.lights.at(*rect_id).two_sided &&
+               !(snap.lights.at(*rect_id).visibility_mask & cam_bit) &&
+               snap.lights.at(*rect_id).power > 0.f &&
+               !snap.lights.at(*plain).two_sided && (snap.lights.at(*plain).visibility_mask & cam_bit),
+           "planar sidedness, camera-only visibility and ray-specific precedence");
     const auto sphere_id = session.find_light("/Stage/SpotSphere");
     expect(sphere_id && snap.lights.at(*sphere_id).angular_cone &&
                snap.lights.at(*sphere_id).type == psycles::contract::LightType::spot &&

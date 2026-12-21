@@ -199,6 +199,19 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
       static_cast<void>(light_id);
       const auto estimate = shader_emission_estimate(scene, light);
       const auto role = classify_analytic_light(light, estimate);
+      // Keep one logical ID, link mask, shader and UV frame. Each oriented
+      // face has disjoint directional support and its own entry in the tree.
+      // Forward hits and NEE can therefore use the same one-sided PDF.
+      const auto emit_faces = [&](auto &list) {
+        auto face = make_device_light(light_id, light, scene);
+        const bool both = light.type == contract::LightType::area && light.two_sided;
+        if (both) { face.flags |= light_flag_two_sided; }
+        list.emplace_back(face);
+        if (both) {
+          face.axis_z = -face.axis_z;
+          list.emplace_back(face);
+        }
+      };
       if (light.photon_only && role != AnalyticLightRole::disabled) {
         if (role != AnalyticLightRole::regular ||
             (light.type != contract::LightType::area &&
@@ -206,7 +219,7 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
           result.diagnostic = "Photon-only emitters must be area or distant lights";
           return result;
         }
-        photon_only.emplace_back(make_device_light(light_id, light, scene));
+        emit_faces(photon_only);
         continue;
       }
       switch (role) {
@@ -225,9 +238,9 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
         portals.emplace_back(make_device_light(light_id, light, scene));
         break;
       case AnalyticLightRole::regular:
-        regular.emplace_back(make_device_light(light_id, light, scene));
-        result.regular_light_ids.emplace_back(light_id);
-        result.regular_shader_emission_estimates.emplace_back(estimate);
+        emit_faces(regular);
+        result.regular_light_ids.resize(regular.size(), light_id);
+        result.regular_shader_emission_estimates.resize(regular.size(), estimate);
         break;
       }
     }

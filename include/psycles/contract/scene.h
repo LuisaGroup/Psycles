@@ -677,6 +677,8 @@ struct LightDesc {
     bool normalize{true};
     bool ellipse{};
     bool is_sphere{true};
+    // A planar emitter can radiate from both faces with the same radiance.
+    bool two_sided{};
     // Cycles area-light portal. Portals are environment sampling geometry,
     // never ordinary analytic emitters.
     bool is_portal{};

@@ -193,8 +193,9 @@ class ClosestEventStageImpl final
                                         ellipse,
                                         light.area,
                                         normalize_power,
-                                        camera_path & ((light.flags &
-                                            light_flag_opaque_to_camera) != 0u));
+                                        // A second emitting face owns the reverse hit.
+                                        camera_path & ((light.flags & (light_flag_opaque_to_camera |
+                                            light_flag_two_sided)) == light_flag_opaque_to_camera));
                                 $if(candidate.valid) {
                                     light_hit = true;
                                     event_distance = candidate.distance;
