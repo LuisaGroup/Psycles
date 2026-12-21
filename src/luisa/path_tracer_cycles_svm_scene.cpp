@@ -790,6 +790,14 @@ bool finalize_cycles_svm_scene_runtime(
                 : std::max<std::uint64_t>(
                       raw_cache_remaining,
                       saturating_sub_u64(local, scene->ooc_post_geometry_reserve));
+        const auto &ledger = scene->vram_plan.initial_ledger;
+        const bool provisional = scene->vram_plan.initialized && !strict_synthetic_ooc &&
+                                 steady_budget.health == BudgetHealth::pre_clamp_guarded;
+        const auto transient_headroom =
+            provisional
+                ? saturating_sub_u64(ledger.post_blas_peak_reserve_bytes(),
+                                     ledger.post_blas_steady_bytes())
+                : 0ull;
         return plan_scene_memory(
             post_hit, candidate,
             SceneMemoryBudget{.available = local, .host = host, .incoming_blas = incoming,
@@ -798,7 +806,8 @@ bool finalize_cycles_svm_scene_runtime(
                               .local_limit = local_limit,
                               .scene_reserve = scene->ooc_post_geometry_reserve,
                               .adaptive_frames = scene->ooc_wavefront_capacity,
-                              .frame_bytes = scene->ooc_wavefront_frame_bytes},
+                              .frame_bytes = scene->ooc_wavefront_frame_bytes,
+                              .transient_headroom = transient_headroom},
             retain_local, prefer_keys);
       };
       auto estimate_now = estimate();

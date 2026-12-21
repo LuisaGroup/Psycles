@@ -231,6 +231,9 @@ struct SceneMemoryBudget {
   std::uint64_t scene_reserve{}; // Includes the entire requested queue.
   std::uint32_t adaptive_frames{}; // Zero means an explicitly sized queue.
   std::uint64_t frame_bytes{wavefront_reserve_per_frame};
+  // Transient bytes above the steady reserve. A soft preference only for
+  // post-hit data when the initial OS budget is still provisional.
+  std::uint64_t transient_headroom{};
 };
 
 struct SceneMemoryPlan {
@@ -264,6 +267,33 @@ template<std::size_t N>
         const auto extra = plan_table_subset(post_hit, candidate, total,
                                              required, required, b.host, prefer_candidate);
         if (extra.subset) { access = extra; }
+      }
+    }
+    // Whole tables are indivisible. A small fluctuation in the initial
+    // budget can otherwise keep a large optional table on device, then force
+    // non-resident traversal once the actual queue and film are allocated.
+    // Spend spare host credit on the peak only for an already split scene.
+    // Never shrink the queue, displace intersection data or forfeit full
+    // BLAS residency just to meet this soft preference.
+    if (fits && b.incoming_blas && retain_local && b.transient_headroom &&
+        access.placement.mapped_bytes &&
+        access.placement.mapped_bytes < b.host && access.placement.local_bytes <= local) {
+      const auto spare = room - charge;
+      const auto peak_local = spare - std::min(spare, b.transient_headroom);
+      const auto old_bytes = access.placement.local_bytes;
+      if (old_bytes > peak_local &&
+          old_bytes - peak_local <= b.host - access.placement.mapped_bytes) {
+        const auto peak = plan_scene_access(post_hit, candidate, b.blas_deficit, peak_local,
+                                            b.host, retain_local, prefer_candidate);
+        const auto old_mask = access.mapped_tables(post_hit, candidate);
+        const auto new_mask = peak.mapped_tables(post_hit, candidate);
+        if (peak.placement.local_bytes <= peak_local &&
+            peak.placement.mapped_bytes >= b.blas_deficit &&
+            peak.placement.mapped_bytes <= b.host &&
+            (new_mask & old_mask) == old_mask &&
+            !((new_mask ^ old_mask) & (1ull << N))) {
+          access = peak;
+        }
       }
     }
     return SceneMemoryPlan{access, local, reserve, frames};

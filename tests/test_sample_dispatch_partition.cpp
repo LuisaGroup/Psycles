@@ -183,6 +183,48 @@ constexpr bool check_wavefront_residency() {
 }
 static_assert(check_wavefront_residency());
 
+constexpr bool check_optional_post_hit_headroom() {
+  using namespace psycles::luisa_backend::detail;
+  constexpr auto mib = std::uint64_t{1} << 20;
+  constexpr auto frames = 1u << 18u;
+  constexpr std::array<std::uint64_t, 3> post{1024*mib, 512*mib, 96*mib};
+  constexpr auto keys = 128*mib;
+  SceneMemoryBudget b{.available = 2816*mib, .host = 1536*mib,
+                      .incoming_blas = 1024*mib, .cache_remaining = 256*mib,
+                      .blas_deficit = 768*mib, .scene_reserve = 1024*mib,
+                      .adaptive_frames = frames};
+  const auto plan = [&] { return plan_scene_memory(post, keys, b, true, true); };
+  const auto prior = plan();
+  if (prior.access.mapped_tables(post, keys) != 1u) { return false; }
+  b.transient_headroom = 256*mib;
+  // The extra shading table should stay mapped on either side of the
+  // threshold. The full BLAS set, candidate keys and queue must still fit.
+  for (auto headroom : {704ull, 768ull}) {
+    b.available = (2048 + headroom)*mib;
+    const auto next = plan();
+    if (next.frames != frames || next.scene_reserve != b.scene_reserve ||
+        next.access.mapped_tables(post, keys) != 3u ||
+        next.access.placement.local_bytes != 224*mib ||
+        next.access.placement.mapped_bytes != 1536*mib) { return false; }
+  }
+  // The soft target cannot consume unavailable host credit.
+  b.host = 1280*mib;
+  if (plan().access.mapped_tables(post, keys) != 1u || plan().frames != frames) {
+    return false;
+  }
+  // Even excess host credit cannot push hot candidate keys out for scratch.
+  b.host = 2048*mib;
+  b.transient_headroom = 736*mib;
+  if (plan().access.mapped_tables(post, keys) != 1u) { return false; }
+  // An all-local fit stays all-local. An explicit local limit is not taxed twice.
+  b.blas_deficit = 0;
+  b.available = 3840*mib;
+  if (plan().access.placement.mapped_bytes) { return false; }
+  b.local_limit = 768*mib;
+  return plan().access.mapped_tables(post, keys) == 1u;
+}
+static_assert(check_optional_post_hit_headroom());
+
 using psycles::luisa_backend::detail::PixelSampleDispatchPlan;
 using psycles::luisa_backend::detail::SchedulerTilePlan;
 using psycles::luisa_backend::detail::VspgSampleMilestone;
