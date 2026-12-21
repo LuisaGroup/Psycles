@@ -853,18 +853,23 @@ public:
         return {.node = comb, .socket = "Vector"};
     }
 
-    [[nodiscard]] OutputRef build_mdl_uv(const UsdShaderNode &node) {
+    [[nodiscard]] OutputRef build_mdl_uv(const UsdShaderNode &node, bool detail = false) {
         const int uv_idx = static_cast<int>(resolved_constant_int(node, {"uv_space_index"}).value_or(0));
         const OutputRef base_uv = emit_uv_vector(node.name, uv_idx);
         Vec2f trans{0.f, 0.f};
         Vec2f scale{1.f, 1.f};
-        if (const auto *in = find_input(node, "texture_translate"); in != nullptr && in->value) {
+        if (const auto *in = resolve_direct_material_input(
+                find_input(node, detail ? "detail_texture_translate" : "texture_translate"));
+            in != nullptr && in->value) {
             trans = value_as_vec2(*in->value).value_or(Vec2f{0.f, 0.f});
         }
-        if (const auto *in = find_input(node, "texture_scale"); in != nullptr && in->value) {
+        if (const auto *in = resolve_direct_material_input(
+                find_input(node, detail ? "detail_texture_scale" : "texture_scale"));
+            in != nullptr && in->value) {
             scale = value_as_vec2(*in->value).value_or(Vec2f{1.f, 1.f});
         }
-        const float rot_deg = constant_float_or(node, {"texture_rotate"}, 0.0f);
+        const float rot_deg = resolved_constant_float(
+            node, {detail ? "detail_texture_rotate" : "texture_rotate"}).value_or(0.f);
         return apply_2d_uv_transform(node.name, base_uv, trans, scale, rot_deg);
     }
 
@@ -2334,40 +2339,197 @@ public:
         return OutputRef{.node = pbr, .socket = "Closure"};
     }
 
-    void bind_mdl_normal(
-        const UsdShaderNode &node,
-        std::string_view tex_param,
-        std::string_view strength_param,
-        float default_strength,
-        OutputRef uv_vec,
-        NodeId pbr) {
-        if (const auto ntex = lower_mdl_texture(node, tex_param, ImageColorSpace::data, uv_vec)) {
-            OutputRef col_ref{.node = *ntex, .socket = "Color"};
-            const auto *flip_in = find_input(node, "flip_tangent_v");
-            if (flip_in != nullptr && flip_in->value && value_as_bool(*flip_in->value).value_or(false)) {
-                const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_nsep"));
-                static_cast<void>(graph.connect(col_ref, sep, "Color"));
-                const OutputRef inv_g = add_math_op(
-                    node.name + "_nf", "SUBTRACT", std::nullopt, 1.0f,
-                    OutputRef{sep, "G"}, 0.0f);
-                const auto comb = graph.add_node(node_type::combine_color, unique_name(node.name + "_ncmb"));
-                static_cast<void>(graph.connect(OutputRef{sep, "R"}, comb, "R"));
-                static_cast<void>(graph.connect(inv_g, comb, "G"));
-                static_cast<void>(graph.connect(OutputRef{sep, "B"}, comb, "B"));
-                col_ref = {.node = comb, .socket = "Color"};
+    [[nodiscard]] OutputRef reorient_normal(OutputRef base, OutputRef grain) {
+        // Reoriented normal mapping. Rotate the detail vector from +Z
+        // onto the primary normal. Multiply through by (1 + base.z)
+        // before normalizing to avoid a division at grazing angles.
+        const auto axis = add_vec_math_op("base_axis", "ADD", base, {},
+                                          std::nullopt, {0.f, 0.f, 1.f});
+        const auto reflected = add_vec_math_op("detail_axis", "MULTIPLY", grain, {},
+                                               std::nullopt, {-1.f, -1.f, 1.f});
+        auto dot = add_vec_math_op("axis_dot", "DOT_PRODUCT", axis, {}, reflected, {});
+        dot.socket = "Value";
+        auto z = add_vec_math_op("axis_z", "DOT_PRODUCT", axis, {},
+                                 std::nullopt, {0.f, 0.f, 1.f});
+        z.socket = "Value";
+        const auto a = add_vec_math_op("project", "SCALE", axis, {}, std::nullopt,
+                                       {}, std::nullopt, {}, dot);
+        const auto b = add_vec_math_op("tangent", "SCALE", reflected, {}, std::nullopt,
+                                       {}, std::nullopt, {}, z);
+        const auto rotated = add_vec_math_op("reorient", "SUBTRACT", a, {}, b, {});
+        return add_vec_math_op("combined_normal", "NORMALIZE", rotated, {},
+                                         std::nullopt, {});
+    }
+
+    // OmniPBR and OmniGlass specify a signed tangent convention and
+    // scale the two tangential components, leaving Z unchanged. The detail
+    // layer samples its own transform of the original UVs.
+    void bind_omni_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr,
+                          bool with_detail) {
+        const auto base_param = with_detail ? "normalmap_texture" : "normal_map_texture";
+        const auto strength_param = with_detail ? "bump_factor" : "normal_map_strength";
+        const auto gain_value = resolved_constant_float(node, {strength_param});
+        const auto extra = resolved_constant_float(node, {"detail_bump_factor"});
+        const auto detail_param = "detail_normalmap_texture";
+        const float base_gain = gain_value.value_or(1.f);
+        const float detail_gain = extra.value_or(.3f);
+        std::optional<NodeId> primary, detail;
+        if (base_gain != 0.f) {
+            primary = lower_mdl_texture(node, base_param, ImageColorSpace::data, uv);
+        }
+        if (with_detail && detail_gain != 0.f) {
+            const auto path = resolved_asset_path(node, {detail_param});
+            if (path && !path->empty()) {
+                detail = lower_mdl_texture(node, detail_param, ImageColorSpace::data,
+                                           build_mdl_uv(node, true));
             }
-            const auto nmap = graph.add_node(node_type::normal_map, unique_name(node.name + "_nmap"));
-            static_cast<void>(graph.set_property(nmap, "Space", SocketValue::string("TANGENT")));
-            static_cast<void>(graph.set_property(nmap, "Convention", SocketValue::string("OPENGL")));
-            static_cast<void>(graph.set_property(nmap, "Base", SocketValue::string("ORIGINAL")));
-            const int uv_idx = static_cast<int>(resolved_constant_int(node, {"uv_space_index"}).value_or(0));
-            if (uv_idx > 0) {
-                static_cast<void>(graph.set_property(
-                    nmap, "Attribute", SocketValue::string("st" + std::to_string(uv_idx))));
+        }
+        if (!primary && !detail) return;
+        const bool flip_u = mdl_switch(node, "flip_tangent_u");
+        const bool flip_v = mdl_switch(node, "flip_tangent_v", true);
+        const auto scale = [flip_u](float gain) -> Vec3f {
+            return {flip_u ? -gain : gain, gain, 1.f};
+        };
+        const auto sample = [](NodeId id) -> TypedOutput {
+            return {OutputRef{id, "Color"}, SocketType::color};
+        };
+        // The published parameters are uniform. Also handle a graph that
+        // drives them from a varying input without changing the normal's Z.
+        const bool dynamic_base = primary && !gain_value &&
+                                  has_resolvable_connection(node, {strength_param});
+        const bool dynamic_detail = detail && !extra &&
+                                    has_resolvable_connection(node, {"detail_bump_factor"});
+        const auto filter = [&](NodeId id, float gain, std::string_view parameter, bool dynamic) {
+            const auto s = scale(dynamic ? 1.f : gain);
+            const auto v = convert_output(graph, sample(id), SocketType::vector,
+                                          unique_name("encoded_normal"));
+            auto n = add_vec_math_op("decode_normal", "MULTIPLY_ADD", v.ref, {},
+                                     std::nullopt, {2.f * s.x, 2.f * s.y, 2.f},
+                                     std::nullopt, {-s.x, -s.y, -1.f});
+            if (dynamic) {
+                const auto f = graph.add_node(node_type::combine_xyz, unique_name("bump_scale"));
+                bind_float_input(node, {parameter}, f, "X", gain);
+                bind_float_input(node, {parameter}, f, "Y", gain);
+                static_cast<void>(graph.set_input(f, "Z", SocketValue::floating(1.f)));
+                n = add_vec_math_op("gain", "MULTIPLY", n, {}, OutputRef{f, "Vector"}, {});
             }
-            bind_float_input(node, {strength_param}, nmap, "Strength", default_strength);
-            static_cast<void>(graph.connect(col_ref, nmap, "Color"));
-            static_cast<void>(graph.connect(OutputRef{.node = nmap, .socket = "Normal"}, pbr, "Normal"));
+            return add_vec_math_op("unit_normal", "NORMALIZE", n, {}, std::nullopt, {});
+        };
+        OutputRef encoded;
+        if ((!detail || !primary) && !dynamic_base && !dynamic_detail) {
+            // The normal-map node normalizes after transforming into the
+            // shading frame. A unit gain needs no extra vector arithmetic.
+            const auto s = scale(primary ? base_gain : detail_gain);
+            encoded = texture_rgb(sample(primary ? *primary : *detail), s,
+                                  {.5f * (1.f - s.x), .5f * (1.f - s.y), 0.f}, false).ref;
+        } else {
+            OutputRef unit;
+            if (primary) unit = filter(*primary, base_gain, strength_param, dynamic_base);
+            if (detail) {
+                const auto grain = filter(*detail, detail_gain, "detail_bump_factor", dynamic_detail);
+                if (!primary) {
+                    unit = grain;
+                } else {
+                    unit = reorient_normal(unit, grain);
+                }
+            }
+            const auto color = add_vec_math_op("encode_normal", "MULTIPLY_ADD", unit, {},
+                                               std::nullopt, {.5f, .5f, .5f}, std::nullopt,
+                                               {.5f, .5f, .5f});
+            encoded = convert_output(graph, {color, SocketType::vector}, SocketType::color,
+                                     unique_name("encoded_result")).ref;
+        }
+        const auto map = bind_tangent_normal(node, encoded, pbr, flip_v);
+        static_cast<void>(graph.set_input(map, "Strength", SocketValue::floating(1.f)));
+    }
+
+    NodeId bind_tangent_normal(const UsdShaderNode &node, OutputRef encoded, NodeId pbr,
+                               bool flip_v) {
+        // A common V reflection commutes with the rotation above. Apply it
+        // once through the normal node instead of expanding channel math.
+        const auto map = graph.add_node(node_type::normal_map, unique_name(node.name + "_nmap"));
+        static_cast<void>(graph.set_property(
+            map, "Convention", SocketValue::string(flip_v ? "DIRECTX" : "OPENGL")));
+        static_cast<void>(graph.set_property(map, "Space", SocketValue::string("TANGENT")));
+        static_cast<void>(graph.set_property(map, "Base", SocketValue::string("ORIGINAL")));
+        const int index = static_cast<int>(resolved_constant_int(node, {"uv_space_index"}).value_or(0));
+        if (index > 0) {
+            static_cast<void>(graph.set_property(
+                map, "Attribute", SocketValue::string("st" + std::to_string(index))));
+        }
+        static_cast<void>(graph.connect(encoded, map, "Color"));
+        static_cast<void>(graph.connect(OutputRef{map, "Normal"}, pbr, "Normal"));
+        return map;
+    }
+
+    void bind_omni_surface_normal(const UsdShaderNode &node, OutputRef uv, NodeId pbr) {
+        const auto gain = resolved_constant_float(node, {"geometry_normal_strength"}).value_or(1.f);
+        if (gain == 0.f) return;
+        const auto tex = lower_mdl_texture(node, "geometry_normal_image", ImageColorSpace::data, uv);
+        if (!tex) return;
+        // OmniImage's ordinary XYZ format blends the decoded vector with
+        // (0,0,1) *before* normalizing, including for strengths above one.
+        const bool r = mdl_switch(node, "geometry_normal_image_flip_r_channel");
+        const bool g = mdl_switch(node, "geometry_normal_image_flip_g_channel");
+        const bool b = mdl_switch(node, "geometry_normal_image_flip_b_channel");
+        OutputRef encoded{*tex, "Color"};
+        if (r || b || gain != 1.f) {
+            const auto v = convert_output(graph, {encoded, SocketType::color},
+                                          SocketType::vector, unique_name("surface_xyz"));
+            const Vec3f scale{r ? -gain : gain, gain, b ? -gain : gain};
+            const Vec3f bias{.5f * (1.f - scale.x), .5f * (1.f - gain),
+                             1.f - .5f * (gain + scale.z)};
+            const auto adjusted = add_vec_math_op("surface_normal", "MULTIPLY_ADD", v.ref, {},
+                                                   std::nullopt, scale, std::nullopt, bias);
+            encoded = convert_output(graph, {adjusted, SocketType::vector},
+                                     SocketType::color, unique_name("surface_encoded")).ref;
+        }
+        const auto map = bind_tangent_normal(node, encoded, pbr, !g);
+        static_cast<void>(graph.set_input(map, "Strength", SocketValue::floating(1.f)));
+    }
+
+    [[nodiscard]] bool mdl_switch(const UsdShaderNode &node, std::string_view name,
+                                  bool fallback = false) const {
+        const auto *input = resolve_direct_material_input(find_input(node, name));
+        return input && input->value ? value_as_bool(*input->value).value_or(fallback) : fallback;
+    }
+
+    // MDL's base::mono_mode selects a channel reduction of the decoded color.
+    [[nodiscard]] OutputRef mdl_mono(const UsdShaderNode &node, NodeId image,
+                                     std::string_view parameter, int default_mode) {
+        const auto name = to_lower(resolved_asset_path(node, {parameter}).value_or(""));
+        const auto mode = resolved_constant_int(node, {parameter}).value_or(
+            name.ends_with("alpha") ? 0 : name.ends_with("average") ? 1 :
+            name.ends_with("luminance") ? 2 : name.ends_with("maximum") ? 3 : default_mode);
+        if (mode == 0) return OutputRef{image, "Alpha"};
+        if (mode == 3) {
+            const auto sep = graph.add_node(node_type::separate_color, unique_name("mono"));
+            static_cast<void>(graph.connect(OutputRef{image, "Color"}, sep, "Color"));
+            const auto rg = add_math_op("max_rg", "MAXIMUM",
+                                        OutputRef{sep, "R"}, 0.f, OutputRef{sep, "G"}, 0.f);
+            return add_math_op("max_rgb", "MAXIMUM", rg, 0.f, OutputRef{sep, "B"}, 0.f);
+        }
+        const auto v = convert_output(graph, {OutputRef{image, "Color"}, SocketType::color},
+                                      SocketType::vector, unique_name("mono_rgb"));
+        const Vec3f weights = mode == 2 ? Vec3f{.212671f, .715160f, .072169f}
+                                        : Vec3f{1.f / 3.f, 1.f / 3.f, 1.f / 3.f};
+        auto dot = add_vec_math_op("mono", "DOT_PRODUCT", v.ref, {}, std::nullopt, weights);
+        dot.socket = "Value";
+        return dot;
+    }
+
+    void bind_mdl_cutout(NodeId pbr, std::optional<OutputRef> alpha, float constant,
+                         float threshold) {
+        if (alpha) {
+            if (threshold != 0.f) {
+                const auto below = add_math_op("below_threshold", "LESS_THAN", *alpha,
+                                              0.f, std::nullopt, threshold);
+                alpha = add_math_op("cutout", "SUBTRACT", std::nullopt, 1.f, below, 0.f);
+            }
+            static_cast<void>(graph.connect(*alpha, pbr, "Alpha"));
+        } else {
+            const auto a = threshold == 0.f ? constant : float(constant >= threshold);
+            static_cast<void>(graph.set_input(pbr, "Alpha", SocketValue::floating(a)));
         }
     }
 
@@ -2416,10 +2578,7 @@ public:
             static_cast<void>(graph.set_input(mul, "B", SocketValue::color(tint)));
             base_col = {.node = mul, .socket = "Color"};
         }
-        const bool orm_en = [&]() {
-            const auto *in = find_input(node, "enable_ORM_texture");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
+        const bool orm_en = mdl_switch(node, "enable_ORM_texture");
         std::optional<NodeId> orm_sep;
         if (orm_en) {
             if (const auto otex = lower_mdl_texture(node, "ORM_texture", ImageColorSpace::data, uv_vec)) {
@@ -2452,25 +2611,33 @@ public:
                                            float const_def,
                                            std::string_view infl_name,
                                            std::string_view sock_name) {
-            const float cval = constant_float_or(node, {const_name}, const_def);
-            if (!tex_chan) {
-                static_cast<void>(graph.set_input(pbr, std::string{sock_name}, SocketValue::floating(cval)));
+            // OmniPBR lerps towards the sampled scalar, even for an empty
+            // texture handle, which returns zero. A specified file that fails
+            // to resolve has already produced a diagnostic in resolve_image.
+            const auto factor = resolved_constant_float(node, {infl_name});
+            const auto value = resolved_constant_float(node, {const_name});
+            const bool dynamic = !factor && has_resolvable_connection(node, {infl_name});
+            const float infl = factor.value_or(0.f);
+            if (!dynamic && infl == 0.f) {
+                bind_float_input(node, {const_name}, pbr, sock_name, const_def);
                 return;
             }
-            const float infl = constant_float_or(node, {infl_name}, 1.0f);
-            if (infl <= 1.0e-5f) {
-                static_cast<void>(graph.set_input(pbr, std::string{sock_name}, SocketValue::floating(cval)));
+            if (!dynamic && !tex_chan && (value || !has_resolvable_connection(node, {const_name}))) {
+                const float c = value.value_or(const_def);
+                static_cast<void>(graph.set_input(pbr, std::string{sock_name},
+                                                   SocketValue::floating(c * (1.f - infl))));
                 return;
             }
-            if (infl >= 1.0f - 1.0e-5f) {
+            if (!dynamic && tex_chan && infl == 1.f) {
                 static_cast<void>(graph.connect(*tex_chan, pbr, std::string{sock_name}));
                 return;
             }
             const auto mx = graph.add_node(node_type::mix_float, unique_name(node.name + "_" + std::string{sock_name}));
-            static_cast<void>(graph.set_property(mx, "ClampFactor", SocketValue::boolean(true)));
-            static_cast<void>(graph.set_input(mx, "Factor", SocketValue::floating(infl)));
-            static_cast<void>(graph.set_input(mx, "A", SocketValue::floating(cval)));
-            static_cast<void>(graph.connect(*tex_chan, mx, "B"));
+            static_cast<void>(graph.set_property(mx, "ClampFactor", SocketValue::boolean(false)));
+            bind_float_input(node, {infl_name}, mx, "Factor", 0.f);
+            bind_float_input(node, {const_name}, mx, "A", const_def);
+            if (tex_chan) static_cast<void>(graph.connect(*tex_chan, mx, "B"));
+            else static_cast<void>(graph.set_input(mx, "B", SocketValue::floating(0.f)));
             static_cast<void>(graph.connect(OutputRef{mx, "Value"}, pbr, std::string{sock_name}));
         };
 
@@ -2479,7 +2646,7 @@ public:
         if (orm_sep) {
             rough_chan = OutputRef{*orm_sep, "G"};
             metal_chan = OutputRef{*orm_sep, "B"};
-        } else {
+        } else if (!orm_en) {
             if (const auto rtex = lower_mdl_texture(node, "reflectionroughness_texture", ImageColorSpace::data, uv_vec)) {
                 const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_rsep"));
                 static_cast<void>(graph.connect(OutputRef{*rtex, "Color"}, sep, "Color"));
@@ -2497,29 +2664,14 @@ public:
                                 "metallic_texture_influence", "Metallic");
         bind_float_input(node, {"specular_level"}, pbr, "SpecularIORLevel", 0.5f);
 
-        const bool em_en = [&]() {
-            const auto *in = find_input(node, "enable_emission");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
-        if (em_en) {
+        if (mdl_switch(node, "enable_emission")) {
             std::optional<OutputRef> em_col;
             const auto *ec_in = find_any_input(node, {"emissive_color"});
             const auto ec_val = resolved_constant_vec3(node, {"emissive_color"});
             if (const auto etex = lower_mdl_texture(node, "emissive_color_texture", ImageColorSpace::srgb, uv_vec)) {
                 em_col = OutputRef{*etex, "Color"};
-                const bool ec_connected = ec_in != nullptr && ec_in->connection.has_value();
-                const bool ec_is_white =
-                    ec_val &&
-                    std::abs(ec_val->x - 1.0f) <= 1.0e-5f &&
-                    std::abs(ec_val->y - 1.0f) <= 1.0e-5f &&
-                    std::abs(ec_val->z - 1.0f) <= 1.0e-5f;
-                if (ec_connected || (ec_val && !ec_is_white)) {
-                    const auto tmul = graph.add_node(node_type::multiply_color, unique_name(node.name + "_ectint"));
-                    static_cast<void>(graph.set_input(tmul, "Factor", SocketValue::floating(1.0f)));
-                    static_cast<void>(graph.connect(*em_col, tmul, "A"));
-                    bind_color_input(node, {"emissive_color"}, tmul, "B", {1.f, 1.f, 1.f}, ImageColorSpace::srgb);
-                    em_col = OutputRef{tmul, "Color"};
-                }
+                // A valid map replaces the constant color. Only the optional
+                // emissive mask and intensity multiply the texture.
             }
             if (const auto mtex = lower_mdl_texture(node, "emissive_mask_texture", ImageColorSpace::data, uv_vec)) {
                 const auto mul = graph.add_node(node_type::multiply_color, unique_name(node.name + "_em"));
@@ -2539,57 +2691,27 @@ public:
             } else {
                 if (em_col) static_cast<void>(graph.connect(*em_col, pbr, "EmissionColor"));
                 else bind_color_input(node, {"emissive_color"}, pbr, "EmissionColor", {1.f, 0.1f, 0.1f}, ImageColorSpace::srgb);
-                bind_float_input(node, {"emissive_intensity"}, pbr, "EmissionStrength", 0.0f);
+                bind_float_input(node, {"emissive_intensity"}, pbr, "EmissionStrength", 40.f);
             }
         } else {
             static_cast<void>(graph.set_input(pbr, "EmissionStrength", SocketValue::floating(0.0f)));
         }
 
-        const bool op_en = [&]() {
-            const auto *in = find_input(node, "enable_opacity");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
-        if (op_en) {
-            const bool op_tex_en = [&]() {
-                const auto *in = find_input(node, "enable_opacity_texture");
-                return in == nullptr || !in->value || value_as_bool(*in->value).value_or(true);
-            }();
-            const float op_c = constant_float_or(node, {"opacity_constant"}, 1.0f);
-            std::optional<OutputRef> alpha_ref;
-            if (op_tex_en) {
-                if (const auto otex = lower_mdl_texture(node, "opacity_texture", ImageColorSpace::data, uv_vec)) {
-                    const auto *mode_in = find_input(node, "opacity_mode");
-                    const auto mode_str = mode_in && mode_in->value
-                        ? to_lower(value_as_string(*mode_in->value).value_or("")) : std::string{};
-                    const auto mode_int = resolved_constant_int(node, {"opacity_mode"});
-                    OutputRef raw_op{};
-                    if (mode_str.find("alpha") != std::string::npos || (mode_int && *mode_int == 0)) {
-                        raw_op = OutputRef{*otex, "Alpha"};
-                    } else {
-                        const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_opsep"));
-                        static_cast<void>(graph.connect(OutputRef{*otex, "Color"}, sep, "Color"));
-                        raw_op = OutputRef{sep, "R"};
-                    }
-                    if (std::abs(op_c - 1.0f) > 1.0e-5f) {
-                        alpha_ref = add_math_op(node.name + "_opmul", "MULTIPLY", raw_op, 0.f, std::nullopt, op_c);
-                    } else {
-                        alpha_ref = raw_op;
-                    }
+        if (mdl_switch(node, "enable_opacity")) {
+            const bool use_texture = mdl_switch(node, "enable_opacity_texture");
+            std::optional<OutputRef> alpha;
+            if (use_texture) {
+                if (const auto tex = lower_mdl_texture(node, "opacity_texture", ImageColorSpace::data, uv_vec)) {
+                    alpha = mdl_mono(node, *tex, "opacity_mode", 1);
                 }
             }
-            const float op_thr = constant_float_or(node, {"opacity_threshold"}, 0.0f);
-            if (op_thr > 0.0f && alpha_ref) {
-                alpha_ref = add_math_op(node.name + "_opthr", "GREATER_THAN", *alpha_ref, 0.f, std::nullopt, op_thr);
-            }
-            if (alpha_ref) {
-                static_cast<void>(graph.connect(*alpha_ref, pbr, "Alpha"));
-            } else {
-                static_cast<void>(graph.set_input(pbr, "Alpha", SocketValue::floating(
-                    (op_thr > 0.0f) ? (op_c > op_thr ? 1.0f : 0.0f) : op_c)));
-            }
+            const float fallback = use_texture ? 0.f :
+                resolved_constant_float(node, {"opacity_constant"}).value_or(1.f);
+            bind_mdl_cutout(pbr, alpha, fallback,
+                            resolved_constant_float(node, {"opacity_threshold"}).value_or(0.f));
         }
 
-        bind_mdl_normal(node, "normalmap_texture", "bump_factor", 1.0f, uv_vec, pbr);
+        bind_omni_normal(node, uv_vec, pbr, true);
         return OutputRef{.node = pbr, .socket = "Closure"};
     }
 
@@ -2600,133 +2722,214 @@ public:
         const OutputRef uv_vec = build_mdl_uv(node);
         static_cast<void>(graph.set_input(pbr, "TransmissionWeight", SocketValue::floating(1.0f)));
         bind_float_input(node, {"glass_ior"}, pbr, "IOR", 1.491f);
-        const bool thin = [&]() {
-            const auto *in = find_input(node, "thin_walled");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
+        const auto cutout = resolved_constant_float(node, {"cutout_opacity", "opacity"}).value_or(1.f);
+        const auto cutout_map = resolved_asset_path(node, {"cutout_opacity_texture"});
+        // The cutout input selects a sheet even if its alpha contribution
+        // has been disabled. The material variant only changes the default.
+        const bool thin = mdl_switch(node, "thin_walled") || cutout != 1.f ||
+                          (cutout_map && !cutout_map->empty());
         static_cast<void>(graph.set_input(pbr, "ThinWall", SocketValue::boolean(thin)));
-
-        const bool use_gc_tex = [&]() {
-            const auto *in = find_input(node, "use_glass_color_texture");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
-        const Vec3f abs_coeff = resolved_constant_vec3(node, {"absorption_coeff"}).value_or(Vec3f{});
-        const float depth = std::max(constant_float_or(node, {"depth"}, 0.001f), 0.001f);
-        const Vec3f abs_tint = (!thin && (abs_coeff.x > 0.f || abs_coeff.y > 0.f || abs_coeff.z > 0.f))
-            ? Vec3f{std::exp(-abs_coeff.x * depth), std::exp(-abs_coeff.y * depth), std::exp(-abs_coeff.z * depth)}
-            : Vec3f{1.f, 1.f, 1.f};
-        if (use_gc_tex) {
-            if (const auto gtex = lower_mdl_texture(node, "glass_color_texture", ImageColorSpace::srgb, uv_vec)) {
-                if (abs_tint != Vec3f{1.f, 1.f, 1.f}) {
-                    const auto mul = graph.add_node(node_type::multiply_color, unique_name(node.name + "_abs"));
-                    static_cast<void>(graph.set_input(mul, "Factor", SocketValue::floating(1.0f)));
-                    static_cast<void>(graph.connect(OutputRef{*gtex, "Color"}, mul, "A"));
-                    static_cast<void>(graph.set_input(mul, "B", SocketValue::color(abs_tint)));
-                    static_cast<void>(graph.connect(OutputRef{mul, "Color"}, pbr, "BaseColor"));
-                } else {
-                    static_cast<void>(graph.connect(OutputRef{*gtex, "Color"}, pbr, "BaseColor"));
-                }
+        if (mdl_switch(node, "enable_opacity", opacity_variant)) {
+            std::optional<OutputRef> alpha;
+            if (const auto tex = lower_mdl_texture(
+                    node, "cutout_opacity_texture", ImageColorSpace::data, uv_vec)) {
+                alpha = mdl_mono(node, *tex, "cutout_opacity_mono_source", 0);
             }
-        } else {
-            const Vec3f gc = resolved_constant_vec3(node, {"glass_color"}).value_or(Vec3f{1.f, 1.f, 1.f});
+            bind_mdl_cutout(pbr, alpha, cutout,
+                            resolved_constant_float(node, {"opacity_threshold"}).value_or(0.f));
+        }
+
+        // Each interface uses its own transmission and reflection colors.
+        // OmniGlass delegates both to the validity of the respective
+        // texture, independently of the legacy use_glass_color_texture.
+        const auto color = [&](std::string_view key, std::string_view socket) {
+            if (const auto tex = lower_mdl_texture(
+                    node, std::string{key} + "_texture", ImageColorSpace::srgb, uv_vec)) {
+                static_cast<void>(graph.connect(OutputRef{*tex, "Color"}, pbr, std::string{socket}));
+            } else {
+                bind_color_input(node, {key}, pbr, socket, {1.f, 1.f, 1.f}, ImageColorSpace::srgb);
+            }
+        };
+        static_cast<void>(graph.set_property(
+            pbr, "TransmissionColorMode", SocketValue::string("INDEPENDENT")));
+        color("glass_color", "TransmissionTint");
+        color("reflection_color", "SpecularTint");
+
+        // The SDK's volume absorption coefficient is expressed per world
+        // meter. Core geometry has already been converted to meters.
+        const float sigma_a = resolved_constant_float(node, {"depth"}).value_or(.001f);
+        if (!thin && !network.volume_output && sigma_a > 0.f && std::isfinite(sigma_a)) {
+            const auto interior = graph.add_node(node_type::volume_coefficients,
+                                                 unique_name(node.name + "_interior"));
             static_cast<void>(graph.set_input(
-                pbr, "BaseColor", SocketValue::color({gc.x * abs_tint.x, gc.y * abs_tint.y, gc.z * abs_tint.z})));
+                interior, "ScatterCoefficients", SocketValue::vector({0.f, 0.f, 0.f})));
+            static_cast<void>(graph.set_input(
+                interior, "AbsorptionCoefficients", SocketValue::vector({sigma_a, sigma_a, sigma_a})));
+            graph.set_root(ShaderDomain::volume, OutputRef{interior, "Volume"});
         }
 
-        const float frost = constant_float_or(node, {"frosting_roughness"}, 0.0f);
-        if (const auto rtex = lower_mdl_texture(node, "roughness_texture", ImageColorSpace::data, uv_vec)) {
-            const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_grsep"));
-            static_cast<void>(graph.connect(OutputRef{*rtex, "Color"}, sep, "Color"));
-            const float infl = constant_float_or(node, {"roughness_texture_influence"}, 1.0f);
-            if (infl >= 1.0f - 1.0e-5f) {
-                static_cast<void>(graph.connect(OutputRef{sep, "R"}, pbr, "Roughness"));
+        const auto rough = lower_mdl_texture(node, "roughness_texture", ImageColorSpace::data, uv_vec);
+        if (rough) {
+            const auto value = mdl_mono(node, *rough, {}, 3);
+            const auto amount = resolved_constant_float(node, {"roughness_texture_influence"});
+            if (amount == 1.f || (!amount && !has_resolvable_connection(
+                    node, {"roughness_texture_influence"}))) {
+                static_cast<void>(graph.connect(value, pbr, "Roughness"));
             } else {
-                const auto mx = graph.add_node(node_type::mix_float, unique_name(node.name + "_grmx"));
-                static_cast<void>(graph.set_property(mx, "ClampFactor", SocketValue::boolean(true)));
-                static_cast<void>(graph.set_input(mx, "Factor", SocketValue::floating(infl)));
-                static_cast<void>(graph.set_input(mx, "A", SocketValue::floating(frost)));
-                static_cast<void>(graph.connect(OutputRef{sep, "R"}, mx, "B"));
-                static_cast<void>(graph.connect(OutputRef{mx, "Value"}, pbr, "Roughness"));
+                const auto mix = graph.add_node(node_type::mix_float, unique_name(node.name + "_frost"));
+                static_cast<void>(graph.set_property(mix, "ClampFactor", SocketValue::boolean(false)));
+                bind_float_input(node, {"roughness_texture_influence"}, mix, "Factor", 1.f);
+                bind_float_input(node, {"frosting_roughness"}, mix, "A", 0.f);
+                static_cast<void>(graph.connect(value, mix, "B"));
+                static_cast<void>(graph.connect(OutputRef{mix, "Value"}, pbr, "Roughness"));
             }
         } else {
-            static_cast<void>(graph.set_input(pbr, "Roughness", SocketValue::floating(frost)));
+            bind_float_input(node, {"frosting_roughness"}, pbr, "Roughness", 0.f);
         }
-        bind_color_input(node, {"reflection_color"}, pbr, "SpecularTint", {1.f, 1.f, 1.f}, ImageColorSpace::srgb);
+        bind_omni_normal(node, uv_vec, pbr, false);
+        return OutputRef{.node = pbr, .socket = "Closure"};
+    }
 
-        const bool op_en = opacity_variant || [&]() {
-            const auto *in = find_input(node, "enable_opacity");
-            return in != nullptr && in->value && value_as_bool(*in->value).value_or(false);
-        }();
-        if (op_en) {
-            if (const auto otex = lower_mdl_texture(node, "cutout_opacity_texture", ImageColorSpace::data, uv_vec)) {
-                static_cast<void>(graph.connect(OutputRef{*otex, "Alpha"}, pbr, "Alpha"));
-            } else {
-                bind_float_input(node, {"cutout_opacity", "opacity"}, pbr, "Alpha", 1.0f);
+    // Scalar sockets in external materials are commonly a mixture of constants and
+    // maps. Fold constant subexpressions during translation and only emit
+    // arithmetic nodes downstream of a real link.
+    struct ScalarSocket {
+        float value{};
+        std::optional<OutputRef> link{};
+        [[nodiscard]] bool is(float v) const { return !link && value == v; }
+    };
+
+    [[nodiscard]] ScalarSocket scalar_socket(
+        const UsdShaderNode &node, std::string_view name, float fallback) {
+        const auto *in = resolve_direct_material_input(find_input(node, name));
+        if (in && in->connection) {
+            if (const auto out = lower_connection(*in->connection, ImageColorSpace::data)) {
+                return {fallback, convert_output(
+                    graph, *out, SocketType::floating, unique_name(node.name + "_f")).ref};
             }
         }
-        bind_mdl_normal(node, "normal_map_texture", "normal_map_strength", 1.0f, uv_vec, pbr);
-        return OutputRef{.node = pbr, .socket = "Closure"};
+        return {resolved_constant_float(node, {name}).value_or(fallback)};
+    }
+
+    void bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x) {
+        if (x.link) {
+            static_cast<void>(graph.connect(*x.link, id, std::string{socket}));
+        } else {
+            static_cast<void>(graph.set_input(
+                id, std::string{socket}, SocketValue::floating(x.value)));
+        }
+    }
+
+    // OmniImage's alpha_mode is a separate enum from base::mono_mode.
+    // A color image's default mono component is its alpha (1 for RGB).
+    [[nodiscard]] ScalarSocket omni_surface_scalar(const UsdShaderNode &node,
+                                                    std::string_view parameter, float fallback,
+                                                    OutputRef uv) {
+        const auto image = std::string{parameter} + "_image";
+        const auto tex = lower_mdl_texture(node, image, ImageColorSpace::data, uv);
+        if (!tex) return scalar_socket(node, parameter, fallback);
+        const auto key = image + "_alpha_mode";
+        const auto name = to_lower(resolved_asset_path(node, {key}).value_or(""));
+        const auto mode = resolved_constant_int(node, {key}).value_or(
+            name.ends_with("alpha_red") ? 1 : name.ends_with("alpha_green") ? 2 :
+            name.ends_with("alpha_blue") ? 3 : name.ends_with("alpha_white") ? 4 :
+            name.ends_with("alpha_black") ? 5 : name.ends_with("alpha_luminance") ? 6 :
+            name.ends_with("alpha_average") ? 7 : 0);
+        if (mode >= 1 && mode <= 3) {
+            const auto sep = graph.add_node(node_type::separate_color, unique_name(image));
+            static_cast<void>(graph.connect(OutputRef{*tex, "Color"}, sep, "Color"));
+            return {0.f, OutputRef{sep, mode == 1 ? "R" : mode == 2 ? "G" : "B"}};
+        }
+        if (mode == 4 || mode == 5) return {mode == 4 ? 1.f : 0.f};
+        return {0.f, mdl_mono(node, *tex, {}, mode == 6 ? 2 : mode == 7 ? 1 : 0)};
     }
 
     [[nodiscard]] std::optional<OutputRef> lower_omni_surface(const UsdShaderNode &node) {
         const auto pbr = graph.add_node(node_type::principled_bsdf, node.name);
-        const OutputRef uv_vec = build_mdl_uv(node);
-
-        auto bind_img_or_col = [&](std::string_view img_param, std::string_view col_param,
-                                   std::string_view weight_param, std::string_view sock, Vec3f def) {
-            const float w = constant_float_or(node, {weight_param}, 1.0f);
-            if (const auto tex = lower_mdl_texture(node, img_param, ImageColorSpace::srgb, uv_vec)) {
-                if (std::abs(w - 1.0f) > 1.0e-5f) {
-                    const auto mul = graph.add_node(node_type::multiply_color, unique_name(node.name + "_" + std::string{sock}));
-                    static_cast<void>(graph.set_input(mul, "Factor", SocketValue::floating(1.0f)));
-                    static_cast<void>(graph.connect(OutputRef{*tex, "Color"}, mul, "A"));
-                    static_cast<void>(graph.set_input(mul, "B", SocketValue::color({w, w, w})));
-                    static_cast<void>(graph.connect(OutputRef{mul, "Color"}, pbr, std::string{sock}));
-                } else {
-                    static_cast<void>(graph.connect(OutputRef{*tex, "Color"}, pbr, std::string{sock}));
+        const auto uv = build_mdl_uv(node);
+        const auto scalar = [&](std::string_view name, float fallback, float scale = 1.f) {
+            auto x = omni_surface_scalar(node, name, fallback, uv);
+            if (scale != 1.f) {
+                if (x.link) x.link = add_math_op("scale", "MULTIPLY", x.link, 0.f, std::nullopt, scale);
+                else x.value *= scale;
+            }
+            return x;
+        };
+        const auto color = [&](std::string_view name, std::string_view socket,
+                               ScalarSocket weight = {1.f}, bool vector = false) {
+            const auto image = std::string{name} + "_image";
+            std::optional<OutputRef> rgb;
+            if (const auto tex = lower_mdl_texture(node, image, ImageColorSpace::srgb, uv)) {
+                rgb = OutputRef{*tex, "Color"};
+            } else if (const auto *in = resolve_direct_material_input(find_input(node, name));
+                       in && in->connection) {
+                if (auto out = lower_connection(*in->connection, ImageColorSpace::srgb)) {
+                    rgb = convert_output(graph, *out, SocketType::color, unique_name(image)).ref;
                 }
-            } else {
-                const Vec3f c = resolved_constant_vec3(node, {col_param}).value_or(def);
-                static_cast<void>(graph.set_input(
-                    pbr, std::string{sock}, SocketValue::color({c.x * w, c.y * w, c.z * w})));
             }
-        };
-        auto bind_img_or_flt = [&](std::string_view img_param, std::string_view flt_param,
-                                   std::string_view sock, float def) {
-            if (const auto tex = lower_mdl_texture(node, img_param, ImageColorSpace::data, uv_vec)) {
-                const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_" + std::string{sock}));
-                static_cast<void>(graph.connect(OutputRef{*tex, "Color"}, sep, "Color"));
-                static_cast<void>(graph.connect(OutputRef{sep, "R"}, pbr, std::string{sock}));
-            } else {
-                bind_float_input(node, {flt_param}, pbr, sock, def);
+            const auto c = resolved_constant_vec3(node, {name}).value_or(Vec3f{1.f, 1.f, 1.f});
+            if (!rgb && !weight.link) {
+                const Vec3f value{c.x * weight.value, c.y * weight.value, c.z * weight.value};
+                static_cast<void>(graph.set_input(pbr, std::string{socket},
+                    vector ? SocketValue::vector(value) : SocketValue::color(value)));
+                return;
             }
+            if (weight.is(1.f) && !vector) {
+                static_cast<void>(graph.connect(*rgb, pbr, std::string{socket}));
+                return;
+            }
+            std::optional<OutputRef> v;
+            if (rgb) v = convert_output(graph, {*rgb, SocketType::color},
+                                        SocketType::vector, unique_name(image)).ref;
+            if (!weight.is(1.f)) v = add_vec_math_op("weight", "SCALE", v, c, std::nullopt, {},
+                                                     std::nullopt, {}, weight.link, weight.value);
+            if (!vector) v = convert_output(graph, {*v, SocketType::vector},
+                                             SocketType::color, unique_name(image)).ref;
+            static_cast<void>(graph.connect(*v, pbr, std::string{socket}));
         };
 
-        bind_img_or_col("diffuse_reflection_color_image", "diffuse_reflection_color",
-                        "diffuse_reflection_weight", "BaseColor", {0.8f, 0.8f, 0.8f});
-        bind_img_or_flt("metalness_image", "metalness", "Metallic", 0.0f);
-        bind_img_or_flt("specular_reflection_roughness_image", "specular_reflection_roughness", "Roughness", 0.2f);
+        color("diffuse_reflection_color", "BaseColor", scalar("diffuse_reflection_weight", .8f));
+        bind_scalar(pbr, "Metallic", scalar("metalness", 0.f));
+        bind_scalar(pbr, "Roughness", scalar("specular_reflection_roughness", .2f));
         bind_float_input(node, {"specular_reflection_ior"}, pbr, "IOR", 1.5f);
-        bind_float_input(node, {"specular_reflection_weight"}, pbr, "SpecularIORLevel", 0.5f);
+        // MDL's unit layer weight leaves dielectric F0 at ((eta-1)/(eta+1))^2.
+        // This matches Principled at level .5, not 1. Its grazing curve differs.
+        bind_scalar(pbr, "SpecularIORLevel", scalar("specular_reflection_weight", 1.f, .5f));
+        color("specular_reflection_color", "SpecularTint");
 
-        const bool st_en = [&]() {
-            const auto *in = find_input(node, "enable_specular_transmission");
-            return in == nullptr || !in->value || value_as_bool(*in->value).value_or(true);
-        }();
-        if (st_en) {
-            bind_float_input(node, {"specular_transmission_weight"}, pbr, "TransmissionWeight", 0.0f);
+        const bool thin = mdl_switch(node, "thin_walled");
+        static_cast<void>(graph.set_input(pbr, "ThinWall", SocketValue::boolean(thin)));
+        if (mdl_switch(node, "enable_specular_transmission")) {
+            bind_scalar(pbr, "TransmissionWeight", scalar("specular_transmission_weight", 0.f));
+            static_cast<void>(graph.set_property(
+                pbr, "TransmissionColorMode", SocketValue::string("INDEPENDENT")));
+            color("specular_transmission_color", "TransmissionTint");
         }
-        const bool sss_en = [&]() {
-            const auto *in = find_input(node, "enable_subsurface");
-            return in == nullptr || !in->value || value_as_bool(*in->value).value_or(true);
-        }();
-        if (sss_en) {
-            bind_float_input(node, {"subsurface_weight"}, pbr, "SubsurfaceWeight", 0.0f);
+        if (mdl_switch(node, "enable_diffuse_transmission", mdl_switch(node, "enable_subsurface"))) {
+            const auto weight = scalar("subsurface_weight", 0.f);
+            bind_scalar(pbr, "SubsurfaceWeight", weight);
+            if (!weight.is(0.f)) {
+                static_cast<void>(graph.set_property(
+                    pbr, "SubsurfaceColorMode", SocketValue::string("INDEPENDENT")));
+                color("subsurface_transmission_color", "SubsurfaceColor");
+                if (thin) {
+                    // The extra layer is a diffuse BTDF only. The base above
+                    // already owns the (1 - weight) Lambertian reflection.
+                    bind_scalar(pbr, "SubsurfaceAnisotropy", {1.f});
+                } else {
+                    // For solids, match the custom per-channel mean free path
+                    // in scene units. Principled uses a surface random walk.
+                    const float mpu = options.meters_per_unit > 0.f ? options.meters_per_unit : 1.f;
+                    color("subsurface_scattering_color", "SubsurfaceRadius", {1.f}, true);
+                    bind_scalar(pbr, "SubsurfaceScale", scalar("subsurface_scale", 1.f, mpu));
+                    bind_scalar(pbr, "SubsurfaceAnisotropy", scalar("subsurface_anisotropy", 0.f));
+                }
+            }
         }
-        bind_float_input(node, {"coat_weight"}, pbr, "CoatWeight", 0.0f);
-        bind_float_input(node, {"coat_roughness"}, pbr, "CoatRoughness", 0.1f);
+        bind_scalar(pbr, "CoatWeight", scalar("coat_weight", 0.f));
+        bind_scalar(pbr, "CoatRoughness", scalar("coat_roughness", .1f));
         bind_float_input(node, {"coat_ior"}, pbr, "CoatIOR", 1.5f);
-        bind_color_input(node, {"coat_color"}, pbr, "CoatTint", {1.f, 1.f, 1.f}, ImageColorSpace::srgb);
+        color("coat_color", "CoatTint");
 
         const bool em_en = [&]() {
             const auto *in = find_input(node, "enable_emission");
@@ -2740,11 +2943,12 @@ public:
                 static_cast<void>(graph.set_input(pbr, "EmissionStrength", SocketValue::floating(ew * ei)));
             }
         }
-        if (const auto *op_en = find_input(node, "enable_opacity");
-            op_en == nullptr || !op_en->value || value_as_bool(*op_en->value).value_or(true)) {
-            bind_img_or_flt("geometry_opacity_image", "geometry_opacity", "Alpha", 1.0f);
+        if (mdl_switch(node, "enable_opacity")) {
+            const auto opacity = scalar("geometry_opacity", 1.f);
+            bind_mdl_cutout(pbr, opacity.link, opacity.value,
+                            constant_float_or(node, {"geometry_opacity_threshold"}, 0.f));
         }
-        bind_mdl_normal(node, "geometry_normal_image", "geometry_normal_strength", 1.0f, uv_vec, pbr);
+        bind_omni_surface_normal(node, uv, pbr);
         return OutputRef{.node = pbr, .socket = "Closure"};
     }
 
@@ -2849,36 +3053,6 @@ public:
         static_cast<void>(graph.set_input(em, "Strength", SocketValue::floating(std::exp2(exp_stops))));
         emission_sampling = contract::EmissionSampling::none;
         return OutputRef{.node = em, .socket = "Closure"};
-    }
-
-    // Scalar sockets in MaterialX are commonly a mixture of constants and
-    // maps. Fold constant subexpressions during translation and only emit
-    // arithmetic nodes downstream of a real link.
-    struct ScalarSocket {
-        float value{};
-        std::optional<OutputRef> link{};
-        [[nodiscard]] bool is(float v) const { return !link && value == v; }
-    };
-
-    [[nodiscard]] ScalarSocket scalar_socket(
-        const UsdShaderNode &node, std::string_view name, float fallback) {
-        const auto *in = resolve_direct_material_input(find_input(node, name));
-        if (in && in->connection) {
-            if (const auto out = lower_connection(*in->connection, ImageColorSpace::data)) {
-                return {fallback, convert_output(
-                    graph, *out, SocketType::floating, unique_name(node.name + "_f")).ref};
-            }
-        }
-        return {resolved_constant_float(node, {name}).value_or(fallback)};
-    }
-
-    void bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x) {
-        if (x.link) {
-            static_cast<void>(graph.connect(*x.link, id, std::string{socket}));
-        } else {
-            static_cast<void>(graph.set_input(
-                id, std::string{socket}, SocketValue::floating(x.value)));
-        }
     }
 
     // MaterialX 1.39.3 NG_open_pbr_surface_surfaceshader. A coated

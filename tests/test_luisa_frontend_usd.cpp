@@ -2240,6 +2240,9 @@ void check_mdl_and_mtlx_ingestion(
         std::ofstream mf(mdl_file);
         mf << R"(mdl 1.4;
 import ::OmniPBR::OmniPBR;
+export material Hero_MDL_Extra(*) = OmniPBR::OmniPBR(
+    reflection_roughness_constant: float(0.62),
+    reflection_roughness_texture_influence: 0.f);
 export material Hero_MDL(*)
  = OmniPBR::OmniPBR(
     diffuse_color_constant: color(0.2f, 0.2f, 0.2f),
@@ -2315,6 +2318,15 @@ export material Hero_MDL(*)
         std::ofstream f(usda_file);
         f << R"usd(#usda 1.0
 (defaultPrim = "Stage")
+def Material "SecondPreset" {
+    token outputs:mdl:surface.connect = </SecondPreset/MdlShader.outputs:out>
+    def Shader "MdlShader" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @./Hero_MDL.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "Hero_MDL_Extra(float,float)"
+        token outputs:out
+    }
+}
 def Material "MdlMat" {
     token outputs:mdl:surface.connect = </MdlMat/MdlShader.outputs:out>
     token outputs:surface.connect = </MdlMat/Preview.outputs:surface>
@@ -2338,6 +2350,8 @@ def Material "GlassMat" {
         uniform token info:mdl:sourceAsset:subIdentifier = "OmniGlass"
         float inputs:glass_ior = 1.52
         bool inputs:thin_walled = 1
+        asset inputs:glass_color_texture = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "RAW")
+        asset inputs:reflection_color_texture = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "sRGB")
         token outputs:out
     }
 }
@@ -2450,6 +2464,12 @@ def Xform "Stage" {
         texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
         rel material:binding = </MdlBlendMat>
     }
+    def Mesh "SecondPresetMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-2,0,0), (-1,0,0), (-2,1,0)]
+        rel material:binding = </SecondPreset>
+    }
 }
 )usd";
         expect(f.good(), "failed to write mdl/mtlx stage fixture");
@@ -2474,6 +2494,29 @@ def Xform "Stage" {
         }
     }
     expect(found_glass_pbr, "OmniGlass must lower to transmissive thin-walled Principled BSDF");
+    const auto *gp = gshader.find(gshader.root(psycles::contract::ShaderDomain::surface)->node);
+    const auto glass_color_id = [&](const char *socket, const char *color_space) {
+        const auto &source = gp->inputs.at(socket).source;
+        expect(source.has_value(), "glass color map connection missing");
+        const auto *tex = gshader.find(source->node);
+        expect(tex && tex->type == psycles::compiler::node_type::image_texture &&
+                   std::get<std::string>(tex->properties.at("ColorSpace").value) == color_space,
+               "MDL asset colorSpace metadata did not reach image sampling");
+        return std::get<std::uint64_t>(tex->properties.at("Image").value);
+    };
+    expect(glass_color_id("TransmissionTint", "Non-Color") !=
+               glass_color_id("SpecularTint", "sRGB"),
+           "raw and sRGB references to a shared texture must retain separate decode identities");
+    const auto preset_roughness = [&](const char *name) {
+        const auto id = session.find_material(name);
+        expect(id.has_value(), "missing preset in multi-export MDL file");
+        const auto &graph = session.snapshot().materials.at(*id).shader;
+        const auto *shader = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        return std::get<float>(shader->inputs.at("Roughness").value->value);
+    };
+    expect(std::abs(preset_roughness("/MdlMat") - .35f) < 1.e-6f &&
+               std::abs(preset_roughness("/SecondPreset") - .62f) < 1.e-6f,
+           "MDL export selection and cache must use the full subidentifier name");
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
@@ -2923,6 +2966,7 @@ def Xform "Stage" {
             uniform token info:mdl:sourceAsset:subIdentifier = "OmniPBR(color,texture_2d,float)"
             color3f inputs:diffuse_color_constant = (0.05, 0.9, 0.05)
             bool inputs:enable_opacity = 1
+            bool inputs:enable_opacity_texture = 1
             int inputs:opacity_mode = 0
             asset inputs:opacity_texture = @./mdl_overload_tex/white_alpha0.tga@
             token outputs:out

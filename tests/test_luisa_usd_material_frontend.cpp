@@ -196,7 +196,8 @@ struct ImageStats {
     bool with_key_light,
     SpectrumKind spectrum_kind,
     const std::optional<ImageDesc> &opt_image = std::nullopt,
-    ImageId opt_image_id = ImageId{1u}) {
+    ImageId opt_image_id = ImageId{1u},
+    float key_y = -2.4f) {
     const DirectMaterialBuilder dmb;
     SceneDatabase db;
     const MaterialId surf_id{1u};
@@ -231,7 +232,7 @@ struct ImageStats {
             LightDesc{
                 .name = "KeyPoint",
                 .type = LightType::point,
-                .transform = make_translation(0.35f, -2.4f, 0.9f),
+                .transform = make_translation(0.35f, key_y, 0.9f),
                 .color = {1.0f, 1.0f, 1.0f},
                 .power = 480.0f,
                 .size = 0.2f});
@@ -356,6 +357,82 @@ int main(int argc, char **argv) {
         }
     }
 
+    // OmniPBR tangent maps. Two constant tilts in the same direction
+    // should compose as a sum of angles, not a sum of strengths.
+    {
+        auto img = make_ppm_checker_image("inclined.ppm", 8u, 8u);
+        img.color_space = ImageColorSpace::data;
+        auto &data = img.encoded_data;
+        for (auto i = data.size() - 8u * 8u * 3u; i < data.size(); i += 3u) {
+            data[i] = 160u;
+            data[i + 1] = 191u;
+            data[i + 2] = 232u;
+        }
+        const auto probe = [&](float gain, bool detail, std::optional<float> gain2 = {},
+                               std::optional<bool> v = {}, bool u = false) {
+            UsdShaderNetwork net;
+            net.material_name = "Tilt";
+            auto &p = net.add_node("P", "OmniPBR");
+            p.inputs["normalmap_texture"].value = std::string{"base.png"};
+            p.inputs["bump_factor"].value = gain;
+            if (detail) {
+                p.inputs["detail_normalmap_texture"].value = std::string{"detail.png"};
+                p.inputs["detail_texture_scale"].value = Vec2f{2.f, 3.f};
+                if (gain2) p.inputs["detail_bump_factor"].value = *gain2;
+            }
+            if (v) p.inputs["flip_tangent_v"].value = *v;
+            if (u) p.inputs["flip_tangent_u"].value = true;
+            net.surface_output = UsdShaderConnection{"P", "out"};
+            const ImageId id{18u};
+            int images = 0;
+            const auto res = usd_fe.lower(net, [&](std::string_view, ImageColorSpace cs) {
+                expect(cs == ImageColorSpace::data, "MDL normal must be raw");
+                ++images;
+                return id;
+            });
+            for (const auto &d : res.diagnostics) {
+                std::cerr << d.node_name << "." << d.input_name << " " << d.message << "\n";
+            }
+            expect(res.ok(), "MDL tangent normal lowering failed");
+            const bool have_detail = detail && gain2.value_or(.3f) != 0.f;
+            expect(images == (gain != 0.f) + have_detail, "inactive MDL normal was loaded");
+            int normals = 0, transforms = 0;
+            for (const auto &n : res.material->shader.nodes()) {
+                if (n.type == node_type::normal_map) {
+                    ++normals;
+                    expect(std::get<std::string>(n.properties.at("Convention").value) ==
+                               (v.value_or(true) ? "DIRECTX" : "OPENGL"),
+                           "MDL tangent V convention mismatch");
+                }
+                if (n.type == node_type::mapping) {
+                    ++transforms;
+                    expect(std::get<Vec3f>(n.inputs.at("Scale").value.value().value) ==
+                               Vec3f{2.f, 3.f, 1.f}, "MDL detail UV scale mismatch");
+                }
+            }
+            expect(normals == 1 && transforms == have_detail, "MDL normal graph mismatch");
+            return render_single_object_scene(renderer, *res.material, false, {}, true,
+                                              SpectrumKind::srgb, img, id).mean_lum();
+        };
+        constexpr float q = (65.f * 65.f + 127.f * 127.f) / (209.f * 209.f);
+        const double layered = probe(.2f, true);
+        const double equivalent = probe(.5f / (1.f - .2f * .3f * q), false);
+        const double single = probe(.2f, false);
+        const double zero = probe(.2f, true, 0.f, true);
+        const double no_base = probe(0.f, true, .2f);
+        const double gl = probe(.2f, false, {}, false);
+        const double flip_u = probe(.2f, false, {}, true, true);
+        std::cout << "MDL tangent luminance: layered=" << layered << " reference=" << equivalent
+                  << " single=" << single << " zero=" << zero << " detail=" << no_base
+                  << " GL=" << gl << " flipU=" << flip_u << "\n";
+        expect(std::abs(layered - equivalent) < 1.e-3 && std::abs(single - layered) > .005,
+               "MDL detail reorientation mismatch");
+        expect(std::abs(zero - single) < 1.e-4 && std::abs(no_base - single) < 1.e-4,
+               "MDL zero-strength normal changed shading");
+        expect(std::abs(gl - single) > .005 && std::abs(flip_u - single) > .001,
+               "MDL tangent flips do not affect the rendered normal");
+    }
+
     // 1a. UsdPreviewSurface with UsdPrimvarReader_float2 -> UsdTransform2d -> UsdUVTexture (PPM)
     {
         UsdShaderNetwork net;
@@ -452,6 +529,42 @@ int main(int argc, char **argv) {
         std::cout << "[PASS] OpenPBR independent transmission (" << backend
                   << ") dark=" << dark.mean_lum() << " white=" << light.mean_lum()
                   << " green=" << green.mean_g << " red=" << green.mean_r << "\n";
+    }
+
+    // In OmniSurface a thin-wall diffuse transmission lobe is purely
+    // transmissive. The reflection is the other side of the layer mix.
+    {
+        const auto panel = [&](float weight, float key_y) {
+            UsdShaderNetwork net;
+            net.material_name = "OmniSheetEnergy";
+            auto &m = net.add_node("Sheet", "OmniSurface");
+            net.surface_output = UsdShaderConnection{"Sheet", "out"};
+            m.inputs["specular_reflection_weight"].value = 0.f;
+            m.inputs["diffuse_reflection_weight"].value = 1.f;
+            m.inputs["thin_walled"].value = true;
+            m.inputs["enable_diffuse_transmission"].value = true;
+            m.inputs["subsurface_weight"].value = weight;
+            m.inputs["subsurface_transmission_color"].value = Vec3f{.8f, .45f, .35f};
+            const auto lowered = usd_fe.lower(net, {});
+            expect(lowered.ok(), "OmniSurface sheet did not lower");
+            return render_single_object_scene(renderer, *lowered.material, false, {}, true,
+                                               SpectrumKind::srgb, std::nullopt, ImageId{1u}, key_y);
+        };
+        const auto opaque = panel(0.f, -2.4f);
+        const auto front = panel(.36f, -2.4f);
+        const auto back = panel(.36f, 2.4f);
+        const auto leak = panel(1.f, -2.4f);
+        const double unit = opaque.mean_lum();
+        std::cout << "OmniSurface sheet: unit=" << unit << " reflection=" << front.mean_lum()
+                  << " rear=" << back.mean_r << "," << back.mean_g << "," << back.mean_b
+                  << " pure front=" << leak.mean_lum() << "\n";
+        expect(unit > .02 && leak.mean_lum() < .001 * unit &&
+                   std::abs(front.mean_lum() / unit - .64) < .02,
+               "OmniSurface BTDF leaked to the reflective hemisphere");
+        expect(std::abs(back.mean_r / unit - .36 * .8) < .02 &&
+                   std::abs(back.mean_g / unit - .36 * .45) < .02 &&
+                   std::abs(back.mean_b / unit - .36 * .35) < .02,
+               "OmniSurface BTDF color or mix weight changed");
     }
 
     // Changing the opaque substrate should have no effect on a fully
@@ -990,31 +1103,214 @@ int main(int argc, char **argv) {
                        std::get<float>(black_pbr->inputs.at("EmissionStrength").value.value().value) == 0.0f,
                    "OmniPBR with emissive_color=(0,0,0) and no texture must set EmissionStrength=0");
 
-            UsdShaderNetwork omni_tinted;
-            omni_tinted.material_name = "AshesEm";
-            auto &ot = omni_tinted.add_node("Shader", "OmniPBR");
-            ot.inputs["enable_emission"].value = true;
-            ot.inputs["emissive_color_texture"].value = std::string{"ashes_emissive.png"};
-            ot.inputs["emissive_color"].value = Vec3f{1.0f, 0.1f, 0.1f};
-            ot.inputs["emissive_intensity"].value = 1000.0f;
-            omni_tinted.surface_output = UsdShaderConnection{"Shader", "out"};
-            const auto tinted_res = usd_fe.lower(
-                omni_tinted,
-                [&](std::string_view, ImageColorSpace) -> std::optional<ImageId> {
+            // Cross-checked with the MDL SDK CPU baker and both Kit 106
+            // and 110 OmniPBR. Compare before the closure squares roughness.
+            UsdShaderNetwork omni;
+            omni.material_name = "PbrParameters";
+            auto &ot = omni.add_node("Shader", "OmniPBR");
+            omni.surface_output = UsdShaderConnection{"Shader", "out"};
+            auto lower_omni = [&]() {
+                auto result = usd_fe.lower(omni, [](std::string_view, ImageColorSpace) {
                     return ImageId{7u};
                 });
-            expect(tinted_res.ok(), "OmniPBR tinted emissive texture lowering failed");
-            const auto &tgraph = tinted_res.material->shader;
-            const auto *tpbr = tgraph.find(tgraph.root(ShaderDomain::surface).value().node);
-            expect(tpbr != nullptr &&
-                       std::get<float>(tpbr->inputs.at("EmissionStrength").value.value().value) == 1000.0f,
-                   "OmniPBR tinted emission strength mismatch");
-            const auto &tem_in = tpbr->inputs.at("EmissionColor");
-            expect(tem_in.source.has_value(), "OmniPBR textured emission must connect EmissionColor");
-            const auto *tmul = tgraph.find(tem_in.source->node);
-            expect(tmul != nullptr && tmul->type == node_type::multiply_color,
-                   "OmniPBR emissive_color_texture with non-white emissive_color must insert multiply_color");
-            std::cout << "[PASS] OmniPBR emission black guard & texture tint (" << backend << ")\n";
+                expect(result.ok(), "OmniPBR parameter lowering failed");
+                return std::move(*result.material);
+            };
+            auto surface = [](const MaterialDesc &mat) {
+                const auto &g = mat.shader;
+                return g.find(g.root(ShaderDomain::surface).value().node);
+            };
+            auto scalar = [&](const MaterialDesc &mat, const std::string &key) {
+                const auto &v = surface(mat)->inputs.at(key);
+                expect(!v.source && v.value.has_value(), "expected folded scalar");
+                return std::get<float>(v.value->value);
+            };
+            auto source = [&](const MaterialDesc &mat, const std::string &key) {
+                const auto &v = surface(mat)->inputs.at(key);
+                expect(v.source.has_value(), "expected signal");
+                return mat.shader.find(v.source->node);
+            };
+
+            ot.inputs["enable_emission"].value = true;
+            ot.inputs["emissive_color"].value = Vec3f{1.f, .1f, .1f};
+            expect(scalar(lower_omni(), "EmissionStrength") == 40.f,
+                   "OmniPBR emission default strength");
+            ot.inputs["emissive_intensity"].value = 1000.f;
+            ot.inputs["emissive_color_texture"].value = std::string{"glowing.png"};
+            const auto textured = lower_omni();
+            expect(scalar(textured, "EmissionStrength") == 1000.f &&
+                       source(textured, "EmissionColor")->type == node_type::image_texture,
+                   "OmniPBR emission texture must replace the constant color");
+            ot.inputs["emissive_mask_texture"].value = std::string{"mask.png"};
+            const auto masked = lower_omni();
+            expect(source(masked, "EmissionColor")->type == node_type::multiply_color,
+                   "OmniPBR emissive mask must multiply texture emission");
+
+            ot.inputs.clear();
+            ot.inputs["reflection_roughness_constant"].value = .7f;
+            ot.inputs["reflection_roughness_texture_influence"].value = 1.f;
+            ot.inputs["reflectionroughness_texture"].value = std::string{};
+            expect(scalar(lower_omni(), "Roughness") == 0.f, "MDL empty lookup is zero");
+            ot.inputs["reflection_roughness_constant"].value = .8f;
+            ot.inputs["reflection_roughness_texture_influence"].value = .6f;
+            const auto r = scalar(lower_omni(), "Roughness");
+            expect(std::abs(r * r - .1024f) < 1.e-6f, "MDL missing map influence");
+            ot.inputs["reflectionroughness_texture"].value = std::string{"r.png"};
+            ot.inputs["metallic_texture"].value = std::string{"m.png"};
+            ot.inputs["metallic_constant"].value = .25f;
+            const auto mix = lower_omni();
+            expect(source(mix, "Roughness")->type == node_type::mix_float &&
+                       scalar(mix, "Metallic") == .25f, "OmniPBR default texture influence");
+            const auto missing = usd_fe.lower(omni, [](std::string_view, ImageColorSpace) {
+                return std::optional<ImageId>{};
+            });
+            expect(!missing.ok(), "an unresolved file must not silently become an empty handle");
+
+            ot.inputs.clear();
+            ot.inputs["enable_opacity"].value = true;
+            ot.inputs["opacity_constant"].value = .3f;
+            ot.inputs["opacity_threshold"].value = .3f;
+            expect(scalar(lower_omni(), "Alpha") == 1.f, "threshold must include equality");
+            ot.inputs.erase("opacity_threshold");
+            ot.inputs["opacity_texture"].value = std::string{"alpha.png"};
+            expect(scalar(lower_omni(), "Alpha") == .3f, "opacity texture defaults off");
+            ot.inputs["enable_opacity_texture"].value = true;
+            for (int mode = 0; mode < 4; ++mode) {
+                if (mode == 1) ot.inputs.erase("opacity_mode");
+                else ot.inputs["opacity_mode"].value = static_cast<std::int64_t>(mode);
+                const auto mat = lower_omni();
+                const auto *src = source(mat, "Alpha");
+                if (mode == 0) {
+                    expect(src->type == node_type::image_texture &&
+                               surface(mat)->inputs.at("Alpha").source->socket == "Alpha",
+                           "opacity texture alpha");
+                } else if (mode == 3) {
+                    expect(std::get<std::string>(src->properties.at("Operation").value) == "MAXIMUM",
+                           "opacity texture maximum");
+                } else {
+                    expect(src->type == node_type::vector_math, "expected RGB projection");
+                    const auto w = std::get<Vec3f>(src->inputs.at("B").value.value().value);
+                    const auto f = (160.f * w.x + 191.f * w.y + 232.f * w.z) / 255.f;
+                    expect(std::abs(f - (mode == 1 ? .76209152f : .73476917f)) < 1.e-6f,
+                           "MDL mono channel weights");
+                }
+            }
+            std::cout << "[PASS] OmniPBR emission, roughness and opacity (" << backend << ")\n";
+
+            UsdShaderNetwork glass;
+            glass.material_name = "GlassParameters";
+            auto &gs = glass.add_node("Dielectric", "OmniGlass_Opacity");
+            glass.surface_output = UsdShaderConnection{"Dielectric", "out"};
+            const auto glass_mat = [&]() {
+                auto res = usd_fe.lower(glass, [](std::string_view, ImageColorSpace) {
+                    return ImageId{19u};
+                });
+                expect(res.ok(), "OmniGlass lowering failed");
+                return std::move(*res.material);
+            };
+            gs.inputs["glass_color"].value = Vec3f{.86f, 1.f, .848f};
+            gs.inputs["reflection_color"].value = Vec3f{.1f, .2f, .3f};
+            gs.inputs["absorption_coeff"].value = Vec3f{12.f, 3.f, 5.f};
+            gs.inputs["frosting_roughness"].value = .4f;
+            gs.inputs["depth"].value = .034f;
+            const auto solid = glass_mat();
+            const auto *wall = surface(solid);
+            const auto vol = solid.shader.root(ShaderDomain::volume);
+            expect(vol && !std::get<bool>(wall->inputs.at("ThinWall").value->value) &&
+                       std::get<Vec3f>(solid.shader.find(vol->node)->inputs.at(
+                           "AbsorptionCoefficients").value->value) == Vec3f{.034f, .034f, .034f},
+                   "OmniGlass solid must use absorption per meter");
+            expect(scalar(solid, "Roughness") == .4f &&
+                       std::get<std::string>(wall->properties.at("TransmissionColorMode").value) ==
+                           "INDEPENDENT" &&
+                       std::get<Vec3f>(wall->inputs.at("TransmissionTint").value->value) ==
+                           Vec3f{.86f, 1.f, .848f} &&
+                       std::get<Vec3f>(wall->inputs.at("SpecularTint").value->value) ==
+                           Vec3f{.1f, .2f, .3f},
+                   "OmniGlass reflection or transmission tint mismatch");
+            gs.inputs["use_glass_color_texture"].value = false;
+            gs.inputs["glass_color_texture"].value = std::string{"transmission.png"};
+            gs.inputs["reflection_color_texture"].value = std::string{"reflection.png"};
+            gs.inputs["roughness_texture"].value = std::string{"frost.png"};
+            gs.inputs["cutout_opacity_texture"].value = std::string{"cutout.png"};
+            gs.inputs["enable_opacity"].value = false;
+            const auto film = glass_mat();
+            expect(!film.shader.root(ShaderDomain::volume) &&
+                       std::get<bool>(surface(film)->inputs.at("ThinWall").value->value) &&
+                       !surface(film)->inputs.contains("Alpha"),
+                   "disabled OmniGlass cutout should make a sheet without driving alpha");
+            expect(source(film, "TransmissionTint")->type == node_type::image_texture &&
+                       source(film, "SpecularTint")->type == node_type::image_texture &&
+                       std::get<std::string>(source(film, "Roughness")->properties.at(
+                           "Operation").value) == "MAXIMUM",
+                   "OmniGlass needs independent color maps and the largest roughness channel");
+            gs.inputs["enable_opacity"].value = true;
+            gs.inputs["cutout_opacity_mono_source"].value = std::string{"base::mono_average"};
+            const auto cut = glass_mat();
+            expect(source(cut, "Alpha")->type == node_type::vector_math,
+                   "enabled OmniGlass cutout must honor its channel selection");
+            std::cout << "[PASS] OmniGlass surface, volume and opacity (" << backend << ")\n";
+
+            UsdShaderNetwork fiber;
+            fiber.material_name = "TwoSided";
+            auto &os = fiber.add_node("Fabric", "OmniSurface");
+            fiber.surface_output = UsdShaderConnection{"Fabric", "out"};
+            const auto fabric = [&]() {
+                auto res = usd_fe.lower(fiber, [](std::string_view, ImageColorSpace) {
+                    return ImageId{23u};
+                }, UsdMaterialLowerOptions{.meters_per_unit = .01f});
+                expect(res.ok(), "OmniSurface lowering failed");
+                return std::move(*res.material);
+            };
+            os.inputs["thin_walled"].value = true;
+            os.inputs["specular_transmission_weight"].value = 1.f;
+            os.inputs["enable_specular_transmission"].value = false;
+            os.inputs["enable_diffuse_transmission"].value = true;
+            os.inputs["subsurface_weight"].value = .36f;
+            os.inputs["subsurface_transmission_color"].value = Vec3f{.8f, .45f, .35f};
+            os.inputs["diffuse_reflection_color"].value = Vec3f{.75f, .25f, .6f};
+            os.inputs["geometry_normal_image"].value = std::string{"fabric_n.png"};
+            const auto sheet = fabric();
+            const auto *bsdf = surface(sheet);
+            expect(std::get<bool>(bsdf->inputs.at("ThinWall").value->value) &&
+                       scalar(sheet, "SubsurfaceWeight") == .36f &&
+                       scalar(sheet, "SubsurfaceAnisotropy") == 1.f &&
+                       !bsdf->inputs.contains("TransmissionWeight") &&
+                       scalar(sheet, "SpecularIORLevel") == .5f &&
+                       std::get<Vec3f>(bsdf->inputs.at("SubsurfaceColor").value->value) ==
+                           Vec3f{.8f, .45f, .35f} &&
+                       std::get<Vec3f>(bsdf->inputs.at("BaseColor").value->value) ==
+                           Vec3f{.75f * .8f, .25f * .8f, .6f * .8f} &&
+                       std::get<std::string>(source(sheet, "Normal")->properties.at("Convention").value) ==
+                           "DIRECTX",
+                   "OmniSurface sheet must mix independently colored diffuse lobes");
+            os.inputs["specular_reflection_roughness_image"].value = std::string{"packed.png"};
+            os.inputs["subsurface_weight_image"].value = std::string{"packed.png"};
+            os.inputs["subsurface_weight_image_alpha_mode"].value =
+                std::string{"::OmniSurface::OmniImage::alpha_green"};
+            os.inputs["subsurface_transmission_color_image"].value = std::string{"color.png"};
+            os.inputs["geometry_normal_image_flip_g_channel"].value = true;
+            const auto mapped = fabric();
+            expect(surface(mapped)->inputs.at("Roughness").source->socket == "Alpha" &&
+                       surface(mapped)->inputs.at("SubsurfaceWeight").source->socket == "G" &&
+                       source(mapped, "SubsurfaceColor")->type == node_type::image_texture &&
+                       std::get<std::string>(source(mapped, "Normal")->properties.at("Convention").value) ==
+                           "OPENGL",
+                   "OmniSurface alpha mode, transmission color or normal convention changed");
+            os.inputs["specular_reflection_roughness_image_alpha_mode"].value = std::int64_t{1};
+            os.inputs["thin_walled"].value = false;
+            os.inputs["subsurface_scattering_color"].value = Vec3f{1.f, .6f, .25f};
+            os.inputs["subsurface_scale"].value = .5f;
+            const auto bulk = fabric();
+            expect(surface(bulk)->inputs.at("Roughness").source->socket == "R" &&
+                       scalar(bulk, "SubsurfaceScale") == .005f &&
+                       std::get<Vec3f>(surface(bulk)->inputs.at("SubsurfaceRadius").value->value) ==
+                           Vec3f{1.f, .6f, .25f},
+                   "OmniSurface subsurface mean free path must be in meters");
+            os.inputs["enable_diffuse_transmission"].value = false;
+            expect(!surface(fabric())->inputs.contains("SubsurfaceWeight"),
+                   "disabled diffuse transmission should not evaluate the mask");
+            std::cout << "[PASS] OmniSurface thin/solid, image channels and normals (" << backend << ")\n";
 
             UsdShaderNetwork dome_net;
             dome_net.material_name = "SkydomeBackdrop";

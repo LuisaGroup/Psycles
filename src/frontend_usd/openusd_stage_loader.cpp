@@ -2983,6 +2983,10 @@ struct MdlWrapperParsed {
 
 [[nodiscard]] bool parse_mdl_number(std::string_view tok, float &out_val) {
     std::string s = trim_ascii(tok);
+    if (s.ends_with(')') && (s.starts_with("float(") || s.starts_with("int("))) {
+        const auto i = s.find('(') + 1u;
+        s = trim_ascii(std::string_view{s}.substr(i, s.size() - i - 1u));
+    }
     if (s.empty()) return false;
     if (s.back() == 'f' || s.back() == 'F') s.pop_back();
     if (s.empty()) return false;
@@ -2993,8 +2997,31 @@ struct MdlWrapperParsed {
     return true;
 }
 
+// Select the exported preset named by info:mdl:sourceAsset:subIdentifier.
+// Parse only direct instances. An '=' in a full material's parameter list
+// is a default argument, not a wrapper definition.
+[[nodiscard]] std::size_t mdl_wrapper_assignment(
+    std::string_view text, std::string_view name) {
+    constexpr std::string_view spaces = " \t\r\n";
+    constexpr std::string_view start = "export material";
+    std::size_t cursor = 0u;
+    while ((cursor = text.find(start, cursor)) != std::string_view::npos) {
+        cursor += start.size();
+        const auto open = text.find('(', cursor);
+        if (open == std::string_view::npos) break;
+        if (!name.empty() && trim_ascii(text.substr(cursor, open - cursor)) != name) continue;
+        const auto close = text.find(')', open + 1u);
+        if (close == std::string_view::npos) break;
+        const auto args = trim_ascii(text.substr(open + 1u, close - open - 1u));
+        if (!args.empty() && args != "*") continue;
+        const auto assignment = text.find_first_not_of(spaces, close + 1u);
+        if (assignment != std::string_view::npos && text[assignment] == '=') return assignment;
+    }
+    return std::string_view::npos;
+}
+
 [[nodiscard]] bool parse_mdl_wrapper_file(
-    const std::filesystem::path &mdl_path,
+    const std::filesystem::path &mdl_path, std::string_view sub_id,
     MdlWrapperParsed &parsed_out) {
     std::error_code ec;
     const auto fsize = std::filesystem::file_size(mdl_path, ec);
@@ -3002,7 +3029,11 @@ struct MdlWrapperParsed {
     if (ec || fsize == 0u || fsize > 4u * 1024u * 1024u) {
         return false;
     }
-    const std::string cache_key = io::image_path_utf8(mdl_path.lexically_normal());
+    const auto requested = trim_ascii(sub_id.substr(0u, sub_id.find('(')));
+    const auto sep = requested.rfind("::");
+    const auto name = requested.substr(sep == std::string::npos ? 0u : sep + 2u);
+    const std::string cache_key = io::image_path_utf8(mdl_path.lexically_normal()) +
+                                  '\0' + name;
     struct MdlCacheEntry {
         std::uintmax_t size{};
         std::filesystem::file_time_type mtime{};
@@ -3059,13 +3090,13 @@ struct MdlWrapperParsed {
             clean.push_back(c);
         }
 
-        if (clean.find("export material OmniProject_Environment") != std::string::npos) {
+        if ((name.empty() || name.starts_with("OmniProject_Environment")) &&
+            clean.find("export material OmniProject_Environment") != std::string::npos) {
             parsed.shader_id = "OmniProject_Environment";
             ok = true;
-        } else if (const auto exp_pos = clean.find("export material");
-                   exp_pos != std::string::npos) {
-            const auto eq_pos = clean.find('=', exp_pos);
-            const auto open_p = (eq_pos != std::string::npos) ? clean.find('(', eq_pos) : std::string::npos;
+        } else if (const auto eq_pos = mdl_wrapper_assignment(clean, name);
+                   eq_pos != std::string::npos) {
+            const auto open_p = clean.find('(', eq_pos + 1u);
             if (open_p != std::string::npos) {
                 std::string callee = trim_ascii(std::string_view{clean}.substr(eq_pos + 1u, open_p - eq_pos - 1u));
                 if (callee.starts_with("::")) callee.erase(0u, 2u);
@@ -3654,7 +3685,7 @@ struct MdlWrapperParsed {
         MdlWrapperParsed local_parsed;
         MdlWrapperParsed &dst = parsed_opt ? *parsed_opt : local_parsed;
         if (!disk_p.empty() && std::filesystem::exists(disk_p) &&
-            parse_mdl_wrapper_file(disk_p, dst)) {
+            parse_mdl_wrapper_file(disk_p, sub_id.GetString(), dst)) {
             if (!sub_id.IsEmpty() && sub_id.GetString().starts_with("OmniProject_Environment")) {
                 dst.shader_id = sub_id.GetString();
             }
@@ -3893,6 +3924,17 @@ struct MdlWrapperParsed {
                 std::get<UsdShaderAsset>(*uin.value).path.empty();
             if (empty_asset_override && unode.inputs.contains(in_name)) {
                 continue;
+            }
+            // Attribute metadata belongs to the bound asset. A composed
+            // color space takes precedence over a wrapper's texture default.
+            // Leave auto/absent alone so the declared role still applies.
+            if (has_mdl && !empty_asset_override &&
+                in.GetTypeName() == pxr::SdfValueTypeNames->Asset) {
+                const auto hint = to_lower_ascii(in.GetAttr().GetColorSpace().GetString());
+                if (hint == "raw" || hint == "linear" || hint == "srgb") {
+                    unode.inputs.insert_or_assign(
+                        in_name + "__colorspace", UsdShaderInput{.value = hint, .connection = {}});
+                }
             }
             unode.inputs.insert_or_assign(in_name, std::move(uin));
         }
