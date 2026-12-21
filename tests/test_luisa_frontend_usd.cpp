@@ -1890,7 +1890,12 @@ def Xform "Stage" {
 
     const auto cam_id = usd.snapshot().active_camera.value();
 
+    const auto revision = usd.snapshot().revision;
+    const auto *storage = usd.snapshot().geometries.begin()->second.positions.data();
     const auto upd1 = usd.advance_frame(1.0, compiled.scene.get());
+    expect(upd1.delta.base_revision == revision &&
+               usd.snapshot().geometries.begin()->second.positions.data() == storage,
+           "animation must retain static geometry storage");
     expect(upd1.committed && upd1.compiled_result &&
                upd1.compiled_result->updated &&
                upd1.compiled_result->tlas_rebuilt &&
@@ -1924,6 +1929,14 @@ def Xform "Stage" {
                mean_abs_diff(f1, f2) > 1.0e-3,
            "frame 2 render must differ from frame 1 with 1 executor build");
 
+    const auto last_revision = usd.snapshot().revision;
+    expect(upd2.compiled_result->new_revision == last_revision &&
+               usd.snapshot().geometries.begin()->second.positions.data() == storage,
+           "camera and light animation must preserve mesh storage and revision coherence");
+    const auto repeat = usd.advance_frame(2.0, compiled.scene.get());
+    expect(repeat.delta.commands.empty() && usd.snapshot().revision == last_revision &&
+               usd.snapshot().geometries.begin()->second.positions.data() == storage,
+           "advancing to the same time must not republish geometry or bump the revision");
     std::cout << "[PASS] usd_same_scene_animation (" << backend
               << ") blas=" << compiled.scene->blas_build_count()
               << " exec=" << session->executor_build_count() << '\n';

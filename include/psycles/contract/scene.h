@@ -1152,11 +1152,13 @@ class SceneDatabase {
 
 private:
     SceneSnapshot _snapshot;
+    // An arbitrary snapshot may have been assembled outside apply().
+    bool _validated{true};
 
 public:
     SceneDatabase() = default;
     explicit SceneDatabase(SceneSnapshot snapshot) noexcept
-        : _snapshot{std::move(snapshot)} {}
+        : _snapshot{std::move(snapshot)}, _validated{false} {}
     [[nodiscard]] const SceneSnapshot &snapshot() const noexcept { return _snapshot; }
     [[nodiscard]] SceneApplyResult apply(const SceneDelta &delta);
 };

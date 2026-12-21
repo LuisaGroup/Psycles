@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -127,6 +128,105 @@ struct ImageStats {
     return sum / static_cast<double>(n * 3u);
 }
 
+// Exercise the incremental validator against a full check of the same final state.
+// Keep the renderer fixture independent of the destructive cases below.
+void check_incremental_validation(SceneDatabase db) {
+    const GeometryId geom{1u};
+    const InstanceId inst{1u};
+    const LightId key{1u};
+    const CameraId cam{1u};
+    const auto &s = db.snapshot();
+    const auto *positions = s.geometries.at(geom).positions.data();
+    const auto *triangles = s.geometries.at(geom).triangles.data();
+    const auto apply = [&](const SceneDelta &d, bool valid) {
+        const auto revision = s.revision;
+        const auto *old_camera = &s.cameras.at(cam);
+        const auto *old_light = &s.lights.at(key);
+        const auto *old_instance = &s.instances.at(inst);
+        const auto world = s.world_shader;
+        SceneDatabase reference{s};
+        const auto expected = reference.apply(d);
+        const auto result = db.apply(d);
+        expect(result.committed == valid && expected.committed == valid &&
+                   result.revision == expected.revision && result.changes == expected.changes &&
+                   result.diagnostics.size() == expected.diagnostics.size(),
+               "delta validation and full validation disagree");
+        for (std::size_t i = 0; i < result.diagnostics.size(); ++i) {
+            expect(result.diagnostics[i].code == expected.diagnostics[i].code &&
+                       result.diagnostics[i].message == expected.diagnostics[i].message,
+                   "incremental diagnostic changed");
+        }
+        expect(s.revision == revision + (valid ? 1u : 0u) &&
+                   positions == s.geometries.at(geom).positions.data() &&
+                   triangles == s.geometries.at(geom).triangles.data(),
+               "a delta replaced untouched geometry or advanced the wrong revision");
+        if (!valid) {
+            expect(!result.diagnostics.empty() && result.changes == 0u &&
+                       old_camera == &s.cameras.at(cam) && old_light == &s.lights.at(key) &&
+                       old_instance == &s.instances.at(inst) && world == s.world_shader &&
+                       s.active_camera == cam && !s.environment,
+                   "failed batch published partial edits");
+        }
+    };
+
+    auto moving = s.instances.at(inst);
+    moving.transform = make_translation(1.0f, 2.0f, 3.0f);
+    auto light = s.lights.at(key);
+    light.power = 37.0f;
+    auto camera = make_camera(1.0f, -4.0f, 0.0f);
+    SceneDelta good{.base_revision = s.revision};
+    good.emplace<RemoveInstance>(inst);
+    good.emplace<UpsertInstance>(inst, moving);
+    good.emplace<UpsertLight>(key, light);
+    good.emplace<UpsertCamera>(cam, camera);
+    apply(good, true);
+    expect(s.instances.at(inst).transform.elements[12u] == 1.0f &&
+               s.cameras.at(cam).transform.elements[13u] == -4.0f && s.lights.at(key).power == 37.0f,
+           "valid transform, camera and lighting updates did not reach the snapshot");
+    apply(good, false); // stale
+    auto part = std::make_shared<InstancedPartitionSet>();
+    part->templates.push_back({inst, geom});
+    SceneDelta layout{.base_revision = s.revision};
+    layout.emplace<SetPartitionedInstances>(part);
+    apply(layout, true);
+
+    SceneDelta batch{.base_revision = s.revision};
+    batch.emplace<UpsertLight>(key, s.lights.at(key));
+    batch.emplace<UpsertCamera>(cam, make_camera(5.0f, -2.0f, 0.0f));
+    batch.emplace<UpsertInstance>(inst, moving);
+    batch.emplace<SetWorldShader>(std::nullopt);
+    const auto reject = [&](auto command) {
+        auto invalid = batch;
+        invalid.commands.emplace_back(std::move(command));
+        apply(invalid, false);
+    };
+    moving.geometry = GeometryId{99u};
+    reject(UpsertInstance{inst, moving});
+    moving.geometry = geom;
+    moving.material_overrides = {MaterialId{99u}};
+    reject(UpsertInstance{inst, moving});
+    camera.near_clip = -1.0f;
+    reject(UpsertCamera{cam, camera});
+    light.size = -1.0f;
+    reject(UpsertLight{key, light});
+    reject(RemoveCamera{cam});
+    reject(RemoveGeometry{geom});
+    reject(RemoveInstance{inst}); // partition template still references it
+    reject(RemoveMaterial{MaterialId{1u}});
+    reject(SetEnvironment{EnvironmentDesc{}});
+    auto broken = s.geometries.at(geom);
+    broken.positions.clear();
+    reject(UpsertGeometry{geom, broken});
+
+    auto imported = s;
+    imported.geometries.at(geom) = broken;
+    SceneDatabase untrusted{std::move(imported)};
+    expect(!untrusted.apply(batch).committed, "first delta trusted an invalid input snapshot");
+    batch.emplace<UpsertGeometry>(geom, s.geometries.at(geom));
+    expect(untrusted.apply(batch).committed, "one transaction should repair an input snapshot");
+    std::cout << "[PASS] incremental validation, rollback and geometry retention\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -220,6 +320,7 @@ int main(int argc, char **argv) {
         expect(db.apply(d).committed, "initial delta commit failed");
     }
 
+    check_incremental_validation(db);
     auto compiled = renderer.compile_scene(db.snapshot());
     expect(compiled.ok() && compiled.scene != nullptr,
            "initial compile_scene failed");

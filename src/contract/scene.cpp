@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <type_traits>
 
 namespace psycles::contract {
@@ -14,8 +15,104 @@ template<typename Id>
     return id.valid();
 }
 
+// Keep the final operation for each key. Nothing in the live snapshot is
+// touched until the whole candidate and its cross-references have passed.
+template<typename Map>
+class MapEdits {
+    using Id = typename Map::key_type;
+    using Value = typename Map::mapped_type;
+    Map &_base;
+    Map _upserts;
+    std::set<Id> _removed;
+    bool _added{};
+
+public:
+    explicit MapEdits(Map &base) noexcept : _base{base} {}
+
+    void insert_or_assign(Id id, const Value &value) {
+        _removed.erase(id);
+        _added |= !_base.contains(id);
+        _upserts.insert_or_assign(id, value);
+    }
+    void erase(Id id) {
+        _upserts.erase(id);
+        if (_base.contains(id)) _removed.insert(id);
+    }
+    [[nodiscard]] bool contains(Id id) const {
+        return _upserts.contains(id) || (!_removed.contains(id) && _base.contains(id));
+    }
+    [[nodiscard]] bool removed_any() const noexcept { return !_removed.empty(); }
+    [[nodiscard]] bool added_any() const noexcept { return _added; }
+
+    // Merge in key order so even mixed old/new diagnostics keep the same
+    // order as a full validation. Do not walk the base for local edits.
+    template<typename Fn>
+    void visit(bool include_unchanged, Fn fn) const {
+        auto it = include_unchanged ? _base.cbegin() : _base.cend();
+        const auto visit_old = [&] {
+            if (!_removed.contains(it->first)) fn(it->first, it->second, false);
+            ++it;
+        };
+        for (const auto &[id, value] : _upserts) {
+            while (it != _base.cend() && it->first < id) visit_old();
+            if (it != _base.cend() && it->first == id) ++it;
+            fn(id, value, true);
+        }
+        while (it != _base.cend()) visit_old();
+    }
+
+    void commit() {
+        // Transfer preallocated nodes. No descriptor copies or reallocations
+        // on this path, and untouched geometry keeps its storage.
+        for (auto id : _removed) _base.erase(id);
+        for (const auto &[id, _] : _upserts) _base.erase(id);
+        _base.merge(_upserts);
+    }
+};
+
+struct SceneEdits {
+    SceneSnapshot &base;
+    MapEdits<decltype(SceneSnapshot::materials)> materials{base.materials};
+    MapEdits<decltype(SceneSnapshot::images)> images{base.images};
+    MapEdits<decltype(SceneSnapshot::geometries)> geometries{base.geometries};
+    MapEdits<decltype(SceneSnapshot::curve_geometries)> curve_geometries{base.curve_geometries};
+    MapEdits<decltype(SceneSnapshot::instances)> instances{base.instances};
+    MapEdits<decltype(SceneSnapshot::cameras)> cameras{base.cameras};
+    MapEdits<decltype(SceneSnapshot::lights)> lights{base.lights};
+    std::optional<CameraId> active_camera{base.active_camera};
+    std::optional<MaterialId> world_shader{base.world_shader};
+    std::optional<WorldLightSettings> lighting;
+    std::optional<EnvironmentDesc> environment;
+    bool environment_changed{};
+    std::shared_ptr<const InstancedPartitionSet> partitioned_instances{base.partitioned_instances};
+    bool partitions_changed{};
+
+    explicit SceneEdits(SceneSnapshot &snapshot) noexcept : base{snapshot} {}
+
+    void commit() {
+        materials.commit();
+        images.commit();
+        geometries.commit();
+        curve_geometries.commit();
+        instances.commit();
+        cameras.commit();
+        lights.commit();
+        base.active_camera = active_camera;
+        base.world_shader = world_shader;
+        if (lighting) {
+            base.world_visibility_mask = lighting->visibility_mask;
+            base.world_cast_shadow = lighting->cast_shadow;
+            base.world_diffuse = lighting->diffuse;
+            base.world_specular = lighting->specular;
+        }
+        if (environment_changed) base.environment = std::move(environment);
+        if (partitions_changed) base.partitioned_instances = std::move(partitioned_instances);
+        ++base.revision;
+    }
+};
+
 [[nodiscard]] std::vector<SceneDiagnostic> validate_scene(
-    const SceneSnapshot &scene) {
+    const SceneEdits &scene, bool full) {
     std::vector<SceneDiagnostic> diagnostics;
     auto diagnose = [&](SceneDiagnosticCode code, std::string message) {
         diagnostics.emplace_back(SceneDiagnostic{
@@ -23,15 +120,15 @@ template<typename Id>
             .message = std::move(message)});
     };
 
-    for (const auto &[id, _] : scene.materials) {
+    scene.materials.visit(full, [&](auto id, const auto &_, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
                 "scene contains an invalid material identifier");
         }
-    }
+    });
 
-    for (const auto &[id, image] : scene.images) {
+    scene.images.visit(full, [&](auto id, const auto &image, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
@@ -79,13 +176,28 @@ template<typename Id>
                          "image '" + image.name + "' has both failed-load state and pixels");
             }
         }
-    }
+    });
 
-    for (const auto &[id, mesh] : scene.geometries) {
+    const bool removed_material = scene.materials.removed_any();
+    // Removing a material can invalidate bindings on existing geometry.
+    // Its vertex, triangle, curve and attribute buffers are still valid.
+    const auto validate_materials = [&](std::string_view kind, const auto &geometry) {
+        for (auto material : geometry.material_slots) {
+            if (!scene.materials.contains(material)) {
+                diagnose(SceneDiagnosticCode::invalid_reference,
+                         std::string{kind} + " '" + geometry.name + "' references a missing material");
+            }
+        }
+    };
+    scene.geometries.visit(full || removed_material, [&](auto id, const auto &mesh, bool edited) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
                 "scene contains an invalid geometry identifier");
+        }
+        if (!full && !edited) {
+            validate_materials("mesh", mesh);
+            return;
         }
         if (mesh.positions.empty() || mesh.triangles.empty()) {
             diagnose(
@@ -236,14 +348,7 @@ template<typename Id>
                 break;
             }
         }
-        for (auto material : mesh.material_slots) {
-            if (!scene.materials.contains(material)) {
-                diagnose(
-                    SceneDiagnosticCode::invalid_reference,
-                    "mesh '" + mesh.name +
-                        "' references a missing material");
-            }
-        }
+        validate_materials("mesh", mesh);
         if (!mesh.triangle_material_slots.empty()) {
             if (mesh.triangle_material_slots.size() != mesh.triangles.size()) {
                 diagnose(
@@ -271,9 +376,9 @@ template<typename Id>
                 "mesh '" + mesh.name +
                     "' has a mismatched Random Per Island count");
         }
-    }
+    });
 
-    for (const auto &[id, curves] : scene.curve_geometries) {
+    scene.curve_geometries.visit(full || removed_material || scene.geometries.added_any(), [&](auto id, const auto &curves, bool edited) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
@@ -284,12 +389,16 @@ template<typename Id>
                 SceneDiagnosticCode::invalid_id,
                 "scene reuses one geometry identifier for a mesh and curves");
         }
+        if (!full && !edited) {
+            if (removed_material) validate_materials("curve geometry", curves);
+            return;
+        }
         if (curves.keys.empty() || curves.curve_first_key.empty()) {
             diagnose(
                 SceneDiagnosticCode::invalid_mesh,
                 "curve geometry '" + curves.name +
                     "' has no keys or curves");
-            continue;
+            return;
         }
         if (curves.subdivisions > 4u) {
             diagnose(
@@ -437,14 +546,7 @@ template<typename Id>
             "Length attribute", curves.length.size(), curve_count);
         validate_count(
             "Random attribute", curves.random.size(), curve_count);
-        for (auto material : curves.material_slots) {
-            if (!scene.materials.contains(material)) {
-                diagnose(
-                    SceneDiagnosticCode::invalid_reference,
-                    "curve geometry '" + curves.name +
-                        "' references a missing material");
-            }
-        }
+        validate_materials("curve geometry", curves);
         if (!curves.curve_material_slots.empty() &&
             std::any_of(
                 curves.curve_material_slots.begin(),
@@ -458,9 +560,12 @@ template<typename Id>
                 "curve geometry '" + curves.name +
                     "' contains an out-of-range material slot");
         }
-    }
+    });
 
-    for (const auto &[id, instance] : scene.instances) {
+    const bool geometry_keys_changed =
+        scene.geometries.removed_any() || scene.curve_geometries.removed_any() ||
+        scene.geometries.added_any() || scene.curve_geometries.added_any();
+    scene.instances.visit(full || removed_material || geometry_keys_changed, [&](auto id, const auto &instance, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
@@ -484,9 +589,9 @@ template<typename Id>
                         "' references a missing material override");
             }
         }
-    }
+    });
 
-    for (const auto &[id, camera] : scene.cameras) {
+    scene.cameras.visit(full, [&](auto id, const auto &camera, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
@@ -498,7 +603,7 @@ template<typename Id>
                 SceneDiagnosticCode::invalid_camera,
                 "camera '" + camera.name + "' has an invalid clip range");
         }
-    }
+    });
 
     if (scene.active_camera &&
         !scene.cameras.contains(*scene.active_camera)) {
@@ -507,7 +612,7 @@ template<typename Id>
             "active camera references a missing camera");
     }
 
-    for (const auto &[id, light] : scene.lights) {
+    scene.lights.visit(full || removed_material, [&](auto id, const auto &light, bool) {
         if (!valid_id(id)) {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
@@ -540,7 +645,7 @@ template<typename Id>
                 "light '" + light.name +
                     "' contains invalid radiometric or shape parameters");
         }
-    }
+    });
 
     if (scene.world_shader &&
         !scene.materials.contains(*scene.world_shader)) {
@@ -548,8 +653,9 @@ template<typename Id>
             SceneDiagnosticCode::invalid_reference,
             "world references a missing shader");
     }
-    if (scene.environment) {
-        const auto &environment = *scene.environment;
+    const auto &env = scene.environment_changed ? scene.environment : scene.base.environment;
+    if ((full || scene.environment_changed) && env) {
+        const auto &environment = *env;
         if (environment.nishita) {
             const auto &sky = *environment.nishita;
             if (!std::isfinite(sky.sun_elevation) ||
@@ -586,14 +692,16 @@ template<typename Id>
         }
     }
 
-    if (scene.partitioned_instances) {
+    const bool validate_layout = full || scene.partitions_changed;
+    if (scene.partitioned_instances &&
+        (validate_layout || scene.instances.removed_any() || scene.geometries.removed_any())) {
         const auto &part = *scene.partitioned_instances;
-        if (!part.coarse_cell_count && part.cells.size() > 256u) {
+        if (validate_layout && !part.coarse_cell_count && part.cells.size() > 256u) {
             diagnose(
                 SceneDiagnosticCode::invalid_reference,
                 "partitioned instances exceed the 256-cell bitset limit");
         }
-        if (part.coarse_cell_count &&
+        if (validate_layout && part.coarse_cell_count &&
             (part.coarse_cell_count > 256u || part.coarse_cell_count > part.cells.size() ||
              !part.coarse_max_records || part.coarse_max_records > part.records.size() ||
              part.cells.size() > std::numeric_limits<std::uint32_t>::max())) {
@@ -611,6 +719,7 @@ template<typename Id>
                     "partitioned instance template references a missing geometry");
             }
         }
+        if (!validate_layout) return diagnostics;
         std::uint64_t covered_records = 0ull;
         for (const auto &cell : part.cells) {
             if (part.coarse_cell_count && cell.record_count > part.coarse_max_records) {
@@ -674,7 +783,7 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                 .message = "scene delta base revision is stale"}}};
     }
 
-    auto candidate = _snapshot;
+    SceneEdits candidate{_snapshot};
     std::uint64_t changes{};
 
     for (const auto &command : delta.commands) {
@@ -737,28 +846,24 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
                     changes |= change_bit(SceneChange::lights);
                 } else if constexpr (std::is_same_v<T, SetWorldShader>) {
                     candidate.world_shader = operation.id;
-                    if (operation.lighting) {
-                        const auto &settings = *operation.lighting;
-                        candidate.world_visibility_mask = settings.visibility_mask;
-                        candidate.world_cast_shadow = settings.cast_shadow;
-                        candidate.world_diffuse = settings.diffuse;
-                        candidate.world_specular = settings.specular;
-                    }
+                    if (operation.lighting) candidate.lighting = operation.lighting;
                     changes |= change_bit(SceneChange::world);
                 } else if constexpr (
                     std::is_same_v<T, SetEnvironment>) {
                     candidate.environment = operation.value;
+                    candidate.environment_changed = true;
                     changes |= change_bit(SceneChange::world);
                 } else if constexpr (
                     std::is_same_v<T, SetPartitionedInstances>) {
                     candidate.partitioned_instances = operation.value;
+                    candidate.partitions_changed = true;
                     changes |= change_bit(SceneChange::instances);
                 }
             },
             command);
     }
 
-    auto diagnostics = validate_scene(candidate);
+    auto diagnostics = validate_scene(candidate, !_validated);
     if (!diagnostics.empty()) {
         return {
             .committed = false,
@@ -767,8 +872,8 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
             .diagnostics = std::move(diagnostics)};
     }
 
-    ++candidate.revision;
-    _snapshot = std::move(candidate);
+    candidate.commit();
+    _validated = true;
     return {
         .committed = true,
         .revision = _snapshot.revision,
