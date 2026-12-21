@@ -478,7 +478,26 @@ struct UsdLoadProfile {
 constexpr const char *display_layer = "displayColor";
 constexpr Vec4f default_display{0.5f, 0.5f, 0.5f, 1.f};
 
-void append_display_colors(TriangleMeshDesc &dst, const TriangleMeshDesc &src, bool flip = false) {
+void append_corner_layers(TriangleMeshDesc &dst, const TriangleMeshDesc &src, bool flip = false) {
+    // st is populated from the primary UV buffer on finalization. Other
+    // charts must stay parallel to the corners even across material groups.
+    const auto start = dst.triangles.size() * 3u;
+    const auto end = start + src.triangles.size() * 3u;
+    for (auto &[name, attr] : dst.uv_layers) {
+        if (name != "st" && !src.uv_layers.contains(name)) attr.values.resize(end);
+    }
+    for (const auto &[name, attr] : src.uv_layers) {
+        if (name == "st") continue;
+        auto &target = dst.uv_layers[name];
+        target.domain = MeshAttributeDomain::corner;
+        auto &v = target.values;
+        v.resize(start);
+        v.insert(v.end(), attr.values.begin(), attr.values.end());
+        if (flip) {
+            for (auto i = start; i < end; i += 3u) std::swap(v[i+1u], v[i+2u]);
+        }
+    }
+
     const auto it = src.color_attributes.find(display_layer);
     if (it == src.color_attributes.end() && !dst.color_attributes.contains(display_layer)) return;
     auto &layer = dst.color_attributes[display_layer];
@@ -528,7 +547,7 @@ void append_transformed_mesh(
     }
 
     const bool flip = mat3_determinant_mat4(xf) < 0.0f;
-    append_display_colors(dst, src, flip);
+    append_corner_layers(dst, src, flip);
     const std::array<float, 9u> nmat = normal_matrix_3x3(xf);
 
     std::vector<std::uint32_t> local_slot_map;
@@ -916,6 +935,33 @@ struct MeshUV {
         pv.GetIndices(&uv.indices, sample.time_for(attr ? attr : pv.GetAttr()));
     }
     return uv;
+}
+
+[[nodiscard]] std::vector<Vec2f> expand_mesh_uv(const MeshUV &uv, std::size_t point_count,
+                                                std::span<const int> counts,
+                                                std::span<const int> corners) {
+    if (uv.values.empty()) return {};
+    const auto &mode = uv.interpolation;
+    const bool point = mode == pxr::UsdGeomTokens->vertex || mode == pxr::UsdGeomTokens->varying;
+    const bool face = mode == pxr::UsdGeomTokens->uniform;
+    const bool constant = mode == pxr::UsdGeomTokens->constant;
+    const auto expected = point ? point_count : face ? counts.size() : constant ? 1u : corners.size();
+    if ((uv.indices.empty() ? uv.values.size() : uv.indices.size()) != expected) return {};
+    std::vector<Vec2f> result;
+    result.reserve(corners.size());
+    for (std::size_t f = 0; f < counts.size(); ++f) {
+        for (int k = 0; k < counts[f]; ++k) {
+            const auto c = result.size();
+            if (c >= corners.size()) return {};
+            auto j = point ? static_cast<std::size_t>(corners[c]) : face ? f : constant ? 0u : c;
+            if (j >= expected) return {};
+            if (!uv.indices.empty()) j = static_cast<std::size_t>(uv.indices[j]);
+            if (j >= uv.values.size()) return {};
+            result.push_back({uv.values[j][0], uv.values[j][1]});
+        }
+    }
+    if (result.size() != corners.size()) return {};
+    return result;
 }
 
 // Resolve the same implicit UV set for the pre-subdivision sharing key and
@@ -4263,23 +4309,6 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     const bool caustics_lights_all = has_all_token(caustics_light_tokens);
     detail::RayVisibilityResolver ray_visibility;
     detail::LightLinkResolver light_links(stage);
-    // A descendant can override a restriction on its instance root in
-    // either direction. Compare composed proxies, since an explicit enable
-    // can look like the default on the prototype. Keep the split consistent
-    // across all occurrences, even when only one has a restricted ancestor.
-    std::set<pxr::SdfPath> split_proxy_meshes;
-    if (options.merge_static_meshes) {
-        for (const auto &p : pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies())) {
-            if (!p.IsInstanceProxy() || !p.IsA<pxr::UsdGeomMesh>()) { continue; }
-            auto root = p.GetParent();
-            while (root && !root.IsInstance()) { root = root.GetParent(); }
-            if (root && (light_links.group(p.GetPath()) != light_links.group(root.GetPath()) ||
-                         ray_visibility.resolve(sample, p).resolved() !=
-                             ray_visibility.resolve(sample, root).resolved())) {
-                split_proxy_meshes.emplace(p.GetPrimInPrototype().GetPath());
-            }
-        }
-    }
     auto resolve_inst_flags = [&](const pxr::UsdPrim &prim,
                                   std::uint32_t &vis_mask,
                                   bool &is_caster,
@@ -4926,6 +4955,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     std::unordered_map<std::string, bool> material_is_ri_cache;
     std::unordered_map<std::string, contract::MaterialId> lowered_material_cache;
     std::unordered_map<std::uint64_t, std::vector<std::filesystem::path>> material_ptex_paths;
+    std::unordered_map<std::uint64_t, std::set<std::string>> material_uv_names;
     std::set<std::string> unknown_shaders;
 
     pxr::UsdShadeMaterialBindingAPI::BindingsCache mat_bindings_cache;
@@ -4941,6 +4971,59 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         return pxr::UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial(
             &mat_bindings_cache, &mat_col_cache, material_binding_purpose(options.material_purpose));
     };
+
+    // A descendant can override a restriction on its instance root in
+    // either direction. Compare composed proxies, since an explicit enable
+    // can look like the default on the prototype. Keep the split consistent
+    // across all occurrences, even when only one has a restricted ancestor.
+    std::set<pxr::SdfPath> split_proxy_meshes;
+    if (options.merge_static_meshes) {
+        struct ProxyBindings {
+            bool multi_uv{};
+            std::vector<pxr::SdfPath> materials;
+        };
+        std::map<pxr::SdfPath, ProxyBindings> proxies;
+        for (const auto &p : pxr::UsdPrimRange::Stage(stage, pxr::UsdTraverseInstanceProxies())) {
+            if (!p.IsInstanceProxy() || !p.IsA<pxr::UsdGeomMesh>()) { continue; }
+            // A material outside the instance can request a different set
+            // on a later copy. Detect this before merging sibling meshes.
+            const auto path = p.GetPrimInPrototype().GetPath();
+            auto [entry, first] = proxies.try_emplace(path);
+            auto &state = entry->second;
+            if (first) {
+                for (const auto &pv : pxr::UsdGeomPrimvarsAPI(p).GetPrimvars()) {
+                    if ((pv.GetTypeName() == pxr::SdfValueTypeNames->TexCoord2fArray ||
+                         pv.GetTypeName() == pxr::SdfValueTypeNames->Float2Array) &&
+                        pv.GetPrimvarName() != pxr::TfToken("st") && pv.HasAuthoredValue()) {
+                        state.multi_uv = true;
+                        break;
+                    }
+                }
+            }
+            if (state.multi_uv && !split_proxy_meshes.contains(path)) {
+                std::vector<pxr::SdfPath> materials;
+                const auto add_binding = [&](const pxr::UsdPrim &prim) {
+                    const auto material = bind_material(prim).GetPrim();
+                    materials.push_back(material && material.IsInstanceProxy()
+                        ? material.GetPrimInPrototype().GetPath()
+                        : material ? material.GetPath() : pxr::SdfPath{});
+                };
+                add_binding(p);
+                for (const auto &subset : pxr::UsdShadeMaterialBindingAPI(p).GetMaterialBindSubsets()) {
+                    add_binding(subset.GetPrim());
+                }
+                if (first) state.materials = std::move(materials);
+                else if (state.materials != materials) split_proxy_meshes.emplace(path);
+            }
+            auto root = p.GetParent();
+            while (root && !root.IsInstance()) { root = root.GetParent(); }
+            if (root && (light_links.group(p.GetPath()) != light_links.group(root.GetPath()) ||
+                         ray_visibility.resolve(sample, p).resolved() !=
+                             ray_visibility.resolve(sample, root).resolved())) {
+                split_proxy_meshes.emplace(path);
+            }
+        }
+    }
 
     // Read the composed stage in bounded batches. Only USD queries run on
     // workers. Binding caches, network publication, lowering, asset loading
@@ -5360,6 +5443,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         const contract::MaterialId mid{_next_id++};
         for (const auto &node : res.material->shader.nodes()) {
+            if (node.type == compiler::node_type::uv_map ||
+                node.type == compiler::node_type::normal_map) {
+                const auto a = node.properties.find("Attribute");
+                if (a != node.properties.end()) {
+                    const auto *name = std::get_if<std::string>(&a->second.value);
+                    if (name && !name->empty() && *name != "st") {
+                        material_uv_names[mid.value].insert(*name);
+                    }
+                }
+            }
             const auto image = node.properties.find("Image");
             if (image == node.properties.end()) continue;
             const auto *id = std::get_if<std::uint64_t>(&image->second.value);
@@ -5472,6 +5565,35 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             result.push_back({subset, material.id});
         }
         return result;
+    };
+
+    // Most meshes have one shaded set and some have large, unused preview
+    // charts. Only retain explicit lookups, including those on face subsets.
+    const auto requested_uvs = [&](contract::MaterialId material,
+                                   const std::vector<FaceBinding> &bindings) {
+        std::set<std::string> names;
+        const auto collect = [&](contract::MaterialId id) {
+            const auto it = material_uv_names.find(id.value);
+            if (it != material_uv_names.end()) names.insert(it->second.begin(), it->second.end());
+        };
+        collect(material);
+        for (const auto &b : bindings) collect(b.material);
+        return names;
+    };
+    using NamedUVs = std::map<std::string, MeshUV>;
+    const auto named_uvs = [&](const pxr::UsdGeomPrimvarsAPI &api, contract::MaterialId material,
+                               const std::vector<FaceBinding> &bindings) {
+        NamedUVs result;
+        for (const auto &name : requested_uvs(material, bindings)) {
+            const auto primvar = api.GetPrimvar(pxr::TfToken{name});
+            result.emplace(name, read_mesh_uv(sample, primvar, options.adaptive_subdivision));
+        }
+        return result;
+    };
+    const auto uv_key = [&](contract::MaterialId material, const std::vector<FaceBinding> &bindings) {
+        std::string suffix;
+        for (const auto &name : requested_uvs(material, bindings)) suffix += "|uv=" + name;
+        return suffix;
     };
 
     const char *mesh_setting = std::getenv("PSYCLES_USD_PARALLEL_MESHES");
@@ -5683,6 +5805,43 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             !src_uvs.empty() && !uvs_point &&
             ((!st_indices.empty() && st_indices.size() == indices.size()) ||
              src_uvs.size() == indices.size());
+
+        // Evaluate a second chart only when requested by the material. All
+        // secondary layers are stored on corners, including point inputs.
+        const auto requested = named_uvs(pv_api, mat_id, bindings);
+        std::vector<std::vector<Vec2f>> charts;
+        std::vector<SubdivisionUV> additional;
+        std::vector<std::vector<Vec2f> *> destinations;
+        for (const auto &[name, uv] : requested) {
+            auto corners = expand_mesh_uv(uv, points.size(), counts, indices);
+            if (corners.empty()) {
+                auto &messages = report ? report->diagnostics : out.diagnostics;
+                messages.push_back(mesh_prim.GetPath().GetString() +
+                    ": missing or invalid mesh UV primvars:" + name);
+                continue;
+            }
+            auto &layer = dst_mesh.uv_layers[name];
+            layer.domain = MeshAttributeDomain::corner;
+            destinations.push_back(&layer.values);
+            auto &chart = charts.emplace_back(std::move(corners));
+            SubdivisionUV attr{chart, {}};
+            if (uv.interpolation == pxr::UsdGeomTokens->vertex) {
+                attr.domain = SubdivisionUV::Domain::vertex;
+            } else if (uv.interpolation == pxr::UsdGeomTokens->varying) {
+                attr.domain = SubdivisionUV::Domain::varying;
+            } else if (uv.interpolation == pxr::UsdGeomTokens->faceVarying) {
+                attr.indices = uv.indices.empty() ? uv.face_varying_indices : uv.indices;
+            }
+            additional.push_back(attr);
+        }
+        const auto emit_charts = [&](const auto &values, std::size_t a, std::size_t b, std::size_t c) {
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                auto &dst = *destinations[i];
+                dst.push_back(values[i][a]);
+                dst.push_back(values[i][b]);
+                dst.push_back(values[i][c]);
+            }
+        };
 
         constexpr std::size_t kMaxSubdivCageFaces = 100000u;
         constexpr std::uint64_t kAutoSubdivMacroBudgetTris = 12000000ull;
@@ -5920,6 +6079,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             cc_in.corner_sharpnesses = corner_sharpnesses;
             cc_in.face_ptex_ids = face_ptex_ids;
             cc_in.corner_uvs = cage_corner_uvs;
+            cc_in.additional_uvs = additional;
             cc_in.interpolate_boundary = interp_boundary.GetString();
             cc_in.is_left_handed = is_left_handed;
             cc_in.transpose_ptex_uvs = transpose_ptex_uvs;
@@ -6087,6 +6247,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                             dst_mesh.normals.values.push_back(n1);
                             dst_mesh.normals.values.push_back(n2);
                         }
+                        emit_charts(cc_out.additional_uvs, corner_cursor, c1, c2);
                         if (has_out_uvs) {
                             dst_mesh.uv.values.push_back(cc_out.corner_uvs[corner_cursor]);
                             dst_mesh.uv.values.push_back(cc_out.corner_uvs[c1]);
@@ -6297,6 +6458,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     }
                     dst_mesh.triangle_smooth.push_back(is_smooth);
 
+                    emit_charts(charts, corner_cursor, c1, c2);
                     if (dst_mesh.uv.domain == MeshAttributeDomain::corner &&
                         !src_uvs.empty()) {
                         dst_mesh.uv.values.push_back(
@@ -6311,7 +6473,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             corner_cursor += vc;
         }
         if (!dst_mesh.uv.values.empty() && bake_transform == nullptr &&
-            base_vertex == 0u && dst_mesh.uv_layers.empty()) {
+            base_vertex == 0u && !dst_mesh.uv_layers.contains("st")) {
             dst_mesh.uv_layers["st"] = dst_mesh.uv;
         }
         return !dst_mesh.triangles.empty();
@@ -6349,7 +6511,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             src.ptex_uv.values.size() == total_tris * 3u;
         const bool ptex_uv_point =
             !ptex_uv_corner && src.ptex_uv.values.size() == n_pts;
-        const bool copy_st_layer = !src.uv_layers.empty();
+        const bool copy_st_layer = src.uv_layers.contains("st");
 
         constexpr std::uint32_t kInvalidVertex = ~std::uint32_t{0u};
         std::vector<std::uint32_t> vmap(n_pts, kInvalidVertex);
@@ -6368,6 +6530,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             chunk.normals.domain = src.normals.domain;
             chunk.uv.domain = src.uv.domain;
             chunk.ptex_uv.domain = src.ptex_uv.domain;
+            for (const auto &[name, attr] : src.uv_layers) {
+                if (name == "st") continue;
+                auto &dst = chunk.uv_layers[name];
+                dst.domain = MeshAttributeDomain::corner;
+                dst.values.assign(attr.values.begin() + static_cast<std::ptrdiff_t>(t0 * 3u),
+                                  attr.values.begin() + static_cast<std::ptrdiff_t>(t1 * 3u));
+            }
             if (const auto it = src.color_attributes.find(display_layer); it != src.color_attributes.end()) {
                 auto &dst = chunk.color_attributes[display_layer];
                 dst.domain = MeshAttributeDomain::corner;
@@ -6576,7 +6745,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             }
         }
 
-        append_display_colors(b.mesh, local_mesh);
+        append_corner_layers(b.mesh, local_mesh);
         profile.reserve_merge(b.mesh.triangles, ntris);
         for (const auto &tri : local_mesh.triangles) {
             b.mesh.triangles.push_back({v_off + tri[0], v_off + tri[1], v_off + tri[2]});
@@ -6720,7 +6889,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             b.mesh.positions.end(),
             local_mesh.positions.begin(),
             local_mesh.positions.end());
-        append_display_colors(b.mesh, local_mesh);
+        append_corner_layers(b.mesh, local_mesh);
         profile.reserve_merge(b.mesh.triangles, ntris);
         for (const auto &tri : local_mesh.triangles) {
             b.mesh.triangles.push_back(
@@ -6870,6 +7039,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::TfToken normals_interp;
         pxr::VtArray<pxr::GfVec3f> src_normals;
         MeshUV uv;
+        NamedUVs named;
         bool has_ptex_offsets{false};
         bool has_single_ptex_offset{false};
         int single_ptex_offset{0};
@@ -6939,6 +7109,15 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             a.subset_bindings.size() != b.subset_bindings.size()) {
             return false;
         }
+        if (a.named.size() != b.named.size()) return false;
+        for (const auto &[name, x] : a.named) {
+            const auto it = b.named.find(name);
+            if (it == b.named.end()) return false;
+            const auto &y = it->second;
+            if (x.interpolation != y.interpolation || !vt_eq(x.values, y.values) ||
+                !vt_eq(x.indices, y.indices) ||
+                !vt_eq(x.face_varying_indices, y.face_varying_indices)) return false;
+        }
         if (!vt_eq(a.points, b.points) || !vt_eq(a.counts, b.counts) ||
             !vt_eq(a.indices, b.indices) || !vt_eq(a.src_normals, b.src_normals) ||
             !vt_eq(a.uv.values, b.uv.values) || !vt_eq(a.uv.indices, b.uv.indices) ||
@@ -6973,6 +7152,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         if (k.policy.uniform_level) mix(1u + static_cast<unsigned>(*k.policy.uniform_level));
         mix(k.src_normals.size());
         mix(k.uv.values.size());
+        for (const auto &[name, uv] : k.named) {
+            mix(std::hash<std::string>{}(name));
+            mix(uv.values.size());
+        }
         mix(static_cast<std::uint64_t>(k.single_ptex_offset));
         mix(static_cast<std::uint64_t>(k.has_authored_creases_or_corners));
         mix(k.subset_bindings.size());
@@ -7049,6 +7232,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             key.normals_interp = mesh_schema.GetNormalsInterpolation();
         }
         key.uv = read_default_mesh_uv(sample, pv_api, options.adaptive_subdivision);
+        key.named = named_uvs(pv_api, mat_id, bindings);
         if (key.subdiv_scheme == pxr::UsdGeomTokens->catmullClark) {
             key.interp_boundary = pxr::UsdGeomTokens->edgeAndCorner;
             sample.attribute(mesh_schema.GetInterpolateBoundaryAttr(), &key.interp_boundary);
@@ -7740,7 +7924,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 if (prim.IsInstanceProxy()) {
                     if (const auto proto_prim = prim.GetPrimInPrototype();
                         proto_prim) {
-                        proto_key = proto_prim.GetPath().GetString();
+                        proto_key = proto_prim.GetPath().GetString() + uv_key(mat_id, bindings);
                         if (!bindings.empty()) {
                             proto_key += "|m=" + std::to_string(mat_id.value);
                             for (const auto &binding : bindings) {
@@ -7818,7 +8002,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 const auto proto_prim = prim.GetPrimInPrototype();
                 const bool separate = proto_prim && split_proxy_meshes.contains(proto_prim.GetPath());
                 const std::string proto_key =
-                    (separate ? proto_prim : proto).GetPath().GetString();
+                    (separate ? proto_prim : proto).GetPath().GetString() +
+                    (separate ? uv_key(mat_id, bindings) : std::string{});
                 const std::string inst_root_path =
                     (separate ? prim : anc).GetPath().GetString();
                 const std::string sub_key =
@@ -8086,7 +8271,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     }
                 }
                 compact_mesh_material_slots(b.mesh, eff_slots);
-                if (b.has_uvs && b.mesh.uv_layers.empty()) {
+                if (b.has_uvs && !b.mesh.uv_layers.contains("st")) {
                     b.mesh.uv_layers["st"] = b.mesh.uv;
                 }
 
@@ -8122,9 +8307,16 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                                           b.mesh.ptex_uv.values[ti * 3u + 2u]);
                             }
                         }
-                        if (b.has_uvs) {
-                            b.mesh.uv_layers["st"] = b.mesh.uv;
-                        }
+                        const auto flip_layers = [](auto &layers) {
+                            for (auto &[name, attr] : layers) {
+                                if (attr.domain != MeshAttributeDomain::corner) continue;
+                                for (std::size_t i = 0; i + 2 < attr.values.size(); i += 3u) {
+                                    std::swap(attr.values[i+1u], attr.values[i+2u]);
+                                }
+                            }
+                        };
+                        flip_layers(b.mesh.uv_layers);
+                        flip_layers(b.mesh.color_attributes);
                     }
                     const MaterialId fb_mat = b.mesh.material_slots.empty()
                                                   ? default_mat_id
@@ -8139,7 +8331,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                     split_oversized_mesh(std::move(b.mesh), parts);
                     for (std::size_t p_idx = 0u; p_idx < parts.size(); ++p_idx) {
                         auto &part = parts[p_idx];
-                        if (b.has_uvs && part.uv_layers.empty()) {
+                        if (b.has_uvs && !part.uv_layers.contains("st")) {
                             part.uv_layers["st"] = part.uv;
                         }
                         const std::uint64_t ntris = part.triangles.size();
@@ -8220,7 +8412,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                 split_oversized_mesh(std::move(emitted), parts);
                 for (std::size_t p_idx = 0u; p_idx < parts.size(); ++p_idx) {
                     auto &part = parts[p_idx];
-                    if (b.has_uvs && part.uv_layers.empty()) {
+                    if (b.has_uvs && !part.uv_layers.contains("st")) {
                         part.uv_layers["st"] = part.uv;
                     }
                     const std::uint64_t ntris = part.triangles.size();
@@ -8269,7 +8461,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             if (b.mesh.triangles.empty()) {
                 continue;
             }
-            if (b.has_uvs && b.mesh.uv_layers.empty()) {
+            if (b.has_uvs && !b.mesh.uv_layers.contains("st")) {
                 b.mesh.uv_layers["st"] = b.mesh.uv;
             }
             out.stats.emitted_triangles += b.mesh.triangles.size();
@@ -8863,7 +9055,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
                         merged.positions.push_back(pos);
                     }
                     const std::size_t ntris = cm.mesh.triangles.size();
-                    append_display_colors(merged, cm.mesh);
+                    append_corner_layers(merged, cm.mesh);
                     profile.reserve_merge(merged.triangles, ntris);
                     for (const auto &tri : cm.mesh.triangles) {
                         merged.triangles.push_back(

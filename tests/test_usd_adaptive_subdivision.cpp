@@ -413,7 +413,60 @@ void test_gate_and_instances() {
     check(evaluate(tri, s).positions.size() > 4u, "near triangles never refined");
 }
 
+void test_uv_channels() {
+    Cage cage;
+    auto mesh = cage.mesh();
+    mesh.subdiv_level = 2;
+    Mat4f xf;
+    xf.elements[14] = -4.f;
+    AdaptiveSubdivision settings;
+    settings.view = {Mat4f{}, 270.f, .001f, .7f};
+    settings.placements = std::span{&xf, 1u};
+    settings.uv_indices = cage.uv_ids;
+    const auto base = evaluate(mesh, settings);
+    // A seamless chart has a different set of FVar indices than the
+    // default per-face atlas. Also exercise vertex and varying UVs.
+    auto chart = cage.uv;
+    for (std::size_t i = 0; i < chart.size(); ++i) {
+        const auto &p = cage.points[cage.ids[i]];
+        chart[i] = {p.x + 3.f, p.y * .2f + p.z};
+    }
+    const std::array layers{
+        SubdivisionUV{chart, cage.ids, AdaptiveSubdivision::UV::face_varying},
+        SubdivisionUV{chart, {}, AdaptiveSubdivision::UV::vertex},
+        SubdivisionUV{chart, {}, AdaptiveSubdivision::UV::varying}};
+    mesh.additional_uvs = layers;
+    const auto multi = evaluate(mesh, settings);
+    check(multi.positions == base.positions && multi.corner_uvs == base.corner_uvs &&
+          multi.face_vertex_indices == base.face_vertex_indices &&
+          multi.additional_uvs.size() == layers.size(), "extra UV sets changed default surface");
+    auto single = mesh;
+    single.additional_uvs = {};
+    single.corner_uvs = chart;
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        auto cfg = settings;
+        cfg.uv_indices = layers[i].indices;
+        cfg.uv_domain = layers[i].domain;
+        CatmullClarkOutput ref;
+        AdaptiveSubdivisionStats stats;
+        std::string reason;
+        check(tessellate_catmull_clark(single, cfg, ref, stats, reason), "single UV surface failed");
+        check(multi.additional_uvs[i] == ref.corner_uvs, "wrong UV channel values or seam indices");
+    }
+    CatmullClarkOutput uniform, reference;
+    check(subdivide_catmull_clark(mesh, uniform) && subdivide_catmull_clark(single, reference),
+          "uniform UV subdivision failed");
+    check(uniform.positions == reference.positions && uniform.additional_uvs.size() == layers.size() &&
+          uniform.additional_uvs[0] == reference.corner_uvs, "uniform UV layer misaligned");
+    // Multiple explicit UV sets can also exist without a default UV.
+    mesh.corner_uvs = {};
+    const auto named_only = evaluate(mesh, settings);
+    check(named_only.corner_uvs.empty() && named_only.additional_uvs == multi.additional_uvs,
+          "named UVs require an unrelated default layer");
+}
+
 void test() {
+    test_uv_channels();
     test_gate_and_instances();
     test_parallel_windows(true);
 #ifdef PSYCLES_HAS_PTEX

@@ -91,10 +91,9 @@ struct MeshState {
     std::vector<std::uint32_t> face_ptex_ids;
     std::vector<std::array<float, 4u>> face_ptex_uv_bounds;
     std::vector<std::uint32_t> face_source_indices;
-    std::vector<Vec2f> corner_uvs;
+    std::vector<std::vector<Vec2f>> uv_layers;
     std::vector<float> vertex_corner_sharpness;
     std::unordered_map<std::uint64_t, float> edge_sharpness;
-    bool has_uvs{false};
 };
 
 struct BuiltTopology {
@@ -393,7 +392,7 @@ struct BuiltTopology {
             (cs >= 10.0f) ? cs : std::max(0.0f, cs - 1.0f);
     }
 
-    dst.has_uvs = src.has_uvs;
+    dst.uv_layers.resize(src.uv_layers.size());
     std::size_t out_quad_count = 0u;
     for (const std::uint32_t vc : src.face_vertex_counts) {
         out_quad_count += vc;
@@ -404,9 +403,7 @@ struct BuiltTopology {
     dst.face_ptex_ids.reserve(out_quad_count);
     dst.face_ptex_uv_bounds.reserve(out_quad_count);
     dst.face_source_indices.reserve(out_quad_count);
-    if (dst.has_uvs) {
-        dst.corner_uvs.reserve(out_quad_count * 4u);
-    }
+    for (auto &uv : dst.uv_layers) uv.reserve(out_quad_count * 4u);
 
     dst.edge_sharpness.reserve(n_edges * 2u + out_quad_count);
     auto propagate_sub_edge = [&](std::uint32_t a, std::uint32_t b, float sh) {
@@ -437,14 +434,37 @@ struct BuiltTopology {
             propagate_sub_edge(ve, vb, sh);
         }
 
-        Vec2f face_uv_avg{0.0f, 0.0f};
-        if (dst.has_uvs) {
+        for (std::size_t layer = 0; layer < src.uv_layers.size(); ++layer) {
+            const auto &uv = src.uv_layers[layer];
+            auto &out = dst.uv_layers[layer];
+            Vec2f face_uv_avg{0.0f, 0.0f};
             for (std::uint32_t k = 0u; k < vc; ++k) {
-                face_uv_avg.x += src.corner_uvs[off + k].x;
-                face_uv_avg.y += src.corner_uvs[off + k].y;
+                face_uv_avg.x += uv[off + k].x;
+                face_uv_avg.y += uv[off + k].y;
             }
             face_uv_avg.x /= static_cast<float>(vc);
             face_uv_avg.y /= static_cast<float>(vc);
+            if (vc == 4u) {
+                const auto uv0 = uv[off], uv1 = uv[off + 1u];
+                const auto uv2 = uv[off + 2u], uv3 = uv[off + 3u];
+                const auto uv01 = lerp2(uv0, uv1, 0.5f);
+                const auto uv12 = lerp2(uv1, uv2, 0.5f);
+                const auto uv23 = lerp2(uv2, uv3, 0.5f);
+                const auto uv30 = lerp2(uv3, uv0, 0.5f);
+                out.insert(out.end(), {
+                    uv0, uv01, face_uv_avg, uv30,
+                    uv01, uv1, uv12, face_uv_avg,
+                    face_uv_avg, uv12, uv2, uv23,
+                    uv30, face_uv_avg, uv23, uv3});
+            } else {
+                for (std::uint32_t k = 0u; k < vc; ++k) {
+                    const auto a = uv[off + k];
+                    out.push_back(a);
+                    out.push_back(lerp2(a, uv[off + (k + 1u) % vc], 0.5f));
+                    out.push_back(face_uv_avg);
+                    out.push_back(lerp2(a, uv[off + (k + vc - 1u) % vc], 0.5f));
+                }
+            }
         }
 
         if (vc == 4u) {
@@ -482,22 +502,6 @@ struct BuiltTopology {
                 dst.face_ptex_uv_bounds.push_back(boxes[c]);
                 dst.face_source_indices.push_back(src_face);
             }
-            if (dst.has_uvs) {
-                const Vec2f uv0 = src.corner_uvs[off + 0u];
-                const Vec2f uv1 = src.corner_uvs[off + 1u];
-                const Vec2f uv2 = src.corner_uvs[off + 2u];
-                const Vec2f uv3 = src.corner_uvs[off + 3u];
-                const Vec2f uv01 = lerp2(uv0, uv1, 0.5f);
-                const Vec2f uv12 = lerp2(uv1, uv2, 0.5f);
-                const Vec2f uv23 = lerp2(uv2, uv3, 0.5f);
-                const Vec2f uv30 = lerp2(uv3, uv0, 0.5f);
-                const Vec2f q_uvs[16] = {
-                    uv0, uv01, face_uv_avg, uv30,
-                    uv01, uv1, uv12, face_uv_avg,
-                    face_uv_avg, uv12, uv2, uv23,
-                    uv30, face_uv_avg, uv23, uv3};
-                dst.corner_uvs.insert(dst.corner_uvs.end(), q_uvs, q_uvs + 16);
-            }
         } else {
             // Non-quad face splits into vc Ptex subfaces: subface ID = base + k,
             // each spanning full [0, 1]^2.
@@ -515,15 +519,6 @@ struct BuiltTopology {
                 dst.face_ptex_ids.push_back(ptex_id + k);
                 dst.face_ptex_uv_bounds.push_back({0.0f, 0.0f, 1.0f, 1.0f});
                 dst.face_source_indices.push_back(src_face);
-                if (dst.has_uvs) {
-                    const Vec2f uvk = src.corner_uvs[off + k];
-                    const Vec2f uv_next = src.corner_uvs[off + ((k + 1u) % vc)];
-                    const Vec2f uv_prev = src.corner_uvs[off + prev_k];
-                    dst.corner_uvs.push_back(uvk);
-                    dst.corner_uvs.push_back(lerp2(uvk, uv_next, 0.5f));
-                    dst.corner_uvs.push_back(face_uv_avg);
-                    dst.corner_uvs.push_back(lerp2(uvk, uv_prev, 0.5f));
-                }
             }
         }
     }
@@ -912,10 +907,16 @@ bool subdivide_catmull_clark(
     state.face_ptex_ids.reserve(n_in_faces);
     state.face_ptex_uv_bounds.reserve(n_in_faces);
     state.face_source_indices.reserve(n_in_faces);
-    state.has_uvs = (input.corner_uvs.size() == input.face_vertex_indices.size());
-    if (state.has_uvs) {
-        state.corner_uvs.reserve(input.corner_uvs.size());
+    std::vector<std::span<const Vec2f>> layers;
+    const bool has_default = !input.corner_uvs.empty() &&
+                             input.corner_uvs.size() == input.face_vertex_indices.size();
+    if (has_default) layers.push_back(input.corner_uvs);
+    for (const auto &set : input.additional_uvs) {
+        if (set.corners.size() != input.face_vertex_indices.size()) return false;
+        layers.push_back(set.corners);
     }
+    state.uv_layers.resize(layers.size());
+    for (auto &uv : state.uv_layers) uv.reserve(input.face_vertex_indices.size());
 
     std::size_t cursor = 0u;
     const std::size_t n_pts = state.positions.size();
@@ -945,11 +946,10 @@ bool subdivide_catmull_clark(
             state.face_ptex_ids.push_back(ptex_id);
             state.face_ptex_uv_bounds.push_back({0.0f, 0.0f, 1.0f, 1.0f});
             state.face_source_indices.push_back(static_cast<std::uint32_t>(f));
-            if (state.has_uvs) {
-                state.corner_uvs.insert(
-                    state.corner_uvs.end(),
-                    input.corner_uvs.begin() + static_cast<std::ptrdiff_t>(cursor),
-                    input.corner_uvs.begin() + static_cast<std::ptrdiff_t>(cursor + vc));
+            for (std::size_t i = 0; i < layers.size(); ++i) {
+                const auto face = layers[i].subspan(cursor, vc);
+                auto &uv = state.uv_layers[i];
+                uv.insert(uv.end(), face.begin(), face.end());
             }
         }
         cursor += vc;
@@ -1047,7 +1047,12 @@ bool subdivide_catmull_clark(
     output.corner_normals = std::move(limit_res.corner_normals);
     output.face_smooth = std::move(limit_res.face_smooth);
     output.face_source_indices = std::move(state.face_source_indices);
-    output.corner_uvs = std::move(state.corner_uvs);
+    output.corner_uvs.clear();
+    if (has_default) output.corner_uvs = std::move(state.uv_layers.front());
+    output.additional_uvs.resize(input.additional_uvs.size());
+    for (std::size_t i = 0; i < output.additional_uvs.size(); ++i) {
+        output.additional_uvs[i] = std::move(state.uv_layers[i + has_default]);
+    }
     return true;
 }
 

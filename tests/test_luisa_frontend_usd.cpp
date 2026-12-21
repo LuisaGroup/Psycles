@@ -3062,6 +3062,57 @@ def Xform "Stage" {
                std::to_string(mid_alpha[2]) + ")");
 #endif
     std::cout << "[PASS] check_mdl_overloaded_subid_and_unmerged_st\n";
+
+    // Keep the old st test intact. Select an independent reversed chart,
+    // so a fallback to st or a zero attribute is visible in the render.
+    const auto named_path = dir / "named_uv.usda";
+    {
+        std::ofstream file(named_path);
+        file << R"usd(#usda 1.0
+(
+    defaultPrim = "Stage"
+    metersPerUnit = 1.0
+    subLayers = [@./mdl_overload_and_unmerged_st.usda@]
+)
+over "Stage" {
+    over "MatUnmergedUv" {
+        over "StReader" {
+            string inputs:varname = "detail"
+        }
+    }
+    over "RightQuad" {
+        texCoord2f[] primvars:detail = [(0.1, 0.5), (0.9, 0.5)] (interpolation = "faceVarying")
+        int[] primvars:detail:indices = [1, 0, 0, 1]
+        texCoord2f[] primvars:extra = [(0,1), (0,0), (1,1), (1,0)] (interpolation = "vertex")
+    }
+}
+)usd";
+    }
+    UsdSceneSession named;
+    auto merged = opts;
+    merged.merge_static_meshes = true;
+    expect(named.load_usd_file(named_path, merged).ok, "could not import a named USD UV set");
+    bool found_detail = false;
+    for (const auto &[id, mesh] : named.snapshot().geometries) {
+        expect(!mesh.uv_layers.contains("extra"), "copied an unreferenced UV layer");
+        if (mesh.uv_layers.contains("detail")) {
+            found_detail = true;
+            expect(mesh.uv_layers.at("detail").values.size() == mesh.triangles.size() * 3u &&
+                       mesh.uv_layers.contains("st"), "merge lost the alignment of named UVs");
+        }
+    }
+    expect(found_detail, "missing explicitly requested UV primvar");
+    const auto named_scene = renderer.compile_scene(named.snapshot());
+    expect(named_scene.ok() && named_scene.scene, "named UV scene compile failed");
+    auto named_session = renderer.create_session(*named_scene.scene, rset);
+    expect(named_session != nullptr, "named UV create_session failed");
+    const auto pixels = render_frame(*named_session, rset, 8u);
+    const auto lo = (16u * 96u + 68u) * 4u;
+    const auto hi = (16u * 96u + 88u) * 4u;
+    expect(pixels[lo + 2u] > .35f && pixels[lo] < .15f &&
+               pixels[hi] > .35f && pixels[hi + 2u] < .15f,
+           "material sampled the default set instead of its own indexed chart");
+    std::cout << "[PASS] material_named_uv\n";
 }
 
 void check_cylinder_light(const std::filesystem::path &dir) {

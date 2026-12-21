@@ -17,7 +17,7 @@ struct SubdivisionView {
 };
 
 struct AdaptiveSubdivision {
-    enum class UV { face_varying, vertex, varying };
+    using UV = SubdivisionUV::Domain;
     SubdivisionView view;
     std::span<const Mat4f> placements;
     float pixel_error{0.5f};

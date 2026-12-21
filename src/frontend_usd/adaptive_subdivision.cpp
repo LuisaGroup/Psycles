@@ -207,12 +207,17 @@ bool scheme_options(const CatmullClarkInput &in, const AdaptiveSubdivision &s,
 
 struct Topology {
     Far::TopologyDescriptor descriptor;
-    Far::TopologyDescriptor::FVarChannel uv_channel;
+    struct Coordinates {
+        std::vector<float> values;
+        std::vector<int> ids;
+        AdaptiveSubdivision::UV domain;
+        int channel{};
+    };
+    std::vector<Far::TopologyDescriptor::FVarChannel> channels;
+    std::vector<Coordinates> textures;
     std::vector<int> pairs;
     std::vector<float> sharpness;
     std::vector<float> vertices;
-    std::vector<float> texcoords;
-    std::vector<int> uv_ids;
 
     bool init(const CatmullClarkInput &in, const AdaptiveSubdivision &settings) {
         auto &d = descriptor;
@@ -268,20 +273,39 @@ struct Topology {
             vertices.push_back(p.y);
             vertices.push_back(p.z);
         }
-        if (in.corner_uvs.empty()) { return true; }
-        if (in.corner_uvs.size() != ids.size()) { return false; }
-        if (settings.uv_domain != AdaptiveSubdivision::UV::face_varying) {
-            texcoords.resize(in.positions.size() * 2u);
+        const auto count = in.additional_uvs.size() + (in.corner_uvs.empty() ? 0u : 1u);
+        textures.reserve(count);
+        channels.reserve(count);
+        if (!in.corner_uvs.empty() &&
+            !add_uv({in.corner_uvs, settings.uv_indices, settings.uv_domain}, ids, in.positions.size())) {
+            return false;
+        }
+        for (const auto &uv : in.additional_uvs) {
+            if (!add_uv(uv, ids, in.positions.size())) return false;
+        }
+        d.numFVarChannels = static_cast<int>(channels.size());
+        d.fvarChannels = channels.data();
+        return true;
+    }
+
+    bool add_uv(const SubdivisionUV &uv, std::span<const int> ids, std::size_t points) {
+        auto &texture = textures.emplace_back();
+        texture.domain = uv.domain;
+        auto &texcoords = texture.values;
+        auto &uv_ids = texture.ids;
+        if (uv.corners.size() != ids.size()) { return false; }
+        if (uv.domain != AdaptiveSubdivision::UV::face_varying) {
+            texcoords.resize(points * 2u);
             for (std::size_t i = 0u; i < ids.size(); ++i) {
                 const auto j = 2u * static_cast<std::size_t>(ids[i]);
-                texcoords[j] = in.corner_uvs[i].x;
-                texcoords[j + 1u] = in.corner_uvs[i].y;
+                texcoords[j] = uv.corners[i].x;
+                texcoords[j + 1u] = uv.corners[i].y;
             }
             return true;
         }
         // Preserve discontinuities by authored index, including distinct
         // indices with equal values. Do not weld face-varying seams by value.
-        const auto indices = settings.uv_indices;
+        const auto indices = uv.indices;
         if (!indices.empty() && indices.size() != ids.size()) { return false; }
         std::unordered_map<int, int> remap;
         uv_ids.reserve(ids.size());
@@ -293,15 +317,15 @@ struct Topology {
                 id = remap.try_emplace(indices[i], next).first->second;
             }
             if (id == next) {
-                texcoords.push_back(in.corner_uvs[i].x);
-                texcoords.push_back(in.corner_uvs[i].y);
+                texcoords.push_back(uv.corners[i].x);
+                texcoords.push_back(uv.corners[i].y);
             }
             uv_ids.push_back(id);
         }
+        texture.channel = static_cast<int>(channels.size());
+        auto &uv_channel = channels.emplace_back();
         uv_channel.numValues = static_cast<int>(texcoords.size() / 2u);
         uv_channel.valueIndices = uv_ids.data();
-        d.numFVarChannels = 1;
-        d.fvarChannels = &uv_channel;
         return true;
     }
 };
@@ -691,9 +715,8 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     }
     if (count >= unassigned) { return failed("boundary vertex index overflow"); }
     std::vector<Index> boundary(count, unassigned);
-    const bool textured = !topology.texcoords.empty();
-    const bool varying = settings.uv_domain == AdaptiveSubdivision::UV::varying;
-    const bool fvar = settings.uv_domain == AdaptiveSubdivision::UV::face_varying;
+    const bool has_default = !mesh.corner_uvs.empty();
+    out.additional_uvs.resize(mesh.additional_uvs.size());
     std::uint64_t differing = 0;
     using SurfaceFactory = Bfr::RefinerSurfaceFactory<>;
     const auto evaluate = [&](int f, SurfaceFactory &surfaces, Patches &patches,
@@ -703,17 +726,6 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
             return "position patch evaluation failed";
         }
         patches.prepare(topology.vertices);
-        const Surface *uv_surface = &patches.position;
-        if (textured) {
-            if (fvar || varying) {
-                const bool valid = fvar ? surfaces.InitFaceVaryingSurface(f, &patches.uv, 0)
-                                        : surfaces.InitVaryingSurface(f, &patches.uv);
-                if (!valid) { return "texture coordinate patch evaluation failed"; }
-                uv_surface = &patches.uv;
-            }
-            patches.values.resize(2u * static_cast<std::size_t>(uv_surface->GetNumPatchPoints()));
-            uv_surface->PreparePatchPoints(topology.texcoords.data(), 2, patches.values.data(), 2);
-        }
         const auto map = patches.position.GetParameterization();
         const int n = map.GetFaceSize();
         const auto face_edges = base.GetFaceEdges(f);
@@ -758,7 +770,6 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
         }
         face.positions.resize(ncoords);
         face.normals.resize(ncoords);
-        if (textured) { face.uv.resize(ncoords); }
         for (std::size_t index = 0; index < ncoords; ++index) {
             const auto st = face.coords.data() + 2u * index;
             Point p, du, dv;
@@ -766,10 +777,28 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
             face.positions[index] = xyz(p);
             auto normal = unit(cross(xyz(du), xyz(dv)));
             face.normals[index] = mesh.is_left_handed ? scaled(normal, -1.f) : normal;
-            if (textured) {
+        }
+
+        // Evaluate every UV set at these same surface parameters. Each
+        // channel has independent seams, but positions, rates and Ptex
+        // displacement are computed once for the entire mesh.
+        face.uv.resize(ncoords * topology.textures.size());
+        for (std::size_t i = 0; i < topology.textures.size(); ++i) {
+            const auto &texture = topology.textures[i];
+            const Surface *surface = &patches.position;
+            if (texture.domain != AdaptiveSubdivision::UV::vertex) {
+                const bool valid = texture.domain == AdaptiveSubdivision::UV::face_varying
+                    ? surfaces.InitFaceVaryingSurface(f, &patches.uv, texture.channel)
+                    : surfaces.InitVaryingSurface(f, &patches.uv);
+                if (!valid) return "texture coordinate patch evaluation failed";
+                surface = &patches.uv;
+            }
+            patches.values.resize(2u * static_cast<std::size_t>(surface->GetNumPatchPoints()));
+            surface->PreparePatchPoints(texture.values.data(), 2, patches.values.data(), 2);
+            for (std::size_t index = 0; index < ncoords; ++index) {
                 Coord uv;
-                uv_surface->Evaluate(st, patches.values.data(), 2, uv.data());
-                face.uv[index] = {uv[0], uv[1]};
+                surface->Evaluate(face.coords.data() + 2u * index, patches.values.data(), 2, uv.data());
+                face.uv[i * ncoords + index] = {uv[0], uv[1]};
             }
         }
         return nullptr;
@@ -845,7 +874,10 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
                 if (dot(normal, normal) == 0.f) { normal = mesh.is_left_handed ? scaled(ng,-1.f) : ng; }
                 out.corner_normals.push_back(normal);
                 out.corner_parameters.push_back({face.coords[corner*2u], face.coords[corner*2u+1u]});
-                if (textured) { out.corner_uvs.push_back(face.uv[corner]); }
+                if (has_default) out.corner_uvs.push_back(face.uv[corner]);
+                for (std::size_t i = 0; i < out.additional_uvs.size(); ++i) {
+                    out.additional_uvs[i].push_back(face.uv[(i + has_default) * face.positions.size() + corner]);
+                }
             }
         }
         return true;

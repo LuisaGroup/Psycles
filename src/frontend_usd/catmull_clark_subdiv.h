@@ -29,6 +29,15 @@ struct PtexDisplacementSpec {
     std::vector<PtexDisplacementTerm> multiply_terms;
 };
 
+// A second texture lookup can have a different interpolation domain
+// and different seam indices. Keep all channels on the same tessellation.
+struct SubdivisionUV {
+    enum class Domain { face_varying, vertex, varying };
+    std::span<const Vec2f> corners;
+    std::span<const int> indices;
+    Domain domain{Domain::face_varying};
+};
+
 struct CatmullClarkInput {
     std::span<const Vec3f> positions;
     std::span<const int> face_vertex_counts;
@@ -40,6 +49,7 @@ struct CatmullClarkInput {
     std::span<const float> corner_sharpnesses;
     std::span<const std::uint32_t> face_ptex_ids;
     std::span<const Vec2f> corner_uvs;
+    std::span<const SubdivisionUV> additional_uvs;
     std::string_view interpolate_boundary{"edgeAndCorner"};
     bool is_left_handed{false};
     bool transpose_ptex_uvs{false};
@@ -62,6 +72,7 @@ struct CatmullClarkOutput {
     std::vector<std::uint8_t> face_smooth;
     std::vector<std::uint32_t> face_source_indices;
     std::vector<Vec2f> corner_uvs;
+    std::vector<std::vector<Vec2f>> additional_uvs;
     // Non-uniform facets do not span axis-aligned rectangles in parameter space.
     std::vector<Vec2f> corner_parameters;
 };
