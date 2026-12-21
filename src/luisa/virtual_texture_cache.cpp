@@ -1884,7 +1884,7 @@ VirtualTextureCache::Impl::Impl(
     entry.source_path = src.source_path;
     entry.is_ptex = src.is_ptex;
     if (entry.is_ptex) {
-      entry.decoded = true;
+      entry.min_resident_mip = 0u;
       Probe serial;
       if (!parallel_probe) {
         const auto begin = profile_init ? InitClock::now() : InitClock::time_point{};
@@ -3399,14 +3399,14 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
       trim_host_decoded_cache(batch, bytes);
       std::vector<std::uint32_t> undecoded;
       for (const auto index : batch) {
-        if (!_sources[index].decoded) {
+        if (!_sources[index].has_mip()) {
           undecoded.push_back(index);
         }
       }
       decode_sources_batch(undecoded);
       for (const auto index : batch) {
         const auto &src = _sources[index];
-        if (!src.decoded || src.load_failed) {
+        if (!src.has_mip() || src.load_failed) {
           continue;
         }
         for (const auto pid : missing[index]) {
@@ -3453,7 +3453,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
     std::vector<std::uint32_t> all_virtual_sources;
     for (std::uint32_t si = 0u; si < _sources.size(); ++si) {
       const auto &src = _sources[si];
-      if (!src.load_failed && !src.force_direct && !src.decoded) {
+      if (!src.load_failed && !src.force_direct && !src.has_mip()) {
         all_virtual_sources.push_back(si);
       }
     }
@@ -3503,7 +3503,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
                   std::span<std::uint8_t>{dst, tb}, nullptr, &pack_err)) {
             record_fatal_error(pack_err);
           }
-        } else if (!src.decoded || src.load_failed) {
+        } else if (!src.has_mip() || src.load_failed) {
           // A failed disk read with an evicted source is an ordinary demand
           // miss. Do not cache texels built from an empty pixel buffer.
           skipped[off] = 1u;
@@ -4130,7 +4130,7 @@ void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
     std::fill(pr.host_slot_meta.begin(), pr.host_slot_meta.end(), PoolSlotMeta{});
   }
   for (auto &src : _sources) {
-    src.decoded = false;
+    src.min_resident_mip = src.is_ptex ? 0u : vt_max_mip_levels;
     src.unorm8_pixels.clear();
     src.unorm8_pixels.shrink_to_fit();
     src.float_pixels.clear();
@@ -4139,7 +4139,7 @@ void VirtualTextureCache::Impl::invalidate_host_cache_for_test(Stream &stream) {
     src.unorm8_mips.shrink_to_fit();
     src.float4_mips.clear();
     src.float4_mips.shrink_to_fit();
-    src.decoded_bytes = 0u;
+    src.base_decoded_bytes = src.tail_mips_bytes = 0u;
   }
   _host_decoded_bytes = 0u;
   if (_native_pages) _native_pages->clear_memory();

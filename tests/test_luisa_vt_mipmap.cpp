@@ -595,6 +595,18 @@ void test_native_exr_pages() {
     std::vector<VtFloat4MipLevel> tail;
     require(read_scene_native_mips(path, *probe, alpha, ImageColorSpace::acescg, base, tail),
             "native EXR reference decode failed");
+    io::DecodedImageRgba partial;
+    std::vector<VtFloat4MipLevel> suffix;
+    require(read_scene_native_mips(path, *probe, alpha, ImageColorSpace::acescg, partial, suffix, 2u) &&
+                partial.width == base.width && partial.height == base.height &&
+                partial.float_pixels.empty() && suffix.size() == tail.size() && suffix[0].rgba.empty(),
+            "native EXR tail decoded excluded levels or renumbered a mip");
+    for (std::size_t i = 1; i < tail.size(); ++i) {
+      require(!tail[i].rgba.empty() && tail[i].rgba.size() == suffix[i].rgba.size() &&
+                  std::memcmp(tail[i].rgba.data(), suffix[i].rgba.data(),
+                              tail[i].rgba.size() * sizeof(tail[i].rgba[0])) == 0,
+              "native EXR tail changed authored float texels");
+    }
     for (std::uint32_t m = 0; m < probe->native_mip_count; ++m) {
       const auto width = probe->width >> m, height = probe->height >> m;
       const auto *pixels = m ? tail[m - 1u].rgba.data() : base.float_pixels.data();

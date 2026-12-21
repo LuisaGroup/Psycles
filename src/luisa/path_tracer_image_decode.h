@@ -62,7 +62,8 @@ probe_scene_image_info_from_file(
 [[nodiscard]] bool read_scene_native_mips(
     std::string_view source_path, const io::ProbedImageInfo &probe,
     contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
-    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail);
+    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail,
+    std::uint32_t first_level = 0u);
 
 [[nodiscard]] std::optional<CompactDecodedImage>
 decode_scene_image_gray8(

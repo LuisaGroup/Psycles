@@ -890,7 +890,7 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
           std::array<std::uint64_t, 2u> top_score{0ull, 0ull};
           for (std::size_t i = batch_budget; i < ranked.size(); ++i) {
             const auto src_idx = ranked[i].source_index;
-            if (src_idx >= _sources.size() || _sources[src_idx].decoded ||
+            if (src_idx >= _sources.size() || _sources[src_idx].has_mip() ||
                 _sources[src_idx].load_failed) {
               continue;
             }

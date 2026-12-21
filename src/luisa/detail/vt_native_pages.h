@@ -360,6 +360,11 @@ public:
     }
   }
 
+  [[nodiscard]] bool has_record(const VtPrepackedPageKey &page, std::size_t bytes) const {
+    const auto it = _index.find(vt_native_key(page));
+    return it != _index.end() && it->second.bytes == bytes;
+  }
+
   Hit get(std::uint32_t id, const VtPrepackedPageKey &page, std::span<std::uint8_t> dst,
           bool use_ram = true) {
     const auto slot = use_ram ? _resident.find(id) : _resident.end();

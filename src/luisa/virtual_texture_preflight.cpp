@@ -1114,7 +1114,8 @@ void VirtualTextureCache::Impl::service_preflight_misses(
       (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) &&
       _prepack_disk && _prepack_disk->enabled();
 
-  // Batch decode all unique needed sources upfront once across all active pools.
+  // Bounded caches decode only after staging has resolved actual page hits.
+  // An unbounded cache can decode all unique sources across active pools.
   std::vector<std::uint32_t> unique_sources;
   std::vector<std::uint8_t> src_seen(_sources.size(), 0u);
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
@@ -1130,7 +1131,8 @@ void VirtualTextureCache::Impl::service_preflight_misses(
       const auto &src = _sources[si];
       // Sparse pages retain their authored mips and transforms. Let the
       // staging pass service them or a pack hit before any image decode.
-      if (src.decoded || src.load_failed || native_page_source(src) ||
+      if (_options.host_decoded_cache_budget_bytes != 0u || src.has_mip() ||
+          src.load_failed || native_page_source(src) ||
           (regular_pack_enabled() && _native_pages->reading())) {
         src_seen[si] = 1u;
         continue;

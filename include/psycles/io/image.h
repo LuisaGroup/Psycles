@@ -114,6 +114,15 @@ struct ProbedImageInfo {
     std::vector<DecodedImageRgba> &levels,
     std::string *error = nullptr);
 
+// Keep original mip indices. Finer entries are left empty while the
+// complete header chain is still validated against the original probe.
+[[nodiscard]] bool read_exr_native_mip_tail(
+    const std::filesystem::path &path,
+    const ProbedImageInfo &expected,
+    std::uint32_t first_level,
+    std::vector<DecodedImageRgba> &levels,
+    std::string *error = nullptr);
+
 // Inspect all authored levels in bounded tile bands. Returning false from
 // visit stops the inspection and reports failure. The band storage is reused.
 [[nodiscard]] bool visit_exr_native_bands(

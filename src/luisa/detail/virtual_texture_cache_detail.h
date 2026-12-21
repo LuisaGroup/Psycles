@@ -149,7 +149,12 @@ struct VirtualTextureCache::Impl final {
     io::ProbedImageInfo probed_info{};
     bool load_failed{false};
     bool force_direct{false};
-    bool decoded{false};
+    // Resident levels form a suffix of the original pyramid. Keep the
+    // original level indices, including holes for released fine levels.
+    std::uint32_t min_resident_mip{vt_max_mip_levels};
+    [[nodiscard]] bool has_mip(std::uint32_t level = 0u) const noexcept {
+      return level >= min_resident_mip && level < vt_max_mip_levels;
+    }
     bool sparse_native{false};
     VtSourceBlocks blocks{};
     bool copy_blocks{false};
@@ -158,7 +163,11 @@ struct VirtualTextureCache::Impl final {
       return (ext == 0u && block_repeat) || (ext == 2u && block_extend);
     }
     std::uint64_t last_use_seq{};
-    std::uint64_t decoded_bytes{};
+    std::uint64_t base_decoded_bytes{};
+    std::uint64_t tail_mips_bytes{};
+    [[nodiscard]] std::uint64_t decoded_bytes() const noexcept {
+      return base_decoded_bytes + tail_mips_bytes;
+    }
     std::vector<std::uint8_t> unorm8_pixels;
     std::vector<float> float_pixels;
     std::vector<VtUnorm8MipLevel> unorm8_mips;
@@ -252,7 +261,7 @@ struct VirtualTextureCache::Impl final {
     bool ok{false};
     std::uint32_t width{};
     std::uint32_t height{};
-    std::uint64_t decoded_bytes{};
+    std::uint32_t first_mip{};
     std::vector<std::uint8_t> unorm8_pixels;
     std::vector<float> float_pixels;
     std::vector<VtUnorm8MipLevel> unorm8_mips;
@@ -768,7 +777,7 @@ struct VirtualTextureCache::Impl final {
   void stop_bg_decode_workers() noexcept;
   [[nodiscard]] bool can_page_native(const SourceImageEntry &s) const noexcept {
     return s.probed_info.native_mip_count > 1u && !s.is_ptex && !s.force_direct &&
-           !s.decoded && !s.load_failed && s.encoded_data.empty() && !s.source_path.empty() &&
+           !s.has_mip() && !s.load_failed && s.encoded_data.empty() && !s.source_path.empty() &&
            s.width == s.probed_info.width && s.height == s.probed_info.height &&
            _options.prepack_mode == LuisaVirtualTexturePrepackMode::off &&
            (_compression_mode == LuisaVirtualTextureCompressionMode::off ||
@@ -782,7 +791,8 @@ struct VirtualTextureCache::Impl final {
     return _native_pages && _options.pack_regular_images &&
            (_native_pages->writing() || _native_pages->indexed());
   }
-  void enqueue_bg_decode(std::uint32_t source_index) noexcept;
+  void enqueue_bg_decode(std::uint32_t source_index, std::uint32_t mip = 0u,
+                         bool checked_pack_miss = false) noexcept;
 
   void ensure_async_worker_started() noexcept;
   void stop_async_worker() noexcept;
@@ -919,7 +929,7 @@ struct VirtualTextureCache::Impl final {
   [[nodiscard]] static SourceMipView source_mip_view(
       const SourceImageEntry &src,
       std::uint32_t mip_level) noexcept {
-    if (!src.decoded || src.load_failed) {
+    if (!src.has_mip(mip_level) || src.load_failed) {
       return {};
     }
     if (mip_level == 0u) {
@@ -987,7 +997,8 @@ struct VirtualTextureCache::Impl final {
       std::uint32_t min_keep_mip);
   void invalidate_host_cache_for_test(luisa::compute::Stream &stream);
 
-  void decode_source_on_demand(std::uint32_t source_index) noexcept;
+  void decode_source_on_demand(std::uint32_t source_index,
+                               std::uint32_t mip = 0u) noexcept;
   void trim_host_decoded_cache(std::uint32_t protect_source_index) noexcept;
   void trim_host_decoded_cache(
       std::span<const std::uint32_t> protected_sources,
@@ -996,7 +1007,8 @@ struct VirtualTextureCache::Impl final {
       SourceImageEntry &src,
       DecodedSourcePayload &&payload) noexcept;
   void decode_sources_batch(
-      std::span<const std::uint32_t> source_indices) noexcept;
+      std::span<const std::uint32_t> source_indices,
+      std::span<const std::uint32_t> first_mips = {}) noexcept;
   void warm_prepack_on_init() noexcept;
   void sync_prepack_stats() noexcept;
 

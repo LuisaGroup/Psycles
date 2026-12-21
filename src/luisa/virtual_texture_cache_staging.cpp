@@ -24,7 +24,6 @@
 namespace psycles::luisa_backend::detail {
 
 using namespace luisa::compute;
-using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 
 bool vt_encode_native_page(std::span<const float> rgba, std::uint32_t side, VtTileFormat fmt,
                            std::span<std::uint8_t> dst, bool adaptive) {
@@ -252,7 +251,6 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   slot_disk_ok.clear();
   auto &disk_read_indices = scratch.disk_read_indices;
   disk_read_indices.clear();
-  bool any_live_pack = !use_prepack;
 
   if (use_prepack) {
     chunk_page_ids.resize(chunk_count);
@@ -300,7 +298,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         }
         const auto &pm = _pages[chunk_page_ids[k]];
         const auto &src = _sources[pm.source_index];
-        if (pm.is_ptex || src.decoded || src.load_failed) {
+        if (pm.is_ptex || src.has_mip(pm.mip_level) || src.load_failed) {
           continue;
         }
         const auto &img_key = _page_prepack_keys[chunk_page_ids[k]].image;
@@ -368,13 +366,6 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         }
       }
       _stats.prepack_disk_ms += elapsed_ms_since(disk_chk_t0);
-    }
-    for (std::size_t k = 0u; k < chunk_count; ++k) {
-      const auto &s = prepack_slots[k];
-      if (!s.is_hit && (s.duplicate_of < 0) && (slot_disk_ok[k] == 0u)) {
-        any_live_pack = true;
-        break;
-      }
     }
   }
 
@@ -664,21 +655,21 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     _stats.prepack_disk_ms += elapsed_ms_since(dr_t0);
   };
 
-  auto ensure_disk_files_for_range = [&](std::size_t begin_k,
-                                         std::size_t end_k) {
+  using PackSlots = std::span<const std::size_t>;
+  auto ensure_disk_files_for_range = [&](PackSlots slots) {
     if (!use_disk_prepack) {
       return;
     }
     std::vector<VtPrepackedImageKey> checked_keys;
     const auto disk_wr_t0 = std::chrono::steady_clock::now();
-    for (std::size_t k = begin_k; k < end_k; ++k) {
+    for (const auto k : slots) {
       if (!slot_needs_live_pack(k)) {
         continue;
       }
       const auto pid = chunk_page_ids[k];
       const auto &pm = _pages[pid];
       const auto &src = _sources[pm.source_index];
-      if (pm.is_ptex || src.is_ptex || !src.decoded || src.load_failed) {
+      if (pm.is_ptex || src.is_ptex || !src.has_mip(pm.mip_level) || src.load_failed) {
         continue;
       }
       const auto &img_key = _page_prepack_keys[pid].image;
@@ -702,7 +693,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     }
     // Reuse freshly created .vtpages bytes so cold uploads match warm disk reads
     // bit-for-bit without re-encoding those tiles on host or GPU.
-    for (std::size_t k = begin_k; k < end_k; ++k) {
+    for (const auto k : slots) {
       if (!slot_needs_live_pack(k)) {
         continue;
       }
@@ -785,10 +776,10 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         .staging_idx = static_cast<std::uint32_t>(k)});
   };
 
-  auto pack_range = [&](std::size_t begin_k, std::size_t end_k) {
+  auto pack_range = [&](PackSlots slots) {
     const auto pack_t0 = std::chrono::steady_clock::now();
     bool batch_has_ptex = false;
-    for (std::size_t k = begin_k; k < end_k; ++k) {
+    for (const auto k : slots) {
       if (_pages[plan.misses[chunk_begin + k].page].is_ptex) {
         batch_has_ptex = true;
         break;
@@ -799,12 +790,12 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
         _gpu_bc && _gpu_bc->available() &&
         VtGpuBcCompressor::supports_format(pool.format);
     bool packed_by_gpu = false;
-    if (try_gpu_bc && (end_k - begin_k) >= _gpu_bc->min_batch_tiles()) {
+    if (try_gpu_bc && slots.size() >= _gpu_bc->min_batch_tiles()) {
       std::vector<VtGpuBcTileJob> gpu_jobs;
       std::vector<std::size_t> gpu_ks;
-      gpu_jobs.reserve(end_k - begin_k);
-      gpu_ks.reserve(end_k - begin_k);
-      for (std::size_t k = begin_k; k < end_k; ++k) {
+      gpu_jobs.reserve(slots.size());
+      gpu_ks.reserve(slots.size());
+      for (const auto k : slots) {
         if (!native_ready.empty() && native_ready[k]) continue;
         if (use_prepack) {
           if (slot_disk_ok[k] != 0u) {
@@ -854,7 +845,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     }
     if (!packed_by_gpu) {
       auto pack_one = [&](std::size_t offset) noexcept {
-        const std::size_t k = begin_k + offset;
+        const std::size_t k = slots[offset];
         if (!native_ready.empty() && native_ready[k]) return;
         if (use_prepack) {
           if (slot_disk_ok[k] != 0u) {
@@ -912,7 +903,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
           std::memcpy(staging_dst, pack_dst.data(), tile_bytes);
         }
       };
-      const std::size_t count = end_k - begin_k;
+      const std::size_t count = slots.size();
       const bool is_compressed =
           (pool.format == VtTileFormat::bc1 || pool.format == VtTileFormat::bc3 ||
            pool.format == VtTileFormat::bc4 || pool.format == VtTileFormat::bc5 ||
@@ -928,271 +919,139 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     _stats.pack_ms += elapsed_ms_since(pack_t0);
   };
 
-  auto decode_unique_parallel = [&](std::span<const std::uint32_t> src_indices) {
-    if (src_indices.size() == 1u) {
-      decode_source_on_demand(src_indices.front());
-      return;
-    }
-    std::vector<std::uint32_t> decode_now;
-    std::vector<std::uint32_t> wait_bg;
-    std::vector<std::pair<std::uint32_t, DecodedSourcePayload>> ready_now;
-    decode_now.reserve(src_indices.size());
-    if (!_bg_source_queued.empty()) {
-      std::lock_guard lock(_bg_mutex);
-      for (const std::uint32_t idx : src_indices) {
-        if (idx >= _sources.size() || _sources[idx].decoded ||
-            _sources[idx].load_failed) {
-          continue;
-        }
-        const auto st =
-            idx < _bg_source_queued.size() ? _bg_source_queued[idx] : 0u;
-        if (st == 3u && _bg_ready_payloads[idx].has_value()) {
-          ready_now.emplace_back(idx, std::move(*_bg_ready_payloads[idx]));
-          _bg_ready_payloads[idx].reset();
-          _bg_source_queued[idx] = 0u;
-        } else if (st == 2u) {
-          wait_bg.push_back(idx);
-        } else {
-          if (st == 1u) {
-            const auto it = std::find(_bg_pending_queue.begin(),
-                                      _bg_pending_queue.end(), idx);
-            if (it != _bg_pending_queue.end()) {
-              _bg_pending_queue.erase(it);
-            }
-            _bg_source_queued[idx] = 0u;
-          }
-          decode_now.push_back(idx);
-        }
-      }
-    } else {
-      decode_now.assign(src_indices.begin(), src_indices.end());
-    }
-    for (auto &item : ready_now) {
-      apply_decoded_source_payload(_sources[item.first],
-                                   std::move(item.second));
-    }
-    if (!decode_now.empty()) {
-      decode_sources_batch(decode_now);
-    }
-    for (const std::uint32_t idx : wait_bg) {
-      decode_source_on_demand(idx);
-    }
+  run_disk_reads();
+  copy_prepack_hits_chunk();
+
+  // Publish in fault-plan order. Only the CPU packing work is regrouped.
+  // Every upload, prepack owner and duplicate still uses the original slot.
+  std::vector<std::size_t> live;
+  live.reserve(chunk_count);
+  for (std::size_t k = 0; k < chunk_count; ++k) {
+    assign_tile(k);
+    if (slot_needs_live_pack(k)) live.push_back(k);
+  }
+  const auto page_at = [&](std::size_t k) -> const VirtualPageMeta & {
+    return _pages[plan.misses[chunk_begin + k].page];
   };
+  std::stable_sort(live.begin(), live.end(), [&](std::size_t a, std::size_t b) {
+    return page_at(a).source_index < page_at(b).source_index;
+  });
 
-  if (_options.host_decoded_cache_budget_bytes == 0ull) {
-    if (any_live_pack) {
-      std::vector<std::uint32_t> unique_sources;
-      std::uint32_t prev_src = std::numeric_limits<std::uint32_t>::max();
-      for (std::size_t k = 0u; k < chunk_count; ++k) {
-        if (!slot_needs_live_pack(k)) {
-          continue;
-        }
-        const auto src_idx =
-            _pages[plan.misses[chunk_begin + k].page].source_index;
-        if (src_idx != prev_src) {
-          prev_src = src_idx;
-          const auto &src = _sources[src_idx];
-          if (!src.decoded && !src.load_failed &&
-              std::find(unique_sources.begin(), unique_sources.end(),
-                        src_idx) == unique_sources.end()) {
-            unique_sources.push_back(src_idx);
-          }
-        }
-      }
-      decode_unique_parallel(unique_sources);
-    }
-    if (chunk_end < total_load) {
-      const std::size_t lookahead_end =
-          std::min(total_load, chunk_end + staging_cap);
-      std::uint32_t next_prev_src = std::numeric_limits<std::uint32_t>::max();
-      std::size_t queued_cnt = 0u;
-      for (std::size_t idx = chunk_end; idx < lookahead_end && queued_cnt < 4u;
-           ++idx) {
-        const auto pid = plan.misses[idx].page;
-        const auto &pm = _pages[pid];
-        const auto src_idx = pm.source_index;
-        if (src_idx != next_prev_src) {
-          next_prev_src = src_idx;
-          const auto &src = _sources[src_idx];
-          const bool disk_ok =
-              use_disk_prepack && !pm.is_ptex &&
-              _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
-                                            pm.tiles_x, pm.tiles_y);
-          if (!src.decoded && !src.load_failed && !disk_ok) {
-            enqueue_bg_decode(src_idx);
-            ++queued_cnt;
-          }
-        }
-      }
-    }
-    run_disk_reads();
-    copy_prepack_hits_chunk();
-    if (any_live_pack) {
-      ensure_disk_files_for_range(0u, chunk_count);
-    }
-    for (std::size_t k = 0u; k < chunk_count; ++k) {
-      assign_tile(k);
-    }
-    if (any_live_pack) {
-      pack_range(0u, chunk_count);
-    }
-  } else {
-    run_disk_reads();
-    copy_prepack_hits_chunk();
-
-    struct SrcRun {
-      std::size_t begin_k{};
-      std::size_t end_k{};
-      std::uint32_t src_idx{};
-      bool needs_decode{false};
-      std::uint64_t est_bytes{};
-    };
-    auto estimate_src_bytes = [&](std::uint32_t src_idx) noexcept -> std::uint64_t {
-      const auto &src = _sources[src_idx];
-      const bool is_f = (src.storage == io::DecodedImageStorage::float32) ||
+  struct SourceRun {
+    std::uint32_t source;
+    std::uint32_t first_mip;
+    std::size_t begin, end;
+    std::uint64_t bytes;
+  };
+  const auto estimate = [&](const SourceImageEntry &src, std::uint32_t mip) {
+    const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+    const auto levels = mips ? vt_compute_mip_count(src.width, src.height) : 1u;
+    const auto first = mips && src.probed_info.native_mip_count > 1u ? mip : 0u;
+    const bool floats = src.storage == io::DecodedImageStorage::float32 ||
                         src.probed_info.is_floating_point;
-      const std::uint64_t base_b =
-          static_cast<std::uint64_t>(std::max(src.width, 1u)) *
-          static_cast<std::uint64_t>(std::max(src.height, 1u)) *
-          (is_f ? 16ull : 4ull);
-      return luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
-                 ? (base_b + (base_b / 3ull))
-                 : base_b;
-    };
-
-    std::vector<SrcRun> runs;
-    for (std::size_t run_begin = 0u; run_begin < chunk_count;) {
-      const auto src_idx =
-          _pages[plan.misses[chunk_begin + run_begin].page].source_index;
-      std::size_t run_end = run_begin + 1u;
-      while (run_end < chunk_count &&
-             _pages[plan.misses[chunk_begin + run_end].page].source_index ==
-                 src_idx) {
-        ++run_end;
-      }
-      bool run_needs_decode = false;
-      for (std::size_t k = run_begin; k < run_end; ++k) {
-        if (slot_needs_live_pack(k)) {
-          run_needs_decode = true;
-          break;
-        }
-      }
-      runs.push_back(SrcRun{
-          .begin_k = run_begin,
-          .end_k = run_end,
-          .src_idx = src_idx,
-          .needs_decode = run_needs_decode,
-          .est_bytes = run_needs_decode ? estimate_src_bytes(src_idx) : 0ull});
-      run_begin = run_end;
+    std::uint64_t bytes = 0;
+    for (auto level = first; level < levels; ++level) {
+      bytes += std::uint64_t{vt_mip_extent(src.width, level)} *
+               vt_mip_extent(src.height, level) * (floats ? 16u : 4u);
     }
-
-    const std::uint64_t batch_budget = std::max<std::uint64_t>(
-        _options.host_decoded_cache_budget_bytes / 2ull, 1ull);
-    std::vector<std::uint32_t> batch_unique_sources;
-    std::vector<std::uint32_t> protected_sources;
-    for (std::size_t r_begin = 0u; r_begin < runs.size();) {
-      batch_unique_sources.clear();
-      std::size_t r_end = r_begin;
-      std::uint64_t batch_est_bytes = 0ull;
-      bool batch_needs_decode = false;
-      while (r_end < runs.size()) {
-        const auto &run = runs[r_end];
-        if (!run.needs_decode) {
-          ++r_end;
-          continue;
-        }
-        const bool already_in =
-            std::find(batch_unique_sources.begin(), batch_unique_sources.end(),
-                      run.src_idx) != batch_unique_sources.end();
-        const auto &src = _sources[run.src_idx];
-        const bool need_decode_src =
-            !already_in && !src.decoded && !src.load_failed;
-        const std::uint64_t add_bytes =
-            need_decode_src ? run.est_bytes : 0ull;
-        if (!batch_unique_sources.empty() &&
-            ((need_decode_src && batch_unique_sources.size() >= 8u) ||
-             (add_bytes > 0ull && batch_est_bytes + add_bytes > batch_budget))) {
-          break;
-        }
-        if (need_decode_src) {
-          batch_unique_sources.push_back(run.src_idx);
-          batch_est_bytes += add_bytes;
-        }
-        batch_needs_decode = true;
-        ++r_end;
-      }
-
-      const std::size_t batch_begin_k = runs[r_begin].begin_k;
-      const std::size_t batch_end_k = runs[r_end - 1u].end_k;
-
-      // Enqueue lookahead decode for the next source beyond this mini-batch.
-      if (r_end < runs.size()) {
-        for (std::size_t nr = r_end; nr < runs.size(); ++nr) {
-          if (!runs[nr].needs_decode) {
-            continue;
-          }
-          const auto nsrc = runs[nr].src_idx;
-          const auto &s = _sources[nsrc];
-          if (!s.decoded && !s.load_failed) {
-            enqueue_bg_decode(nsrc);
-            break;
-          }
-        }
-      } else if (chunk_end < total_load) {
-        const std::size_t lookahead_end =
-            std::min(total_load, chunk_end + staging_cap);
-        std::uint32_t next_prev_src = std::numeric_limits<std::uint32_t>::max();
-        for (std::size_t idx = chunk_end; idx < lookahead_end; ++idx) {
-          const auto pid = plan.misses[idx].page;
-          const auto &pm = _pages[pid];
-          const auto src_idx = pm.source_index;
-          if (src_idx != next_prev_src) {
-            next_prev_src = src_idx;
-            const auto &s = _sources[src_idx];
-            const bool disk_ok =
-                use_disk_prepack && !pm.is_ptex &&
-                _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
-                                              pm.tiles_x, pm.tiles_y);
-            if (!s.decoded && !s.load_failed && !disk_ok) {
-              enqueue_bg_decode(src_idx);
-              break;
-            }
-          }
-        }
-      }
-
-      if (!batch_unique_sources.empty()) {
-        decode_unique_parallel(batch_unique_sources);
-      }
-      if (batch_needs_decode) {
-        ensure_disk_files_for_range(batch_begin_k, batch_end_k);
-      }
-      for (std::size_t k = batch_begin_k; k < batch_end_k; ++k) {
-        assign_tile(k);
-      }
-      if (batch_needs_decode) {
-        pack_range(batch_begin_k, batch_end_k);
-        protected_sources.clear();
-        for (std::size_t r = r_begin; r < r_end; ++r) {
-          if (runs[r].needs_decode) {
-            protected_sources.push_back(runs[r].src_idx);
-          }
-        }
-        if (r_end < runs.size()) {
-          for (std::size_t r = r_end; r < runs.size(); ++r) {
-            if (runs[r].needs_decode) {
-              protected_sources.push_back(runs[r].src_idx);
-              break;
-            }
-          }
-        } else if (chunk_end < total_load) {
-          protected_sources.push_back(
-              _pages[plan.misses[chunk_end].page].source_index);
-        }
-        trim_host_decoded_cache(protected_sources);
-      }
-      r_begin = r_end;
+    return bytes;
+  };
+  std::vector<SourceRun> cold;
+  std::vector<std::size_t> ready;
+  const auto pack = [&](PackSlots slots) {
+    if (slots.empty()) return;
+    ensure_disk_files_for_range(slots);
+    pack_range(slots);
+  };
+  for (std::size_t begin = 0; begin < live.size();) {
+    const auto id = page_at(live[begin]).source_index;
+    auto &src = _sources[id];
+    std::uint32_t mip = page_at(live[begin]).mip_level;
+    auto end = begin + 1u;
+    while (end < live.size() && page_at(live[end]).source_index == id) {
+      mip = std::min<std::uint32_t>(mip, page_at(live[end]).mip_level);
+      ++end;
     }
+    if (src.has_mip(mip) || src.is_ptex || src.load_failed) {
+      if (!src.is_ptex && !src.load_failed) {
+        src.last_use_seq = ++_decode_use_seq;
+        if (src.min_resident_mip) _stats.host_tail_hits += end - begin;
+      }
+      ready.insert(ready.end(), live.begin() + begin, live.begin() + end);
+    } else {
+      cold.push_back({id, mip, begin, end, estimate(src, mip)});
+    }
+    begin = end;
+  }
+
+  const auto limit = _options.host_decoded_cache_budget_bytes;
+  const auto batch_limit = limit ? std::max<std::uint64_t>(1u, limit / 2u)
+                                 : std::numeric_limits<std::uint64_t>::max();
+  const auto max_sources = std::max<std::size_t>(16u, psycles::default_parallel_threads());
+  // A warm suffix must be packed before making space for cold sources.
+  pack(ready);
+  std::vector<std::uint32_t> indices, levels;
+  std::vector<std::size_t> pending;
+  for (std::size_t first = 0; first < cold.size();) {
+    std::uint64_t bytes = 0;
+    auto end = first;
+    while (end < cold.size() && end - first < max_sources) {
+      const auto add = cold[end].bytes;
+      if (end != first && bytes + add > batch_limit) break;
+      bytes += add;
+      ++end;
+    }
+    // Look ahead only on proven pack misses. Account for the outstanding
+    // decode as well as this batch when reserving room for the two.
+    const bool prefetch = end < cold.size() &&
+        (!limit || (bytes < limit && cold[end].bytes <= limit - bytes));
+    trim_host_decoded_cache(std::span<const std::uint32_t>{},
+                            bytes + (prefetch ? cold[end].bytes : 0u));
+    if (prefetch) enqueue_bg_decode(cold[end].source, cold[end].first_mip, true);
+    indices.clear();
+    levels.clear();
+    pending.clear();
+    {
+      std::lock_guard lock(_bg_mutex);
+      for (auto j = first; j < end; ++j) {
+        const auto &run = cold[j];
+        if (!_bg_source_queued.empty() && _bg_source_queued[run.source]) {
+          pending.push_back(j);
+        } else {
+          indices.push_back(run.source);
+          levels.push_back(run.first_mip);
+        }
+      }
+    }
+    decode_sources_batch(indices, levels);
+    for (const auto j : pending) {
+      decode_source_on_demand(cold[j].source, cold[j].first_mip);
+    }
+    ready.clear();
+    for (auto j = first; j < end; ++j) {
+      ready.insert(ready.end(), live.begin() + cold[j].begin, live.begin() + cold[j].end);
+    }
+    pack(ready);
+    first = end;
+  }
+  if (limit && !cold.empty()) trim_host_decoded_cache(std::span<const std::uint32_t>{});
+  // Skip indexed pages here. Staging will retry a corrupt record as a
+  // live miss after checksum verification, even if lookahead skipped it.
+  const auto lookahead_end = std::min(total_load, chunk_end + staging_cap);
+  for (auto i = chunk_end; i < lookahead_end; ++i) {
+    const auto pid = plan.misses[i].page;
+    const auto &pm = _pages[pid];
+    const auto &src = _sources[pm.source_index];
+    if (pm.is_ptex || src.has_mip(pm.mip_level) || src.load_failed ||
+        src.can_copy_blocks(pm.extension) || native_page_source(src)) continue;
+    if (use_disk_prepack && _prepack_disk->has_valid_file(
+            _page_prepack_keys[pid].image, pm.tiles_x, pm.tiles_y)) continue;
+    if (!use_prepack && regular_pack_enabled() && _native_pages->reading() &&
+        _native_pages->has_record(regular_key(pid), tile_bytes)) continue;
+    if (limit && estimate(src, pm.mip_level) >
+                     limit - std::min(limit, _host_decoded_bytes)) continue;
+    enqueue_bg_decode(pm.source_index, pm.mip_level, !use_prepack);
+    break;
   }
 
   if (use_prepack) {

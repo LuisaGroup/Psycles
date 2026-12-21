@@ -431,7 +431,8 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"gpu_allocated_metadata_bytes\":%llu,\"fault_batches\":%llu,"
       "\"aux_fault_batches\":%llu,\"tiles_loaded\":%llu,"
       "\"tiles_evicted\":%llu,\"secondary_misses_coalesced\":%llu,"
-      "\"host_decode_evictions\":%llu,"
+      "\"host_decode_evictions\":%llu,\"host_tail_evictions\":%llu,"
+      "\"host_tail_hits\":%llu,\"native_fine_levels_skipped\":%llu,"
       "\"prepack_mode\":\"%s\",\"prepack_hits\":%llu,"
       "\"prepack_misses\":%llu,\"prepack_evictions\":%llu,"
       "\"prepack_disk_reads\":%llu,\"prepack_disk_writes\":%llu,"
@@ -501,6 +502,9 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       static_cast<unsigned long long>(_stats.tiles_evicted),
       static_cast<unsigned long long>(_stats.secondary_misses_coalesced),
       static_cast<unsigned long long>(_stats.host_decode_evictions),
+      static_cast<unsigned long long>(_stats.host_tail_evictions),
+      static_cast<unsigned long long>(_stats.host_tail_hits),
+      static_cast<unsigned long long>(_stats.native_fine_levels_skipped),
       mode_str, static_cast<unsigned long long>(_stats.prepack_hits),
       static_cast<unsigned long long>(_stats.prepack_misses),
       static_cast<unsigned long long>(_stats.prepack_evictions),

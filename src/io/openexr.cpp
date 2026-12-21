@@ -465,12 +465,20 @@ bool NativeExrReader::read(
 bool read_exr_native_mips(
     const std::filesystem::path &path, const ProbedImageInfo &expected,
     std::vector<DecodedImageRgba> &levels, std::string *error) {
+    return read_exr_native_mip_tail(path, expected, 0u, levels, error);
+}
+
+bool read_exr_native_mip_tail(
+    const std::filesystem::path &path, const ProbedImageInfo &expected,
+    std::uint32_t first_level, std::vector<DecodedImageRgba> &levels,
+    std::string *error) {
     levels.clear();
     if (error) error->clear();
     OIIO::ImageInput::unique_ptr input;
     if (!open_native_exr(path, expected, input, error)) return false;
+    if (first_level >= expected.native_mip_count) return fail("invalid first EXR mip", error);
     std::vector<DecodedImageRgba> decoded(expected.native_mip_count);
-    for (int level = 0; level < expected.native_mip_count; ++level) {
+    for (int level = static_cast<int>(first_level); level < expected.native_mip_count; ++level) {
         OIIO::ImageSpec spec;
         if (!input->seek_subimage(0, level, spec)) return fail("missing EXR mip level", error);
         if (!decode_level(*input, level, spec, decoded[static_cast<std::size_t>(level)], error))

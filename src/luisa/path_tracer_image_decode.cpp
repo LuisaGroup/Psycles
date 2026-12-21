@@ -250,14 +250,23 @@ bool decode_scene_blocks(
 bool read_scene_native_mips(
     std::string_view source_path, const io::ProbedImageInfo &probe,
     contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
-    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail) {
+    io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail,
+    std::uint32_t first_level) {
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
     if (probe.native_mip_count < 2u ||
         probe.native_mip_count != vt_compute_mip_count(probe.width, probe.height)) return false;
     std::vector<io::DecodedImageRgba> levels;
-    if (!io::read_exr_native_mips(io::image_path_from_utf8(source_path), probe, levels)) return false;
-    for (auto &level : levels) apply_scene_image_alpha(level, alpha_type, color_space);
+    if (!io::read_exr_native_mip_tail(io::image_path_from_utf8(source_path), probe,
+                                       first_level, levels)) return false;
+    for (auto i = first_level; i < levels.size(); ++i) {
+        apply_scene_image_alpha(levels[i], alpha_type, color_space);
+    }
     base = std::move(levels.front());
+    if (first_level != 0u) {
+        base.width = probe.width;
+        base.height = probe.height;
+        base.storage = io::DecodedImageStorage::float32;
+    }
     tail.clear();
     tail.reserve(levels.size() - 1u);
     for (std::size_t i = 1; i < levels.size(); ++i) {
@@ -272,6 +281,7 @@ bool read_scene_native_mips(
     (void)color_space;
     (void)base;
     (void)tail;
+    (void)first_level;
     return false;
 #endif
 }

@@ -4280,6 +4280,88 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
 }
 #endif
 
+void test_tiered_host_cache(Device &device, Stream &stream) {
+  using namespace compiler::cycles_svm;
+  constexpr unsigned side = 256u;
+  std::vector<std::uint8_t> pixels(side * side * 4u);
+  for (unsigned i = 0; i < side * side; ++i) {
+    pixels[4u * i] = static_cast<std::uint8_t>(i * 13u);
+    pixels[4u * i + 1u] = static_cast<std::uint8_t>((i / side) * 7u);
+    pixels[4u * i + 2u] = static_cast<std::uint8_t>(i ^ (i >> 7u));
+    pixels[4u * i + 3u] = 255u;
+  }
+  const auto data = encode_png_rgba8(side, side, pixels);
+  const auto info = probe_scene_image_info(data, "tiers.png");
+  require(info.has_value(), "tier probe failed");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "tiers.png", .encoded_data = data,
+       .alpha_type = ImageAlphaType::straight, .color_space = ImageColorSpace::srgb,
+       .probed = *info}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear,
+       .extension = ImageExtension::repeat}};
+  const auto run = [&](std::uint64_t budget) {
+    LuisaVirtualTextureCacheOptions opts{
+        .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u,
+        .physical_tile_size = 64u, .mip_mode = LuisaTextureMipMode::isotropic};
+    opts.host_decoded_cache_budget_bytes = budget;
+    opts.host_prepacked_cache_budget_bytes = 0u;
+    std::vector<CyclesSvmImageBindingGpu> bindings{
+        make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+    auto vt = VirtualTextureCache::create(device, stream, opts, images, handles, bindings);
+    auto result = device.create_buffer<luisa::float4>(1u);
+    auto miss = device.create_buffer<luisa::uint>(1u);
+    auto shader = device.compile<1>(
+        [&](Float footprint, BufferVar<luisa::float4> value, BufferVar<luisa::uint> page) noexcept {
+          UInt pending = vt_invalid_page;
+          const auto texel = vt->sample_2d_const_mip(
+              0, make_float2(0.3515625f, 0.6328125f), make_float2(footprint, 0.f),
+              make_float2(0.f, footprint), &pending);
+          value.write(0u, texel);
+          page.write(0u, pending);
+        });
+    std::array<luisa::float4, 4> samples{};
+    const auto read = [&](unsigned slot, float width) {
+      for (unsigned i = 0; i < 5; ++i) {
+        std::uint32_t pending{};
+        stream << shader(width / side, result, miss).dispatch(1u)
+               << miss.copy_to(&pending) << result.copy_to(&samples[slot]) << synchronize();
+        if (pending == vt_invalid_page) return;
+        vt->service_bitset_misses(stream);
+      }
+      require(false, "tier test fault replay did not retire");
+    };
+    read(0, 1.f);
+    const auto cold = vt->stats();
+    require(cold.images_decoded == 1u, "unexpected cold decode count");
+    // Mips 0 and 1 together exceed the tight budget. Level 3 is not resident
+    // on the GPU yet and must be served from the original filtered suffix.
+    read(1, 8.f);
+    require(vt->stats().images_decoded == cold.images_decoded &&
+                vt->stats().tiles_loaded > cold.tiles_loaded,
+            "retained coarse mip triggered a source decode or never faulted");
+    if (budget) {
+      require(cold.host_decode_evictions && cold.host_tail_evictions && vt->stats().host_tail_hits,
+              "host budget did not evict both fine levels and retain the tail");
+    }
+    require(vt->evict_pages_below_mip_for_test(stream, 5u) != 0u, "tier eviction failed");
+    read(2, 8.f);
+    require(vt->stats().images_decoded == cold.images_decoded, "coarse reload decoded source");
+    read(3, 1.f);
+    require(vt->stats().images_decoded == cold.images_decoded + (budget ? 1u : 0u),
+            "fine reload did not decode exactly once");
+    return samples;
+  };
+  const auto full = run(0u);
+  const auto tight = run(32u << 10u);
+  require(std::memcmp(full.data(), tight.data(), sizeof(full)) == 0 &&
+              std::memcmp(&full[0], &full[3], sizeof(full[0])) == 0 &&
+              std::memcmp(&full[1], &full[2], sizeof(full[1])) == 0 &&
+              std::memcmp(&full[0], &full[1], sizeof(full[0])) != 0,
+          "tiered host eviction changed a sample or failed to select distinct mips");
+  std::cout << "[PASS] tiered host eviction, coarse hits and bit-exact fine reload\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -4302,6 +4384,10 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running Psycles VT tests on backend: " << backend << '\n';
 
+    if (filter.empty() || filter == "tiers") {
+      test_tiered_host_cache(device, stream);
+      if (!filter.empty()) return EXIT_SUCCESS;
+    }
     if (filter == "test_slot") {
       test_linear_slot_invariance(device, stream);
       return EXIT_SUCCESS;

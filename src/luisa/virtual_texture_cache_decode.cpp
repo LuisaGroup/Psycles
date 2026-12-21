@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -37,7 +39,7 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 
 [[nodiscard]] DecodedSourcePayload decode_source_payload(
     const VirtualTextureCache::Impl::SourceImageEntry &src,
-    bool build_mips) noexcept {
+    bool build_mips, std::uint32_t first_mip = 0u) noexcept {
   DecodedSourcePayload out;
   if (src.is_ptex) {
     out.ok = true;
@@ -49,9 +51,6 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
                                  out.unorm8_mips, out.float4_mips);
     out.width = src.blocks.width;
     out.height = src.blocks.height;
-    out.decoded_bytes = out.unorm8_pixels.size() + out.float_pixels.size() * sizeof(float);
-    for (const auto &l : out.unorm8_mips) { out.decoded_bytes += l.rgba.size(); }
-    for (const auto &l : out.float4_mips) { out.decoded_bytes += l.rgba.size() * sizeof(float); }
     return out;
   }
   if (build_mips && src.probed_info.native_mip_count > 1u) {
@@ -59,16 +58,14 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
     // A source modified or corrupted after the metadata probe must not
     // silently publish generated pixels under an authored-level cache key.
     if (!read_scene_native_mips(src.source_path, src.probed_info,
-                                src.alpha_type, src.color_space, base, out.float4_mips))
+                                src.alpha_type, src.color_space, base, out.float4_mips,
+                                first_mip))
       return out;
     out.ok = true;
     out.width = base.width;
     out.height = base.height;
     out.float_pixels = std::move(base.float_pixels);
-    out.decoded_bytes = out.float_pixels.size() * sizeof(float);
-    for (const auto &level : out.float4_mips) {
-      out.decoded_bytes += level.rgba.size() * sizeof(float);
-    }
+    out.first_mip = first_mip;
     return out;
   }
   std::optional<std::vector<std::uint8_t>> disk_bytes;
@@ -99,14 +96,10 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
         out.unorm8_pixels[i] = float_to_unorm8(decoded->float_pixels[i]);
       }
     }
-    out.decoded_bytes = out.unorm8_pixels.size();
     if (build_mips) {
       out.unorm8_mips = vt_build_unorm8_tail_mips(
           out.unorm8_pixels, out.width, out.height,
           src.color_space == contract::ImageColorSpace::srgb);
-      for (const auto &m : out.unorm8_mips) {
-        out.decoded_bytes += m.rgba.size();
-      }
     }
   } else {
     if (decoded->storage == io::DecodedImageStorage::float32) {
@@ -119,13 +112,9 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
             static_cast<float>(decoded->unorm8_pixels[i]) * inv255;
       }
     }
-    out.decoded_bytes = out.float_pixels.size() * sizeof(float);
     if (build_mips) {
       out.float4_mips = vt_build_float4_tail_mips(
           out.float_pixels, out.width, out.height);
-      for (const auto &m : out.float4_mips) {
-        out.decoded_bytes += m.rgba.size() * sizeof(float);
-      }
     }
   }
   return out;
@@ -361,12 +350,11 @@ void VirtualTextureCache::Impl::apply_decoded_source_payload(
     SourceImageEntry &src,
     DecodedSourcePayload &&payload) noexcept {
   src.last_use_seq = ++_decode_use_seq;
-  if (src.decoded || src.load_failed) {
+  if (src.has_mip(payload.first_mip) || src.load_failed) {
     return;
   }
   if (!payload.ok) {
     src.load_failed = true;
-    src.decoded = true;
     record_fatal_error(
         "Failed to decode virtual texture source '" +
         (src.source_path.empty() ? src.name : src.source_path) + "'");
@@ -378,16 +366,24 @@ void VirtualTextureCache::Impl::apply_decoded_source_payload(
     src.float_pixels = std::move(payload.float_pixels);
     src.unorm8_mips = std::move(payload.unorm8_mips);
     src.float4_mips = std::move(payload.float4_mips);
-    src.decoded_bytes = payload.decoded_bytes;
-    src.decoded = true;
-    _host_decoded_bytes += src.decoded_bytes;
+    // An upgrade replaces the previous suffix. Never charge those bytes twice.
+    _host_decoded_bytes -= src.decoded_bytes();
+    src.min_resident_mip = payload.first_mip;
+    _stats.native_fine_levels_skipped += payload.first_mip;
+    src.base_decoded_bytes =
+        src.unorm8_pixels.size() + src.float_pixels.size() * sizeof(float);
+    src.tail_mips_bytes = 0u;
+    for (const auto &m : src.unorm8_mips) src.tail_mips_bytes += m.rgba.size();
+    for (const auto &m : src.float4_mips) src.tail_mips_bytes += m.rgba.size() * sizeof(float);
+    _host_decoded_bytes += src.decoded_bytes();
     _stats.peak_host_decoded_bytes =
         std::max(_stats.peak_host_decoded_bytes, _host_decoded_bytes);
   }
 }
 
 void VirtualTextureCache::Impl::decode_sources_batch(
-    std::span<const std::uint32_t> source_indices) noexcept {
+    std::span<const std::uint32_t> source_indices,
+    std::span<const std::uint32_t> first_mips) noexcept {
   if (source_indices.empty()) {
     return;
   }
@@ -395,14 +391,14 @@ void VirtualTextureCache::Impl::decode_sources_batch(
       luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<DecodedSourcePayload> payloads(source_indices.size());
+  const auto decode = [&](std::size_t i) {
+    payloads[i] = decode_source_payload(
+        _sources[source_indices[i]], build_mips, first_mips.empty() ? 0u : first_mips[i]);
+  };
   if (source_indices.size() > 1u) {
-    psycles::parallel_for(source_indices.size(), [&](std::size_t idx) {
-      payloads[idx] =
-          decode_source_payload(_sources[source_indices[idx]], build_mips);
-    });
+    psycles::parallel_for(source_indices.size(), decode);
   } else {
-    payloads[0u] =
-        decode_source_payload(_sources[source_indices[0u]], build_mips);
+    decode(0u);
   }
   const auto t1 = std::chrono::steady_clock::now();
   _stats.decode_ms +=
@@ -473,14 +469,15 @@ void VirtualTextureCache::Impl::stop_bg_decode_workers() noexcept {
   _bg_workers.clear();
 }
 
-void VirtualTextureCache::Impl::enqueue_bg_decode(std::uint32_t source_index) noexcept {
+void VirtualTextureCache::Impl::enqueue_bg_decode(
+    std::uint32_t source_index, std::uint32_t mip, bool checked_pack_miss) noexcept {
   if (source_index >= _sources.size()) {
     return;
   }
   const auto &src = _sources[source_index];
-  if (src.decoded || src.load_failed || src.is_ptex || src.copy_blocks ||
-      native_page_source(src) ||
-      (regular_pack_enabled() && _native_pages->reading()) ||
+  if (src.has_mip(mip) || src.load_failed || src.is_ptex || src.copy_blocks ||
+      native_page_source(src) || src.probed_info.native_mip_count > 1u ||
+      (!checked_pack_miss && regular_pack_enabled() && _native_pages->reading()) ||
       (src.encoded_data.empty() && src.source_path.empty())) {
     return;
   }
@@ -496,13 +493,13 @@ void VirtualTextureCache::Impl::enqueue_bg_decode(std::uint32_t source_index) no
 }
 
 void VirtualTextureCache::Impl::decode_source_on_demand(
-    std::uint32_t source_index) noexcept {
+    std::uint32_t source_index, std::uint32_t mip) noexcept {
   if (source_index >= _sources.size()) {
     return;
   }
   auto &src = _sources[source_index];
   src.last_use_seq = ++_decode_use_seq;
-  if (src.decoded || src.load_failed) {
+  if (src.has_mip(mip) || src.load_failed) {
     return;
   }
   bool need_sync_decode = false;
@@ -556,7 +553,8 @@ void VirtualTextureCache::Impl::decode_source_on_demand(
   }
   if (need_sync_decode) {
     const std::array<std::uint32_t, 1u> single{source_index};
-    decode_sources_batch(single);
+    const std::array<std::uint32_t, 1u> levels{mip};
+    decode_sources_batch(single, levels);
   }
 }
 
@@ -577,51 +575,55 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
   if (_native_pages) {
     _native_pages->shrink_to(budget - std::min(budget, _host_decoded_bytes));
   }
+  // Prefer evicting level zero. Under additional pressure drop the largest
+  // remaining level class first (e.g. a 2048-wide mip 1), LRU within each
+  // class. A retained level is always the original, already filtered image.
   while (_host_decoded_bytes > budget) {
-    std::uint32_t victim = std::numeric_limits<std::uint32_t>::max();
-    std::uint64_t best_seq = std::numeric_limits<std::uint64_t>::max();
-    for (std::uint32_t i = 0u; i < _sources.size(); ++i) {
-      if (std::find(protected_sources.begin(), protected_sources.end(), i) !=
-          protected_sources.end()) {
-        continue;
+    SourceImageEntry *victim = nullptr;
+    unsigned best = 0u;
+    for (auto &s : _sources) {
+      if (!s.decoded_bytes() || s.is_ptex ||
+          (s.encoded_data.empty() && s.source_path.empty())) continue;
+      const auto index = static_cast<std::uint32_t>(&s - _sources.data());
+      if (std::find(protected_sources.begin(), protected_sources.end(), index) !=
+          protected_sources.end()) continue;
+      const unsigned rank = s.min_resident_mip == 0u
+          ? std::numeric_limits<unsigned>::max()
+          : std::bit_width(vt_mip_extent(std::max(s.width, s.height), s.min_resident_mip));
+      if (!victim || rank > best || (rank == best && s.last_use_seq < victim->last_use_seq)) {
+        victim = &s;
+        best = rank;
       }
-      const auto &s = _sources[i];
-      if (!s.decoded || s.decoded_bytes == 0ull || s.is_ptex ||
-          (s.encoded_data.empty() && s.source_path.empty())) {
-        continue;
-      }
-      if (s.last_use_seq < best_seq) {
-        best_seq = s.last_use_seq;
-        victim = i;
-      }
     }
-    if (victim == std::numeric_limits<std::uint32_t>::max()) {
-      break;
+    if (!victim) break;
+    auto &v = *victim;
+    if (v.min_resident_mip == 0u) {
+      std::vector<std::uint8_t>{}.swap(v.unorm8_pixels);
+      std::vector<float>{}.swap(v.float_pixels);
+      _host_decoded_bytes -= v.base_decoded_bytes;
+      v.base_decoded_bytes = 0u;
+      ++_stats.host_decode_evictions;
+    } else {
+      const auto idx = v.min_resident_mip - 1u;
+      auto release_level = [idx](auto &mips) {
+        auto &pixels = mips[idx].rgba;
+        const auto bytes = pixels.size() * sizeof(pixels[0]);
+        std::remove_reference_t<decltype(pixels)>{}.swap(pixels);
+        return bytes;
+      };
+      const auto bytes = v.unorm8_mips.empty() ? release_level(v.float4_mips)
+                                                : release_level(v.unorm8_mips);
+      v.tail_mips_bytes -= bytes;
+      _host_decoded_bytes -= bytes;
+      ++_stats.host_tail_evictions;
     }
-    auto &v = _sources[victim];
-    _host_decoded_bytes =
-        (_host_decoded_bytes >= v.decoded_bytes)
-            ? (_host_decoded_bytes - v.decoded_bytes)
-            : 0ull;
-    v.decoded_bytes = 0ull;
-    v.decoded = false;
-    {
-      std::vector<std::uint8_t> empty;
-      v.unorm8_pixels.swap(empty);
+    if (v.tail_mips_bytes) {
+      ++v.min_resident_mip;
+    } else {
+      v.min_resident_mip = vt_max_mip_levels;
+      std::vector<VtUnorm8MipLevel>{}.swap(v.unorm8_mips);
+      std::vector<VtFloat4MipLevel>{}.swap(v.float4_mips);
     }
-    {
-      std::vector<float> empty;
-      v.float_pixels.swap(empty);
-    }
-    {
-      std::vector<VtUnorm8MipLevel> empty;
-      v.unorm8_mips.swap(empty);
-    }
-    {
-      std::vector<VtFloat4MipLevel> empty;
-      v.float4_mips.swap(empty);
-    }
-    ++_stats.host_decode_evictions;
   }
 }
 
@@ -675,7 +677,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     std::vector<std::uint32_t> pending_sources;
     for (std::uint32_t idx = 0u; idx < _sources.size(); ++idx) {
       const auto &src = _sources[idx];
-      if (!src.load_failed && !src.force_direct && !src.decoded && !src.is_ptex) {
+      if (!src.load_failed && !src.force_direct && !src.has_mip() && !src.is_ptex) {
         pending_sources.push_back(idx);
       }
     }

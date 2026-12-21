@@ -190,6 +190,9 @@ struct VirtualTextureCacheStats {
   std::uint64_t tiles_evicted{};
   std::uint64_t secondary_misses_coalesced{};
   std::uint64_t host_decode_evictions{};
+  std::uint64_t host_tail_evictions{};
+  std::uint64_t host_tail_hits{};
+  std::uint64_t native_fine_levels_skipped{};
   std::uint64_t prepack_hits{};
   std::uint64_t prepack_misses{};
   std::uint64_t prepack_evictions{};
