@@ -1040,7 +1040,7 @@ void principled_transmission_setup(
     Expr<luisa::float3> weight, Expr<luisa::float3> normal,
     Expr<luisa::float3> tangent, Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
-    Expr<luisa::float3> specular_tint,
+    Expr<luisa::float3> specular_tint, Expr<luisa::float3> reflectance_scale,
     Expr<luisa::float3> transmission_tint,
     Expr<float> thin_film_thickness, Expr<float> thin_film_ior,
     Expr<bool> preserve_energy) noexcept {
@@ -1076,8 +1076,7 @@ void principled_transmission_setup(
             .thin_film = {.thickness = thin_film_thickness,
                           .ior = adjusted_film_ior},
             .reflection_tint =
-                select(make_float3(0.0f), make_float3(1.0f),
-                       reflective_caustics),
+                select(make_float3(0.0f), reflectance_scale, reflective_caustics),
             .transmission_tint =
                 select(make_float3(0.0f), transmission_tint,
                        refractive_caustics),
@@ -1112,7 +1111,8 @@ void principled_thin_wall_setup(
     const PathState &path_state, Expr<luisa::float3> weight,
     Expr<luisa::float3> normal, Expr<float> alpha, Expr<float> ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
-    Expr<luisa::float3> specular_tint, Expr<luisa::float3> transmission_tint,
+    Expr<luisa::float3> specular_tint, Expr<luisa::float3> reflectance_scale,
+    Expr<luisa::float3> transmission_tint,
     Expr<float> thin_film_thickness, Expr<float> thin_film_ior) noexcept {
     const auto fresnel = principled_thin_glass_fresnel(
         kernel_globals, dot(normal, shader_data.wi), ior, reflective_caustics,
@@ -1121,9 +1121,10 @@ void principled_thin_wall_setup(
 
     if (shader_data.closure != nullptr) {
         auto &pool = *shader_data.closure;
-        $if(any(fresnel.reflectance != make_float3(0.0f))) {
+        const auto reflection = fresnel.reflectance * reflectance_scale;
+        $if(any(reflection != make_float3(0.0f))) {
             const auto allocated = bsdf_allocate_typed(
-                shader_data, fresnel.reflectance * weight,
+                shader_data, reflection * weight,
                 static_cast<std::uint32_t>(CLOSURE_BSDF_MICROFACET_GGX_ID),
                 normal);
             $if(allocated.valid) {

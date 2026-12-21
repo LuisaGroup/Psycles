@@ -668,6 +668,62 @@ int main(int argc, char **argv) {
     }
 
     {
+        // A smooth dielectric at 60 degrees distinguishes whole-layer weighting
+        // from changing IOR to fit the normal-incidence reflectivity.
+        UsdShaderNetwork net;
+        net.material_name = "StandardSurfaceLayer";
+        auto &s = net.add_node("Layer", "ND_standard_surface_surfaceshader");
+        net.surface_output = UsdShaderConnection{"Layer", "out"};
+        s.inputs["base_color"].value = Vec3f{0.f, 0.f, 0.f};
+        s.inputs["specular"].value = .5f;
+        s.inputs["specular_color"].value = Vec3f{1.f, .5f, .25f};
+        s.inputs["specular_roughness"].value = 0.f;
+        s.inputs["specular_IOR"].value = 1.5f;
+        const auto lowered = usd_fe.lower(net);
+        expect(lowered.ok(), "weighted Standard Surface failed to lower");
+        SceneDatabase db;
+        SceneDelta d{.base_revision = db.snapshot().revision};
+        const MaterialId mat{1u}, world{2u};
+        const GeometryId geom{1u};
+        auto panel = make_panel_mesh("Oblique", 1.f, 1.f, mat);
+        for (auto &p : panel.positions) { p.y = p.z * std::sqrt(3.f); }
+        auto cam = make_camera(0.f, -3.f, 0.f);
+        cam.projection = CameraProjection::orthographic;
+        cam.orthographic_scale = 1.f;
+        d.emplace<UpsertMaterial>(mat, *lowered.material);
+        d.emplace<UpsertMaterial>(
+            world, dmb.build_background({.name = "White", .color = {1.f, 1.f, 1.f},
+                                         .strength = 1.f}));
+        d.emplace<SetWorldShader>(world);
+        d.emplace<UpsertGeometry>(geom, panel);
+        d.emplace<UpsertInstance>(InstanceId{1u}, InstanceDesc{
+            .name = "Test", .geometry = geom, .transform = Mat4f{}});
+        d.emplace<UpsertCamera>(CameraId{1u}, cam);
+        d.emplace<SetActiveCamera>(CameraId{1u});
+        expect(db.apply(d).committed, "weighted dielectric panel setup failed");
+        const auto stats = render_and_stats(renderer, db.snapshot(), SpectrumKind::srgb);
+        constexpr double weighted_fresnel = .5 * .089186712802;
+        expect(std::abs(stats.mean_r - weighted_fresnel) < 1.e-4 &&
+                   std::abs(stats.mean_g - .5 * weighted_fresnel) < 1.e-4 &&
+                   std::abs(stats.mean_b - .25 * weighted_fresnel) < 1.e-4,
+               "specular weight or color changed the Fresnel angle response");
+        std::cout << "[PASS] Standard Surface angled reflection " << stats.mean_r << "\n";
+
+        s.inputs["transmission"].value = .5f;
+        for (const bool explicit_white : {false, true}) {
+            if (explicit_white) { s.inputs["transmission_color"].value = Vec3f{1.f, 1.f, 1.f}; }
+            const auto glass = usd_fe.lower(net);
+            expect(glass.ok(), "weighted Standard Surface glass failed to lower");
+            const auto &pbr = glass.material->shader.nodes().front();
+            expect(std::get<Vec3f>(pbr.inputs.at("TransmissionTint").value->value).x == 1.f &&
+                       std::get<Vec3f>(pbr.inputs.at("BaseColor").value->value).x == 0.f &&
+                       std::get<std::string>(pbr.properties.at("TransmissionColorMode").value)
+                           == "INDEPENDENT",
+                   "transmission mixed white into the black substrate");
+        }
+    }
+
+    {
         UsdShaderNetwork net;
         net.material_name = "WeightedDielectric";
         auto &node = net.add_node("Layered", "open_pbr_surface");

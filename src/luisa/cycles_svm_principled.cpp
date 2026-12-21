@@ -406,6 +406,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       usage.has_principled(ClosureUsage::principled_nondefault_specular_ior);
   const bool has_specular_tint =
       usage.has_principled(ClosureUsage::principled_specular_tint);
+  const bool has_weighted_reflection =
+      usage.has_principled(ClosureUsage::principled_weighted_reflection);
   // Thin sheets use two surface lobes and allocate no BSSRDF. A scene
   // containing only thin sheets can legitimately omit the BSSRDF kernel.
   const bool has_subsurface =
@@ -647,9 +649,31 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       const auto ior = max(data.ior(stack), 1.0e-5f);
       const auto roughness = clamp(data.roughness(stack), 0.0f, 1.0f);
       const auto base_alpha = square(roughness);
-      const Float3 specular_tint =
-          has_specular_tint ? max(data.specular_tint(stack), make_float3(0.0f))
-                            : make_float3(1.0f);
+      // A reflection layer scales the dielectric lobe at all angles. Ordinary
+      // Principled materials adjust F0 instead. Keep the two interpretations
+      // separate even when they occur in the same shader table.
+      struct SpecularParams {
+        Expr<float> level;
+        Expr<luisa::float3> f0_tint;
+        Expr<luisa::float3> reflectance_scale;
+        Expr<luisa::float3> metal_edge;
+      };
+      const auto specular = [&]() noexcept -> SpecularParams {
+        const auto white = make_float3(1.0f);
+        const Float3 tint = has_specular_tint
+                                ? max(data.specular_tint(stack), make_float3(0.0f))
+                                : white;
+        Float level = 0.5f;
+        if (has_nondefault_specular_ior) {
+          level = max(data.specular_ior_level(stack), 0.0f);
+        }
+        if (!has_weighted_reflection) { return {level, tint, white, tint}; }
+        const auto weighted = (data.flags() & unsigned(
+            SVMNodePrincipledBsdfData::weighted_reflection)) != 0u;
+        const auto scale = tint * (2.0f * level);
+        return {select(level, 0.5f, weighted), select(tint, white, weighted),
+                select(white, scale, weighted), select(tint, scale, weighted)};
+      }();
       struct ThinFilmParams {
         Expr<float> thickness;
         Expr<float> ior;
@@ -734,7 +758,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           $if(reflective_caustics) {
             Float3 metal_weight = metallic * weight;
             Float3 metal_f0 = base_color;
-            Float3 metal_tint = specular_tint;
+            Float3 metal_tint = specular.metal_edge;
             if (has_constant_metal) {
               // A GGX mirror of unit Fresnel times the RGB reflectance
               // keeps F0 == F90, including at grazing incidence. Match the
@@ -779,7 +803,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                   kernel_globals, shader_data, path_state,
                   transmission_weight * weight, valid_reflection_normal,
                   base_alpha, ior, reflective_caustics,
-                  refractive_caustics, specular_tint, sheet_tint,
+                  refractive_caustics, specular.f0_tint,
+                  specular.reflectance_scale, sheet_tint,
                   thin_film_thickness, thin_film_ior);
             } else if (has_thin_wall && !thin_wall_always_off) {
               $if(thin_wall != 0) {
@@ -787,22 +812,24 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                     kernel_globals, shader_data, path_state,
                     transmission_weight * weight, valid_reflection_normal,
                     base_alpha, ior, reflective_caustics,
-                    refractive_caustics, specular_tint, sheet_tint,
+                    refractive_caustics, specular.f0_tint,
+                    specular.reflectance_scale, sheet_tint,
                     thin_film_thickness, thin_film_ior);
               }
               $else {
                 principled_transmission_setup(
                     kernel_globals, shader_data, transmission_weight * weight,
                     valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior,
-                    reflective_caustics, refractive_caustics, specular_tint,
-                    interface_tint, thin_film_thickness,
+                    reflective_caustics, refractive_caustics, specular.f0_tint,
+                    specular.reflectance_scale, interface_tint, thin_film_thickness,
                     thin_film_ior, preserve_energy);
               };
             } else {
               principled_transmission_setup(
                   kernel_globals, shader_data, transmission_weight * weight,
                   valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
-                  refractive_caustics, specular_tint, interface_tint,
+                  refractive_caustics, specular.f0_tint,
+                  specular.reflectance_scale, interface_tint,
                   thin_film_thickness, thin_film_ior, preserve_energy);
             }
           };
@@ -825,7 +852,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         if (!has_nondefault_specular_ior) {
           return {base_eta, 0.5f};
         }
-        const Float level = max(data.specular_ior_level(stack), 0.0f);
+        const auto level = specular.level;
         Float adjusted_eta = base_eta;
         $if(level != 0.5f) {
           const auto adjusted_f0 = f0_from_ior(base_eta) * (2.0f * level);
@@ -853,8 +880,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         // SpecularTint carries the authored RGB F0 in this model.
         const auto f0 = select(f0_from_ior(eta), 1.0f, rgb_f0);
         const auto layer_albedo = principled_specular_setup(
-            kernel_globals, shader_data, weight, valid_reflection_normal,
-            tangent, alpha_x, alpha_y, eta, f0, specular_tint,
+            kernel_globals, shader_data, weight * specular.reflectance_scale,
+            valid_reflection_normal, tangent, alpha_x, alpha_y, eta, f0, specular.f0_tint,
             thin_film_thickness, thin_film_ior, preserve_energy,
             cursor.is_static(), data.is_static_pure_dielectric_specular(),
             specular_ior_level, rgb_f0);

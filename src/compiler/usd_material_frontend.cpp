@@ -3181,20 +3181,16 @@ public:
             return in != nullptr && in->connection.has_value();
         }();
         const float bw = constant_float_or(node, {"base_weight", "base"}, 1.0f);
-        const auto *tc_in = find_any_input(node, {"transmission_color"});
-        const bool has_tc = tc_in != nullptr &&
-                            (tc_in->connection.has_value() || tc_in->value.has_value());
-
         const float sw_const = constant_float_or(node, {"subsurface_weight", "subsurface"}, 0.0f);
         const bool sw_conn = has_resolvable_connection(node, {"subsurface_weight", "subsurface"});
 
-        // OpenPBR separates the translucent dielectric from its diffuse/metal
-        // substrate. In particular, an omitted transmission color is white.
-        // A unit-transmission base texture must not tint every refracted ray.
-        if (is_open_pbr && (tw_conn || tw_const > 0.0f)) {
+        // The transmitted light is tinted per interface independently of the
+        // base. A white transmission default must match an explicit white
+        // even when the substrate is black or only partially transmitting.
+        if (tw_conn || tw_const > 0.0f) {
             static_cast<void>(graph.set_property(
                 pbr, "TransmissionColorMode", SocketValue::string("INDEPENDENT")));
-            if (!bind_open_pbr_interior(node)) {
+            if (!is_open_pbr || !bind_open_pbr_interior(node)) {
                 bind_color_input(node, {"transmission_color"}, pbr, "TransmissionTint",
                                  {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
             } else {
@@ -3202,24 +3198,7 @@ public:
                     pbr, "TransmissionTint", SocketValue::color({1.f, 1.f, 1.f})));
             }
         }
-        if (!is_open_pbr && (tw_conn || tw_const > 0.0f) && has_tc) {
-            if (tw_const >= 0.99f && !tw_conn) {
-                bind_color_input(node, {"transmission_color"}, pbr, "BaseColor",
-                                 {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
-            } else {
-                const auto mix =
-                    graph.add_node(node_type::mix_color, node.name + "_tcol");
-                bind_float_input(node, {"transmission_weight", "transmission"},
-                                 mix, "Factor", 0.0f);
-                bind_color_input(node, {"base_color"}, mix, "A",
-                                 {0.8f, 0.8f, 0.8f}, ImageColorSpace::srgb);
-                bind_color_input(node, {"transmission_color"}, mix, "B",
-                                 {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
-                static_cast<void>(graph.connect(
-                    OutputRef{.node = mix, .socket = "Color"},
-                    pbr, "BaseColor"));
-            }
-        } else if (bw < 0.9999f) {
+        if (bw < 0.9999f) {
             const auto mul =
                 graph.add_node(node_type::multiply_color, node.name + "_bw");
             static_cast<void>(
@@ -3252,6 +3231,8 @@ public:
                 level.value *= .5f;
             }
             bind_scalar(pbr, "SpecularIORLevel", level);
+            static_cast<void>(graph.set_property(
+                pbr, "ReflectanceModel", SocketValue::string("WEIGHTED_REFLECTION")));
             bind_float_input(node, {"coat_weight", "coat"}, pbr, "CoatWeight", 0.0f);
             bind_float_input(node, {"coat_roughness"}, pbr, "CoatRoughness", 0.03f);
             bind_float_input(node, {"coat_ior", "coat_IOR"}, pbr, "CoatIOR", 1.5f);

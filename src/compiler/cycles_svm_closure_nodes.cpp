@@ -1095,6 +1095,10 @@ private:
       flags |= Data::metal_constant_color;
     }
     if (specular_rgb_f0()) { flags |= Data::specular_rgb_f0; }
+    if (string_property(this, "ReflectanceModel") == "WEIGHTED_REFLECTION" &&
+        (is_nonhalf_float("SpecularIORLevel") || is_nonunit_color("SpecularTint"))) {
+      flags |= Data::weighted_reflection;
+    }
     if (string_property(this, "TransmissionColorMode") == "INDEPENDENT") {
       flags |= Data::independent_transmission;
     }
@@ -1311,6 +1315,9 @@ public:
     }
     if (is_nonunit_color("SpecularTint")) {
       usage.principled_mask |= ClosureUsage::principled_specular_tint;
+    }
+    if ((principled_flags() & SVMNodePrincipledBsdfData::weighted_reflection) != 0u) {
+      usage.principled_mask |= ClosureUsage::principled_weighted_reflection;
     }
 
     if (metal_constant_color() || specular_rgb_f0()) {

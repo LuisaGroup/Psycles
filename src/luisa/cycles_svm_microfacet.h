@@ -121,6 +121,7 @@ void principled_transmission_setup(
     luisa::compute::Expr<bool> reflective_caustics,
     luisa::compute::Expr<bool> refractive_caustics,
     luisa::compute::Expr<luisa::float3> specular_tint,
+    luisa::compute::Expr<luisa::float3> reflectance_scale,
     luisa::compute::Expr<luisa::float3> transmission_tint,
     luisa::compute::Expr<float> thin_film_thickness,
     luisa::compute::Expr<float> thin_film_ior,
@@ -140,6 +141,7 @@ void principled_thin_wall_setup(
     luisa::compute::Expr<bool> reflective_caustics,
     luisa::compute::Expr<bool> refractive_caustics,
     luisa::compute::Expr<luisa::float3> specular_tint,
+    luisa::compute::Expr<luisa::float3> reflectance_scale,
     luisa::compute::Expr<luisa::float3> transmission_tint,
     luisa::compute::Expr<float> thin_film_thickness,
     luisa::compute::Expr<float> thin_film_ior) noexcept;

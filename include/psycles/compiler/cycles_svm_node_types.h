@@ -1162,6 +1162,8 @@ struct SVMNodePrincipledBsdfData {
   static constexpr uint8_t open_pbr_anisotropy = 16u;
   static constexpr uint8_t independent_transmission = 32u;
   static constexpr uint8_t independent_subsurface = 64u;
+  // Scale the whole Fresnel reflection, without changing the physical IOR.
+  static constexpr uint8_t weighted_reflection = 128u;
   uint8_t flags{};
   /* Specular. */
   SVMInputFloat3 specular_tint;
