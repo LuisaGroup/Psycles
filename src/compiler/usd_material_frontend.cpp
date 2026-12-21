@@ -3350,9 +3350,22 @@ public:
         bind_float_input(node, {"thin_film_ior", "thin_film_IOR"},
                          pbr, "ThinFilmIOR", is_open_pbr ? 1.4f : 1.5f);
 
-        // Emission
-        bind_float_input(
-            node, {"emission_luminance", "emission"}, pbr, "EmissionStrength", 0.0f);
+        // An unclamped MaterialX remap can extrapolate below zero. Only
+        // OpenPBR luminance is constrained here, never the upstream signal.
+        if (is_open_pbr) {
+            auto luminance = scalar_socket(
+                node, find_input(node, "emission_luminance") ? "emission_luminance" : "emission", 0.f);
+            if (luminance.link) {
+                luminance.link = add_math_op(node.name + "_luminance", "MAXIMUM",
+                                             luminance.link, 0.f, std::nullopt, 0.f);
+            } else {
+                luminance.value = std::max(0.f, luminance.value);
+            }
+            bind_scalar(pbr, "EmissionStrength", luminance);
+        } else {
+            bind_float_input(node, {"emission_luminance", "emission"},
+                             pbr, "EmissionStrength", 0.f);
+        }
         bind_color_input(
             node, {"emission_color"}, pbr, "EmissionColor",
             {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);

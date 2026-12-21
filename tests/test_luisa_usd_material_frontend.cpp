@@ -498,6 +498,40 @@ int main(int argc, char **argv) {
         std::cout << "[PASS] UsdPreviewSurface metallic & emissive (" << backend << ")\n";
     }
 
+    // Luminance has a lower bound, while values above one are valid.
+    // Exercise the socket on both sides of zero, including a signed signal.
+    {
+        const auto panel = [&](float value, bool connected) {
+            UsdShaderNetwork net;
+            net.material_name = "OpenPbrEmitter";
+            if (connected) {
+                auto &signal = net.add_node("Signal", "ND_constant_float");
+                signal.inputs["value"].value = value;
+            }
+            auto &s = net.add_node("Emitter", "ND_open_pbr_surface_surfaceshader");
+            s.inputs["emission_color"].value = Vec3f{1.f, 1.f, 1.f};
+            if (connected) {
+                s.inputs["emission_luminance"].connection = UsdShaderConnection{"Signal", "out"};
+            } else {
+                s.inputs["emission_luminance"].value = value;
+            }
+            net.surface_output = UsdShaderConnection{"Emitter", "out"};
+            const auto lowered = usd_fe.lower(net);
+            expect(lowered.ok(), "OpenPBR luminance did not lower");
+            return render_single_object_scene(renderer, *lowered.material, false,
+                                              {0.f, 0.f, 0.f}, false, SpectrumKind::srgb).mean_lum();
+        };
+        const double reference = panel(1.f, false);
+        expect(reference > 0.1, "emitter panel was not visible");
+        for (const bool connected : {false, true}) {
+            expect(std::abs(panel(-.5f, connected)) < 1.e-6,
+                   "negative OpenPBR luminance subtracts radiance");
+            expect(std::abs(panel(4.f, connected) - 4. * reference) < 1.e-5,
+                   "OpenPBR high luminance lost its dynamic range");
+        }
+        std::cout << "[PASS] OpenPBR luminance range (" << backend << ")\n";
+    }
+
     // A black diffuse substrate must not turn a clear dielectric into ink.
     // Compare a closed object in a white world to avoid lighting dependence.
     {
