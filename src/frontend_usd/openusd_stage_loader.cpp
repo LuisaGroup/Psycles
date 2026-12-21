@@ -4013,18 +4013,23 @@ struct MdlWrapperParsed {
                 uin.value = vt_to_usd_shader_value(val, in.GetAttr(), sample, stage_dir);
             }
             const std::string in_name = in.GetBaseName().GetString();
-            const bool empty_asset_override =
-                !uin.connection && uin.value &&
-                std::holds_alternative<UsdShaderAsset>(*uin.value) &&
-                std::get<UsdShaderAsset>(*uin.value).path.empty();
-            if (empty_asset_override && unode.inputs.contains(in_name)) {
-                continue;
+            if (has_mdl && unode.inputs.contains(in_name)) {
+                // GetInputs also enumerates declarations. A material interface
+                // without a value supplies no argument, so use the shader's
+                // own input and finally the selected MDL preset. An authored
+                // empty asset (@@), zero or false *is* a value.
+                if (uin.connection && uin.connection->node == "__material__") {
+                    const auto it = net.material_inputs.find(uin.connection->output);
+                    if (it != net.material_inputs.end() && !it->second.value && !it->second.connection) {
+                        uin.connection.reset();
+                    }
+                }
+                if (!uin.connection && !uin.value && val.IsEmpty()) continue;
             }
             // Attribute metadata belongs to the bound asset. A composed
             // color space takes precedence over a wrapper's texture default.
             // Leave auto/absent alone so the declared role still applies.
-            if (has_mdl && !empty_asset_override &&
-                in.GetTypeName() == pxr::SdfValueTypeNames->Asset) {
+            if (has_mdl && in.GetTypeName() == pxr::SdfValueTypeNames->Asset) {
                 const auto hint = to_lower_ascii(in.GetAttr().GetColorSpace().GetString());
                 if (hint == "raw" || hint == "linear" || hint == "srgb") {
                     unode.inputs.insert_or_assign(

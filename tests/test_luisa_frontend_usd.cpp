@@ -2240,6 +2240,15 @@ void check_mdl_and_mtlx_ingestion(
         std::ofstream mf(mdl_file);
         mf << R"(mdl 1.4;
 import ::OmniPBR::OmniPBR;
+export material Textured(*) = OmniPBR::OmniPBR(
+    reflection_roughness_constant: 0.5f,
+    reflection_roughness_texture_influence: 1.f,
+    reflectionroughness_texture: texture_2d("./mdl_mtlx_tex/hero.<UDIM>.ppm" /* tag 3 */, ::tex::gamma_linear),
+    metallic_constant: 0.25f,
+    metallic_texture_influence: 1.f,
+    metallic_texture: texture_2d("./mdl_mtlx_tex/hero.<UDIM>.ppm", ::tex::gamma_linear),
+    bump_factor: 1.f,
+    normalmap_texture: texture_2d("./mdl_mtlx_tex/hero.<UDIM>.ppm", ::tex::gamma_linear));
 export material Hero_MDL_Extra(*) = OmniPBR::OmniPBR(
     reflection_roughness_constant: float(0.62),
     reflection_roughness_texture_influence: 0.f);
@@ -2318,6 +2327,32 @@ export material Hero_MDL(*)
         std::ofstream f(usda_file);
         f << R"usd(#usda 1.0
 (defaultPrim = "Stage")
+def Material "DefaultTextures" {
+    asset inputs:unassigned
+    token outputs:mdl:surface.connect = </DefaultTextures/Surface.outputs:out>
+    def Shader "Surface" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @./Hero_MDL.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "Textured"
+        asset inputs:reflectionroughness_texture
+        asset inputs:metallic_texture.connect = </DefaultTextures.inputs:unassigned>
+        asset inputs:normalmap_texture
+        token outputs:out
+    }
+}
+def Material "OverriddenTextures" {
+    asset inputs:map = @./mdl_mtlx_tex/hero.1001.ppm@
+    token outputs:mdl:surface.connect = </OverriddenTextures/Surface.outputs:out>
+    def Shader "Surface" {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:mdl:sourceAsset = @./Hero_MDL.mdl@
+        uniform token info:mdl:sourceAsset:subIdentifier = "Textured"
+        asset inputs:reflectionroughness_texture.connect = </OverriddenTextures.inputs:map>
+        float inputs:metallic_texture_influence = 0
+        asset inputs:normalmap_texture = @@
+        token outputs:out
+    }
+}
 def Material "SecondPreset" {
     token outputs:mdl:surface.connect = </SecondPreset/MdlShader.outputs:out>
     def Shader "MdlShader" {
@@ -2334,6 +2369,7 @@ def Material "MdlMat" {
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:mdl:sourceAsset = @./Hero_MDL.mdl@
         uniform token info:mdl:sourceAsset:subIdentifier = "Hero_MDL"
+        float inputs:reflection_roughness_constant
         token outputs:out
     }
     def Shader "Preview" {
@@ -2464,6 +2500,20 @@ def Xform "Stage" {
         texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
         rel material:binding = </MdlBlendMat>
     }
+    def Mesh "MDefaultTextures" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(10,0,0), (11,0,0), (10,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </DefaultTextures>
+    }
+    def Mesh "MOverriddenTextures" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(12,0,0), (13,0,0), (12,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </OverriddenTextures>
+    }
     def Mesh "SecondPresetMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
         int[] faceVertexCounts = [3]
         int[] faceVertexIndices = [0, 1, 2]
@@ -2517,6 +2567,33 @@ def Xform "Stage" {
     expect(std::abs(preset_roughness("/MdlMat") - .35f) < 1.e-6f &&
                std::abs(preset_roughness("/SecondPreset") - .62f) < 1.e-6f,
            "MDL export selection and cache must use the full subidentifier name");
+    const auto check_maps = [&](const char *path, bool inherit) {
+        const auto id = session.find_material(path);
+        expect(id.has_value(), "MDL preset material missing");
+        const auto &graph = session.snapshot().materials.at(*id).shader;
+        const auto *pbr = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        const auto &rough = pbr->inputs.at("Roughness").source;
+        expect(rough.has_value() && rough->socket == "R", "roughness map lost its data channel");
+        const auto *split = graph.find(rough->node);
+        const auto &rgb = split->inputs.at("Color").source;
+        expect(rgb.has_value(), "roughness map disconnected");
+        const auto *map = graph.find(rgb->node);
+        const auto tex = std::get<std::uint64_t>(map->properties.at("Image").value);
+        const auto &image = session.snapshot().images.at(psycles::contract::ImageId{tex});
+        expect(std::get<std::string>(map->properties.at("ColorSpace").value) == "Non-Color" &&
+                   image.udim.has_value() == inherit, "preset UDIM or connected USD asset was ignored");
+        const auto &metal = pbr->inputs.at("Metallic");
+        expect(metal.source.has_value() == inherit, "MDL metallic map or explicit zero influence lost");
+        if (!inherit) {
+            expect(std::abs(std::get<float>(metal.value->value) - .25f) < 1.e-6f,
+                   "zero texture influence did not select the authored constant");
+        }
+        const auto normal = pbr->inputs.find("Normal");
+        expect((normal != pbr->inputs.end() && normal->second.source.has_value()) == inherit,
+               "normal map default must survive an unvalued input but respect an explicit empty asset");
+    };
+    check_maps("/DefaultTextures", true);
+    check_maps("/OverriddenTextures", false);
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
