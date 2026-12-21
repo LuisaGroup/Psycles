@@ -49,10 +49,13 @@ struct VtNativeKeyHash {
 // A failed or obsolete cache must not affect the original source asset.
 class VtNativeOutput {
   std::filesystem::path _dest, _tmp;
+  std::ifstream _reader;
+  std::uint64_t _flushed{};
 public:
   std::ofstream stream;
   ~VtNativeOutput() noexcept {
     if (!_tmp.empty()) {
+      if (_reader.is_open()) _reader.close();
       stream.close();
       std::error_code ec;
       std::filesystem::remove(_tmp, ec);
@@ -70,8 +73,27 @@ public:
     _tmp = std::move(tmp);
     return true;
   }
+  // Only this writer knows the temporary name. A separate cursor keeps
+  // reads from moving the append position or poisoning the output stream.
+  bool read_at(std::uint64_t start, std::span<std::uint8_t> dst, std::uint64_t written) {
+    if (_tmp.empty() || !stream.is_open() || !stream || start > written ||
+        dst.size() > written - start) return false;
+    if (start + dst.size() > _flushed) {
+      if (!stream.flush()) return false;
+      _flushed = written;
+    }
+    if (!_reader.is_open()) {
+      _reader.open(_tmp, std::ios::binary);
+      if (!_reader) return false;
+    }
+    _reader.clear();
+    _reader.seekg(static_cast<std::streamoff>(start));
+    return static_cast<bool>(_reader.read(reinterpret_cast<char *>(dst.data()),
+                                          static_cast<std::streamsize>(dst.size())));
+  }
   bool publish() {
     if (_tmp.empty()) return false;
+    if (_reader.is_open()) _reader.close();
     stream.close();
     std::error_code ec;
     if (!stream || std::filesystem::exists(_dest, ec) || ec) return false;
@@ -321,7 +343,9 @@ public:
     return true;
   }
 
-  [[nodiscard]] bool reading() const noexcept { return !_inputs.empty(); }
+  [[nodiscard]] bool reading() const noexcept {
+    return !_inputs.empty() || (disk_writes && _out.stream.is_open());
+  }
   [[nodiscard]] bool writing() const noexcept { return !_pending.empty() || _out.stream.is_open(); }
   bool publish() { return disk_writes && _out.publish(); }
   void shrink_to(std::uint64_t n) noexcept {
@@ -384,8 +408,11 @@ public:
     const auto key = vt_native_key(page);
     const auto it = _index.find(key);
     if (it == _index.end() || it->second.bytes != dst.size()) return Hit::miss;
-    if (!_inputs[it->second.file]->read_at(it->second.start, dst) ||
-        hash(key, dst) != it->second.checksum) return Hit::miss;
+    const auto &record = it->second;
+    const bool ok = record.file < _inputs.size()
+                        ? _inputs[record.file]->read_at(record.start, dst)
+                        : _out.read_at(record.start, dst, _written);
+    if (!ok || hash(key, dst) != record.checksum) return Hit::miss;
     if (use_ram) keep(id, dst);
     return Hit::disk;
   }
@@ -403,10 +430,14 @@ public:
       _written = sizeof(magic);
     }
     if (!_out.stream || sizeof(Record) + data.size() > _disk_limit - _written) return;
-    _index.emplace(key, Offset{});
     const Record r{key, data.size(), hash(key, data)};
     _out.stream.write(reinterpret_cast<const char *>(&r), sizeof(r));
     _out.stream.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!_out.stream) return;
+    // Published inputs are fixed for this session. The next file index
+    // denotes our private segment until it is closed for publication.
+    _index.emplace(key, Offset{_written + sizeof(r), r.bytes, r.checksum,
+                               static_cast<unsigned>(_inputs.size())});
     _written += sizeof(r) + data.size();
     ++disk_writes;
   }

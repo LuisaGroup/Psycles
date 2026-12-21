@@ -852,8 +852,14 @@ void test_native_exr_cache() {
     require(cache.get(7, a, copy) == Hit::memory && copy == page, "native RAM hit");
     cache.put(8, b, copy);
     require(cache.evictions == 1 && cache.bytes() == page.size() &&
-            cache.get(7,a,copy) == Hit::miss && cache.disk_writes == 1,
+            cache.get(8, b, copy) == Hit::memory && cache.disk_writes == 1,
             "host or file budget exceeded");
+    copy.assign(page.size(), 0);
+    require(cache.reading() && cache.has_record(a, page.size()) &&
+            !cache.has_record(b, page.size()) && cache.get(7, stale, copy, false) == Hit::miss &&
+            cache.get(7, a, copy) == Hit::disk && copy == page &&
+            cache.evictions == 2 && cache.bytes() == page.size() &&
+            !std::filesystem::exists(path), "evicted page was not recovered from the private segment");
     require(cache.publish(), "native page publish");
   }
   {
@@ -864,6 +870,32 @@ void test_native_exr_cache() {
     copy.assign(page.size(),0);
     require(cache.get(27,a,copy) == Hit::disk && copy == page && cache.bytes() == 0,
             "disk page depended on original IDs or exceeded RAM limit");
+  }
+  // Ordinary textures skip the native RAM tier. Exercise append after
+  // readback, wrong sizes, duplicate writes and abort without publication.
+  {
+    auto pending = path;
+    pending += ".pending";
+    {
+      VtNativePages cache(0);
+      require(cache.open(pending, 20000u), "empty writer");
+      cache.put(1, a, page, false);
+      auto wrong = std::span<std::uint8_t>(copy).first(page.size() - 1);
+      require(cache.get(1, a, wrong, false) == Hit::miss, "private page size mismatch");
+      copy.assign(page.size(), 0);
+      require(cache.get(2, a, copy, false) == Hit::disk && copy == page, "regular private page miss");
+      auto distinct = page;
+      distinct.front() ^= 0xffu;
+      cache.put(2, b, distinct, false);
+      cache.put(3, a, distinct, false);
+      require(cache.disk_writes == 2 && cache.bytes() == 0 &&
+              cache.get(3, b, copy, false) == Hit::disk && copy == distinct &&
+              cache.get(4, a, copy, false) == Hit::disk && copy == page,
+              "append after readback changed page bytes");
+      VtNativePages other_reader(0);
+      require(!other_reader.open(pending, 20000u, true), "unpublished pages escaped to another reader");
+    }
+    require(!std::filesystem::exists(pending), "aborted private segment was published");
   }
   const auto original_bytes = std::filesystem::file_size(path);
   auto extra = path;
@@ -887,7 +919,9 @@ void test_native_exr_cache() {
     cache.put(27, a, page);
     cache.put(27, b, page);
     cache.put(27, b, page);
-    require(cache.disk_writes == 1 && cache.publish(), "append only new page keys");
+    require(cache.disk_writes == 1 && cache.get(8, b, copy, false) == Hit::disk &&
+            copy == page && cache.get(7, a, copy, false) == Hit::disk && copy == page &&
+            !std::filesystem::exists(extra) && cache.publish(), "append only new page keys");
   }
   require(std::filesystem::file_size(path) == original_bytes &&
           std::filesystem::file_size(extra) == original_bytes, "base pack changed");
