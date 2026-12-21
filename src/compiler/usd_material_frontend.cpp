@@ -1310,6 +1310,13 @@ public:
         if (sid == "ND_ramp4" || sid == "ramp4") {
             return lower_mtlx_ramp4(node);
         }
+        if (sid == "ND_multiply_float") {
+            const auto a = scalar_socket(node, "in1", 0.f);
+            const auto b = scalar_socket(node, "in2", 1.f);
+            return TypedOutput{
+                add_math_op(node.name, "MULTIPLY", a.link, a.value, b.link, b.value),
+                SocketType::floating};
+        }
         if (sid == "ND_multiply_color3" || sid == "multiply") {
             const auto mul = graph.add_node(node_type::multiply_color, node.name);
             static_cast<void>(
@@ -3234,7 +3241,17 @@ public:
         } else {
             bind_float_input(node, {"specular_roughness"}, pbr, "Roughness", 0.2f);
             bind_float_input(node, {"specular_ior", "specular_IOR"}, pbr, "IOR", 1.5f);
-            bind_float_input(node, {"specular_weight", "specular"}, pbr, "SpecularIORLevel", 0.5f);
+            // Standard Surface specular = 1 preserves the dielectric F0 from IOR.
+            // Principled's neutral level is 0.5, including for connected weights.
+            auto level = scalar_socket(
+                node, find_input(node, "specular_weight") ? "specular_weight" : "specular", 1.f);
+            if (level.link) {
+                level.link = add_math_op(node.name + "_specular_level", "MULTIPLY",
+                                         level.link, 0.f, std::nullopt, .5f);
+            } else {
+                level.value *= .5f;
+            }
+            bind_scalar(pbr, "SpecularIORLevel", level);
             bind_float_input(node, {"coat_weight", "coat"}, pbr, "CoatWeight", 0.0f);
             bind_float_input(node, {"coat_roughness"}, pbr, "CoatRoughness", 0.03f);
             bind_float_input(node, {"coat_ior", "coat_IOR"}, pbr, "CoatIOR", 1.5f);

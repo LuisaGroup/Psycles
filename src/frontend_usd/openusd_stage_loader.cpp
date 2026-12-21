@@ -3598,6 +3598,8 @@ struct MdlWrapperParsed {
                         sid = tag;
                     } else if (tag == "image") {
                         sid = ntype.empty() ? "ND_image_color3" : ("ND_image_" + ntype);
+                    } else if (tag == "multiply" && (ntype == "float" || ntype == "color3")) {
+                        sid = "ND_multiply_" + ntype;
                     } else if (tag == "geompropvalue") {
                         sid = ntype.empty() ? "ND_geompropvalue_vector2" : ("ND_geompropvalue_" + ntype);
                     } else {
@@ -3610,6 +3612,7 @@ struct MdlWrapperParsed {
                         sid == "ND_image_float" || sid == "ND_image_vector2" ||
                         sid == "ND_image_vector3" || sid == "ND_geompropvalue_vector2" ||
                         sid == "ND_geompropvalue_vector3" || sid == "ND_multiply_color3" ||
+                        sid == "ND_multiply_float" ||
                         sid == "ND_mix_color3" || sid == "ND_constant_color3" ||
                         sid == "ND_constant_float" || sid == "open_pbr_surface" ||
                         sid == "standard_surface") {

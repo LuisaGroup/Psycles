@@ -2364,9 +2364,13 @@ export material Hero_MDL(*)
   <extract name="Sss" type="float">
     <input name="in" type="color3" nodename="Rem" />
   </extract>
+  <multiply name="ScaleRoughness" type="float">
+    <input name="in1" type="float" nodename="R4" />
+    <input name="in2" type="float" value="0.5" />
+  </multiply>
   <open_pbr_surface name="Surf" type="surfaceshader">
     <input name="base_color" type="color3" nodename="CC" />
-    <input name="specular_roughness" type="float" nodename="R4" />
+    <input name="specular_roughness" type="float" nodename="ScaleRoughness" />
     <input name="subsurface_weight" type="float" nodename="Sss" />
     <input name="subsurface_color" type="color3" value="0.3, 0.5, 0.7" />
     <input name="geometry_normal" type="vector3" nodename="NMap" />

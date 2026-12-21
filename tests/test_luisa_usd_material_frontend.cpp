@@ -622,6 +622,51 @@ int main(int argc, char **argv) {
                   << ") green=" << c.mean_g << " red=" << c.mean_r << "\n";
     }
 
+    for (const char *id : {"ND_standard_surface_surfaceshader", "standard_surface"}) {
+        UsdShaderNetwork net;
+        net.material_name = "StandardSurfaceFresnel";
+        auto &node = net.add_node("Standard", id);
+        net.surface_output = UsdShaderConnection{"Standard", "out"};
+        node.inputs["specular_IOR"].value = 1.52f;
+        node.inputs["specular_roughness"].value = .37f;
+        const auto check = [&](float expected) {
+            const auto lower = usd_fe.lower(net);
+            expect(lower.ok(), "Standard Surface dielectric failed to lower");
+            const auto &pbr = lower.material->shader.nodes().front();
+            const auto value = [&](const char *key) {
+                return std::get<float>(pbr.inputs.at(key).value->value);
+            };
+            expect(value("SpecularIORLevel") == expected && value("IOR") == 1.52f &&
+                       value("Roughness") == .37f,
+                   "Standard Surface specular weight, IOR or roughness mismatch");
+        };
+        check(.5f);
+        for (float w : {0.f, .25f, .5f, 1.f}) {
+            node.inputs["specular"].value = w;
+            check(.5f * w);
+        }
+        node.inputs["specular_weight"].value = .25f;
+        check(.125f);
+        node.inputs.erase("specular_weight");
+        node.inputs["specular"].value.reset();
+        node.inputs["specular"].connection = UsdShaderConnection{"Weight", "out"};
+        auto &mul = net.add_node("Weight", "ND_multiply_float");
+        mul.inputs["in1"].value = .25f;
+        const auto lower = usd_fe.lower(net);
+        expect(lower.ok(), "Standard Surface linked specular failed to lower");
+        const auto &graph = lower.material->shader;
+        const auto &input = graph.nodes().front().inputs.at("SpecularIORLevel");
+        const auto *scale = input.source ? graph.find(input.source->node) : nullptr;
+        expect(scale && std::get<std::string>(scale->properties.at("Operation").value) == "MULTIPLY" &&
+                   std::get<float>(scale->inputs.at("B").value->value) == .5f,
+               "connected specular must be scaled once");
+        const auto &a = scale->inputs.at("A");
+        const auto *product = a.source ? graph.find(a.source->node) : nullptr;
+        expect(product && std::get<float>(product->inputs.at("A").value->value) == .25f &&
+                   std::get<float>(product->inputs.at("B").value->value) == 1.f,
+               "MaterialX scalar multiply lost its default multiplier");
+    }
+
     {
         UsdShaderNetwork net;
         net.material_name = "WeightedDielectric";
