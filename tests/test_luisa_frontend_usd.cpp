@@ -2281,6 +2281,87 @@ def Xform "World"
     std::cout << "[PASS] check_usd_lux_area_normalization\n";
 }
 
+void check_materialx_surface_context(const std::filesystem::path &dir) {
+    const auto path = dir / "materialx_terminal.usda";
+    std::ofstream file(path);
+    file << R"usda(#usda 1.0
+def Material "Glass" {
+    token outputs:mtlx:surface.connect = </Glass/Graph.outputs:surface>
+    bool inputs:sheet = true
+    def NodeGraph "Graph" {
+        token outputs:surface.connect = </Glass/Graph/Pbr.outputs:out>
+        bool inputs:thin.connect = </Glass.inputs:sheet>
+        def Shader "Pbr" {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            bool inputs:geometry_thin_walled = false
+            bool inputs:geometry_thin_walled.connect = </Glass/Graph.inputs:thin>
+            float inputs:geometry_opacity = 0.625
+            float inputs:transmission_weight = 1
+            color3f inputs:transmission_color = (0.5, 1, 0.05)
+            token outputs:out
+        }
+    }
+}
+def Material "Dual" {
+    token outputs:surface.connect = </Dual/Preview.outputs:surface>
+    token outputs:mtlx:surface.connect = </Dual/Standard.outputs:out>
+    def Shader "Preview" {
+        uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness = 0.75
+        token outputs:surface
+    }
+    def Shader "Standard" {
+        uniform token info:id = "ND_standard_surface_surfaceshader"
+        float inputs:specular_roughness = 0.25
+        token outputs:out
+    }
+}
+def Mesh "A" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    rel material:binding = </Glass>
+    point3f[] points = [(0,0,0),(1,0,0),(0,1,0)]
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0,1,2]
+    uniform token subdivisionScheme = "none"
+}
+def Mesh "B" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    rel material:binding = </Dual>
+    point3f[] points = [(2,0,0),(3,0,0),(2,1,0)]
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0,1,2]
+    uniform token subdivisionScheme = "none"
+}
+)usda";
+    file.close();
+    expect(file.good(), "failed to write composed MaterialX stage");
+    for (const auto purpose : {UsdMaterialPurpose::all, UsdMaterialPurpose::full,
+                               UsdMaterialPurpose::preview}) {
+        UsdLoadOptions opts;
+        opts.strict = true;
+        opts.material_purpose = purpose;
+        UsdSceneSession session;
+        expect(session.load_usd_file(path, opts).ok, "failed to load the mtlx terminal");
+        const auto root = [&](const char *name) {
+            const auto id = session.find_material(name);
+            expect(id.has_value(), "missing MaterialX binding");
+            const auto &graph = session.snapshot().materials.at(*id).shader;
+            const auto *node = graph.find(graph.root(ShaderDomain::surface)->node);
+            expect(node && node->type == psycles::compiler::node_type::principled_bsdf,
+                   "expected a lowered surface");
+            return node;
+        };
+        const auto *glass = root("/Glass");
+        expect(std::get<bool>(glass->inputs.at("ThinWall").value->value) &&
+                   std::get<float>(glass->inputs.at("Alpha").value->value) == .625f &&
+                   std::get<float>(glass->inputs.at("TransmissionWeight").value->value) == 1.f,
+               "MaterialX graph lost its interface override, coverage or transmission");
+        const auto *dual = root("/Dual");
+        const float expected = purpose == UsdMaterialPurpose::preview ? .75f : .25f;
+        expect(std::get<float>(dual->inputs.at("Roughness").value->value) == expected,
+               "MaterialX and universal surface precedence");
+    }
+    std::cout << "[PASS] composed MaterialX surface terminals\n";
+}
+
 void check_mdl_and_mtlx_ingestion(
     const std::filesystem::path &dir,
     luisa::compute::Device *compile_device = nullptr) {
@@ -4232,6 +4313,7 @@ def Xform "Root" {
         check_pi_two_tier_dedup_and_lod(tmp_dir);
         check_camera_visibility_and_ptex_cli(tmp_dir, argv[0]);
         check_usd_same_scene_animation(tmp_dir, device, backend);
+        check_materialx_surface_context(tmp_dir);
         check_mdl_and_mtlx_ingestion(tmp_dir, &device);
         check_banked_svm_geometry_buffers(tmp_dir, device);
         check_omniverse_ray_visibility_primvars(tmp_dir, device);

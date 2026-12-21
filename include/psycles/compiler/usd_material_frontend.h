@@ -82,6 +82,13 @@ struct UsdMaterialLowerOptions {
 
 class UsdMaterialFrontend final : public ShaderGraphFrontend {
 public:
+    [[nodiscard]] static constexpr bool is_open_pbr_surface(std::string_view id) noexcept {
+        return id == "ND_open_pbr_surface_surfaceshader" || id == "open_pbr_surface";
+    }
+    [[nodiscard]] static constexpr bool is_standard_surface(std::string_view id) noexcept {
+        return id == "ND_standard_surface_surfaceshader" || id == "standard_surface";
+    }
+
     [[nodiscard]] std::string_view frontend_name() const noexcept override {
         return "usd";
     }

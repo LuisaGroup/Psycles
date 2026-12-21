@@ -3829,6 +3829,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
 
     static const pxr::TfToken kRi("ri");
     static const pxr::TfToken kMdl("mdl");
+    static const pxr::TfToken kMtlx("mtlx");
     static const pxr::TfToken kGlslfx("glslfx");
 
     auto get_surf = [&](const pxr::TfToken &ctx) {
@@ -3911,31 +3912,42 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
     if (surf_out && surf_out.HasConnectedSource()) {
         is_ri_surface = true;
     } else {
-        pxr::UsdShadeOutput mdl_out =
-            (material_purpose != UsdMaterialPurpose::preview) ? get_surf(kMdl) : pxr::UsdShadeOutput{};
-        bool picked_mdl = false;
-        if (mdl_out && mdl_out.HasConnectedSource()) {
-            pxr::UsdShadeConnectableAPI msrc;
-            pxr::TfToken mname;
-            pxr::UsdShadeAttributeType mtype{};
-            if (mdl_out.GetConnectedSource(&msrc, &mname, &mtype)) {
-                if (const auto res = resolve_source(msrc, mname, mtype)) {
-                    const pxr::UsdShadeShader msh(res->first.GetPrim());
-                    if (msh && is_supported_mdl_shader_id(inspect_mdl_shader(msh, nullptr))) {
-                        surf_out = mdl_out;
-                        picked_mdl = true;
-                    }
+        const auto terminal_shader = [&](const pxr::UsdShadeOutput &output) {
+            pxr::UsdShadeConnectableAPI source;
+            pxr::TfToken name;
+            pxr::UsdShadeAttributeType type{};
+            if (output && output.GetConnectedSource(&source, &name, &type)) {
+                if (const auto resolved = resolve_source(source, name, type)) {
+                    return pxr::UsdShadeShader(resolved->first.GetPrim());
                 }
             }
-        }
-        if (!picked_mdl) {
-            surf_out = get_surf(pxr::TfToken{});
-            if (!surf_out || !surf_out.HasConnectedSource()) {
-                surf_out = get_surf(kGlslfx);
-            }
-            if ((!surf_out || !surf_out.HasConnectedSource()) &&
-                mdl_out && mdl_out.HasConnectedSource()) {
-                surf_out = mdl_out;
+            return pxr::UsdShadeShader{};
+        };
+        const bool preview = material_purpose == UsdMaterialPurpose::preview;
+        const auto mdl_out = preview ? pxr::UsdShadeOutput{} : get_surf(kMdl);
+        const auto mdl = terminal_shader(mdl_out);
+        if (mdl && is_supported_mdl_shader_id(inspect_mdl_shader(mdl, nullptr))) {
+            surf_out = mdl_out;
+        } else {
+            // A composed USD (including a flattened .mtlx reference) can expose
+            // only outputs:mtlx:surface. Prefer a supported native terminal over
+            // a universal preview without displacing RI or supported MDL.
+            const auto mtlx_out = get_surf(kMtlx);
+            const auto shader = terminal_shader(mtlx_out);
+            pxr::TfToken id;
+            if (!preview && shader && shader.GetShaderId(&id) &&
+                (UsdMaterialFrontend::is_open_pbr_surface(id.GetString()) ||
+                 UsdMaterialFrontend::is_standard_surface(id.GetString()))) {
+                surf_out = mtlx_out;
+            } else {
+                surf_out = get_surf(pxr::TfToken{});
+                if (!surf_out || !surf_out.HasConnectedSource()) {
+                    surf_out = get_surf(kGlslfx);
+                }
+                if (!surf_out || !surf_out.HasConnectedSource()) {
+                    // Preserve an unsupported terminal for strict diagnostics.
+                    surf_out = (mdl_out && mdl_out.HasConnectedSource()) ? mdl_out : mtlx_out;
+                }
             }
         }
     }

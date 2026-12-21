@@ -4083,11 +4083,9 @@ ShaderFrontendResult UsdMaterialFrontend::lower(
                 root_ref = ctx.lower_pxr_disney_bsdf(*surf_node);
             } else if (sid == "PxrSurface") {
                 root_ref = ctx.lower_pxr_surface(*surf_node);
-            } else if (sid == "ND_open_pbr_surface_surfaceshader" ||
-                       sid == "open_pbr_surface") {
+            } else if (is_open_pbr_surface(sid)) {
                 root_ref = ctx.lower_materialx_surface(*surf_node, true);
-            } else if (sid == "ND_standard_surface_surfaceshader" ||
-                       sid == "standard_surface") {
+            } else if (is_standard_surface(sid)) {
                 root_ref = ctx.lower_materialx_surface(*surf_node, false);
             } else if (sid == "ND_osl_script" || sid == "osl_script") {
                 if (const auto osl_id = ctx.add_osl_script_node(*surf_node, true)) {
