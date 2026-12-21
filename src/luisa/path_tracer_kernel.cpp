@@ -1031,6 +1031,7 @@ bool LuisaRenderSession::update_camera(
                             settings.full_extent.height) ==
          _allocated_nee_ris_slots);
     if (_executor_build_count > 0u &&
+        !_sppm &&
         _kernel_signature.valid &&
         signature == _kernel_signature &&
         _built_structural_generation == target_generation &&

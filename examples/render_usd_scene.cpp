@@ -560,6 +560,9 @@ struct CliArgs {
     bool fit_camera_window{false};
     bool use_authored_camera_model{false};
     std::optional<double> time_code;
+    std::optional<std::string> frame_range;
+    std::filesystem::path anim_out_dir;
+    bool anim_save_exr{false};
     bool enable_depth_of_field{true};
     bool explicit_depth_of_field{false};
     bool strict{false};
@@ -595,6 +598,9 @@ void print_usage(const char *argv0) {
         << "  --camera-fit <horizontal|fit>  Match width (default) or retain the entire USD camera gate\n"
         << "  --camera-model <standard|authored>  Opt in to authored lens distortion (default standard)\n"
         << "  --frame <time-code>                   (default: authored default or earliest)\n"
+        << "  --frame-range <start:end[:step]|auto[:step]>  Render sequence in one loaded scene\n"
+        << "  --anim-out-dir <dir>                  Output directory for --frame-range frames\n"
+        << "  --anim-save-exr                       Also save frame_XXXX.exr in --anim-out-dir\n"
         << "  --exr-color-space <linear|srgb|acescg>  Untagged EXR color maps (default: linear)\n"
         << "  --disable-depth-of-field --enable-depth-of-field --multiply-baked-occlusion --strict\n"
         << "  --material-purpose <all|preview|full>  (default: all)\n"
@@ -709,6 +715,16 @@ void print_usage(const char *argv0) {
                 return false;
             }
             args.time_code = frame;
+        } else if (a == "--frame-range") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            args.frame_range = *v;
+        } else if (a == "--anim-out-dir") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            args.anim_out_dir = *v;
+        } else if (a == "--anim-save-exr") {
+            args.anim_save_exr = true;
         } else if (a == "--disable-depth-of-field") {
             args.enable_depth_of_field = false;
             args.explicit_depth_of_field = true;
@@ -1325,7 +1341,76 @@ void print_usage(const char *argv0) {
                      "scene (no frustum culling, adaptive tessellation or displacement).\n";
         return false;
     }
+    if (args.frame_range.has_value()) {
+        if (args.time_code.has_value()) {
+            std::cerr << "ERROR: Specify either --frame or --frame-range, not both.\n";
+            return false;
+        }
+        if (args.anim_out_dir.empty()) {
+            std::cerr << "ERROR: --frame-range requires --anim-out-dir <dir>.\n";
+            return false;
+        }
+        if (!args.additional_views.empty() || args.pi_cull_frustum_margin_deg >= 0.0f ||
+            args.enable_displacement || args.adaptive_subdivision ||
+            !args.verify_reconcile_json.empty() || args.inspect_prims ||
+            !args.inspect_ptex_path.empty() || args.load_only || args.checkpoint) {
+            std::cerr << "ERROR: --frame-range requires a standard static-topology render "
+                         "(no --next-camera, frustum culling, adaptive tessellation, displacement, inspect, --load-only, or --checkpoint).\n";
+            return false;
+        }
+    }
     return true;
+}
+
+struct FrameRangeSpec {
+    bool is_auto{false};
+    double start{0.0};
+    double end{0.0};
+    double step{1.0};
+};
+
+[[nodiscard]] std::optional<FrameRangeSpec> parse_frame_range_spec(std::string_view spec) {
+    if (spec.empty()) return std::nullopt;
+    std::vector<std::string_view> parts;
+    for (std::size_t pos = 0u;;) {
+        const auto colon = spec.find(':', pos);
+        if (colon == std::string_view::npos) {
+            parts.push_back(spec.substr(pos));
+            break;
+        }
+        parts.push_back(spec.substr(pos, colon - pos));
+        pos = colon + 1u;
+    }
+    auto parse_num = [](std::string_view s, double &out_v) {
+        if (s.empty()) return false;
+        std::string tmp(s);
+        char *endp = nullptr;
+        const double v = std::strtod(tmp.c_str(), &endp);
+        if (endp != tmp.c_str() + tmp.size() || !std::isfinite(v)) return false;
+        out_v = v;
+        return true;
+    };
+    FrameRangeSpec res;
+    if (parts[0] == "auto") {
+        if (parts.size() > 2u) return std::nullopt;
+        res.is_auto = true;
+        if (parts.size() == 2u) {
+            if (!parse_num(parts[1], res.step) || res.step <= 0.0) return std::nullopt;
+        }
+        return res;
+    }
+    if (parts.size() != 2u && parts.size() != 3u) return std::nullopt;
+    if (!parse_num(parts[0], res.start) || !parse_num(parts[1], res.end)) return std::nullopt;
+    if (parts.size() == 3u) {
+        if (!parse_num(parts[2], res.step) || res.step == 0.0) return std::nullopt;
+    } else {
+        res.step = (res.end >= res.start) ? 1.0 : -1.0;
+    }
+    if ((res.end > res.start && res.step <= 0.0) ||
+        (res.end < res.start && res.step >= 0.0)) {
+        return std::nullopt;
+    }
+    return res;
 }
 
 #ifdef PSYCLES_HAS_PTEX
@@ -2658,6 +2743,16 @@ int main(int argc, char **argv) {
         }
     }
 
+    std::optional<FrameRangeSpec> anim_spec;
+    if (args.frame_range) {
+        anim_spec = parse_frame_range_spec(*args.frame_range);
+        if (!anim_spec) {
+            std::cerr << "ERROR: Invalid --frame-range '" << *args.frame_range
+                      << "' (expected <start:end[:step]> or <auto[:step]>)\n";
+            return EXIT_FAILURE;
+        }
+    }
+
     const auto t_wall0 = std::chrono::steady_clock::now();
 
     UsdLoadOptions load_opts{};
@@ -2678,7 +2773,8 @@ int main(int argc, char **argv) {
     load_opts.load_payloads = args.load_payloads;
     load_opts.merge_static_meshes = args.merge_static_meshes;
     load_opts.share_identical_meshes = args.share_identical_meshes.value_or(
-        args.ooc_budget_mb != 0u && args.include_pi && args.merge_static_meshes);
+        args.ooc_budget_mb != 0u && (args.include_pi || !args.merge_static_meshes));
+    load_opts.retain_stage_for_animation = anim_spec.has_value();
     load_opts.texture_limit = args.texture_limit;
     load_opts.camera_name = args.camera;
     load_opts.use_authored_camera_model = args.use_authored_camera_model;
@@ -2703,7 +2799,8 @@ int main(int argc, char **argv) {
     load_opts.photon_only_lights = args.photon_only_lights;
     load_opts.disable_lights = args.disable_lights;
     load_opts.material_purpose = args.material_purpose;
-    load_opts.time_code = args.time_code;
+    load_opts.time_code =
+        (anim_spec && !anim_spec->is_auto) ? std::optional<double>(anim_spec->start) : args.time_code;
     load_opts.enable_depth_of_field = args.enable_depth_of_field;
     load_opts.explicit_depth_of_field = args.explicit_depth_of_field;
     load_opts.strict = args.strict;
@@ -2921,7 +3018,9 @@ int main(int argc, char **argv) {
 
     const auto t_dev0 = std::chrono::steady_clock::now();
     auto device = args.devices.create_device(argv[0]);
-    VramPeakMonitor vram_monitor{device, args.out_exr};
+    const std::filesystem::path vram_anchor =
+        args.anim_out_dir.empty() ? args.out_exr : (args.anim_out_dir / "combined.exr");
+    VramPeakMonitor vram_monitor{device, vram_anchor};
     LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, backend_opts};
     const auto t_dev1 = std::chrono::steady_clock::now();
     const double device_init_ms =
@@ -3059,7 +3158,7 @@ int main(int argc, char **argv) {
     const SceneSnapshot *parity_source = nullptr;
     if (!args.verify_ptex_parity_dir.empty()) {
         parity_source = &snap;
-    } else {
+    } else if (!anim_spec) {
         usd_session = UsdSceneSession{};
         auto_framed.reset();
     }
@@ -3087,6 +3186,175 @@ int main(int argc, char **argv) {
 
     ViewRenderer renderer{*session, compilation, parity_source, captured_lod, vram_monitor,
                           t_wall0, compile_ms, session_compile_ms};
+    if (anim_spec) {
+        double f_start = anim_spec->start;
+        double f_end = anim_spec->end;
+        const double f_step = anim_spec->step;
+        if (anim_spec->is_auto) {
+            if (!loaded.timing.has_time_range) {
+                std::cerr << "ERROR: --frame-range auto requires authored startTimeCode/endTimeCode in USD.\n";
+                return EXIT_FAILURE;
+            }
+            f_start = loaded.timing.start_time_code;
+            f_end = loaded.timing.end_time_code;
+            if (f_end < f_start) {
+                std::cerr << "ERROR: Authored endTimeCode (" << f_end
+                          << ") is less than startTimeCode (" << f_start << ").\n";
+                return EXIT_FAILURE;
+            }
+        }
+        std::vector<double> frame_times;
+        constexpr std::size_t kMaxAnimFrames = 100000u;
+        const double eps = 1.0e-6 * std::max(1.0, std::abs(f_step));
+        for (std::size_t k = 0u; k < kMaxAnimFrames; ++k) {
+            const double tc = f_start + static_cast<double>(k) * f_step;
+            if (f_step > 0.0) {
+                if (tc > f_end + eps) break;
+                frame_times.push_back(std::min(tc, f_end));
+            } else {
+                if (tc < f_end - eps) break;
+                frame_times.push_back(std::max(tc, f_end));
+            }
+            if (f_start == f_end) break;
+        }
+        if (frame_times.empty()) {
+            std::cerr << "ERROR: Resolved empty frame list from --frame-range.\n";
+            return EXIT_FAILURE;
+        }
+        std::filesystem::create_directories(args.anim_out_dir);
+        struct AnimFrameTelemetry {
+            std::size_t index{};
+            double time_code{};
+            double advance_ms{};
+            double frame_ms{};
+            bool tlas_rebuilt{false};
+            bool lights_rebuilt{false};
+            bool blas_rebuilt{false};
+        };
+        std::vector<AnimFrameTelemetry> frame_logs;
+        frame_logs.reserve(frame_times.size());
+        const int pad_width = std::max(
+            4, static_cast<int>(std::to_string(frame_times.size() - 1u).size()));
+        const auto anim_cam_id =
+            usd_session.snapshot().active_camera.value_or(initial_camera);
+        for (std::size_t fi = 0u; fi < frame_times.size(); ++fi) {
+            const double tc = frame_times[fi];
+            double advance_ms = 0.0;
+            bool tlas_rebuilt = false;
+            bool lights_rebuilt = false;
+            bool blas_rebuilt = false;
+            if (fi > 0u || anim_spec->is_auto) {
+                const auto a0 = std::chrono::steady_clock::now();
+                const auto upd = usd_session.advance_frame(tc, compilation.scene.get());
+                advance_ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - a0).count();
+                for (const auto &d : upd.diagnostics) {
+                    std::cerr << "frame advance diagnostic: " << d << '\n';
+                }
+                if (!upd.committed) {
+                    std::cerr << "ERROR: advance_frame failed at time_code=" << tc << '\n';
+                    return EXIT_FAILURE;
+                }
+                if (upd.compiled_result) {
+                    tlas_rebuilt = upd.compiled_result->tlas_rebuilt;
+                    lights_rebuilt = upd.compiled_result->lights_rebuilt;
+                    blas_rebuilt = upd.compiled_result->blas_rebuilt;
+                    if (blas_rebuilt) {
+                        std::cerr << "ERROR: advance_frame triggered unexpected BLAS rebuild at time_code="
+                                  << tc << '\n';
+                        return EXIT_FAILURE;
+                    }
+                }
+            }
+            const auto &cur_snap = usd_session.snapshot();
+            const CameraDesc cam = cur_snap.cameras.contains(anim_cam_id)
+                                       ? cur_snap.cameras.at(anim_cam_id)
+                                       : cameras.at(initial_camera);
+            RenderSettings frame_rset = rset;
+            frame_rset.seed = args.seed + static_cast<std::uint32_t>(fi);
+            if (fi > 0u || anim_spec->is_auto) {
+                if (!session->update_camera(cam, frame_rset)) {
+                    std::cerr << "ERROR: update_camera failed at time_code=" << tc << '\n';
+                    return EXIT_FAILURE;
+                }
+            }
+            std::ostringstream fname;
+            fname << "frame_" << std::setw(pad_width) << std::setfill('0') << fi;
+            CliArgs frame_args = args;
+            frame_args.seed = frame_rset.seed;
+            frame_args.out_png = args.anim_out_dir / (fname.str() + ".png");
+            frame_args.out_exr = args.anim_save_exr
+                                     ? (args.anim_out_dir / (fname.str() + ".exr"))
+                                     : std::filesystem::path{};
+            frame_args.out_aces_png.clear();
+            frame_args.out_ppm.clear();
+            frame_args.save_aovs_dir.clear();
+            std::cout << "PSYCLES_ANIM_FRAME index=" << fi << "/" << frame_times.size()
+                      << " time_code=" << tc
+                      << " advance_ms=" << advance_ms
+                      << " executor_builds=" << session->executor_build_count()
+                      << " blas_builds=" << compilation.scene->blas_build_count()
+                      << " tlas_builds=" << compilation.scene->tlas_build_count() << '\n';
+            const auto f0 = std::chrono::steady_clock::now();
+            const int status = renderer.render(frame_args, cam, fi + 1u == frame_times.size());
+            const double frame_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - f0).count();
+            if (status != EXIT_SUCCESS) {
+                return status;
+            }
+            frame_logs.push_back(AnimFrameTelemetry{
+                .index = fi,
+                .time_code = tc,
+                .advance_ms = advance_ms,
+                .frame_ms = frame_ms,
+                .tlas_rebuilt = tlas_rebuilt,
+                .lights_rebuilt = lights_rebuilt,
+                .blas_rebuilt = blas_rebuilt});
+        }
+        const std::filesystem::path summary_path =
+            args.anim_out_dir / "animation_summary.json";
+        std::ofstream sof(summary_path, std::ios::binary | std::ios::trunc);
+        if (!sof) {
+            std::cerr << "ERROR: Failed to write " << summary_path.string() << '\n';
+            return EXIT_FAILURE;
+        }
+        sof << "{\n"
+            << "  \"usd_path\": \"" << args.usd_path.filename().string() << "\",\n"
+            << "  \"backend\": \"" << args.devices.backend << "\",\n"
+            << "  \"width\": " << args.width << ",\n"
+            << "  \"height\": " << args.height << ",\n"
+            << "  \"spp\": " << args.spp << ",\n"
+            << "  \"start_time_code\": " << f_start << ",\n"
+            << "  \"end_time_code\": " << f_end << ",\n"
+            << "  \"step\": " << f_step << ",\n"
+            << "  \"frame_count\": " << frame_logs.size() << ",\n"
+            << "  \"load_ms\": " << load_ms << ",\n"
+            << "  \"compile_ms\": " << compile_ms << ",\n"
+            << "  \"shader_compile_ms\": " << session_compile_ms << ",\n"
+            << "  \"executor_build_count\": " << session->executor_build_count() << ",\n"
+            << "  \"blas_build_count\": " << compilation.scene->blas_build_count() << ",\n"
+            << "  \"tlas_build_count\": " << compilation.scene->tlas_build_count() << ",\n"
+            << "  \"peak_vram_mib\": " << vram_monitor.peak_vram_mib() << ",\n"
+            << "  \"frames\": [\n";
+        for (std::size_t fi = 0u; fi < frame_logs.size(); ++fi) {
+            const auto &fl = frame_logs[fi];
+            sof << "    {\"index\": " << fl.index
+                << ", \"time_code\": " << fl.time_code
+                << ", \"advance_ms\": " << fl.advance_ms
+                << ", \"frame_ms\": " << fl.frame_ms
+                << ", \"tlas_rebuilt\": " << (fl.tlas_rebuilt ? "true" : "false")
+                << ", \"lights_rebuilt\": " << (fl.lights_rebuilt ? "true" : "false")
+                << ", \"blas_rebuilt\": " << (fl.blas_rebuilt ? "true" : "false")
+                << "}" << ((fi + 1u < frame_logs.size()) ? "," : "") << "\n";
+        }
+        sof << "  ]\n}\n";
+        std::cout << "Animation Complete: frames=" << frame_logs.size()
+                  << " executor_builds=" << session->executor_build_count()
+                  << " blas_builds=" << compilation.scene->blas_build_count()
+                  << " tlas_builds=" << compilation.scene->tlas_build_count()
+                  << " summary=" << summary_path.string() << '\n';
+        return EXIT_SUCCESS;
+    }
     if (camera_ids.empty()) {
         return renderer.render(args, cameras.at(initial_camera), true);
     }

@@ -495,7 +495,9 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
     UsdLoadResult out{.ok = false, .space = stage.space, .diagnostics = {}};
     _database = SceneDatabase{};
     _space = stage.space;
+    _timing = {};
     _next_id = 1u;
+    _retained_openusd.reset();
     _material_ids.clear();
     _image_ids.clear();
     _geometry_ids.clear();

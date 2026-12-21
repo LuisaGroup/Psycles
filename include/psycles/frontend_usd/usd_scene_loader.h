@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -83,6 +84,8 @@ struct UsdLoadOptions {
     std::optional<double> camera_fit_aspect;
     // Opt in to supported lens metadata on the composed USD camera.
     bool use_authored_camera_model{false};
+    // Keep the OpenUSD stage and animated prim tables resident for advance_frame().
+    bool retain_stage_for_animation{false};
     // Explicit source for missing curve st. Never supersedes an authored st.
     std::optional<UsdCurveUvPair> curve_uv_pair;
     // Optional limit-surface tessellation. Pixel spacing uses the entire film.
@@ -150,9 +153,18 @@ struct UsdLoadStats {
     std::vector<std::string> unknown_shader_ids;
 };
 
+struct UsdStageTiming {
+    bool has_time_range{false};
+    double start_time_code{0.0};
+    double end_time_code{0.0};
+    double time_codes_per_second{24.0};
+    double frames_per_second{24.0};
+};
+
 struct UsdLoadResult {
     bool ok{false};
     UsdStageSpace space{};
+    UsdStageTiming timing{};
     std::vector<std::string> diagnostics;
     UsdLoadStats stats{};
 };
@@ -169,7 +181,9 @@ class UsdSceneSession {
 private:
     contract::SceneDatabase _database;
     UsdStageSpace _space{};
+    UsdStageTiming _timing{};
     std::uint64_t _next_id{1u};
+    std::shared_ptr<void> _retained_openusd;
     std::map<std::string, contract::MaterialId, std::less<>> _material_ids;
     std::map<std::string, contract::ImageId, std::less<>> _image_ids;
     std::map<std::string, contract::GeometryId, std::less<>> _geometry_ids;
@@ -188,6 +202,10 @@ public:
 
     [[nodiscard]] const UsdStageSpace &stage_space() const noexcept {
         return _space;
+    }
+
+    [[nodiscard]] UsdStageTiming stage_timing() const noexcept {
+        return _timing;
     }
 
     [[nodiscard]] std::optional<contract::InstanceId> find_instance(
@@ -233,6 +251,10 @@ public:
         std::string_view camera_path,
         const Mat4f &usd_world_transform,
         std::optional<float> focal_length_mm = std::nullopt,
+        contract::CompiledScene *compiled = nullptr);
+
+    [[nodiscard]] UsdDeltaUpdate advance_frame(
+        double time_code,
         contract::CompiledScene *compiled = nullptr);
 };
 
