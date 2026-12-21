@@ -732,6 +732,7 @@ struct SVMNodeTexImage {
   union {
     uint projection; /* NodeImageProjection */
     float bump_filter_width; /* NODE_IMAGE_PTEX_BUMP_DX or DY */
+    float height_scale; /* NODE_IMAGE_HEIGHT_TO_NORMAL (UV projection) */
   };
   uint8_t flags;
   SVMStackOffset co;
@@ -1160,6 +1161,7 @@ struct SVMNodePrincipledBsdfData {
   static constexpr uint8_t anisotropic_transmission = 8u;
   static constexpr uint8_t open_pbr_anisotropy = 16u;
   static constexpr uint8_t independent_transmission = 32u;
+  static constexpr uint8_t independent_subsurface = 64u;
   uint8_t flags{};
   /* Specular. */
   SVMInputFloat3 specular_tint;
@@ -1194,6 +1196,12 @@ struct SVMNodePrincipledBsdfData {
   static constexpr SVMInputInt with_transmission_tint(
       SVMInputInt options, SVMStackOffset tint) noexcept {
     options._pad[0] = tint;
+    return options;
+  }
+  static constexpr uint8_t subsurface_color_byte = 2u;
+  static constexpr SVMInputInt with_subsurface_color(
+      SVMInputInt options, SVMStackOffset color) noexcept {
+    options._pad[1] = color;
     return options;
   }
 };

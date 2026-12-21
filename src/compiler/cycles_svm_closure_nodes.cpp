@@ -1098,6 +1098,10 @@ private:
     if (string_property(this, "TransmissionColorMode") == "INDEPENDENT") {
       flags |= Data::independent_transmission;
     }
+    if (string_property(this, "SubsurfaceColorMode") == "INDEPENDENT" &&
+        has_positive_weight("SubsurfaceWeight")) {
+      flags |= Data::independent_subsurface;
+    }
     const auto model = string_property(this, "AnisotropyModel");
     if (model == "OPENPBR" || model == "STANDARD_SURFACE") {
       flags |= Data::anisotropic_transmission;
@@ -1383,6 +1387,9 @@ public:
         const auto full_subsurface = is_always_unit_weight("SubsurfaceWeight");
         if (has_positive_weight("SubsurfaceWeight")) {
           usage.principled_mask |= ClosureUsage::principled_subsurface;
+          if ((principled_flags() & SVMNodePrincipledBsdfData::independent_subsurface) != 0u) {
+            usage.principled_mask |= ClosureUsage::principled_independent_subsurface;
+          }
           if (has_surface_bssrdf()) {
             usage.surface_closure_mask |=
                 ClosureUsage::bit(*method) |
@@ -1555,6 +1562,10 @@ public:
                             ? compiler.input_stack("TransmissionTint")
                             : SVM_STACK_INVALID;
       options = SVMNodePrincipledBsdfData::with_transmission_tint(options, tint);
+    }
+    if ((flags & SVMNodePrincipledBsdfData::independent_subsurface) != 0u) {
+      options = SVMNodePrincipledBsdfData::with_subsurface_color(
+          options, compiler.input_stack("SubsurfaceColor"));
     }
     compiler.add_bsdf_node(
         SVMNodeClosureBsdf{

@@ -78,6 +78,7 @@ inline constexpr std::uint32_t kernel_feature_baking = 1u << 16u;
 inline constexpr std::uint32_t kernel_feature_subsurface = 1u << 17u;
 inline constexpr std::uint32_t kernel_feature_volume = 1u << 18u;
 inline constexpr std::uint32_t kernel_feature_transparent = 1u << 19u;
+inline constexpr std::uint32_t kernel_feature_image_sobel = 1u << 20u;
 
 inline constexpr std::uint32_t kernel_feature_node_mask_surface_light =
     kernel_feature_node_emission | kernel_feature_node_voronoi_extra |

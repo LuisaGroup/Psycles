@@ -299,6 +299,63 @@ int main(int argc, char **argv) {
     const UsdMaterialFrontend usd_fe;
     const DirectMaterialBuilder dmb;
 
+    // A MaterialX scalar map can feed both a roughness socket and a
+    // height filter. The green channel flip belongs to the normal map.
+    {
+        UsdShaderNetwork net;
+        net.material_name = "HeightAndRoughness";
+        auto &image = net.add_node("Texture", "ND_image_float");
+        image.inputs["file"].value = UsdShaderAsset{"height.tif"};
+        auto &height = net.add_node("Height", "ND_heighttonormal");
+        height.inputs["in"].connection = UsdShaderConnection{"Texture", "out"};
+        height.inputs["scale"].value = 2.f;
+        for (int i = 0; i < 3; ++i) {
+            auto &c = net.add_node("Axis" + std::to_string(i), "ND_extract");
+            c.inputs["in"].connection = UsdShaderConnection{"Height", "out"};
+            c.inputs["index"].value = static_cast<std::int64_t>(i);
+        }
+        auto &inv = net.add_node("Invert", "ND_invert");
+        inv.inputs["in"].connection = UsdShaderConnection{"Axis1", "out"};
+        auto &rgb = net.add_node("RGB", "ND_combine3");
+        rgb.inputs["in1"].connection = UsdShaderConnection{"Axis0", "out"};
+        rgb.inputs["in2"].connection = UsdShaderConnection{"Invert", "out"};
+        rgb.inputs["in3"].connection = UsdShaderConnection{"Axis2", "out"};
+        auto &normal = net.add_node("Normal", "ND_normalmap");
+        normal.inputs["in"].connection = UsdShaderConnection{"RGB", "out"};
+        auto &surface = net.add_node("Surface", "open_pbr_surface");
+        surface.inputs["specular_roughness"].connection = UsdShaderConnection{"Texture", "out"};
+        surface.inputs["geometry_normal"].connection = UsdShaderConnection{"Normal", "out"};
+        net.surface_output = UsdShaderConnection{"Surface", "out"};
+        for (const float meters : {0.01f, 1.f}) {
+            const auto lowered = usd_fe.lower(
+                net, [](std::string_view, ImageColorSpace) { return ImageId{17u}; },
+                UsdMaterialLowerOptions{.meters_per_unit = meters});
+            expect(lowered.ok(), "MaterialX height filtering failed to lower");
+            int direct = 0, filtered = 0, normal_maps = 0, flips = 0;
+            for (const auto &n : lowered.material->shader.nodes()) {
+                expect(n.type != node_type::bump, "Green-only flip became a signed world bump");
+                if (n.type == node_type::image_texture) {
+                    if (n.properties.contains("HeightToNormal") &&
+                        std::get<bool>(n.properties.at("HeightToNormal").value)) {
+                        expect(std::get<float>(n.properties.at("HeightScale").value) == 2.f,
+                               "UV height filter must be independent of stage units");
+                        ++filtered;
+                    } else {
+                        ++direct;
+                    }
+                }
+                if (n.type == node_type::normal_map) { ++normal_maps; }
+                if (n.type == node_type::math &&
+                    std::get<std::string>(n.properties.at("Operation").value) == "SUBTRACT" &&
+                    n.inputs.at("B").source && n.inputs.at("B").source->socket == "G") {
+                    ++flips;
+                }
+            }
+            expect(direct == 1 && filtered == 1 && normal_maps == 1 && flips == 1,
+                   "Image reuse, height filter, or authored Y inversion lost");
+        }
+    }
+
     // 1a. UsdPreviewSurface with UsdPrimvarReader_float2 -> UsdTransform2d -> UsdUVTexture (PPM)
     {
         UsdShaderNetwork net;
@@ -395,6 +452,156 @@ int main(int argc, char **argv) {
         std::cout << "[PASS] OpenPBR independent transmission (" << backend
                   << ") dark=" << dark.mean_lum() << " white=" << light.mean_lum()
                   << " green=" << green.mean_g << " red=" << green.mean_r << "\n";
+    }
+
+    // Changing the opaque substrate should have no effect on a fully
+    // subsurface sheet, even with no explicitly authored subsurface color.
+    {
+        const auto sheet = [&](Vec3f base, std::optional<Vec3f> scatter) {
+            UsdShaderNetwork net;
+            net.material_name = "SubsurfaceSheet";
+            auto &node = net.add_node("Sheet", "open_pbr_surface");
+            node.inputs["geometry_thin_walled"].value = true;
+            node.inputs["base_color"].value = base;
+            node.inputs["subsurface_weight"].value = 1.0f;
+            if (scatter) node.inputs["subsurface_color"].value = *scatter;
+            net.surface_output = UsdShaderConnection{"Sheet", "out"};
+            auto lowered = usd_fe.lower(net);
+            expect(lowered.ok(), "OpenPBR sheet did not lower");
+            const auto &n = lowered.material->shader.nodes().front();
+            const auto radius = std::get<Vec3f>(n.inputs.at("SubsurfaceRadius").value->value);
+            const float scale = std::get<float>(n.inputs.at("SubsurfaceScale").value->value);
+            expect(radius.x == 1.f && radius.y == .5f && radius.z == .25f &&
+                       std::abs(scale - .01f) < 1e-6f,
+                   "incorrect OpenPBR default mean free path");
+            return render_single_object_scene(renderer, *lowered.material, false,
+                                               {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+        };
+        const auto a = sheet({.1f, .1f, .1f}, std::nullopt);
+        const auto b = sheet({1.f, .5f, .1f}, std::nullopt);
+        const auto c = sheet({1.f, .1f, .1f}, Vec3f{.04f, .9f, .04f});
+        std::cout << "Thin subsurface luminance: dark=" << a.mean_lum()
+                  << " orange=" << b.mean_lum() << " green=" << c.mean_g
+                  << " red=" << c.mean_r << "\n";
+        expect(a.mean_lum() > .2 && std::abs(a.mean_lum() - b.mean_lum()) < .01,
+               "OpenPBR subsurface albedo still depends on the diffuse substrate");
+        expect(c.mean_g > c.mean_r + .08, "missing independent subsurface color");
+
+        UsdShaderNetwork net;
+        auto &node = net.add_node("Mix", "ND_open_pbr_surface_surfaceshader");
+        node.inputs["base_color"].value = Vec3f{1.f, 0.f, 0.f};
+        node.inputs["subsurface_color"].value = Vec3f{0.f, 0.f, 1.f};
+        node.inputs["subsurface_weight"].value = .25f;
+        node.inputs["subsurface_radius"].value = .5f;
+        node.inputs["subsurface_radius_scale"].value = Vec3f{1.f, .4f, .2f};
+        net.material_name = "MixedSubstrate";
+        net.surface_output = UsdShaderConnection{"Mix", "out"};
+        const auto mix = usd_fe.lower(net);
+        expect(mix.ok(), "OpenPBR substrate mixture did not lower");
+        const auto &n = mix.material->shader.nodes().front();
+        expect(std::get<Vec3f>(n.inputs.at("BaseColor").value->value).x == 1.f &&
+                   std::get<Vec3f>(n.inputs.at("SubsurfaceColor").value->value).z == 1.f &&
+                   std::get<Vec3f>(n.inputs.at("SubsurfaceRadius").value->value).y == .4f &&
+                   std::abs(std::get<float>(n.inputs.at("SubsurfaceScale").value->value) -
+                            .005f) < 1e-6f,
+               "mixed substrate was premixed or scaled twice");
+        std::cout << "[PASS] OpenPBR substrate separation and centimeter units (" << backend
+                  << ") green=" << c.mean_g << " red=" << c.mean_r << "\n";
+    }
+
+    {
+        UsdShaderNetwork net;
+        net.material_name = "WeightedDielectric";
+        auto &node = net.add_node("Layered", "open_pbr_surface");
+        net.surface_output = UsdShaderConnection{"Layered", "out"};
+        node.inputs["specular_weight"].value = .5f;
+        node.inputs["specular_ior"].value = 1.5f;
+        node.inputs["specular_roughness"].value = .3f;
+        node.inputs["transmission_weight"].value = 1.f;
+        node.inputs["thin_film_thickness"].value = 2.f;
+        const auto check = [&](float eta, float rough, float nm) {
+            const auto lower = usd_fe.lower(net);
+            expect(lower.ok(), "OpenPBR weighted dielectric failed to lower");
+            const auto &n = lower.material->shader.nodes().front();
+            const auto value = [&](const char *key) {
+                return std::get<float>(n.inputs.at(key).value->value);
+            };
+            const float f = (value("IOR") - 1.f) / (value("IOR") + 1.f);
+            const float f0 = (eta - 1.f) / (eta + 1.f);
+            expect(std::abs(f * f - .5f * f0 * f0) < 1e-6f &&
+                       value("SpecularIORLevel") == .5f &&
+                       std::abs(value("Roughness") - rough) < 1e-6f &&
+                       value("ThinFilmThickness") == nm,
+                   "OpenPBR dielectric F0, coat roughening or film coverage mismatch");
+        };
+        check(1.5f, .3f, 0.f);
+        node.inputs["coat_weight"].value = 1.f;
+        node.inputs["coat_ior"].value = 1.8f;
+        node.inputs["coat_roughness"].value = .4f;
+        node.inputs["thin_film_weight"].value = 1.f;
+        check(1.8f / 1.5f, std::pow(.0081f + 2.f * .0256f, .25f), 2000.f);
+        std::cout << "[PASS] OpenPBR weighted dielectric, coat and film defaults\n";
+    }
+
+    {
+        UsdShaderNetwork net;
+        net.material_name = "AttenuatingMedium";
+        auto &node = net.add_node("Medium", "open_pbr_surface");
+        node.inputs["transmission_weight"].value = 1.f;
+        node.inputs["specular_ior"].value = 1.01f;
+        node.inputs["specular_roughness"].value = 0.f;
+        net.surface_output = UsdShaderConnection{"Medium", "out"};
+        const auto medium = [&](float depth, Vec3f t, Vec3f scatter, bool thin = false) {
+            node.inputs["transmission_depth"].value = depth;
+            node.inputs["transmission_color"].value = t;
+            node.inputs["transmission_scatter"].value = scatter;
+            node.inputs["geometry_thin_walled"].value = thin;
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "OpenPBR homogeneous medium failed to lower");
+            return *result.material;
+        };
+        const Vec3f green{.15f, 1.f, .2f};
+        for (const auto &mat : {medium(0.f, green, {}), medium(1.f, {1.f, 1.f, 1.f}, {}),
+                                medium(1.f, green, {}, true)}) {
+            expect(!mat.shader.root(ShaderDomain::volume),
+                   "unexpected interior on depth zero, clear or thin glass");
+        }
+        const auto thick = medium(50.f, green, {});
+        const auto thin = medium(200.f, green, {});
+        expect(thick.shader.root(ShaderDomain::volume).has_value(),
+               "missing absorbing volume");
+        const auto &n = thick.shader.nodes().front();
+        expect(std::get<Vec3f>(n.inputs.at("TransmissionTint").value->value).x == 1.f,
+               "absorption also applied at boundary");
+        const auto coefficients = [&](const MaterialDesc &mat, const char *name) {
+            for (const auto &v : mat.shader.nodes()) {
+                if (v.type == node_type::volume_coefficients) {
+                    return std::get<Vec3f>(v.inputs.at(name).value->value);
+                }
+            }
+            throw std::runtime_error{"missing volume coefficients"};
+        };
+        const auto a = coefficients(thick, "AbsorptionCoefficients");
+        const auto b = coefficients(thin, "AbsorptionCoefficients");
+        expect(std::abs(std::exp(-a.x * .5f) - green.x) < 1e-6f &&
+                   std::abs(a.x - b.x * 4.f) < 1e-6f && a.y == 0.f,
+               "OpenPBR Beer extinction or distance unit mismatch");
+        const auto milk = medium(10.f, {1.f, .5f, .5f}, {.2f, .1f, .1f});
+        const auto sa = coefficients(milk, "AbsorptionCoefficients");
+        const auto ss = coefficients(milk, "ScatterCoefficients");
+        expect(sa.x == 0.f && std::abs(sa.y - 10.f * (std::log(2.f) + .1f)) < 1e-5f &&
+                   ss.x == 2.f && ss.y == 1.f, "negative absorption must shift by neutral gray");
+        const auto render = [&](const MaterialDesc &mat) {
+            return render_single_object_scene(renderer, mat, true,
+                                               {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+        };
+        const auto dark = render(thick);
+        const auto light = render(thin);
+        expect(light.mean_r > dark.mean_r + .04 && dark.mean_g > dark.mean_r + .08 &&
+                   std::abs(light.mean_g - dark.mean_g) < .08,
+               "distance-dependent attenuation missing in closed glass");
+        std::cout << "[PASS] OpenPBR volume coefficients and transmission depth (" << backend
+                  << ") 50cm R=" << dark.mean_r << " 200cm R=" << light.mean_r << "\n";
     }
 
     // 2. MaterialX / OpenPBR dispersive glass under SpectrumKind::xyz3

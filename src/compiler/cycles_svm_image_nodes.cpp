@@ -9,6 +9,7 @@
 
 #include <psycles/compiler/core_nodes.h>
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -159,6 +160,11 @@ image_flags(const GraphNode *node, bool include_alpha) noexcept {
 
 class ImageTextureNode final : public TextureNode {
 public:
+  [[nodiscard]] std::uint32_t get_feature() const noexcept override {
+    const bool sobel = boolean_property(this, "HeightToNormal").value_or(false);
+    return TextureNode::get_feature() | (sobel ? kernel_feature_image_sobel : 0u);
+  }
+
   [[nodiscard]] bool has_attribute_dependency() const noexcept override {
     return true;
   }
@@ -177,6 +183,11 @@ public:
     const auto projection_name = string_property(this, "Projection");
     const auto projection_blend = float_property(this, "ProjectionBlend");
     const auto flags = image_flags(this, true);
+    const bool sobel = boolean_property(this, "HeightToNormal").value_or(false);
+    if (sobel && projection_name != "FLAT") {
+      compiler.fail("Height-to-normal filtering requires UV image coordinates");
+      return;
+    }
     const auto interpolation = interpolation_name
                                    ? image_interpolation(*interpolation_name)
                                    : std::nullopt;
@@ -218,6 +229,11 @@ public:
           .co = vector_offset,
           .out_offset = compiler.output("Color"),
           .alpha_offset = compiler.output("Alpha")};
+      if (sobel) {
+        sample.flags |= NODE_IMAGE_HEIGHT_TO_NORMAL;
+        sample.height_scale = std::max(
+            1.0e-8f, float_property(this, "HeightScale").value_or(1.0f));
+      }
       // UV-producing nodes offset ordinary texture samples. Ptex uses
       // implicit coordinates, so carry the probe on the image node itself.
       if (*projection_name == "PTEX" &&

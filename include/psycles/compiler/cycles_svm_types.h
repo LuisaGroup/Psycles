@@ -783,6 +783,8 @@ enum NodeImageFlags {
   // instruction carries a finite-difference step instead of a projection.
   NODE_IMAGE_PTEX_BUMP_DX = 8,
   NODE_IMAGE_PTEX_BUMP_DY = 16,
+  // Filter the scalar channel into a tangent-space normal map.
+  NODE_IMAGE_HEIGHT_TO_NORMAL = 32,
 };
 
 enum NodeEnvironmentProjection : uint {

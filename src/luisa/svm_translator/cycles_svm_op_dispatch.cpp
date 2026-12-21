@@ -139,12 +139,12 @@ void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept {
       return;
     case NODE_TEX_IMAGE:
       node_tex_image(cursor, stack, kernel_globals, shader_data, path_state,
-                     false);
+                     false, (kernel_features & kernel_feature_image_sobel) != 0u);
       return;
     case NODE_TEX_IMAGE_DERIVATIVE:
       if (!is_volume_mask) {
         node_tex_image(cursor, stack, kernel_globals, shader_data, path_state,
-                       true);
+                       true, (kernel_features & kernel_feature_image_sobel) != 0u);
       }
       return;
     case NODE_TEX_IMAGE_BOX:

@@ -207,6 +207,11 @@ public:
   [[nodiscard]] Float thin_film_ior(Stack &stack) const noexcept {
     return input_float(stack, thin_film_ior_word);
   }
+  [[nodiscard]] Float3 subsurface_color(Stack &stack) const noexcept {
+    const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
+                                     SVMNodePrincipledBsdfData::subsurface_color_byte);
+    return stack_load_float3_default(stack, offset, make_float3(0.8f));
+  }
   [[nodiscard]] Float3 transmission_tint(Stack &stack) const noexcept {
     const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
                                      SVMNodePrincipledBsdfData::transmission_tint_byte);
@@ -401,8 +406,10 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       usage.has_principled(ClosureUsage::principled_nondefault_specular_ior);
   const bool has_specular_tint =
       usage.has_principled(ClosureUsage::principled_specular_tint);
+  // Thin sheets use two surface lobes and allocate no BSSRDF. A scene
+  // containing only thin sheets can legitimately omit the BSSRDF kernel.
   const bool has_subsurface =
-      subsurface_enabled &&
+      (subsurface_enabled || has_thin_wall) &&
       usage.has_principled(ClosureUsage::principled_subsurface);
   const auto const_thin_wall =
       (has_thin_wall && (has_transmission || has_subsurface))
@@ -447,6 +454,10 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     if (has_thin_wall && (has_transmission || has_subsurface) &&
         !const_thin_wall.has_value()) {
       thin_wall = data.thin_wall(stack);
+    }
+    if (has_subsurface && !subsurface_enabled && !thin_wall_always_on) {
+      // A dynamic ThinWall input can still select the opaque case.
+      subsurface_weight = select(0.0f, subsurface_weight, thin_wall != 0);
     }
     if (!compiler_validated_dist) {
       const auto distribution = data.distribution();
@@ -862,20 +873,26 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         };
       }
 
-      /* Direct projection of Cycles' __SUBSURFACE__ feature guard. */
       if (has_subsurface) {
         /* Diffuse/Subsurface component. Thin Wall emits ordinary surface
          * lobes; thick walls allocate and finalize the typed Bssrdf record. */
         $if(subsurface_weight > CLOSURE_WEIGHT_CUTOFF) {
-          const auto clamped_base_color = min(base_color, make_float3(1.0f));
+          // The diffuse and subsurface albedos can be independent. A single
+          // premixed color would apply the mix factor twice to both lobes.
+          Float3 albedo = min(base_color, make_float3(1.0f));
+          if (usage.has_principled(ClosureUsage::principled_independent_subsurface)) {
+            $if((data.flags() & unsigned(SVMNodePrincipledBsdfData::independent_subsurface)) != 0u) {
+              albedo = clamp(data.subsurface_color(stack), make_float3(0.0f), make_float3(1.0f));
+            };
+          }
           const auto subsurface_anisotropy = data.subsurface_anisotropy(stack);
           const auto closure_weight =
-              clamped_base_color * subsurface_weight * weight;
+              albedo * subsurface_weight * weight;
           const auto emit_thin_subsurface = [&] {
             thin_subsurface_setup(
                 shader_data, normal, closure_weight, subsurface_anisotropy,
                 clamp(data.diffuse_roughness(stack), 0.0f, 1.0f),
-                clamped_base_color);
+                albedo);
           };
           const auto emit_thick_subsurface = [&] {
             if (!may_emit_bssrdf) {
@@ -894,10 +911,10 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 max(data.subsurface_radius(stack) *
                         data.subsurface_scale(stack),
                     make_float3(0.0f)),
-                clamped_base_color, valid_reflection_normal,
+                albedo, valid_reflection_normal,
                 base_alpha, subsurface_ior, subsurface_anisotropy);
           };
-          if (has_thin_wall && thin_wall_always_on) {
+          if (!subsurface_enabled || thin_wall_always_on) {
             emit_thin_subsurface();
           } else if (has_thin_wall && !thin_wall_always_off) {
             $if(thin_wall != 0) { emit_thin_subsurface(); }

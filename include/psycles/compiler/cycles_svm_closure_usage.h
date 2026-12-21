@@ -47,7 +47,8 @@ struct ClosureUsage {
   static constexpr std::uint32_t principled_specular_rgb_f0 = 1u << 20u;
   static constexpr std::uint32_t principled_anisotropic_transmission = 1u << 21u;
   static constexpr std::uint32_t principled_independent_transmission = 1u << 22u;
-  static constexpr std::uint32_t principled_all = (1u << 23u) - 1u;
+  static constexpr std::uint32_t principled_independent_subsurface = 1u << 23u;
+  static constexpr std::uint32_t principled_all = (1u << 24u) - 1u;
 
   static constexpr std::uint32_t diffuse_lambertian = 1u << 0u;
   static constexpr std::uint32_t diffuse_oren_nayar = 1u << 1u;

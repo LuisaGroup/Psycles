@@ -407,7 +407,7 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
 void node_tex_image(Cursor &cursor, Stack &stack,
                     const KernelGlobals &kernel_globals,
                     ShaderData &shader_data, const PathState &path_state,
-                    bool use_derivatives) noexcept;
+                    bool use_derivatives, bool sobel_enabled) noexcept;
 void node_tex_image_box(Cursor &cursor, Stack &stack,
                         const KernelGlobals &kernel_globals,
                         const TransformState &transform_state,

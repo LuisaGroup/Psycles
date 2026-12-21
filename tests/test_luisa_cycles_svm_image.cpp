@@ -362,7 +362,7 @@ make_sampling_kernel() {
       UInt cursor_offset = index * node_word_count;
       svm_detail::Cursor cursor{words, cursor_offset};
       svm_detail::node_tex_image(
-          cursor, stack, kernel_globals, shader_data, path_state, true);
+          cursor, stack, kernel_globals, shader_data, path_state, true, false);
 
       const auto color = svm_detail::stack_load_float3(stack, color_offset);
       const auto alpha = svm_detail::stack_load_float(stack, alpha_offset);
@@ -500,7 +500,7 @@ make_projection_kernel() {
       }
       $else {
         svm_detail::node_tex_image(
-            cursor, stack, kernel_globals, shader_data, path_state, true);
+            cursor, stack, kernel_globals, shader_data, path_state, true, false);
       };
 
       const auto color = svm_detail::stack_load_float3(stack, color_offset);
@@ -821,6 +821,66 @@ public:
   }
 };
 
+class HeightRampProbe final
+    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+public:
+  [[nodiscard]] Float4 kernel_image_interp_with_udim(
+      device_svm::ShaderData &, Expr<std::int32_t> id,
+      const device_svm::Dual2 &uv) const noexcept override {
+    const Float h = select(0.0f, uv.val.x, (id & 1) != 0) +
+                    select(0.0f, uv.val.y, (id & 2) != 0);
+    return make_float4(h + 0.125f, 0.8f, 0.0f, 1.0f);
+  }
+};
+
+[[nodiscard]] bool test_height_to_normal(
+    Device &device, Stream &stream, std::string_view backend) {
+  constexpr auto unit = std::bit_cast<std::uint32_t>(1.0f);
+  constexpr auto twice = std::bit_cast<std::uint32_t>(2.0f);
+  constexpr auto flags = pack_image_offsets(NODE_IMAGE_HEIGHT_TO_NORMAL);
+  const std::array words{0u, unit, flags, 1u, unit, flags, 2u, unit, flags,
+                         3u, twice, flags, 1u, 0u, pack_image_offsets(0u)};
+  auto codes = device.create_buffer<std::uint32_t>(words.size());
+  auto results = device.create_buffer<luisa::float4>(5u);
+  Kernel1D kernel = [](BufferUInt program, BufferFloat4 out) noexcept {
+    auto sd = make_shader_data(make_float3(0.0f, 0.0f, 1.0f));
+    svm_detail::Stack stack{SVM_STACK_SIZE};
+    svm_detail::stack_store_float3(stack, 0u, make_float3(0.25f, 0.5f, 0.f));
+    svm_detail::stack_store_float3(stack, 3u, make_float3(1.f/64, 1.f/32, 0.f));
+    svm_detail::stack_store_float3(stack, 6u, make_float3(-1.f/64, 1.f/32, 0.f));
+    const HeightRampProbe kg;
+    const device_svm::PathState path{0u, 0u};
+    const UInt i = dispatch_x();
+    UInt pos = i * node_word_count;
+    svm_detail::Cursor cursor{program, pos};
+    svm_detail::node_tex_image(cursor, stack, kg, sd, path, true, true);
+    out.write(i, make_float4(svm_detail::stack_load_float3(stack, color_offset), 1.f));
+  };
+  auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
+  std::array<luisa::float4, 5u> actual{};
+  stream << codes.copy_from(luisa::span{words})
+         << shader(codes, results).dispatch(5u)
+         << results.copy_to(actual.data()) << synchronize();
+  // A unit ramp gives -8 times its UV footprint. Scale changes the
+  // normal component, not the two slopes. The last sample is unfiltered.
+  const float diag = std::sqrt(0.3125f + 4.f * 0.6875f);
+  const std::array<luisa::float4, 5u> expected{{
+      {0.5f, 0.5f, 1.0f, 1.0f},
+      {0.375f, 0.5f, 0.5f + 0.5f * std::sqrt(0.9375f), 1.0f},
+      {0.5f, 0.25f, 0.5f + 0.5f * std::sqrt(0.75f), 1.0f},
+      {0.5f - 0.125f/diag, 0.5f - 0.25f/diag, 0.5f + std::sqrt(0.6875f)/diag, 1.f},
+      {0.375f, 0.8f, 0.f, 1.f}}};
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    if (!approximately_equal(actual[i], expected[i])) {
+      std::cerr << "UV height gradient failed on " << backend << " for probe "
+                << i << ": " << actual[i].x << ", " << actual[i].y << ", "
+                << actual[i].z << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
 [[nodiscard]] bool test_ptex_bump_coordinates(
     Device &device, Stream &stream, std::string_view backend) {
   constexpr auto step = std::bit_cast<std::uint32_t>(0.5f);
@@ -845,7 +905,7 @@ public:
     const UInt i = dispatch_x();
     UInt pos = i * node_word_count;
     svm_detail::Cursor cursor{program, pos};
-    svm_detail::node_tex_image(cursor, stack, kg, sd, path, false);
+    svm_detail::node_tex_image(cursor, stack, kg, sd, path, false, false);
     const auto c = svm_detail::stack_load_float3(stack, color_offset);
     out.write(i, make_float4(c.x, c.y, sd.u, sd.v));
   };
@@ -945,7 +1005,7 @@ public:
         svm_detail::Cursor cursor{words_var, cursor_offset};
         $if(handlers_var.read(index) == 0u) {
           svm_detail::node_tex_image(
-              cursor, stack, kernel_globals, shader_data, path_state, true);
+              cursor, stack, kernel_globals, shader_data, path_state, true, false);
         }
         $else {
           svm_detail::node_tex_image_box(
@@ -1006,6 +1066,7 @@ int main(int argc, char **argv) {
                  test_projections(device, stream, backend) &&
                  test_dual_mirrorball_pole(device, stream, backend) &&
                  test_ptex_bump_coordinates(device, stream, backend) &&
+                 test_height_to_normal(device, stream, backend) &&
                  test_bump_sample_mip0_visibility(device, stream, backend)
              ? EXIT_SUCCESS
              : EXIT_FAILURE;

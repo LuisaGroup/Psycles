@@ -478,7 +478,7 @@ void store_image_sample(Stack &stack, Expr<std::uint32_t> color_offset,
 void node_tex_image(Cursor &cursor, Stack &stack,
                     const KernelGlobals &kernel_globals,
                     ShaderData &shader_data, const PathState &path_state,
-                    bool use_derivatives) noexcept {
+                    bool use_derivatives, bool sobel_enabled) noexcept {
   const auto direct_ch_mode = cursor.direct_image_slot_channel_mode();
   const auto image_w = cursor.word();
   const auto projection = cursor.word();
@@ -496,45 +496,81 @@ void node_tex_image(Cursor &cursor, Stack &stack,
           : Dual2{.val = image_mapping(coordinate.val, projection),
                   .dx = make_float2(0.0f),
                   .dy = make_float2(0.0f)};
-  if (direct_ch_mode.has_value()) {
-    const auto sampled = kernel_globals.kernel_image_interp_direct_slot(
-        shader_data, image_w, *direct_ch_mode, uv);
-    store_image_sample(stack, color_offset, alpha_offset,
-                       decode_image_sample_flags(sampled, flags));
-    return;
-  }
   const auto image_id = [&]() noexcept -> Expr<std::int32_t> {
     if (const auto cw = try_const_uint(image_w)) {
       return Expr<std::int32_t>{std::bit_cast<std::int32_t>(*cw)};
     }
     return image_w.bitcast<std::int32_t>();
   }();
-  const auto sample = [&] {
-    return sample_image(kernel_globals, shader_data, image_id, uv, flags);
+  // Keep both the direct-slot and UDIM/VT fetch paths. Every tap must
+  // participate in the normal texture fault and replay protocol.
+  const auto lookup = [&](const Dual2 &coord) {
+    if (direct_ch_mode.has_value()) {
+      const auto value = kernel_globals.kernel_image_interp_direct_slot(
+          shader_data, image_w, *direct_ch_mode, coord);
+      return decode_image_sample_flags(value, flags);
+    }
+    return sample_image(kernel_globals, shader_data, image_id, coord, flags);
   };
-  constexpr auto dx = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DX);
-  constexpr auto dy = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DY);
-  if (const auto f = try_const_uint(flags); f && !(*f & (dx | dy))) {
-    store_image_sample(stack, color_offset, alpha_offset, sample());
+  const auto single = [&]() -> Float4 {
+    if (direct_ch_mode.has_value()) { return lookup(uv); }
+    constexpr auto dx = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DX);
+    constexpr auto dy = static_cast<std::uint32_t>(NODE_IMAGE_PTEX_BUMP_DY);
+    if (const auto f = try_const_uint(flags); f && !(*f & (dx | dy))) {
+      return lookup(uv);
+    }
+
+    // Offset the same barycentric differentials as the bump basis. Keep
+    // the center's projected UV footprint for texture filtering. Save only
+    // u and v: the lookup must still update VT demand and LOD statistics.
+    const Float center_u = shader_data.u;
+    const Float center_v = shader_data.v;
+    const auto width = projection.bitcast<float>();
+    const auto shift = [&](Expr<float> value, const Differential &d) {
+      return select(value,
+                    value + width * select(d.dy, d.dx, (flags & dx) != 0u),
+                    (flags & (dx | dy)) != 0u);
+    };
+    shader_data.u = shift(center_u, shader_data.du);
+    shader_data.v = shift(center_v, shader_data.dv);
+    const auto value = lookup(uv);
+    shader_data.u = center_u;
+    shader_data.v = center_v;
+    return value;
+  };
+
+  // MaterialX heighttonormal uses the UV footprint (not world meters).
+  // The center of the 3x3 Sobel stencil has zero weight. Reference each
+  // tap to the first one to make a constant height exactly flat.
+  const auto sobel = [&]() -> Float4 {
+    const auto step = max(abs(uv.dx) + abs(uv.dy), make_float2(1.0e-5f));
+    Float2 gradient = make_float2(0.0f);
+    Float baseline = 0.0f;
+    $for(tap, 8u) {
+      const UInt index = select(tap, tap + 1u, tap >= 4u);
+      const Float2 offset = make_float2(cast<float>(index % 3u),
+                                         cast<float>(index / 3u)) - 1.0f;
+      const Dual2 coord{.val = uv.val + step * offset, .dx = uv.dx, .dy = uv.dy};
+      const Float h = lookup(coord).x;
+      $if(tap == 0u) { baseline = h; };
+      gradient -= (h - baseline) * offset * (2.0f - abs(offset.yx()));
+    };
+    const auto z = projection.bitcast<float>() *
+                   sqrt(max(1.0f - dot(gradient, gradient), 1.0e-8f));
+    const auto dir = normalize(make_float3(gradient, z));
+    return make_float4(0.5f * dir + 0.5f, 1.0f);
+  };
+  constexpr auto filter = static_cast<std::uint32_t>(NODE_IMAGE_HEIGHT_TO_NORMAL);
+  const auto constant = try_const_uint(flags);
+  if (!sobel_enabled || constant) {
+    const bool filtered = constant && (*constant & filter) != 0u;
+    store_image_sample(stack, color_offset, alpha_offset,
+                       filtered ? sobel() : single());
     return;
   }
-
-  // Offset the same barycentric differentials as the bump basis. Keep
-  // the center's projected UV footprint for texture filtering. Save only
-  // u and v: the lookup must still update VT demand and LOD statistics.
-  const Float center_u = shader_data.u;
-  const Float center_v = shader_data.v;
-  const auto width = projection.bitcast<float>();
-  const auto shift = [&](Expr<float> value, const Differential &d) {
-    return select(value,
-                  value + width * select(d.dy, d.dx, (flags & dx) != 0u),
-                  (flags & (dx | dy)) != 0u);
-  };
-  shader_data.u = shift(center_u, shader_data.du);
-  shader_data.v = shift(center_v, shader_data.dv);
-  const auto value = sample();
-  shader_data.u = center_u;
-  shader_data.v = center_v;
+  Float4 value;
+  $if((flags & filter) != 0u) { value = sobel(); }
+  $else { value = single(); };
   store_image_sample(stack, color_offset, alpha_offset, value);
 }
 

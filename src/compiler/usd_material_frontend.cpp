@@ -602,12 +602,13 @@ public:
         const UsdShaderNode &node,
         std::string_view out_name,
         ImageColorSpace suggested_cs,
-        bool tangent_normal = false) {
+        bool tangent_normal = false,
+        std::optional<float> height_scale = std::nullopt) {
         const auto scale = texture_parameter(node, "scale", {1.f, 1.f, 1.f, 1.f});
         const auto bias = texture_parameter(node, "bias", {});
         const auto lo = to_lower(out_name);
         NodeId tex_id{};
-        if (const auto it = tex_nodes.find(node.name); it != tex_nodes.end()) {
+        if (const auto it = tex_nodes.find(node.name); !height_scale && it != tex_nodes.end()) {
             tex_id = it->second;
         } else {
             const auto *file_in = resolve_direct_material_input(find_any_input(node, {"file"}));
@@ -725,7 +726,15 @@ public:
                 static_cast<void>(graph.connect(
                     OutputRef{.node = p2v, .socket = "Vector"}, tex_id, "Vector"));
             }
-            tex_nodes.emplace(node.name, tex_id);
+            if (height_scale) {
+                // The same image can also feed an unfiltered scalar socket.
+                static_cast<void>(graph.set_property(
+                    tex_id, "HeightToNormal", SocketValue::boolean(true)));
+                static_cast<void>(graph.set_property(
+                    tex_id, "HeightScale", SocketValue::floating(*height_scale)));
+            } else {
+                tex_nodes.emplace(node.name, tex_id);
+            }
         }
 
         if (lo == "a" || lo == "alpha") {
@@ -900,58 +909,6 @@ public:
     [[nodiscard]] bool is_heighttonormal_id(std::string_view sid) noexcept {
         return sid == "ND_heighttonormal" || sid == "ND_heighttonormal_vector3" ||
                sid == "heighttonormal";
-    }
-
-    [[nodiscard]] std::optional<TypedOutput> try_lower_heighttonormal_chain(
-        const UsdShaderNode &nmap_node) {
-        const auto *in = find_input(nmap_node, "in");
-        if (in == nullptr || !in->connection) return std::nullopt;
-        const auto *src = network.find_node(in->connection->node);
-        if (src == nullptr) return std::nullopt;
-        const UsdShaderNode *h_node = nullptr;
-        bool invert_y = false;
-        if (is_heighttonormal_id(src->shader_id)) {
-            h_node = src;
-        } else if (src->shader_id == "ND_combine3" || src->shader_id == "combine3") {
-            auto unwrap_h = [&](const UsdShaderInput *cin, int expect_idx, bool &inv) -> const UsdShaderNode * {
-                inv = false;
-                if (cin == nullptr || !cin->connection) return nullptr;
-                const auto *n = network.find_node(cin->connection->node);
-                if (n == nullptr) return nullptr;
-                if (n->shader_id == "ND_invert" || n->shader_id == "invert") {
-                    inv = true;
-                    const auto *ii = find_input(*n, "in");
-                    if (ii == nullptr || !ii->connection) return nullptr;
-                    n = network.find_node(ii->connection->node);
-                }
-                if (n == nullptr || (n->shader_id != "ND_extract" && n->shader_id != "extract")) {
-                    return nullptr;
-                }
-                if (resolved_constant_int(*n, {"index"}).value_or(0) != expect_idx) return nullptr;
-                const auto *ei = find_input(*n, "in");
-                if (ei == nullptr || !ei->connection) return nullptr;
-                const auto *hn = network.find_node(ei->connection->node);
-                return (hn != nullptr && is_heighttonormal_id(hn->shader_id)) ? hn : nullptr;
-            };
-            bool inv0 = false, inv1 = false, inv2 = false;
-            const auto *h0 = unwrap_h(find_input(*src, "in1"), 0, inv0);
-            const auto *h1 = unwrap_h(find_input(*src, "in2"), 1, inv1);
-            const auto *h2 = unwrap_h(find_input(*src, "in3"), 2, inv2);
-            if (h0 != nullptr && h0 == h1 && h1 == h2 && !inv0 && !inv2) {
-                h_node = h0;
-                invert_y = inv1;
-            }
-        }
-        if (h_node == nullptr) return std::nullopt;
-        const auto bump = graph.add_node(node_type::bump, unique_name(nmap_node.name + "_bump"));
-        static_cast<void>(graph.set_property(bump, "Invert", SocketValue::boolean(invert_y)));
-        static_cast<void>(graph.set_property(bump, "NormalLinked", SocketValue::boolean(false)));
-        bind_float_input(*h_node, {"in"}, bump, "Height", 0.0f);
-        bind_float_input(nmap_node, {"scale"}, bump, "Strength", 1.0f);
-        const float h_scale = constant_float_or(*h_node, {"scale"}, 1.0f);
-        const float mpu = options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;
-        static_cast<void>(graph.set_input(bump, "Distance", SocketValue::floating(h_scale * 0.01f * mpu)));
-        return TypedOutput{OutputRef{.node = bump, .socket = "Normal"}, SocketType::normal};
     }
 
     [[nodiscard]] TypedOutput lower_mtlx_colorcorrect(const UsdShaderNode &node) {
@@ -1221,9 +1178,6 @@ public:
                 SocketType::vector};
         }
         if (sid == "ND_normalmap" || sid == "normalmap") {
-            if (const auto bump_out = try_lower_heighttonormal_chain(node)) {
-                return bump_out;
-            }
             const auto nmap = graph.add_node(node_type::normal_map, node.name);
             bind_tangent_uv(nmap, find_input(node, "in"));
             static_cast<void>(graph.set_property(nmap, "Space", SocketValue::string("TANGENT")));
@@ -1237,6 +1191,19 @@ public:
                 SocketType::normal};
         }
         if (is_heighttonormal_id(sid)) {
+            // MaterialX computes an encoded UV-space normal. Keep extract,
+            // invert, combine and normalmap downstream, in authored order.
+            // A green-channel invert must never reverse both bump gradients.
+            const auto *in = resolve_direct_material_input(find_input(node, "in"));
+            if (in && in->connection && !has_resolvable_connection(node, {"scale"})) {
+                const auto *image = network.find_node(in->connection->node);
+                if (image && image->shader_id == "ND_image_float" &&
+                    in->connection->output == "out") {
+                    return lower_image_texture(
+                        *image, "rgb", ImageColorSpace::data, false,
+                        resolved_constant_float(node, {"scale"}).value_or(1.0f));
+                }
+            }
             if (!has_resolvable_connection(node, {"in"})) {
                 const auto cid = graph.add_node(node_type::constant_color, unique_name(node.name));
                 static_cast<void>(graph.set_input(cid, "Color", SocketValue::color({0.5f, 0.5f, 1.0f})));
@@ -2884,6 +2851,142 @@ public:
         return OutputRef{.node = em, .socket = "Closure"};
     }
 
+    // Scalar sockets in MaterialX are commonly a mixture of constants and
+    // maps. Fold constant subexpressions during translation and only emit
+    // arithmetic nodes downstream of a real link.
+    struct ScalarSocket {
+        float value{};
+        std::optional<OutputRef> link{};
+        [[nodiscard]] bool is(float v) const { return !link && value == v; }
+    };
+
+    [[nodiscard]] ScalarSocket scalar_socket(
+        const UsdShaderNode &node, std::string_view name, float fallback) {
+        const auto *in = resolve_direct_material_input(find_input(node, name));
+        if (in && in->connection) {
+            if (const auto out = lower_connection(*in->connection, ImageColorSpace::data)) {
+                return {fallback, convert_output(
+                    graph, *out, SocketType::floating, unique_name(node.name + "_f")).ref};
+            }
+        }
+        return {resolved_constant_float(node, {name}).value_or(fallback)};
+    }
+
+    void bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x) {
+        if (x.link) {
+            static_cast<void>(graph.connect(*x.link, id, std::string{socket}));
+        } else {
+            static_cast<void>(graph.set_input(
+                id, std::string{socket}, SocketValue::floating(x.value)));
+        }
+    }
+
+    // MaterialX 1.39.3 NG_open_pbr_surface_surfaceshader. A coated
+    // substrate sees the coat as the exterior medium. Use the same IOR
+    // for transmitted and reflected rays, and leave the Cycles IOR-level
+    // multiplier neutral to avoid scaling normal reflectance twice.
+    void bind_open_pbr_dielectric(const UsdShaderNode &node, NodeId pbr) {
+        using S = ScalarSocket;
+        const auto op = [&](const char *name, S a, S b, float folded) -> S {
+            if (!a.link && !b.link) return {folded};
+            return {0.f, add_math_op(node.name + "_layer", name, a.link, a.value, b.link, b.value)};
+        };
+        const auto mul = [&](S a, S b) {
+            if (a.is(0.f) || b.is(0.f)) return S{};
+            if (a.is(1.f)) return b;
+            if (b.is(1.f)) return a;
+            return op("MULTIPLY", a, b, a.value * b.value);
+        };
+        const auto add = [&](S a, S b) { return op("ADD", a, b, a.value + b.value); };
+        const auto sub = [&](S a, S b) { return op("SUBTRACT", a, b, a.value - b.value); };
+        const auto div = [&](S a, S b) { return op("DIVIDE", a, b, b.value != 0.f ? a.value / b.value : 0.f); };
+        const auto hi = [&](S a, S b) { return op("MAXIMUM", a, b, std::max(a.value, b.value)); };
+        const auto lo = [&](S a, S b) { return op("MINIMUM", a, b, std::min(a.value, b.value)); };
+        const auto power = [&](S a, float e) { return op("POWER", a, {e}, std::pow(a.value, e)); };
+        const auto blend = [&](S a, S b, S t) {
+            if (t.is(0.f)) return a;
+            if (t.is(1.f)) return b;
+            return add(a, mul(t, sub(b, a)));
+        };
+        const S one{1.f};
+        S eta = hi(scalar_socket(node, "specular_ior", 1.5f), {1e-5f});
+        S rough = scalar_socket(node, "specular_roughness", .3f);
+        const S coat = scalar_socket(node, "coat_weight", 0.f);
+        const S eta_c = hi(scalar_socket(node, "coat_ior", 1.6f), {1e-5f});
+        const S rough_c = scalar_socket(node, "coat_roughness", 0.f);
+        bind_scalar(pbr, "CoatWeight", coat);
+        bind_scalar(pbr, "CoatIOR", eta_c);
+        bind_scalar(pbr, "CoatRoughness", rough_c);
+        if (!coat.is(0.f)) {
+            eta = blend(eta, hi(div(eta, eta_c), div(eta_c, eta)), coat);
+            if (!rough_c.is(0.f)) {
+                const S sum = add(power(rough, 4.f), mul({2.f}, power(rough_c, 4.f)));
+                rough = blend(rough, power(lo(one, sum), .25f), coat);
+            }
+        }
+        const S weight = scalar_socket(node, "specular_weight", 1.f);
+        if (!weight.is(1.f)) {
+            const S root = div(sub(eta, one), add(eta, one));
+            const S eps = mul(root, power(hi(weight, {}), .5f));
+            const float limit = std::sqrt(.99999f);
+            const S safe = lo({limit}, hi({-limit}, eps));
+            eta = div(add(one, safe), sub(one, safe));
+        }
+        bind_scalar(pbr, "IOR", eta);
+        bind_scalar(pbr, "SpecularIORLevel", {.5f});
+        bind_scalar(pbr, "Roughness", rough);
+    }
+
+    // Return true if the tint is accounted for inside the object. A
+    // homogeneous medium measures extinction per meter of path, not per
+    // boundary. An explicit volume terminal always owns the interior.
+    [[nodiscard]] bool bind_open_pbr_interior(const UsdShaderNode &node) {
+        const float cm = resolved_constant_float(node, {"transmission_depth"}).value_or(0.f);
+        if (!(cm > 0.f) || !std::isfinite(cm)) return false;
+        const auto *thin = resolve_direct_material_input(
+            find_any_input(node, {"geometry_thin_walled", "thin_walled"}));
+        if (thin && thin->value && value_as_bool(*thin->value).value_or(false)) return false;
+        if (network.volume_output) return true;
+
+        // A spatially varying surface texture does not define how to look
+        // up UVs inside the volume. Retain its interface treatment until
+        // an explicit volume domain is available for such networks.
+        const auto uniform = [&](std::string_view key) {
+            const auto *in = resolve_direct_material_input(find_input(node, key));
+            return !in || !in->connection;
+        };
+        if (!uniform("transmission_color") || !uniform("transmission_scatter") ||
+            !uniform("transmission_scatter_anisotropy")) return false;
+        const Vec3f color = resolved_constant_vec3(node, {"transmission_color"})
+                                .value_or(Vec3f{1.f, 1.f, 1.f});
+        const Vec3f scatter = resolved_constant_vec3(node, {"transmission_scatter"})
+                                  .value_or(Vec3f{});
+        // Compute the per-depth optical thickness first. A clear dielectric
+        // needs no volume, stack boundary or extra renderer feature.
+        const auto loss = [](float t) { return -std::log(std::clamp(t, 1e-30f, 1.f)); };
+        const Vec3f sigma_s{std::max(0.f, scatter.x), std::max(0.f, scatter.y),
+                            std::max(0.f, scatter.z)};
+        const Vec3f a{loss(color.x) - sigma_s.x, loss(color.y) - sigma_s.y,
+                      loss(color.z) - sigma_s.z};
+        const float shift = -std::min({0.f, a.x, a.y, a.z});
+        if (std::max({a.x, a.y, a.z, sigma_s.x, sigma_s.y, sigma_s.z}) == 0.f) return true;
+        const float inv_depth = 100.f / cm;
+        if (!std::isfinite(inv_depth)) {
+            add_error("Invalid OpenPBR transmission depth", node.name, "transmission_depth");
+            return false;
+        }
+        const auto id = graph.add_node(node_type::volume_coefficients, node.name + "_interior");
+        static_cast<void>(graph.set_input(id, "ScatterCoefficients", SocketValue::vector({
+            sigma_s.x * inv_depth, sigma_s.y * inv_depth, sigma_s.z * inv_depth})));
+        static_cast<void>(graph.set_input(id, "AbsorptionCoefficients", SocketValue::vector({
+            (a.x + shift) * inv_depth, (a.y + shift) * inv_depth, (a.z + shift) * inv_depth})));
+        const auto g = resolved_constant_float(node, {"transmission_scatter_anisotropy"}).value_or(0.f);
+        static_cast<void>(graph.set_input(
+            id, "Anisotropy", SocketValue::floating(std::clamp(g, -1.f, 1.f))));
+        graph.set_root(ShaderDomain::volume, OutputRef{.node = id, .socket = "Volume"});
+        return true;
+    }
+
     [[nodiscard]] std::optional<OutputRef> lower_materialx_surface(
         const UsdShaderNode &node,
         bool is_open_pbr) {
@@ -2901,16 +3004,8 @@ public:
         const bool has_tc = tc_in != nullptr &&
                             (tc_in->connection.has_value() || tc_in->value.has_value());
 
-        const bool has_sss_col = [&]() {
-            if (!is_open_pbr) return false;
-            const auto *in = find_input(node, "subsurface_color");
-            return in != nullptr && (in->connection.has_value() || in->value.has_value());
-        }();
         const float sw_const = constant_float_or(node, {"subsurface_weight", "subsurface"}, 0.0f);
-        const bool sw_conn = [&]() {
-            const auto *in = find_any_input(node, {"subsurface_weight", "subsurface"});
-            return in != nullptr && in->connection.has_value();
-        }();
+        const bool sw_conn = has_resolvable_connection(node, {"subsurface_weight", "subsurface"});
 
         // OpenPBR separates the translucent dielectric from its diffuse/metal
         // substrate. In particular, an omitted transmission color is white.
@@ -2918,8 +3013,13 @@ public:
         if (is_open_pbr && (tw_conn || tw_const > 0.0f)) {
             static_cast<void>(graph.set_property(
                 pbr, "TransmissionColorMode", SocketValue::string("INDEPENDENT")));
-            bind_color_input(node, {"transmission_color"}, pbr, "TransmissionTint",
-                             {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
+            if (!bind_open_pbr_interior(node)) {
+                bind_color_input(node, {"transmission_color"}, pbr, "TransmissionTint",
+                                 {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
+            } else {
+                static_cast<void>(graph.set_input(
+                    pbr, "TransmissionTint", SocketValue::color({1.f, 1.f, 1.f})));
+            }
         }
         if (!is_open_pbr && (tw_conn || tw_const > 0.0f) && has_tc) {
             if (tw_const >= 0.99f && !tw_conn) {
@@ -2938,15 +3038,6 @@ public:
                     OutputRef{.node = mix, .socket = "Color"},
                     pbr, "BaseColor"));
             }
-        } else if (has_sss_col && (sw_conn || sw_const > 0.0f)) {
-            const auto mix = graph.add_node(node_type::mix_color, node.name + "_ssscol");
-            bind_float_input(node, {"subsurface_weight"}, mix, "Factor", 0.0f);
-            bind_color_input(node, {"base_color"}, mix, "A",
-                             {0.8f, 0.8f, 0.8f}, ImageColorSpace::srgb);
-            bind_color_input(node, {"subsurface_color"}, mix, "B",
-                             {0.8f, 0.8f, 0.8f}, ImageColorSpace::srgb);
-            static_cast<void>(graph.connect(
-                OutputRef{.node = mix, .socket = "Color"}, pbr, "BaseColor"));
         } else if (bw < 0.9999f) {
             const auto mul =
                 graph.add_node(node_type::multiply_color, node.name + "_bw");
@@ -2964,14 +3055,18 @@ public:
         }
 
         bind_float_input(node, {"base_metalness", "metalness"}, pbr, "Metallic", 0.0f);
-        bind_float_input(
-            node, {"specular_roughness"}, pbr, "Roughness",
-            is_open_pbr ? 0.3f : 0.2f);
+        if (is_open_pbr) {
+            bind_open_pbr_dielectric(node, pbr);
+        } else {
+            bind_float_input(node, {"specular_roughness"}, pbr, "Roughness", 0.2f);
+            bind_float_input(node, {"specular_ior", "specular_IOR"}, pbr, "IOR", 1.5f);
+            bind_float_input(node, {"specular_weight", "specular"}, pbr, "SpecularIORLevel", 0.5f);
+            bind_float_input(node, {"coat_weight", "coat"}, pbr, "CoatWeight", 0.0f);
+            bind_float_input(node, {"coat_roughness"}, pbr, "CoatRoughness", 0.03f);
+            bind_float_input(node, {"coat_ior", "coat_IOR"}, pbr, "CoatIOR", 1.5f);
+        }
         bind_float_input(node, {"base_diffuse_roughness", "diffuse_roughness"},
                          pbr, "DiffuseRoughness", 0.0f);
-        bind_float_input(node, {"specular_ior", "specular_IOR"}, pbr, "IOR", 1.5f);
-        bind_float_input(
-            node, {"specular_weight", "specular"}, pbr, "SpecularIORLevel", 0.5f);
         bind_color_input(node, {"specular_color"}, pbr, "SpecularTint",
                          {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
         // MaterialX uses the base NDF for both reflection and refraction.
@@ -3015,22 +3110,35 @@ public:
         bind_float_input(
             node, {"subsurface_weight", "subsurface"}, pbr, "SubsurfaceWeight", 0.0f);
         if (is_open_pbr) {
-            if (const auto *rs_in = find_input(node, "subsurface_radius_scale");
-                rs_in != nullptr && rs_in->value) {
-                const auto v = value_as_vec3(*rs_in->value).value_or(Vec3f{1.0f, 1.0f, 1.0f});
-                static_cast<void>(graph.set_input(pbr, "SubsurfaceRadius", SocketValue::vector(v)));
-            } else if (has_sss_col) {
-                static_cast<void>(graph.set_input(
-                    pbr, "SubsurfaceRadius", SocketValue::vector({1.0f, 1.0f, 1.0f})));
-            }
-            const auto *r_in = find_input(node, "subsurface_radius");
-            if (r_in != nullptr && r_in->value) {
-                if (const auto fv = value_as_float(*r_in->value)) {
+            // OpenPBR 1.1 describes a MIX of two substrates with distinct
+            // albedos. The radius is an MFP in cm, the scene uses meters.
+            if (sw_conn || sw_const > 0.0f) {
+                static_cast<void>(graph.set_property(
+                    pbr, "SubsurfaceColorMode", SocketValue::string("INDEPENDENT")));
+                bind_color_input(node, {"subsurface_color"}, pbr, "SubsurfaceColor",
+                                 {0.8f, 0.8f, 0.8f}, ImageColorSpace::srgb);
+                const auto *scale = resolve_direct_material_input(
+                    find_input(node, "subsurface_radius_scale"));
+                if (scale && scale->connection) {
+                    if (const auto out = lower_connection(*scale->connection, ImageColorSpace::data)) {
+                        const auto v = convert_output(graph, *out, SocketType::vector, node.name + "_mfp");
+                        static_cast<void>(graph.connect(v.ref, pbr, "SubsurfaceRadius"));
+                    }
+                } else {
+                    const auto factors = resolved_constant_vec3(node, {"subsurface_radius_scale"})
+                                             .value_or(Vec3f{1.f, 0.5f, 0.25f});
                     static_cast<void>(graph.set_input(
-                        pbr, "SubsurfaceScale", SocketValue::floating(*fv * 0.005f)));
-                } else if (const auto v = value_as_vec3(*r_in->value)) {
-                    static_cast<void>(graph.set_input(pbr, "SubsurfaceRadius", SocketValue::vector(*v)));
+                        pbr, "SubsurfaceRadius", SocketValue::vector(factors)));
                 }
+                constexpr float cm_to_m = 0.01f;
+                auto radius = scalar_socket(node, "subsurface_radius", 1.f);
+                if (radius.link) {
+                    radius.link = add_math_op(node.name + "_cm", "MULTIPLY", radius.link, 0.f,
+                                              std::nullopt, cm_to_m);
+                } else {
+                    radius.value = std::max(radius.value, 0.f) * cm_to_m;
+                }
+                bind_scalar(pbr, "SubsurfaceScale", radius);
             }
         } else {
             if (const auto *sr_in = find_input(node, "subsurface_radius");
@@ -3046,9 +3154,6 @@ public:
                          pbr, "SubsurfaceAnisotropy", 0.0f);
 
         // Coat
-        bind_float_input(node, {"coat_weight", "coat"}, pbr, "CoatWeight", 0.0f);
-        bind_float_input(node, {"coat_roughness"}, pbr, "CoatRoughness", 0.03f);
-        bind_float_input(node, {"coat_ior", "coat_IOR"}, pbr, "CoatIOR", 1.5f);
         bind_color_input(node, {"coat_color"}, pbr, "CoatTint",
                          {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
 
@@ -3059,21 +3164,19 @@ public:
         bind_color_input(node, {"fuzz_color", "sheen_color"}, pbr, "SheenTint",
                          {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
 
-        // Thin film
-        const float tf_weight = constant_float_or(node, {"thin_film_weight"}, 1.0f);
-        const float tf_thick_raw = constant_float_or(node, {"thin_film_thickness"}, 0.0f);
-        float tf_nm = tf_thick_raw;
-        if (is_open_pbr && tf_thick_raw > 0.0f && tf_thick_raw < 25.0f) {
-            // OpenPBR specifies thin_film_thickness in micrometers.
-            tf_nm = tf_thick_raw * 1000.0f;
-        }
-        if (find_input(node, "thin_film_weight") != nullptr) {
-            tf_nm *= std::clamp(tf_weight, 0.0f, 1.0f);
-        }
+        // Thin film. OpenPBR 1.1 defaults to no coverage even when a
+        // thickness is supplied. The authored unit is micrometers and
+        // the SVM input is nanometers. Standard Surface already uses nm.
+        const float tf_weight = constant_float_or(
+            node, {"thin_film_weight"}, is_open_pbr ? 0.0f : 1.0f);
+        const float tf_thickness = constant_float_or(
+            node, {"thin_film_thickness"}, is_open_pbr ? 0.5f : 0.0f);
+        const float tf_nm = tf_thickness * (is_open_pbr ? 1000.0f : 1.0f);
         static_cast<void>(graph.set_input(
-            pbr, "ThinFilmThickness", SocketValue::floating(std::max(tf_nm, 0.0f))));
+            pbr, "ThinFilmThickness", SocketValue::floating(
+                std::max(tf_nm, 0.0f) * std::clamp(tf_weight, 0.0f, 1.0f))));
         bind_float_input(node, {"thin_film_ior", "thin_film_IOR"},
-                         pbr, "ThinFilmIOR", 1.5f);
+                         pbr, "ThinFilmIOR", is_open_pbr ? 1.4f : 1.5f);
 
         // Emission
         bind_float_input(
