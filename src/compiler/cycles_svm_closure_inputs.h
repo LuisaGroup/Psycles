@@ -44,7 +44,7 @@ inline std::span<const std::string_view> closure_input_order(std::string_view ty
       "SpecularTint", "Anisotropic", "AnisotropicRotation", "Tangent", "TransmissionWeight",
       "SheenWeight", "SheenRoughness", "SheenTint", "CoatWeight", "CoatRoughness", "CoatIOR",
       "CoatTint", "CoatNormal", "EmissionColor", "EmissionStrength", "ThinFilmThickness",
-      "ThinFilmIOR", "SurfaceMixWeight"};
+      "ThinFilmIOR", "TransmissionTint", "SurfaceMixWeight"};
   static constexpr std::string_view emission[]{"Color", "Strength", "SurfaceMixWeight", "VolumeMixWeight"};
   static constexpr std::string_view background[]{"Color", "Strength", "SurfaceMixWeight"};
   static constexpr std::string_view holdout[]{"SurfaceMixWeight", "VolumeMixWeight"};

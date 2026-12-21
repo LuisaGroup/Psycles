@@ -1095,6 +1095,9 @@ private:
       flags |= Data::metal_constant_color;
     }
     if (specular_rgb_f0()) { flags |= Data::specular_rgb_f0; }
+    if (string_property(this, "TransmissionColorMode") == "INDEPENDENT") {
+      flags |= Data::independent_transmission;
+    }
     const auto model = string_property(this, "AnisotropyModel");
     if (model == "OPENPBR" || model == "STANDARD_SURFACE") {
       flags |= Data::anisotropic_transmission;
@@ -1332,6 +1335,9 @@ public:
           is_always_unit_weight("TransmissionWeight");
       if (has_positive_weight("TransmissionWeight")) {
         usage.principled_mask |= ClosureUsage::principled_transmission;
+        if ((principled_flags() & SVMNodePrincipledBsdfData::independent_transmission) != 0u) {
+          usage.principled_mask |= ClosureUsage::principled_independent_transmission;
+        }
         if (may_thin_wall) {
           usage.surface_closure_mask |=
               ClosureUsage::bit(CLOSURE_BSDF_MICROFACET_GGX_ID) |
@@ -1542,6 +1548,14 @@ public:
         has_nonzero_weight("Anisotropic")
             ? compiler.input_link("Tangent")
             : SVM_STACK_INVALID;
+    const auto flags = principled_flags();
+    auto options = compiler.input_int("ThinWall");
+    if ((flags & SVMNodePrincipledBsdfData::independent_transmission) != 0u) {
+      const auto tint = is_nonunit_color("TransmissionTint")
+                            ? compiler.input_stack("TransmissionTint")
+                            : SVM_STACK_INVALID;
+      options = SVMNodePrincipledBsdfData::with_transmission_tint(options, tint);
+    }
     compiler.add_bsdf_node(
         SVMNodeClosureBsdf{
             .closure_type = CLOSURE_BSDF_PRINCIPLED_ID,
@@ -1562,7 +1576,7 @@ public:
             .normal_offset = compiler.input_link("Normal"),
             .tangent_offset = tangent_offset,
             .coat_normal_offset = compiler.input_link("CoatNormal"),
-            .flags = principled_flags(),
+            .flags = flags,
             .specular_tint = compiler.input_float3("SpecularTint"),
             .specular_ior_level = compiler.input_float("SpecularIORLevel"),
             .anisotropic = compiler.input_float("Anisotropic"),
@@ -1584,7 +1598,7 @@ public:
             .thin_film_thickness =
                 compiler.input_float("ThinFilmThickness"),
             .thin_film_ior = compiler.input_float("ThinFilmIOR"),
-            .thin_wall = compiler.input_int("ThinWall")});
+            .thin_wall = options});
   }
 };
 

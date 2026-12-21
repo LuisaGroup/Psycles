@@ -207,6 +207,11 @@ public:
   [[nodiscard]] Float thin_film_ior(Stack &stack) const noexcept {
     return input_float(stack, thin_film_ior_word);
   }
+  [[nodiscard]] Float3 transmission_tint(Stack &stack) const noexcept {
+    const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
+                                     SVMNodePrincipledBsdfData::transmission_tint_byte);
+    return stack_load_float3_default(stack, offset, make_float3(1.0f));
+  }
   [[nodiscard]] Int thin_wall(Stack &stack) const noexcept {
     const auto offset =
         _cursor.byte(_cursor.word_at(thin_wall_offset_word), 0u);
@@ -747,13 +752,23 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       if (has_transmission) {
         $if(transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
           $if(reflective_caustics | refractive_caustics) {
-            const auto clamped_base_color = min(base_color, make_float3(1.0f));
+            // Cycles splits its base tint over two interfaces. A material
+            // with an independent BTDF supplies a per-interface color instead.
+            const auto clamped = min(base_color, make_float3(1.0f));
+            Float3 sheet_tint = clamped;
+            Float3 interface_tint = sqrt(clamped);
+            if (usage.has_principled(ClosureUsage::principled_independent_transmission)) {
+              $if((data.flags() & unsigned(SVMNodePrincipledBsdfData::independent_transmission)) != 0u) {
+                sheet_tint = max(data.transmission_tint(stack), make_float3(0.0f));
+                interface_tint = sheet_tint;
+              };
+            }
             if (has_thin_wall && thin_wall_always_on) {
               principled_thin_wall_setup(
                   kernel_globals, shader_data, path_state,
                   transmission_weight * weight, valid_reflection_normal,
                   base_alpha, ior, reflective_caustics,
-                  refractive_caustics, specular_tint, clamped_base_color,
+                  refractive_caustics, specular_tint, sheet_tint,
                   thin_film_thickness, thin_film_ior);
             } else if (has_thin_wall && !thin_wall_always_off) {
               $if(thin_wall != 0) {
@@ -761,7 +776,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                     kernel_globals, shader_data, path_state,
                     transmission_weight * weight, valid_reflection_normal,
                     base_alpha, ior, reflective_caustics,
-                    refractive_caustics, specular_tint, clamped_base_color,
+                    refractive_caustics, specular_tint, sheet_tint,
                     thin_film_thickness, thin_film_ior);
               }
               $else {
@@ -769,14 +784,14 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                     kernel_globals, shader_data, transmission_weight * weight,
                     valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior,
                     reflective_caustics, refractive_caustics, specular_tint,
-                    sqrt(clamped_base_color), thin_film_thickness,
+                    interface_tint, thin_film_thickness,
                     thin_film_ior, preserve_energy);
               };
             } else {
               principled_transmission_setup(
                   kernel_globals, shader_data, transmission_weight * weight,
                   valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
-                  refractive_caustics, specular_tint, sqrt(clamped_base_color),
+                  refractive_caustics, specular_tint, interface_tint,
                   thin_film_thickness, thin_film_ior, preserve_energy);
             }
           };

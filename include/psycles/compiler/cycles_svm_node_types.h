@@ -1159,6 +1159,7 @@ struct SVMNodePrincipledBsdfData {
   static constexpr uint8_t specular_rgb_f0 = 4u;
   static constexpr uint8_t anisotropic_transmission = 8u;
   static constexpr uint8_t open_pbr_anisotropy = 16u;
+  static constexpr uint8_t independent_transmission = 32u;
   uint8_t flags{};
   /* Specular. */
   SVMInputFloat3 specular_tint;
@@ -1186,6 +1187,15 @@ struct SVMNodePrincipledBsdfData {
   SVMInputFloat thin_film_ior;
   /* Thin wall. */
   SVMInputInt thin_wall;
+  // Extend the option word without changing the Cycles bytecode stride.
+  // Only read this byte when independent_transmission is set. An invalid
+  // offset means unit transmittance, including absorption handled in volume.
+  static constexpr uint8_t transmission_tint_byte = 1u;
+  static constexpr SVMInputInt with_transmission_tint(
+      SVMInputInt options, SVMStackOffset tint) noexcept {
+    options._pad[0] = tint;
+    return options;
+  }
 };
 static_assert(alignof(SVMNodePrincipledBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodePrincipledBsdfData) % sizeof(uint) == 0);

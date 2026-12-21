@@ -364,6 +364,39 @@ int main(int argc, char **argv) {
         std::cout << "[PASS] UsdPreviewSurface metallic & emissive (" << backend << ")\n";
     }
 
+    // A black diffuse substrate must not turn a clear dielectric into ink.
+    // Compare a closed object in a white world to avoid lighting dependence.
+    {
+        const auto glass = [&](Vec3f base, std::optional<Vec3f> transmission) {
+            UsdShaderNetwork net;
+            net.material_name = "IndependentTransmission";
+            auto &node = net.add_node("Glass", "open_pbr_surface");
+            node.inputs["base_color"].value = base;
+            node.inputs["specular_ior"].value = 1.1f;
+            node.inputs["specular_roughness"].value = 0.03f;
+            node.inputs["transmission_weight"].value = 1.0f;
+            if (transmission) {
+                node.inputs["transmission_color"].value = *transmission;
+            }
+            net.surface_output = UsdShaderConnection{"Glass", "out"};
+            const auto lowered = usd_fe.lower(net);
+            expect(lowered.ok(), "independent OpenPBR transmission did not lower");
+            return render_single_object_scene(renderer, *lowered.material, true,
+                                               {1.0f, 1.0f, 1.0f}, false, SpectrumKind::srgb);
+        };
+        const auto dark = glass({0.0f, 0.0f, 0.0f}, std::nullopt);
+        const auto light = glass({1.0f, 1.0f, 1.0f}, Vec3f{1.0f, 1.0f, 1.0f});
+        const auto green = glass({1.0f, 0.0f, 0.0f}, Vec3f{0.1f, 1.0f, 0.1f});
+        expect(light.mean_lum() > 0.8 &&
+                   std::abs(light.mean_lum() - dark.mean_lum()) < 1.e-5,
+               "OpenPBR clear transmission depends on diffuse base color");
+        expect(green.mean_g > green.mean_r + 0.1 && green.mean_g > green.mean_b + 0.1,
+               "explicit transmission tint missing or taken from the base");
+        std::cout << "[PASS] OpenPBR independent transmission (" << backend
+                  << ") dark=" << dark.mean_lum() << " white=" << light.mean_lum()
+                  << " green=" << green.mean_g << " red=" << green.mean_r << "\n";
+    }
+
     // 2. MaterialX / OpenPBR dispersive glass under SpectrumKind::xyz3
     {
         UsdShaderNetwork net;

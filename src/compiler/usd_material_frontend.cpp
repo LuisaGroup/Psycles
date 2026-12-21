@@ -2912,7 +2912,16 @@ public:
             return in != nullptr && in->connection.has_value();
         }();
 
-        if ((tw_conn || tw_const > 0.0f) && has_tc) {
+        // OpenPBR separates the translucent dielectric from its diffuse/metal
+        // substrate. In particular, an omitted transmission color is white.
+        // A unit-transmission base texture must not tint every refracted ray.
+        if (is_open_pbr && (tw_conn || tw_const > 0.0f)) {
+            static_cast<void>(graph.set_property(
+                pbr, "TransmissionColorMode", SocketValue::string("INDEPENDENT")));
+            bind_color_input(node, {"transmission_color"}, pbr, "TransmissionTint",
+                             {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
+        }
+        if (!is_open_pbr && (tw_conn || tw_const > 0.0f) && has_tc) {
             if (tw_const >= 0.99f && !tw_conn) {
                 bind_color_input(node, {"transmission_color"}, pbr, "BaseColor",
                                  {1.0f, 1.0f, 1.0f}, ImageColorSpace::srgb);
