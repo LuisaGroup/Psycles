@@ -538,6 +538,43 @@ int main(int argc, char **argv) {
         }
     }
 
+    // An existing contribution table must survive light animation. The
+    // changed values must actually reach the device, not just skip a rebuild.
+    {
+        auto lamp = db.snapshot().lights.at(key_light);
+        lamp.specular = 0.0f;
+        const auto update = [&] {
+            SceneDelta d{.base_revision = db.snapshot().revision};
+            d.emplace<UpsertLight>(key_light, lamp);
+            const auto applied = db.apply(d);
+            expect(applied.committed, "contribution delta did not commit");
+            const auto result = compiled.scene->apply_delta(db.snapshot(), d, applied.changes);
+            expect(result.updated && result.lights_rebuilt, "contribution delta failed");
+            session->reset(settings);
+            return result;
+        };
+        update();
+        const auto builds = session->executor_build_count();
+        const auto blas = compiled.scene->blas_build_count();
+        const auto tlas = compiled.scene->tlas_build_count();
+        const auto reference = render_frame(*session, settings);
+        lamp.diffuse = 0.1f;
+        const auto dim = update();
+        const auto low = render_frame(*session, settings);
+        expect(compute_stats(low).mean_b < 0.5 * compute_stats(reference).mean_b,
+               "device kept the previous light contribution");
+        lamp.diffuse = 1.0f;
+        const auto full = update();
+        expect(!dim.blas_rebuilt && !full.blas_rebuilt && !dim.tlas_rebuilt && !full.tlas_rebuilt &&
+                   session->executor_build_count() == builds &&
+                   compiled.scene->blas_build_count() == blas &&
+                   compiled.scene->tlas_build_count() == tlas,
+               "stable light contributions rebuilt geometry or the executor");
+        expect(mean_abs_diff(reference, render_frame(*session, settings)) < 1.e-5,
+               "restoring diffuse light contribution did not restore the frame");
+        std::cout << "[PASS] incremental analytic light contributions\n";
+    }
+
     // The second record keeps its position and payload but changes identity.
     // It cannot be treated as an unchanged instance or a transform update.
     {

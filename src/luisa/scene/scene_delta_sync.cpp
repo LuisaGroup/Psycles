@@ -1,4 +1,5 @@
 #include "scene_upload_internal.h"
+#include "scene_light_links.h"
 
 #include "../cycles_shader_identity.h"
 #include "../ooc_instance_partition_cache.h"
@@ -427,16 +428,16 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
 
     // Fast Path C: Analytic lights update in place.
     if (change_mask == light_bit) {
-        // These optional tables are specialized away when unused. Turning
-        // shadows off also introduces a column in the blocker table.
-        if (_data->light_link_table || _data->light_contributions ||
-            std::any_of(snapshot.lights.begin(), snapshot.lights.end(), [](const auto &it) {
-                return !it.second.cast_shadow || it.second.diffuse != 1.f ||
-                       it.second.specular != 1.f;
-            })) {
+        // Receiver and blocker links need a separate index rebuild. A stable
+        // diffuse/specular table is indexed by the existing object identities.
+        if (!_data->cycles_svm || _data->light_link_table ||
+            std::any_of(snapshot.lights.begin(), snapshot.lights.end(),
+                        [](const auto &it) { return !it.second.cast_shadow; })) {
             return structural_fallback();
         }
-        if (!_data->cycles_svm) {
+        const auto &ids = _data->cycles_svm->object_identities;
+        if (LightLinkUpload::needs_contributions(snapshot, ids) !=
+            _data->light_contributions.has_value()) {
             return structural_fallback();
         }
         for (const auto &[light_id, light] : snapshot.lights) {
@@ -550,7 +551,24 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             light_sampling.tree_mesh_triangles.size());
 
         Stream stream = _data->device.create_stream();
-        if (_data->cycles_svm && _data->cycles_svm->objects) {
+        // Only patch changed emitter rows. Keep the host data stable until
+        // update_scene_lights_in_place synchronizes the upload stream.
+        std::vector<luisa::float2> contributions;
+        if (_data->light_contributions) {
+            contributions.reserve(delta.commands.size());
+            for (const auto &command : delta.commands) {
+                const auto *op = std::get_if<contract::UpsertLight>(&command);
+                if (!op) { continue; }
+                const auto light = snapshot.lights.find(op->id);
+                if (light == snapshot.lights.end()) { continue; }
+                contributions.push_back(luisa::make_float2(
+                    light->second.diffuse, light->second.specular));
+                const auto index = ids.light_indices.at(op->id);
+                stream << _data->light_contributions->view(index, 1u).copy_from(
+                    &contributions.back());
+            }
+        }
+        if (_data->cycles_svm->objects) {
             for (const auto &[light_id, light] : snapshot.lights) {
                 const auto obj_it =
                     _data->cycles_svm->object_identities.light_indices.find(

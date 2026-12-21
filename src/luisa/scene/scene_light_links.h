@@ -21,6 +21,16 @@ struct LightLinkUpload {
     bool receivers{};
     bool shadows{};
 
+    [[nodiscard]] static bool needs_contributions(
+        const contract::SceneSnapshot &scene,
+        const compiler::cycles_svm::ObjectIdentityPlan &ids) {
+        return (ids.background_index &&
+                (scene.world_diffuse != 1.f || scene.world_specular != 1.f)) ||
+               std::any_of(scene.lights.begin(), scene.lights.end(), [](const auto &entry) {
+                   return entry.second.diffuse != 1.f || entry.second.specular != 1.f;
+               });
+    }
+
     [[nodiscard]] bool build(
         const contract::SceneSnapshot &scene,
         const compiler::cycles_svm::ObjectIdentityPlan &ids) {
@@ -30,11 +40,7 @@ struct LightLinkUpload {
         words.clear();
         contributions.clear();
         receivers = shadows = false;
-        if ((ids.background_index &&
-             (scene.world_diffuse != 1.f || scene.world_specular != 1.f)) ||
-            std::any_of(scene.lights.begin(), scene.lights.end(), [](const auto &entry) {
-                return entry.second.diffuse != 1.f || entry.second.specular != 1.f;
-            })) {
+        if (needs_contributions(scene, ids)) {
             contributions.resize(n, luisa::make_float2(1.f));
             if (ids.background_index) {
                 contributions[*ids.background_index] =
