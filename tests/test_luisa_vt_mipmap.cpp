@@ -1403,6 +1403,44 @@ void test_preflight_isotropic_shared_lod_consistency(Device &device) {
           "stride=2 preflight parity failed");
 }
 
+void test_streamed_byte_mips() {
+  // Include one-dimensional inputs, odd three-tap footprints, strip
+  // transitions, and both sides of the parallel threshold.
+  constexpr std::array<std::array<std::uint32_t, 2>, 9> sizes{{
+      {1, 1}, {1, 257}, {129, 1}, {2, 3}, {3, 2}, {17, 33},
+      {63, 64}, {128, 67}, {259, 131}}};
+  for (const auto &size : sizes) {
+    const auto w = size[0], h = size[1];
+    for (const auto channels : {1u, 2u, 4u}) {
+      std::vector<std::uint8_t> base(static_cast<std::size_t>(w) * h * channels);
+      std::vector<float> linear(base.size());
+      for (std::size_t i = 0; i < base.size(); ++i) {
+        base[i] = static_cast<std::uint8_t>(i * 29u + (i / channels) * 7u + i / 31u);
+        linear[i] = static_cast<float>(base[i]) * (1.0f / 255.0f);
+      }
+      const auto expected = vt_build_float_channel_tail_mips(linear, w, h, channels);
+      const auto actual = vt_build_unorm8_channel_tail_mips(base, w, h, channels, false);
+      const auto color = vt_build_unorm8_channel_tail_mips(base, w, h, channels, true);
+      require(actual.size() == expected.size() && color.size() == expected.size(),
+              "Streamed byte mip count mismatch");
+      for (std::size_t m = 0; m < expected.size(); ++m) {
+        const auto &ref = expected[m];
+        require(actual[m].width == ref.width && actual[m].height == ref.height &&
+                    actual[m].rgba.size() == ref.rgba.size() &&
+                    color[m].rgba.size() == ref.rgba.size(),
+                "Streamed byte mip extent mismatch");
+        for (std::size_t i = 0; i < ref.rgba.size(); ++i) {
+          const auto value = std::lround(std::clamp(ref.rgba[i], 0.0f, 1.0f) * 255.0f);
+          require(actual[m].rgba[i] == value, "Byte mip lost linear precision");
+          if (channels > 1u && i % channels == channels - 1u) {
+            require(color[m].rgba[i] == value, "Alpha passed through sRGB conversion");
+          }
+        }
+      }
+    }
+  }
+}
+
 void test_srgb_lut_and_npot_mipmap_parity() {
   std::cout << "[VT Mipmap Test 6] Fast float-bit sRGB LUT + NPOT parity...\n";
   // Full 256-value sRGB ramp + NPOT 137x89 image to exercise both 1:1 ramp
@@ -1535,6 +1573,7 @@ int main(int argc, char **argv) {
   try {
     test_source_block_pages();
     test_pool_budget();
+    test_streamed_byte_mips();
     test_srgb_lut_and_npot_mipmap_parity();
     const std::string_view backend{argc > 1 ? argv[1] : "vk"};
 #if defined(PSYCLES_WITH_OPENIMAGEIO)

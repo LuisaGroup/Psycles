@@ -130,6 +130,81 @@ void downsample_line_float(const float *src,
   }
 }
 
+// Filter one contiguous group of horizontally reduced rows. The weights
+// depend on the original height, including when processing a strip.
+void downsample_rows(const float *rows, std::size_t stride,
+                     std::uint32_t height, std::uint32_t dst_h,
+                     std::size_t y, float *dst) noexcept {
+  if (height == dst_h) {
+    std::memcpy(dst, rows, stride * sizeof(float));
+    return;
+  }
+  const float *second = rows + stride;
+  if ((height & 1u) == 0u) {
+    for (std::size_t i = 0u; i < stride; ++i) {
+      dst[i] = 0.5f * (rows[i] + second[i]);
+    }
+    return;
+  }
+  const float inv = 1.0f / static_cast<float>(height);
+  const float w0 = static_cast<float>(dst_h - static_cast<std::uint32_t>(y)) * inv;
+  const float w1 = static_cast<float>(dst_h) * inv;
+  const float w2 = static_cast<float>(static_cast<std::uint32_t>(y) + 1u) * inv;
+  const float *third = second + stride;
+  for (std::size_t i = 0u; i < stride; ++i) {
+    dst[i] = w0 * rows[i] + w1 * second[i] + w2 * third[i];
+  }
+}
+
+// The first reduction used to expand the entire byte image to float and
+// keep a second half-width float image alive. Decode and filter rows in
+// strips instead. Only mip 1 needs a full linear image for the next level.
+template<std::size_t N>
+void downsample_byte_base(std::span<const std::uint8_t> pixels,
+                          std::uint32_t width, std::uint32_t height,
+                          std::uint32_t dst_w, std::uint32_t dst_h,
+                          bool srgb, std::vector<float> &dst) {
+  const auto &lut = srgb_to_linear_lut();
+  const std::size_t stride = static_cast<std::size_t>(dst_w) * N;
+  const auto taps = height == 1u ? 1u : 2u + (height & 1u);
+  dst.resize(stride * dst_h);
+  const auto strips = std::min<std::size_t>(
+      psycles::default_parallel_threads(), 1u + (dst_h - 1u) / 16u);
+  psycles::parallel_for(strips, [&](std::size_t strip) {
+    const std::size_t row_size = static_cast<std::size_t>(width) * N;
+    std::vector<float> buf(row_size + taps * stride);
+    auto *linear = buf.data();
+    auto *rows = linear + row_size;
+    const auto start = strip * dst_h / strips;
+    const auto end = (strip + 1u) * dst_h / strips;
+    for (auto y = start; y < end; ++y) {
+      // Odd heights share one input row across consecutive outputs.
+      const bool reuse = taps == 3u && y > start;
+      if (reuse) std::memcpy(rows, rows + 2u * stride, stride * sizeof(float));
+      for (auto j = reuse ? 1u : 0u; j < taps; ++j) {
+        const auto *row = pixels.data() + (2u * y + j) * row_size;
+        constexpr float inv255 = 1.0f / 255.0f;
+        if (srgb) {
+          for (std::size_t x = 0u; x < row_size; x += N) {
+            for (std::size_t c = 0u; c < (N == 4u ? 3u : 1u); ++c) {
+              linear[x + c] = lut[row[x + c]];
+            }
+            if constexpr (N > 1u) {
+              linear[x + N - 1u] = static_cast<float>(row[x + N - 1u]) * inv255;
+            }
+          }
+        } else {
+          for (std::size_t i = 0u; i < row_size; ++i) {
+            linear[i] = static_cast<float>(row[i]) * inv255;
+          }
+        }
+        downsample_line_float<N>(linear, N, width, rows + j * stride, N, dst_w);
+      }
+      downsample_rows(rows, stride, height, dst_h, y, dst.data() + y * stride);
+    }
+  });
+}
+
 template<std::size_t N>
 void downsample_image_float(const float *src,
                             std::uint32_t src_w,
@@ -154,51 +229,14 @@ void downsample_image_float(const float *src,
 
   dst.resize(static_cast<std::size_t>(dst_w) * dst_h * N);
   const std::size_t row_floats = static_cast<std::size_t>(dst_w) * N;
-  if (src_h == dst_h) {
-    std::memcpy(dst.data(), horiz_scratch.data(), dst.size() * sizeof(float));
-    return;
-  }
-  if ((src_h & 1u) == 0u && src_h == dst_h * 2u) {
-    auto do_vert_even_row = [&](std::size_t y) {
-      const float *r0 = horiz_scratch.data() + (y * 2u) * row_floats;
-      const float *r1 = r0 + row_floats;
-      float *d = dst.data() + y * row_floats;
-      for (std::size_t i = 0u; i < row_floats; ++i) {
-        d[i] = 0.5f * (r0[i] + r1[i]);
-      }
-    };
-    if (dst_h >= 64u) {
-      psycles::parallel_for(static_cast<std::size_t>(dst_h), do_vert_even_row);
-    } else {
-      for (std::uint32_t y = 0u; y < dst_h; ++y) {
-        do_vert_even_row(y);
-      }
-    }
-    return;
-  }
-  const float inv = 1.0f / static_cast<float>(src_h);
-  auto do_vert_odd_row = [&](std::size_t y) {
-    const float w0 =
-        static_cast<float>(dst_h - static_cast<std::uint32_t>(y)) * inv;
-    const float w1 = static_cast<float>(dst_h) * inv;
-    const float w2 = static_cast<float>(static_cast<std::uint32_t>(y) + 1u) * inv;
-    const std::size_t base = y * 2u;
-    const float *s0 = horiz_scratch.data() + base * row_floats;
-    const float *s1 = s0 + row_floats;
-    const float *s2 =
-        horiz_scratch.data() +
-        std::min<std::size_t>(base + 2u, src_h - 1u) * row_floats;
-    float *d = dst.data() + y * row_floats;
-    for (std::size_t i = 0u; i < row_floats; ++i) {
-      d[i] = w0 * s0[i] + w1 * s1[i] + w2 * s2[i];
-    }
+  const auto reduce = [&](std::size_t y) {
+    downsample_rows(horiz_scratch.data() + 2u * y * row_floats, row_floats,
+                    src_h, dst_h, y, dst.data() + y * row_floats);
   };
   if (dst_h >= 64u) {
-    psycles::parallel_for(static_cast<std::size_t>(dst_h), do_vert_odd_row);
+    psycles::parallel_for(static_cast<std::size_t>(dst_h), reduce);
   } else {
-    for (std::uint32_t y = 0u; y < dst_h; ++y) {
-      do_vert_odd_row(y);
-    }
+    for (std::uint32_t y = 0u; y < dst_h; ++y) reduce(y);
   }
 }
 
@@ -265,34 +303,8 @@ std::vector<VtUnorm8MipLevel> vt_build_unorm8_channel_tail_mips(
   }
   out.reserve(mip_count - 1u);
 
-  const std::size_t base_pixels_count = static_cast<std::size_t>(width) * height;
-  std::vector<float> cur_linear(base_pixels_count * channels);
-  constexpr float inv255 = 1.0f / 255.0f;
-  const auto &lut = srgb_to_linear_lut();
   const std::uint32_t color_channels = channels == 4u ? 3u : 1u;
-  auto decode_base_row = [&](std::size_t y) {
-    const std::size_t row_off = y * width * channels;
-    for (std::uint32_t x = 0u; x < width; ++x) {
-      const std::size_t off = row_off + static_cast<std::size_t>(x) * channels;
-      for (std::uint32_t c = 0u; c < color_channels; ++c) {
-        cur_linear[off + c] = is_srgb
-                                  ? lut[base_pixels[off + c]]
-                                  : static_cast<float>(base_pixels[off + c]) * inv255;
-      }
-      if (channels == 2u || channels == 4u) {
-        cur_linear[off + channels - 1u] =
-            static_cast<float>(base_pixels[off + channels - 1u]) * inv255;
-      }
-    }
-  };
-  if (height >= 64u) {
-    psycles::parallel_for(static_cast<std::size_t>(height), decode_base_row);
-  } else {
-    for (std::uint32_t y = 0u; y < height; ++y) {
-      decode_base_row(y);
-    }
-  }
-
+  std::vector<float> cur_linear;
   std::vector<float> horiz_scratch;
   std::vector<float> next_linear;
   std::uint32_t cur_w = width;
@@ -300,8 +312,15 @@ std::vector<VtUnorm8MipLevel> vt_build_unorm8_channel_tail_mips(
   for (std::uint32_t m = 1u; m < mip_count; ++m) {
     const std::uint32_t dst_w = vt_mip_extent(width, m);
     const std::uint32_t dst_h = vt_mip_extent(height, m);
-    downsample_image_channels(cur_linear.data(), cur_w, cur_h, dst_w, dst_h,
-                              channels, horiz_scratch, next_linear);
+    if (m == 1u) {
+      const auto first = channels == 4u ? downsample_byte_base<4u> :
+                         channels == 2u ? downsample_byte_base<2u> :
+                                         downsample_byte_base<1u>;
+      first(base_pixels, width, height, dst_w, dst_h, is_srgb, next_linear);
+    } else {
+      downsample_image_channels(cur_linear.data(), cur_w, cur_h, dst_w, dst_h,
+                                channels, horiz_scratch, next_linear);
+    }
     VtUnorm8MipLevel level;
     level.width = dst_w;
     level.height = dst_h;

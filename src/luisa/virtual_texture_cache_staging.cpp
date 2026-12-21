@@ -937,11 +937,15 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     return page_at(a).source_index < page_at(b).source_index;
   });
 
+  struct DecodeFootprint {
+    std::uint64_t resident;
+    std::uint64_t working;
+  };
   struct SourceRun {
     std::uint32_t source;
     std::uint32_t first_mip;
     std::size_t begin, end;
-    std::uint64_t bytes;
+    DecodeFootprint size;
   };
   const auto estimate = [&](const SourceImageEntry &src, std::uint32_t mip) {
     const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
@@ -954,7 +958,26 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
       bytes += std::uint64_t{vt_mip_extent(src.width, level)} *
                vt_mip_extent(src.height, level) * (floats ? 16u : 4u);
     }
-    return bytes;
+    // The LRU owns the finished pyramid. Concurrent decoders also need
+    // expansion or filtering space. Limit that separately so a temporary
+    // float buffer cannot evict a useful tail from the resident cache.
+    const auto pixels = [&](std::uint32_t x, std::uint32_t y) {
+      return std::uint64_t{vt_mip_extent(src.width, x)} * vt_mip_extent(src.height, y);
+    };
+    const auto base_bytes = pixels(first, first) * (floats ? 16u : 4u);
+    std::uint64_t scratch = 0u;
+    if (levels > 1u && src.probed_info.native_mip_count <= 1u) {
+      if (floats) {
+        // Float output levels transfer ownership directly to the pyramid.
+        scratch = pixels(1u, 0u) * 16u;
+      } else {
+        // Mip 1 is streamed in strips. During mip 2 the two float levels
+        // and the half-width horizontal filter buffer can coexist.
+        scratch = pixels(1u, 1u) * 16u;
+        if (levels > 2u) scratch += (pixels(2u, 1u) + pixels(2u, 2u)) * 16u;
+      }
+    }
+    return DecodeFootprint{bytes, std::max(base_bytes * 2u, bytes + scratch)};
   };
   std::vector<SourceRun> cold;
   std::vector<std::size_t> ready;
@@ -993,20 +1016,24 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   std::vector<std::uint32_t> indices, levels;
   std::vector<std::size_t> pending;
   for (std::size_t first = 0; first < cold.size();) {
-    std::uint64_t bytes = 0;
+    std::uint64_t bytes = 0u, working = 0u;
     auto end = first;
+    const auto fits = [&](DecodeFootprint add) {
+      return !limit || (working <= limit && add.working <= limit - working);
+    };
     while (end < cold.size() && end - first < max_sources) {
-      const auto add = cold[end].bytes;
-      if (end != first && bytes + add > batch_limit) break;
-      bytes += add;
+      const auto add = cold[end].size;
+      // A single source larger than the cache must still make progress.
+      if (end != first && (bytes + add.resident > batch_limit || !fits(add))) break;
+      bytes += add.resident;
+      working += add.working;
       ++end;
     }
     // Look ahead only on proven pack misses. Account for the outstanding
     // decode as well as this batch when reserving room for the two.
-    const bool prefetch = end < cold.size() &&
-        (!limit || (bytes < limit && cold[end].bytes <= limit - bytes));
+    const bool prefetch = end < cold.size() && fits(cold[end].size);
     trim_host_decoded_cache(std::span<const std::uint32_t>{},
-                            bytes + (prefetch ? cold[end].bytes : 0u));
+                            bytes + (prefetch ? cold[end].size.resident : 0u));
     if (prefetch) enqueue_bg_decode(cold[end].source, cold[end].first_mip, true);
     indices.clear();
     levels.clear();
@@ -1048,7 +1075,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
             _page_prepack_keys[pid].image, pm.tiles_x, pm.tiles_y)) continue;
     if (!use_prepack && regular_pack_enabled() && _native_pages->reading() &&
         _native_pages->has_record(regular_key(pid), tile_bytes)) continue;
-    if (limit && estimate(src, pm.mip_level) >
+    if (limit && estimate(src, pm.mip_level).working >
                      limit - std::min(limit, _host_decoded_bytes)) continue;
     enqueue_bg_decode(pm.source_index, pm.mip_level, !use_prepack);
     break;
