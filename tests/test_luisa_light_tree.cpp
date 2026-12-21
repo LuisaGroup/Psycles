@@ -781,7 +781,7 @@ int main(int argc, char **argv) {
 
     auto callables = make_light_tree_callables(scene);
     auto samples = device.create_buffer<float4>(sample_count * 2u);
-    auto probabilities = device.create_buffer<float>(emitter_count + 7u);
+    auto probabilities = device.create_buffer<float>(emitter_count + 9u);
     Kernel1D sample_kernel = [=](BufferFloat4 output) noexcept {
         const auto index = dispatch_x();
         const auto random =
@@ -944,6 +944,13 @@ int main(int argc, char **argv) {
                 length(point - expected_point) +
                     length(direction - expected_direction) +
                     abs(distance - expected_distance));
+        }
+        $else {
+            // The middle emitter is on the camera segment. Rounding a
+            // normalized direction by one ulp must preserve its axial limit.
+            const auto z = select(0.99999994f, 1.00000012f, index == emitter_count + 8u);
+            output.write(index, callables.volume_pdf(
+                2u, make_float3(0.f, 0.f, 0.25f), make_float3(0.f, 0.f, z), 3.f, false));
         };
     };
     const ShaderOption test_shader_options{
@@ -954,9 +961,9 @@ int main(int argc, char **argv) {
     auto probability_shader = device.compile(
         probability_kernel, test_shader_options);
     std::vector<float4> sample_results(sample_count * 2u);
-    std::array<float, emitter_count + 7u> pdf_results{};
+    std::array<float, emitter_count + 9u> pdf_results{};
     stream << sample_shader(samples).dispatch(sample_count * 2u)
-           << probability_shader(probabilities).dispatch(emitter_count + 7u)
+           << probability_shader(probabilities).dispatch(emitter_count + 9u)
            << samples.copy_to(sample_results.data())
            << probabilities.copy_to(pdf_results.data())
            << synchronize();
@@ -998,6 +1005,8 @@ int main(int argc, char **argv) {
             pdf_results[emitter_count + 3u],
             pdf_results[emitter_count + 4u],
             2.0e-6f) ||
+        !close(pdf_results[emitter_count + 7u], pdf_results[emitter_count + 4u], 2.0e-6f) ||
+        !close(pdf_results[emitter_count + 8u], pdf_results[emitter_count + 4u], 2.0e-6f) ||
         !close(pdf_results[emitter_count + 5u], 0.0f, 1.0e-7f) ||
         !close(pdf_results[emitter_count + 6u], 0.0f, 1.0e-7f)) {
         std::cerr << "normalization/visibility contract failed on " << backend
@@ -1010,6 +1019,8 @@ int main(int argc, char **argv) {
                   << pdf_results[emitter_count + 3u]
                   << " forward_volume_expected="
                   << pdf_results[emitter_count + 4u]
+                  << " axial_below=" << pdf_results[emitter_count + 7u]
+                  << " axial_above=" << pdf_results[emitter_count + 8u]
                   << " projection_cap_error="
                   << pdf_results[emitter_count + 5u]
                   << " transform_applied_query_error="

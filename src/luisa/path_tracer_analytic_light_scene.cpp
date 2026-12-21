@@ -116,11 +116,15 @@ namespace {
                   .size_v = (light.size_y > 0.0f ? light.size_y : light.size) *
                             axis_y_length,
                   .area = light.type == contract::LightType::area && !light.is_portal
-                      ? make_area_light_parameters(light.spread) : AreaLightParameters{},
+                      ? make_area_light_parameters(light.spread,
+                            light.angular_cone ? 0.5f * light.spot_angle : -1.f,
+                            light.spot_smooth)
+                      : AreaLightParameters{},
                   .spot = light.type == contract::LightType::spot
                       ? make_spot_light_parameters(light.spot_angle, light.spot_smooth,
                             light.size, matrix_axis(light.transform, 0u),
-                            matrix_axis(light.transform, 1u), matrix_axis(light.transform, 2u))
+                            matrix_axis(light.transform, 1u), matrix_axis(light.transform, 2u),
+                            light.angular_cone)
                       : SpotLightParameters{},
                   .angle = light.angle,
                   .flags = flags,

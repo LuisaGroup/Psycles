@@ -313,7 +313,8 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
     measure.orientation.empty = false;
     bool distant = false;
     if (type == contract::LightType::area) {
-        measure.orientation.theta_e = 0.5f * source.spread;
+        measure.orientation.theta_e = 0.5f * (source.angular_cone
+            ? std::min(source.spread, source.spot_angle) : source.spread);
         const auto half_u = multiply(axis_x, 0.5f * light.size_u);
         const auto half_v = multiply(axis_y, 0.5f * light.size_v);
         const std::array corners{

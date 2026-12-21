@@ -329,15 +329,31 @@ smoothstepf(luisa::compute::Float f) noexcept {
     return value;
 }
 
+// The soft range is measured in radians for an angular cone. Normalized
+// emitters retain their on-axis luminance as the cutoff changes.
+[[nodiscard]] inline luisa::compute::Float
+angular_cone_attenuation(luisa::compute::Float cosine,
+                         luisa::compute::Float half_angle,
+                         luisa::compute::Float inv_width) noexcept {
+    using namespace luisa::compute;
+    const auto edge = half_angle - acos(clamp(cosine, -1.f, 1.f));
+    return select(select(0.f, 1.f, edge >= 0.f),
+                  smoothstepf(edge * inv_width), inv_width > 0.f);
+}
+
 [[nodiscard]] inline luisa::compute::Float
 spot_light_attenuation(
     luisa::compute::Float3 local_ray,
     luisa::compute::Expr<SpotLightParameters> spot) noexcept {
     using namespace luisa::compute;
-    const auto f = (local_ray.z - spot.cos_half_spot_angle) * spot.spot_smooth;
-    // Cycles smoothstepf's comparisons also define zero blend behavior;
-    // replacing the reciprocal with safe_divide changes the cone boundary.
-    return smoothstepf(f);
+    Float result;
+    $if (spot.cone_half_angle >= 0.f) {
+        result = angular_cone_attenuation(local_ray.z, spot.cone_half_angle, spot.spot_smooth);
+    } $else {
+        // Cycles smoothstepf's comparisons also define zero blend behavior.
+        result = smoothstepf((local_ray.z - spot.cos_half_spot_angle) * spot.spot_smooth);
+    };
+    return result;
 }
 
 [[nodiscard]] inline luisa::compute::Float2
@@ -564,6 +580,25 @@ sample_disk_geometry(
             conditional_pdf};
 }
 
+// A small rectangle's solid angle is a difference of four angles. The
+// native fast asin can lose enough precision to shift its inverse CDF
+// appreciably even when the PDF happens to be accurate. Reduce to [0, 1/2]
+// and interpolate (asin(x) - x) / x^3 in x^2 on [0, 1/4] at six Chebyshev
+// nodes. The odd form preserves the small-angle limit without cancellation.
+[[nodiscard]] inline luisa::compute::Float
+rectangle_edge_angle(luisa::compute::Float sine) noexcept {
+    using namespace luisa::compute;
+    const auto x = min(abs(sine), 1.0f);
+    const auto reduce = x > 0.5f;
+    const auto z = select(x * x, 0.5f * (1.0f - x), reduce);
+    const auto t = select(x, sqrt(z), reduce);
+    const auto p = 0.1666666567f + z * (0.07500094175f + z *
+        (0.0445994027f + z * (0.03110066243f + z *
+        (0.01714923792f + z * 0.03369084746f))));
+    const auto angle = t + (t * z) * p;
+    return copysign(select(angle, 0.5f * pi - 2.0f * angle, reduce), sine);
+}
+
 [[nodiscard]] inline RectangleSolidAngleContext
 rectangle_solid_angle_context(
     luisa::compute::Float3 reference,
@@ -595,22 +630,10 @@ rectangle_solid_angle_context(
             normalized_edges * normalized_edges +
             z0 * z0);
     const auto internal_angles = make_float4(
-        asin(clamp(
-            -normalized_edges.x * normalized_edges.y,
-            -1.0f,
-            1.0f)),
-        asin(clamp(
-            -normalized_edges.y * normalized_edges.z,
-            -1.0f,
-            1.0f)),
-        asin(clamp(
-            -normalized_edges.z * normalized_edges.w,
-            -1.0f,
-            1.0f)),
-        asin(clamp(
-            -normalized_edges.w * normalized_edges.x,
-            -1.0f,
-            1.0f)));
+        rectangle_edge_angle(-normalized_edges.x * normalized_edges.y),
+        rectangle_edge_angle(-normalized_edges.y * normalized_edges.z),
+        rectangle_edge_angle(-normalized_edges.z * normalized_edges.w),
+        rectangle_edge_angle(-normalized_edges.w * normalized_edges.x));
     const auto solid_angle =
         -(internal_angles.x +
           internal_angles.y +

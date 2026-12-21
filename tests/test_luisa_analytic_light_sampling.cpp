@@ -1,5 +1,6 @@
 #include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/analytic_light_sampling.h>
+#include <psycles/luisa/area_light_sampling.h>
 #include <psycles/luisa/cycles_light.h>
 #include "luisa_light_parameter_constants.h"
 #include "../src/luisa/cylinder_light_geometry.h"
@@ -57,6 +58,80 @@ constexpr std::array point_cases{
                relative_tolerance *
                    std::max(std::abs(expected),
                             std::abs(static_cast<double>(actual)));
+}
+
+[[nodiscard]] bool check_angular_cone(Device &device, Stream &stream, bool fast_math) {
+    // Off-axis samples at 0, 15, 30, 45 and 75 degrees for a 60 degree
+    // half angle. The expected weights come from smoothstep in angle.
+    constexpr std::array expected{1.f, .84375f, .5f, .15625f, 0.f};
+    Kernel1D evaluate = [](BufferFloat4 out) {
+        using psycles::luisa_backend::AreaLightSampleInput;
+        using psycles::luisa_backend::AreaLightSampling;
+        constexpr float pi = 3.14159265358979323846f;
+        const auto i = dispatch_x();
+        const auto theta = select(cast<float>(i), 5.f, i == 4u) * (pi / 12.f);
+        const auto to_light = make_float3(sin(theta), 0.f, cos(theta));
+        const auto soft = light_parameter_constant(make_spot_light_parameters(
+            2.f * pi / 3.f, 1.f, .5f, {1,0,0}, {0,1,0}, {0,0,1}, true));
+        const auto hard = light_parameter_constant(make_spot_light_parameters(
+            2.f * pi / 3.f, 0.f, .5f, {1,0,0}, {0,1,0}, {0,0,1}, true));
+        const auto area = light_parameter_constant(make_area_light_parameters(
+            pi, pi / 3.f, 1.f));
+        AreaLightSampleInput input{
+            .reference = -to_light, .center = make_float3(0.f),
+            .axis_u = make_float3(1.f,0.f,0.f), .axis_v = make_float3(0.f,1.f,0.f),
+            .axis_z = make_float3(0.f,0.f,1.f), .length_u = 2.f, .length_v = 1.f,
+            .spread = area, .ellipse = true, .random = make_float2(.5f),
+            .normalize_power = true};
+        const auto disk = AreaLightSampling{}.from_intersection(input, to_light, 1.f);
+        input.ellipse = false;
+        const auto rectangle = AreaLightSampling{}.from_intersection(input, to_light, 1.f);
+        out.write(i, make_float4(analytic_light::spot_light_attenuation(to_light, soft),
+            analytic_light::spot_light_attenuation(to_light, hard),
+            disk.evaluation_factor * (.5f * pi * pi),
+            rectangle.evaluation_factor * (2.f * pi)));
+    };
+    auto shader = device.compile(evaluate, ShaderOption{.enable_cache = false,
+                                                         .enable_fast_math = fast_math});
+    auto output = device.create_buffer<luisa::float4>(expected.size());
+    std::array<luisa::float4, expected.size()> result{};
+    stream << shader(output).dispatch(static_cast<unsigned>(expected.size()))
+           << output.copy_to(result.data()) << synchronize();
+    for (unsigned i = 0; i < expected.size(); ++i) {
+        const auto &v = result[i];
+        if (!approximately_equal(v.x, expected[i], 5e-4) ||
+            v.y != (i == 4 ? 0.f : 1.f) ||
+            !approximately_equal(v.z, expected[i], 5e-4) ||
+            !approximately_equal(v.w, expected[i], 5e-4)) {
+            std::cerr << "Angular cone " << i << " got " << v.x << " " << v.y
+                      << " " << v.z << " " << v.w << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool check_rectangle_angles(Device &device, Stream &stream) {
+    constexpr auto count = 4097u;
+    Kernel1D evaluate = [](BufferFloat out) {
+        const auto i = dispatch_x();
+        const auto x = cast<float>(i) * (1.f / 2048.f) - 1.f;
+        out.write(i, analytic_light::rectangle_edge_angle(x));
+    };
+    auto shader = device.compile(evaluate, ShaderOption{.enable_cache = false,
+                                                      .enable_fast_math = true});
+    auto output = device.create_buffer<float>(count);
+    std::array<float, count> result{};
+    stream << shader(output).dispatch(count) << output.copy_to(result.data()) << synchronize();
+    for (auto i = 0u; i < count; ++i) {
+        const auto x = double(i) / 2048.0 - 1.0;
+        if (!std::isfinite(result[i]) || std::abs(result[i] - std::asin(x)) > 3.0e-7 ||
+            (i && result[i] < result[i - 1u])) {
+            std::cerr << "Rectangle edge angle at " << x << " got " << result[i] << '\n';
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] bool check_cylinder(Device &device, Stream &stream) {
@@ -142,7 +217,9 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
-    if (!check_cylinder(device, stream)) return EXIT_FAILURE;
+    if (!check_cylinder(device, stream) || !check_angular_cone(device, stream, false) ||
+        !check_angular_cone(device, stream, true) ||
+        !check_rectangle_angles(device, stream)) return EXIT_FAILURE;
     auto input =
         device.create_buffer<luisa::float4>(
             point_cases.size());

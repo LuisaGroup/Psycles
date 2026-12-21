@@ -1505,7 +1505,7 @@ void apply_usd_lux_color_temperature(
     col[2] *= bb[2];
 }
 
-void read_shaping_cone(
+[[nodiscard]] bool read_shaping_cone(
     const UsdSample &sample,
     const pxr::UsdPrim &prim,
     float &half_angle_deg,
@@ -1516,10 +1516,11 @@ void read_shaping_cone(
     half_angle_deg = 90.0f;
     const auto api_angle = shaping.GetShapingConeAngleAttr();
     const auto bare_angle = prim.GetAttribute(kBareAngle);
+    bool authored = false;
     if (api_angle && api_angle.HasAuthoredValue()) {
-        sample.attribute(api_angle, &half_angle_deg);
+        authored = sample.attribute(api_angle, &half_angle_deg);
     } else if (bare_angle && bare_angle.HasAuthoredValue()) {
-        sample.attribute(bare_angle, &half_angle_deg);
+        authored = sample.attribute(bare_angle, &half_angle_deg);
     }
     softness = 0.0f;
     const auto api_soft = shaping.GetShapingConeSoftnessAttr();
@@ -1529,6 +1530,7 @@ void read_shaping_cone(
     } else if (bare_soft && bare_soft.HasAuthoredValue()) {
         sample.attribute(bare_soft, &softness);
     }
+    return authored;
 }
 
 [[nodiscard]] contract::CameraDesc evaluate_usd_camera_desc(
@@ -1715,7 +1717,28 @@ struct RetainedOpenUsdStage {
         (space.meters_per_unit > 0.0f)
             ? (space.meters_per_unit * space.meters_per_unit)
             : 1.0f;
-    if (prim.IsA<pxr::UsdLuxRectLight>()) {
+    const bool is_disk = prim.IsA<pxr::UsdLuxDiskLight>();
+    const bool is_rect = prim.IsA<pxr::UsdLuxRectLight>();
+    const bool is_sphere = prim.IsA<pxr::UsdLuxSphereLight>();
+    if (is_disk || is_rect || is_sphere) {
+        float half_deg = 90.0f;
+        float softness = 0.0f;
+        const bool has_angle = read_shaping_cone(sample, prim, half_deg, softness);
+        // An unshaped sphere emits in all directions. An explicit 90 degree
+        // cone restricts it to the front hemisphere even at zero softness.
+        const bool shaped = is_sphere ? (half_deg <= 90.f && (has_angle || softness > 0.f))
+                                      : (half_deg < 90.f || softness > 0.f);
+        if (shaped && std::isfinite(half_deg) && std::isfinite(softness)) {
+            if (half_deg <= 0.f) {
+                light.power = 0.f;
+            } else {
+                light.angular_cone = true;
+                light.spot_angle = half_deg * (2.f * kPi / 180.f);
+                light.spot_smooth = std::clamp(softness, 0.f, 1.f);
+            }
+        }
+    }
+    if (is_rect) {
         const pxr::UsdLuxRectLight rect(prim);
         float w = 1.0f, h = 1.0f;
         sample.attribute(rect.GetWidthAttr(), &w);
@@ -1727,38 +1750,20 @@ struct RetainedOpenUsdStage {
         }
         light.size = w * lt.scale.x;
         light.size_y = h * lt.scale.y;
-    } else if (prim.IsA<pxr::UsdLuxDiskLight>()) {
+    } else if (is_disk) {
         const pxr::UsdLuxDiskLight disk(prim);
         float r = 0.5f;
         sample.attribute(disk.GetRadiusAttr(), &r);
-        float cone_half_deg = 90.0f;
-        float cone_softness = 0.0f;
-        read_shaping_cone(sample, prim, cone_half_deg, cone_softness);
-        if (std::isfinite(cone_half_deg) && cone_half_deg > 0.0f && cone_half_deg < 89.99f) {
-            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-            const float rx = std::max(r * lt.scale.x, 0.0f);
-            const float ry = std::max(r * lt.scale.y, 0.0f);
-            light.type = contract::LightType::spot;
-            light.is_sphere = false;
-            light.size = std::sqrt(rx * ry);
-            light.spot_angle = 2.0f * cone_half_deg * kDegToRad;
-            light.spot_smooth = std::clamp(cone_softness, 1.0e-4f, 1.0f);
-            if (light.normalize) {
-                light.normalize = false;
-                light.power *= usd_area_norm_scale;
-                light.power /= std::max(kPi * rx * ry, 1.0e-20f);
-            }
-            light.power *= kPi;
-        } else {
-            light.type = contract::LightType::area;
-            light.power *= kPi;
-            if (light.normalize) {
-                light.power *= usd_area_norm_scale;
-            }
-            light.ellipse = true;
-            light.size = 2.0f * r * lt.scale.x;
-            light.size_y = 2.0f * r * lt.scale.y;
+        // The cone restricts the disk's emission. Keep the emitting plane
+        // and its affine radii, including for off-axis and specular hits.
+        light.type = contract::LightType::area;
+        light.power *= kPi;
+        if (light.normalize) {
+            light.power *= usd_area_norm_scale;
         }
+        light.ellipse = true;
+        light.size = 2.0f * r * lt.scale.x;
+        light.size_y = 2.0f * r * lt.scale.y;
     } else if (prim.IsA<pxr::UsdLuxCylinderLight>()) {
         const pxr::UsdLuxCylinderLight cylinder(prim);
         float length = 1.0f, radius = 0.5f;
@@ -1780,7 +1785,7 @@ struct RetainedOpenUsdStage {
             light.power *= usd_area_norm_scale;
         }
         light.is_sphere = false;
-    } else if (prim.IsA<pxr::UsdLuxSphereLight>()) {
+    } else if (is_sphere) {
         const pxr::UsdLuxSphereLight sph(prim);
         float r = 0.5f;
         bool treat_as_point = false;
@@ -1789,20 +1794,10 @@ struct RetainedOpenUsdStage {
         if (treat_as_point) {
             r = 0.0f;
         }
-        float cone_half_deg = 90.0f;
-        float cone_softness = 0.0f;
-        read_shaping_cone(sample, prim, cone_half_deg, cone_softness);
-        constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+
         light.size = std::max(r * lt.scale.x, 0.0f);
-        if (std::isfinite(cone_half_deg) && cone_half_deg > 0.0f && cone_half_deg < 89.99f) {
-            light.type = contract::LightType::spot;
-            light.is_sphere = !treat_as_point && (light.size > 0.0f);
-            light.spot_angle = 2.0f * cone_half_deg * kDegToRad;
-            light.spot_smooth = std::clamp(cone_softness, 1.0e-4f, 1.0f);
-        } else {
-            light.type = contract::LightType::point;
-            light.is_sphere = !treat_as_point && (light.size > 0.0f);
-        }
+        light.type = light.angular_cone ? contract::LightType::spot : contract::LightType::point;
+        light.is_sphere = !treat_as_point && (light.size > 0.0f);
         light.power *= kPi;
         if (light.size > 0.0f) {
             if (light.normalize) {
@@ -1837,6 +1832,7 @@ struct RetainedOpenUsdStage {
            a.spread == b.spread &&
            a.spot_angle == b.spot_angle &&
            a.spot_smooth == b.spot_smooth &&
+           a.angular_cone == b.angular_cone &&
            a.is_sphere == b.is_sphere &&
            a.ellipse == b.ellipse &&
            a.cast_shadow == b.cast_shadow &&

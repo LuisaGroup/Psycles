@@ -669,6 +669,10 @@ struct LightDesc {
     float spread{3.14159265359f};
     float spot_angle{0.78539816339f};
     float spot_smooth{0.15f};
+    // Interpolate over the fraction spot_smooth of the half angle. This
+    // modulates radiance, independently of an area emitter's shape/spread.
+    // Cycles spots use their native cosine-space blend by default.
+    bool angular_cone{};
     float angle{};
     bool normalize{true};
     bool ellipse{};

@@ -1221,6 +1221,24 @@ def Xform "Stage" {
         float shaping:cone:angle = 35
         float shaping:cone:softness = 0.5
     }
+    def RectLight "SoftBox" (prepend apiSchemas = ["ShapingAPI"]) {
+        float inputs:shaping:cone:angle = 45
+        float inputs:shaping:cone:softness = 0
+        float inputs:intensity = 1
+    }
+    def SphereLight "PlainSphere" {
+        float inputs:intensity = 1
+    }
+    def SphereLight "Hemisphere" (prepend apiSchemas = ["ShapingAPI"]) {
+        float inputs:shaping:cone:angle = 90
+        float inputs:intensity = 1
+    }
+    def SphereLight "SpotSphere" (prepend apiSchemas = ["ShapingAPI"]) {
+        float inputs:shaping:cone:angle = 30
+        float inputs:shaping:cone:softness = 1
+        float inputs:radius = 0.2
+        float inputs:intensity = 1
+    }
     def Mesh "A" (prepend apiSchemas = ["MaterialBindingAPI"]) {
         int[] faceVertexCounts = [3]
         int[] faceVertexIndices = [0, 1, 2]
@@ -1256,14 +1274,33 @@ def Xform "Stage" {
     const auto sun_id = session.find_light("/Stage/WarmSun");
     expect(sun_id && snap.lights.at(*sun_id).color.x > snap.lights.at(*sun_id).color.z * 2.0f,
            "UsdLux colorTemperature 3200K must warm light color");
-    // ShapingAPI cone on DiskLight lowers to LightType::spot.
+    // Both legacy attributes and ShapingAPI use angular falloff.
+    // A camera-facing spot would lose the disk's projected area.
     const auto spot_id = session.find_light("/Stage/KeySpot");
     expect(spot_id &&
-               snap.lights.at(*spot_id).type == psycles::contract::LightType::spot &&
-               !snap.lights.at(*spot_id).is_sphere &&
+               snap.lights.at(*spot_id).type == psycles::contract::LightType::area &&
+               snap.lights.at(*spot_id).ellipse && snap.lights.at(*spot_id).normalize &&
+               snap.lights.at(*spot_id).angular_cone &&
                std::abs(snap.lights.at(*spot_id).spot_angle - 70.0f * (3.14159265f / 180.0f)) < 1e-4f &&
                std::abs(snap.lights.at(*spot_id).spot_smooth - 0.5f) < 1e-4f,
-           "DiskLight ShapingAPI cone must lower to non-sphere spot light");
+           "shaped DiskLight must retain the normalized ellipse and angle");
+    const auto rect_id = session.find_light("/Stage/SoftBox");
+    expect(rect_id && snap.lights.at(*rect_id).angular_cone &&
+               snap.lights.at(*rect_id).type == psycles::contract::LightType::area &&
+               !snap.lights.at(*rect_id).ellipse && snap.lights.at(*rect_id).spot_smooth == 0.f,
+           "a rectangular emitter must honor a hard USD cutoff");
+    const auto plain = session.find_light("/Stage/PlainSphere");
+    const auto hemi = session.find_light("/Stage/Hemisphere");
+    expect(plain && hemi && snap.lights.at(*plain).type == psycles::contract::LightType::point &&
+               !snap.lights.at(*plain).angular_cone && snap.lights.at(*hemi).angular_cone &&
+               std::abs(snap.lights.at(*hemi).spot_angle - 3.14159265f) < 1.e-5f &&
+               snap.lights.at(*hemi).spot_smooth == 0.f,
+           "an explicit hemisphere must differ from an unrestricted sphere");
+    const auto sphere_id = session.find_light("/Stage/SpotSphere");
+    expect(sphere_id && snap.lights.at(*sphere_id).angular_cone &&
+               snap.lights.at(*sphere_id).type == psycles::contract::LightType::spot &&
+               snap.lights.at(*sphere_id).is_sphere && snap.lights.at(*sphere_id).spot_smooth == 1.f,
+           "a shaped sphere must retain its finite surface and angular softness");
     // Per-mesh primvars:tint through NodeGraph keeps A and B distinct materials.
     const auto mat_a = snap.geometries.at(snap.instances.at(*session.find_instance("/Stage/A")).geometry).material_slots.at(0);
     const auto mat_b = snap.geometries.at(snap.instances.at(*session.find_instance("/Stage/B")).geometry).material_slots.at(0);

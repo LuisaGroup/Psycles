@@ -28,7 +28,7 @@ namespace sampling = analytic_light_sampling;
           .length_v = light.size_v,
           // Portals have no emitting spread profile. Their proposal uses
           // the authored primitive without spread clamping.
-          .spread = Var<AreaLightParameters>{std::numeric_limits<float>::max(), 0.0f},
+          .spread = Var<AreaLightParameters>{std::numeric_limits<float>::max(), 0.0f, -1.f, 0.f},
           .ellipse = (light.flags & light_flag_ellipse) != 0u,
           .random = std::move(random),
           // Cycles forces portal inverse area independently of lamp power

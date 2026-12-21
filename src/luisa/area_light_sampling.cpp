@@ -402,6 +402,14 @@ clamp_to_spread(
     return result;
 }
 
+// A full hemisphere uses FLT_MAX as the tangent. Its reciprocal is
+// subnormal and can be flushed to zero after a constant-folded comparison.
+// In that case the spread has no effect on sampling or emitted radiance.
+[[nodiscard]] Bool has_limited_spread(const AreaLightSampleInput &input) noexcept {
+    return (input.spread.tan_half_spread < std::numeric_limits<float>::max()) &
+           (input.spread.normalize_spread > 0.0f);
+}
+
 [[nodiscard]] Float
 evaluation_factor(
     const AreaLightSampleInput
@@ -409,8 +417,12 @@ evaluation_factor(
     Float3 direction,
     Float3 normal) noexcept {
     Float value = sampling::inverse_pi * inverse_area(input);
-    $if(input.spread.normalize_spread > 0.0f) {
+    $if (has_limited_spread(input)) {
         value *= sampling::area_spread_attenuation(direction, normal, input.spread);
+    };
+    $if (input.spread.cone_half_angle >= 0.f) {
+        value *= sampling::angular_cone_attenuation(
+            dot(-direction, normal), input.spread.cone_half_angle, input.spread.cone_inv_width);
     };
     return value;
 }
@@ -501,7 +513,7 @@ AreaLightSampling::from_position(
         const auto tangent = input.spread.tan_half_spread;
         auto shape =
             original_shape(input);
-        $if(input.spread.normalize_spread > 0.0f) {
+        $if (has_limited_spread(input)) {
             shape =
                 clamp_to_spread(
                     input,
@@ -648,7 +660,7 @@ AreaLightSampling::from_intersection(
     const auto tangent = input.spread.tan_half_spread;
     auto shape =
         original_shape(input);
-    $if(input.spread.normalize_spread > 0.0f) {
+    $if (has_limited_spread(input)) {
         shape =
             clamp_to_spread(
                 input,

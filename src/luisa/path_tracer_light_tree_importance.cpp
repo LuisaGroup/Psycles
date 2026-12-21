@@ -71,6 +71,25 @@ struct ExactEmitterState {
         denominator != 0.0f);
 }
 
+// Angle subtended by [0, distance] at a point with axial coordinate
+// closest_t and perpendicular distance h. On the axis the finite limit is
+// pi inside the segment, pi/2 at an endpoint and zero outside. Substituting
+// zero for the quotient at h == 0 made a one-ulp direction change jump
+// between pi/2 and pi, breaking forward/reverse light selection reciprocity.
+[[nodiscard]] Float volume_segment_angle(
+    Float closest_t, Float h, Float distance) noexcept {
+    const auto infinite = distance >= ray_infinity;
+    const auto at_start = closest_t == 0.f;
+    const auto at_end = !infinite & (closest_t == distance);
+    const auto inside = (closest_t > 0.f) & (infinite | (closest_t < distance));
+    const auto axial = select(select(0.f, pi, inside), half_pi, at_start | at_end);
+    const auto height = select(h, 1.f, h == 0.f);
+    const auto angle = select(
+        atan2(distance, height - closest_t * ((distance - closest_t) / height)),
+        atan2(closest_t, height) + half_pi, infinite);
+    return select(0.f, select(angle, axial, h == 0.f), distance > 0.f);
+}
+
 [[nodiscard]] Float smooth_unit_interval(Float value) noexcept {
     value = clamp(value, 0.0f, 1.0f);
     return value * value * (3.0f - 2.0f * value);
@@ -276,15 +295,7 @@ template<typename PackedMeasure>
                 emitter_distance = length(
                     centroid - point -
                     normal_or_direction * closest_t);
-                theta_d = select(
-                    atan2(closest_t, emitter_distance) + half_pi,
-                    atan2(
-                        distance,
-                        emitter_distance -
-                            closest_t * safe_divide(
-                                            distance - closest_t,
-                                            emitter_distance)),
-                    distance < ray_infinity);
+                theta_d = volume_segment_angle(closest_t, emitter_distance, distance);
                 point_to_centroid = -compute_v(
                     centroid,
                     point,
@@ -344,15 +355,7 @@ void prepare_volume_query(
     evaluation_point += direction * clamp(closest_t, 0.0f, distance);
     const auto perpendicular_distance = length(
         state.centroid - point - direction * closest_t);
-    state.theta_d = select(
-        atan2(closest_t, perpendicular_distance) + half_pi,
-        atan2(
-            distance,
-            perpendicular_distance -
-                closest_t * safe_divide(
-                                distance - closest_t,
-                                perpendicular_distance)),
-        distance < ray_infinity);
+    state.theta_d = volume_segment_angle(closest_t, perpendicular_distance, distance);
 }
 
 void triangle_parameters(
@@ -563,10 +566,13 @@ void spot_parameters(
             -1.0f,
             1.0f)) -
             acos(clamp(state.cos_theta_u, -1.0f, 1.0f))));
-    const auto cosine_delta =
-        cosine_minimum_outgoing - cos(state.theta_e);
-    const auto blend = cosine_delta * light.spot.spot_smooth;
-    state.energy *= analytic_light_sampling::smoothstepf(blend);
+    $if (light.spot.cone_half_angle >= 0.f) {
+        state.energy *= analytic_light_sampling::angular_cone_attenuation(
+            cosine_minimum_outgoing, state.theta_e, light.spot.spot_smooth);
+    } $else {
+        const auto cosine_delta = cosine_minimum_outgoing - cos(state.theta_e);
+        state.energy *= analytic_light_sampling::smoothstepf(cosine_delta * light.spot.spot_smooth);
+    };
 }
 
 void analytic_parameters(
