@@ -893,6 +893,55 @@ struct UsdSample {
     }
 };
 
+struct MeshUV {
+    pxr::VtArray<pxr::GfVec2f> values;
+    pxr::VtArray<int> indices;
+    pxr::VtArray<int> face_varying_indices;
+    pxr::TfToken interpolation{pxr::UsdGeomTokens->faceVarying};
+};
+
+[[nodiscard]] MeshUV read_mesh_uv(const UsdSample &sample,
+                                  const pxr::UsdGeomPrimvar &pv,
+                                  bool adaptive) {
+    MeshUV uv;
+    if (!pv || !pv.HasValue()) return uv;
+    uv.interpolation = pv.GetInterpolation();
+    if (sample.flattened(pv, &uv.values) && !uv.values.empty()) {
+        // Flattening discards seam identity needed by OpenSubdiv.
+        if (adaptive && uv.interpolation == pxr::UsdGeomTokens->faceVarying && pv.IsIndexed()) {
+            pv.GetIndices(&uv.face_varying_indices, sample.time_for(pv.GetIndicesAttr()));
+        }
+    } else if (sample.primvar(pv, &uv.values) && !uv.values.empty()) {
+        const auto attr = pv.GetIndicesAttr();
+        pv.GetIndices(&uv.indices, sample.time_for(attr ? attr : pv.GetAttr()));
+    }
+    return uv;
+}
+
+// Resolve the same implicit UV set for the pre-subdivision sharing key and
+// the emitted mesh. An unqualified UV lookup can use a unique texCoord2f
+// array even if the DCC didn't name it "st". Never pick arbitrary float2
+// data or depend on primvar enumeration order when several sets coexist.
+[[nodiscard]] MeshUV read_default_mesh_uv(const UsdSample &sample,
+                                          const pxr::UsdGeomPrimvarsAPI &api,
+                                          bool adaptive) {
+    for (const char *name : {"st", "uv", "UVMap"}) {
+        auto uv = read_mesh_uv(sample, api.GetPrimvar(pxr::TfToken(name)), adaptive);
+        if (!uv.values.empty()) return uv;
+    }
+    pxr::UsdGeomPrimvar only;
+    for (const auto &pv : api.GetPrimvars()) {
+        if (pv.GetTypeName() != pxr::SdfValueTypeNames->TexCoord2fArray ||
+            !pv.HasAuthoredValue()) continue;
+        const auto interp = pv.GetInterpolation();
+        if (interp != pxr::UsdGeomTokens->vertex && interp != pxr::UsdGeomTokens->varying &&
+            interp != pxr::UsdGeomTokens->faceVarying) continue;
+        if (only) return {};
+        only = pv;
+    }
+    return read_mesh_uv(sample, only, adaptive);
+}
+
 // Geometry purpose is independent of the material binding purpose. Let
 // OpenUSD resolve inherited opinions on the composed prim, including inside
 // native instances. A child can override purpose, unlike invisible visibility.
@@ -5623,35 +5672,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         const bool has_authored_normals =
             normals_constant || normals_uniform || normals_point || normals_corner;
 
-        // Read optional st UVs.
-        pxr::VtArray<pxr::GfVec2f> src_uvs;
-        pxr::VtArray<int> st_indices;
-        pxr::VtArray<int> authored_st_indices;
-        pxr::TfToken st_interp = pxr::UsdGeomTokens->faceVarying;
-        for (const char *uv_name : {"st", "uv", "UVMap"}) {
-            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken(uv_name));
-                pv && pv.HasValue()) {
-                if (sample.flattened(pv, &src_uvs) &&
-                    !src_uvs.empty()) {
-                    st_interp = pv.GetInterpolation();
-                    if (options.adaptive_subdivision && st_interp == pxr::UsdGeomTokens->faceVarying &&
-                        pv.IsIndexed()) {
-                        pv.GetIndices(&authored_st_indices, sample.time_for(pv.GetIndicesAttr()));
-                    }
-                    st_indices.clear();
-                    break;
-                } else if (sample.primvar(pv, &src_uvs, false) &&
-                           !src_uvs.empty()) {
-                    st_interp = pv.GetInterpolation();
-                    const pxr::UsdTimeCode idx_tc =
-                        pv.GetIndicesAttr()
-                            ? sample.time_for(pv.GetIndicesAttr())
-                            : sample.time_for(pv.GetAttr());
-                    pv.GetIndices(&st_indices, idx_tc);
-                    break;
-                }
-            }
-        }
+        const auto &[src_uvs, st_indices, authored_st_indices, st_interp] =
+            read_default_mesh_uv(sample, pv_api, options.adaptive_subdivision);
         const bool uvs_point =
             !src_uvs.empty() && src_uvs.size() == points.size() &&
             st_indices.empty() &&
@@ -6847,10 +6869,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         pxr::TfToken subdiv_scheme;
         pxr::TfToken normals_interp;
         pxr::VtArray<pxr::GfVec3f> src_normals;
-        pxr::TfToken st_interp;
-        pxr::VtArray<pxr::GfVec2f> src_uvs;
-        pxr::VtArray<int> st_indices;
-        pxr::VtArray<int> authored_st_indices;
+        MeshUV uv;
         bool has_ptex_offsets{false};
         bool has_single_ptex_offset{false};
         int single_ptex_offset{0};
@@ -6906,7 +6925,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             (!a.display || !b.display || *a.display != *b.display)) return false;
         if (a.mat_id != b.mat_id || a.is_left_handed != b.is_left_handed ||
             a.subdiv_scheme != b.subdiv_scheme || a.normals_interp != b.normals_interp ||
-            a.st_interp != b.st_interp || a.has_ptex_offsets != b.has_ptex_offsets ||
+            a.uv.interpolation != b.uv.interpolation || a.has_ptex_offsets != b.has_ptex_offsets ||
             a.has_single_ptex_offset != b.has_single_ptex_offset ||
             a.single_ptex_offset != b.single_ptex_offset ||
             a.interp_boundary != b.interp_boundary ||
@@ -6922,8 +6941,8 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
         if (!vt_eq(a.points, b.points) || !vt_eq(a.counts, b.counts) ||
             !vt_eq(a.indices, b.indices) || !vt_eq(a.src_normals, b.src_normals) ||
-            !vt_eq(a.src_uvs, b.src_uvs) || !vt_eq(a.st_indices, b.st_indices) ||
-            !vt_eq(a.authored_st_indices, b.authored_st_indices) ||
+            !vt_eq(a.uv.values, b.uv.values) || !vt_eq(a.uv.indices, b.uv.indices) ||
+            !vt_eq(a.uv.face_varying_indices, b.uv.face_varying_indices) ||
             !vt_eq(a.ptex_offsets, b.ptex_offsets) ||
             !vt_eq(a.crease_indices, b.crease_indices) ||
             !vt_eq(a.crease_lengths, b.crease_lengths) ||
@@ -6953,7 +6972,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         mix(k.subdiv_scheme.Hash());
         if (k.policy.uniform_level) mix(1u + static_cast<unsigned>(*k.policy.uniform_level));
         mix(k.src_normals.size());
-        mix(k.src_uvs.size());
+        mix(k.uv.values.size());
         mix(static_cast<std::uint64_t>(k.single_ptex_offset));
         mix(static_cast<std::uint64_t>(k.has_authored_creases_or_corners));
         mix(k.subset_bindings.size());
@@ -7029,32 +7048,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             !key.src_normals.empty()) {
             key.normals_interp = mesh_schema.GetNormalsInterpolation();
         }
-        key.st_interp = pxr::UsdGeomTokens->faceVarying;
-        for (const char *uv_name : {"st", "uv", "UVMap"}) {
-            if (const auto pv = pv_api.GetPrimvar(pxr::TfToken(uv_name));
-                pv && pv.HasValue()) {
-                if (sample.flattened(pv, &key.src_uvs) && !key.src_uvs.empty()) {
-                    key.st_interp = pv.GetInterpolation();
-                    if (options.adaptive_subdivision &&
-                        key.st_interp == pxr::UsdGeomTokens->faceVarying &&
-                        pv.IsIndexed()) {
-                        pv.GetIndices(&key.authored_st_indices,
-                                      sample.time_for(pv.GetIndicesAttr()));
-                    }
-                    key.st_indices.clear();
-                    break;
-                } else if (sample.primvar(pv, &key.src_uvs, false) &&
-                           !key.src_uvs.empty()) {
-                    key.st_interp = pv.GetInterpolation();
-                    const pxr::UsdTimeCode idx_tc =
-                        pv.GetIndicesAttr()
-                            ? sample.time_for(pv.GetIndicesAttr())
-                            : sample.time_for(pv.GetAttr());
-                    pv.GetIndices(&key.st_indices, idx_tc);
-                    break;
-                }
-            }
-        }
+        key.uv = read_default_mesh_uv(sample, pv_api, options.adaptive_subdivision);
         if (key.subdiv_scheme == pxr::UsdGeomTokens->catmullClark) {
             key.interp_boundary = pxr::UsdGeomTokens->edgeAndCorner;
             sample.attribute(mesh_schema.GetInterpolateBoundaryAttr(), &key.interp_boundary);

@@ -3099,6 +3099,59 @@ def Xform "Stage" {
 }
 
 
+void check_default_mesh_uv(const std::filesystem::path &dir) {
+    const auto path = dir / "default_mesh_uv.usda";
+    {
+        std::ofstream file(path);
+        file << "#usda 1.0\n(defaultPrim = \"Stage\")\ndef Xform \"Stage\" {\n    def Camera \"Eye\" {}\n";
+        for (int i = 0; i < 6; ++i) {
+            file << "    def Mesh \"Card" << i << "\" {\n"
+                 << R"usda(        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0,0,0), (1,0,0), (1,1,0), (0,1,0)]
+        float2[] primvars:flow = [(4,0), (5,0), (5,1), (4,1)] (interpolation = "vertex")
+)usda";
+            if (i != 5) {
+                const char *name = i == 2 ? "atlas" : "map1";
+                file << "        texCoord2f[] primvars:" << name
+                     << " = [(0,0), (1,0), (1,1), (0,1)] (interpolation = \""
+                     << (i == 2 ? "vertex" : "faceVarying") << "\")\n"
+                     << "        int[] primvars:" << name << ":indices = "
+                     << (i == 1 ? "[0, 1, 2, 3]\n" : "[2, 3, 0, 1]\n");
+            }
+            if (i == 3 || i == 4) {
+                file << "        texCoord2f[] primvars:" << (i == 3 ? "st" : "other")
+                     << " = [(2,0), (3,0), (3,1), (2,1)] (interpolation = \"vertex\")\n";
+            }
+            file << "    }\n";
+        }
+        file << "}\n";
+    }
+    UsdLoadOptions opts;
+    opts.merge_static_meshes = false;
+    opts.share_identical_meshes = true;
+    UsdSceneSession session;
+    expect(session.load_usd_file(path, opts).ok, "failed to import default UV sets");
+    for (int i = 0; i < 6; ++i) {
+        const auto id = session.find_instance("/Stage/Card" + std::to_string(i));
+        expect(id.has_value(), "missing UV test mesh");
+        const auto &scene = session.snapshot();
+        const auto &mesh = scene.geometries.at(scene.instances.at(*id).geometry);
+        const auto &uv = mesh.uv.values;
+        if (i >= 4) {
+            expect(uv.empty(), "ambiguous or non-texture primvar became a default UV set");
+        } else {
+            const float u = i == 3 ? 2.f : (i == 1 ? 0.f : 1.f);
+            const float v = i == 3 || i == 1 ? 0.f : 1.f;
+            expect(uv.size() == (i < 2 ? 6u : 4u) && uv[0].x == u && uv[0].y == v &&
+                       mesh.uv_layers.at("st").values.size() == uv.size(),
+                   "lost indexed UVs, st precedence or distinct UVs on shared meshes");
+        }
+    }
+    std::cout << "[PASS] default_mesh_uv\n";
+}
+
 void check_share_identical_meshes(const std::filesystem::path &dir) {
     // 1. Unmerged static meshes: Card0 authors ptexFaceOffset = 17, whereas
     // Card1..Card7 omit it, yielding 2 distinct payloads across 8 placements.
@@ -3908,6 +3961,7 @@ def Xform "Root" {
 #endif
 
         check_stage_selection(tmp_dir);
+        check_default_mesh_uv(tmp_dir);
         check_share_identical_meshes(tmp_dir);
         check_render_purposes(tmp_dir);
         check_cylinder_light(tmp_dir);
