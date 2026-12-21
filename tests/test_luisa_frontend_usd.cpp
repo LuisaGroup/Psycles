@@ -21,6 +21,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <utility>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -1566,6 +1568,68 @@ def Xform "Stage" {
     std::cout << "[PASS] USD pre-subdiv cage deduplication and strict fallback checks\n";
 }
 
+void check_authored_uniform_iterations(const std::filesystem::path &dir) {
+    const auto path = dir / "authored_uniform_iterations.usda";
+    {
+        std::ofstream f(path);
+        f << R"(#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+)
+def Xform "World" {
+    def Camera "Eye" {
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Inherited" {
+        int primvars:arnold:subdiv_iterations = 2
+        def Mesh "Fine" {
+            uniform token subdivisionScheme = "catmullClark"
+            token primvars:arnold:subdiv_type = "catclark"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0,1,2,3]
+            point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        }
+        def Mesh "Coarse" {
+            uniform token subdivisionScheme = "catmullClark"
+            uchar primvars:arnold:subdiv_iterations = 1
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0,1,2,3]
+            point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        }
+        def Mesh "Poly" {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0,1,2,3]
+            point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        }
+    }
+}
+)";
+    }
+    const auto check = [&](int level, bool merge, std::size_t count) {
+        UsdSceneSession session;
+        UsdLoadOptions opts;
+        opts.subdiv_level = level;
+        opts.merge_static_meshes = merge;
+        opts.share_identical_meshes = true;
+        const auto load = session.load_usd_file(path, opts);
+        expect(load.ok && load.stats.emitted_instances != 0u, "iteration fixture failed to load");
+        std::size_t tris = 0;
+        for (const auto &[id, instance] : session.snapshot().instances) {
+            tris += session.snapshot().geometries.at(instance.geometry).triangles.size();
+        }
+        expect(tris == count, "iteration, scheme, merge or explicit override mismatch");
+    };
+    for (const auto merge : {false, true}) {
+        check(-1, merge, 32u + 8u + 2u);
+        check(0, merge, 6u);
+        check(1, merge, 8u + 8u + 2u);
+    }
+    std::cout << "[PASS] authored uniform subdivision iterations\n";
+}
+
 void check_pi_two_tier_dedup_and_lod(const std::filesystem::path &dir) {
     // 1. Two prototypes with identical child cage mesh deduplicate into 1 GeometryId.
     const auto dedup_path = dir / "pi_two_tier_dedup.usda";
@@ -1628,6 +1692,29 @@ def Xform "World" {
                    res.stats.emitted_geometries == 1u &&
                    res.stats.emitted_instances == 2u,
                "two disjoint PI prototypes with identical child cage must share 1 GeometryId");
+    }
+
+    // The shared cage cannot be reused across different authored prototype levels.
+    {
+        std::ifstream f(dedup_path);
+        std::string text{std::istreambuf_iterator<char>{f}, std::istreambuf_iterator<char>{}};
+        for (const auto &[name, level] : {std::pair{"CubeA", "1"}, std::pair{"CubeB", "2"}}) {
+            text.insert(text.find("uniform token subdivisionScheme", text.find(name)),
+                        std::string{"uchar primvars:arnold:subdiv_iterations = "} + level + "\n");
+        }
+        const auto authored = dir / "pi_authored_iterations.usda";
+        std::ofstream{authored} << text;
+        UsdSceneSession sess;
+        UsdLoadOptions opts;
+        opts.include_point_instancers = true;
+        opts.merge_static_meshes = false;
+        opts.share_identical_meshes = true;
+        opts.subdiv_level = -1;
+        const auto result = sess.load_usd_file(authored, opts);
+        expect(result.ok && result.stats.emitted_geometries == 2u &&
+                   result.stats.emitted_instances == 2u &&
+                   result.stats.emitted_triangles == 48u + 192u,
+               "PI prototypes with different iteration counts shared the same LOD");
     }
 
     // 2. Camera-based uniform Catmull-Clark LOD subdivides near PI higher than far PI.
@@ -3668,6 +3755,7 @@ def Xform "Root" {
         check_dome_basis(tmp_dir);
         check_nodegraph_lux_and_dof(tmp_dir);
         check_strict_and_pre_subdiv(tmp_dir);
+        check_authored_uniform_iterations(tmp_dir);
         check_pi_two_tier_dedup_and_lod(tmp_dir);
         check_camera_visibility_and_ptex_cli(tmp_dir, argv[0]);
         check_usd_same_scene_animation(tmp_dir, device, backend);

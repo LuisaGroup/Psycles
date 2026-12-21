@@ -4180,6 +4180,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     struct SubdivisionPolicy {
         bool adaptive_outside{};
         int minimum_level{};
+        std::optional<int> uniform_level;
         bool valid{true};
     };
     struct SharedSurface {
@@ -4187,10 +4188,41 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         SubdivisionPolicy policy;
     };
     std::unordered_map<std::string, SharedSurface> subdivision_instances;
+    // An authored uniform iteration count takes precedence over the size
+    // heuristic only in auto mode. Never opt a polygonal cage into subdivision.
+    const auto authored_uniform_level = [&](const pxr::UsdPrim &p) -> std::optional<int> {
+        if (options.subdiv_level >= 0 || options.flat_cage || options.adaptive_subdivision) {
+            return std::nullopt;
+        }
+        static const pxr::TfToken iterations{"arnold:subdiv_iterations"};
+        static const pxr::TfToken type{"arnold:subdiv_type"};
+        const pxr::UsdGeomPrimvarsAPI api{p};
+        const auto attr = [&](const pxr::TfToken &name) {
+            const auto pv = api.FindPrimvarWithInheritance(name);
+            return pv && pv.GetInterpolation() == pxr::UsdGeomTokens->constant &&
+                           !pv.IsIndexed() ? pv.GetAttr() : pxr::UsdAttribute{};
+        };
+        const auto count = attr(iterations);
+        pxr::VtValue value;
+        if (!count || !sample.attribute(count, &value)) return std::nullopt;
+        int level = -1;
+        if (value.IsHolding<unsigned char>()) level = value.UncheckedGet<unsigned char>();
+        if (value.IsHolding<int>()) level = value.UncheckedGet<int>();
+        if (level < 0 || level > 4) return std::nullopt;
+        if (const auto scheme = attr(type)) {
+            pxr::TfToken mode;
+            if (sample.attribute(scheme, &mode)) {
+                if (mode == pxr::UsdGeomTokens->none) return 0;
+                if (mode != pxr::TfToken{"catclark"}) return std::nullopt;
+            }
+        }
+        return level;
+    };
     // Constant primvars may be set on the mesh or inherited from an asset
     // or instance root. Read each opinion at the chosen USD time.
     const auto subdivision_policy = [&](const pxr::UsdPrim &p) {
         SubdivisionPolicy result{options.adaptive_offscreen};
+        result.uniform_level = authored_uniform_level(p);
         const pxr::UsdGeomPrimvarsAPI api{p};
         static const pxr::TfToken outside{"psycles:subdivision:offscreen"};
         static const pxr::TfToken minimum{"psycles:subdivision:minLevel"};
@@ -5501,9 +5533,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         int eff_subdiv_level = 0;
         if (is_catmull_clark) {
             if (forced_uniform_subdiv_level.has_value()) {
-                eff_subdiv_level = std::clamp(*forced_uniform_subdiv_level, 0, 3);
+                eff_subdiv_level = std::clamp(*forced_uniform_subdiv_level, 0, 4);
             } else if (options.subdiv_level >= 0) {
                 eff_subdiv_level = std::clamp(options.subdiv_level, 0, 3);
+            } else if (const auto level = authored_uniform_level(mesh_prim.GetPrim())) {
+                eff_subdiv_level = *level;
             } else if (n_faces <= kMaxSubdivCageFaces &&
                        (!is_pi_prototype || mesh_has_disp)) {
                 const float world_diag_m = compute_world_bbox_diag();
@@ -6664,6 +6698,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             a.policy.valid != b.policy.valid ||
             a.policy.adaptive_outside != b.policy.adaptive_outside ||
             a.policy.minimum_level != b.policy.minimum_level ||
+            a.policy.uniform_level != b.policy.uniform_level ||
             a.has_authored_creases_or_corners != b.has_authored_creases_or_corners ||
             a.subset_bindings.size() != b.subset_bindings.size()) {
             return false;
@@ -6699,6 +6734,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         mix(k.mat_id.value);
         mix(static_cast<std::uint64_t>(k.is_left_handed));
         mix(k.subdiv_scheme.Hash());
+        if (k.policy.uniform_level) mix(1u + static_cast<unsigned>(*k.policy.uniform_level));
         mix(k.src_normals.size());
         mix(k.src_uvs.size());
         mix(static_cast<std::uint64_t>(k.single_ptex_offset));
@@ -8463,9 +8499,11 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             for (std::size_t mi = 0u; mi < scan.meshes.size(); ++mi) {
                 const auto &cm = scan.meshes[mi];
                 int lv = 0;
-                if (cm.is_catmull_clark && !options.flat_cage && cm.n_faces <= 100000ull) {
+                if (cm.is_catmull_clark && !options.flat_cage) {
                     if (options.subdiv_level >= 0) {
                         lv = std::clamp(options.subdiv_level, 0, 3);
+                    } else if (cm.raw_cage.policy.uniform_level) {
+                        lv = *cm.raw_cage.policy.uniform_level;
                     } else if (rep_world_gf.has_value()) {
                         lv = resolve_pi_child_uniform_subdiv(cm, *rep_world_gf);
                     }
