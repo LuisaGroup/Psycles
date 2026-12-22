@@ -785,9 +785,64 @@ int main(int argc, char **argv) {
         check(1.5f, .3f, 0.f);
         node.inputs["coat_weight"].value = 1.f;
         node.inputs["coat_ior"].value = 1.8f;
+        node.inputs["coat_roughness_anisotropy"].value = .7f;
+        node.inputs["geometry_coat_tangent"].value = Vec3f{0.f, 0.f, 1.f};
+        node.inputs["geometry_tangent"].value = Vec3f{1.f, 0.f, 0.f};
+        node.inputs["geometry_coat_normal"].value = Vec3f{0.f, 1.f, 0.f};
         node.inputs["coat_roughness"].value = .4f;
         node.inputs["thin_film_weight"].value = 1.f;
         check(1.8f / 1.5f, std::pow(.0081f + 2.f * .0256f, .25f), 2000.f);
+        const auto coat = usd_fe.lower(net);
+        expect(coat.ok(), "OpenPBR anisotropic coat failed to lower");
+        const auto &inputs = coat.material->shader.nodes().front().inputs;
+        expect(std::get<float>(inputs.at("CoatAnisotropic").value->value) == .7f &&
+                   inputs.at("CoatTangent").source && inputs.at("Tangent").source &&
+                   inputs.at("CoatTangent").source->node != inputs.at("Tangent").source->node,
+               "coat anisotropy and its independent tangent must reach the BSDF");
+        const auto check_axis = [&](const auto &lowered, float y, float z) {
+            const auto &graph = lowered.material->shader;
+            const auto &bsdf = graph.nodes().front().inputs;
+            expect(bsdf.at("CoatNormal").source && bsdf.at("CoatTangent").source,
+                   "OpenPBR coat frame missing");
+            const auto *axis = graph.find(bsdf.at("CoatTangent").source->node);
+            expect(axis && std::get<float>(axis->inputs.at("Y").value->value) == y &&
+                       std::get<float>(axis->inputs.at("Z").value->value) == z,
+                   "OpenPBR world tangent must use the USD stage up axis");
+        };
+        check_axis(coat, -1.f, 0.f);
+        const auto z_up = usd_fe.lower(net, {}, UsdMaterialLowerOptions{.stage_y_up = false});
+        expect(z_up.ok(), "Z-up OpenPBR coat failed to lower");
+        check_axis(z_up, 0.f, 1.f);
+        node.inputs.erase("geometry_tangent");
+        node.inputs.erase("geometry_coat_tangent");
+        node.inputs["specular_roughness_anisotropy"].value = .4f;
+        const auto implicit = usd_fe.lower(net);
+        expect(implicit.ok(), "OpenPBR default tangents failed to lower");
+        const auto &g = implicit.material->shader;
+        const auto &sockets = g.nodes().front().inputs;
+        const auto &base_axis = sockets.at("Tangent").source;
+        const auto &coat_axis = sockets.at("CoatTangent").source;
+        expect(base_axis && coat_axis && base_axis->node == coat_axis->node,
+               "implicit MaterialX tangents must share Tworld");
+        const auto *world = g.find(base_axis->node);
+        expect(world && world->type == node_type::vector_transform &&
+                   std::get<std::string>(world->properties.at("Type").value) == "VECTOR" &&
+                   std::get<std::string>(world->properties.at("Convert From").value) == "OBJECT" &&
+                   std::get<std::string>(world->properties.at("Convert To").value) == "WORLD" &&
+                   world->inputs.at("Vector").source,
+               "Tworld needs the forward transform under non-uniform instance scale");
+        const auto *uv0 = g.find(world->inputs.at("Vector").source->node);
+        expect(uv0 && uv0->type == node_type::attribute &&
+                   std::get<std::string>(uv0->properties.at("Attribute").value) == "tangent",
+               "implicit MaterialX tangents must follow UV set 0");
+        node.inputs["specular_roughness_anisotropy"].value = 0.f;
+        node.inputs["coat_roughness_anisotropy"].value = 0.f;
+        const auto isotropic = usd_fe.lower(net);
+        expect(isotropic.ok(), "isotropic OpenPBR failed to lower");
+        for (const auto &n : isotropic.material->shader.nodes()) {
+            expect(n.type != node_type::attribute && n.type != node_type::tangent,
+                   "isotropic BSDF requested an unused UV tangent");
+        }
         std::cout << "[PASS] OpenPBR weighted dielectric, coat and film defaults\n";
     }
 

@@ -9,6 +9,7 @@
 #include "cycles_svm_sheen.h"
 #include "cycles_svm_simple_closure.h"
 
+#include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/native_vector_math.h>
@@ -27,6 +28,25 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
 namespace {
+
+struct AnisotropicLobeParams {
+  Expr<float> alpha_x;
+  Expr<float> alpha_y;
+  Expr<float3> tangent;
+};
+
+// OpenPBR maintains the RMS of the two widths. At the line limit a
+// zero minor axis would make the product test collapse the broad axis
+// into a delta as well. Use the GGX isotropic singular width as the
+// minimum resolvable width, preserving the RMS and true mirror limit.
+[[nodiscard]] auto open_pbr_widths(Expr<float> alpha, Expr<float> anisotropy) noexcept {
+  const auto q = 1.0f - anisotropy;
+  const auto sum_squares = 2.0f * alpha * alpha;
+  const auto ax = sqrt(sum_squares / (1.0f + q * q));
+  const auto min_axis = std::sqrt(cycles_closure::microfacet_singular_alpha_product);
+  const auto ay = max(q * ax, min(alpha, min_axis));
+  return make_float2(sqrt(sum_squares - ay * ay), ay);
+}
 
 [[nodiscard]] Float3 rotate_around_axis_turns(
     Expr<luisa::float3> point, Expr<luisa::float3> axis,
@@ -359,6 +379,7 @@ void emission_setup(ShaderData &shader_data,
 
 void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                           Stack &stack, Expr<float> mix_weight,
+                          Expr<std::uint32_t> closure_options,
                           bool evaluate_bsdf, bool subsurface_enabled,
                           ShaderData &shader_data,
                           const PathState &path_state,
@@ -560,9 +581,31 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         }
 
         $if(reflective_caustics) {
+          const auto coat = [&]() noexcept -> AnisotropicLobeParams {
+            const auto alpha = clamp(square(coat_roughness), 0.0f, 1.0f);
+            if (!usage.has_principled(ClosureUsage::principled_coat_anisotropic)) {
+              return {alpha, alpha, make_float3(0.0f)};
+            }
+            using Data = SVMNodePrincipledBsdfData;
+            Float2 axes = make_float2(alpha);
+            Float3 tangent = make_float3(0.0f);
+            $if(cursor.byte(closure_options, Data::coat_options_byte) == 1u) {
+              const auto amount = stack_load_float_default(
+                  stack, cursor.byte(closure_options, Data::coat_anisotropy_byte), 0.0f);
+              $if(amount > 0.0f) {
+                const auto t = stack_load_float3_default(
+                    stack, cursor.byte(closure_options, Data::coat_tangent_byte),
+                    make_float3(0.0f));
+                tangent = cycles_sample_mapping::make_orthonormals_safe_tangent(
+                    valid_coat_normal, t).tangent;
+                axes = open_pbr_widths(alpha, min(amount, 1.0f));
+              };
+            };
+            return {axes.x, axes.y, tangent};
+          }();
           const auto layer_albedo = principled_coat_setup(
-               kernel_globals, shader_data, path_state, coat_weight * weight,
-              valid_coat_normal, coat_roughness, coat_ior);
+              kernel_globals, shader_data, path_state, coat_weight * weight,
+              valid_coat_normal, coat.tangent, coat.alpha_x, coat.alpha_y, coat_ior);
           weight = closure_layering_weight(layer_albedo, weight);
         };
 
@@ -692,11 +735,6 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
 
       // Isotropic materials keep alpha/tangent in SSA registers instead of
       // extending mutable Var live ranges across every BSDF lobe.
-      struct AnisotropicLobeParams {
-        Expr<float> alpha_x;
-        Expr<float> alpha_y;
-        Expr<float3> tangent;
-      };
       const auto aniso = [&]() noexcept -> AnisotropicLobeParams {
         if (!has_anisotropic) {
           return {base_alpha, base_alpha, make_float3(0.0f)};
@@ -719,12 +757,9 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               tan = cycles_sample_mapping::make_orthonormals_safe_tangent(
                         valid_reflection_normal, tan).tangent;
               $if((flags & unsigned(Data::open_pbr_anisotropy)) != 0u) {
-                // OpenPBR base NDF uses a constant RMS alpha, unlike
-                // Principled's constant product. The line distribution
-                // at a=1 needs a positive width for a 2D GGX density.
-                const auto q = 1.0f - anisotropic;
-                ax = base_alpha * sqrt(2.0f / (1.0f + q * q));
-                ay = max(q, 1.e-6f) * ax;
+                const auto axes = open_pbr_widths(base_alpha, anisotropic);
+                ax = axes.x;
+                ay = axes.y;
               };
             };
           }
@@ -802,7 +837,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               principled_thin_wall_setup(
                   kernel_globals, shader_data, path_state,
                   transmission_weight * weight, valid_reflection_normal,
-                  base_alpha, ior, reflective_caustics,
+                  glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
                   refractive_caustics, specular.f0_tint,
                   specular.reflectance_scale, sheet_tint,
                   thin_film_thickness, thin_film_ior);
@@ -811,7 +846,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 principled_thin_wall_setup(
                     kernel_globals, shader_data, path_state,
                     transmission_weight * weight, valid_reflection_normal,
-                    base_alpha, ior, reflective_caustics,
+                    glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
                     refractive_caustics, specular.f0_tint,
                     specular.reflectance_scale, sheet_tint,
                     thin_film_thickness, thin_film_ior);

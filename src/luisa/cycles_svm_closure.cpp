@@ -1575,7 +1575,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     switch (static_cast<ClosureType>(ct)) {
       case CLOSURE_BSDF_PRINCIPLED_ID:
         node_principled_bsdf(
-            kernel_globals, cursor, stack, mix_weight, true,
+            kernel_globals, cursor, stack, mix_weight, packed, true,
             (kernel_features & kernel_feature_subsurface) != 0u, shader_data,
             path_state, transition);
         return;
@@ -1701,7 +1701,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         if (usage.has_bsdf_node(CLOSURE_BSDF_PRINCIPLED_ID)) {
           PSYCLES_SVM_CASE(CLOSURE_BSDF_PRINCIPLED_ID) {
             node_principled_bsdf(
-                kernel_globals, cursor, stack, mix_weight, true,
+                kernel_globals, cursor, stack, mix_weight, packed, true,
                 (kernel_features & kernel_feature_subsurface) != 0u,
                 shader_data, path_state, transition);
           };
@@ -1804,11 +1804,11 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         return;
       }
       if (unit_mix_weight) {
-        node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, false,
+        node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, packed, false,
                              false, shader_data, path_state, transition);
       } else {
         $if(mix_weight != 0.0f) {
-          node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, false,
+          node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, packed, false,
                                false, shader_data, path_state, transition);
         }
         $else {
@@ -1832,7 +1832,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       // Cycles evaluates Principled emission with num_closure_left == 0.
       // Sheen/coat still use local BSDF values for layer attenuation, but
       // neither their evaluation nor transparency requires a closure array.
-      node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, false,
+      node_principled_bsdf(kernel_globals, cursor, stack, mix_weight, packed, false,
                            false, shader_data, path_state, transition);
     };
     return;
@@ -1981,7 +1981,7 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
         (trans_bits && is_const_float_at_most(*trans_bits, 0.0f));
     if (!thin_wall_inactive) {
       node_principled_bsdf(
-          kernel_globals, cursor, stack, mix_weight, true,
+          kernel_globals, cursor, stack, mix_weight, packed, true,
           (kernel_features & kernel_feature_subsurface) != 0u, shader_data,
           path_state, transition);
       return;

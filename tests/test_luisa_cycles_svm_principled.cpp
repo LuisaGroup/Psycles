@@ -401,7 +401,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
           svm_detail::Cursor cursor{words, payload, 0u};
           const svm_detail::EvaluationTransition transition{nullptr};
           svm_detail::node_principled_bsdf(
-              kernel_globals, cursor, stack, 1.0f, true, true, shader_data,
+              kernel_globals, cursor, stack, 1.0f, 0u, true, true, shader_data,
               path_state, transition);
 
           // Production DirectJit GGX microfacet + diffuse eval/sample on the

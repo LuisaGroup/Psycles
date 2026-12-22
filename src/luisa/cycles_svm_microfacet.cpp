@@ -884,7 +884,8 @@ Float3 principled_specular_setup(
 Float3 principled_coat_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     const PathState &path_state, Expr<luisa::float3> input_weight,
-    Expr<luisa::float3> normal, Expr<float> roughness,
+    Expr<luisa::float3> normal, Expr<luisa::float3> tangent,
+    Expr<float> alpha_x, Expr<float> alpha_y,
     Expr<float> ior) noexcept {
     const Float3 weight = max(input_weight, make_float3(0.0f));
     const Float sample_weight = abs(average(weight));
@@ -904,15 +905,14 @@ Float3 principled_coat_setup(
 
     Float3 layer_albedo = make_float3(0.0f);
     $if (setup_active) {
-        const auto alpha = clamp(square(roughness), 0.0f, 1.0f);
         MicrofacetParam microfacet{
-            .alpha_x = alpha,
-            .alpha_y = alpha,
+            .alpha_x = alpha_x,
+            .alpha_y = alpha_y,
             .ior = ior,
             .energy_scale = 1.0f,
             .fresnel_type =
                 static_cast<std::uint32_t>(MicrofacetFresnel::dielectric),
-            .T = make_float3(0.0f)};
+            .T = tangent};
         const auto albedo = dielectric_reflection_albedo(
             kernel_globals, shader_data.wi, normal, microfacet);
         Float3 adjusted_weight = weight;
@@ -1109,7 +1109,8 @@ void principled_transmission_setup(
 void principled_thin_wall_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     const PathState &path_state, Expr<luisa::float3> weight,
-    Expr<luisa::float3> normal, Expr<float> alpha, Expr<float> ior,
+    Expr<luisa::float3> normal, Expr<luisa::float3> tangent,
+    Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
     Expr<luisa::float3> specular_tint, Expr<luisa::float3> reflectance_scale,
     Expr<luisa::float3> transmission_tint,
@@ -1129,13 +1130,13 @@ void principled_thin_wall_setup(
                 normal);
             $if(allocated.valid) {
                 MicrofacetParam microfacet{
-                    .alpha_x = clamp(alpha, 0.0f, 1.0f),
-                    .alpha_y = clamp(alpha, 0.0f, 1.0f),
+                    .alpha_x = clamp(alpha_x, 0.0f, 1.0f),
+                    .alpha_y = clamp(alpha_y, 0.0f, 1.0f),
                     .ior = 1.0f,
                     .energy_scale = 1.0f,
                     .fresnel_type =
                         static_cast<std::uint32_t>(MicrofacetFresnel::none),
-                    .T = make_float3(0.0f)};
+                    .T = tangent};
                 preserve_multi_ggx_reflection_energy(
                     kernel_globals, pool, allocated, shader_data.wi, normal,
                     microfacet, specular_tint);
@@ -1154,13 +1155,16 @@ void principled_thin_wall_setup(
     // for non-camera rays, including shadow TinyStorage with no closures.
     $if(any(fresnel.transmittance != make_float3(0.0f))) {
         const auto ior_squared = square(ior);
-        const auto transmission_alpha =
-            clamp(alpha * sqrt(3.4f * (ior - 1.0f) * square(ior - 0.5f) /
-                               (ior_squared * ior)),
-                  0.0f, 1.0f);
+        // Apply the same thin-sheet roughening to both axes. Reflecting
+        // the incoming direction across the sheet preserves the tangent.
+        const auto scale = sqrt(3.4f * (ior - 1.0f) * square(ior - 0.5f) /
+                                (ior_squared * ior));
+        const auto transmission_alpha_x = clamp(alpha_x * scale, 0.0f, 1.0f);
+        const auto transmission_alpha_y = clamp(alpha_y * scale, 0.0f, 1.0f);
+        const auto area = transmission_alpha_x * transmission_alpha_y;
         const auto non_camera =
             (path_state.visibility & path_ray_visibility_camera) == 0u;
-        const auto almost_specular = square(transmission_alpha) <= 2.0e-10f;
+        const auto almost_specular = area <= 2.0e-10f;
         $if(non_camera & almost_specular) {
             transparent_setup(shader_data, path_state,
                               fresnel.transmittance * weight);
@@ -1176,13 +1180,13 @@ void principled_thin_wall_setup(
                     transmission_normal);
                 $if(allocated.valid) {
                     MicrofacetParam microfacet{
-                        .alpha_x = transmission_alpha,
-                        .alpha_y = transmission_alpha,
+                        .alpha_x = transmission_alpha_x,
+                        .alpha_y = transmission_alpha_y,
                         .ior = 1.0f,
                         .energy_scale = 1.0f,
                         .fresnel_type =
                             static_cast<std::uint32_t>(MicrofacetFresnel::none),
-                        .T = make_float3(0.0f)};
+                        .T = tangent};
                     preserve_multi_ggx_reflection_energy(
                         kernel_globals, pool, allocated,
                         reflect_direction(shader_data.wi, normal),
@@ -1191,7 +1195,7 @@ void principled_thin_wall_setup(
 
                     UInt flags =
                         shader_data_bsdf | shader_data_bsdf_has_transmission;
-                    $if(square(transmission_alpha) > 2.0e-10f) {
+                    $if(area > 2.0e-10f) {
                         flags |= shader_data_bsdf_has_eval;
                     };
                     shader_data.flag |= flags;

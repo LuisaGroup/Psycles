@@ -839,21 +839,27 @@ public:
         return {.node = map, .socket = "Vector"};
     }
 
-    [[nodiscard]] OutputRef to_usd_space_vec(std::string_view tag, OutputRef core_vec) {
+    enum class WorldFrame { usd, core };
+    [[nodiscard]] OutputRef convert_world_direction(
+        std::string_view tag, OutputRef vector, WorldFrame to) {
         if (!options.stage_y_up) {
-            return core_vec;
+            return vector;
         }
         const OutputRef col = convert_output(
-            graph, {core_vec, SocketType::vector},
+            graph, {vector, SocketType::vector},
             SocketType::color, unique_name(std::string{tag} + "_c")).ref;
         const auto sep = graph.add_node(node_type::separate_xyz, unique_name(std::string{tag} + "_sep"));
         static_cast<void>(graph.connect(col, sep, "Vector"));
-        const OutputRef neg_y = add_math_op(
-            std::string{tag} + "_negy", "MULTIPLY", OutputRef{sep, "Y"}, 0.f, std::nullopt, -1.0f);
-        const auto comb = graph.add_node(node_type::combine_xyz, unique_name(std::string{tag} + "_usd"));
+        // Y-up USD to Z-up core is (x, -z, y). The inverse is (x, z, -y).
+        const bool core = to == WorldFrame::core;
+        const OutputRef neg = add_math_op(
+            std::string{tag} + (core ? "_negz" : "_negy"), "MULTIPLY",
+            OutputRef{sep, core ? "Z" : "Y"}, 0.f, std::nullopt, -1.0f);
+        const auto comb = graph.add_node(
+            node_type::combine_xyz, unique_name(std::string{tag} + (core ? "_core" : "_usd")));
         static_cast<void>(graph.connect(OutputRef{sep, "X"}, comb, "X"));
-        static_cast<void>(graph.connect(OutputRef{sep, "Z"}, comb, "Y"));
-        static_cast<void>(graph.connect(neg_y, comb, "Z"));
+        static_cast<void>(graph.connect(core ? neg : OutputRef{sep, "Z"}, comb, "Y"));
+        static_cast<void>(graph.connect(core ? OutputRef{sep, "Y"} : neg, comb, "Z"));
         return {.node = comb, .socket = "Vector"};
     }
 
@@ -1489,11 +1495,11 @@ public:
             const OutputRef pos_su = add_vec_math_op(
                 node.name + "_psu", "SCALE", p_m, {},
                 std::nullopt, {}, std::nullopt, {}, std::nullopt, 1.0f / mpu);
-            const OutputRef pos_usd = to_usd_space_vec(node.name + "_pu", pos_su);
+            const OutputRef pos_usd = convert_world_direction(node.name + "_pu", pos_su, WorldFrame::usd);
             const OutputRef n_su = convert_output(
                 graph, {OutputRef{.node = geom, .socket = "Normal"}, SocketType::normal},
                 SocketType::vector, unique_name(node.name + "_nrm")).ref;
-            const OutputRef nrm_usd = to_usd_space_vec(node.name + "_nu", n_su);
+            const OutputRef nrm_usd = convert_world_direction(node.name + "_nu", n_su, WorldFrame::usd);
 
             const OutputRef pos_c = convert_output(
                 graph, {pos_usd, SocketType::vector},
@@ -2975,7 +2981,7 @@ public:
         const OutputRef pos_su = add_vec_math_op(
             node.name + "_su", "SCALE", geom_pos_v, {},
             std::nullopt, {}, std::nullopt, {}, std::nullopt, 1.0f / mpu);
-        const OutputRef pos_usd = to_usd_space_vec(node.name + "_p", pos_su);
+        const OutputRef pos_usd = convert_world_direction(node.name + "_p", pos_su, WorldFrame::usd);
         const Vec3f offset = resolved_constant_vec3(node, {"offset"}).value_or(Vec3f{0.f, 200.f, 0.f});
         const OutputRef delta_p = add_vec_math_op(
             node.name + "_off", "SUBTRACT", pos_usd, {}, std::nullopt, offset);
@@ -3256,22 +3262,87 @@ public:
         bind_float_input(node, {"specular_roughness_anisotropy", "specular_anisotropy"},
                          pbr, "Anisotropic", 0.0f);
         bind_float_input(node, {"specular_rotation"}, pbr, "AnisotropicRotation", 0.0f);
-        const auto *tangent = resolve_direct_material_input(
-            find_any_input(node, {"geometry_tangent", "tangent"}));
-        if (tangent && tangent->connection) {
-            if (const auto out = lower_connection(*tangent->connection, ImageColorSpace::data)) {
-                const auto t = convert_output(graph, *out, SocketType::vector, node.name + "_tan");
-                static_cast<void>(graph.connect(t.ref, pbr, "Tangent"));
+        // MaterialX Tworld and Nworld are world directions. Only raw USD
+        // vectors need the stage rotation. Normal-map and bump nodes have
+        // already constructed their output in the renderer's shading frame.
+        const auto bind_direction = [&](const UsdShaderInput *in, const char *socket, SocketType type) {
+            const auto *input = resolve_direct_material_input(in);
+            if (!input) {
+                return;
             }
-        } else if (tangent && tangent->value) {
-            if (const auto v = value_as_vec3(*tangent->value)) {
-                // A Principled tangent is a link-valued SVM input.
-                const auto t = graph.add_node(node_type::combine_xyz, unique_name(node.name + "_tan"));
-                static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
-                static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
-                static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
-                static_cast<void>(graph.connect(OutputRef{.node = t, .socket = "Vector"}, pbr, "Tangent"));
+            const auto name = unique_name(node.name + "_" + socket);
+            std::optional<TypedOutput> direction;
+            if (input->connection) {
+                const auto out = lower_connection(*input->connection, ImageColorSpace::data);
+                if (!out) {
+                    return;
+                }
+                if (out->type == SocketType::normal || !is_open_pbr) {
+                    direction = *out;
+                } else {
+                    const auto v = convert_output(graph, *out, SocketType::vector, name + "_v");
+                    direction = TypedOutput{
+                        convert_world_direction(name, v.ref, WorldFrame::core), SocketType::vector};
+                }
+            } else if (input->value && (is_open_pbr || type == SocketType::vector)) {
+                if (auto v = value_as_vec3(*input->value)) {
+                    if (is_open_pbr && options.stage_y_up) {
+                        *v = Vec3f{v->x, -v->z, v->y};
+                    }
+                    const auto t = graph.add_node(node_type::combine_xyz, name);
+                    static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
+                    static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
+                    static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
+                    direction = TypedOutput{OutputRef{.node = t, .socket = "Vector"}, SocketType::vector};
+                }
             }
+            if (direction) {
+                const auto out = convert_output(graph, *direction, type, name);
+                static_cast<void>(graph.connect(out.ref, pbr, socket));
+            }
+        };
+        // MaterialX defaults both directions to Tworld (texcoord index 0).
+        // Share the UV tangent and leave isotropic materials free of dependencies.
+        std::optional<OutputRef> tworld;
+        const auto bind_tangent = [&](const UsdShaderInput *in, const char *socket,
+                                      std::initializer_list<std::string_view> strengths) {
+            const auto *direction = resolve_direct_material_input(in);
+            if (direction && (direction->connection || direction->value)) {
+                bind_direction(direction, socket, SocketType::vector);
+                return;
+            }
+            const auto *strength = resolve_direct_material_input(find_any_input(node, strengths));
+            if (!strength || (!strength->connection &&
+                              resolved_constant_float(node, strengths).value_or(0.f) <= 0.f)) {
+                return;
+            }
+            if (!tworld) {
+                const auto name = unique_name(node.name + "_Tworld");
+                // The UV derivative is a direction, so apply the forward object
+                // transform. Cycles' Tangent node uses the normal transform.
+                const auto uv0 = graph.add_node(node_type::attribute, name + "_uv0");
+                static_cast<void>(graph.set_property(
+                    uv0, "Attribute", SocketValue::string("tangent")));
+                const auto world = graph.add_node(node_type::vector_transform, name);
+                static_cast<void>(graph.set_property(
+                    world, "Type", SocketValue::string("VECTOR")));
+                static_cast<void>(graph.set_property(
+                    world, "Convert From", SocketValue::string("OBJECT")));
+                static_cast<void>(graph.set_property(
+                    world, "Convert To", SocketValue::string("WORLD")));
+                static_cast<void>(graph.connect(OutputRef{.node = uv0, .socket = "Vector"},
+                                                world, "Vector"));
+                tworld = OutputRef{.node = world, .socket = "Vector"};
+            }
+            static_cast<void>(graph.connect(*tworld, pbr, socket));
+        };
+        bind_tangent(find_any_input(node, {"geometry_tangent", "tangent"}), "Tangent",
+                     {"specular_roughness_anisotropy", "specular_anisotropy"});
+        if (is_open_pbr) {
+            bind_float_input(node, {"coat_roughness_anisotropy"}, pbr, "CoatAnisotropic", 0.f);
+            bind_tangent(find_input(node, "geometry_coat_tangent"), "CoatTangent",
+                         {"coat_roughness_anisotropy"});
+            bind_direction(find_input(node, "geometry_coat_normal"), "CoatNormal", SocketType::normal);
         }
 
         bind_float_input(
@@ -3386,15 +3457,7 @@ public:
                 pbr, "ThinWall",
                 SocketValue::boolean(value_as_bool(*thin_in->value).value_or(false))));
         }
-        if (const auto *n_in = find_any_input(node, {"geometry_normal", "normal"});
-            n_in != nullptr && n_in->connection) {
-            if (const auto out =
-                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
-                const auto nrm = convert_output(
-                    graph, *out, SocketType::normal, node.name + "_nrm");
-                static_cast<void>(graph.connect(nrm.ref, pbr, "Normal"));
-            }
-        }
+        bind_direction(find_any_input(node, {"geometry_normal", "normal"}), "Normal", SocketType::normal);
 
         return OutputRef{.node = pbr, .socket = "Closure"};
     }

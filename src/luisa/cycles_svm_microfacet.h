@@ -78,7 +78,8 @@ bsdf_allocate(ShaderData &shader_data,
     const PathState &path_state,
     luisa::compute::Expr<luisa::float3> input_weight,
     luisa::compute::Expr<luisa::float3> normal,
-    luisa::compute::Expr<float> roughness,
+    luisa::compute::Expr<luisa::float3> tangent,
+    luisa::compute::Expr<float> alpha_x, luisa::compute::Expr<float> alpha_y,
     luisa::compute::Expr<float> ior) noexcept;
 
 /* Exact Cycles Principled Metallic F82-GGX transition. Distribution controls
@@ -136,7 +137,9 @@ void principled_thin_wall_setup(
     const PathState &path_state,
     luisa::compute::Expr<luisa::float3> weight,
     luisa::compute::Expr<luisa::float3> normal,
-    luisa::compute::Expr<float> alpha,
+    luisa::compute::Expr<luisa::float3> tangent,
+    luisa::compute::Expr<float> alpha_x,
+    luisa::compute::Expr<float> alpha_y,
     luisa::compute::Expr<float> ior,
     luisa::compute::Expr<bool> reflective_caustics,
     luisa::compute::Expr<bool> refractive_caustics,

@@ -1137,6 +1137,20 @@ static_assert(sizeof(SVMNodeBssrdfData) % sizeof(uint) == 0);
 
 /* Principled BSDF. */
 struct SVMNodePrincipledBsdfData {
+  // The high bytes of the closure header are zero in Cycles bytecode.
+  // Reuse them only for active coat anisotropy, preserving the node stride
+  // and an independent tangent (OpenPBR geometry_coat_tangent).
+  static constexpr uint8_t coat_options_byte = 1u;
+  static constexpr uint8_t coat_anisotropy_byte = 2u;
+  static constexpr uint8_t coat_tangent_byte = 3u;
+  static constexpr SVMNodeClosureBsdf with_coat_anisotropy(
+      SVMNodeClosureBsdf header, SVMStackOffset amount, SVMStackOffset tangent) noexcept {
+    header._pad[0] = 1u;
+    header._pad[1] = amount;
+    header._pad[2] = tangent;
+    return header;
+  }
+
   ClosureType distribution;
   SVMInputFloat ior;
   SVMInputFloat roughness;
