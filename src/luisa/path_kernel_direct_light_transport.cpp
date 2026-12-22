@@ -551,10 +551,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                 invocation.stage_profile->enter(
                                     MegakernelStageProfileState::stage_shadow_trace);
                             }
+                            // Keeping a traced contribution in order disables
+                            // deferred shading, but a cold shadow proxy still
+                            // needs the same residency wait as a deferred ray.
                             _evaluator.trace_shadow_loop(
                                 task, invocation.parameters, active, visible,
-                                false, sample.vt_wait_resident, spectral_ptr, {},
-                                sample.part_wait_resident);
+                                false, sample.vt_wait_resident, spectral_ptr,
+                                sample.ooc_wait_resident, sample.part_wait_resident);
                         };
                     }
 
