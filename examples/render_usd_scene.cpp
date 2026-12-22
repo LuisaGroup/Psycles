@@ -568,6 +568,8 @@ struct CliArgs {
     bool strict{false};
     psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
+    psycles::compiler::OpenPbrThinScattering open_pbr_thin_scattering{
+        psycles::compiler::OpenPbrThinScattering::multi};
     CausticsMethod caustics_method{CausticsMethod::mnee};
     IntegratorConfig integrator_config{};
     SppmConfig sppm{};
@@ -605,6 +607,7 @@ void print_usage(const char *argv0) {
         << "  --exr-color-space <linear|srgb|acescg>  Untagged EXR color maps (default: linear)\n"
         << "  --disable-depth-of-field --enable-depth-of-field --multiply-baked-occlusion --strict\n"
         << "  --material-purpose <all|preview|full>  (default: all)\n"
+        << "  --openpbr-thin-scatter <multi|single|cycles>  Thin dielectric energy (default multi)\n"
         << "  --light-camera-default <visible|hidden>  Unmarked finite analytic lights (default: visible)\n"
         << "  --next-camera <name_or_path> <new_output_dir> (repeatable, reuses the compiled scene)\n"
         << "  --element <name[,name...]>\n"
@@ -744,6 +747,17 @@ void print_usage(const char *argv0) {
             else if (*v == "acescg") args.exr_color_space = ImageColorSpace::acescg;
             else {
                 std::cerr << "Expected linear, srgb or acescg for --exr-color-space\n";
+                return false;
+            }
+        } else if (a == "--openpbr-thin-scatter") {
+            using Mode = psycles::compiler::OpenPbrThinScattering;
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "multi") args.open_pbr_thin_scattering = Mode::multi;
+            else if (*v == "single") args.open_pbr_thin_scattering = Mode::single;
+            else if (*v == "cycles") args.open_pbr_thin_scattering = Mode::cycles;
+            else {
+                std::cerr << "Expected multi, single or cycles for --openpbr-thin-scatter\n";
                 return false;
             }
         } else if (a == "--material-purpose") {
@@ -2896,6 +2910,7 @@ int main(int argc, char **argv) {
     load_opts.strict = args.strict;
     load_opts.exr_color_space = args.exr_color_space;
     load_opts.multiply_baked_occlusion = args.multiply_baked_occlusion;
+    load_opts.open_pbr_thin_scattering = args.open_pbr_thin_scattering;
     load_opts.default_light_camera_visibility = args.default_light_camera_visibility;
     load_opts.debug_material_color = args.debug_material_color;
     load_opts.debug_material_match = args.debug_material_match;

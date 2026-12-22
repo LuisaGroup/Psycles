@@ -1068,6 +1068,22 @@ private:
     return value && std::isfinite(*value) && *value >= 1.0f;
   }
 
+  [[nodiscard]] std::optional<std::uint8_t> thin_wall_scattering() const noexcept {
+    using Data = SVMNodePrincipledBsdfData;
+    const auto mode = string_property(this, "ThinWallScattering");
+    if (!mode || mode == "AUTO") {
+      return open_pbr_layers() ? Data::sheet_multi : Data::sheet_cycles;
+    }
+    if (mode == "SINGLE") { return Data::sheet_single; }
+    if (mode == "MULTI") { return Data::sheet_multi; }
+    if (mode == "CYCLES") { return Data::sheet_cycles; }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] bool open_pbr_layers() const noexcept {
+    return string_property(this, "LayerModel") == "OPENPBR";
+  }
+
   [[nodiscard]] bool thin_wall_possible() const noexcept {
     const auto *socket = input("ThinWall");
     return socket == nullptr || socket->link != nullptr || thin_wall();
@@ -1280,6 +1296,9 @@ public:
     }
     if (has_positive_weight("SheenWeight")) {
       usage.principled_mask |= ClosureUsage::principled_sheen;
+      if (open_pbr_layers()) {
+        usage.principled_mask |= ClosureUsage::principled_open_pbr_layers;
+      }
       usage.surface_closure_mask |= ClosureUsage::bit(CLOSURE_BSDF_SHEEN_ID);
       if (has_coat_normal && has_positive_weight("CoatWeight")) {
         usage.principled_mask |= ClosureUsage::principled_coat_normal;
@@ -1296,6 +1315,9 @@ public:
       }
       if (is_nonunit_color("CoatTint")) {
         usage.principled_mask |= ClosureUsage::principled_coat_tint;
+      }
+      if (is_nonunit_color("CoatBaseAttenuation")) {
+        usage.principled_mask |= ClosureUsage::principled_coat_base_attenuation;
       }
       if (has_coat_normal) {
         usage.principled_mask |= ClosureUsage::principled_coat_normal;
@@ -1354,6 +1376,15 @@ public:
           usage.principled_mask |= ClosureUsage::principled_independent_transmission;
         }
         if (may_thin_wall) {
+          const auto mode = thin_wall_scattering();
+          usage.principled_mask |= mode == SVMNodePrincipledBsdfData::sheet_multi
+              ? ClosureUsage::principled_sheet_multi
+              : mode == SVMNodePrincipledBsdfData::sheet_single
+                    ? ClosureUsage::principled_sheet_single
+                    : ClosureUsage::principled_sheet_cycles;
+          if (open_pbr_layers()) {
+            usage.principled_mask |= ClosureUsage::principled_open_pbr_layers;
+          }
           usage.surface_closure_mask |=
               ClosureUsage::bit(CLOSURE_BSDF_MICROFACET_GGX_ID) |
               ClosureUsage::bit(CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID) |
@@ -1486,6 +1517,11 @@ public:
       return true;
     }
     const auto alpha_roughness = *roughness_value * *roughness_value;
+    // Keep the non-camera Transparent shortcut consistent with the
+    // widths used by principled_thin_wall_setup.
+    if (open_pbr_layers()) {
+      return alpha_roughness * alpha_roughness <= 2.0e-10f;
+    }
     const auto eta = *ior_value;
     const auto eta_minus_half = eta - 0.5f;
     const auto eta_squared = eta * eta;
@@ -1538,6 +1574,7 @@ public:
       disconnect_input(input("CoatIOR"));
       disconnect_input(input("CoatRoughness"));
       disconnect_input(input("CoatTint"));
+      disconnect_input(input("CoatBaseAttenuation"));
     }
     if (!has_positive_weight("CoatWeight") || !has_positive_weight("CoatAnisotropic")) {
       disconnect_input(input("CoatAnisotropic"));
@@ -1572,6 +1609,10 @@ public:
             : SVM_STACK_INVALID;
     const auto flags = principled_flags();
     auto options = compiler.input_int("ThinWall");
+    if (has_positive_weight("CoatWeight") && is_nonunit_color("CoatBaseAttenuation")) {
+      options = SVMNodePrincipledBsdfData::with_coat_base_attenuation(
+          options, compiler.input_stack("CoatBaseAttenuation"));
+    }
     if ((flags & SVMNodePrincipledBsdfData::independent_transmission) != 0u) {
       const auto tint = is_nonunit_color("TransmissionTint")
                             ? compiler.input_stack("TransmissionTint")
@@ -1586,6 +1627,18 @@ public:
         .closure_type = CLOSURE_BSDF_PRINCIPLED_ID,
         .mix_weight_offset = compiler.closure_mix_weight_offset(),
         ._pad = {0u, 0u, 0u}};
+    if (thin_wall_possible() && has_positive_weight("TransmissionWeight")) {
+      const auto mode = thin_wall_scattering();
+      if (!mode) {
+        compiler.fail("Unknown Principled ThinWallScattering mode");
+        return;
+      }
+      header._pad[0] |= *mode;
+    }
+    if (open_pbr_layers() && (has_positive_weight("SheenWeight") ||
+                              (thin_wall_possible() && has_positive_weight("TransmissionWeight")))) {
+      header = SVMNodePrincipledBsdfData::with_open_pbr_layers(header);
+    }
     if (has_positive_weight("CoatWeight") && has_positive_weight("CoatAnisotropic")) {
       const auto amount = compiler.input_stack("CoatAnisotropic");
       header = SVMNodePrincipledBsdfData::with_coat_anisotropy(

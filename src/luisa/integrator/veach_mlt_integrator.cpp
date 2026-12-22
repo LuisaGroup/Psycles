@@ -15,6 +15,8 @@ namespace psycles::luisa_backend::detail {
 namespace {
 
 using namespace bidir;
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 [[nodiscard]] std::uint32_t resolve_veach_chains(std::uint32_t requested,
                                                  bool is_cpu,

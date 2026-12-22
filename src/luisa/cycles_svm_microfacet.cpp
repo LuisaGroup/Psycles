@@ -162,6 +162,23 @@ struct ThinGlassFresnel {
     return result;
 }
 
+// OpenPBR models the two sides as a dielectric window. Dye attenuates
+// the transmitted lobe. The reflected lobe uses the specular color alone.
+[[nodiscard]] ThinGlassFresnel open_pbr_window_fresnel(
+    Expr<float> cosine, Expr<float> interface_ior, Expr<float> window_ior,
+    Expr<bool> reflect, Expr<bool> transmit,
+    Expr<luisa::float3> specular, Expr<luisa::float3> dye) noexcept {
+    const auto front = fresnel_dielectric(cosine, interface_ior).reflectance;
+    const auto through = fresnel_dielectric(cosine, window_ior);
+    const auto cosine_t = abs(through.cosine_transmitted);
+    const auto filtered = color_power(dye, 1.0f / max(cosine_t, 1.0e-6f));
+    const auto r = 2.0f * front / (1.0f + front);
+    const auto t = (1.0f - through.reflectance) / (1.0f + through.reflectance);
+    return {.reflectance = select(make_float3(0.0f), specular * r, reflect),
+            .transmittance = select(make_float3(0.0f), filtered * t,
+                                    transmit & (cosine_t > 0.0f))};
+}
+
 [[nodiscard]] Float fresnel_dielectric_fss(Expr<float> ior) noexcept {
     const Float eta = ior;
     const Float lo =
@@ -1106,20 +1123,73 @@ void principled_transmission_setup(
     };
 }
 
+// The two lobes sample the same GGX distribution. A sheet only returns
+// the energy lost at a *dielectric* interface, not all of the energy
+// missing from an ideal mirror. Split this return with the same window
+// Fresnel factors as the single scatter. The reflected approximation
+// reuses the GGX peak. The transmission approximation is a cosine lobe.
+struct WindowEnergy {
+    Float reflected_scale;
+    Float transmitted_scatter;
+};
+
+[[nodiscard]] static WindowEnergy thin_glass_energy(
+    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> ior,
+    Expr<float> alpha_x, Expr<float> alpha_y) noexcept {
+    const auto roughness = sqrt(sqrt(0.5f * (square(alpha_x) + square(alpha_y))));
+    const auto z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
+    const auto offset = select(UInt{cycles45_tables::ggx_glass_e_offset},
+                               UInt{cycles45_tables::ggx_glass_inv_e_offset}, ior < 1.0f);
+    const auto dielectric = table_detail::cycles_table_3d(
+        kernel_globals, roughness, mu, z, offset, 16u, 16u, 16u);
+    const auto mirror = table_detail::cycles_table_2d(
+        kernel_globals, roughness, mu, UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+    const auto loss = max(0.0f, min(1.0f - mirror, 1.0f - dielectric));
+    return {1.0f + loss / max(mirror, 1.0e-6f), loss};
+}
+
 void principled_thin_wall_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     const PathState &path_state, Expr<luisa::float3> weight,
+    Expr<luisa::float3> transmitted_weight, Expr<bool> open_pbr_sheet,
+    Expr<bool> dielectric_energy, Expr<bool> cycles_energy,
     Expr<luisa::float3> normal, Expr<luisa::float3> tangent,
-    Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior,
+    Expr<float> alpha_x, Expr<float> alpha_y, Expr<float> ior, Expr<float> window_ior,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
     Expr<luisa::float3> specular_tint, Expr<luisa::float3> reflectance_scale,
     Expr<luisa::float3> transmission_tint,
     Expr<float> thin_film_thickness, Expr<float> thin_film_ior) noexcept {
-    const auto fresnel = principled_thin_glass_fresnel(
-        kernel_globals, dot(normal, shader_data.wi), ior, reflective_caustics,
-        refractive_caustics, specular_tint, transmission_tint,
-        thin_film_thickness, thin_film_ior);
+    const auto cosine = dot(normal, shader_data.wi);
+    const auto cycles_window = [&] {
+        return principled_thin_glass_fresnel(
+            kernel_globals, cosine, ior, reflective_caustics, refractive_caustics,
+            specular_tint, transmission_tint, thin_film_thickness, thin_film_ior);
+    };
+    const auto fresnel = [&] {
+        if (!kernel_globals.closure_usage().has_principled(
+                ClosureUsage::principled_open_pbr_layers)) {
+            return cycles_window();
+        }
+        ThinGlassFresnel value{make_float3(0.0f), make_float3(0.0f)};
+        $if(open_pbr_sheet & (thin_film_thickness <= table_detail::thin_film_thickness_cutoff)) {
+            value = open_pbr_window_fresnel(abs(cosine), ior, window_ior,
+                                            reflective_caustics, refractive_caustics,
+                                            specular_tint, transmission_tint);
+        }
+        $else { value = cycles_window(); };
+        return value;
+    }();
 
+    WindowEnergy energy{1.0f, 0.0f};
+    const auto modes = kernel_globals.closure_usage().principled_mask &
+                       ClosureUsage::principled_sheet_modes;
+    const bool may_return_energy = (modes & ClosureUsage::principled_sheet_multi) != 0u;
+    const bool may_use_cycles = modes == 0u || (modes & ClosureUsage::principled_sheet_cycles) != 0u;
+    if (shader_data.closure != nullptr && may_return_energy) {
+        $if(dielectric_energy & (alpha_x * alpha_y > 2.0e-10f)) {
+            energy = thin_glass_energy(kernel_globals, abs(cosine), window_ior, alpha_x, alpha_y);
+        };
+    }
     if (shader_data.closure != nullptr) {
         auto &pool = *shader_data.closure;
         const auto reflection = fresnel.reflectance * reflectance_scale;
@@ -1130,16 +1200,23 @@ void principled_thin_wall_setup(
                 normal);
             $if(allocated.valid) {
                 MicrofacetParam microfacet{
-                    .alpha_x = clamp(alpha_x, 0.0f, 1.0f),
-                    .alpha_y = clamp(alpha_y, 0.0f, 1.0f),
+                    .alpha_x = select(clamp(alpha_x, 0.0f, 1.0f), alpha_x, open_pbr_sheet),
+                    .alpha_y = select(clamp(alpha_y, 0.0f, 1.0f), alpha_y, open_pbr_sheet),
                     .ior = 1.0f,
                     .energy_scale = 1.0f,
                     .fresnel_type =
                         static_cast<std::uint32_t>(MicrofacetFresnel::none),
                     .T = tangent};
-                preserve_multi_ggx_reflection_energy(
-                    kernel_globals, pool, allocated, shader_data.wi, normal,
-                    microfacet, specular_tint);
+                if (may_return_energy) {
+                    microfacet.energy_scale = energy.reflected_scale;
+                }
+                if (may_use_cycles) {
+                    $if(cycles_energy) {
+                        preserve_multi_ggx_reflection_energy(
+                            kernel_globals, pool, allocated, shader_data.wi, normal,
+                            microfacet, specular_tint);
+                    };
+                }
                 pool.set_microfacet_param(allocated.index, microfacet);
 
                 UInt flags = shader_data_bsdf;
@@ -1155,26 +1232,30 @@ void principled_thin_wall_setup(
     // for non-camera rays, including shadow TinyStorage with no closures.
     $if(any(fresnel.transmittance != make_float3(0.0f))) {
         const auto ior_squared = square(ior);
-        // Apply the same thin-sheet roughening to both axes. Reflecting
-        // the incoming direction across the sheet preserves the tangent.
-        const auto scale = sqrt(3.4f * (ior - 1.0f) * square(ior - 0.5f) /
-                                (ior_squared * ior));
-        const auto transmission_alpha_x = clamp(alpha_x * scale, 0.0f, 1.0f);
-        const auto transmission_alpha_y = clamp(alpha_y * scale, 0.0f, 1.0f);
+        // Adobe OpenPBR uses the reflected NDF, flipped about the
+        // surface. Cycles also scales both axes with the relative IOR.
+        const auto cycles_scale = sqrt(3.4f * max(ior - 1.0f, 0.0f) * square(ior - 0.5f) /
+                                       (ior_squared * ior));
+        // Each OpenPBR axis can exceed one even when the RMS is bounded.
+        const auto transmitted_axis = [&](Expr<float> axis) {
+            return select(clamp(axis * cycles_scale, 0.0f, 1.0f), axis, open_pbr_sheet);
+        };
+        const auto transmission_alpha_x = transmitted_axis(alpha_x);
+        const auto transmission_alpha_y = transmitted_axis(alpha_y);
         const auto area = transmission_alpha_x * transmission_alpha_y;
         const auto non_camera =
             (path_state.visibility & path_ray_visibility_camera) == 0u;
         const auto almost_specular = area <= 2.0e-10f;
         $if(non_camera & almost_specular) {
             transparent_setup(shader_data, path_state,
-                              fresnel.transmittance * weight);
+                              fresnel.transmittance * transmitted_weight);
         }
         $else {
             if (shader_data.closure != nullptr) {
                 auto &pool = *shader_data.closure;
                 const auto transmission_normal = -normal;
                 const auto allocated = bsdf_allocate_typed(
-                    shader_data, fresnel.transmittance * weight,
+                    shader_data, fresnel.transmittance * transmitted_weight,
                     static_cast<std::uint32_t>(
                         CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID),
                     transmission_normal);
@@ -1187,10 +1268,18 @@ void principled_thin_wall_setup(
                         .fresnel_type =
                             static_cast<std::uint32_t>(MicrofacetFresnel::none),
                         .T = tangent};
-                    preserve_multi_ggx_reflection_energy(
-                        kernel_globals, pool, allocated,
-                        reflect_direction(shader_data.wi, normal),
-                        transmission_normal, microfacet, make_float3(1.0f));
+                    // In a mixed shader table also initialize Cycles slots.
+                    if (may_return_energy) {
+                        pool.set_thin_glass_scatter(allocated.index, energy.transmitted_scatter);
+                    }
+                    if (may_use_cycles) {
+                        $if(cycles_energy) {
+                            preserve_multi_ggx_reflection_energy(
+                                kernel_globals, pool, allocated,
+                                reflect_direction(shader_data.wi, normal),
+                                transmission_normal, microfacet, make_float3(1.0f));
+                        };
+                    }
                     pool.set_microfacet_param(allocated.index, microfacet);
 
                     UInt flags =

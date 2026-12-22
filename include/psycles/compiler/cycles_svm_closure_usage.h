@@ -50,7 +50,14 @@ struct ClosureUsage {
   static constexpr std::uint32_t principled_independent_subsurface = 1u << 23u;
   static constexpr std::uint32_t principled_weighted_reflection = 1u << 24u;
   static constexpr std::uint32_t principled_coat_anisotropic = 1u << 25u;
-  static constexpr std::uint32_t principled_all = (1u << 26u) - 1u;
+  static constexpr std::uint32_t principled_coat_base_attenuation = 1u << 26u;
+  static constexpr std::uint32_t principled_open_pbr_layers = 1u << 27u;
+  static constexpr std::uint32_t principled_sheet_single = 1u << 28u;
+  static constexpr std::uint32_t principled_sheet_multi = 1u << 29u;
+  static constexpr std::uint32_t principled_sheet_cycles = 1u << 30u;
+  static constexpr std::uint32_t principled_sheet_modes =
+      principled_sheet_single | principled_sheet_multi | principled_sheet_cycles;
+  static constexpr std::uint32_t principled_all = (1u << 31u) - 1u;
 
   static constexpr std::uint32_t diffuse_lambertian = 1u << 0u;
   static constexpr std::uint32_t diffuse_oren_nayar = 1u << 1u;

@@ -37,14 +37,17 @@ struct AnisotropicLobeParams {
 
 // OpenPBR maintains the RMS of the two widths. At the line limit a
 // zero minor axis would make the product test collapse the broad axis
-// into a delta as well. Use the GGX isotropic singular width as the
-// minimum resolvable width, preserving the RMS and true mirror limit.
+// into a delta as well. Match the minimum width of the Adobe OpenPBR
+// BSDF unless the product would collapse to a singularity. Since the
+// major axis is at least alpha, delta / alpha suffices for the latter.
 [[nodiscard]] auto open_pbr_widths(Expr<float> alpha, Expr<float> anisotropy) noexcept {
   const auto q = 1.0f - anisotropy;
   const auto sum_squares = 2.0f * alpha * alpha;
   const auto ax = sqrt(sum_squares / (1.0f + q * q));
-  const auto min_axis = std::sqrt(cycles_closure::microfacet_singular_alpha_product);
-  const auto ay = max(q * ax, min(alpha, min_axis));
+  constexpr auto delta = cycles_closure::microfacet_singular_alpha_product;
+  constexpr float min_axis = 1.e-6f;
+  const auto lower_bound = max(min_axis, delta / max(alpha, min_axis));
+  const auto ay = max(q * ax, min(alpha, lower_bound));
   return make_float2(sqrt(sum_squares - ay * ay), ay);
 }
 
@@ -231,6 +234,16 @@ public:
     const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
                                      SVMNodePrincipledBsdfData::subsurface_color_byte);
     return stack_load_float3_default(stack, offset, make_float3(0.8f));
+  }
+  [[nodiscard]] Float3 coat_base_attenuation(Stack &stack) const noexcept {
+    const auto encoded = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
+                                      SVMNodePrincipledBsdfData::coat_base_attenuation_byte);
+    // Decode literal offsets on the host to preserve direct JIT stack indexing.
+    if (const auto c = try_const_uint(encoded)) {
+      if (*c == 0u) return make_float3(1.0f);
+      return stack_load_float3(stack, *c - 1u);
+    }
+    return stack_load_float3_default(stack, (encoded - 1u) & 0xffu, make_float3(1.0f));
   }
   [[nodiscard]] Float3 transmission_tint(Stack &stack) const noexcept {
     const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
@@ -421,6 +434,16 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       (has_single_ggx != has_multi_ggx);
   const bool has_coat_tint =
       usage.has_principled(ClosureUsage::principled_coat_tint);
+  const bool has_open_pbr_layers =
+      usage.has_principled(ClosureUsage::principled_open_pbr_layers);
+  const bool separate_sheet_tint =
+      has_open_pbr_layers && has_transmission && has_thin_wall && has_coat && has_coat_tint;
+  const auto uses_open_pbr_layers = [&]() noexcept -> Bool {
+    using Data = SVMNodePrincipledBsdfData;
+    if (!has_open_pbr_layers) { return false; }
+    return (cursor.byte(closure_options, Data::options_byte) &
+            unsigned(Data::open_pbr_layers)) != 0u;
+  };
   const bool has_coat_normal =
       usage.has_principled(ClosureUsage::principled_coat_normal);
   const bool has_nondefault_specular_ior =
@@ -553,11 +576,13 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         }
         const auto layer_albedo = principled_sheen_setup(
             kernel_globals, shader_data, path_state,
-            sheen_weight * sheen_tint * weight, sheen_normal, sheen_roughness);
+            sheen_weight * sheen_tint * weight, sheen_normal, sheen_roughness,
+            uses_open_pbr_layers(), sheen_weight * weight);
         weight = closure_layering_weight(layer_albedo, weight);
       };
     }
 
+    Float3 sheet_weight = weight;
     /* Second layer: Coat. The reflective dielectric closure and the tinted
      * medium attenuation are distinct Cycles transitions: disabling
      * reflective caustics skips only the former. */
@@ -589,7 +614,8 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             using Data = SVMNodePrincipledBsdfData;
             Float2 axes = make_float2(alpha);
             Float3 tangent = make_float3(0.0f);
-            $if(cursor.byte(closure_options, Data::coat_options_byte) == 1u) {
+            $if((cursor.byte(closure_options, Data::options_byte) &
+                 unsigned(Data::coat_anisotropy)) != 0u) {
               const auto amount = stack_load_float_default(
                   stack, cursor.byte(closure_options, Data::coat_anisotropy_byte), 0.0f);
               $if(amount > 0.0f) {
@@ -610,6 +636,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         };
 
         if (has_coat_tint) {
+          if (separate_sheet_tint) { sheet_weight = weight; }
           const auto coat_tint = max(data.coat_tint(stack), make_float3(0.0f));
           $if(any(coat_tint != make_float3(1.0f))) {
             const auto cosine_incoming = dot(shader_data.wi, valid_coat_normal);
@@ -623,8 +650,13 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 std::numeric_limits<float>::infinity(),
                 rsqrt(select(1.0f, cos2_t, nonzero_cos2_t)),
                 nonzero_cos2_t);
-            weight *= lerp(make_float3(1.0f),
-                           color_power(coat_tint, optical_depth), coat_weight);
+            const auto round_trip = color_power(coat_tint, optical_depth);
+            if (separate_sheet_tint) {
+              // The OpenPBR sheet BTDF crosses the exterior coat once.
+              // Keep a separate weight so black tint needs no division.
+              sheet_weight *= lerp(make_float3(1.0f), sqrt(round_trip), coat_weight);
+            }
+            weight *= lerp(make_float3(1.0f), round_trip, coat_weight);
           };
         }
       };
@@ -688,8 +720,29 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       };
     };
     const auto principled_base = [&] {
+      // Internal coat reflections attenuate all substrate BSDFs together.
+      // Coat reflection, sheen, emission and opacity stay outside this term.
+      if (has_coat && usage.has_principled(ClosureUsage::principled_coat_base_attenuation)) {
+        const auto attenuation = data.coat_base_attenuation(stack);
+        weight *= attenuation;
+        if (separate_sheet_tint) { sheet_weight *= attenuation; }
+      }
       const auto base_color = max(data.base_color(stack), make_float3(0.0f));
-      const auto ior = max(data.ior(stack), 1.0e-5f);
+      const auto relative_ior = max(data.ior(stack), 1.0e-5f);
+      Float ior = relative_ior;
+      Float window_ior = relative_ior;
+      if (has_open_pbr_layers && has_thin_wall && has_transmission && has_coat) {
+        const Bool sheet = thin_wall_always_on ? Bool{true} : thin_wall != 0;
+        $if(uses_open_pbr_layers() & sheet & (coat_weight > 0.0f)) {
+          const auto outside = lerp(1.0f, max(data.coat_ior(stack), 1.0e-5f), coat_weight);
+          window_ior = relative_ior * outside;
+          // A coat does not bend the ray explicitly. Suppress spurious
+          // total internal reflection for a lower-index base inside it.
+          $if((relative_ior < 1.0f) & (window_ior >= 1.0f)) {
+            ior = 1.0f / relative_ior;
+          };
+        };
+      }
       const auto roughness = clamp(data.roughness(stack), 0.0f, 1.0f);
       const auto base_alpha = square(roughness);
       // A reflection layer scales the dielectric lobe at all angles. Ordinary
@@ -813,6 +866,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 preserve_energy);
           };
           weight *= 1.0f - metallic;
+          if (separate_sheet_tint) { sheet_weight *= 1.0f - metallic; }
         };
       }
 
@@ -833,24 +887,36 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 interface_tint = sheet_tint;
               };
             }
-            if (has_thin_wall && thin_wall_always_on) {
+            const auto emit_sheet = [&] {
+              const auto open_pbr = uses_open_pbr_layers();
+              // A homogeneous material set selects one model at recording
+              // time. A mixed set resolves it from this instruction.
+              using Data = SVMNodePrincipledBsdfData;
+              const auto modes = usage.principled_mask & ClosureUsage::principled_sheet_modes;
+              const auto uses_model = [&](unsigned flag, unsigned option) -> Bool {
+                if (modes == 0u) { return option == Data::sheet_cycles; }
+                if ((modes & flag) == 0u) { return false; }
+                if (modes == flag) { return true; }
+                const auto bits = cursor.byte(closure_options, Data::options_byte);
+                return (bits & unsigned(Data::sheet_mask)) == option;
+              };
+              const auto transmitted = separate_sheet_tint
+                  ? select(weight, sheet_weight, open_pbr) : weight;
               principled_thin_wall_setup(
                   kernel_globals, shader_data, path_state,
-                  transmission_weight * weight, valid_reflection_normal,
-                  glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
-                  refractive_caustics, specular.f0_tint,
+                  transmission_weight * weight, transmission_weight * transmitted,
+                  open_pbr,
+                  uses_model(ClosureUsage::principled_sheet_multi, Data::sheet_multi),
+                  uses_model(ClosureUsage::principled_sheet_cycles, Data::sheet_cycles),
+                  valid_reflection_normal, glass.tangent, glass.alpha_x, glass.alpha_y,
+                  ior, window_ior, reflective_caustics, refractive_caustics, specular.f0_tint,
                   specular.reflectance_scale, sheet_tint,
                   thin_film_thickness, thin_film_ior);
+            };
+            if (has_thin_wall && thin_wall_always_on) {
+              emit_sheet();
             } else if (has_thin_wall && !thin_wall_always_off) {
-              $if(thin_wall != 0) {
-                principled_thin_wall_setup(
-                    kernel_globals, shader_data, path_state,
-                    transmission_weight * weight, valid_reflection_normal,
-                    glass.tangent, glass.alpha_x, glass.alpha_y, ior, reflective_caustics,
-                    refractive_caustics, specular.f0_tint,
-                    specular.reflectance_scale, sheet_tint,
-                    thin_film_thickness, thin_film_ior);
-              }
+              $if(thin_wall != 0) { emit_sheet(); }
               $else {
                 principled_transmission_setup(
                     kernel_globals, shader_data, transmission_weight * weight,

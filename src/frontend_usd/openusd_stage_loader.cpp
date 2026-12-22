@@ -4151,6 +4151,15 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
             // Attribute metadata belongs to the bound asset. A composed
             // color space takes precedence over a wrapper's texture default.
             // Leave auto/absent alone so the declared role still applies.
+            if (sid.starts_with("ND_image_") && in_name == "file") {
+                // Match MaterialX file inputs from XML when the node is
+                // authored directly in USD. An explicit input takes priority.
+                const auto cs = in.GetAttr().GetColorSpace();
+                if (!cs.IsEmpty()) {
+                    unode.inputs.try_emplace(
+                        "colorspace", UsdShaderInput{.value = cs.GetString()});
+                }
+            }
             if (has_mdl && in.GetTypeName() == pxr::SdfValueTypeNames->Asset) {
                 const auto hint = to_lower_ascii(in.GetAttr().GetColorSpace().GetString());
                 if (hint == "raw" || hint == "linear" || hint == "srgb") {
@@ -5457,6 +5466,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             .stage_y_up = (_space.up_axis == UsdUpAxis::y),
             .exr_color_space = options.exr_color_space,
             .multiply_baked_occlusion = options.multiply_baked_occlusion,
+            .open_pbr_thin_scattering = options.open_pbr_thin_scattering,
             .resolve_uv_texture = [&](std::string_view asset, contract::ImageColorSpace cs, Vec4f value) {
                 return resolve_image_asset_impl(asset, cs, false, value);
             }};
