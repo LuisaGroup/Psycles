@@ -232,6 +232,16 @@ public:
                                      SVMNodePrincipledBsdfData::subsurface_color_byte);
     return stack_load_float3_default(stack, offset, make_float3(0.8f));
   }
+  [[nodiscard]] Float3 coat_base_attenuation(Stack &stack) const noexcept {
+    const auto encoded = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
+                                      SVMNodePrincipledBsdfData::coat_base_attenuation_byte);
+    // Decode literal offsets on the host to preserve direct JIT stack indexing.
+    if (const auto c = try_const_uint(encoded)) {
+      if (*c == 0u) return make_float3(1.0f);
+      return stack_load_float3(stack, *c - 1u);
+    }
+    return stack_load_float3_default(stack, (encoded - 1u) & 0xffu, make_float3(1.0f));
+  }
   [[nodiscard]] Float3 transmission_tint(Stack &stack) const noexcept {
     const auto offset = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
                                      SVMNodePrincipledBsdfData::transmission_tint_byte);
@@ -688,6 +698,11 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       };
     };
     const auto principled_base = [&] {
+      // Internal coat reflections attenuate all substrate BSDFs together.
+      // Coat reflection, sheen, emission and opacity stay outside this term.
+      if (has_coat && usage.has_principled(ClosureUsage::principled_coat_base_attenuation)) {
+        weight *= data.coat_base_attenuation(stack);
+      }
       const auto base_color = max(data.base_color(stack), make_float3(0.0f));
       const auto ior = max(data.ior(stack), 1.0e-5f);
       const auto roughness = clamp(data.roughness(stack), 0.0f, 1.0f);

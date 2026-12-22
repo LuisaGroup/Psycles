@@ -1297,6 +1297,9 @@ public:
       if (is_nonunit_color("CoatTint")) {
         usage.principled_mask |= ClosureUsage::principled_coat_tint;
       }
+      if (is_nonunit_color("CoatBaseAttenuation")) {
+        usage.principled_mask |= ClosureUsage::principled_coat_base_attenuation;
+      }
       if (has_coat_normal) {
         usage.principled_mask |= ClosureUsage::principled_coat_normal;
       }
@@ -1538,6 +1541,7 @@ public:
       disconnect_input(input("CoatIOR"));
       disconnect_input(input("CoatRoughness"));
       disconnect_input(input("CoatTint"));
+      disconnect_input(input("CoatBaseAttenuation"));
     }
     if (!has_positive_weight("CoatWeight") || !has_positive_weight("CoatAnisotropic")) {
       disconnect_input(input("CoatAnisotropic"));
@@ -1572,6 +1576,10 @@ public:
             : SVM_STACK_INVALID;
     const auto flags = principled_flags();
     auto options = compiler.input_int("ThinWall");
+    if (has_positive_weight("CoatWeight") && is_nonunit_color("CoatBaseAttenuation")) {
+      options = SVMNodePrincipledBsdfData::with_coat_base_attenuation(
+          options, compiler.input_stack("CoatBaseAttenuation"));
+    }
     if ((flags & SVMNodePrincipledBsdfData::independent_transmission) != 0u) {
       const auto tint = is_nonunit_color("TransmissionTint")
                             ? compiler.input_stack("TransmissionTint")

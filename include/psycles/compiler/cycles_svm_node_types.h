@@ -1220,6 +1220,14 @@ struct SVMNodePrincipledBsdfData {
     options._pad[1] = color;
     return options;
   }
+  // Zero in the reserved byte means a unit multiplier, including older
+  // programs and uncoated shaders in the same table. Slot zero is valid.
+  static constexpr uint8_t coat_base_attenuation_byte = 3u;
+  static constexpr SVMInputInt with_coat_base_attenuation(
+      SVMInputInt options, SVMStackOffset color) noexcept {
+    options._pad[2] = static_cast<uint8_t>(color + 1u);
+    return options;
+  }
 };
 static_assert(alignof(SVMNodePrincipledBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodePrincipledBsdfData) % sizeof(uint) == 0);

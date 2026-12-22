@@ -848,6 +848,64 @@ int main(int argc, char **argv) {
 
     {
         UsdShaderNetwork net;
+        net.material_name = "CoatedSubstrate";
+        auto &node = net.add_node("Layer", "ND_open_pbr_surface_surfaceshader");
+        net.surface_output = UsdShaderConnection{"Layer", "out"};
+        node.inputs["base_color"].value = Vec3f{.2f, .5f, .8f};
+        node.inputs["coat_weight"].value = 1.f;
+        node.inputs["coat_ior"].value = 1.5f;
+        node.inputs["transmission_weight"].value = 1.f;
+        const auto active = [&] {
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "coated substrate failed to lower");
+            const auto &inputs = result.material->shader.nodes().front().inputs;
+            const auto it = inputs.find("CoatBaseAttenuation");
+            return it != inputs.end() && it->second.source.has_value();
+        };
+        node.inputs["geometry_thin_walled"].value = true;
+        node.inputs["specular_weight"].value = 0.f;
+        node.inputs["specular_roughness"].value = 0.f;
+        node.inputs["coat_roughness"].value = 0.f;
+        const auto furnace = [&] {
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "white furnace failed to lower");
+            return render_single_object_scene(renderer, *result.material, false,
+                                              {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+        };
+        const auto clear = furnace();
+        expect(!active() && std::abs(clear.mean_r - 1.) < .002 &&
+                   std::abs(clear.mean_g - 1.) < .002 && std::abs(clear.mean_b - 1.) < .002,
+               "the unused base color absorbed light in a clear sheet");
+        node.inputs["transmission_weight"].value = 0.f;
+        expect(active(), "default coat darkening missing on a diffuse substrate");
+        const auto coated = furnace();
+        // With the base specular layer disabled its IOR must not affect
+        // the substrate albedo or the effective roughness used for K.
+        node.inputs["specular_ior"].value = 3.f;
+        const auto no_spec = furnace();
+        expect(std::abs(coated.mean_r - no_spec.mean_r) < .002 &&
+                   std::abs(coated.mean_g - no_spec.mean_g) < .002 &&
+                   std::abs(coated.mean_b - no_spec.mean_b) < .002,
+               "base IOR leaked into coat darkening at zero specular weight");
+        node.inputs["specular_ior"].value = 1.5f;
+        node.inputs["coat_darkening"].value = 0.f;
+        expect(!active(), "disabled darkening retained a graph dependency");
+        const auto plain = furnace();
+        expect(coated.mean_r < plain.mean_r && coated.mean_g < plain.mean_g &&
+                   coated.mean_b < plain.mean_b,
+               "a neutral coat must darken a non-white diffuse substrate");
+        node.inputs["coat_darkening"].value = .5f;
+        expect(active(), "partial coat darkening was ignored");
+        node.inputs["coat_ior"].value = 1.f;
+        expect(!active(), "index-matched coat should leave the base unchanged");
+        node.inputs["coat_ior"].value = 1.5f;
+        node.inputs["coat_weight"].value = 0.f;
+        expect(!active(), "zero coat retained base attenuation");
+        std::cout << "[PASS] OpenPBR coat substrate controls and clear sheet\n";
+    }
+
+    {
+        UsdShaderNetwork net;
         net.material_name = "AttenuatingMedium";
         auto &node = net.add_node("Medium", "open_pbr_surface");
         node.inputs["transmission_weight"].value = 1.f;

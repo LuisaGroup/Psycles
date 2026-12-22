@@ -355,6 +355,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
               << actual[reflective_base + 4u].z << ", "
               << actual[reflective_base + 4u].w << ")\n";
   }
+  const auto reference = actual;
   // Keep the Cycles oracle above unchanged. Supply an independent coat
   // axis and scalar through stack slots to exercise the extended header.
   constexpr auto first_closure = 3u;
@@ -398,6 +399,43 @@ inline constexpr std::uint32_t meta_stride = 9u;
                 << " (" << actual[4u].x << ", "
                 << actual[4u].y << ", axis Y " << actual[5u].y << ")\n";
       valid = false;
+    }
+  }
+  // Supply an attenuation in stack slot zero. The original payload has zero
+  // in the extension byte and must not accidentally read this slot.
+  constexpr auto options_word = 49u;
+  static_assert(principled_coat_words[options_word] == SVM_STACK_INVALID);
+  constexpr auto packed = SVMNodePrincipledBsdfData::with_coat_base_attenuation(
+      SVMInputInt{0, SVM_STACK_INVALID, {}}, 0u);
+  constexpr auto options_words = std::bit_cast<std::array<std::uint32_t, 2u>>(packed);
+  const std::array<std::uint32_t, 5u> attenuation{
+      NODE_VALUE_V, 0u, std::bit_cast<std::uint32_t>(.25f),
+      std::bit_cast<std::uint32_t>(.5f), std::bit_cast<std::uint32_t>(.75f)};
+  auto pos = std::copy_n(principled_coat_words.begin(), first_closure, extended.begin());
+  pos = std::copy(attenuation.begin(), attenuation.end(), pos);
+  std::copy(principled_coat_words.begin() + first_closure, principled_coat_words.end(), pos);
+  // The Cycles fixture loads both normals from slot zero. Relocate the
+  // producer and both consumers together before testing a color in that slot.
+  constexpr auto normal_word = 19u;
+  static_assert(principled_coat_words[0] == NODE_GEOMETRY);
+  static_assert(principled_coat_words[normal_word] == 0x0000ff00u);
+  extended[1] |= 3u << 24u;
+  extended[normal_word + attenuation.size()] = 0x0003ff03u;
+  for (const auto active : {false, true}) {
+    extended[options_word + attenuation.size()] =
+        active ? options_words[1] : principled_coat_words[options_word];
+    stream << probe.copy_from(extended.data())
+           << bsdf(probe, table, output, meta).dispatch(2u)
+           << output.copy_to(actual.data()) << synchronize();
+    const auto factor = active ? luisa::float3{.25f, .5f, .75f} : luisa::float3{1.f};
+    for (auto base : {reflective_base, disabled_base}) {
+      if (!is_near(actual[base + 2u].xyz(), reference[base + 2u].xyz() * factor) ||
+          !is_near(actual[base].xyz(), reference[base].xyz()) ||
+          !is_near(actual[base + 1u].xyz(), reference[base + 1u].xyz()) ||
+          !is_near(actual[base + 6u].xyz(), reference[base + 6u].xyz())) {
+        std::cerr << "Coat substrate attenuation affected the wrong layers on " << backend << '\n';
+        valid = false;
+      }
     }
   }
   return valid;
