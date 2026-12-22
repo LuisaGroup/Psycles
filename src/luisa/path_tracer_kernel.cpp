@@ -287,7 +287,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
          .maximum_transmission = integrator.transmission_bounces,
          .maximum_volume = integrator.volume_bounces,
          .transparent_minimum = integrator.transparent_min_bounces,
-         .transparent_maximum = integrator.transparent_max_bounces});
+         .transparent_maximum = integrator.transparent_max_bounces},
+        integrator.maximum_bounces_include_direct);
     const auto max_bounces = bounce_limits.maximum;
     const auto min_bounces = bounce_limits.minimum;
     const auto max_diffuse_bounces = bounce_limits.maximum_diffuse;

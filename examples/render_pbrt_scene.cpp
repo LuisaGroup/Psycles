@@ -372,7 +372,9 @@ void report(const Options &o,const PbrtLoadResult &r,const Measurements &m) {
     out << ",\n \"window\":[" << m.x0 << "," << m.x0+m.crop_w << "," << m.y0 << "," << m.y0+m.crop_h << "]"
         << ",\"shutter_samples\":" << m.time_samples
         << ",\n \"width\":" << m.w << ",\"height\":" << m.h << ",\"spp\":" << m.spp
-        << ",\"max_depth\":" << m.depth << ",\"min_spp\":" << m.min_spp << ",\"max_spp\":" << m.max_spp
+        << ",\"max_depth\":" << m.depth
+        << ",\"depth_includes_direct\":true"
+        << ",\"min_spp\":" << m.min_spp << ",\"max_spp\":" << m.max_spp
         << ",\"mean_rgb\":" << m.mean << ",\"peak_rgb\":" << m.peak
         << ",\"finite\":" << m.finite << ",\"complete\":" << m.complete
         << ",\n \"load_s\":" << m.load << ",\"compile_s\":" << m.compile << ",\"render_s\":" << m.render
@@ -431,6 +433,8 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     }
     auto &it=settings.integrator;
     it.max_bounces=it.diffuse_bounces=it.glossy_bounces=it.transmission_bounces=it.volume_bounces=m.depth;
+    // PBRT tests depth++ >= maxDepth before sampling direct illumination.
+    it.maximum_bounces_include_direct=true;
     it.min_bounces=std::min(m.depth,2u);
     it.transparent_max_bounces=64u;
     it.film_exposure=f.exposure;

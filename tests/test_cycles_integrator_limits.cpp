@@ -57,6 +57,18 @@ void test_structural_mapping() {
   static_assert(kernel.maximum_volume == 7u);
   static_assert(kernel.transparent_minimum == 6u);
   static_assert(kernel.transparent_maximum == 9u);
+
+  constexpr auto counted = cycles_kernel_bounce_limits(scene, true);
+  static_assert(counted.maximum == 8u);
+  static_assert(counted.minimum == kernel.minimum);
+  static_assert(counted.maximum_diffuse == 2u);
+  static_assert(counted.maximum_glossy == 3u);
+  static_assert(counted.maximum_transmission == 4u);
+  static_assert(counted.maximum_volume == 6u);
+  static_assert(counted.transparent_minimum == kernel.transparent_minimum);
+  static_assert(counted.transparent_maximum == kernel.transparent_maximum);
+  static_assert(cycles_kernel_bounce_limits({}, true).maximum == 0u);
+  static_assert(cycles_kernel_bounce_limits({}).maximum == 1u);
 }
 
 } // namespace

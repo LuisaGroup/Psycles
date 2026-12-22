@@ -262,6 +262,11 @@ struct PathIntegratorSettings {
     std::uint32_t nee_ris_candidates{0u};
     // Per-16x16 screen-tile x depth-band adaptive NEE RIS gated by early probe ESS and visibility survival.
     bool nee_ris_adaptive{true};
+    // By default maximum bounce counts follow the Cycles UI, where zero
+    // still permits direct illumination. Other frontends can specify the
+    // total number of scattering events, including the first one. This
+    // does not change transparency limits or the roulette threshold.
+    bool maximum_bounces_include_direct{false};
 };
 
 [[nodiscard]] inline SpectrumConfig effective_spectrum_config(

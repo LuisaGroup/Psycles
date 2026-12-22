@@ -43,16 +43,17 @@ struct CyclesKernelBounceLimits {
 };
 
 [[nodiscard]] constexpr CyclesKernelBounceLimits
-cycles_kernel_bounce_limits(CyclesSceneBounceLimits scene) noexcept {
-  const auto maximum = cycles_synced_bounce_limit(scene.maximum);
-  return {.maximum = maximum,
+cycles_kernel_bounce_limits(CyclesSceneBounceLimits scene,
+                            bool maxima_include_direct = false) noexcept {
+  const auto maximum = [maxima_include_direct](std::uint32_t limit) {
+    return maxima_include_direct ? limit : cycles_synced_bounce_limit(limit);
+  };
+  return {.maximum = maximum(scene.maximum),
           .minimum = cycles_synced_bounce_limit(scene.minimum),
-          .maximum_diffuse = cycles_synced_bounce_limit(scene.maximum_diffuse),
-          .maximum_glossy = cycles_synced_bounce_limit(scene.maximum_glossy),
-          .maximum_transmission =
-              cycles_synced_bounce_limit(scene.maximum_transmission),
-          .maximum_volume =
-              cycles_synced_bounce_limit(scene.maximum_volume),
+          .maximum_diffuse = maximum(scene.maximum_diffuse),
+          .maximum_glossy = maximum(scene.maximum_glossy),
+          .maximum_transmission = maximum(scene.maximum_transmission),
+          .maximum_volume = maximum(scene.maximum_volume),
           .transparent_minimum =
               cycles_synced_bounce_limit(scene.transparent_minimum),
           // Cycles deliberately does not add one to the transparent maximum.

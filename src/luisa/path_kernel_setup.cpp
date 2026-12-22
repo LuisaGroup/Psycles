@@ -464,6 +464,18 @@ void PathSampleContext::record_surface_closure_count(
 }
 
 
+// Zero scattering events still permit visible emitters, background
+// radiance and traversal across null interfaces. Use the same terminal
+// state as a ray that consumed its last non-transparent bounce. Initial
+// dispatch and paths recycled inside a wave must start identically.
+[[nodiscard]] static cycles_path_state::State initial_camera_path_state(
+    UInt maximum) noexcept {
+    auto state = cycles_path_state::initial_state();
+    state.flag |= select(0u, cycles_path_state::flag_terminate_after_transparent,
+                         maximum == 0u);
+    return state;
+}
+
 PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
                                     const UInt &sample_offset) noexcept {
     const auto &sample_first = invocation.sample_first;
@@ -584,7 +596,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     // PATH_RAY_SINGLE_PASS_DONE is not an initial camera-path property.
     // Cycles sets it only when a surface actually passes the film alpha
     // threshold and writes the first single-value data passes.
-    const auto initial_cycles_path_state = cycles_path_state::initial_state();
+    const auto initial_cycles_path_state = initial_camera_path_state(
+        kernel_parameters.max_bounces);
     UInt path_flags = initial_cycles_path_state.flag;
     if (config.spectrum) {
         Float u_lambda = 0.0f;
@@ -799,7 +812,8 @@ void reset_path_sample(PathSampleContext &sample,
     sample.transmission_depth = 0u;
     sample.portal_depth = 0u;
     sample.path_depth = 0u;
-    const auto initial_cycles_path_state = cycles_path_state::initial_state();
+    const auto initial_cycles_path_state = initial_camera_path_state(
+        kernel_parameters.max_bounces);
     sample.path_flags = initial_cycles_path_state.flag;
     if (config.spectrum) {
         Float u_lambda = 0.0f;
