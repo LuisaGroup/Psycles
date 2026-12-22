@@ -92,9 +92,33 @@ disable that bound. The default PT path still honors the film setting.
 - The rendering CLI uses Psycles path transport. PBRT integrator names, depths and sampler requests are preserved for the audit. BDPT, SPPM and other independent PBRT transport estimators are not reproduced by this frontend.
 - `--gbuffer` emits world-space `ViewLayer.P.X/Y/Z` accumulated over camera samples and `ViewLayer.P.A` for accepted surface coverage, geometric `N`, shading `Ns`, and albedo. Divide the position by coverage on visible pixels. The comparison tool uses the recorded camera transform to enter the reference coordinate system. Opaque first hits are the primary control. Mixed surfaces and transparency may have different visibility semantics. UV, depth gradients and variance are not provided by this mode.
 
+## Check surface and volume depth
+
+For a matched CPU check, point `PBRT` at an installed pbrt-v4 executable.
+These tests read scene-linear EXRs using NumPy and OpenImageIO. They use
+the fallback device unless a different backend is specified.
+
+```sh
+APP=build-pbrt/bin/psycles_render_pbrt_scene
+python tests/test_pbrt_path_depth.py "$APP" --reference "$PBRT" --spp 256
+python tests/test_pbrt_shadow_paging.py "$APP"
+```
+
+The first test counts scattering events using a diffuse enclosure and a
+scattering sphere with a null boundary. At zero depth the camera can
+still see emitters and attenuated background light. The second test
+checks a ray passing through a gap in a cold mesh, including when only
+one path is traced for inspection.
+
 ## Geometry and queue admission
 
-`--mesh-block-triangles N` can divide large triangle meshes into contiguous ranges after displacement. The report records the source topology, ranges, additional shared-boundary vertices and resulting placement counts. Each range retains the original corner attributes, primitive order and bindings. Leave the option unset for ordinary imports. To request a persistent mesh cap in the Windows validation queue, supply the same partition size, a matching inspected-world `--partition-report` and `--persistent-mesh-mib`. Insufficient resident capacity fails the run instead of discarding geometry. Frame, BVH, texture, transient and host allocations require separate headroom.
+Ordinary imports leave mesh partitioning off. `--mesh-block-triangles N` splits finalized triangle meshes into contiguous ranges of at most N triangles. Adding `--spatial-mesh-blocks` lets the importer group nearby triangles in object space after displacement and normal generation. Both modes keep all triangles, corner data, isolated points and material bindings. Shared vertices may appear in multiple blocks. The importer keeps area emitters, medium boundaries, mixed materials, subsurface materials and unresolved material declarations in contiguous order.
+
+The optional planner bins triangle centroids on a grid with at most 64 cells per axis. It recursively divides occupied cells by bounding box surface area times triangle count. It keeps the original ranges if the estimate fails to improve or if more than `max(65536, triangle_count / 8)` source runs would be needed. This estimate only addresses overlap. Actual GPU residency also depends on active rays, shadow paths and queue size.
+
+To match source triangles, use `PbrtMeshBlock::source_triangle(local)` with the block's source shape. In a JSON report, each entry of `mesh_blocks` with an empty or absent `source_runs` array maps local index i to `first_triangle + i`. Otherwise select the last pair `[local, source]` where `local <= i` and return `source + i - local`. This indexes the finalized mesh before partitioning. The accelerator's geometry and primitive IDs can change. A ray hitting a shared edge at an equal floating-point distance can select either adjacent triangle when the build order changes.
+
+For a Windows validation run, first produce a CPU `--inspect --report` with the chosen partition options. Pass the same options, that report as `--partition-report` and matching `--planning-evidence` to `tools/pbrt_visual.py`. The queue checks coverage, world identity and the primitive map fingerprint. To cap persistent mesh data, specify both `--persistent-mesh-mib` and `--local-geometry-mib`. Insufficient resident capacity fails the run. Frame state, acceleration structures, textures, transient buffers and host allocations need separate headroom.
 
 The Windows queue uses `Local\Psycles.SerialGpuQueue` for the complete selected batch, including its device and startup checks. By default a live renderer blocks admission. The optional `--cpu-reference PATH` only recognizes the pinned PBRT CPU executable at the specified path under its restricted small-window argument contract. It does not override memory limits or allow other rendering processes. Set `--curve-span-limit` only after checking curve memory against the device. `--binding-audit` records the runtime material bindings for `tools/pbrt_material_audit.py`. Diagnostic windows and depth overrides belong in distinct output roots.
 
