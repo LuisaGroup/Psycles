@@ -184,8 +184,11 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
     Float3 half_vector = local_half.x * basis_x +
                          local_half.y * basis_y +
                          local_half.z * normal;
-    const auto cosine_half_incoming = dot(half_vector, wi);
-    $if(cosine_half_incoming < 0.0f) { half_vector = -half_vector; };
+    Float cosine_half_incoming = dot(half_vector, wi);
+    $if(cosine_half_incoming < 0.0f) {
+      half_vector = -half_vector;
+      cosine_half_incoming = -cosine_half_incoming;
+    };
     result.wo =
         -wi + (2.0f * cosine_half_incoming) * half_vector;
     $if(!(dot(Ng, result.wo) < 0.0f)) {

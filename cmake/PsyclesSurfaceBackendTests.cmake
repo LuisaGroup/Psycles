@@ -1627,3 +1627,51 @@ target_include_directories(
     psycles_luisa_cycles_svm_direct_jit_stack_tests
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_cycles_svm_bsdf_chi2_tests
+    SOURCE tests/test_luisa_cycles_svm_bsdf_chi2.cpp
+    TEST_STEM luisa_cycles_svm_bsdf_chi2
+    LIBRARIES Psycles::luisa_runtime)
+target_include_directories(
+    psycles_luisa_cycles_svm_bsdf_chi2_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(TEST psycles.luisa_cycles_svm_bsdf_chi2_vk)
+    set_tests_properties(
+        psycles.luisa_cycles_svm_bsdf_chi2_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_cycles_svm_bsdf_invariants_tests
+    SOURCE tests/test_luisa_cycles_svm_bsdf_invariants.cpp
+    TEST_STEM luisa_cycles_svm_bsdf_invariants
+    LIBRARIES Psycles::luisa_runtime)
+target_include_directories(
+    psycles_luisa_cycles_svm_bsdf_invariants_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(TEST psycles.luisa_cycles_svm_bsdf_invariants_vk)
+    set_tests_properties(
+        psycles.luisa_cycles_svm_bsdf_invariants_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()
+
+psycles_add_luisa_backend_test(
+    TARGET psycles_luisa_bsdf_white_furnace_tests
+    SOURCE tests/test_luisa_bsdf_white_furnace.cpp
+    TEST_STEM luisa_bsdf_white_furnace
+    LIBRARIES Psycles::luisa_runtime)
+target_include_directories(
+    psycles_luisa_bsdf_white_furnace_tests
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+if(TEST psycles.luisa_bsdf_white_furnace_vk)
+    set_tests_properties(
+        psycles.luisa_bsdf_white_furnace_vk
+        PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+endif()
