@@ -14,7 +14,15 @@ struct GdptBsdfSample {
   float pdf_w{};
   bool is_delta{};
   bool is_rough{};
+  bool is_bssrdf{};
   bool valid{};
+  luisa::float3 bssrdf_albedo{};
+  luisa::float3 bssrdf_radius{};
+  luisa::float3 bssrdf_normal{};
+  float bssrdf_ior{1.4f};
+  float bssrdf_roughness{0.0f};
+  float bssrdf_anisotropy{0.0f};
+  luisa::uint bssrdf_method{0u};
 };
 
 struct GdptBsdfEvalBoth {
@@ -27,7 +35,9 @@ struct GdptBsdfEvalBoth {
 } // namespace psycles::luisa_backend::detail::gdpt
 
 LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBsdfSample,
-             wo, weight, f_cos, pdf_w, is_delta, is_rough, valid){};
+             wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf, valid,
+             bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
+             bssrdf_roughness, bssrdf_anisotropy, bssrdf_method){};
 
 LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBsdfEvalBoth,
              f_rough, pdf_rough, f_smooth, pdf_smooth){};
@@ -78,13 +88,15 @@ namespace cc = cycles_closure;
   return rough;
 }
 
-// Classify a surface closure pool into (has_any_bsdf, is_pure_rough_surface).
+// Classify a surface closure pool into (has_any_bsdf, has_any_bssrdf, is_pure_rough_surface).
 inline void gdpt_pool_classify_surface(
     const svm::ClosurePool &pool,
     Float roughness_threshold,
     Bool &has_any_bsdf,
+    Bool &has_any_bssrdf,
     Bool &is_pure_rough_surface) noexcept {
   has_any_bsdf = false;
+  has_any_bssrdf = false;
   Bool has_rough = false;
   Bool has_smooth = false;
   UInt i = 0u;
@@ -98,6 +110,10 @@ inline void gdpt_pool_classify_surface(
       $else {
         has_smooth = true;
       };
+    }
+    $elif(cc::is_bssrdf(c.type) & (c.sample_weight > 0.0f)) {
+      has_any_bssrdf = true;
+      has_smooth = true; // Never trigger reconnection onto a BSSRDF surface.
     };
     i += 1u;
   };
@@ -118,9 +134,14 @@ inline void gdpt_pool_classify_surface(
   out.valid = false;
   out.is_delta = false;
   out.is_rough = false;
+  out.is_bssrdf = false;
   out.pdf_w = 0.0f;
   out.f_cos = make_float3(0.0f);
   out.weight = make_float3(0.0f);
+  out.bssrdf_ior = 1.4f;
+  out.bssrdf_roughness = 0.0f;
+  out.bssrdf_anisotropy = 0.0f;
+  out.bssrdf_method = 0u;
   const auto mask = ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask;
 
   $if(pool.count() > 0u) {
@@ -178,6 +199,33 @@ inline void gdpt_pool_classify_surface(
             out.valid = true;
           };
         };
+      };
+    }
+    $elif(cc::is_bssrdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
+      const Float3 bssrdf_w =
+          svm_detail::surface_shader_bssrdf_sample_weight(sd, pick.index);
+      $if(bidir::is_finite3(bssrdf_w) & !bidir::is_black(bssrdf_w)) {
+        const auto bssrdf = pool.bssrdf(pick.index);
+        UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
+        $switch(c_pick.type) {
+          $case(cc::type_bssrdf_random_walk_legacy) {
+            method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_legacy);
+          };
+          $case(cc::type_bssrdf_random_walk_skin) {
+            method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk_skin);
+          };
+          $default {};
+        };
+        out.is_bssrdf = true;
+        out.weight = max(bssrdf_w, make_float3(0.0f));
+        out.bssrdf_albedo = bssrdf.param.albedo;
+        out.bssrdf_radius = bssrdf.param.radius;
+        out.bssrdf_normal = c_pick.N;
+        out.bssrdf_ior = max(bssrdf.param.ior, 1.0e-4f);
+        out.bssrdf_roughness = bssrdf.param.alpha;
+        out.bssrdf_anisotropy = bssrdf.param.anisotropy;
+        out.bssrdf_method = method;
+        out.valid = true;
       };
     };
   };

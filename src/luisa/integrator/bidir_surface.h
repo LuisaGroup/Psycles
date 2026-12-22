@@ -45,7 +45,20 @@ LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirBsdfEval,
 LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};
 
+namespace psycles::luisa_backend::detail {
+class CurveRibbonComponent;
+}
+
 namespace psycles::luisa_backend::detail::bidir {
+
+void bidir_handle_curve_procedural_candidate(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const CurveRibbonComponent &ribbon,
+    const SceneCandidate<luisa::compute::ProceduralCandidate> &candidate,
+    UInt skip_inst0,
+    UInt skip_prim0,
+    UInt skip_inst1,
+    UInt skip_prim1) noexcept;
 
 struct BidirSurfaceContext {
   PathCyclesSvmKernelGlobals kg;

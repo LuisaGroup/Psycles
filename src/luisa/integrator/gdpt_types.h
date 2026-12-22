@@ -22,6 +22,7 @@ inline constexpr std::uint32_t kGdptBounceEmRcValid = 1u << 0u;
 inline constexpr std::uint32_t kGdptBounceEmRcTwoSided = 1u << 1u;
 inline constexpr std::uint32_t kGdptBounceEmReplayValid = 1u << 2u;
 inline constexpr std::uint32_t kGdptBounceEmIsEnv = 1u << 3u;
+inline constexpr std::uint32_t kGdptBounceIsBssrdf = 1u << 4u;
 
 // Bit flags for GdptReconnectRecGpu::flags
 inline constexpr std::uint32_t kGdptRcNextEmValid = 1u << 0u;
@@ -167,6 +168,33 @@ struct GdptRcVisItemGpu {
   luisa::uint pad1{};
 };
 
+struct GdptSssWalkItemGpu {
+  luisa::float3 entry_p{};
+  luisa::uint entry_inst{kInvalidId};
+  luisa::float3 entry_ng{};
+  luisa::uint entry_prim{kInvalidId};
+  luisa::float3 wi{};
+  float bssrdf_ior{1.4f};
+  luisa::float3 bssrdf_albedo{};
+  float bssrdf_roughness{0.0f};
+  luisa::float3 bssrdf_radius{};
+  float bssrdf_anisotropy{0.0f};
+  luisa::float3 bssrdf_normal{};
+  luisa::uint bssrdf_method{0u};
+  luisa::float3 beta{};
+  luisa::uint lane_idx{};
+  luisa::float3 beta_sub{};
+  luisa::uint base_lane{};
+  luisa::uint pixel_idx{};
+  luisa::uint depth{};
+  luisa::uint path_seed{};
+  luisa::uint rc_state{};
+  luisa::uint grad_idx{};
+  luisa::uint grad_axis_and_sign{};
+  luisa::uint pad0{};
+  luisa::uint pad1{};
+};
+
 } // namespace psycles::luisa_backend::detail::gdpt
 
 LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBaseWalkGpu,
@@ -208,6 +236,13 @@ LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptRcVisItemGpu,
              y_prev_beta_f_over_pdf, skip_inst1, skip_prim1, base_lane,
              grad_idx, grad_axis_and_sign, r_prev, J_geom, pad0, pad1){};
 
+LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptSssWalkItemGpu,
+             entry_p, entry_inst, entry_ng, entry_prim, wi, bssrdf_ior,
+             bssrdf_albedo, bssrdf_roughness, bssrdf_radius, bssrdf_anisotropy,
+             bssrdf_normal, bssrdf_method, beta, lane_idx, beta_sub, base_lane,
+             pixel_idx, depth, path_seed, rc_state, grad_idx, grad_axis_and_sign,
+             pad0, pad1){};
+
 namespace psycles::luisa_backend::detail::gdpt {
 
 // Stateless deterministic hash-based primary sample stream for exact replay across neighbor shifts.
@@ -234,6 +269,34 @@ namespace psycles::luisa_backend::detail::gdpt {
   return make_float3(bidir::dsl_hash_float(seed, base + 3u),
                      bidir::dsl_hash_float(seed, base + 4u),
                      bidir::dsl_hash_float(seed, base + 5u));
+}
+
+// Stateless deterministic SSS random stream for exact replay across neighbor shifts.
+[[nodiscard]] inline UInt gdpt_sss_seed(UInt path_seed, UInt depth) noexcept {
+  return bidir::dsl_mix_seed(path_seed, 0x517cc1b7u + depth * 131u);
+}
+
+[[nodiscard]] inline Float2 gdpt_rand_sss_entry(UInt sss_seed) noexcept {
+  return make_float2(bidir::dsl_hash_float(sss_seed, 0u),
+                     bidir::dsl_hash_float(sss_seed, 1u));
+}
+
+[[nodiscard]] inline Float gdpt_rand_sss_nee_light(UInt sss_seed) noexcept {
+  return bidir::dsl_hash_float(sss_seed, 2u);
+}
+
+[[nodiscard]] inline Float2 gdpt_rand_sss_nee_2d(UInt sss_seed) noexcept {
+  return make_float2(bidir::dsl_hash_float(sss_seed, 3u),
+                     bidir::dsl_hash_float(sss_seed, 4u));
+}
+
+[[nodiscard]] inline Float2 gdpt_rand_sss_exit_bsdf(UInt sss_seed) noexcept {
+  return make_float2(bidir::dsl_hash_float(sss_seed, 5u),
+                     bidir::dsl_hash_float(sss_seed, 6u));
+}
+
+[[nodiscard]] inline UInt gdpt_sss_step_seed(UInt sss_seed, UInt step) noexcept {
+  return bidir::dsl_mix_seed(sss_seed, 16u + step);
 }
 
 [[nodiscard]] inline Float3 gdpt_read_rgb3(const BufferVar<float> &buf, UInt idx) noexcept {

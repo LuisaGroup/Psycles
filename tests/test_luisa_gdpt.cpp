@@ -71,6 +71,25 @@ using namespace luisa::compute;
   return graph;
 }
 
+[[nodiscard]] c::ShaderGraph principled_sss_graph(psycles::Vec3f base_color,
+                                                  float sss_weight,
+                                                  float sss_scale,
+                                                  psycles::Vec3f sss_radius,
+                                                  float coat_weight,
+                                                  float coat_rough) {
+  c::ShaderGraph graph;
+  const auto bsdf =
+      graph.add_node(psycles::compiler::node_type::principled_bsdf, "sss");
+  static_cast<void>(graph.set_input(bsdf, "BaseColor", c::SocketValue::color(base_color)));
+  static_cast<void>(graph.set_input(bsdf, "SubsurfaceWeight", c::SocketValue::floating(sss_weight)));
+  static_cast<void>(graph.set_input(bsdf, "SubsurfaceScale", c::SocketValue::floating(sss_scale)));
+  static_cast<void>(graph.set_input(bsdf, "SubsurfaceRadius", c::SocketValue::vector(sss_radius)));
+  static_cast<void>(graph.set_input(bsdf, "CoatWeight", c::SocketValue::floating(coat_weight)));
+  static_cast<void>(graph.set_input(bsdf, "CoatRoughness", c::SocketValue::floating(coat_rough)));
+  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
+  return graph;
+}
+
 [[nodiscard]] c::ShaderGraph emission_graph(psycles::Vec3f color, float strength) {
   c::ShaderGraph graph;
   const auto em =
@@ -99,6 +118,61 @@ using namespace luisa::compute;
   mesh.material_slots = {mat_id};
   mesh.triangle_material_slots = {0u, 0u};
   return mesh;
+}
+
+[[nodiscard]] c::SceneSnapshot make_empty_cornell_box() {
+  c::SceneSnapshot scene;
+  scene.materials.emplace(c::MaterialId{10u},
+                          c::MaterialDesc{.name = "World",
+                                          .shader = background_graph({0.0f, 0.0f, 0.0f}, 0.0f),
+                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 0u}});
+  scene.world_shader = c::MaterialId{10u};
+  scene.world_sampling = c::WorldSampling::automatic;
+  scene.materials.emplace(c::MaterialId{1u},
+                          c::MaterialDesc{.name = "White",
+                                          .shader = diffuse_graph({0.73f, 0.73f, 0.73f}),
+                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 1u}});
+  scene.materials.emplace(c::MaterialId{2u},
+                          c::MaterialDesc{.name = "Red",
+                                          .shader = diffuse_graph({0.65f, 0.05f, 0.05f}),
+                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 2u}});
+  scene.materials.emplace(c::MaterialId{3u},
+                          c::MaterialDesc{.name = "Green",
+                                          .shader = diffuse_graph({0.12f, 0.45f, 0.15f}),
+                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 3u}});
+  scene.materials.emplace(c::MaterialId{4u},
+                          c::MaterialDesc{.name = "Light",
+                                          .shader = emission_graph({1.0f, 0.92f, 0.80f}, 16.0f),
+                                          .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 4u}});
+  std::uint32_t gid = 1u;
+  auto add_quad = [&](std::array<psycles::Vec3f, 4> pts, c::MaterialId mat) {
+    scene.geometries.emplace(c::GeometryId{gid}, make_quad(pts, mat));
+    scene.instances.emplace(c::InstanceId{gid},
+                            c::InstanceDesc{.geometry = c::GeometryId{gid},
+                                            .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = gid - 1u}});
+    ++gid;
+  };
+  add_quad({{{-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, 1.0f}}}, c::MaterialId{1u});
+  add_quad({{{-1.0f, 2.0f, 1.0f}, {1.0f, 2.0f, 1.0f}, {1.0f, 2.0f, -1.0f}, {-1.0f, 2.0f, -1.0f}}}, c::MaterialId{1u});
+  add_quad({{{-1.0f, 0.0f, -1.0f}, {-1.0f, 2.0f, -1.0f}, {1.0f, 2.0f, -1.0f}, {1.0f, 0.0f, -1.0f}}}, c::MaterialId{1u});
+  add_quad({{{-1.0f, 0.0f, 1.0f}, {-1.0f, 2.0f, 1.0f}, {-1.0f, 2.0f, -1.0f}, {-1.0f, 0.0f, -1.0f}}}, c::MaterialId{2u});
+  add_quad({{{1.0f, 0.0f, -1.0f}, {1.0f, 2.0f, -1.0f}, {1.0f, 2.0f, 1.0f}, {1.0f, 0.0f, 1.0f}}}, c::MaterialId{3u});
+  const float ls = 0.45f;
+  add_quad({{{-ls, 1.99f, -ls}, {ls, 1.99f, -ls}, {ls, 1.99f, ls}, {-ls, 1.99f, ls}}}, c::MaterialId{4u});
+  psycles::Mat4f cam_tfm;
+  cam_tfm.elements[12] = 0.0f;
+  cam_tfm.elements[13] = 1.0f;
+  cam_tfm.elements[14] = 3.6f;
+  scene.cameras.emplace(
+      c::CameraId{1u},
+      c::CameraDesc{.projection = c::CameraProjection::perspective,
+                    .transform = cam_tfm,
+                    .field_of_view = 0.68f,
+                    .horizontal_field_of_view = 0.68f,
+                    .near_clip = 0.01f,
+                    .far_clip = 100.0f});
+  scene.active_camera = c::CameraId{1u};
+  return scene;
 }
 
 [[nodiscard]] c::TriangleMeshDesc make_uv_sphere(
@@ -802,6 +876,140 @@ int main(int argc, char **argv) {
       return 31;
     }
     std::cout << "[PASS] Test 6: Unit-IOR rough-parameterized transmission sheet (MistMat regression)\n";
+  }
+
+  // Test 7: BSSRDF random walk (JadeMat equivalent)
+  {
+    auto scene = make_empty_cornell_box();
+    scene.materials.emplace(
+        c::MaterialId{11u},
+        c::MaterialDesc{.name = "JadeSSS",
+                        .shader = principled_sss_graph(
+                            {0.25f, 0.75f, 0.50f}, 1.0f, 0.15f, {0.35f, 1.0f, 0.55f}, 0.6f, 0.05f),
+                        .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+    const std::uint32_t gid = 30u;
+    scene.geometries.emplace(
+        c::GeometryId{gid},
+        make_uv_sphere({0.0f, 0.50f, -0.1f}, 0.45f, 18u, 28u, c::MaterialId{11u}));
+    scene.instances.emplace(
+        c::InstanceId{gid},
+        c::InstanceDesc{.geometry = c::GeometryId{gid},
+                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
+
+    const auto compiled = compiler_backend.compile_scene(scene);
+    if (!compiled.ok()) {
+      for (const auto &d : compiled.diagnostics) {
+        std::cerr << d.message << '\n';
+      }
+      std::cerr << "Failed to compile BSSRDF scene\n";
+      return 32;
+    }
+
+    std::vector<float> ref_px, primal_px, l2_px;
+    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 33;
+    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 34;
+    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 35;
+
+    const double ref_l = lum(mean_rgb(ref_px));
+    const double l2_l = lum(mean_rgb(l2_px));
+    const double ref_sph = lum(mean_rgb_region(ref_px, W, H, (H * 55u) / 100u, (H * 80u) / 100u, (W * 40u) / 100u, (W * 60u) / 100u));
+    const double l2_sph = lum(mean_rgb_region(l2_px, W, H, (H * 55u) / 100u, (H * 80u) / 100u, (W * 40u) / 100u, (W * 60u) / 100u));
+    const double rmse_primal_low = compute_rmse_region(primal_px, ref_px, W, H, H / 3u, H, 0u, W);
+    const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
+
+    std::cout << "  bssrdf cycles_path lum=" << ref_l << " (sphere=" << ref_sph << ")"
+              << " | gdpt L2 lum=" << l2_l << " (sphere=" << l2_sph
+              << ", full err=" << rel_err(l2_l, ref_l) * 100.0
+              << "%, sphere err=" << rel_err(l2_sph, ref_sph) * 100.0
+              << "%), lower RMSE L2=" << rmse_l2_low << " vs primal=" << rmse_primal_low << "\n";
+
+    const double bias_tol = is_cpu ? 0.15 : 0.06;
+    if (rel_err(l2_l, ref_l) > bias_tol) {
+      std::cerr << "BSSRDF GDPT luminance bias exceeded " << (bias_tol * 100.0) << "%\n";
+      return 36;
+    }
+    if (l2_sph < 0.15 || rel_err(l2_sph, ref_sph) > (is_cpu ? 0.25 : 0.12)) {
+      std::cerr << "BSSRDF sphere body luminance mismatch\n";
+      return 37;
+    }
+    if (!(rmse_l2_low < rmse_primal_low)) {
+      std::cerr << "BSSRDF GDPT L2 lower RMSE did not beat primal\n";
+      return 38;
+    }
+    std::cout << "[PASS] Test 7: BSSRDF random walk (JadeMat equivalent)\n";
+  }
+
+  // Test 8: Curve geometry (reeds equivalent)
+  {
+    auto scene = make_empty_cornell_box();
+    scene.materials.emplace(
+        c::MaterialId{12u},
+        c::MaterialDesc{.name = "Reed",
+                        .shader = diffuse_graph({0.62f, 0.48f, 0.22f}),
+                        .cycles_compat = c::CyclesMaterialCompatMeta{.shader_index = 5u}});
+    c::CurveGeometryDesc curves;
+    curves.name = "TestReeds";
+    curves.shape = c::CurveShape::thick;
+    curves.basis = c::CurveBasis::catmull_rom;
+    curves.subdivisions = 2u;
+    curves.material_slots = {c::MaterialId{12u}};
+    constexpr std::uint32_t kNumStrands = 40u;
+    for (std::uint32_t i = 0u; i < kNumStrands; ++i) {
+      const float t = static_cast<float>(i) / static_cast<float>(kNumStrands - 1u);
+      const float x = -0.7f + 1.4f * t;
+      const float z = -0.35f + 0.45f * std::sin(t * 9.0f);
+      const float sway = 0.08f * std::cos(t * 7.0f);
+      curves.curve_first_key.push_back(static_cast<std::uint32_t>(curves.keys.size()));
+      curves.curve_material_slots.push_back(0u);
+      curves.keys.push_back({x, 0.0f, z, 0.028f});
+      curves.keys.push_back({x + sway * 0.3f, 0.4f, z, 0.024f});
+      curves.keys.push_back({x + sway * 0.8f, 0.8f, z, 0.018f});
+      curves.keys.push_back({x + sway, 1.2f, z, 0.012f});
+    }
+    const std::uint32_t cid = 40u;
+    scene.curve_geometries.emplace(c::GeometryId{cid}, std::move(curves));
+    scene.instances.emplace(
+        c::InstanceId{cid},
+        c::InstanceDesc{.geometry = c::GeometryId{cid},
+                        .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = 6u}});
+
+    const auto compiled = compiler_backend.compile_scene(scene);
+    if (!compiled.ok()) {
+      for (const auto &d : compiled.diagnostics) {
+        std::cerr << d.message << '\n';
+      }
+      std::cerr << "Failed to compile curve scene\n";
+      return 39;
+    }
+
+    std::vector<float> ref_px, primal_px, l2_px;
+    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 5u, ref_px)) return 40;
+    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 41;
+    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 42;
+
+    const double ref_l = lum(mean_rgb(ref_px));
+    const double l2_l = lum(mean_rgb(l2_px));
+    const double rmse_primal_low = compute_rmse_region(primal_px, ref_px, W, H, H / 3u, H, 0u, W);
+    const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
+
+    std::cout << "  curves cycles_path lum=" << ref_l
+              << " | gdpt L2 lum=" << l2_l << " (rel err=" << rel_err(l2_l, ref_l) * 100.0
+              << "%), lower RMSE L2=" << rmse_l2_low << " vs primal=" << rmse_primal_low << "\n";
+
+    const double bias_tol = is_cpu ? 0.15 : 0.06;
+    if (rel_err(l2_l, ref_l) > bias_tol) {
+      std::cerr << "Curves GDPT luminance bias exceeded " << (bias_tol * 100.0) << "%\n";
+      return 43;
+    }
+    if (!(rmse_l2_low < rmse_primal_low)) {
+      std::cerr << "Curves GDPT L2 lower RMSE did not beat primal\n";
+      return 44;
+    }
+    std::cout << "[PASS] Test 8: Curve geometry (reeds equivalent)\n";
   }
 
   return 0;

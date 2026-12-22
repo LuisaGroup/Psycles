@@ -1,8 +1,11 @@
 #include "bidir_surface.h"
 
 #include "../caustics/manifold_walk_core.h"
+#include "../curve_intersection.h"
+#include "../curve_ribbon_component.h"
 #include "../detail/indexed_quad_access.h"
 #include "../detail/svm_compilation_policy.h"
+#include "../path_kernel_curve_primitive.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_noise.h>
@@ -40,22 +43,64 @@ BidirSurfaceContext::BidirSurfaceContext(
       entry_usage{cycles_svm_domain_entry_usage(
           *scene, PathCyclesSvmShaderDomain::surface_only)} {}
 
+void bidir_handle_curve_procedural_candidate(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const CurveRibbonComponent &ribbon,
+    const SceneCandidate<luisa::compute::ProceduralCandidate> &candidate,
+    UInt skip_inst0,
+    UInt skip_prim0,
+    UInt skip_inst1,
+    UInt skip_prim1) noexcept {
+  const auto h = candidate.hit();
+  const auto inst_gpu = scene->instance_buffer->read(h->inst);
+  const auto geom_gpu = scene->geometry_buffer->read(inst_gpu.geometry_index);
+  $if(geom_gpu.primitive_kind == geometry_kind_curve) {
+    const Bool s0 = (h->inst == skip_inst0) & (h->prim == skip_prim0);
+    const Bool s1 = (skip_prim1 != kInvalidId) & (h->prim == skip_prim1) &
+                    ((skip_inst1 == kInvalidId) | (h->inst == skip_inst1));
+    $if(!s0 & !s1) {
+      const auto seg =
+          scene->heap->buffer<CurveSegmentGpu>(geom_gpu.bindless_base).read(h->prim);
+      const auto keys = load_curve_control_points(
+          scene, geom_gpu.bindless_base, inst_gpu.cycles_object_index,
+          geom_gpu.curve_subdivision_level, seg);
+      const auto hit_res = intersect_curve(
+          ribbon, scene->curve_models, candidate.object_ray(), keys,
+          geom_gpu.curve_subdivision_level);
+      $if(hit_res.valid) {
+        candidate.commit(hit_res.distance);
+      };
+    };
+  };
+}
+
 Var<CommittedHit> bidir_trace_closest(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst,
     UInt skip_prim) noexcept {
-  auto query = scene->accel->traverse(ray, {.visibility_mask = 0xffu})
-                   .on_surface_candidate([&](auto &candidate) noexcept {
-                     const auto h = candidate.hit();
-                     const auto skipped =
-                         (h->inst == skip_inst) & (h->prim == skip_prim);
-                     $if(!skipped) {
-                       candidate.commit();
-                     };
-                   })
-                   .trace();
-  return query;
+  const auto on_surface = [&](auto &candidate) noexcept {
+    const auto h = candidate.hit();
+    const auto skipped =
+        (h->inst == skip_inst) & (h->prim == skip_prim);
+    $if(!skipped) {
+      candidate.commit();
+    };
+  };
+  if (!scene->curve_geometries.empty()) {
+    const auto ribbon = make_curve_ribbon_component();
+    return scene->accel->traverse(ray, {.visibility_mask = 0xffu})
+        .on_surface_candidate(on_surface)
+        .on_procedural_candidate([&](auto &candidate) noexcept {
+          bidir_handle_curve_procedural_candidate(
+              scene, *ribbon, candidate,
+              skip_inst, skip_prim, UInt{kInvalidId}, UInt{kInvalidId});
+        })
+        .trace();
+  }
+  return scene->accel->traverse(ray, {.visibility_mask = 0xffu})
+      .on_surface_candidate(on_surface)
+      .trace();
 }
 
 Var<CommittedHit> bidir_trace_object(
@@ -450,70 +495,88 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
     const svm::TriangleNormals &normals,
     Bool backfacing) noexcept {
   Var<BidirDiffGeom> g{};
-  const auto transform_applied =
-      (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
-  const auto o2w = transforms.fetch_object_to_world();
-  const auto w2o = transforms.fetch_world_to_object();
+  const Bool is_curve =
+      (sd.type & static_cast<unsigned>(abi::PRIMITIVE_CURVE)) != 0u;
+  $if(is_curve) {
+    g.p = sd.P;
+    g.ng = safe_normalize(sd.Ng);
+    g.ns = safe_normalize(sd.N, g.ng);
+    Float3 t1 = make_float3(1.0f, 0.0f, 0.0f);
+    Float3 t2 = make_float3(0.0f, 1.0f, 0.0f);
+    build_onb(g.ng, t1, t2);
+    g.T1 = t1;
+    g.T2 = t2;
+    g.dn_dx = make_float3(0.0f);
+    g.dn_dy = make_float3(0.0f);
+    g.smooth = true;
+    g.backfacing = backfacing;
+  }
+  $else {
+    const auto transform_applied =
+        (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
+    const auto o2w = transforms.fetch_object_to_world();
+    const auto w2o = transforms.fetch_world_to_object();
 
-  Float3 dp_du = vertices.v1 - vertices.v0;
-  Float3 dp_dv = vertices.v2 - vertices.v0;
-  $if(!transform_applied) {
-    dp_du = cycles_transform::direction(o2w, dp_du);
-    dp_dv = cycles_transform::direction(o2w, dp_dv);
-  };
-
-  const Float L_u = max(length(dp_du), 1.0e-8f);
-  g.T1 = dp_du / L_u;
-  const Float proj = dot(g.T1, dp_dv);
-  const Float3 w = dp_dv - proj * g.T1;
-  const Float L_w = max(length(w), 1.0e-8f);
-  g.T2 = w / L_w;
-
-  const auto neg_scale =
-      (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
-  const Float3 ng_raw = safe_normalize(
-      select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), neg_scale));
-  const Float side_sign = select(1.0f, -1.0f, backfacing);
-  g.ng = side_sign * ng_raw;
-  g.p = sd.P;
-  g.backfacing = backfacing;
-
-  const Bool smooth = (sd.shader & svm::shader_smooth_normal) != 0u;
-  g.smooth = smooth;
-  $if(smooth) {
-    Float3 wn0 = normals.n0;
-    Float3 wn1 = normals.n1;
-    Float3 wn2 = normals.n2;
+    Float3 dp_du = vertices.v1 - vertices.v0;
+    Float3 dp_dv = vertices.v2 - vertices.v0;
     $if(!transform_applied) {
-      wn0 = cycles_transform::direction_transposed(w2o, wn0);
-      wn1 = cycles_transform::direction_transposed(w2o, wn1);
-      wn2 = cycles_transform::direction_transposed(w2o, wn2);
+      dp_du = cycles_transform::direction(o2w, dp_du);
+      dp_dv = cycles_transform::direction(o2w, dp_dv);
     };
-    const Float3 N_unnorm = (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
-    const Float n_mag = length(N_unnorm);
-    $if(n_mag > 1.0e-8f) {
-      const Float inv_len = 1.0f / n_mag;
-      const Float3 n_raw = N_unnorm * inv_len;
-      const Float outward = select(1.0f, -1.0f, dot(n_raw, ng_raw) < 0.0f);
-      const Float flip_s = outward * side_sign;
-      g.ns = flip_s * n_raw;
-      const Float3 dN_du = wn1 - wn0;
-      const Float3 dN_dv = wn2 - wn0;
-      const Float3 dn_du = (dN_du - n_raw * dot(n_raw, dN_du)) * inv_len;
-      const Float3 dn_dv = (dN_dv - n_raw * dot(n_raw, dN_dv)) * inv_len;
-      g.dn_dx = flip_s * (dn_du / L_u);
-      g.dn_dy = flip_s * ((dn_dv - (proj / L_u) * dn_du) / L_w);
+
+    const Float L_u = max(length(dp_du), 1.0e-8f);
+    g.T1 = dp_du / L_u;
+    const Float proj = dot(g.T1, dp_dv);
+    const Float3 w = dp_dv - proj * g.T1;
+    const Float L_w = max(length(w), 1.0e-8f);
+    g.T2 = w / L_w;
+
+    const auto neg_scale =
+        (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
+    const Float3 ng_raw = safe_normalize(
+        select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), neg_scale));
+    const Float side_sign = select(1.0f, -1.0f, backfacing);
+    g.ng = side_sign * ng_raw;
+    g.p = sd.P;
+    g.backfacing = backfacing;
+
+    const Bool smooth = (sd.shader & svm::shader_smooth_normal) != 0u;
+    g.smooth = smooth;
+    $if(smooth) {
+      Float3 wn0 = normals.n0;
+      Float3 wn1 = normals.n1;
+      Float3 wn2 = normals.n2;
+      $if(!transform_applied) {
+        wn0 = cycles_transform::direction_transposed(w2o, wn0);
+        wn1 = cycles_transform::direction_transposed(w2o, wn1);
+        wn2 = cycles_transform::direction_transposed(w2o, wn2);
+      };
+      const Float3 N_unnorm = (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
+      const Float n_mag = length(N_unnorm);
+      $if(n_mag > 1.0e-8f) {
+        const Float inv_len = 1.0f / n_mag;
+        const Float3 n_raw = N_unnorm * inv_len;
+        const Float outward = select(1.0f, -1.0f, dot(n_raw, ng_raw) < 0.0f);
+        const Float flip_s = outward * side_sign;
+        g.ns = flip_s * n_raw;
+        const Float3 dN_du = wn1 - wn0;
+        const Float3 dN_dv = wn2 - wn0;
+        const Float3 dn_du = (dN_du - n_raw * dot(n_raw, dN_du)) * inv_len;
+        const Float3 dn_dv = (dN_dv - n_raw * dot(n_raw, dN_dv)) * inv_len;
+        g.dn_dx = flip_s * (dn_du / L_u);
+        g.dn_dy = flip_s * ((dn_dv - (proj / L_u) * dn_du) / L_w);
+      }
+      $else {
+        g.ns = g.ng;
+        g.dn_dx = make_float3(0.0f);
+        g.dn_dy = make_float3(0.0f);
+      };
     }
     $else {
       g.ns = g.ng;
       g.dn_dx = make_float3(0.0f);
       g.dn_dy = make_float3(0.0f);
     };
-  }
-  $else {
-    g.ns = g.ng;
-    g.dn_dx = make_float3(0.0f);
-    g.dn_dy = make_float3(0.0f);
   };
   return g;
 }
