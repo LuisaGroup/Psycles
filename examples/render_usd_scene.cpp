@@ -569,6 +569,7 @@ struct CliArgs {
     psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     CausticsMethod caustics_method{CausticsMethod::mnee};
+    IntegratorConfig integrator_config{};
     SppmConfig sppm{};
     std::uint32_t nee_ris_candidates{0u};
     bool nee_ris_adaptive{true};
@@ -1200,6 +1201,95 @@ void print_usage(const char *argv0) {
                 args.caustics_method = CausticsMethod::sppm;
             } else {
                 std::cerr << "Invalid --caustics-method (expected mnee|sms|sppm): " << *v << '\n';
+                return false;
+            }
+        } else if (a == "--integrator") {
+            const auto v = next_val(a);
+            if (!v || v->empty()) return false;
+            auto &cfg = args.integrator_config;
+            cfg.plugin_name.clear();
+            if (*v == "cycles_path" || *v == "path") {
+                cfg.kind = IntegratorKind::cycles_path;
+            } else if (*v == "direct_lighting" || *v == "direct") {
+                cfg.kind = IntegratorKind::direct_lighting;
+            } else if (*v == "debug_albedo" || *v == "albedo") {
+                cfg.kind = IntegratorKind::debug_albedo;
+            } else if (*v == "debug_normal" || *v == "normal") {
+                cfg.kind = IntegratorKind::debug_normal;
+            } else if (*v == "debug_ao" || *v == "ao") {
+                cfg.kind = IntegratorKind::debug_ao;
+            } else if (*v == "bdpt") {
+                cfg.kind = IntegratorKind::bdpt;
+            } else if (*v == "pssmlt") {
+                cfg.kind = IntegratorKind::pssmlt;
+            } else if (*v == "mmlt") {
+                cfg.kind = IntegratorKind::mmlt;
+            } else if (*v == "veach_mlt" || *v == "veach") {
+                cfg.kind = IntegratorKind::veach_mlt;
+            } else if (*v == "gdpt" || *v == "gradient_domain") {
+                cfg.kind = IntegratorKind::gdpt;
+            } else {
+                cfg.kind = IntegratorKind::custom;
+                cfg.plugin_name = std::string{*v};
+            }
+        } else if (a == "--gdpt-reconstruct") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "l2" || *v == "L2") {
+                args.integrator_config.gdpt_reconstruct_mode = 0u;
+            } else if (*v == "l1" || *v == "L1") {
+                args.integrator_config.gdpt_reconstruct_mode = 1u;
+            } else if (*v == "primal") {
+                args.integrator_config.gdpt_reconstruct_mode = 2u;
+            } else if (*v == "gx" || *v == "Gx") {
+                args.integrator_config.gdpt_reconstruct_mode = 3u;
+            } else if (*v == "gy" || *v == "Gy") {
+                args.integrator_config.gdpt_reconstruct_mode = 4u;
+            } else {
+                std::cerr << "Invalid --gdpt-reconstruct (expected l2|l1|primal|gx|gy): " << *v << '\n';
+                return false;
+            }
+        } else if (a == "--gdpt-roughness-threshold") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const std::string s{*v};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(s.c_str(), &end_ptr);
+            if (s.empty() || end_ptr != s.c_str() + s.size() || val < 0.0f || val > 1.0f) {
+                std::cerr << "Invalid --gdpt-roughness-threshold (expected [0,1]): " << *v << '\n';
+                return false;
+            }
+            args.integrator_config.gdpt_roughness_threshold = val;
+        } else if (a == "--gdpt-min-distance") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const std::string s{*v};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(s.c_str(), &end_ptr);
+            if (s.empty() || end_ptr != s.c_str() + s.size() || val < 0.0f) {
+                std::cerr << "Invalid --gdpt-min-distance (expected >= 0): " << *v << '\n';
+                return false;
+            }
+            args.integrator_config.gdpt_min_distance = val;
+        } else if (a == "--gdpt-alpha") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            const std::string s{*v};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(s.c_str(), &end_ptr);
+            if (s.empty() || end_ptr != s.c_str() + s.size() || !(val > 0.0f)) {
+                std::cerr << "Invalid --gdpt-alpha (expected > 0): " << *v << '\n';
+                return false;
+            }
+            args.integrator_config.gdpt_alpha = val;
+        } else if (a == "--gdpt-reconstruct-iters") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &iters = args.integrator_config.gdpt_reconstruct_iters;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, iters);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || iters == 0u) {
+                std::cerr << "Invalid --gdpt-reconstruct-iters (expected >= 1): " << *v << '\n';
                 return false;
             }
         } else if (a == "--sppm-photons") {
@@ -2832,7 +2922,13 @@ int main(int argc, char **argv) {
     const auto cpu_load0 = process_cpu_ms();
     const auto t_load0 = std::chrono::steady_clock::now();
     UsdSceneSession usd_session;
+#ifdef PSYCLES_HAS_OPENUSD
     const auto loaded = usd_session.load_usd_file(args.usd_path, load_opts);
+#else
+    const auto loaded = (args.usd_path.extension() == ".usda")
+                            ? usd_session.load_usda_file(args.usd_path)
+                            : usd_session.load_usd_file(args.usd_path, load_opts);
+#endif
     for (const auto &d : loaded.diagnostics) {
         std::cerr << "usd diagnostic: " << d << '\n';
     }
@@ -3062,6 +3158,7 @@ int main(int argc, char **argv) {
     rset.integrator.refractive_caustics = args.refractive_caustics;
     rset.integrator.use_light_tree = args.use_light_tree;
     rset.integrator.caustics_method = args.caustics_method;
+    rset.integrator.integrator_config = args.integrator_config;
     rset.integrator.sppm = args.sppm;
     rset.integrator.nee_ris_candidates = args.nee_ris_candidates;
     rset.integrator.nee_ris_adaptive = args.nee_ris_adaptive;

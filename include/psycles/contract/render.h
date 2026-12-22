@@ -157,6 +157,7 @@ enum class IntegratorKind : std::uint8_t {
     pssmlt = 6u,
     mmlt = 7u,
     veach_mlt = 8u,
+    gdpt = 9u,
     custom = 255u
 };
 
@@ -183,6 +184,12 @@ struct IntegratorConfig {
     std::uint32_t veach_manifold_max_iters{20u};
     float veach_manifold_tol{1.0e-5f};
     float veach_manifold_step_scale{1.0f};
+    float gdpt_roughness_threshold{0.2f};
+    float gdpt_min_distance{0.1f};
+    float gdpt_alpha{0.2f};
+    std::uint32_t gdpt_reconstruct_mode{0u}; // 0=L2 (unbiased), 1=L1 IRLS, 2=primal-only, 3=raw Gx, 4=raw Gy
+    std::uint32_t gdpt_reconstruct_iters{100u};
+    float gdpt_l1_eps{1.0e-4f};
 
     [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
 };

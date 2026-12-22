@@ -280,4 +280,6 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/integrator/bdpt_integrator.cpp
     src/luisa/integrator/pssmlt_integrator.cpp
     src/luisa/integrator/mmlt_integrator.cpp
-    src/luisa/integrator/veach_mlt_integrator.cpp)
+    src/luisa/integrator/veach_mlt_integrator.cpp
+    src/luisa/integrator/gdpt_poisson.cpp
+    src/luisa/integrator/gdpt_integrator.cpp)

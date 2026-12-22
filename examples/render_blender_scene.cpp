@@ -289,6 +289,11 @@ int main(int argc, char **argv) {
     std::optional<float> mlt_large_step_override;
     std::optional<float> mlt_sigma_override;
     std::optional<float> veach_manifold_prob_override;
+    std::optional<float> gdpt_roughness_threshold_override;
+    std::optional<float> gdpt_min_distance_override;
+    std::optional<float> gdpt_alpha_override;
+    std::optional<std::uint32_t> gdpt_reconstruct_mode_override;
+    std::optional<std::uint32_t> gdpt_reconstruct_iters_override;
     std::optional<psycles::contract::CausticsMethod> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
@@ -913,7 +918,7 @@ int main(int argc, char **argv) {
             if (arg == "--integrator") {
                 if (i + 1 >= argc) {
                     std::cerr << "error: --integrator requires a value "
-                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|<custom>)\n";
+                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|gdpt|<custom>)\n";
                     return EXIT_FAILURE;
                 }
                 model = argv[++i];
@@ -942,6 +947,8 @@ int main(int argc, char **argv) {
                 cfg.kind = psycles::contract::IntegratorKind::mmlt;
             } else if (model == "veach_mlt" || model == "veach") {
                 cfg.kind = psycles::contract::IntegratorKind::veach_mlt;
+            } else if (model == "gdpt" || model == "gradient_domain") {
+                cfg.kind = psycles::contract::IntegratorKind::gdpt;
             } else if (!model.empty()) {
                 cfg.kind = psycles::contract::IntegratorKind::custom;
                 cfg.plugin_name = std::string{model};
@@ -1064,6 +1071,80 @@ int main(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             veach_manifold_prob_override = val;
+            continue;
+        }
+        if (arg.starts_with("--gdpt-roughness-threshold")) {
+            std::string_view val_sv = (arg == "--gdpt-roughness-threshold" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--gdpt-roughness-threshold=") ? arg.substr(27u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || val < 0.0f || val > 1.0f) {
+                std::cerr << "error: --gdpt-roughness-threshold must be in [0, 1]\n";
+                return EXIT_FAILURE;
+            }
+            gdpt_roughness_threshold_override = val;
+            continue;
+        }
+        if (arg.starts_with("--gdpt-min-distance")) {
+            std::string_view val_sv = (arg == "--gdpt-min-distance" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--gdpt-min-distance=") ? arg.substr(20u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || val < 0.0f) {
+                std::cerr << "error: --gdpt-min-distance must be >= 0\n";
+                return EXIT_FAILURE;
+            }
+            gdpt_min_distance_override = val;
+            continue;
+        }
+        if (arg.starts_with("--gdpt-alpha")) {
+            std::string_view val_sv = (arg == "--gdpt-alpha" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--gdpt-alpha=") ? arg.substr(13u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || !(val > 0.0f)) {
+                std::cerr << "error: --gdpt-alpha must be positive\n";
+                return EXIT_FAILURE;
+            }
+            gdpt_alpha_override = val;
+            continue;
+        }
+        if (arg.starts_with("--gdpt-reconstruct-iters")) {
+            std::string_view val_sv = (arg == "--gdpt-reconstruct-iters" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--gdpt-reconstruct-iters=") ? arg.substr(25u) : std::string_view{});
+            const auto v = parse_unsigned<std::uint32_t>(val_sv);
+            if (!v || *v == 0u) {
+                std::cerr << "error: --gdpt-reconstruct-iters must be >= 1\n";
+                return EXIT_FAILURE;
+            }
+            gdpt_reconstruct_iters_override = *v;
+            continue;
+        }
+        if (arg.starts_with("--gdpt-reconstruct")) {
+            std::string_view val_sv = (arg == "--gdpt-reconstruct" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--gdpt-reconstruct=") ? arg.substr(19u) : std::string_view{});
+            if (val_sv == "l2" || val_sv == "L2") {
+                gdpt_reconstruct_mode_override = 0u;
+            } else if (val_sv == "l1" || val_sv == "L1") {
+                gdpt_reconstruct_mode_override = 1u;
+            } else if (val_sv == "primal") {
+                gdpt_reconstruct_mode_override = 2u;
+            } else if (val_sv == "gx" || val_sv == "Gx") {
+                gdpt_reconstruct_mode_override = 3u;
+            } else if (val_sv == "gy" || val_sv == "Gy") {
+                gdpt_reconstruct_mode_override = 4u;
+            } else {
+                std::cerr << "error: --gdpt-reconstruct must be l2, l1, primal, gx, or gy\n";
+                return EXIT_FAILURE;
+            }
             continue;
         }
         if (arg == "--sms-unbiased") {
@@ -1297,6 +1378,26 @@ int main(int argc, char **argv) {
     if (veach_manifold_prob_override.has_value()) {
         imported.integrator.integrator_config.veach_manifold_prob =
             *veach_manifold_prob_override;
+    }
+    if (gdpt_roughness_threshold_override.has_value()) {
+        imported.integrator.integrator_config.gdpt_roughness_threshold =
+            *gdpt_roughness_threshold_override;
+    }
+    if (gdpt_min_distance_override.has_value()) {
+        imported.integrator.integrator_config.gdpt_min_distance =
+            *gdpt_min_distance_override;
+    }
+    if (gdpt_alpha_override.has_value()) {
+        imported.integrator.integrator_config.gdpt_alpha =
+            *gdpt_alpha_override;
+    }
+    if (gdpt_reconstruct_mode_override.has_value()) {
+        imported.integrator.integrator_config.gdpt_reconstruct_mode =
+            *gdpt_reconstruct_mode_override;
+    }
+    if (gdpt_reconstruct_iters_override.has_value()) {
+        imported.integrator.integrator_config.gdpt_reconstruct_iters =
+            *gdpt_reconstruct_iters_override;
     }
     if (caustics_override.has_value()) {
         imported.integrator.caustics_method = *caustics_override;
@@ -1986,6 +2087,8 @@ int main(int argc, char **argv) {
             return "mmlt";
         case psycles::contract::IntegratorKind::veach_mlt:
             return "veach_mlt";
+        case psycles::contract::IntegratorKind::gdpt:
+            return "gdpt";
         case psycles::contract::IntegratorKind::custom:
             return imported.integrator.integrator_config.plugin_name.empty()
                        ? "custom"
