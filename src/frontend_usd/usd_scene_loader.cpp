@@ -1,6 +1,7 @@
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
 #include "usd_basis_curves.h"
+#include "usd_camera_optics.h"
 
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/compiler/usd_material_frontend.h>
@@ -981,7 +982,7 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
                 2.0f * std::atan(haperture / std::max(2.0f * focal_mm, 1.0e-5f));
             cam.field_of_view =
                 2.0f * std::atan(vaperture / std::max(2.0f * focal_mm, 1.0e-5f));
-            cam.orthographic_scale = haperture * 0.1f;
+            cam.orthographic_scale = detail::orthographic_width(haperture, _space);
             if (const auto clip = prop_vec2(prim, "clippingRange")) {
                 cam.near_clip = std::max(clip->x, 1.0e-4f);
                 cam.far_clip = std::max(clip->y, cam.near_clip + 1.0f);

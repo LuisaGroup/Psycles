@@ -993,6 +993,30 @@ def Xform "Stage" {
     }
 }
 
+void check_orthographic_units(const std::filesystem::path &dir) {
+    for (const bool centimeters : {false, true}) {
+        const auto path = dir / (centimeters ? "ortho_cm.usda" : "ortho_m.usda");
+        std::ofstream file(path);
+        file << "#usda 1.0\n(\n    metersPerUnit = " << (centimeters ? 0.01 : 1.)
+             << "\n    upAxis = \"Y\"\n)\n"
+             << "def Camera \"Eye\" {\n"
+             << "    token projection = \"orthographic\"\n"
+             << "    float horizontalAperture = " << (centimeters ? 4000 : 40) << "\n"
+             << "    float verticalAperture = " << (centimeters ? 2000 : 20) << "\n}\n";
+        file.close();
+        for (const bool native : {false, true}) {
+            UsdSceneSession session;
+            const auto result = native ? session.load_usd_file(path) : session.load_usda_file(path);
+            const auto eye = session.find_camera("/Eye");
+            expect(result.ok && eye.has_value(), "orthographic camera failed to load");
+            const auto &camera = session.snapshot().cameras.at(*eye);
+            expect(camera.projection == CameraProjection::orthographic &&
+                       std::abs(camera.orthographic_scale - 4.f) < 1.e-5f,
+                   "orthographic width must be in meters for both USD readers");
+        }
+    }
+}
+
 void check_dome_basis(const std::filesystem::path &dir) {
     struct Case {
         const char *type;
@@ -4306,6 +4330,7 @@ def Xform "Root" {
     check_generated_cage_normals(tmp_dir);
     check_light_link_membership(tmp_dir);
         check_dome_visibility(tmp_dir);
+        check_orthographic_units(tmp_dir);
         check_dome_basis(tmp_dir);
         check_nodegraph_lux_and_dof(tmp_dir);
         check_strict_and_pre_subdiv(tmp_dir);

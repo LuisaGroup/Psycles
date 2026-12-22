@@ -1578,7 +1578,7 @@ void apply_usd_lux_color_temperature(
         2.0f * std::atan(haperture / std::max(2.0f * focal_mm, 1.0e-5f));
     cam.field_of_view =
         2.0f * std::atan(vaperture / std::max(2.0f * focal_mm, 1.0e-5f));
-    cam.orthographic_scale = haperture * 0.1f;
+    cam.orthographic_scale = detail::orthographic_width(haperture, space);
     if (effective_enable_dof) {
         float f_stop = 0.f, focus_distance = 0.f;
         sample.attribute(usd_cam.GetFStopAttr(), &f_stop);
