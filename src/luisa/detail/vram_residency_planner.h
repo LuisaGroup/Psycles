@@ -347,12 +347,40 @@ struct StageCLedgerInputs {
   std::optional<std::uint64_t> measured_stage_c_tables_bytes{};
 };
 
+// An equal-area map stores an exclusive float2 CDF per row plus the
+// marginal row (both with an end sentinel), and one temporary float/texel.
+// The texture remains at its original resolution under all budgets.
+struct EnvironmentCdfMemory {
+  std::uint64_t resident{};
+  std::uint64_t temporary{};
+  [[nodiscard]] constexpr std::uint64_t peak() const noexcept {
+    return saturating_add_u64(resident, temporary);
+  }
+};
+
+[[nodiscard]] constexpr EnvironmentCdfMemory equal_area_cdf_memory(
+    std::uint32_t side) noexcept {
+  if (!side || side > 65535u) { return {}; } // 32-bit conditional indices
+  const std::uint64_t n = side;
+  return {8ull * (n + 1u) * (n + 1u), 4ull * n * n};
+}
+
+[[nodiscard]] constexpr std::uint32_t fit_equal_area_cdf(
+    std::uint32_t side, std::uint64_t available) noexcept {
+  if (!side || side > 65535u) { return 0u; }
+  while (side > 1u && equal_area_cdf_memory(side).peak() > available) {
+    side = (side + 1u) / 2u;
+  }
+  return side;
+}
+
 struct StageDLedgerInputs {
   std::uint64_t film_bytes{0ull};
   std::uint64_t sppm_bytes{0ull};
   WavefrontMemoryEstimate wavefront{};
   std::uint64_t resolved_staging_bytes{0ull};
   std::uint64_t session_misc_bytes{16ull << 20u};
+  EnvironmentCdfMemory environment_cdf{};
 
   // Exact Stage-D overrides filled right after prepare_film_buffers / SPPM.
   std::optional<std::uint64_t> measured_film_bytes{};
@@ -474,8 +502,11 @@ struct StageLifetimeLedger {
       stage_d.measured_sppm_bytes.value_or(stage_d.sppm_bytes);
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(
-      stage_d.resolved_staging_bytes, stage_d.session_misc_bytes);
-  l.stage_d_transient_scratch_bytes = stage_d.wavefront.transient_scratch_bytes;
+      saturating_add_u64(stage_d.resolved_staging_bytes, stage_d.session_misc_bytes),
+      stage_d.environment_cdf.resident);
+  // Background baking completes before the wavefront executor is created.
+  l.stage_d_transient_scratch_bytes = std::max(stage_d.wavefront.transient_scratch_bytes,
+                                               stage_d.environment_cdf.temporary);
   return l;
 }
 

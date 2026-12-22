@@ -954,8 +954,13 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                 ? static_cast<std::uint64_t>(signature.wavefront_frame_capacity) *
                       wf_frame_bytes
                 : 0ull;
-        const std::uint64_t upcoming_delta =
-            saturating_add_u64(upcoming_sppm_bytes, upcoming_wf_bytes);
+        const auto upcoming_environment = will_rebuild && _scene->background_equal_area_frame
+            ? equal_area_cdf_memory(_scene->background_map_width)
+            : EnvironmentCdfMemory{};
+        const std::uint64_t upcoming_delta = saturating_add_u64(
+            upcoming_environment.resident,
+            std::max(upcoming_environment.temporary,
+                     saturating_add_u64(upcoming_sppm_bytes, upcoming_wf_bytes)));
         const auto trim = trim_hysteresis_decision(
             live_usage, upcoming_delta, steady,
             _scene->vram_plan.batch_trim_hysteresis_active);
@@ -1032,12 +1037,13 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         LUISA_INFO(
             "[ResidencyPlanner] Stage-D pre-compile audit: live_usage={} live_budget={} "
             "steady_ceiling={} health={} upcoming_sppm={} wf_frames={} wf_frame_bytes={} "
-            "upcoming_wf={} should_trim={} target_reclaim={} trimmed_blas={} "
+            "upcoming_wf={} upcoming_cdf={} cdf_scratch={} should_trim={} target_reclaim={} trimmed_blas={} "
             "ooc_budget={} full_residency={}",
             live_usage, telemetry.local_budget_bytes.value_or(0ull),
             steady.steady_local_ceiling_bytes, budget_health_name(steady.health),
             upcoming_sppm_bytes, signature.wavefront_frame_capacity, wf_frame_bytes,
-            upcoming_wf_bytes, trim.should_trim, trim.target_reclaim_bytes,
+            upcoming_wf_bytes, upcoming_environment.resident, upcoming_environment.temporary,
+            trim.should_trim, trim.target_reclaim_bytes,
             trimmed_blas_bytes, _scene->ooc_accel_cache->stats().gpu_budget_bytes,
             _scene->ooc_accel_cache->stats().full_residency);
     }

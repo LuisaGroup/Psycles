@@ -24,6 +24,11 @@ class PathEnvironmentLightComponent final
         Float3 reference,
         Float2 random,
         const Var<RenderKernelParameters> &parameters) noexcept {
+        if (scene->background_equal_area_frame) {
+            return background_sampling::sample_equal_area(
+                distribution.conditional, distribution.marginal,
+                scene->background_map_width, *scene->background_equal_area_frame, random);
+        }
         const auto &portal_offset = parameters.analytic_light_count;
         const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {
@@ -154,6 +159,11 @@ class PathEnvironmentLightComponent final
         Float3 reference,
         Float3 direction,
         const Var<RenderKernelParameters> &parameters) noexcept {
+        if (scene->background_equal_area_frame) {
+            return background_sampling::equal_area_pdf(
+                distribution.conditional, distribution.marginal,
+                scene->background_map_width, *scene->background_equal_area_frame, direction);
+        }
         const auto &portal_offset = parameters.analytic_light_count;
         const auto &portal_count = parameters.portal_count;
         if (scene->background_portal_weight <= 0.0f) {

@@ -577,7 +577,9 @@ struct LuisaSceneData {
         nishita_environment;
     bool environment_emission_is_constant{true};
     bool environment_emission_is_zero{false};
+    std::optional<Mat4f> background_equal_area_frame;
     std::uint32_t background_map_width{1u};
+    std::uint32_t background_equal_area_source_width{};
     std::uint32_t background_map_height{1u};
     float background_portal_weight{};
     float background_map_weight{};

@@ -6,6 +6,8 @@
 
 #include "surface_image_sampling.h"
 
+#include <psycles/luisa/equal_area.h>
+
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
@@ -292,15 +294,8 @@ constexpr auto inverse_two_pi = 0.5f / pi;
   return make_dual2(u, v);
 }
 
-// Equal-area octahedral map (Clarberg). V is reversed here because SVM
-// textures use bottom-left coordinates while the map is defined in row order.
 [[nodiscard]] Float2 direction_to_equal_area(Float3 d) noexcept {
-  const Float r = sqrt(max(0.0f, 1.0f - abs(d.z)));
-  const Float v = r * (2.0f * inverse_pi) * compatible_atan2(abs(d.y), abs(d.x));
-  const Float u = r - v;
-  const auto x = copysign(select(u, 1.0f - v, d.z < 0.0f), d.x);
-  const auto y = copysign(select(v, 1.0f - u, d.z < 0.0f), d.y);
-  return make_float2(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+  return equal_area::coordinates(d);
 }
 
 [[nodiscard]] Dual2 direction_to_equal_area(const Dual3 &d) noexcept {

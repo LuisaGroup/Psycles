@@ -889,6 +889,10 @@ struct SceneSnapshot {
     // closure graph and procedural environment resources.
     WorldSampling world_sampling{WorldSampling::automatic};
     std::uint32_t world_sample_map_resolution{1024u};
+    // Optional proposal for a single square equal-area world map. Only the
+    // orthogonal part of this light-to-world frame is used. The world shader
+    // still defines radiance. Manual map sizing keeps the lat-long proposal.
+    std::optional<Mat4f> world_equal_area_frame;
     // Cycles Background::visibility. Unlike an ordinary object this belongs
     // to the world shader/background-light pair, but uses the same public ray
     // categories.

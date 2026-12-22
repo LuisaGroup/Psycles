@@ -143,6 +143,23 @@ void require(bool cond, std::string_view msg) {
   return scene;
 }
 
+void test_environment_budget() {
+  constexpr auto full = bd::equal_area_cdf_memory(4096u);
+  static_assert(full.resident == 8ull * 4097 * 4097 && full.temporary == 4ull * 4096 * 4096);
+  static_assert(bd::fit_equal_area_cdf(4096u, full.peak()) == 4096u);
+  static_assert(bd::fit_equal_area_cdf(4096u, full.peak() - 1) == 2048u);
+  static_assert(bd::fit_equal_area_cdf(4097u, full.peak()) == 2049u);
+  static_assert(bd::fit_equal_area_cdf(65535u, 0ull) == 1u);
+  static_assert(bd::fit_equal_area_cdf(65536u, UINT64_MAX) == 0u);
+  const auto base = bd::build_stage_lifetime_ledger(0, 0, 0, {}, {});
+  const auto map = bd::build_stage_lifetime_ledger(
+      0, 0, 0, {}, bd::StageDLedgerInputs{.environment_cdf = full});
+  require(map.stage_d_steady_bytes() - base.stage_d_steady_bytes() == full.resident,
+          "CDF must be charged once to the persistent working set");
+  require(map.stage_d_transient_scratch_bytes == full.temporary,
+          "CDF temporary buffer was omitted");
+}
+
 void test_historical_telemetry_replay() {
   constexpr std::uint64_t mib = 1024ull * 1024ull;
 
@@ -605,6 +622,7 @@ int main(int argc, char **argv) {
   try {
     const std::string backend_name =
         argc > 1 && argv[1] && *argv[1] ? std::string{argv[1]} : "fallback";
+    test_environment_budget();
     test_historical_telemetry_replay();
     test_rename_invariance_and_budget_edge_cases();
 
