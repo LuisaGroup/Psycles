@@ -27,8 +27,8 @@ namespace detail = psycles::luisa_backend::cycles_svm::detail;
 namespace mapping = psycles::luisa_backend::cycles_sample_mapping;
 namespace device_svm = psycles::luisa_backend::cycles_svm;
 
-inline constexpr std::uint32_t output_count = 44u;
-inline constexpr std::uint32_t label_count = 13u;
+inline constexpr std::uint32_t output_count = 48u;
+inline constexpr std::uint32_t label_count = 15u;
 
 [[nodiscard]] device_svm::FresnelGeneralizedSchlick empty_fresnel() noexcept {
   return {.thin_film = {.thickness = 0.0f, .ior = 1.0f},
@@ -277,6 +277,39 @@ public:
                                  thin_rough_sample.pdf));
         labels.write(9u, thin_rough_sample.label);
 
+        // Exercise both proposals of the same sheet BSDF in a compact
+        // slot. Neither changes the transmitted ray type or external IOR.
+        // As in surface recording, a compact slot cannot carry a tangent.
+        // Use the second recording pass to check the wide layout as well.
+        const bool compact = !may_have_thin_film;
+        device_svm::ClosurePool pool{
+            1u, {.may_have_thin_film = may_have_thin_film,
+                 .may_have_anisotropic_microfacet = !compact,
+                 .compact_64b_slots = compact}};
+        constexpr float scatter = .25f;
+        pool.set_thin_glass_scatter(0u, scatter);
+        auto layered = thin_rough;
+        layered.storage = &pool;
+        for (auto i = 0u; i < 2u; ++i) {
+          const auto random = make_float3(.37f, .73f, i == 0u ? .1f : .9f);
+          const auto sample = detail::bsdf_thin_glass_transmission_sample(
+              kernel_globals, layered, geometric_normal, incoming, random);
+          const auto evaluation = detail::bsdf_thin_glass_transmission_eval(
+              kernel_globals, layered, incoming, sample.wo);
+          const auto peak = detail::bsdf_thin_glass_transmission_eval(
+              kernel_globals, thin_rough, incoming, sample.wo);
+          const auto cosine = dot(-normal, sample.wo) * mapping::inverse_pi;
+          const auto expected_dir = i == 0u
+              ? mapping::sample_cosine_hemisphere(-normal, random.xy()).direction
+              : thin_rough_sample.wo;
+          output.write(44u + i, make_float4(
+              evaluation.pdf - sample.pdf, evaluation.value.x - sample.value.x,
+              evaluation.value.x - (peak.value.x + scatter * cosine),
+              evaluation.pdf - (peak.pdf + scatter * cosine) / (1.f + scatter)));
+          output.write(46u + i, make_float4(sample.wo - expected_dir, sample.eta - 1.f));
+          labels.write(13u + i, sample.label);
+        }
+
         const auto rejected = detail::bsdf_microfacet_ggx_sample(
             kernel_globals, ggx, geometric_normal, -normal,
             make_float3(0.37f, 0.73f, 0.5f));
@@ -454,7 +487,9 @@ public:
       luisa::float4{1.0e-6f, 1.0e-6f, 1.0f, 0.0f},
       luisa::float4{0.0f},
       luisa::float4{0.0f, 0.0f, 0.0f, 0.050929582f},
-      luisa::float4{0.0f, 0.0f, 0.0f, 0.101859164f}};
+      luisa::float4{0.0f, 0.0f, 0.0f, 0.101859164f},
+      luisa::float4{0.f}, luisa::float4{0.f},
+      luisa::float4{0.f}, luisa::float4{0.f}};
   constexpr std::array expected_labels{
       closure::label_reflect | closure::label_glossy,
       closure::label_reflect | closure::label_glossy,
@@ -468,7 +503,9 @@ public:
       closure::label_transmit | closure::label_glossy,
       closure::label_none,
       closure::label_transmit | closure::label_glossy,
-      closure::label_reflect | closure::label_singular};
+      closure::label_reflect | closure::label_singular,
+      closure::label_transmit | closure::label_glossy,
+      closure::label_transmit | closure::label_glossy};
 
   auto valid = actual_labels == expected_labels;
   for (std::size_t index = 0u; index < expected.size(); ++index) {

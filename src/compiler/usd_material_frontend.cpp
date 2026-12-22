@@ -839,21 +839,27 @@ public:
         return {.node = map, .socket = "Vector"};
     }
 
-    [[nodiscard]] OutputRef to_usd_space_vec(std::string_view tag, OutputRef core_vec) {
+    enum class WorldFrame { usd, core };
+    [[nodiscard]] OutputRef convert_world_direction(
+        std::string_view tag, OutputRef vector, WorldFrame to) {
         if (!options.stage_y_up) {
-            return core_vec;
+            return vector;
         }
         const OutputRef col = convert_output(
-            graph, {core_vec, SocketType::vector},
+            graph, {vector, SocketType::vector},
             SocketType::color, unique_name(std::string{tag} + "_c")).ref;
         const auto sep = graph.add_node(node_type::separate_xyz, unique_name(std::string{tag} + "_sep"));
         static_cast<void>(graph.connect(col, sep, "Vector"));
-        const OutputRef neg_y = add_math_op(
-            std::string{tag} + "_negy", "MULTIPLY", OutputRef{sep, "Y"}, 0.f, std::nullopt, -1.0f);
-        const auto comb = graph.add_node(node_type::combine_xyz, unique_name(std::string{tag} + "_usd"));
+        // Y-up USD to Z-up core is (x, -z, y). The inverse is (x, z, -y).
+        const bool core = to == WorldFrame::core;
+        const OutputRef neg = add_math_op(
+            std::string{tag} + (core ? "_negz" : "_negy"), "MULTIPLY",
+            OutputRef{sep, core ? "Z" : "Y"}, 0.f, std::nullopt, -1.0f);
+        const auto comb = graph.add_node(
+            node_type::combine_xyz, unique_name(std::string{tag} + (core ? "_core" : "_usd")));
         static_cast<void>(graph.connect(OutputRef{sep, "X"}, comb, "X"));
-        static_cast<void>(graph.connect(OutputRef{sep, "Z"}, comb, "Y"));
-        static_cast<void>(graph.connect(neg_y, comb, "Z"));
+        static_cast<void>(graph.connect(core ? neg : OutputRef{sep, "Z"}, comb, "Y"));
+        static_cast<void>(graph.connect(core ? OutputRef{sep, "Y"} : neg, comb, "Z"));
         return {.node = comb, .socket = "Vector"};
     }
 
@@ -1489,11 +1495,11 @@ public:
             const OutputRef pos_su = add_vec_math_op(
                 node.name + "_psu", "SCALE", p_m, {},
                 std::nullopt, {}, std::nullopt, {}, std::nullopt, 1.0f / mpu);
-            const OutputRef pos_usd = to_usd_space_vec(node.name + "_pu", pos_su);
+            const OutputRef pos_usd = convert_world_direction(node.name + "_pu", pos_su, WorldFrame::usd);
             const OutputRef n_su = convert_output(
                 graph, {OutputRef{.node = geom, .socket = "Normal"}, SocketType::normal},
                 SocketType::vector, unique_name(node.name + "_nrm")).ref;
-            const OutputRef nrm_usd = to_usd_space_vec(node.name + "_nu", n_su);
+            const OutputRef nrm_usd = convert_world_direction(node.name + "_nu", n_su, WorldFrame::usd);
 
             const OutputRef pos_c = convert_output(
                 graph, {pos_usd, SocketType::vector},
@@ -2975,7 +2981,7 @@ public:
         const OutputRef pos_su = add_vec_math_op(
             node.name + "_su", "SCALE", geom_pos_v, {},
             std::nullopt, {}, std::nullopt, {}, std::nullopt, 1.0f / mpu);
-        const OutputRef pos_usd = to_usd_space_vec(node.name + "_p", pos_su);
+        const OutputRef pos_usd = convert_world_direction(node.name + "_p", pos_su, WorldFrame::usd);
         const Vec3f offset = resolved_constant_vec3(node, {"offset"}).value_or(Vec3f{0.f, 200.f, 0.f});
         const OutputRef delta_p = add_vec_math_op(
             node.name + "_off", "SUBTRACT", pos_usd, {}, std::nullopt, offset);
@@ -3069,6 +3075,71 @@ public:
         return OutputRef{.node = em, .socket = "Closure"};
     }
 
+    // Estimate the substrate's normal-incidence albedo for OpenPBR coat
+    // darkening. Keep this multiplier separate from the surface colors,
+    // the coat's own tint, opacity and emission.
+    void bind_open_pbr_base_attenuation(
+        const UsdShaderNode &node, NodeId pbr, ScalarSocket amount,
+        ScalarSocket internal_ratio, ScalarSocket specular_weight, ScalarSocket diffuse_fraction,
+        ScalarSocket metal, ScalarSocket opaque_fraction) {
+        if (amount.is(0.f) || internal_ratio.is(0.f)) return;
+        const auto name = node.name + "_coat_base";
+        constexpr Vec3f white{1.f, 1.f, 1.f};
+        const auto mix = [&](std::optional<OutputRef> a, OutputRef b, ScalarSocket factor) {
+            if (factor.is(1.f)) return b;
+            const auto m = graph.add_node(node_type::mix_color, unique_name(name));
+            if (a) static_cast<void>(graph.connect(*a, m, "A"));
+            else static_cast<void>(graph.set_input(m, "A", SocketValue::color(white)));
+            static_cast<void>(graph.connect(b, m, "B"));
+            bind_scalar(m, "Factor", factor);
+            return OutputRef{.node = m, .socket = "Color"};
+        };
+        const auto as_vector = [&](OutputRef ref) {
+            return convert_output(graph, {ref, SocketType::color}, SocketType::vector,
+                                  unique_name(name)).ref;
+        };
+        const auto as_color = [&](OutputRef ref) {
+            return convert_output(graph, {ref, SocketType::vector}, SocketType::color,
+                                  unique_name(name)).ref;
+        };
+        const auto scale = [&](OutputRef ref, ScalarSocket x) {
+            return add_vec_math_op(name, "SCALE", ref, {}, std::nullopt, {},
+                                   std::nullopt, {}, x.link, x.value);
+        };
+        const auto base = lower_color_value(node, {"base_color"}, {.8f, .8f, .8f}).ref;
+        const auto sss = scalar_socket(node, "subsurface_weight", 0.f);
+        const auto base_weight = scalar_socket(node, "base_weight", 1.f);
+        const auto weighted = base_weight.is(1.f) ? base
+            : as_color(scale(as_vector(base), base_weight));
+        auto energy = weighted;
+        if (!metal.is(1.f)) {
+            energy = mix(std::nullopt, weighted, diffuse_fraction);
+            if (!sss.is(0.f)) {
+                const auto scatter = lower_color_value(node, {"subsurface_color"}, {.8f, .8f, .8f});
+                energy = mix(energy, scatter.ref, sss);
+            }
+            // Transmission already has its own interface tint or absorbing
+            // medium. A clear sheet must pass a white furnace test even if
+            // the unused diffuse color is black.
+            energy = mix(std::nullopt, energy, opaque_fraction);
+        }
+        if (!metal.is(0.f)) {
+            const auto conductor = specular_weight.is(1.f) ? weighted
+                : as_color(scale(as_vector(weighted), specular_weight));
+            energy = mix(energy, conductor, metal);
+        }
+        // (1-K)/(1-K*E) = 1/(1 + K/(1-K)*(1-E)). Bound the energy estimate
+        // to avoid a pole from out-of-gamut inputs, preserving the actual colors.
+        auto loss = add_vec_math_op(name, "SUBTRACT", std::nullopt, white, as_vector(energy), {});
+        loss = add_vec_math_op(name, "MAXIMUM", loss, {}, std::nullopt, {});
+        loss = add_vec_math_op(name, "MINIMUM", loss, {}, std::nullopt, white);
+        const auto denom = add_vec_math_op(name, "ADD", scale(loss, internal_ratio), {},
+                                           std::nullopt, white);
+        const auto delta = add_vec_math_op(name, "DIVIDE", std::nullopt, white, denom, {});
+        static_cast<void>(graph.connect(mix(std::nullopt, as_color(delta), amount),
+                                        pbr, "CoatBaseAttenuation"));
+    }
+
     // MaterialX 1.39.3 NG_open_pbr_surface_surfaceshader. A coated
     // substrate sees the coat as the exterior medium. Use the same IOR
     // for transmitted and reflected rays, and leave the Cycles IOR-level
@@ -3106,9 +3177,20 @@ public:
         bind_scalar(pbr, "CoatIOR", eta_c);
         bind_scalar(pbr, "CoatRoughness", rough_c);
         if (!coat.is(0.f)) {
-            eta = blend(eta, hi(div(eta, eta_c), div(eta_c, eta)), coat);
-            if (!rough_c.is(0.f)) {
-                const S sum = add(power(rough, 4.f), mul({2.f}, power(rough_c, 4.f)));
+            const auto *sheet = resolve_direct_material_input(
+                find_any_input(node, {"geometry_thin_walled", "thin_walled"}));
+            const bool window = sheet && sheet->value && value_as_bool(*sheet->value).value_or(false) &&
+                                !scalar_socket(node, "transmission_weight", 0.f).is(0.f);
+            // Keep the direction of the interface ratio for thin transmission.
+            // The BSDF needs both this ratio and the IOR relative to air.
+            eta = window ? div(eta, blend(one, eta_c, coat))
+                         : blend(eta, hi(div(eta, eta_c), div(eta_c, eta)), coat);
+            if (!rough_c.is(0.f) && !eta_c.is(1.f)) {
+                // Under the coat, rays cross a refracting boundary. Follow the
+                // Adobe OpenPBR BSDF's IOR-dependent broadening estimate.
+                // At matched indices even a rough interface cannot deflect rays.
+                const S spread = sub(one, lo(eta_c, div(one, eta_c)));
+                const S sum = add(power(rough, 4.f), mul(spread, power(rough_c, 4.f)));
                 rough = blend(rough, power(lo(one, sum), .25f), coat);
             }
         }
@@ -3119,6 +3201,25 @@ public:
             const float limit = std::sqrt(.99999f);
             const S safe = lo({limit}, hi({-limit}, eps));
             eta = div(add(one, safe), sub(one, safe));
+        }
+        if (!coat.is(0.f)) {
+            const S dark = scalar_socket(node, "coat_darkening", 1.f);
+            const S c = hi(eta_c, one);
+            const S metal = scalar_socket(node, "base_metalness", 0.f);
+            const S trans = scalar_socket(node, "transmission_weight", 0.f);
+            if (!dark.is(0.f) && !c.is(1.f) && !(metal.is(0.f) && trans.is(1.f))) {
+                // OpenPBR 1.1 coat, normal-incidence estimate. Interpolate from
+                // K_s = F_c to K_r = 1-(1-F_c)/c^2 with the base roughness.
+                // Use the modulated base IOR so specular_weight is counted once.
+                const auto square = [&](S a) { return mul(a, a); };
+                const S f0 = square(div(sub(eta, one), add(eta, one)));
+                const S r = blend(one, rough, blend(f0, one, metal));
+                const S escape = blend(one, div(one, square(c)), lo(one, hi(r, {})));
+                const S inv_transmittance = div(square(add(c, one)), mul({4.f}, c));
+                const S ratio = hi(sub(div(inv_transmittance, escape), one), {});
+                bind_open_pbr_base_attenuation(node, pbr, mul(coat, dark), ratio,
+                                               weight, sub(one, f0), metal, sub(one, trans));
+            }
         }
         bind_scalar(pbr, "IOR", eta);
         bind_scalar(pbr, "SpecularIORLevel", {.5f});
@@ -3191,6 +3292,16 @@ public:
         const float sw_const = constant_float_or(node, {"subsurface_weight", "subsurface"}, 0.0f);
         const bool sw_conn = has_resolvable_connection(node, {"subsurface_weight", "subsurface"});
 
+        if (is_open_pbr) {
+            static_cast<void>(graph.set_property(
+                pbr, "LayerModel", SocketValue::string("OPENPBR")));
+            using Mode = OpenPbrThinScattering;
+            const auto mode = options.open_pbr_thin_scattering;
+            static_cast<void>(graph.set_property(
+                pbr, "ThinWallScattering",
+                SocketValue::string(mode == Mode::single ? "SINGLE" :
+                                    mode == Mode::cycles ? "CYCLES" : "MULTI")));
+        }
         // The transmitted light is tinted per interface independently of the
         // base. A white transmission default must match an explicit white
         // even when the substrate is black or only partially transmitting.
@@ -3256,22 +3367,87 @@ public:
         bind_float_input(node, {"specular_roughness_anisotropy", "specular_anisotropy"},
                          pbr, "Anisotropic", 0.0f);
         bind_float_input(node, {"specular_rotation"}, pbr, "AnisotropicRotation", 0.0f);
-        const auto *tangent = resolve_direct_material_input(
-            find_any_input(node, {"geometry_tangent", "tangent"}));
-        if (tangent && tangent->connection) {
-            if (const auto out = lower_connection(*tangent->connection, ImageColorSpace::data)) {
-                const auto t = convert_output(graph, *out, SocketType::vector, node.name + "_tan");
-                static_cast<void>(graph.connect(t.ref, pbr, "Tangent"));
+        // MaterialX Tworld and Nworld are world directions. Only raw USD
+        // vectors need the stage rotation. Normal-map and bump nodes have
+        // already constructed their output in the renderer's shading frame.
+        const auto bind_direction = [&](const UsdShaderInput *in, const char *socket, SocketType type) {
+            const auto *input = resolve_direct_material_input(in);
+            if (!input) {
+                return;
             }
-        } else if (tangent && tangent->value) {
-            if (const auto v = value_as_vec3(*tangent->value)) {
-                // A Principled tangent is a link-valued SVM input.
-                const auto t = graph.add_node(node_type::combine_xyz, unique_name(node.name + "_tan"));
-                static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
-                static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
-                static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
-                static_cast<void>(graph.connect(OutputRef{.node = t, .socket = "Vector"}, pbr, "Tangent"));
+            const auto name = unique_name(node.name + "_" + socket);
+            std::optional<TypedOutput> direction;
+            if (input->connection) {
+                const auto out = lower_connection(*input->connection, ImageColorSpace::data);
+                if (!out) {
+                    return;
+                }
+                if (out->type == SocketType::normal || !is_open_pbr) {
+                    direction = *out;
+                } else {
+                    const auto v = convert_output(graph, *out, SocketType::vector, name + "_v");
+                    direction = TypedOutput{
+                        convert_world_direction(name, v.ref, WorldFrame::core), SocketType::vector};
+                }
+            } else if (input->value && (is_open_pbr || type == SocketType::vector)) {
+                if (auto v = value_as_vec3(*input->value)) {
+                    if (is_open_pbr && options.stage_y_up) {
+                        *v = Vec3f{v->x, -v->z, v->y};
+                    }
+                    const auto t = graph.add_node(node_type::combine_xyz, name);
+                    static_cast<void>(graph.set_input(t, "X", SocketValue::floating(v->x)));
+                    static_cast<void>(graph.set_input(t, "Y", SocketValue::floating(v->y)));
+                    static_cast<void>(graph.set_input(t, "Z", SocketValue::floating(v->z)));
+                    direction = TypedOutput{OutputRef{.node = t, .socket = "Vector"}, SocketType::vector};
+                }
             }
+            if (direction) {
+                const auto out = convert_output(graph, *direction, type, name);
+                static_cast<void>(graph.connect(out.ref, pbr, socket));
+            }
+        };
+        // MaterialX defaults both directions to Tworld (texcoord index 0).
+        // Share the UV tangent and leave isotropic materials free of dependencies.
+        std::optional<OutputRef> tworld;
+        const auto bind_tangent = [&](const UsdShaderInput *in, const char *socket,
+                                      std::initializer_list<std::string_view> strengths) {
+            const auto *direction = resolve_direct_material_input(in);
+            if (direction && (direction->connection || direction->value)) {
+                bind_direction(direction, socket, SocketType::vector);
+                return;
+            }
+            const auto *strength = resolve_direct_material_input(find_any_input(node, strengths));
+            if (!strength || (!strength->connection &&
+                              resolved_constant_float(node, strengths).value_or(0.f) <= 0.f)) {
+                return;
+            }
+            if (!tworld) {
+                const auto name = unique_name(node.name + "_Tworld");
+                // The UV derivative is a direction, so apply the forward object
+                // transform. Cycles' Tangent node uses the normal transform.
+                const auto uv0 = graph.add_node(node_type::attribute, name + "_uv0");
+                static_cast<void>(graph.set_property(
+                    uv0, "Attribute", SocketValue::string("tangent")));
+                const auto world = graph.add_node(node_type::vector_transform, name);
+                static_cast<void>(graph.set_property(
+                    world, "Type", SocketValue::string("VECTOR")));
+                static_cast<void>(graph.set_property(
+                    world, "Convert From", SocketValue::string("OBJECT")));
+                static_cast<void>(graph.set_property(
+                    world, "Convert To", SocketValue::string("WORLD")));
+                static_cast<void>(graph.connect(OutputRef{.node = uv0, .socket = "Vector"},
+                                                world, "Vector"));
+                tworld = OutputRef{.node = world, .socket = "Vector"};
+            }
+            static_cast<void>(graph.connect(*tworld, pbr, socket));
+        };
+        bind_tangent(find_any_input(node, {"geometry_tangent", "tangent"}), "Tangent",
+                     {"specular_roughness_anisotropy", "specular_anisotropy"});
+        if (is_open_pbr) {
+            bind_float_input(node, {"coat_roughness_anisotropy"}, pbr, "CoatAnisotropic", 0.f);
+            bind_tangent(find_input(node, "geometry_coat_tangent"), "CoatTangent",
+                         {"coat_roughness_anisotropy"});
+            bind_direction(find_input(node, "geometry_coat_normal"), "CoatNormal", SocketType::normal);
         }
 
         bind_float_input(
@@ -3386,15 +3562,7 @@ public:
                 pbr, "ThinWall",
                 SocketValue::boolean(value_as_bool(*thin_in->value).value_or(false))));
         }
-        if (const auto *n_in = find_any_input(node, {"geometry_normal", "normal"});
-            n_in != nullptr && n_in->connection) {
-            if (const auto out =
-                    lower_connection(*n_in->connection, ImageColorSpace::data)) {
-                const auto nrm = convert_output(
-                    graph, *out, SocketType::normal, node.name + "_nrm");
-                static_cast<void>(graph.connect(nrm.ref, pbr, "Normal"));
-            }
-        }
+        bind_direction(find_any_input(node, {"geometry_normal", "normal"}), "Normal", SocketType::normal);
 
         return OutputRef{.node = pbr, .socket = "Closure"};
     }

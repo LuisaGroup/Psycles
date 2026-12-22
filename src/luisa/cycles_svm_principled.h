@@ -9,6 +9,7 @@ namespace psycles::luisa_backend::cycles_svm::detail {
  * true evaluates the surface BSDF path, false evaluates emission only. */
 void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                           Stack &stack, luisa::compute::Expr<float> mix_weight,
+                          luisa::compute::Expr<std::uint32_t> closure_options,
                           bool evaluate_bsdf, bool subsurface_enabled,
                           ShaderData &shader_data,
                           const PathState &path_state,

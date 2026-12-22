@@ -1137,6 +1137,31 @@ static_assert(sizeof(SVMNodeBssrdfData) % sizeof(uint) == 0);
 
 /* Principled BSDF. */
 struct SVMNodePrincipledBsdfData {
+  // The high bytes of the closure header are zero in Cycles bytecode.
+  // Extended options preserve the Cycles stride. A mixed shader table
+  // still needs per-instruction flags, independent of aggregate usage.
+  static constexpr uint8_t options_byte = 1u;
+  static constexpr uint8_t coat_anisotropy = 1u;
+  static constexpr uint8_t open_pbr_layers = 2u;
+  // A zero option preserves unextended Cycles instructions.
+  static constexpr uint8_t sheet_cycles = 0u;
+  static constexpr uint8_t sheet_single = 4u;
+  static constexpr uint8_t sheet_multi = 8u;
+  static constexpr uint8_t sheet_mask = sheet_single | sheet_multi;
+  static constexpr SVMNodeClosureBsdf with_open_pbr_layers(SVMNodeClosureBsdf header) noexcept {
+    header._pad[0] |= open_pbr_layers;
+    return header;
+  }
+  static constexpr uint8_t coat_anisotropy_byte = 2u;
+  static constexpr uint8_t coat_tangent_byte = 3u;
+  static constexpr SVMNodeClosureBsdf with_coat_anisotropy(
+      SVMNodeClosureBsdf header, SVMStackOffset amount, SVMStackOffset tangent) noexcept {
+    header._pad[0] |= coat_anisotropy;
+    header._pad[1] = amount;
+    header._pad[2] = tangent;
+    return header;
+  }
+
   ClosureType distribution;
   SVMInputFloat ior;
   SVMInputFloat roughness;
@@ -1204,6 +1229,14 @@ struct SVMNodePrincipledBsdfData {
   static constexpr SVMInputInt with_subsurface_color(
       SVMInputInt options, SVMStackOffset color) noexcept {
     options._pad[1] = color;
+    return options;
+  }
+  // Zero in the reserved byte means a unit multiplier, including older
+  // programs and uncoated shaders in the same table. Slot zero is valid.
+  static constexpr uint8_t coat_base_attenuation_byte = 3u;
+  static constexpr SVMInputInt with_coat_base_attenuation(
+      SVMInputInt options, SVMStackOffset color) noexcept {
+    options._pad[2] = static_cast<uint8_t>(color + 1u);
     return options;
   }
 };

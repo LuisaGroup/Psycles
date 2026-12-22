@@ -451,7 +451,8 @@ struct Stats {
 
 // 2. Sampled vs Eval lane_pdf consistency on rough dispersive GGX glass
 [[nodiscard]] bool test_xyz3_lane_pdf_consistency(Device &device, Stream &stream,
-                                                  std::string_view backend) {
+                                                  std::string_view backend,
+                                                  bool sheet = false) {
   const c::ShaderColorSpace cs{};
   b::SpectrumTableCache spec_cache{device, stream, cs};
   const auto xyz3_spec = b::SpectrumRegistry::instance().create(
@@ -492,10 +493,27 @@ struct Stats {
     const Float3 Ng = make_float3(0.0f, 0.0f, 1.0f);
     const Float3 rnd = make_float3(u0, u1, 0.92f);
 
-    const auto samp = svm_detail::bsdf_microfacet_ggx_sample_spectral(
-        kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
-    const auto eval = svm_detail::bsdf_microfacet_ggx_eval_spectral(
-        kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
+    // The sheet is a neutral angular kernel. Its component colors are
+    // already in the closure weight. Exercise both sampling proposals.
+    svm::ClosurePool pool{1u};
+    if (sheet) {
+      cl.common.type = closure::type_thin_glass_transmission;
+      cl.common.N = -Ng;
+      cl.param.ior = 1.0f;
+      cl.param.fresnel_type = static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
+      pool.set_thin_glass_scatter(0u, .25f);
+      cl.storage = &pool;
+    }
+    const auto samp = sheet
+        ? svm_detail::bsdf_thin_glass_transmission_sample_spectral(
+              kg, cl, Ng, wi, make_float3(u0, u1, u_lambda), *xyz3_spec, swl, 15.0f)
+        : svm_detail::bsdf_microfacet_ggx_sample_spectral(
+              kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
+    const auto eval = sheet
+        ? svm_detail::bsdf_thin_glass_transmission_eval_spectral(
+              kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f)
+        : svm_detail::bsdf_microfacet_ggx_eval_spectral(
+              kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
 
     s_val.write(idx, samp.value.chunk_at(0u));
     e_val.write(idx, eval.value.chunk_at(0u));
@@ -527,7 +545,12 @@ struct Stats {
       continue;
     }
     ++checked;
-    if (rel_diff(meta[i].x, meta[i].y) > 1.0e-3 ||
+    if (!std::isfinite(meta[i].x) || !std::isfinite(meta[i].y) ||
+        (sheet && (meta[i].z != float(closure::label_transmit | closure::label_glossy) ||
+                   rel_diff(sl[i].x, meta[i].x) > 1.0e-3 ||
+                   rel_diff(sl[i].y, meta[i].x) > 1.0e-3 ||
+                   rel_diff(sl[i].z, meta[i].x) > 1.0e-3)) ||
+        rel_diff(meta[i].x, meta[i].y) > 1.0e-3 ||
         rel_diff(sl[i].x, el[i].x) > 1.0e-3 ||
         rel_diff(sl[i].y, el[i].y) > 1.0e-3 ||
         rel_diff(sl[i].z, el[i].z) > 1.0e-3 ||
@@ -547,7 +570,8 @@ struct Stats {
               << '\n';
     return false;
   }
-  std::cout << "  [PASS] Test 2: sampled vs eval lane_pdf parity (" << checked
+  std::cout << "  [PASS] Test 2 " << (sheet ? "sheet" : "glass")
+            << " sampled vs eval lane_pdf parity (" << checked
             << " directions) on " << backend << '\n';
   return true;
 }
@@ -1108,6 +1132,7 @@ int main(int argc, char **argv) {
     std::cout << "Running test_luisa_spectral_xyz3 on " << backend << "...\n";
     if (!test_xyz3_luts_and_quadrature() ||
         !test_xyz3_lane_pdf_consistency(device, stream, backend) ||
+        !test_xyz3_lane_pdf_consistency(device, stream, backend, true) ||
         !test_xyz3_white_furnace(device, backend) ||
         !test_xyz3_rough_dispersive_glass_parity(device, backend) ||
         !test_xyz3_delayed_collapse_reflection(device, backend) ||

@@ -277,7 +277,7 @@ template<bool UseByteBuffer>
                 UInt scatter_bits = 0u;
                 UInt transmit_bits = 0u;
                 if constexpr (UseByteBuffer) {
-                    const auto packed = intermediate.read<luisa::uint2>(
+                    const auto packed = intermediate.template read<luisa::uint2>(
                         (cast<uint>(global_y) * width + x) * 8u);
                     scatter_bits = packed.x;
                     transmit_bits = packed.y;

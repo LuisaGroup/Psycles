@@ -993,6 +993,30 @@ def Xform "Stage" {
     }
 }
 
+void check_orthographic_units(const std::filesystem::path &dir) {
+    for (const bool centimeters : {false, true}) {
+        const auto path = dir / (centimeters ? "ortho_cm.usda" : "ortho_m.usda");
+        std::ofstream file(path);
+        file << "#usda 1.0\n(\n    metersPerUnit = " << (centimeters ? 0.01 : 1.)
+             << "\n    upAxis = \"Y\"\n)\n"
+             << "def Camera \"Eye\" {\n"
+             << "    token projection = \"orthographic\"\n"
+             << "    float horizontalAperture = " << (centimeters ? 4000 : 40) << "\n"
+             << "    float verticalAperture = " << (centimeters ? 2000 : 20) << "\n}\n";
+        file.close();
+        for (const bool native : {false, true}) {
+            UsdSceneSession session;
+            const auto result = native ? session.load_usd_file(path) : session.load_usda_file(path);
+            const auto eye = session.find_camera("/Eye");
+            expect(result.ok && eye.has_value(), "orthographic camera failed to load");
+            const auto &camera = session.snapshot().cameras.at(*eye);
+            expect(camera.projection == CameraProjection::orthographic &&
+                       std::abs(camera.orthographic_scale - 4.f) < 1.e-5f,
+                   "orthographic width must be in meters for both USD readers");
+        }
+    }
+}
+
 void check_dome_basis(const std::filesystem::path &dir) {
     struct Case {
         const char *type;
@@ -2553,6 +2577,26 @@ def Material "MtlxMat" (prepend references = @./sample.mtlx@) {
         float inputs:transmission_weight.connect = </MtlxMat/Missing.outputs:out>
     }
 }
+def Material "InlineMaps" {
+    token outputs:mtlx:surface.connect = </InlineMaps/Surface.outputs:out>
+    def Shader "Surface" {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </InlineMaps/Base.outputs:out>
+        color3f inputs:emission_color.connect = </InlineMaps/Mask.outputs:out>
+        float inputs:emission_luminance = 1
+        token outputs:out
+    }
+    def Shader "Base" {
+        uniform token info:id = "ND_image_color3"
+        asset inputs:file = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "sRGB")
+        color3f outputs:out
+    }
+    def Shader "Mask" {
+        uniform token info:id = "ND_image_color3"
+        asset inputs:file = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "raw")
+        color3f outputs:out
+    }
+}
 def Material "OtherMtlx" (
     prepend references = @./sample.mtlx@</MaterialX/Materials/MtlxMat>
 ) {
@@ -2691,6 +2735,13 @@ def Xform "Stage" {
         texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
         rel material:binding = </OverriddenTextures>
     }
+    def Mesh "InlineMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(14,0,0), (15,0,0), (14,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </InlineMaps>
+    }
     def Mesh "SecondPresetMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
         int[] faceVertexCounts = [3]
         int[] faceVertexIndices = [0, 1, 2]
@@ -2801,6 +2852,21 @@ def Xform "Stage" {
     };
     check_mtlx("/MtlxMat", true);
     check_mtlx("/OtherMtlx", false);
+    const auto inline_id = session.find_material("/InlineMaps");
+    expect(inline_id.has_value(), "missing inline MaterialX material");
+    const auto &maps = session.snapshot().materials.at(*inline_id).shader;
+    const auto &pins = maps.find(maps.root(psycles::contract::ShaderDomain::surface)->node)->inputs;
+    const auto input_image = [&](const char *pin, const char *encoding) {
+        const auto &connection = pins.at(pin).source;
+        expect(connection.has_value(), "inline MaterialX image not connected");
+        const auto *image = maps.find(connection->node);
+        expect(image && image->type == psycles::compiler::node_type::image_texture &&
+                   std::get<std::string>(image->properties.at("ColorSpace").value) == encoding,
+               "inline MaterialX file metadata lost");
+        return std::get<std::uint64_t>(image->properties.at("Image").value);
+    };
+    expect(input_image("BaseColor", "sRGB") != input_image("EmissionColor", "Non-Color"),
+           "raw and display colors must not share the same decode");
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
@@ -4306,6 +4372,7 @@ def Xform "Root" {
     check_generated_cage_normals(tmp_dir);
     check_light_link_membership(tmp_dir);
         check_dome_visibility(tmp_dir);
+        check_orthographic_units(tmp_dir);
         check_dome_basis(tmp_dir);
         check_nodegraph_lux_and_dof(tmp_dir);
         check_strict_and_pre_subdiv(tmp_dir);

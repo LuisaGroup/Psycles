@@ -486,7 +486,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
             } else if (ooc_stats.gpu_budget_bytes > 0ull) {
                 upcoming_blas_reserve = std::min(blas_total, ooc_stats.gpu_budget_bytes);
             } else {
-                upcoming_blas_reserve = std::min(blas_total, headroom_after_mandatory / 2ull);
+                upcoming_blas_reserve = std::min<std::uint64_t>(blas_total, headroom_after_mandatory / 2u);
             }
 
             indexed_local_allowance =

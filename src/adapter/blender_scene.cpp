@@ -908,6 +908,21 @@ void read_placement_chunks(
                 } else if (model == "debug_ao" || model == "ao") {
                     cfg.kind = contract::IntegratorKind::debug_ao;
                     cfg.plugin_name.clear();
+                } else if (model == "bdpt") {
+                    cfg.kind = contract::IntegratorKind::bdpt;
+                    cfg.plugin_name.clear();
+                } else if (model == "pssmlt") {
+                    cfg.kind = contract::IntegratorKind::pssmlt;
+                    cfg.plugin_name.clear();
+                } else if (model == "mmlt") {
+                    cfg.kind = contract::IntegratorKind::mmlt;
+                    cfg.plugin_name.clear();
+                } else if (model == "veach_mlt" || model == "veach") {
+                    cfg.kind = contract::IntegratorKind::veach_mlt;
+                    cfg.plugin_name.clear();
+                } else if (model == "gdpt" || model == "gradient_domain") {
+                    cfg.kind = contract::IntegratorKind::gdpt;
+                    cfg.plugin_name.clear();
                 } else if (!raw_int.empty()) {
                     cfg.kind = contract::IntegratorKind::custom;
                     cfg.plugin_name = raw_int;

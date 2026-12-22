@@ -431,9 +431,10 @@ projected_binary_math_operation(std::string_view type) noexcept {
   if (input == "Position" && node == node_type::ray_portal_bsdf) {
     return graph_socket_link_position;
   }
-  if (input == "Tangent" &&
-      (node == node_type::principled_bsdf || node == node_type::glossy_bsdf ||
-       node == node_type::metallic_bsdf)) {
+  if ((input == "Tangent" &&
+       (node == node_type::principled_bsdf || node == node_type::glossy_bsdf ||
+        node == node_type::metallic_bsdf)) ||
+      (input == "CoatTangent" && node == node_type::principled_bsdf)) {
     return graph_socket_link_tangent;
   }
   if (input == "Vector") {

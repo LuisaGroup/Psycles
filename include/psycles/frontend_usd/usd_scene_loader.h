@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/compiler/usd_material_frontend.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/frontend_usd/usd_space.h>
@@ -79,6 +80,7 @@ struct UsdLoadOptions {
     bool strict{false};
     contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
+    compiler::OpenPbrThinScattering open_pbr_thin_scattering{compiler::OpenPbrThinScattering::multi};
     // Display width / height including pixel aspect, independent of a crop.
     // When set, expand the aperture to retain the entire authored camera gate.
     std::optional<double> camera_fit_aspect;

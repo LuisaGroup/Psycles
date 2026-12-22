@@ -752,8 +752,9 @@ int main(int argc, char **argv) {
             expect(std::get<Vec3f>(pbr.inputs.at("TransmissionTint").value->value).x == 1.f &&
                        std::get<Vec3f>(pbr.inputs.at("BaseColor").value->value).x == 0.f &&
                        std::get<std::string>(pbr.properties.at("TransmissionColorMode").value)
-                           == "INDEPENDENT",
-                   "transmission mixed white into the black substrate");
+                           == "INDEPENDENT" &&
+                       !pbr.properties.contains("LayerModel"),
+                   "Standard Surface changed transmission color or layer model");
         }
     }
 
@@ -785,10 +786,170 @@ int main(int argc, char **argv) {
         check(1.5f, .3f, 0.f);
         node.inputs["coat_weight"].value = 1.f;
         node.inputs["coat_ior"].value = 1.8f;
+        node.inputs["coat_roughness_anisotropy"].value = .7f;
+        node.inputs["geometry_coat_tangent"].value = Vec3f{0.f, 0.f, 1.f};
+        node.inputs["geometry_tangent"].value = Vec3f{1.f, 0.f, 0.f};
+        node.inputs["geometry_coat_normal"].value = Vec3f{0.f, 1.f, 0.f};
         node.inputs["coat_roughness"].value = .4f;
         node.inputs["thin_film_weight"].value = 1.f;
-        check(1.8f / 1.5f, std::pow(.0081f + 2.f * .0256f, .25f), 2000.f);
+        const float broadened = std::pow(.0081f + (1.f - 1.f / 1.8f) * .0256f, .25f);
+        check(1.8f / 1.5f, broadened, 2000.f);
+        node.inputs["coat_weight"].value = .5f;
+        check(.5f * (1.5f + 1.8f / 1.5f), .5f * (.3f + broadened), 2000.f);
+        node.inputs["coat_weight"].value = 1.f;
+        node.inputs["coat_ior"].value = 1.f;
+        check(1.5f, .3f, 2000.f);
+        node.inputs["coat_ior"].value = 1.8f;
+        const auto coat = usd_fe.lower(net);
+        expect(coat.ok(), "OpenPBR anisotropic coat failed to lower");
+        const auto &inputs = coat.material->shader.nodes().front().inputs;
+        expect(std::get<float>(inputs.at("CoatAnisotropic").value->value) == .7f &&
+                   inputs.at("CoatTangent").source && inputs.at("Tangent").source &&
+                   inputs.at("CoatTangent").source->node != inputs.at("Tangent").source->node,
+               "coat anisotropy and its independent tangent must reach the BSDF");
+        const auto check_axis = [&](const auto &lowered, float y, float z) {
+            const auto &graph = lowered.material->shader;
+            const auto &bsdf = graph.nodes().front().inputs;
+            expect(bsdf.at("CoatNormal").source && bsdf.at("CoatTangent").source,
+                   "OpenPBR coat frame missing");
+            const auto *axis = graph.find(bsdf.at("CoatTangent").source->node);
+            expect(axis && std::get<float>(axis->inputs.at("Y").value->value) == y &&
+                       std::get<float>(axis->inputs.at("Z").value->value) == z,
+                   "OpenPBR world tangent must use the USD stage up axis");
+        };
+        check_axis(coat, -1.f, 0.f);
+        const auto z_up = usd_fe.lower(net, {}, UsdMaterialLowerOptions{.stage_y_up = false});
+        expect(z_up.ok(), "Z-up OpenPBR coat failed to lower");
+        check_axis(z_up, 0.f, 1.f);
+        node.inputs.erase("geometry_tangent");
+        node.inputs.erase("geometry_coat_tangent");
+        node.inputs["specular_roughness_anisotropy"].value = .4f;
+        const auto implicit = usd_fe.lower(net);
+        expect(implicit.ok(), "OpenPBR default tangents failed to lower");
+        const auto &g = implicit.material->shader;
+        const auto &sockets = g.nodes().front().inputs;
+        const auto &base_axis = sockets.at("Tangent").source;
+        const auto &coat_axis = sockets.at("CoatTangent").source;
+        expect(base_axis && coat_axis && base_axis->node == coat_axis->node,
+               "implicit MaterialX tangents must share Tworld");
+        const auto *world = g.find(base_axis->node);
+        expect(world && world->type == node_type::vector_transform &&
+                   std::get<std::string>(world->properties.at("Type").value) == "VECTOR" &&
+                   std::get<std::string>(world->properties.at("Convert From").value) == "OBJECT" &&
+                   std::get<std::string>(world->properties.at("Convert To").value) == "WORLD" &&
+                   world->inputs.at("Vector").source,
+               "Tworld needs the forward transform under non-uniform instance scale");
+        const auto *uv0 = g.find(world->inputs.at("Vector").source->node);
+        expect(uv0 && uv0->type == node_type::attribute &&
+                   std::get<std::string>(uv0->properties.at("Attribute").value) == "tangent",
+               "implicit MaterialX tangents must follow UV set 0");
+        node.inputs["specular_roughness_anisotropy"].value = 0.f;
+        node.inputs["coat_roughness_anisotropy"].value = 0.f;
+        const auto isotropic = usd_fe.lower(net);
+        expect(isotropic.ok(), "isotropic OpenPBR failed to lower");
+        for (const auto &n : isotropic.material->shader.nodes()) {
+            expect(n.type != node_type::attribute && n.type != node_type::tangent,
+                   "isotropic BSDF requested an unused UV tangent");
+        }
         std::cout << "[PASS] OpenPBR weighted dielectric, coat and film defaults\n";
+    }
+
+    {
+        UsdShaderNetwork net;
+        net.material_name = "CoatedSubstrate";
+        auto &node = net.add_node("Layer", "ND_open_pbr_surface_surfaceshader");
+        net.surface_output = UsdShaderConnection{"Layer", "out"};
+        node.inputs["base_color"].value = Vec3f{.2f, .5f, .8f};
+        node.inputs["coat_weight"].value = 1.f;
+        node.inputs["coat_ior"].value = 1.5f;
+        node.inputs["transmission_weight"].value = 1.f;
+        const auto active = [&] {
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "coated substrate failed to lower");
+            const auto &inputs = result.material->shader.nodes().front().inputs;
+            const auto it = inputs.find("CoatBaseAttenuation");
+            return it != inputs.end() && it->second.source.has_value();
+        };
+        node.inputs["geometry_thin_walled"].value = true;
+        node.inputs["specular_weight"].value = 0.f;
+        node.inputs["specular_roughness"].value = 0.f;
+        node.inputs["coat_roughness"].value = 0.f;
+        const auto check_mode = [&](const UsdMaterialLowerOptions &options, const char *expected) {
+            const auto result = usd_fe.lower(net, {}, options);
+            expect(result.ok(), "OpenPBR sheet option failed to lower");
+            const auto &props = result.material->shader.nodes().front().properties;
+            expect(props.contains("ThinWallScattering") &&
+                       std::get<std::string>(props.at("ThinWallScattering").value) == expected,
+                   "incorrect OpenPBR sheet scattering mode");
+        };
+        using Mode = OpenPbrThinScattering;
+        check_mode({}, "MULTI");
+        check_mode({.open_pbr_thin_scattering = Mode::single}, "SINGLE");
+        check_mode({.open_pbr_thin_scattering = Mode::cycles}, "CYCLES");
+        const auto furnace = [&] {
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "white furnace failed to lower");
+            const auto &properties = result.material->shader.nodes().front().properties;
+            expect(properties.contains("LayerModel") &&
+                       std::get<std::string>(properties.at("LayerModel").value) == "OPENPBR",
+                   "missing OpenPBR sheet and fuzz semantics");
+            return render_single_object_scene(renderer, *result.material, false,
+                                              {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+        };
+        const auto neutral_sheet = [](const ImageStats &image, double y) {
+            return std::abs(image.mean_r - y) < .002 && std::abs(image.mean_g - y) < .002 &&
+                   std::abs(image.mean_b - y) < .002;
+        };
+        const auto clear = furnace();
+        expect(!active(), "a transparent substrate retained diffuse darkening");
+        node.inputs["base_color"].value = Vec3f{1.f, 1.f, 1.f};
+        const auto white = furnace();
+        node.inputs["base_color"].value = Vec3f{.2f, .5f, .8f};
+        node.inputs["coat_weight"].value = 0.f;
+        const auto bare = furnace();
+        node.inputs["coat_weight"].value = 1.f;
+        // Adobe OpenPBR 38f6f0db, thin glass at zero specular weight.
+        // Reflection is index matched to the coat. Transmission sees the
+        // outer medium (n=1) and window (n=1.5). At normal incidence:
+        // F + (1-F)^2/(1+F) = 0.926154 for F=.04. The 45-degree camera
+        // also sees the white background around the 2.2-wide panel at distance 3.
+        constexpr double coated_mean = .941710;
+        std::cout << "OpenPBR sheet furnace (" << backend << ") covered="
+                  << clear.mean_r << "," << clear.mean_g << "," << clear.mean_b
+                  << " white=" << white.mean_r << " bare=" << bare.mean_r << "\n";
+        expect(neutral_sheet(bare, 1.), "an uncoated clear sheet absorbed light");
+        expect(neutral_sheet(clear, coated_mean) && neutral_sheet(white, coated_mean),
+               "incorrect coated window response");
+        expect(std::abs(clear.mean_r - white.mean_r) < 1.e-5 &&
+                   std::abs(clear.mean_g - white.mean_g) < 1.e-5 &&
+                   std::abs(clear.mean_b - white.mean_b) < 1.e-5,
+               "the unused base color affected a transparent sheet");
+        node.inputs["transmission_weight"].value = 0.f;
+        expect(active(), "default coat darkening missing on a diffuse substrate");
+        const auto coated = furnace();
+        // With the base specular layer disabled its IOR must not affect
+        // the substrate albedo or the effective roughness used for K.
+        node.inputs["specular_ior"].value = 3.f;
+        const auto no_spec = furnace();
+        expect(std::abs(coated.mean_r - no_spec.mean_r) < .002 &&
+                   std::abs(coated.mean_g - no_spec.mean_g) < .002 &&
+                   std::abs(coated.mean_b - no_spec.mean_b) < .002,
+               "base IOR leaked into coat darkening at zero specular weight");
+        node.inputs["specular_ior"].value = 1.5f;
+        node.inputs["coat_darkening"].value = 0.f;
+        expect(!active(), "disabled darkening retained a graph dependency");
+        const auto plain = furnace();
+        expect(coated.mean_r < plain.mean_r && coated.mean_g < plain.mean_g &&
+                   coated.mean_b < plain.mean_b,
+               "a neutral coat must darken a non-white diffuse substrate");
+        node.inputs["coat_darkening"].value = .5f;
+        expect(active(), "partial coat darkening was ignored");
+        node.inputs["coat_ior"].value = 1.f;
+        expect(!active(), "index-matched coat should leave the base unchanged");
+        node.inputs["coat_ior"].value = 1.5f;
+        node.inputs["coat_weight"].value = 0.f;
+        expect(!active(), "zero coat retained base attenuation");
+        std::cout << "[PASS] OpenPBR coat substrate controls and clear sheet\n";
     }
 
     {

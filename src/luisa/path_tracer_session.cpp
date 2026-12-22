@@ -1566,7 +1566,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         .width = _window.width,
         .height = _window.height,
         .pixel_count = static_cast<std::uint32_t>(total_pixels)};
-    if (_sppm) {
+    if (_custom_integrator_runner) {
+      _custom_integrator_runner->render(
+          _stream, dispatch,
+          _rendered_samples == 0u && batch.first == sample_begin);
+    } else if (_sppm) {
       _sppm->render(_render_executor, _stream, dispatch,
                     _rendered_samples == 0u && batch.first == sample_begin);
     } else {

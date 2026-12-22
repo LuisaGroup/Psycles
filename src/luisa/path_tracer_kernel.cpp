@@ -738,15 +738,22 @@ void LuisaRenderSession::initialize_executor(
 
     const auto pso_t0 = std::chrono::steady_clock::now();
     _sppm.reset();
+    _custom_integrator_runner.reset();
     _render_executor = PathKernelExecutor{};
     _stream << synchronize();
-    if (signature.caustics_method == contract::CausticsMethod::sppm) {
-        _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
-                               signature.sppm_volume_pass);
-        kernel_config.photon_map = _sppm;
+    if (_integrator) {
+        _custom_integrator_runner = _integrator->create_custom_runner(
+            kernel_config, executor_config);
     }
-    _render_executor = build_path_kernel_executor(
-        _scene->device, kernel_config, executor_config);
+    if (!_custom_integrator_runner) {
+        if (signature.caustics_method == contract::CausticsMethod::sppm) {
+            _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
+                                   signature.sppm_volume_pass);
+            kernel_config.photon_map = _sppm;
+        }
+        _render_executor = build_path_kernel_executor(
+            _scene->device, kernel_config, executor_config);
+    }
     ++_executor_build_count;
     _built_structural_generation =
         _scene ? _scene->structural_generation : 0u;

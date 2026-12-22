@@ -1575,11 +1575,41 @@ BsdfSample bsdf_microfacet_beckmann_sample(
       kernel_globals, closure, Ng, wi, random);
 }
 
+namespace {
+
+// Thin glass has a unit-index, untinted flipped GGX kernel. Spectral and
+// RGB branch weights (including absorption) live on the closure itself.
+[[nodiscard]] bool has_sheet_scatter(const KernelGlobals &kg,
+                                     const MicrofacetClosure &closure) noexcept {
+  using Usage = compiler::cycles_svm::ClosureUsage;
+  return closure.storage != nullptr &&
+         kg.closure_usage().has_principled(Usage::principled_sheet_multi);
+}
+
+// Sampling proportions 1 : scatter. Both proposals are continuous and
+// belong to the same glossy transmission event, including for ray masks.
+template<typename Result>
+void combine_sheet_scatter(Result &result, Expr<float> scatter,
+                           Expr<float> cosine) noexcept {
+  const auto broad = scatter * max(0.0f, cosine) * sample_mapping::inverse_pi;
+  result.value += make_float3(broad);
+  result.pdf = (result.pdf + broad) / (1.0f + scatter);
+}
+
+} // namespace
+
 BsdfEvaluation bsdf_thin_glass_transmission_eval(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
-  return bsdf_microfacet_ggx_eval(
-      kernel_globals, closure, reflect(wi, closure.common.N), wo);
+  const auto N = closure.common.N;
+  auto result = bsdf_microfacet_ggx_eval(kernel_globals, closure, reflect(wi, N), wo);
+  if (has_sheet_scatter(kernel_globals, closure)) {
+    const auto scatter = closure.storage->thin_glass_scatter(closure.storage_index);
+    $if((scatter > 0.0f) & (dot(N, wi) < 0.0f) & !roughness_is_almost_specular(closure.param)) {
+      combine_sheet_scatter(result, scatter, dot(N, wo));
+    };
+  }
+  return result;
 }
 
 BsdfSample bsdf_thin_glass_transmission_sample(
@@ -1602,13 +1632,38 @@ BsdfSample bsdf_thin_glass_transmission_sample(
                    closure_type::label_singular;
   }
   $else {
-    result = bsdf_microfacet_ggx_sample(
-        kernel_globals, closure, -Ng, reflect(wi, closure.common.N),
-        random);
-    $if(result.label != closure_type::label_none) {
-      result.label = closure_type::label_transmit |
-                     closure_type::label_glossy;
+    const auto N = closure.common.N;
+    const auto sample_peak = [&] {
+      result = bsdf_microfacet_ggx_sample(
+          kernel_globals, closure, -Ng, reflect(wi, N), random);
+      $if(result.label != closure_type::label_none) {
+        result.label = closure_type::label_transmit |
+                       closure_type::label_glossy;
+      };
     };
+    if (has_sheet_scatter(kernel_globals, closure)) {
+      const auto scatter = closure.storage->thin_glass_scatter(closure.storage_index);
+      // Fresnel is resolved at setup. The peak only consumes random.xy.
+      $if(random.z * (1.0f + scatter) < scatter) {
+        const auto hemi = sample_mapping::sample_cosine_hemisphere(N, random.xy());
+        $if((dot(N, wi) < 0.0f) & (dot(Ng, hemi.direction) < 0.0f)) {
+          const auto peak = bsdf_microfacet_ggx_eval(
+              kernel_globals, closure, reflect(wi, N), hemi.direction);
+          result.value = peak.value;
+          result.wo = hemi.direction;
+          result.pdf = peak.pdf;
+          result.sampled_roughness = make_float2(1.0f);
+          result.eta = 1.0f;
+          result.label = closure_type::label_transmit | closure_type::label_glossy;
+        };
+      }
+      $else { sample_peak(); };
+      $if((result.label != closure_type::label_none) & (scatter > 0.0f)) {
+        combine_sheet_scatter(result, scatter, dot(N, result.wo));
+      };
+    } else {
+      sample_peak();
+    }
   };
   return result;
 }
@@ -1660,6 +1715,14 @@ BsdfSpectralEvaluation bsdf_thin_glass_transmission_eval_spectral(
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
+  if (has_sheet_scatter(kernel_globals, closure)) {
+    const auto neutral = bsdf_thin_glass_transmission_eval(kernel_globals, closure, wi, wo);
+    BsdfSpectralEvaluation result{.value = spectrum.constant(neutral.value.x), .pdf = neutral.pdf};
+    if (kernel_globals.xyz3_rough_dispersion()) {
+      result.lane_pdf.emplace(spectrum.constant(neutral.pdf));
+    }
+    return result;
+  }
   return bsdf_microfacet_ggx_eval_spectral(
       kernel_globals, closure, reflect(wi, closure.common.N), wo, spectrum, swl,
       dispersion_abbe);
@@ -1670,6 +1733,21 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
+  if (has_sheet_scatter(kernel_globals, closure)) {
+    const auto neutral =
+        bsdf_thin_glass_transmission_sample(kernel_globals, closure, Ng, wi, random);
+    BsdfSpectralSample result{.value = spectrum.constant(neutral.value.x),
+                              .wo = neutral.wo,
+                              .pdf = neutral.pdf,
+                              .sampled_roughness = neutral.sampled_roughness,
+                              .eta = neutral.eta,
+                              .label = neutral.label,
+                              .terminated_secondary = false};
+    if (kernel_globals.xyz3_rough_dispersion()) {
+      result.lane_pdf.emplace(spectrum.constant(neutral.pdf));
+    }
+    return result;
+  }
   BsdfSpectralSample result{.value = spectrum.zero(),
                             .wo = make_float3(0.0f),
                             .pdf = 0.0f,

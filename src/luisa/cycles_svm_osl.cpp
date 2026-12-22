@@ -1980,8 +1980,9 @@ fetch_osl_attribute(const KernelGlobals &kernel_globals,
     return result;
   }
 
-  const auto descriptor =
-      find_attribute(kernel_globals, shader_data, Expr<luisa::ulong>{attr.attr_id});
+  const auto descriptor = find_attribute(
+      kernel_globals, shader_data,
+      Expr<luisa::ulong>{static_cast<luisa::ulong>(attr.attr_id)});
   const bool may_float = (summary.type_mask & (1u << NODE_ATTR_FLOAT)) != 0u;
   const bool may_float2 = (summary.type_mask & (1u << NODE_ATTR_FLOAT2)) != 0u;
   const bool may_float4 =

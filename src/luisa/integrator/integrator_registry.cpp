@@ -11,6 +11,16 @@ make_cycles_path_integrator_plugin() noexcept;
 make_direct_lighting_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
 make_debug_preview_integrator_plugin(contract::IntegratorKind kind) noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_bdpt_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_pssmlt_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_mmlt_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_veach_mlt_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_gdpt_integrator_plugin() noexcept;
 } // namespace detail
 
 IntegratorRegistry::IntegratorRegistry() noexcept {
@@ -22,6 +32,11 @@ IntegratorRegistry::IntegratorRegistry() noexcept {
       contract::IntegratorKind::debug_normal));
   _plugins.push_back(detail::make_debug_preview_integrator_plugin(
       contract::IntegratorKind::debug_ao));
+  _plugins.push_back(detail::make_bdpt_integrator_plugin());
+  _plugins.push_back(detail::make_pssmlt_integrator_plugin());
+  _plugins.push_back(detail::make_mmlt_integrator_plugin());
+  _plugins.push_back(detail::make_veach_mlt_integrator_plugin());
+  _plugins.push_back(detail::make_gdpt_integrator_plugin());
 }
 
 IntegratorRegistry &IntegratorRegistry::instance() noexcept {
@@ -96,6 +111,16 @@ default_integrator_plugin_name(contract::IntegratorKind kind) noexcept {
     return "debug_normal";
   case contract::IntegratorKind::debug_ao:
     return "debug_ao";
+  case contract::IntegratorKind::bdpt:
+    return "bdpt";
+  case contract::IntegratorKind::pssmlt:
+    return "pssmlt";
+  case contract::IntegratorKind::mmlt:
+    return "mmlt";
+  case contract::IntegratorKind::veach_mlt:
+    return "veach_mlt";
+  case contract::IntegratorKind::gdpt:
+    return "gdpt";
   case contract::IntegratorKind::custom:
     return "";
   }
