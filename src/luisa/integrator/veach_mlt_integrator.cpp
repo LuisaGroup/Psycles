@@ -26,7 +26,7 @@ using namespace bidir;
     return static_cast<std::uint32_t>(
         std::min<std::uint64_t>(requested, std::max<std::uint64_t>(total_mut, 1u)));
   }
-  const std::uint32_t cap = is_cpu ? 256u : 8192u;
+  const std::uint32_t cap = is_cpu ? 256u : 32768u;
   return static_cast<std::uint32_t>(std::min<std::uint64_t>(
       std::max(pixel_count, 1u),
       std::min<std::uint64_t>(cap, std::max<std::uint64_t>(total_mut, 1u))));
@@ -83,6 +83,8 @@ public:
       _work_verts = _scene->device.create_buffer<VeachVertexGpu>(
           static_cast<std::size_t>(num_chains) * (kMaxManifoldChain + 2u));
       _chain_boot_idx = _scene->device.create_buffer<luisa::uint>(num_chains);
+      _mut_queues = _scene->device.create_buffer<luisa::uint>(static_cast<std::size_t>(num_chains) * 4u);
+      _mut_counts = _scene->device.create_buffer<luisa::uint>(4u);
     }
     if (!_bidir_cam || _bidir_cam.size() < max_workers * max_verts) {
       _bidir_cam = _scene->device.create_buffer<BidirVertexGpu>(max_workers * max_verts);
@@ -132,32 +134,38 @@ public:
                   .dispatch(num_chains);
 
     for (std::uint32_t m = 0u; m < n_mut_per_chain; ++m) {
-      stream << (*_pick_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                _chain_verts, _chain_rng_state, _chain_mut_info, num_chains)
+      stream << (*_clear_counts_k)(_mut_counts).dispatch(4u)
+             << (*_pick_kernel)(_cur_headers, _prop_headers, _prop_acc,
+                                _chain_verts, _chain_rng_state, _chain_mut_info,
+                                _mut_queues, _mut_counts, num_chains)
                     .dispatch(num_chains)
              << (*_step_bidir_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                       _chain_verts, _bidir_cam, _bidir_light,
                                       _chain_rng_state, _chain_mut_info,
+                                      _mut_queues, _mut_counts,
                                       dispatch.parameters, cam_params, num_chains)
                     .dispatch(num_chains)
              << (*_step_lens_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                      _chain_verts, _chain_rng_state, _chain_mut_info,
+                                     _mut_queues, _mut_counts,
                                      dispatch.parameters, cam_params, num_chains)
                     .dispatch(num_chains)
              << (*_step_caustic_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                         _chain_verts, _chain_rng_state, _chain_mut_info,
+                                        _mut_queues, _mut_counts,
                                         dispatch.parameters, cam_params, num_chains)
                     .dispatch(num_chains)
              << (*_step_manifold_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                          _chain_verts, _work_verts,
                                          _chain_rng_state, _chain_mut_info,
+                                         _mut_queues, _mut_counts,
                                          dispatch.parameters, cam_params, num_chains)
                     .dispatch(num_chains)
              << (*_accept_kernel)(_splat.buffer(), _cur_headers, _prop_headers, _prop_acc,
                                   _chain_verts, _chain_rng_state,
                                   cam_params, num_chains, b)
                     .dispatch(num_chains);
-      if ((m + 1u) % 256u == 0u) {
+      if ((m + 1u) % 64u == 0u) {
         stream << synchronize();
       }
     }
@@ -232,15 +240,30 @@ private:
       _init_kernel = _scene->device.compile(ik, opt);
     }
 
+    if (!_clear_counts_k) {
+      Kernel1D ck = [](BufferUInt counts) noexcept {
+        set_block_size(32u);
+        const UInt i = dispatch_x();
+        $if(i < 4u) {
+          counts.write(i, 0u);
+        };
+      };
+      ck.function()->set_name("veach_clear_mut_counts");
+      _clear_counts_k = _scene->device.compile(ck, opt);
+    }
+
+    const std::uint32_t block_sz = (_scene->device.backend_name() == "fallback") ? 64u : 128u;
     if (!_pick_kernel) {
-      Kernel1D pk = [cfg](BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                          BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                          BufferFloat prop_acc,
-                          BufferVar<VeachVertexGpu> chain_verts,
-                          BufferUInt rng_state,
-                          BufferVar<luisa::int4> mut_info,
-                          UInt chains) noexcept {
-        set_block_size(64u);
+      Kernel1D pk = [cfg, block_sz](BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                                    BufferVar<VeachPathHeaderGpu> prop_hdrs,
+                                    BufferFloat prop_acc,
+                                    BufferVar<VeachVertexGpu> chain_verts,
+                                    BufferUInt rng_state,
+                                    BufferVar<luisa::int4> mut_info,
+                                    BufferUInt mut_queues,
+                                    BufferUInt mut_counts,
+                                    UInt chains) noexcept {
+        set_block_size(block_sz);
         const UInt c = dispatch_x();
         $if(c < chains) {
           Var<VeachPathHeaderGpu> ph{};
@@ -281,6 +304,22 @@ private:
             rng_state.write(c, rng.state);
           };
           mut_info.write(c, make_int4(kind, arg0, arg1, 0));
+          $if(kind == 0) {
+            const UInt slot = mut_counts.atomic(0u).fetch_add(1u);
+            mut_queues.write(slot, c);
+          }
+          $elif(kind == 1) {
+            const UInt slot = mut_counts.atomic(1u).fetch_add(1u);
+            mut_queues.write(chains + slot, c);
+          }
+          $elif(kind == 2) {
+            const UInt slot = mut_counts.atomic(2u).fetch_add(1u);
+            mut_queues.write(chains * 2u + slot, c);
+          }
+          $elif(kind == 4) {
+            const UInt slot = mut_counts.atomic(3u).fetch_add(1u);
+            mut_queues.write(chains * 3u + slot, c);
+          };
         };
       };
       pk.function()->set_name("veach_step_pick");
@@ -288,7 +327,7 @@ private:
     }
 
     if (!_step_bidir_kernel) {
-      Kernel1D sb = [scene, proj, light_meta, cfg, max_verts](
+      Kernel1D sb = [scene, proj, light_meta, cfg, max_verts, block_sz](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
@@ -297,30 +336,32 @@ private:
                         BufferVar<BidirVertexGpu> bidir_light,
                         BufferUInt rng_state,
                         BufferVar<luisa::int4> mut_info,
+                        BufferUInt mut_queues,
+                        BufferUInt mut_counts,
                         Var<RenderKernelParameters> params,
                         Var<BidirCameraParams> cam,
                         UInt chains) noexcept {
-        set_block_size(64u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
-          const auto info = mut_info.read(c);
-          $if(info.x == 0) {
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            PcgRngDsl rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            const UInt cur_base = c * kVeachMaxVerts;
-            const UInt prop_base = (chains + c) * kVeachMaxVerts;
-            const auto cur_hdr = cur_hdrs.read(c);
-            Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-            const Float acc = veach_mutate_bidir_full(
-                scene, surf_ctx, light_meta, params, cam, cfg, max_verts,
-                bidir_cam, bidir_light, c * max_verts,
-                chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr, rng);
-            prop_hdrs.write(c, prop_hdr);
-            prop_acc.write(c, acc);
-            rng_state.write(c, rng.state);
-          };
+        set_block_size(block_sz);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(0u), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(tid);
+          (void)mut_info;
+          BidirSurfaceContext surf_ctx{scene, params, proj};
+          PcgRngDsl rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const Float acc = veach_mutate_bidir_full(
+              scene, surf_ctx, light_meta, params, cam, cfg, max_verts,
+              bidir_cam, bidir_light, c * max_verts,
+              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr, rng);
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
         };
       };
       sb.function()->set_name("veach_step_bidir");
@@ -328,37 +369,39 @@ private:
     }
 
     if (!_step_lens_kernel) {
-      Kernel1D sl = [scene, proj, light_meta, cfg](
+      Kernel1D sl = [scene, proj, light_meta, cfg, block_sz](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
                         BufferVar<VeachVertexGpu> chain_verts,
                         BufferUInt rng_state,
                         BufferVar<luisa::int4> mut_info,
+                        BufferUInt mut_queues,
+                        BufferUInt mut_counts,
                         Var<RenderKernelParameters> params,
                         Var<BidirCameraParams> cam,
                         UInt chains) noexcept {
-        set_block_size(64u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
+        set_block_size(block_sz);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(1u), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(chains + tid);
           const auto info = mut_info.read(c);
-          $if(info.x == 1) {
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            PcgRngDsl rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            const UInt cur_base = c * kVeachMaxVerts;
-            const UInt prop_base = (chains + c) * kVeachMaxVerts;
-            const auto cur_hdr = cur_hdrs.read(c);
-            Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-            const Float acc = veach_mutate_lens(
-                scene, surf_ctx, light_meta, params, cam, cfg,
-                chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-                info.y, rng);
-            prop_hdrs.write(c, prop_hdr);
-            prop_acc.write(c, acc);
-            rng_state.write(c, rng.state);
-          };
+          BidirSurfaceContext surf_ctx{scene, params, proj};
+          PcgRngDsl rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const Float acc = veach_mutate_lens(
+              scene, surf_ctx, light_meta, params, cam, cfg,
+              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
+              info.y, rng);
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
         };
       };
       sl.function()->set_name("veach_step_lens");
@@ -366,37 +409,39 @@ private:
     }
 
     if (!_step_caustic_kernel) {
-      Kernel1D sc = [scene, proj, light_meta, cfg](
+      Kernel1D sc = [scene, proj, light_meta, cfg, block_sz](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
                         BufferVar<VeachVertexGpu> chain_verts,
                         BufferUInt rng_state,
                         BufferVar<luisa::int4> mut_info,
+                        BufferUInt mut_queues,
+                        BufferUInt mut_counts,
                         Var<RenderKernelParameters> params,
                         Var<BidirCameraParams> cam,
                         UInt chains) noexcept {
-        set_block_size(64u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
+        set_block_size(block_sz);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(2u), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(chains * 2u + tid);
           const auto info = mut_info.read(c);
-          $if(info.x == 2) {
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            PcgRngDsl rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            const UInt cur_base = c * kVeachMaxVerts;
-            const UInt prop_base = (chains + c) * kVeachMaxVerts;
-            const auto cur_hdr = cur_hdrs.read(c);
-            Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-            const Float acc = veach_mutate_caustic(
-                scene, surf_ctx, light_meta, params, cam, cfg,
-                chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-                info.y, rng);
-            prop_hdrs.write(c, prop_hdr);
-            prop_acc.write(c, acc);
-            rng_state.write(c, rng.state);
-          };
+          BidirSurfaceContext surf_ctx{scene, params, proj};
+          PcgRngDsl rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const Float acc = veach_mutate_caustic(
+              scene, surf_ctx, light_meta, params, cam, cfg,
+              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
+              info.y, rng);
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
         };
       };
       sc.function()->set_name("veach_step_caustic");
@@ -404,7 +449,7 @@ private:
     }
 
     if (!_step_manifold_kernel) {
-      Kernel1D sm = [scene, proj, light_meta, cfg](
+      Kernel1D sm = [scene, proj, light_meta, cfg, block_sz](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
                         BufferFloat prop_acc,
@@ -412,31 +457,33 @@ private:
                         BufferVar<VeachVertexGpu> work_verts,
                         BufferUInt rng_state,
                         BufferVar<luisa::int4> mut_info,
+                        BufferUInt mut_queues,
+                        BufferUInt mut_counts,
                         Var<RenderKernelParameters> params,
                         Var<BidirCameraParams> cam,
                         UInt chains) noexcept {
-        set_block_size(64u);
-        const UInt c = dispatch_x();
-        $if(c < chains) {
+        set_block_size(block_sz);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(3u), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(chains * 3u + tid);
           const auto info = mut_info.read(c);
-          $if(info.x == 4) {
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            PcgRngDsl rng{};
-            rng.state = rng_state.read(c);
-            rng.inc = ((c + 1u) << 1u) | 1u;
-            const UInt cur_base = c * kVeachMaxVerts;
-            const UInt prop_base = (chains + c) * kVeachMaxVerts;
-            const UInt wbase = c * (kMaxManifoldChain + 2u);
-            const auto cur_hdr = cur_hdrs.read(c);
-            Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-            const Float acc = veach_mutate_manifold(
-                scene, surf_ctx, light_meta, params, cam, cfg,
-                chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-                work_verts, wbase, info.y, info.z, rng);
-            prop_hdrs.write(c, prop_hdr);
-            prop_acc.write(c, acc);
-            rng_state.write(c, rng.state);
-          };
+          BidirSurfaceContext surf_ctx{scene, params, proj};
+          PcgRngDsl rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const UInt wbase = c * (kMaxManifoldChain + 2u);
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const Float acc = veach_mutate_manifold(
+              scene, surf_ctx, light_meta, params, cam, cfg,
+              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
+              work_verts, wbase, info.y, info.z, rng);
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
         };
       };
       sm.function()->set_name("veach_step_manifold");
@@ -444,16 +491,16 @@ private:
     }
 
     if (!_accept_kernel) {
-      Kernel1D ak = [](BufferFloat splat_rgb,
-                       BufferVar<VeachPathHeaderGpu> cur_hdrs,
-                       BufferVar<VeachPathHeaderGpu> prop_hdrs,
-                       BufferFloat prop_acc,
-                       BufferVar<VeachVertexGpu> chain_verts,
-                       BufferUInt rng_state,
-                       Var<BidirCameraParams> cam,
-                       UInt chains,
-                       Float b_norm) noexcept {
-        set_block_size(64u);
+      Kernel1D ak = [block_sz](BufferFloat splat_rgb,
+                               BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                               BufferVar<VeachPathHeaderGpu> prop_hdrs,
+                               BufferFloat prop_acc,
+                               BufferVar<VeachVertexGpu> chain_verts,
+                               BufferUInt rng_state,
+                               Var<BidirCameraParams> cam,
+                               UInt chains,
+                               Float b_norm) noexcept {
+        set_block_size(block_sz);
         const UInt c = dispatch_x();
         $if(c < chains) {
           Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
@@ -502,22 +549,27 @@ private:
       Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>, Buffer<luisa::uint>,
       Buffer<VeachPathHeaderGpu>, Buffer<VeachVertexGpu>,
       Buffer<luisa::uint>, std::uint32_t, std::uint32_t>;
+  using ClearCountsKernelT = Shader1D<Buffer<luisa::uint>>;
   using PickKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
-      Buffer<VeachVertexGpu>, Buffer<luisa::uint>, Buffer<luisa::int4>, std::uint32_t>;
+      Buffer<VeachVertexGpu>, Buffer<luisa::uint>, Buffer<luisa::int4>,
+      Buffer<luisa::uint>, Buffer<luisa::uint>, std::uint32_t>;
   using StepBidirKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
       Buffer<luisa::uint>, Buffer<luisa::int4>,
+      Buffer<luisa::uint>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams, std::uint32_t>;
   using StepPerturbKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<luisa::uint>, Buffer<luisa::int4>,
+      Buffer<luisa::uint>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams, std::uint32_t>;
   using StepManifoldKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<VeachVertexGpu>,
       Buffer<luisa::uint>, Buffer<luisa::int4>,
+      Buffer<luisa::uint>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams, std::uint32_t>;
   using AcceptKernelT = Shader1D<
       Buffer<float>, Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
@@ -538,6 +590,8 @@ private:
   Buffer<float> _prop_acc;
   Buffer<luisa::uint> _chain_rng_state;
   Buffer<luisa::int4> _chain_mut_info;
+  Buffer<luisa::uint> _mut_queues;
+  Buffer<luisa::uint> _mut_counts;
   Buffer<VeachVertexGpu> _chain_verts;
   Buffer<VeachVertexGpu> _work_verts;
   Buffer<BidirVertexGpu> _bidir_cam;
@@ -545,6 +599,7 @@ private:
   Buffer<luisa::uint> _chain_boot_idx;
   std::optional<BootKernelT> _boot_kernel;
   std::optional<InitKernelT> _init_kernel;
+  std::optional<ClearCountsKernelT> _clear_counts_k;
   std::optional<PickKernelT> _pick_kernel;
   std::optional<StepBidirKernelT> _step_bidir_kernel;
   std::optional<StepPerturbKernelT> _step_lens_kernel;

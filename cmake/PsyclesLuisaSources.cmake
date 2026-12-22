@@ -276,6 +276,8 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/integrator/bidir_common.cpp
     src/luisa/integrator/bidir_light.cpp
     src/luisa/integrator/bidir_surface.cpp
+    src/luisa/integrator/bidir_wavefront.cpp
     src/luisa/integrator/bdpt_integrator.cpp
-    src/luisa/integrator/mlt_integrator.cpp
+    src/luisa/integrator/pssmlt_integrator.cpp
+    src/luisa/integrator/mmlt_integrator.cpp
     src/luisa/integrator/veach_mlt_integrator.cpp)

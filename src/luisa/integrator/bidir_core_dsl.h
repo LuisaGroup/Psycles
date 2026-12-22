@@ -559,6 +559,99 @@ template <typename SamplerT>
   return n_verts;
 }
 
+// Zero-SVM balance-heuristic MIS weight for coalesced SoA wavefront kernels.
+// Caller supplies reverse PDFs computed inside its single SVM callback at pt and qs.
+[[nodiscard]] inline Float bidir_mis_weight_precomputed(
+    const BidirLightMeta &light_meta,
+    const BufferVar<BidirVertexGpu> &light_verts,
+    UInt light_base,
+    const BufferVar<BidirVertexGpu> &cam_verts,
+    UInt cam_base,
+    UInt vert_stride,
+    const Var<BidirVertexGpu> &sampled_end,
+    UInt s,
+    UInt t,
+    Float pt_rev,
+    Float pt_minus_rev,
+    Float qs_rev,
+    Float qs_minus_rev,
+    Bool pt_delta,
+    Bool qs_delta) noexcept {
+  Float weight = 1.0f;
+  $if(s + t > 2u) {
+    const Var<BidirVertexGpu> pt = cam_verts.read(cam_base + (t - 1u) * vert_stride);
+    const Bool unguided_env_s0 =
+        (s == 0u) & has_flag(pt, kFlagInfiniteLight) &
+        (pt.prim_id == kInvalidId) & Bool{light_meta.has_env_in_dist == 0u};
+    $if(!unguided_env_s0) {
+      Float sum_ri = 0.0f;
+
+      // Walk along camera subpath
+      {
+        Float ri = 1.0f;
+        Int i = cast<int>(t) - 1;
+        $while(i > 0) {
+          const UInt ui = cast<luisa::uint>(i);
+          const auto vi = cam_verts.read(cam_base + ui * vert_stride);
+          const Float fi = vi.pdf_fwd;
+          const Float r_i = select(select(vi.pdf_rev, pt_minus_rev, (t >= 2u) & (ui == t - 2u)),
+                                   pt_rev, ui == t - 1u);
+          const Bool di = select(has_flag(vi, kFlagDelta), pt_delta, ui == t - 1u);
+          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
+
+          const auto vp = cam_verts.read(cam_base + (ui - 1u) * vert_stride);
+          const Bool dp = select(has_flag(vp, kFlagDelta), pt_delta, ui - 1u == t - 1u);
+          const Bool prev_forbids = (i > 1) & dp;
+          $if(!di & !prev_forbids) {
+            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
+              sum_ri = 1.0e20f;
+              $break;
+            };
+            sum_ri += ri;
+          };
+          i -= 1;
+        };
+      }
+
+      // Walk along light subpath
+      $if(sum_ri < 1.0e19f) {
+        Float ri = 1.0f;
+        Int i = cast<int>(s) - 1;
+        $while(i >= 0) {
+          const UInt ui = cast<luisa::uint>(i);
+          Var<BidirVertexGpu> vi{};
+          $if((s == 1u) & (ui == 0u)) { vi = sampled_end; }
+          $else { vi = light_verts.read(light_base + ui * vert_stride); };
+          const Float fi = vi.pdf_fwd;
+          const Float r_i = select(select(vi.pdf_rev, qs_minus_rev, (s >= 2u) & (ui == s - 2u)),
+                                   qs_rev, ui == s - 1u);
+          const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u);
+          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
+
+          Bool forbid = di;
+          $if(i > 0) {
+            const auto vp = light_verts.read(light_base + (ui - 1u) * vert_stride);
+            const Bool dp = has_flag(vp, kFlagDelta);
+            forbid = di | ((i - 1 > 0) & dp);
+          };
+          $if(!forbid) {
+            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
+              sum_ri = 1.0e20f;
+              $break;
+            };
+            sum_ri += ri;
+          };
+          i -= 1;
+        };
+      };
+
+      weight = select(0.0f, 1.0f / (1.0f + sum_ri),
+                      !isnan(sum_ri) & !isinf(sum_ri) & (sum_ri < 1.0e19f));
+    };
+  };
+  return weight;
+}
+
 // Balance-heuristic MIS weight matching rrender/core/bdpt_core.hpp:513-635.
 [[nodiscard]] inline Float bidir_mis_weight(
     const std::shared_ptr<LuisaSceneData> &scene,
