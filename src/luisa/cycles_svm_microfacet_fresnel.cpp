@@ -7,6 +7,7 @@
 #include "thin_film_fresnel.h"
 
 #include <psycles/luisa/cycles_closure.h>
+#include <psycles/luisa/microfacet_math.h>
 
 #include <bit>
 
@@ -26,36 +27,6 @@ namespace {
 
 [[nodiscard]] Float4 square(Expr<luisa::float4> value) noexcept {
   return value * value;
-}
-
-[[nodiscard]] Float safe_divide(Expr<float> numerator,
-                                Expr<float> denominator) noexcept {
-  return select(0.0f, numerator / denominator, denominator != 0.0f);
-}
-
-[[nodiscard]] Float fresnel_conductor_channel(
-    Expr<float> cosine_incoming, Expr<float> ior,
-    Expr<float> extinction) noexcept {
-  const auto ior_squared = square(ior);
-  const auto extinction_squared = square(extinction);
-  const auto two_ior_extinction = 2.0f * ior * extinction;
-  const auto t1 = ior_squared - extinction_squared -
-                  (1.0f - square(cosine_incoming));
-  const auto t2 = sqrt(square(t1) + square(two_ior_extinction));
-  const auto u_squared = max(0.5f * (t2 + t1), 0.0f);
-  const auto v_squared = max(0.5f * (t2 - t1), 0.0f);
-  const auto u = sqrt(u_squared);
-  const auto v = sqrt(v_squared);
-
-  const auto reflection_s = safe_divide(
-      square(cosine_incoming - u) + v_squared,
-      square(cosine_incoming + u) + v_squared);
-  const auto t3 = (ior_squared - extinction_squared) * cosine_incoming;
-  const auto t4 = two_ior_extinction * cosine_incoming;
-  const auto reflection_p = safe_divide(
-      square(t3 - u) + square(t4 - v),
-      square(t3 + u) + square(t4 + v));
-  return 0.5f * (reflection_s + reflection_p);
 }
 
 [[nodiscard]] Bool has_reflection(Expr<std::uint32_t> type) noexcept {
@@ -216,14 +187,11 @@ template <typename Vec>
     Expr<float> cosine_incoming, const Vec &eta, const Vec &zero_v,
     const Vec &one_v, const Vec &eps_v) noexcept {
   const Float cos_i = abs(cosine_incoming);
-  const Float sin2_i = 1.0f - square(cosine_incoming);
-  const Vec eta_cos_t_sq = eta * eta - sin2_i;
+  const Vec eta_cos_t_sq = Microfacet::eta_cosine_squared(cosine_incoming, eta);
   const auto valid = eta_cos_t_sq > 0.0f;
   const Vec cos_t = -sqrt(luisa::compute::max(eta_cos_t_sq, zero_v)) /
                     luisa::compute::max(eta, eps_v);
-  const Vec r_s = (cos_i + eta * cos_t) / (cos_i - eta * cos_t);
-  const Vec r_p = (cos_t + eta * cos_i) / (eta * cos_i - cos_t);
-  const Vec refl = 0.5f * (r_s * r_s + r_p * r_p);
+  const Vec refl = Microfacet::dielectric_reflectance(cos_i, eta, cos_t);
   return {select(one_v, refl, valid), select(zero_v, cos_t, valid)};
 }
 
@@ -570,7 +538,7 @@ Float f0_from_ior(Expr<float> ior) noexcept {
 DielectricFresnel fresnel_dielectric(Expr<float> cosine_incoming,
                                      Expr<float> ior) noexcept {
   const auto eta_cosine_transmitted_squared =
-      square(ior) - (1.0f - square(cosine_incoming));
+      Microfacet::eta_cosine_squared(cosine_incoming, ior);
   DielectricFresnel result{
       .reflectance = 1.0f,
       .cosine_transmitted = 0.0f};
@@ -581,12 +549,7 @@ DielectricFresnel fresnel_dielectric(Expr<float> cosine_incoming,
     const auto cosine_i = abs(cosine_incoming);
     const auto cosine_t =
         -sqrt(max(eta_cosine_transmitted_squared, 0.0f)) / ior;
-    const auto reflection_s =
-        (cosine_i + ior * cosine_t) / (cosine_i - ior * cosine_t);
-    const auto reflection_p =
-        (cosine_t + ior * cosine_i) / (ior * cosine_i - cosine_t);
-    result.reflectance =
-        0.5f * (square(reflection_s) + square(reflection_p));
+    result.reflectance = Microfacet::dielectric_reflectance(cosine_i, ior, cosine_t);
     result.cosine_transmitted = cosine_t;
   };
   return result;
@@ -596,9 +559,9 @@ Float3 fresnel_conductor(Expr<float> cosine_incoming,
                          Expr<luisa::float3> ior,
                          Expr<luisa::float3> extinction) noexcept {
   return make_float3(
-      fresnel_conductor_channel(cosine_incoming, ior.x, extinction.x),
-      fresnel_conductor_channel(cosine_incoming, ior.y, extinction.y),
-      fresnel_conductor_channel(cosine_incoming, ior.z, extinction.z));
+      Microfacet::conductor_reflectance(cosine_incoming, ior.x, extinction.x),
+      Microfacet::conductor_reflectance(cosine_incoming, ior.y, extinction.y),
+      Microfacet::conductor_reflectance(cosine_incoming, ior.z, extinction.z));
 }
 
 Float3 fresnel_f82(Expr<float> cosine_incoming,

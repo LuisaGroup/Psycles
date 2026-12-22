@@ -3,6 +3,7 @@
 // mmp/pbrt-v4 b606ad99, src/pbrt/{bxdfs.*,util/scattering.h}, Apache-2.0.
 // The device backend and CPU probes instantiate this same implementation.
 #pragma once
+#include <psycles/sampling/microfacet.h>
 
 namespace psycles::sampling {
 
@@ -12,12 +13,13 @@ namespace psycles::sampling {
 // continuous density from eval(). No delta proxy is included here.
 template<class Ops>
 struct SurfaceScattering {
+    using Facet=Microfacet<Ops>;
     using F=typename Ops::Float;
     using B=typename Ops::Bool;
     using U=typename Ops::UInt;
     using V=typename Ops::Float3;
-    static constexpr float pi=3.14159265358979323846f;
-    static constexpr float inv_pi=1.f/pi;
+    static constexpr float pi=Facet::pi;
+    static constexpr float inv_pi=Facet::inverse_pi;
 
     struct Random { F branch,x,y; };
     struct Sample {
@@ -62,8 +64,8 @@ struct SurfaceScattering {
         c=sat(Ops::abs(c));
         const F sin2=(1.f-c*c)/sq(eta);
         const F ct=root(1.f-sin2);
-        const F p=(eta*c-ct)/nz(eta*c+ct),s=(c-eta*ct)/nz(c+eta*ct);
-        return Ops::pick(sin2>=1.f,1.f,.5f*(p*p+s*s));
+        const F f=Facet::template dielectric_reflectance<true>(c,eta,-ct);
+        return Ops::pick(sin2>=1.f,1.f,f);
     }
 
     // Exit radiance after the dielectric entry carries the reciprocal
@@ -74,14 +76,7 @@ struct SurfaceScattering {
     }
     // Real-valued Fresnel for a complex index relative to the incident medium.
     static F conductor_channel(F c,F n,F k) {
-        const F c2=c*c, s2=1.f-c2;
-        const F a=n*n-k*k-s2, b=2.f*n*k;
-        const F norm=root(a*a+b*b);
-        const F twice_c_re=2.f*c*root(.5f*(norm+a));
-        const F s=(norm+c2-twice_c_re)/nz(norm+c2+twice_c_re);
-        const F t=c2*norm+s2*s2;
-        const F p=s*(t-s2*twice_c_re)/nz(t+s2*twice_c_re);
-        return sat(.5f*(s+p));
+        return sat(Facet::conductor_reflectance(c,n,k));
     }
     static V conductor(F cosine,V eta,V k) {
         const F c=sat(Ops::abs(cosine));
@@ -92,22 +87,21 @@ struct SurfaceScattering {
     // Visible-normal Trowbridge-Reitz. The Cartesian forms of D and Lambda
     // avoid dividing by sin(theta) at normal incidence.
     static F ndf(V m,const Alpha &a) {
-        const F r=sq(m.x/a.x)+sq(m.y/a.y)+sq(m.z);
-        return Ops::pick(Ops::abs(m.z)<1.e-4f,0.f,1.f/nz(pi*a.x*a.y*sq(r)));
+        return Ops::pick(Ops::abs(m.z)<1.e-4f,0.f,
+                         Facet::template ggx_anisotropic<true>(a.x,a.y,m));
     }
     static F lambda(V w,const Alpha &a) {
-        const F t=(sq(w.x*a.x)+sq(w.y*a.y))/nz(w.z*w.z);
-        return .5f*(root(1.f+t)-1.f);
+        const F t=Facet::slope_squared(a.x,a.y,w)/nz(w.z*w.z);
+        return Facet::ggx_lambda(t,root);
     }
     static V visible_normal(V view,const Alpha &a,const Random &r) {
-        const V w=flip_up(unit(Ops::make(a.x*view.x,a.y*view.y,view.z)));
-        const V t=Ops::pick3(w.z<.99999f,unit(cross(axis(),w)),Ops::make(1.f,0.f,0.f));
         const F radius=root(r.x),phi=(2.f*pi)*r.y;
+        // Sequence the DSL disk coordinates before crossing the function
+        // boundary. Argument evaluation order can change rounding in a
+        // refracted ray and its next hit at a silhouette.
         const F x=radius*Ops::cos(phi),y=radius*Ops::sin(phi);
-        const F blend=.5f*(1.f+w.z);
-        const F v=(1.f-blend)*root(1.f-x*x)+blend*y;
-        const V d=x*t+v*cross(w,t)+root(1.f-(x*x+v*v))*w;
-        return unit(Ops::make(a.x*d.x,a.y*d.y,Ops::max(1.e-6f,d.z)));
+        return Facet::template visible_normal<Facet::Domain::two_sided>(
+            view,a.x,a.y,x,y);
     }
 
     // Fluence in the chosen path measure. Both value and density use the
@@ -116,13 +110,14 @@ struct SurfaceScattering {
                         F eta,B reflection,bool radiance) {
         const F v=dot(view,m),w=dot(next,m),cv=Ops::abs(view.z);
         const F d=ndf(m,a),lv=lambda(view,a),ln=lambda(next,a);
-        const F inv=Ops::pick(reflection,.25f,Ops::abs(v*w)/nz(sq(w+v/eta)));
+        const F inv=Ops::pick(reflection,Facet::reflection_jacobian,
+                              Facet::template refraction_jacobian<true>(v,w,v/eta));
         const F jac=d*inv/nz(cv);
-        const F throughput=jac/(1.f+lv+ln);
+        const F throughput=Facet::mask_correlated(jac,lv,ln);
         const F correction=radiance ? 1.f/sq(eta) : F{1.f};
         const B valid=(cv>0.f)&(next.z!=0.f)&(v*view.z>=0.f)&(w*next.z>=0.f)&(probability>0.f);
         return {next,Ops::pick3(valid,fresnel*(throughput*correction),Ops::rgb(0.f)),
-                Ops::pick(valid,jac*probability/(1.f+lv),0.f),eta,false};
+                Ops::pick(valid,Facet::mask_visible(jac*probability,lv),0.f),eta,false};
     }
 
     static Sample glass_eval(V view,V next,const Alpha &a,F eta,bool radiance,
@@ -154,8 +149,8 @@ struct SurfaceScattering {
         const B reflect=r.branch<p;
         const F mass=Ops::pick(reflect,pr,pt),probability=Ops::pick(reflect,p,1.f-p);
         const F ct=root(1.f-pos(1.f-c*c)/sq(e));
-        const V transmitted=-view/e+(c/e-Ops::pick(c<0.f,-ct,ct))*m;
-        const V next=Ops::pick3(reflect,2.f*c*m-view,transmitted);
+        const V transmitted=Facet::refract_scaled(view/e,m,c/e,Ops::pick(c<0.f,ct,-ct));
+        const V next=Ops::pick3(reflect,Facet::reflect(view,m,c),transmitted);
         const F etap=Ops::pick(reflect,1.f,e);
         const B valid=(mass>0.f)&(next.z!=0.f)&((view.z*next.z>0.f)==reflect);
         Ops::when(valid,[&] {
@@ -191,7 +186,7 @@ struct SurfaceScattering {
         },[&] {
             const V m=visible_normal(view,a,r);
             const F c=dot(view,m);
-            const V next=2.f*c*m-view;
+            const V next=Facet::reflect(view,m,c);
             Ops::when(view.z*next.z>0.f,[&] {
                 result=rough(view,next,m,a,conductor(c,n,k),1.f,1.f,true,false);
             });

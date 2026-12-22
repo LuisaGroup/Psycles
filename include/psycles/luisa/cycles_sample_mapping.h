@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/luisa/native_vector_math.h>
+#include <psycles/luisa/microfacet_math.h>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {
 
@@ -175,42 +175,9 @@ sample_ggx_visible_normal_local(
     luisa::compute::Float2 random) noexcept {
     using namespace luisa::compute;
 
-    // Heitz 2018, sections 3.2 and 4.1.
-    const auto stretched_incoming =
-        normalize(make_float3(alpha_x * local_incoming.x,
-            alpha_y * local_incoming.y,
-            local_incoming.z));
-    const auto projected_length_squared =
-        stretched_incoming.x * stretched_incoming.x +
-        stretched_incoming.y * stretched_incoming.y;
-    Float3 basis_x;
-    Float3 basis_y;
-    $if(projected_length_squared > 1.0e-7f) {
-        basis_x =
-            make_float3(-stretched_incoming.y, stretched_incoming.x, 0.0f) /
-            sqrt(projected_length_squared);
-        basis_y = cross(stretched_incoming, basis_x);
-    }
-    $else {
-        basis_x = make_float3(1.0f, 0.0f, 0.0f);
-        basis_y = make_float3(0.0f, 1.0f, 0.0f);
-    };
-
-    // Heitz 2018, sections 4.2 and 4.3.
-    auto disk = sample_uniform_disk(random);
-    const auto projected_area = 0.5f * (1.0f + stretched_incoming.z);
-    disk.y = lerp(sqrt(max(1.0f - disk.x * disk.x, 0.0f)),
-        disk.y,
-        projected_area);
-    const auto hemisphere_z =
-        sqrt(max(1.0f - disk.x * disk.x - disk.y * disk.y, 0.0f));
-    const auto stretched_half = basis_x * disk.x + basis_y * disk.y +
-                                stretched_incoming * hemisphere_z;
-
-    // Transform the visible normal back to the GGX ellipsoid.
-    return normalize(make_float3(alpha_x * stretched_half.x,
-        alpha_y * stretched_half.y,
-        max(stretched_half.z, 0.0f)));
+    const auto disk = sample_uniform_disk(random);
+    return Microfacet::visible_normal<Microfacet::Domain::front>(
+        local_incoming, alpha_x, alpha_y, disk.x, disk.y);
 }
 
 // GGX visible-normal sampling is a deterministic sample mapping. Cycles
@@ -426,7 +393,7 @@ sample_ggx_visible_normal_reflection(luisa::compute::Float3 normal,
     using namespace luisa::compute;
     const auto half_vector =
         sample_ggx_visible_normal(normal, incoming, alpha, random);
-    return 2.0f * dot(incoming, half_vector) * half_vector - incoming;
+    return Microfacet::reflect(incoming, half_vector, dot(incoming, half_vector));
 }
 
 [[nodiscard]] inline luisa::compute::Float cosine_hemisphere_pdf(

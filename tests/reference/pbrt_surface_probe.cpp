@@ -4,6 +4,7 @@
 #include <psycles/sampling/surface_scattering.h>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <iomanip>
 #include <iostream>
 #include <random>
@@ -45,6 +46,95 @@ V view_dir(float angle,float azimuth) {
     const float t=angle*S::pi/180.f,p=azimuth*S::pi/180.f;
     return {std::sin(t)*std::cos(p),std::sin(t)*std::sin(p),std::cos(t)};
 }
+// A separate finite-difference check catches a common Jacobian error in
+// sample and eval, even if they happen to agree with one another. Use
+// double-precision complex amplitudes, not the real u/v factorization.
+double power_reflection(double c,double n,double k=0.) {
+    const std::complex<double> eta(n,k);
+    const auto q=eta*eta;
+    const auto t=std::sqrt(q-(1.-c*c));
+    return .5*(std::norm((c-t)/(c+t))+std::norm((q*c-t)/(q*c+t)));
+}
+
+double half_jacobian(V view,V next,double eta) {
+    // h = normalize(view + eta next), differentiated in the two spherical
+    // coordinates of next. Solid angle contributes sin(theta).
+    using A=std::array<double,3>;
+    const double theta=std::atan2(std::hypot(double(next.x),double(next.y)),double(next.z));
+    const double phi=std::atan2(double(next.y),double(next.x));
+    auto h=[&](double t,double p) {
+        A m{view.x+eta*std::sin(t)*std::cos(p),view.y+eta*std::sin(t)*std::sin(p),view.z+eta*std::cos(t)};
+        const double l=std::hypot(m[0],m[1],m[2]);
+        for (auto &x:m) { x/=l; }
+        return m;
+    };
+    constexpr double dx=1.e-5;
+    const auto a=h(theta+dx,phi),b=h(theta-dx,phi),c=h(theta,phi+dx),d=h(theta,phi-dx);
+    A dt{},dp{};
+    for (int j=0;j<3;++j) {
+        dt[j]=(a[j]-b[j])/(2*dx);
+        dp[j]=(c[j]-d[j])/(2*dx);
+    }
+    return std::hypot(dt[1]*dp[2]-dt[2]*dp[1],dt[2]*dp[0]-dt[0]*dp[2],
+                      dt[0]*dp[1]-dt[1]*dp[0])/std::sin(theta);
+}
+
+bool analytic_checks(const float (&nm)[3]) {
+    constexpr double pi=3.14159265358979323846;
+    Metric glass,metal,density,weight;
+    const auto a=S::ggx(.073f,.35f);
+    auto sq=[](double x){return x*x;};
+    auto mask=[&](V w){return std::sqrt(1.+(sq(a.x*w.x)+sq(a.y*w.y))/sq(w.z));};
+    for (float wavelength:nm) {
+        for (const std::string name:{"metal-Ag","metal-Au","metal-Cu","metal-Al"}) {
+            const auto n=named_spectrum((name+"-eta").c_str(),wavelength);
+            const auto k=named_spectrum((name+"-k").c_str(),wavelength);
+            for (float c:{0.f,1.e-6f,.1f,.4f,.7f,1.f}) {
+                metal.add(S::conductor_channel(c,n,k)-power_reflection(c,n,k));
+            }
+        }
+        for (auto name:{"glass-BK7","glass-F11"}) for (float side:{1.f,-1.f}) {
+            const float eta=named_spectrum(name,wavelength);
+            const float e=side<0.f ? 1.f/eta:eta;
+            for (float c:{0.f,.3f,.6f,.7f,.83f,.9f,1.f}) {
+                glass.add(S::dielectric(c,e)-power_reflection(c,e));
+            }
+            for (float theta:{13.f,27.f,31.f,48.f,71.f}) for (bool transmission:{false,true}) {
+                auto v=view_dir(theta,29.f);
+                v.z*=side;
+                const double eta_dir=transmission ? e:1.;
+                const double st=std::sin(theta*pi/180.)/eta_dir;
+                if (st>=1.) { continue; } // The nominal transmitted ray is beyond critical.
+                auto w=view_dir(float(std::asin(st)*180./pi),198.f);
+                w.z*=transmission ? -side:side;
+                const V m=S::unit(v+float(eta_dir)*w);
+                const double c=std::abs(dot(v,m));
+                const double f=power_reflection(c,e);
+                const double probability=transmission ? 1.-f:f;
+                const double ndf=1./(pi*a.x*a.y*sq(sq(m.x/a.x)+sq(m.y/a.y)+sq(m.z)));
+                const double j=half_jacobian(v,w,eta_dir);
+                const double common=probability*ndf*c*j/std::abs(v.z);
+                const double pdf=common*2./(1.+mask(v));
+                const double importance=common*2./(mask(v)+mask(w));
+                if (!(pdf>0. && importance>0.)) {
+                    throw std::runtime_error("degenerate analytic test direction");
+                }
+                for (bool radiance:{false,true}) {
+                    const auto observed=S::glass_eval(v,w,a,eta,radiance);
+                    density.add(observed.pdf/pdf-1.);
+                    weight.add(observed.value.x*(radiance ? eta_dir*eta_dir:1.)/importance-1.);
+                }
+            }
+        }
+    }
+    std::cerr<<std::setprecision(9)<<"XYZ3 analytic glass="<<glass.n<<" abs_peak="<<glass.peak
+             <<" metal="<<metal.n<<" abs_peak="<<metal.peak
+             <<" jacobian="<<density.n<<" pdf_rel_peak="<<density.peak
+             <<" value_rel_peak="<<weight.peak<<'\n';
+    return glass.n==84 && metal.n==72 && density.n==216 && glass.peak<2.e-5 &&
+           metal.peak<2.e-5 && density.peak<1.e-4 && weight.peak<1.e-4;
+}
+
 bool compare(const char *name,const Fixture &p,bool radiance) {
     Metric direction,sample,pdf,throughput,eval,eval_pdf,eta,ours,official;
     int drawn=0,rejected=0,disagree=0;
@@ -76,11 +166,54 @@ bool compare(const char *name,const Fixture &p,bool radiance) {
 }
 }
 
-int main() try {
+int main(int argc,char **argv) try {
     std::cout<<std::setprecision(8)
              <<"model,mode,draws,validity_or_delta,rejected,direction_rms,sample_rel_rms,pdf_rel_rms,"
-               "weight_rel_rms,eval_rel_rms,eval_pdf_rel_rms,eta_peak,avg_R,reference_R\n";
+               "weight_rel_rms,eval_rel_rms,eval_pdf_rel_rms,eta_peak,"
+             << (argc>1 ? "avg_lane0,reference_lane0\n":"avg_R,reference_R\n");
     bool ok=true;
+    if (argc>1) {
+        // Wavelengths exported by the XYZ3 LUT test. Compare each glass
+        // lane separately because its direction and Jacobian depend on eta.
+        if (argc!=5 || std::string(argv[1])!="--xyz3") {
+            throw std::runtime_error("usage: pbrt_surface_probe [--xyz3 lambdaX lambdaY lambdaZ]");
+        }
+        const float nm[]{std::stof(argv[2]),std::stof(argv[3]),std::stof(argv[4])};
+        for (float w:nm) {
+            if (!(w>=360.f && w<=830.f)) { throw std::runtime_error("outside XYZ3 wavelength range"); }
+        }
+        ok&=analytic_checks(nm);
+        auto triplet=[&](const std::string &s) {
+            return V{named_spectrum(s.c_str(),nm[0]),named_spectrum(s.c_str(),nm[1]),
+                     named_spectrum(s.c_str(),nm[2])};
+        };
+        for (bool radiance:{false,true}) {
+            for (const std::string name:{"glass-BK7","glass-F11"}) {
+                for (unsigned j=0;j<3;++j) {
+                    const auto label=name+"_"+std::to_string(j);
+                    Fixture glass{Family::glass,.035f,.23f,named_spectrum(name.c_str(),nm[j])};
+                    glass.remap=true;
+                    ok&=compare((label+"_aniso_remap").c_str(),glass,radiance);
+                    glass.x=glass.y=0.f;
+                    ok&=compare((label+"_delta").c_str(),glass,radiance);
+                    glass.family=Family::thin;
+                    ok&=compare((label+"_sheet").c_str(),glass,radiance);
+                }
+            }
+            for (const std::string name:{"metal-Ag","metal-Au","metal-Cu","metal-Al"}) {
+                Fixture metal{Family::metal,.073f,.35f};
+                metal.n=triplet(name+"-eta");
+                metal.k=triplet(name+"-k");
+                ok&=compare((name+"_aniso").c_str(),metal,radiance);
+                metal.remap=true;
+                ok&=compare((name+"_aniso_remap").c_str(),metal,radiance);
+                metal.remap=false;
+                metal.x=.0009f; metal.y=0.f;
+                ok&=compare((name+"_delta").c_str(),metal,radiance);
+            }
+        }
+        return ok ? 0:1;
+    }
     for (bool radiance : {false,true}) {
         ok&=compare("diffuse",{Family::diffuse},radiance);
         ok&=compare("diffuse_transmission",{Family::translucent},radiance);
