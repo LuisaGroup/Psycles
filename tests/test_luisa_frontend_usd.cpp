@@ -2577,6 +2577,26 @@ def Material "MtlxMat" (prepend references = @./sample.mtlx@) {
         float inputs:transmission_weight.connect = </MtlxMat/Missing.outputs:out>
     }
 }
+def Material "InlineMaps" {
+    token outputs:mtlx:surface.connect = </InlineMaps/Surface.outputs:out>
+    def Shader "Surface" {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </InlineMaps/Base.outputs:out>
+        color3f inputs:emission_color.connect = </InlineMaps/Mask.outputs:out>
+        float inputs:emission_luminance = 1
+        token outputs:out
+    }
+    def Shader "Base" {
+        uniform token info:id = "ND_image_color3"
+        asset inputs:file = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "sRGB")
+        color3f outputs:out
+    }
+    def Shader "Mask" {
+        uniform token info:id = "ND_image_color3"
+        asset inputs:file = @./mdl_mtlx_tex/hero.1001.ppm@ (colorSpace = "raw")
+        color3f outputs:out
+    }
+}
 def Material "OtherMtlx" (
     prepend references = @./sample.mtlx@</MaterialX/Materials/MtlxMat>
 ) {
@@ -2715,6 +2735,13 @@ def Xform "Stage" {
         texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
         rel material:binding = </OverriddenTextures>
     }
+    def Mesh "InlineMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(14,0,0), (15,0,0), (14,1,0)]
+        texCoord2f[] primvars:st = [(0,0), (1,0), (0,1)] (interpolation = "faceVarying")
+        rel material:binding = </InlineMaps>
+    }
     def Mesh "SecondPresetMesh" (prepend apiSchemas = ["MaterialBindingAPI"]) {
         int[] faceVertexCounts = [3]
         int[] faceVertexIndices = [0, 1, 2]
@@ -2825,6 +2852,21 @@ def Xform "Stage" {
     };
     check_mtlx("/MtlxMat", true);
     check_mtlx("/OtherMtlx", false);
+    const auto inline_id = session.find_material("/InlineMaps");
+    expect(inline_id.has_value(), "missing inline MaterialX material");
+    const auto &maps = session.snapshot().materials.at(*inline_id).shader;
+    const auto &pins = maps.find(maps.root(psycles::contract::ShaderDomain::surface)->node)->inputs;
+    const auto input_image = [&](const char *pin, const char *encoding) {
+        const auto &connection = pins.at(pin).source;
+        expect(connection.has_value(), "inline MaterialX image not connected");
+        const auto *image = maps.find(connection->node);
+        expect(image && image->type == psycles::compiler::node_type::image_texture &&
+                   std::get<std::string>(image->properties.at("ColorSpace").value) == encoding,
+               "inline MaterialX file metadata lost");
+        return std::get<std::uint64_t>(image->properties.at("Image").value);
+    };
+    expect(input_image("BaseColor", "sRGB") != input_image("EmissionColor", "Non-Color"),
+           "raw and display colors must not share the same decode");
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
