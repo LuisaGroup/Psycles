@@ -17,13 +17,27 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/var.h>
 
+namespace luisa::compute {
+class Stream;
+}
+
 namespace psycles::luisa_backend {
 
 namespace detail {
 struct PathKernelConfig;
+struct PathKernelDispatch;
+struct PathKernelExecutorConfig;
 struct PathSampleContext;
 enum class PathCoroutineCutPolicy : std::uint8_t;
 } // namespace detail
+
+class CustomIntegratorRunner {
+public:
+  virtual ~CustomIntegratorRunner() noexcept = default;
+  virtual void render(luisa::compute::Stream &stream,
+                      const detail::PathKernelDispatch &dispatch,
+                      bool is_first_batch) = 0;
+};
 
 struct IntegratorCapabilities {
   bool supports_direct_light_queue{true};
@@ -74,6 +88,15 @@ public:
       detail::PathSampleContext &sample,
       detail::PathCoroutineCutPolicy cut_policy,
       const SampleCompleteHandler &on_sample_complete = {}) const noexcept = 0;
+
+  [[nodiscard]] virtual std::shared_ptr<CustomIntegratorRunner>
+  create_custom_runner(
+      const detail::PathKernelConfig &config,
+      const detail::PathKernelExecutorConfig &executor_config) const {
+    static_cast<void>(config);
+    static_cast<void>(executor_config);
+    return nullptr;
+  }
 };
 
 class IntegratorPlugin {

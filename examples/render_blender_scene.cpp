@@ -284,6 +284,11 @@ int main(int argc, char **argv) {
     std::optional<psycles::contract::IntegratorConfig> integrator_override;
     std::optional<std::uint32_t> ao_samples_override;
     std::optional<float> ao_distance_override;
+    std::optional<std::uint32_t> mlt_bootstrap_override;
+    std::optional<std::uint32_t> mlt_chains_override;
+    std::optional<float> mlt_large_step_override;
+    std::optional<float> mlt_sigma_override;
+    std::optional<float> veach_manifold_prob_override;
     std::optional<psycles::contract::CausticsMethod> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
@@ -908,7 +913,7 @@ int main(int argc, char **argv) {
             if (arg == "--integrator") {
                 if (i + 1 >= argc) {
                     std::cerr << "error: --integrator requires a value "
-                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|<custom>)\n";
+                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|<custom>)\n";
                     return EXIT_FAILURE;
                 }
                 model = argv[++i];
@@ -929,6 +934,14 @@ int main(int argc, char **argv) {
                 cfg.kind = psycles::contract::IntegratorKind::debug_normal;
             } else if (model == "debug_ao" || model == "ao") {
                 cfg.kind = psycles::contract::IntegratorKind::debug_ao;
+            } else if (model == "bdpt") {
+                cfg.kind = psycles::contract::IntegratorKind::bdpt;
+            } else if (model == "pssmlt") {
+                cfg.kind = psycles::contract::IntegratorKind::pssmlt;
+            } else if (model == "mmlt") {
+                cfg.kind = psycles::contract::IntegratorKind::mmlt;
+            } else if (model == "veach_mlt" || model == "veach") {
+                cfg.kind = psycles::contract::IntegratorKind::veach_mlt;
             } else if (!model.empty()) {
                 cfg.kind = psycles::contract::IntegratorKind::custom;
                 cfg.plugin_name = std::string{model};
@@ -985,6 +998,72 @@ int main(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             ao_distance_override = dist;
+            continue;
+        }
+        if (arg.starts_with("--mlt-bootstrap")) {
+            std::string_view val_sv = (arg == "--mlt-bootstrap" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--mlt-bootstrap=") ? arg.substr(16u) : std::string_view{});
+            const auto v = parse_unsigned<std::uint32_t>(val_sv);
+            if (!v || *v == 0u) {
+                std::cerr << "error: --mlt-bootstrap must be >= 1\n";
+                return EXIT_FAILURE;
+            }
+            mlt_bootstrap_override = *v;
+            continue;
+        }
+        if (arg.starts_with("--mlt-chains")) {
+            std::string_view val_sv = (arg == "--mlt-chains" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--mlt-chains=") ? arg.substr(13u) : std::string_view{});
+            const auto v = parse_unsigned<std::uint32_t>(val_sv);
+            if (!v) {
+                std::cerr << "error: --mlt-chains must be a non-negative integer\n";
+                return EXIT_FAILURE;
+            }
+            mlt_chains_override = *v;
+            continue;
+        }
+        if (arg.starts_with("--mlt-large-step")) {
+            std::string_view val_sv = (arg == "--mlt-large-step" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--mlt-large-step=") ? arg.substr(17u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || val < 0.0f || val > 1.0f) {
+                std::cerr << "error: --mlt-large-step must be in [0, 1]\n";
+                return EXIT_FAILURE;
+            }
+            mlt_large_step_override = val;
+            continue;
+        }
+        if (arg.starts_with("--mlt-sigma")) {
+            std::string_view val_sv = (arg == "--mlt-sigma" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--mlt-sigma=") ? arg.substr(12u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || !(val > 0.0f)) {
+                std::cerr << "error: --mlt-sigma must be positive\n";
+                return EXIT_FAILURE;
+            }
+            mlt_sigma_override = val;
+            continue;
+        }
+        if (arg.starts_with("--veach-manifold-prob")) {
+            std::string_view val_sv = (arg == "--veach-manifold-prob" && i + 1 < argc)
+                                          ? std::string_view{argv[++i]}
+                                          : (arg.starts_with("--veach-manifold-prob=") ? arg.substr(22u) : std::string_view{});
+            const std::string val_str{val_sv};
+            char *end_ptr = nullptr;
+            const float val = std::strtof(val_str.c_str(), &end_ptr);
+            if (val_str.empty() || end_ptr != val_str.c_str() + val_str.size() || val < 0.0f) {
+                std::cerr << "error: --veach-manifold-prob must be >= 0\n";
+                return EXIT_FAILURE;
+            }
+            veach_manifold_prob_override = val;
             continue;
         }
         if (arg == "--sms-unbiased") {
@@ -1198,6 +1277,26 @@ int main(int argc, char **argv) {
     if (ao_distance_override.has_value()) {
         imported.integrator.integrator_config.ao_distance =
             *ao_distance_override;
+    }
+    if (mlt_bootstrap_override.has_value()) {
+        imported.integrator.integrator_config.mlt_bootstrap_samples =
+            *mlt_bootstrap_override;
+    }
+    if (mlt_chains_override.has_value()) {
+        imported.integrator.integrator_config.mlt_num_chains =
+            *mlt_chains_override;
+    }
+    if (mlt_large_step_override.has_value()) {
+        imported.integrator.integrator_config.mlt_large_step_prob =
+            *mlt_large_step_override;
+    }
+    if (mlt_sigma_override.has_value()) {
+        imported.integrator.integrator_config.mlt_sigma =
+            *mlt_sigma_override;
+    }
+    if (veach_manifold_prob_override.has_value()) {
+        imported.integrator.integrator_config.veach_manifold_prob =
+            *veach_manifold_prob_override;
     }
     if (caustics_override.has_value()) {
         imported.integrator.caustics_method = *caustics_override;
@@ -1879,6 +1978,14 @@ int main(int argc, char **argv) {
             return "debug_normal";
         case psycles::contract::IntegratorKind::debug_ao:
             return "debug_ao";
+        case psycles::contract::IntegratorKind::bdpt:
+            return "bdpt";
+        case psycles::contract::IntegratorKind::pssmlt:
+            return "pssmlt";
+        case psycles::contract::IntegratorKind::mmlt:
+            return "mmlt";
+        case psycles::contract::IntegratorKind::veach_mlt:
+            return "veach_mlt";
         case psycles::contract::IntegratorKind::custom:
             return imported.integrator.integrator_config.plugin_name.empty()
                        ? "custom"

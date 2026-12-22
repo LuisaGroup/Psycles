@@ -272,4 +272,10 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/integrator/integrator_registry.cpp
     src/luisa/integrator/cycles_path_integrator.cpp
     src/luisa/integrator/direct_lighting_integrator.cpp
-    src/luisa/integrator/debug_preview_integrator.cpp)
+    src/luisa/integrator/debug_preview_integrator.cpp
+    src/luisa/integrator/bidir_common.cpp
+    src/luisa/integrator/bidir_light.cpp
+    src/luisa/integrator/bidir_surface.cpp
+    src/luisa/integrator/bdpt_integrator.cpp
+    src/luisa/integrator/mlt_integrator.cpp
+    src/luisa/integrator/veach_mlt_integrator.cpp)

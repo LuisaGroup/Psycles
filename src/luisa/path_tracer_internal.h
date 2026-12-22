@@ -1020,6 +1020,7 @@ private:
     RenderKernelParameters _kernel_parameters{};
     SessionKernelSignature _kernel_signature{};
     std::shared_ptr<class SppmPass> _sppm;
+    std::shared_ptr<CustomIntegratorRunner> _custom_integrator_runner;
     PathKernelExecutor _render_executor;
     std::unique_ptr<VolumeGuidingFilter>
         _volume_guiding_filter;
