@@ -126,8 +126,8 @@ public:
 }
 
 [[nodiscard]] Bool all_finite3(Expr<luisa::float3> v) noexcept {
-  return !(isnan(v.x) | isinf(v.x) | isnan(v.y) | isinf(v.y) |
-           isnan(v.z) | isinf(v.z));
+  return !(luisa::compute::dsl::isnan(v.x) | luisa::compute::dsl::isinf(v.x) | luisa::compute::dsl::isnan(v.y) | luisa::compute::dsl::isinf(v.y) |
+           luisa::compute::dsl::isnan(v.z) | luisa::compute::dsl::isinf(v.z));
 }
 
 [[nodiscard]] Bool all_nonneg3(Expr<luisa::float3> v) noexcept {
@@ -570,9 +570,9 @@ template <RgbFamily Fam>
         Bool failed = false;
         Float err = 0.0f;
         failed |= !all_finite3(s_val) | !all_finite3(s_wo) |
-                  isnan(s_pdf) | isinf(s_pdf) | isnan(s_eta) | isinf(s_eta) |
-                  isnan(s_rough.x) | isinf(s_rough.x) |
-                  isnan(s_rough.y) | isinf(s_rough.y);
+                  luisa::compute::dsl::isnan(s_pdf) | luisa::compute::dsl::isinf(s_pdf) | luisa::compute::dsl::isnan(s_eta) | luisa::compute::dsl::isinf(s_eta) |
+                  luisa::compute::dsl::isnan(s_rough.x) | luisa::compute::dsl::isinf(s_rough.x) |
+                  luisa::compute::dsl::isnan(s_rough.y) | luisa::compute::dsl::isinf(s_rough.y);
         failed |= !all_nonneg3(s_val) | (s_pdf < -1.0e-7f);
 
         $if(s_label == closure::label_none) {
@@ -621,7 +621,7 @@ template <RgbFamily Fam>
               e_val = ev.value;
               e_pdf = ev.pdf;
             }
-            failed |= !all_finite3(e_val) | isnan(e_pdf) | isinf(e_pdf) |
+            failed |= !all_finite3(e_val) | luisa::compute::dsl::isnan(e_pdf) | luisa::compute::dsl::isinf(e_pdf) |
                       !all_nonneg3(e_val) | (e_pdf < -1.0e-7f);
             const Float se_err =
                 max(rel_diff3(s_val, e_val), rel_diff(s_pdf, e_pdf));
@@ -850,7 +850,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
     for (const bool dispersive : {false, true}) {
       Kernel1D<Buffer<float>, std::uint32_t, Buffer<std::uint32_t>,
                Buffer<std::uint32_t>, Buffer<float>>
-          kernel = [&spec_inst, dispersive, dim](
+          kernel = [&spec_inst, dispersive, dim, spec_usage](
                        BufferFloat table, UInt spc, BufferUInt checked_counts,
                        BufferUInt fail_counts, BufferFloat max_errs) noexcept {
             const UInt tid = dispatch_x();
@@ -973,11 +973,11 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
             $if((cid == 1u) == dispersive) {
               const auto s = detail::bsdf_sample_spectral(
                   kg, sd, 0u, u, *spec_inst, swl, spec_mask);
-              Bool failed = isnan(s.pdf) | isinf(s.pdf) | (s.pdf < -1.0e-7f);
+              Bool failed = luisa::compute::dsl::isnan(s.pdf) | luisa::compute::dsl::isinf(s.pdf) | (s.pdf < -1.0e-7f);
               Float err = 0.0f;
               for (std::uint32_t k = 0u; k < dim; ++k) {
                 const Float v = s.value.lane(k);
-                failed |= isnan(v) | isinf(v) | (v < -1.0e-7f);
+                failed |= luisa::compute::dsl::isnan(v) | luisa::compute::dsl::isinf(v) | (v < -1.0e-7f);
               }
               $if((s.label != closure::label_none) & (s.pdf > 0.0f) &
                   ((s.label & closure::label_singular) == 0u) &
@@ -985,14 +985,14 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                 checked_counts.atomic(cid).fetch_add(1u);
                 const auto ev = detail::bsdf_eval_spectral(
                     kg, sd, 0u, s.wo, *spec_inst, swl, spec_mask);
-                failed |= isnan(ev.pdf) | isinf(ev.pdf) | (ev.pdf < -1.0e-7f);
+                failed |= luisa::compute::dsl::isnan(ev.pdf) | luisa::compute::dsl::isinf(ev.pdf) | (ev.pdf < -1.0e-7f);
                 err = max(err, rel_diff(s.pdf, ev.pdf));
                 const Float hero_scale = select(1.0f, static_cast<float>(dim),
                                                 s.terminated_secondary);
                 for (std::uint32_t k = 0u; k < dim; ++k) {
                   const Float sv = s.value.lane(k);
                   const Float ev_v = ev.value.lane(k);
-                  failed |= isnan(ev_v) | isinf(ev_v) | (ev_v < -1.0e-7f);
+                  failed |= luisa::compute::dsl::isnan(ev_v) | luisa::compute::dsl::isinf(ev_v) | (ev_v < -1.0e-7f);
                   if (k == 0u) {
                     // Pre-bounce bsdf_eval_spectral scales the hero lane by dim
                     // when secondary wavelengths are terminated on refraction.
@@ -1112,7 +1112,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
   std::vector<float> sums(total_slots * 3u);
 
   Kernel1D<Buffer<float>, std::uint32_t, Buffer<float>> alb_kernel =
-      [](BufferFloat table, UInt spc, BufferFloat albedo_sums) noexcept {
+      [alb_usage](BufferFloat table, UInt spc, BufferFloat albedo_sums) noexcept {
         const UInt tid = dispatch_x();
         const UInt slot = tid / spc;
         const UInt sid = tid % spc;
@@ -1365,7 +1365,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
   constexpr Usage huang_usage =
       make_usage(Usage::bit(closure::type_hair_huang), 0u);
   Kernel1D<Buffer<float>, std::uint32_t, Buffer<float>> huang_kernel =
-      [](BufferFloat table, UInt, BufferFloat hsums) noexcept {
+      [huang_usage](BufferFloat table, UInt, BufferFloat hsums) noexcept {
         const UInt sid = dispatch_x();
         UInt rng = 0x77b139e5u ^ (sid * 0x9e3779b9u + 0x27d4eb2du);
         static_cast<void>(pcg_next(rng));

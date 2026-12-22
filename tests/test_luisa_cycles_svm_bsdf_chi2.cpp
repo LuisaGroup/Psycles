@@ -613,7 +613,7 @@ template <Family Fam>
         $else {
           const Float mu = dot(wo, frame_N);
           $if((mu < mu_min - 1.0e-4f) | (mu > mu_max + 1.0e-4f) |
-              isnan(mu) | isinf(mu)) {
+              luisa::compute::dsl::isnan(mu) | luisa::compute::dsl::isinf(mu)) {
             hist.atomic(ood_bin).fetch_add(1u);
           }
           $else {
