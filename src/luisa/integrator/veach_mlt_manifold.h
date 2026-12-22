@@ -62,8 +62,8 @@ inline void mf_eval_system(
       dg_ior[j] = 1.0f;
       const auto zj = z_buf.read(z_base + j);
       $if((unpack_type(zj.packed_type_flags) == kVertSurface) & (zj.inst_id != kInvalidId)) {
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, zj.inst_id, zj.prim_id, zj.bary, zj.ns,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, zj.p, zj.inst_id, zj.prim_id, zj.bary, zj.ns,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &transforms,
@@ -513,8 +513,8 @@ inline void mf_walk(
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_in,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -534,8 +534,8 @@ inline void mf_walk(
         const auto vb = verts.read(base + b);
         const Float3 w_b_cam = veach_dir_between(vb, verts.read(base + b + 1u));
         const Float3 w_b_spec = veach_dir_between(vb, verts.read(base + b - 1u));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vb.inst_id, vb.prim_id, vb.bary, w_b_cam,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_b_cam,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -555,8 +555,8 @@ inline void mf_walk(
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_in,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -612,8 +612,8 @@ inline void mf_walk(
           const Float3 w_c_prev = veach_dir_between(vc, verts.read(base + c - 1u));
           const Float cos_c_out = max(abs(dot(w_c_out, vc.ng)), 1.0e-8f);
           const Float cos_c_prev = max(abs(dot(w_c_prev, vc.ng)), 1.0e-8f);
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, vc.inst_id, vc.prim_id, vc.bary, w_c_prev,
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vc.p, vc.inst_id, vc.prim_id, vc.bary, w_c_prev,
               [&](cycles_svm::ShaderData &sd,
                   const cycles_svm::ClosurePool &pool,
                   const cycles_svm::TransformState &,

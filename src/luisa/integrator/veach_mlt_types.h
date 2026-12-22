@@ -402,8 +402,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       const Float d2 = veach_dist2_between(vi, vn);
       $if(d2 <= 1.0e-12f) { ok = false; $break; };
 
-      bidir_with_surface_svm(
-          scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_next,
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
           [&](cycles_svm::ShaderData &sd,
               const cycles_svm::ClosurePool &pool,
               const cycles_svm::TransformState &,
@@ -458,8 +458,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       const Float d2 = veach_dist2_between(vi, vp);
       $if(d2 <= 1.0e-12f) { ok = false; $break; };
 
-      bidir_with_surface_svm(
-          scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_next,
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
           [&](cycles_svm::ShaderData &sd,
               const cycles_svm::ClosurePool &pool,
               const cycles_svm::TransformState &,

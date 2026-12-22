@@ -68,8 +68,8 @@ inline Float3 veach_perturb_direction(
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_in,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -105,8 +105,8 @@ inline Float3 veach_perturb_direction(
             const Float3 w_to_cam = veach_dir_between(va, verts.read(base + cast<luisa::uint>(a + 1)));
             const Float3 w_to_prev = veach_dir_between(va, vp);
             Float3 f_a_cos = make_float3(0.0f);
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, va.inst_id, va.prim_id, va.bary, w_to_cam,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, va.p, va.inst_id, va.prim_id, va.bary, w_to_cam,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -148,8 +148,8 @@ inline Float3 veach_perturb_direction(
               $else {
                 const Float3 w_pp = veach_dir_between(vp, verts.read(base + cast<luisa::uint>(a - 2)));
                 const Float wo_ng = max(abs(dot(w_pp, vp.ng)), 1.0e-8f);
-                bidir_with_surface_svm(
-                    scene, surf_ctx, params, vp.inst_id, vp.prim_id, vp.bary, w_pp,
+                bidir_with_surface_svm_at(
+                    scene, surf_ctx, params, vp.p, vp.inst_id, vp.prim_id, vp.bary, w_pp,
                     [&](cycles_svm::ShaderData &sd,
                         const cycles_svm::ClosurePool &pool,
                         const cycles_svm::TransformState &,
@@ -216,8 +216,8 @@ inline Float3 veach_perturb_direction(
     $else {
       const Float3 w_prev = veach_dir_between(va, verts.read(base + cast<luisa::uint>(a - 1)));
       const Float wo_ng = max(abs(dot(w_prev, va.ng)), 1.0e-8f);
-      bidir_with_surface_svm(
-          scene, surf_ctx, params, va.inst_id, va.prim_id, va.bary, w_prev,
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, va.p, va.inst_id, va.prim_id, va.bary, w_prev,
           [&](cycles_svm::ShaderData &sd,
               const cycles_svm::ClosurePool &pool,
               const cycles_svm::TransformState &,
@@ -237,8 +237,8 @@ inline Float3 veach_perturb_direction(
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_in,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -266,8 +266,8 @@ inline Float3 veach_perturb_direction(
         const Float3 w_to_cam = -cw.wi_from_cam;
         const Float wo_ng_r = max(abs(dot(w_in_r, vr.ng)), 1.0e-8f);
         Float3 fr_cos = make_float3(0.0f);
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vr.inst_id, vr.prim_id, vr.bary, w_in_r,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vr.p, vr.inst_id, vr.prim_id, vr.bary, w_in_r,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -384,8 +384,8 @@ inline void veach_retrace_camera_chain(
           // Sample matching specular branch across all closures.
           Bool branch_ok = false;
           Float3 next_d = make_float3(0.0f);
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
               [&](cycles_svm::ShaderData &sd,
                   const cycles_svm::ClosurePool &pool,
                   const cycles_svm::TransformState &,
@@ -559,8 +559,8 @@ inline Float veach_mutate_caustic(
 
       Bool branch_ok = false;
       Float3 next_d = make_float3(0.0f);
-      bidir_with_surface_svm(
-          scene, surf_ctx, params, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
           [&](cycles_svm::ShaderData &sd,
               const cycles_svm::ClosurePool &pool,
               const cycles_svm::TransformState &,
@@ -666,8 +666,8 @@ inline Float veach_mutate_caustic(
         const auto vi = verts.read(base + cast<luisa::uint>(i));
         const Float3 w_in = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_in,
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
             [&](cycles_svm::ShaderData &sd,
                 const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &,
@@ -718,8 +718,8 @@ inline Float veach_mutate_caustic(
             const Float3 w_to_cam = veach_dir_between(vb, verts.read(base + cast<luisa::uint>(b + 1)));
             const Float3 w_to_prev = veach_dir_between(vb, vp);
             Float3 f_b_cos = make_float3(0.0f);
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, vb.inst_id, vb.prim_id, vb.bary, w_to_cam,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_to_cam,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -758,8 +758,8 @@ inline Float veach_mutate_caustic(
               $else {
                 const Float3 w_pp = veach_dir_between(vp, verts.read(base + cast<luisa::uint>(b - 2)));
                 const Float wo_ng = max(abs(dot(w_pp, vp.ng)), 1.0e-8f);
-                bidir_with_surface_svm(
-                    scene, surf_ctx, params, vp.inst_id, vp.prim_id, vp.bary, w_pp,
+                bidir_with_surface_svm_at(
+                    scene, surf_ctx, params, vp.p, vp.inst_id, vp.prim_id, vp.bary, w_pp,
                     [&](cycles_svm::ShaderData &sd,
                         const cycles_svm::ClosurePool &pool,
                         const cycles_svm::TransformState &,
@@ -888,8 +888,8 @@ inline Float veach_mutate_multichain(
               veach_set_flag(vh, kVeachFlagSpecTransmit, want_tr);
               Bool branch_ok = false;
               Float3 next_d = make_float3(0.0f);
-              bidir_with_surface_svm(
-                  scene, surf_ctx, params, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
+              bidir_with_surface_svm_at(
+                  scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
                   [&](cycles_svm::ShaderData &sd,
                       const cycles_svm::ClosurePool &pool,
                       const cycles_svm::TransformState &,
@@ -1197,8 +1197,8 @@ inline Float veach_mutate_manifold(
           const auto vi = verts.read(base + ui);
           const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
           const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_cam,
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
               [&](cycles_svm::ShaderData &sd,
                   const cycles_svm::ClosurePool &pool,
                   const cycles_svm::TransformState &,
@@ -1296,8 +1296,8 @@ inline Float veach_mutate_manifold(
           const auto vi = verts.read(base + ui);
           const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
           const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_light,
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_light,
               [&](cycles_svm::ShaderData &sd,
                   const cycles_svm::ClosurePool &pool,
                   const cycles_svm::TransformState &,
@@ -1336,8 +1336,8 @@ inline Float veach_mutate_manifold(
           const auto vi = verts.read(base + ui);
           const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
           const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_cam,
+          bidir_with_surface_svm_at(
+              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
               [&](cycles_svm::ShaderData &sd,
                   const cycles_svm::ClosurePool &pool,
                   const cycles_svm::TransformState &,
@@ -1404,8 +1404,8 @@ inline Float veach_mutate_manifold(
           };
           $if(l_ok) {
             Float3 f_z_cos = make_float3(0.0f);
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, v1.inst_id, v1.prim_id, v1.bary, w_1_2,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, v1.p, v1.inst_id, v1.prim_id, v1.bary, w_1_2,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -1425,8 +1425,8 @@ inline Float veach_mutate_manifold(
             const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
             const Float3 wi_to_cam = -cw.wi_from_cam;
             Float3 f_y_cos = make_float3(0.0f);
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -1453,8 +1453,8 @@ inline Float veach_mutate_manifold(
             const Float3 w_C_prev = veach_dir_between(pt, verts.read(base + uC + 1u));
             Float3 f_L_cos = make_float3(0.0f);
             Float3 f_C_cos = make_float3(0.0f);
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, w_L_prev,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_L_prev,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -1463,8 +1463,8 @@ inline Float veach_mutate_manifold(
                     Bool) noexcept {
                   f_L_cos = bidir_bsdf_eval(surf_ctx, sd, pool, dir_L_C, adjoint_importance).f_cos;
                 });
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, w_C_prev,
+            bidir_with_surface_svm_at(
+                scene, surf_ctx, params, pt.p, pt.inst_id, pt.prim_id, pt.bary, w_C_prev,
                 [&](cycles_svm::ShaderData &sd,
                     const cycles_svm::ClosurePool &pool,
                     const cycles_svm::TransformState &,
@@ -1528,7 +1528,9 @@ inline Float veach_mutate_manifold(
   return R;
 }
 
-// Full-path bidirectional mutation (uniform new_len in [2, max_len], uniform allowed split s_add).
+// Full-path bidirectional mutation (uniform new_len in [min_len, max_len], uniform allowed split s_add).
+// Also outputs `out_norm_est = len_cnt * R_y` (0 on invalid proposal), an exact unbiased estimator of the
+// global normalization factor b = integral_{len >= min_len} I(x) dmu(x) over the MLT path domain.
 inline Float veach_mutate_bidir_full(
     const std::shared_ptr<LuisaSceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
@@ -1536,6 +1538,7 @@ inline Float veach_mutate_bidir_full(
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
     const contract::IntegratorConfig &cfg,
+    UInt min_len,
     UInt max_verts,
     const BufferVar<BidirVertexGpu> &bidir_cam,
     const BufferVar<BidirVertexGpu> &bidir_light,
@@ -1546,17 +1549,20 @@ inline Float veach_mutate_bidir_full(
     const BufferVar<VeachVertexGpu> &prop_verts,
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
+    Float &out_norm_est,
     PcgRngDsl &rng) noexcept {
   Float acc = 0.0f;
+  out_norm_est = 0.0f;
   prop_hdr.len = 0u;
   prop_hdr.lum = 0.0f;
   prop_hdr.radiance = make_float3(0.0f);
 
   const UInt max_len = min(max_verts, UInt{kVeachMaxVerts});
+  const UInt eff_min_len = max(min_len, UInt{2u});
   const UInt cur_len = cur_hdr.len;
-  $if((max_len >= 2u) & (cur_len >= 2u)) {
-    const UInt len_cnt = max_len - 1u;
-    const UInt new_len = 2u + min(cast<luisa::uint>(rng.next_float() * cast<float>(len_cnt)), len_cnt - 1u);
+  $if((max_len >= eff_min_len) & (cur_len >= eff_min_len)) {
+    const UInt len_cnt = max_len - eff_min_len + 1u;
+    const UInt new_len = eff_min_len + min(cast<luisa::uint>(rng.next_float() * cast<float>(len_cnt)), len_cnt - 1u);
     const UInt s_add = select(
         min(cast<luisa::uint>(rng.next_float() * cast<float>(new_len)), new_len - 1u),
         UInt{0u}, new_len == 2u);
@@ -1725,6 +1731,8 @@ inline Float veach_mutate_bidir_full(
       $if((R_y > 0.0f) & !is_black(C_y)) {
         const Float lum_y = luminance(C_y);
         $if((lum_y > 0.0f) & !isnan(lum_y) & !isinf(lum_y)) {
+          const Float norm_cand = cast<float>(len_cnt) * R_y;
+          out_norm_est = select(0.0f, norm_cand, !isnan(norm_cand) & !isinf(norm_cand) & (norm_cand > 0.0f));
           prop_hdr.radiance = C_y;
           prop_hdr.lum = lum_y;
           $if(R_x <= 0.0f) {
