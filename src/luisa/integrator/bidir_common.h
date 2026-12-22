@@ -10,6 +10,9 @@
 namespace psycles::luisa_backend::detail::bidir {
 
 using namespace luisa::compute;
+// Explicit declarations keep the UCRT scalar templates out of DSL lookup.
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 // Vertex types for BDPT / MLT / Veach MLT.
 inline constexpr std::uint32_t kVertCamera = 0u;

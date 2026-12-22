@@ -15,6 +15,8 @@ namespace psycles::luisa_backend::detail {
 namespace {
 
 using namespace bidir;
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 struct PssmltWalkStateGpu {
   luisa::float3 ray_o{};
