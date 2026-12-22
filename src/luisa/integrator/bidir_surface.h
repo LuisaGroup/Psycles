@@ -141,6 +141,14 @@ void bidir_with_ray_hit_svm(
     Float3 wo,
     BsdfTransport transport) noexcept;
 
+// Sample a deterministic specular/delta branch (reflection or transmission) across all closures.
+[[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
+    const BidirSurfaceContext &ctx,
+    cycles_svm::ShaderData &sd,
+    const cycles_svm::ClosurePool &pool,
+    Bool want_transmit,
+    BsdfTransport transport) noexcept;
+
 // Check if the ClosurePool contains any non-delta connectable BSDF closure.
 [[nodiscard]] Bool bidir_pool_has_connectable_bsdf(
     const cycles_svm::ClosurePool &pool) noexcept;

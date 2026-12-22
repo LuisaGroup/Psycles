@@ -12,6 +12,7 @@ namespace psycles::luisa_backend::detail::bidir {
 struct BidirConnectResult {
   luisa::float3 L{};
   luisa::float3 splat_L{};
+  luisa::float2 splat_pixel{};
   luisa::uint splat_px{};
   luisa::uint splat_py{};
   bool is_splat{};
@@ -21,7 +22,7 @@ struct BidirConnectResult {
 } // namespace psycles::luisa_backend::detail::bidir
 
 LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirConnectResult,
-             L, splat_L, splat_px, splat_py, is_splat, sampled_v0){};
+             L, splat_L, splat_pixel, splat_px, splat_py, is_splat, sampled_v0){};
 
 namespace psycles::luisa_backend::detail::bidir {
 
@@ -887,6 +888,7 @@ template <typename SamplerT>
                                            sampled_end, s, t);
                 };
                 out.splat_L = sanitize_radiance(L_raw * mis_w);
+                out.splat_pixel = cw.pixel;
                 out.splat_px = cw.px;
                 out.splat_py = cw.py;
                 out.is_splat = !is_black(out.splat_L);

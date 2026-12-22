@@ -328,6 +328,50 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
   return out;
 }
 
+Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
+    const BidirSurfaceContext &ctx,
+    svm::ShaderData &sd,
+    const svm::ClosurePool &pool,
+    Bool want_transmit,
+    BsdfTransport transport) noexcept {
+  Var<BidirBsdfSample> out{};
+  out.valid = false;
+  out.eta = 1.0f;
+  const auto branch = select(0.0f, 1.0f - 0x1p-24f, want_transmit);
+  const auto mask = ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask;
+  UInt idx = 0u;
+  $while(idx < pool.count()) {
+    const auto c = pool.common(idx);
+    const Bool is_spec_type =
+        cc::is_reflection_microfacet(c.type) |
+        cc::is_refraction_microfacet(c.type) |
+        cc::is_glass_microfacet(c.type) |
+        (c.type == cc::type_thin_glass_transmission) |
+        (c.type == cc::type_transparent);
+    $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
+      const auto s = svm_detail::surface_shader_bsdf_sample_closure(
+          ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
+          mask, transport);
+      const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
+      const Bool through = (s.label & cc::label_transmit) != 0u;
+      $if(delta & (through == want_transmit) & (s.evaluation.pdf > 0.0f)) {
+        const Float3 w = s.evaluation.sum / s.evaluation.pdf;
+        $if(is_finite3(w) & !is_black(w)) {
+          out.wo = safe_normalize(s.wo);
+          out.weight = max(w, make_float3(0.0f));
+          out.pdf_w = s.evaluation.pdf;
+          out.eta = select(1.0f, s.eta, abs(s.eta) > 1.0e-6f);
+          out.is_delta = true;
+          out.is_transmit = want_transmit;
+          out.valid = true;
+        };
+      };
+    };
+    idx += 1u;
+  };
+  return out;
+}
+
 Bool bidir_pool_has_connectable_bsdf(const svm::ClosurePool &pool) noexcept {
   Bool connectable = false;
   UInt i = 0u;

@@ -53,17 +53,19 @@ inline void mf_eval_system(
   ArrayVar<float3, kMaxManifoldChain + 2u> dg_T2;
   ArrayVar<float3, kMaxManifoldChain + 2u> dg_dn_dx;
   ArrayVar<float3, kMaxManifoldChain + 2u> dg_dn_dy;
+  ArrayVar<float, kMaxManifoldChain + 2u> dg_ior;
 
   // Fill differential frames for anchor z[0], specular chain z[1..m], and target z[m+1].
   $if(out_ok) {
     UInt j = 0u;
     $while((j <= m + 1u) & out_ok) {
+      dg_ior[j] = 1.0f;
       const auto zj = z_buf.read(z_base + j);
       $if((unpack_type(zj.packed_type_flags) == kVertSurface) & (zj.inst_id != kInvalidId)) {
         bidir_with_surface_svm(
             scene, surf_ctx, params, zj.inst_id, zj.prim_id, zj.bary, zj.ns,
             [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &,
+                const cycles_svm::ClosurePool &pool,
                 const cycles_svm::TransformState &transforms,
                 const cycles_svm::TriangleVertices &verts,
                 const cycles_svm::TriangleNormals &norms,
@@ -73,6 +75,13 @@ inline void mf_eval_system(
               dg_T2[j] = dg.T2;
               dg_dn_dx[j] = dg.dn_dx;
               dg_dn_dy[j] = dg.dn_dy;
+              Bool tmp_delta = false;
+              Float tmp_eta = 1.0f;
+              Bool tmp_gr = false;
+              bidir_pool_primary_specular_info(pool, tmp_delta, tmp_eta, tmp_gr);
+              dg_ior[j] = select(
+                  select(zj.spec_eta, 1.0f / max(zj.spec_eta, 1.0e-4f), zj.spec_eta < 1.0f),
+                  tmp_eta, tmp_gr & (tmp_eta > 1.0e-4f));
             });
       }
       $else {
@@ -123,7 +132,7 @@ inline void mf_eval_system(
           out_ok = false;
           $break;
         };
-        const Float ior = max(z_cur.spec_eta, 1.0e-4f);
+        const Float ior = max(dg_ior[j], 1.0e-4f);
         $if(cos_o_ns > 0.0f) {
           eta_o = 1.0f;
           eta_i = ior;

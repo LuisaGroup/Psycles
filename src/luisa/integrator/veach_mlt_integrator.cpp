@@ -83,8 +83,8 @@ public:
       _work_verts = _scene->device.create_buffer<VeachVertexGpu>(
           static_cast<std::size_t>(num_chains) * (kMaxManifoldChain + 2u));
       _chain_boot_idx = _scene->device.create_buffer<luisa::uint>(num_chains);
-      _mut_queues = _scene->device.create_buffer<luisa::uint>(static_cast<std::size_t>(num_chains) * 4u);
-      _mut_counts = _scene->device.create_buffer<luisa::uint>(4u);
+      _mut_queues = _scene->device.create_buffer<luisa::uint>(static_cast<std::size_t>(num_chains) * 5u);
+      _mut_counts = _scene->device.create_buffer<luisa::uint>(5u);
     }
     if (!_bidir_cam || _bidir_cam.size() < max_workers * max_verts) {
       _bidir_cam = _scene->device.create_buffer<BidirVertexGpu>(max_workers * max_verts);
@@ -134,7 +134,7 @@ public:
                   .dispatch(num_chains);
 
     for (std::uint32_t m = 0u; m < n_mut_per_chain; ++m) {
-      stream << (*_clear_counts_k)(_mut_counts).dispatch(4u)
+      stream << (*_clear_counts_k)(_mut_counts).dispatch(5u)
              << (*_pick_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                 _chain_verts, _chain_rng_state, _chain_mut_info,
                                 _mut_queues, _mut_counts, num_chains)
@@ -154,6 +154,11 @@ public:
                                         _chain_verts, _chain_rng_state, _chain_mut_info,
                                         _mut_queues, _mut_counts,
                                         dispatch.parameters, cam_params, num_chains)
+                    .dispatch(num_chains)
+             << (*_step_multichain_kernel)(_cur_headers, _prop_headers, _prop_acc,
+                                           _chain_verts, _chain_rng_state, _chain_mut_info,
+                                           _mut_queues, _mut_counts,
+                                           dispatch.parameters, cam_params, num_chains)
                     .dispatch(num_chains)
              << (*_step_manifold_kernel)(_cur_headers, _prop_headers, _prop_acc,
                                          _chain_verts, _work_verts,
@@ -244,7 +249,7 @@ private:
       Kernel1D ck = [](BufferUInt counts) noexcept {
         set_block_size(32u);
         const UInt i = dispatch_x();
-        $if(i < 4u) {
+        $if(i < 5u) {
           counts.write(i, 0u);
         };
       };
@@ -296,6 +301,10 @@ private:
               kind = 2;
               arg0 = pa.caustic_a;
             }
+            $elif((u_mut < probs.p0 + probs.p1 + probs.p2 + probs.p3) & (pa.mc_b >= 0)) {
+              kind = 3;
+              arg0 = pa.mc_b;
+            }
             $elif((pa.mf_c >= 0) & (pa.mf_b >= 2)) {
               kind = 4;
               arg0 = pa.mf_c;
@@ -316,9 +325,13 @@ private:
             const UInt slot = mut_counts.atomic(2u).fetch_add(1u);
             mut_queues.write(chains * 2u + slot, c);
           }
-          $elif(kind == 4) {
+          $elif(kind == 3) {
             const UInt slot = mut_counts.atomic(3u).fetch_add(1u);
             mut_queues.write(chains * 3u + slot, c);
+          }
+          $elif(kind == 4) {
+            const UInt slot = mut_counts.atomic(4u).fetch_add(1u);
+            mut_queues.write(chains * 4u + slot, c);
           };
         };
       };
@@ -448,6 +461,46 @@ private:
       _step_caustic_kernel = _scene->device.compile(sc, opt);
     }
 
+    if (!_step_multichain_kernel) {
+      Kernel1D smc = [scene, proj, light_meta, cfg, block_sz](
+                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
+                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
+                         BufferFloat prop_acc,
+                         BufferVar<VeachVertexGpu> chain_verts,
+                         BufferUInt rng_state,
+                         BufferVar<luisa::int4> mut_info,
+                         BufferUInt mut_queues,
+                         BufferUInt mut_counts,
+                         Var<RenderKernelParameters> params,
+                         Var<BidirCameraParams> cam,
+                         UInt chains) noexcept {
+        set_block_size(block_sz);
+        const UInt tid = dispatch_x();
+        const UInt active_n = min(mut_counts.read(3u), chains);
+        $if(tid < active_n) {
+          const UInt c = mut_queues.read(chains * 3u + tid);
+          const auto info = mut_info.read(c);
+          BidirSurfaceContext surf_ctx{scene, params, proj};
+          PcgRngDsl rng{};
+          rng.state = rng_state.read(c);
+          rng.inc = ((c + 1u) << 1u) | 1u;
+          const UInt cur_base = c * kVeachMaxVerts;
+          const UInt prop_base = (chains + c) * kVeachMaxVerts;
+          const auto cur_hdr = cur_hdrs.read(c);
+          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
+          const Float acc = veach_mutate_multichain(
+              scene, surf_ctx, light_meta, params, cam, cfg,
+              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
+              info.y, rng);
+          prop_hdrs.write(c, prop_hdr);
+          prop_acc.write(c, acc);
+          rng_state.write(c, rng.state);
+        };
+      };
+      smc.function()->set_name("veach_step_multichain");
+      _step_multichain_kernel = _scene->device.compile(smc, opt);
+    }
+
     if (!_step_manifold_kernel) {
       Kernel1D sm = [scene, proj, light_meta, cfg, block_sz](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
@@ -464,9 +517,9 @@ private:
                         UInt chains) noexcept {
         set_block_size(block_sz);
         const UInt tid = dispatch_x();
-        const UInt active_n = min(mut_counts.read(3u), chains);
+        const UInt active_n = min(mut_counts.read(4u), chains);
         $if(tid < active_n) {
-          const UInt c = mut_queues.read(chains * 3u + tid);
+          const UInt c = mut_queues.read(chains * 4u + tid);
           const auto info = mut_info.read(c);
           BidirSurfaceContext surf_ctx{scene, params, proj};
           PcgRngDsl rng{};
@@ -525,7 +578,8 @@ private:
             PcgRngDsl rng{};
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
-            $if(rng.next_float() < acc) {
+            const Bool accepted = rng.next_float() < acc;
+            $if(accepted) {
               cur_hdr = prop_hdr;
               veach_copy_path(chain_verts, c * kVeachMaxVerts,
                               chain_verts, (chains + c) * kVeachMaxVerts, prop_hdr.len);
@@ -604,6 +658,7 @@ private:
   std::optional<StepBidirKernelT> _step_bidir_kernel;
   std::optional<StepPerturbKernelT> _step_lens_kernel;
   std::optional<StepPerturbKernelT> _step_caustic_kernel;
+  std::optional<StepPerturbKernelT> _step_multichain_kernel;
   std::optional<StepManifoldKernelT> _step_manifold_kernel;
   std::optional<AcceptKernelT> _accept_kernel;
 };

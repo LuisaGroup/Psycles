@@ -104,7 +104,10 @@ inline void veach_set_flag(Var<VeachVertexGpu> &v,
 
 [[nodiscard]] inline Float3 veach_dir_between(const Var<VeachVertexGpu> &a,
                                               const Var<VeachVertexGpu> &b) noexcept {
-  return safe_normalize(b.p - a.p);
+  Float3 res = safe_normalize(b.p - a.p);
+  $if(veach_is_infinite(b)) { res = safe_normalize(-b.ng); }
+  $elif(veach_is_infinite(a)) { res = safe_normalize(a.ng); };
+  return res;
 }
 
 [[nodiscard]] inline Float veach_dist2_between(const Var<VeachVertexGpu> &a,
@@ -268,7 +271,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
           $if(cur == 0) {
             $if(!veach_is_delta(verts.read(base + 0u))) { out.mc_b = 0; };
           }
-          $else {
+          $elif((cur == 1) | !veach_is_delta(verts.read(base + cast<luisa::uint>(cur - 1)))) {
             out.mc_b = cur;
           };
         };
@@ -322,7 +325,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   const Float w0 = std::max(0.0f, cfg.veach_bidir_prob);
   const Float w1 = select(0.0f, std::max(0.0f, cfg.veach_lens_prob), pa.lens_a >= 0);
   const Float w2 = select(0.0f, std::max(0.0f, cfg.veach_caustic_prob), pa.caustic_a >= 0);
-  const Float w3 = 0.0f;
+  const Float w3 = select(0.0f, std::max(0.0f, cfg.veach_multichain_prob), pa.mc_b >= 0);
   const Float w4 = select(0.0f, std::max(0.0f, cfg.veach_manifold_prob), (pa.mf_c >= 0) & (pa.mf_b >= 2));
   const Float sum = w0 + w1 + w2 + w3 + w4;
   Var<VeachMutProbs> out{};
@@ -400,7 +403,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
       $if(d2 <= 1.0e-12f) { ok = false; $break; };
 
       bidir_with_surface_svm(
-          scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_prev,
+          scene, surf_ctx, params, vi.inst_id, vi.prim_id, vi.bary, w_next,
           [&](cycles_svm::ShaderData &sd,
               const cycles_svm::ClosurePool &pool,
               const cycles_svm::TransformState &,
@@ -409,7 +412,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
               Bool) noexcept {
             $if(veach_is_delta(vi)) {
               const auto sp = bidir_bsdf_eval_specular_existing(
-                  surf_ctx, sd, pool, w_next, physical_radiance);
+                  surf_ctx, sd, pool, w_prev, physical_radiance);
               $if(!sp.valid) { ok = false; }
               $else {
                 const Float cos_out = abs(dot(w_next, vi.ng));
@@ -418,9 +421,9 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
             }
             $else {
               const auto ev = bidir_bsdf_eval(
-                  surf_ctx, sd, pool, w_next, physical_radiance);
-              const Float cos_in = abs(dot(w_prev, vi.ns));
-              S *= ev.f_cos * (cos_in / d2);
+                  surf_ctx, sd, pool, w_prev, physical_radiance);
+              const Float cos_out = abs(dot(w_next, vi.ng));
+              S *= ev.f_cos * (cos_out / d2);
             };
           });
       const Float mc = max_component(S);
