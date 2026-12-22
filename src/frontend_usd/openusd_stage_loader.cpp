@@ -5466,6 +5466,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
             .stage_y_up = (_space.up_axis == UsdUpAxis::y),
             .exr_color_space = options.exr_color_space,
             .multiply_baked_occlusion = options.multiply_baked_occlusion,
+            .open_pbr_thin_scattering = options.open_pbr_thin_scattering,
             .resolve_uv_texture = [&](std::string_view asset, contract::ImageColorSpace cs, Vec4f value) {
                 return resolve_image_asset_impl(asset, cs, false, value);
             }};

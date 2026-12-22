@@ -1183,6 +1183,11 @@ public:
                         const BssrdfParam &param) noexcept;
   void set_microfacet_param(luisa::compute::Expr<std::uint32_t> index,
                             const MicrofacetParam &param) noexcept;
+  // Only for the flipped thin-glass lobe. No extra closure or tail slot.
+  void set_thin_glass_scatter(luisa::compute::Expr<std::uint32_t> index,
+                              luisa::compute::Expr<float> albedo) noexcept;
+  [[nodiscard]] luisa::compute::Float
+  thin_glass_scatter(luisa::compute::Expr<std::uint32_t> index) const noexcept;
   void blur_microfacet_roughness(luisa::compute::Expr<std::uint32_t> index,
                                  luisa::compute::Expr<float> roughness) noexcept;
   void

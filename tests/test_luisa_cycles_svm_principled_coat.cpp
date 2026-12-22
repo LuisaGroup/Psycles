@@ -370,7 +370,8 @@ inline constexpr std::uint32_t meta_stride = 9u;
   struct Probe { float amount; float roughness; };
   for (const auto [amount, roughness] :
        {Probe{0.f, .28f}, Probe{.75f, .28f}, Probe{1.f, .28f},
-        Probe{1.f, .101f}, Probe{1.f, .099f}, Probe{1.f, .02f}, Probe{1.f, 0.f}}) {
+        Probe{1.f, .101f}, Probe{1.f, .099f}, Probe{1.f, .02f},
+        Probe{1.f, .01f}, Probe{1.f, 0.f}}) {
     const std::array<std::uint32_t, 8u> inputs{
         NODE_VALUE_F, std::bit_cast<std::uint32_t>(amount), 3u,
         NODE_VALUE_V, 4u, 0u, std::bit_cast<std::uint32_t>(2.f),
@@ -391,7 +392,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
     const bool widths_ok = alpha == 0.f ? (x == 0.f && y == 0.f) :
         (x >= y && y > 0.f && x * y > delta &&
          std::abs((x * x + y * y) / (2.f * alpha * alpha) - 1.f) < 1.e-4f &&
-         (amount == 1.f ? y <= 1.01f * std::sqrt(delta) :
+         (amount == 1.f ? std::abs(y - std::max(1.e-6f, delta / alpha)) < 1.e-8f :
                           is_near(y / x, 1.f - amount, 1.e-6f)));
     if (!widths_ok || !is_near(actual[5u].xyz(), axis)) {
       std::cerr << "OpenPBR coat width/tangent mismatch on " << backend

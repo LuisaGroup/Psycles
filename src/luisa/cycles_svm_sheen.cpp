@@ -150,7 +150,9 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
                               const PathState &path_state,
                               Expr<luisa::float3> input_weight,
                               Expr<luisa::float3> normal,
-                              Expr<float> roughness) noexcept {
+                              Expr<float> roughness,
+                              Expr<bool> open_pbr_fuzz,
+                              Expr<luisa::float3> untinted_weight) noexcept {
   const Float3 weight = max(input_weight, make_float3(0.0f));
   const Float sample_weight = abs(average(weight));
   const Bool survives_cutoff =
@@ -168,13 +170,15 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
   };
 
   Float3 layer_albedo = make_float3(0.0f);
-  $if(setup_active) {
+  // Even black OpenPBR fuzz intercepts light. Evaluate its directional
+  // albedo without manufacturing a zero-weight reflection closure.
+  $if(setup_active | open_pbr_fuzz) {
     const auto setup =
         sheen_setup_result(kernel_globals, shader_data, normal, roughness);
 
     if (shader_data.closure != nullptr) {
       auto &pool = *shader_data.closure;
-      $if(!emission_path) {
+      $if(allocated.valid) {
         pool.set_normal(allocated.index, normal);
         pool.set_sheen_param(allocated.index, setup.param);
       };
@@ -182,7 +186,7 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
 
     $if(setup.invalid) {
       if (shader_data.closure != nullptr) {
-        $if(!emission_path) {
+        $if(allocated.valid) {
           /* bsdf_alloc already wrote CLOSURE_NONE. Sheen setup clears only the
            * sample weight and leaves the consumed common slot observable. */
           shader_data.closure->set_sample_weight(allocated.index, 0.0f);
@@ -190,18 +194,20 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
       }
     }
     $else {
-      layer_albedo = weight * setup.albedo;
+      layer_albedo = select(weight, untinted_weight, open_pbr_fuzz) * setup.albedo;
       if (shader_data.closure != nullptr) {
         auto &pool = *shader_data.closure;
-        $if(!emission_path) {
+        $if(allocated.valid) {
           pool.set_type(allocated.index,
                         static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID));
-          pool.set_weight(allocated.index, layer_albedo);
+          pool.set_weight(allocated.index, weight * setup.albedo);
           pool.set_sample_weight(allocated.index,
                                  sample_weight * setup.albedo);
         };
       }
-      shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+      $if(setup_active) {
+        shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+      };
     };
   };
   return layer_albedo;

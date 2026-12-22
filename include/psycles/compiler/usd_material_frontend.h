@@ -63,6 +63,10 @@ using UsdImageResolver = std::function<std::optional<contract::ImageId>(
     std::string_view asset_path,
     contract::ImageColorSpace color_space)>;
 
+// Affects only the thin dielectric reflection and transmission lobes.
+// Coating, fuzz, material coverage and path depth are independent.
+enum class OpenPbrThinScattering : std::uint8_t { multi, single, cycles };
+
 struct UsdMaterialLowerOptions {
     bool enable_ptex_textures{false};
     float meters_per_unit{1.0f};
@@ -74,6 +78,7 @@ struct UsdMaterialLowerOptions {
     // Path tracing evaluates geometric visibility. Enable only to reproduce
     // baked diffuseColor * occlusion in assets that deliberately rely on it.
     bool multiply_baked_occlusion{false};
+    OpenPbrThinScattering open_pbr_thin_scattering{OpenPbrThinScattering::multi};
     // Optional resolver for shader-defined missing tiles. UsdUVTexture
     // supplies its fallback input, and MDL texture lookups supply zero.
     std::function<std::optional<contract::ImageId>(

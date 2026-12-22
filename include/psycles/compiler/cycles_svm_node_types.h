@@ -1138,14 +1138,25 @@ static_assert(sizeof(SVMNodeBssrdfData) % sizeof(uint) == 0);
 /* Principled BSDF. */
 struct SVMNodePrincipledBsdfData {
   // The high bytes of the closure header are zero in Cycles bytecode.
-  // Reuse them only for active coat anisotropy, preserving the node stride
-  // and an independent tangent (OpenPBR geometry_coat_tangent).
-  static constexpr uint8_t coat_options_byte = 1u;
+  // Extended options preserve the Cycles stride. A mixed shader table
+  // still needs per-instruction flags, independent of aggregate usage.
+  static constexpr uint8_t options_byte = 1u;
+  static constexpr uint8_t coat_anisotropy = 1u;
+  static constexpr uint8_t open_pbr_layers = 2u;
+  // A zero option preserves unextended Cycles instructions.
+  static constexpr uint8_t sheet_cycles = 0u;
+  static constexpr uint8_t sheet_single = 4u;
+  static constexpr uint8_t sheet_multi = 8u;
+  static constexpr uint8_t sheet_mask = sheet_single | sheet_multi;
+  static constexpr SVMNodeClosureBsdf with_open_pbr_layers(SVMNodeClosureBsdf header) noexcept {
+    header._pad[0] |= open_pbr_layers;
+    return header;
+  }
   static constexpr uint8_t coat_anisotropy_byte = 2u;
   static constexpr uint8_t coat_tangent_byte = 3u;
   static constexpr SVMNodeClosureBsdf with_coat_anisotropy(
       SVMNodeClosureBsdf header, SVMStackOffset amount, SVMStackOffset tangent) noexcept {
-    header._pad[0] = 1u;
+    header._pad[0] |= coat_anisotropy;
     header._pad[1] = amount;
     header._pad[2] = tangent;
     return header;

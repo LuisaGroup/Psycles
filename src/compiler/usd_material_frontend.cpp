@@ -3177,9 +3177,20 @@ public:
         bind_scalar(pbr, "CoatIOR", eta_c);
         bind_scalar(pbr, "CoatRoughness", rough_c);
         if (!coat.is(0.f)) {
-            eta = blend(eta, hi(div(eta, eta_c), div(eta_c, eta)), coat);
-            if (!rough_c.is(0.f)) {
-                const S sum = add(power(rough, 4.f), mul({2.f}, power(rough_c, 4.f)));
+            const auto *sheet = resolve_direct_material_input(
+                find_any_input(node, {"geometry_thin_walled", "thin_walled"}));
+            const bool window = sheet && sheet->value && value_as_bool(*sheet->value).value_or(false) &&
+                                !scalar_socket(node, "transmission_weight", 0.f).is(0.f);
+            // Keep the direction of the interface ratio for thin transmission.
+            // The BSDF needs both this ratio and the IOR relative to air.
+            eta = window ? div(eta, blend(one, eta_c, coat))
+                         : blend(eta, hi(div(eta, eta_c), div(eta_c, eta)), coat);
+            if (!rough_c.is(0.f) && !eta_c.is(1.f)) {
+                // Under the coat, rays cross a refracting boundary. Follow the
+                // Adobe OpenPBR BSDF's IOR-dependent broadening estimate.
+                // At matched indices even a rough interface cannot deflect rays.
+                const S spread = sub(one, lo(eta_c, div(one, eta_c)));
+                const S sum = add(power(rough, 4.f), mul(spread, power(rough_c, 4.f)));
                 rough = blend(rough, power(lo(one, sum), .25f), coat);
             }
         }
@@ -3281,6 +3292,16 @@ public:
         const float sw_const = constant_float_or(node, {"subsurface_weight", "subsurface"}, 0.0f);
         const bool sw_conn = has_resolvable_connection(node, {"subsurface_weight", "subsurface"});
 
+        if (is_open_pbr) {
+            static_cast<void>(graph.set_property(
+                pbr, "LayerModel", SocketValue::string("OPENPBR")));
+            using Mode = OpenPbrThinScattering;
+            const auto mode = options.open_pbr_thin_scattering;
+            static_cast<void>(graph.set_property(
+                pbr, "ThinWallScattering",
+                SocketValue::string(mode == Mode::single ? "SINGLE" :
+                                    mode == Mode::cycles ? "CYCLES" : "MULTI")));
+        }
         // The transmitted light is tinted per interface independently of the
         // base. A white transmission default must match an explicit white
         // even when the substrate is black or only partially transmitting.

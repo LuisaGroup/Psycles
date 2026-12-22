@@ -815,6 +815,21 @@ void ClosurePool::set_bssrdf_param(Expr<std::uint32_t> index,
   store_float(index, layout::Bssrdf_alpha, param.alpha);
 }
 
+// The first padding word after fresnel_type is available even in 64-byte
+// compact slots. Keep the tag and the optional Fresnel tail index intact.
+static constexpr auto sheet_scatter_offset = layout::MicrofacetBsdf_fresnel_type + 4u;
+static_assert(sheet_scatter_offset == 52u &&
+              sheet_scatter_offset + 4u <= layout::MicrofacetBsdf_fresnel);
+
+void ClosurePool::set_thin_glass_scatter(Expr<std::uint32_t> index,
+                                         Expr<float> albedo) noexcept {
+  store_float(index, sheet_scatter_offset, albedo);
+}
+
+Float ClosurePool::thin_glass_scatter(Expr<std::uint32_t> index) const noexcept {
+  return load_float(index, sheet_scatter_offset);
+}
+
 void ClosurePool::set_microfacet_param(Expr<std::uint32_t> index,
                                        const MicrofacetParam &param) noexcept {
   static_assert(layout::MicrofacetBsdf_alpha_x == 32u &&
