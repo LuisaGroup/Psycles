@@ -75,7 +75,8 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
         graph.input(env,"Vector",graph.transformed(v,from_world));
         source_space=job.light_space(image);
         radiance={env,"Color"};
-        job.scene.world_sample_map_resolution=std::max(job.scene.world_sample_map_resolution,desc.width);
+        job.scene.world_sample_map_resolution = desc.width;
+        job.scene.world_equal_area_frame = e.transform.start;
     } else if (lux>0.f) { scale*=lux/pi; }
     if (const auto *portal=p.get("portal")) {
         if (portal->nums.size()!=12u) { job.fail("expected four vertices for a light portal"); }
@@ -121,6 +122,10 @@ void Import::build_lights() {
         const auto &p=e.params;
         if (e.type=="infinite") {
             const auto ref=infinite(*this,graph,e);
+            // A sum of differently oriented worlds has no single source grid.
+            if (background || e.params.get("portal")) {
+                scene.world_equal_area_frame.reset();
+            }
             background=background ? graph.add(*background,ref) : ref;
         } else {
             const auto &m=e.transform.start;

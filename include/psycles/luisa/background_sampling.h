@@ -9,6 +9,7 @@
 
 #include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/luisa/equal_area.h>
 #include <psycles/luisa/spherical_geometry.h>
 
 #include <luisa/dsl/sugar.h>
@@ -78,7 +79,7 @@ direction_to_equirectangular(luisa::compute::Float3 direction) noexcept {
     return map_coordinates(direction).uv;
 }
 
-template<typename Cdf>
+template<bool Upper = false, typename Cdf>
 [[nodiscard]] inline luisa::compute::UInt
 lower_bound_cdf(const Cdf &cdf,
                 luisa::compute::UInt offset,
@@ -91,13 +92,92 @@ lower_bound_cdf(const Cdf &cdf,
         const auto middle = first + step;
         const auto value =
             read_cdf(cdf, offset + middle).y;
-        $if(value < sample) {
+        const auto below = Upper ? value <= sample : value < sample;
+        $if(below) {
             first = middle + 1u;
             length -= step + 1u;
         }
         $else { length = step; };
     };
     return luisa::compute::select(0u, first - 1u, first > 0u);
+}
+
+// Box-integrate the original equal-solid-angle texels. A bright source
+// smaller than a bin must never disappear between downsampled bake rays.
+// Integer overlaps handle non-divisible dimensions without dropping an edge.
+template<typename Read>
+[[nodiscard]] inline luisa::compute::Float
+integrated_importance(luisa::compute::UInt2 bin, std::uint32_t native,
+                      std::uint32_t size, const Read &read) noexcept {
+    using namespace luisa::compute;
+    const auto a = bin * native;
+    const auto b = a + native;
+    const auto first = a / size;
+    const auto count = (b - 1u) / size + 1u - first;
+    Float result = 0.f;
+    $for(j, count.y) {
+        const auto y = first.y + j;
+        const auto dy = min(b.y, (y + 1u) * size) - max(a.y, y * size);
+        $for(i, count.x) {
+            const auto x = first.x + i;
+            const auto dx = min(b.x, (x + 1u) * size) - max(a.x, x * size);
+            const auto v = read(x, y);
+            $if((v > 0.f) & !luisa::compute::dsl::isinf(v)) {
+                result += v * (cast<float>(dx * dy) / (float(native) * float(native)));
+            };
+        };
+    };
+    return result;
+}
+
+// Invert an exclusive CDF with upper_bound so exact hits (in particular a
+// digital net's 0) skip leading and interior intervals of zero mass. Use the
+// stored interval widths in both directions, not rounded source texel values.
+struct EqualAreaBin {
+    luisa::compute::UInt index;
+    luisa::compute::Float coordinate;
+    luisa::compute::Float density;
+};
+
+template<typename Cdf>
+[[nodiscard]] inline EqualAreaBin
+sample_equal_area_bin(const Cdf &cdf, luisa::compute::UInt offset,
+                      std::uint32_t size, luisa::compute::Float sample) noexcept {
+    using namespace luisa::compute;
+    const auto s = clamp(sample, 0.0f, 0x1.fffffep-1f);
+    const auto index = lower_bound_cdf<true>(cdf, offset, size, s);
+    const auto lo = read_cdf(cdf, offset + index).y;
+    const auto hi = read_cdf(cdf, offset + index + 1u).y;
+    const auto mass = max(0.0f, hi - lo);
+    const Float sub = (s - lo) / select(1.0f, mass, mass > 0.0f);
+    return {index, (cast<float>(index) + sub) / float(size), mass * float(size)};
+}
+
+template<typename Conditional, typename Marginal>
+[[nodiscard]] inline BackgroundSample
+sample_equal_area(const Conditional &conditional, const Marginal &marginal,
+                  std::uint32_t size, const Mat4f &frame,
+                  luisa::compute::Float2 random) noexcept {
+    const auto v = sample_equal_area_bin(marginal, 0u, size, random.y);
+    const auto u = sample_equal_area_bin(conditional, v.index * (size + 1u), size, random.x);
+    const auto uv = luisa::compute::make_float2(u.coordinate, v.coordinate);
+    return {equal_area::world_direction(frame, uv),
+            u.density * v.density * uniform_sphere_pdf};
+}
+
+template<typename Conditional, typename Marginal>
+[[nodiscard]] inline luisa::compute::Float
+equal_area_pdf(const Conditional &conditional, const Marginal &marginal,
+               std::uint32_t size, const Mat4f &frame,
+               luisa::compute::Float3 direction) noexcept {
+    using namespace luisa::compute;
+    const auto uv = equal_area::world_coordinates(frame, direction);
+    const auto x = min(cast<std::uint32_t>(uv.x * float(size)), size - 1u);
+    const auto y = min(cast<std::uint32_t>(uv.y * float(size)), size - 1u);
+    const auto index = y * (size + 1u) + x;
+    const auto u = read_cdf(conditional, index + 1u).y - read_cdf(conditional, index).y;
+    const auto v = read_cdf(marginal, y + 1u).y - read_cdf(marginal, y).y;
+    return max(0.0f, u) * float(size) * (max(0.0f, v) * float(size)) * uniform_sphere_pdf;
 }
 
 template<typename Conditional, typename Marginal>

@@ -1,10 +1,12 @@
 #include "path_tracer_environment.h"
+#include "ooc_accel_cache.h"
 
 #include "path_tracer_cycles_svm_emission.h"
 #include "virtual_texture_cache.h"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <set>
 #include <string_view>
@@ -267,8 +269,14 @@ SampledSpectrum evaluate_environment_emission_spectral(
 Float3 evaluate_background_importance(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters, Float u, Float v) noexcept {
-    const auto ray = cycles_svm_background_bake_ray(
-        u, v, scene->background_map_width, scene->background_map_height);
+    // One bake ray per original point-sampled texel. In particular, a
+    // sub-degree solar disc must not disappear between lat-long samples.
+    const auto ray = scene->background_equal_area_frame
+        ? CyclesSvmBackgroundBakeRay{
+              equal_area::world_direction(*scene->background_equal_area_frame,
+                                          make_float2(u, v)), 0.0f}
+        : cycles_svm_background_bake_ray(
+              u, v, scene->background_map_width, scene->background_map_height);
     const cycles_svm::PathState state{
         0u, cycles_svm::path_ray_emission | cycles_svm::path_ray_importance_bake};
     const auto value = evaluate_environment_emission(
@@ -290,6 +298,18 @@ namespace {
             Var<RenderKernelParameters> parameters) noexcept {
             set_block_size(16u, 16u, 1u);
             const auto coordinate = dispatch_id().xy();
+            if (data->background_equal_area_frame && width < data->background_equal_area_source_width) {
+                const auto weight = background_sampling::integrated_importance(
+                    coordinate, data->background_equal_area_source_width, width,
+                    [&](UInt x, UInt y) noexcept {
+                        const auto uv = (make_float2(cast<float>(x), cast<float>(y)) + 0.5f) /
+                                        float(data->background_equal_area_source_width);
+                        const auto value = abs(evaluate_background_importance(data, parameters, uv.x, uv.y));
+                        return (value.x + value.y + value.z) * (1.0f / 3.0f);
+                    });
+                output.write(coordinate.y * width + coordinate.x, weight);
+                return;
+            }
             const auto u = (cast<float>(coordinate.x) + 0.5f) / float(width);
             const auto v = (cast<float>(coordinate.y) + 0.5f) / float(height);
             const auto value = evaluate_background_importance(data, parameters, u, v);
@@ -304,8 +324,9 @@ namespace {
                                        !luisa::compute::dsl::isinf(value.z));
             const auto avg_abs =
                 (abs(fx) + abs(fy) + abs(fz)) * (1.0f / 3.0f);
-            const auto importance =
-                avg_abs * sin(3.14159265358979323846f * v);
+            const Float importance = data->background_equal_area_frame
+                ? Float{avg_abs}
+                : Float{avg_abs * sin(3.14159265358979323846f * v)};
             // Match sampling::sanitize_importance: keep finite, strictly
             // positive weights so device and host CDF builders agree.
             const auto finite =
@@ -318,12 +339,33 @@ namespace {
     return kernel;
 }
 
+// Translation is irrelevant for an infinite source. Non-rigid frames
+// would require a direction-dependent solid-angle conversion.
+[[nodiscard]] bool preserves_solid_angle(const Mat4f &frame) noexcept {
+    const auto &m = frame.elements;
+    for (unsigned i = 0u; i < 3u; ++i) {
+        for (unsigned j = 0u; j <= i; ++j) {
+            float dot_product = 0.0f;
+            for (unsigned k = 0u; k < 3u; ++k) {
+                dot_product += m[i * 4u + k] * m[j * 4u + k];
+            }
+            const float expected = i == j ? 1.0f : 0.0f;
+            if (!std::isfinite(dot_product) || std::abs(dot_product - expected) > 1.e-5f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }// namespace
 
 void configure_background_sampling(
     LuisaSceneData &data,
     const SceneSnapshot &snapshot,
     bool include_environment) noexcept {
+    data.background_equal_area_frame.reset();
+    data.background_equal_area_source_width = 0u;
     data.background_map_width = 1u;
     data.background_map_height = 1u;
     data.background_portal_weight =
@@ -375,6 +417,31 @@ void configure_background_sampling(
             std::max(
                 data.background_map_width / 2u,
                 1u);
+        return;
+    }
+
+    const auto n = snapshot.world_sample_map_resolution;
+    if (snapshot.world_equal_area_frame && data.background_map_weight > 0.0f &&
+        data.background_portal_weight == 0.0f && data.background_guided_sun_weight == 0.0f &&
+        n > 0u && std::uint64_t(n) * (std::uint64_t(n) + 1u) <= UINT32_MAX &&
+        preserves_solid_angle(*snapshot.world_equal_area_frame)) {
+        data.background_equal_area_frame = snapshot.world_equal_area_frame;
+        data.background_equal_area_source_width = n;
+        auto plan = data.vram_plan.stage_d_inputs;
+        plan.environment_cdf = {};
+        const auto other = build_stage_lifetime_ledger(0u, 0u, 0u, {}, plan).stage_d_steady_bytes();
+        const auto telemetry = query_planner_budget_telemetry(data.device);
+        const auto budget = compute_steady_local_ceiling(telemetry);
+        // Only shrink a proposal when we actually have usable telemetry.
+        // Retain at least the budget used by the standard fallback distribution.
+        const auto room = telemetry.local_usage_bytes && telemetry.local_budget_bytes
+            ? saturating_sub_u64(budget.live_headroom_bytes, other)
+            : UINT64_MAX;
+        constexpr auto fallback_bytes = 12ull * 1024u * 512u;
+        const auto side = fit_equal_area_cdf(n, std::max<std::uint64_t>(room, fallback_bytes));
+        data.background_map_width = data.background_map_height = side;
+        LUISA_INFO("Equal-area environment importance: source={} grid={} bytes={} scratch={}",
+                   n, side, equal_area_cdf_memory(side).resident, equal_area_cdf_memory(side).temporary);
         return;
     }
 

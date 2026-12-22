@@ -24,6 +24,107 @@ is_near(float actual, float expected, float tolerance) noexcept {
     return std::abs(actual - expected) <= tolerance;
 }
 
+// Asymmetric, sparse CDF with an empty first row and interior gaps. A
+// rotated frame ensures evaluation and generation agree in world space.
+bool check_equal_area(Device &device, Stream &stream) {
+    namespace ea = psycles::luisa_backend::equal_area;
+    // Integrate a central texel and an off-centre hot corner of an
+    // odd-sized source into an even 2 x 2 CDF. The centre straddles all
+    // four bins and must contribute equal mass to each.
+    Kernel1D integrate = [](BufferFloat out) noexcept {
+        const auto i = dispatch_x();
+        const auto b = make_uint2(i & 1u, i >> 1u);
+        const auto value = background_sampling::integrated_importance(
+            b, 5u, 2u, [](UInt x, UInt y) noexcept {
+                return select(0.f, 25.f, (x == 2u) & (y == 2u)) +
+                       select(0.f, 50.f, (x == 4u) & (y == 0u));
+            });
+        out.write(i, value);
+    };
+    auto coarse = device.create_buffer<float>(4u);
+    std::array<float, 4u> measured{};
+    auto integrated = device.compile(integrate);
+    stream << integrated(coarse).dispatch(4u)
+           << coarse.copy_to(luisa::span{measured}) << synchronize();
+    for (unsigned i = 0; i < measured.size(); ++i) {
+        if (std::abs(measured[i] - (i == 1 ? 9.f : 1.f)) > 1.e-5f) { return false; }
+    }
+
+    constexpr std::uint32_t n = 8u;
+    // The first nonempty row splits at 2/3. Make both 2/3 and all
+    // marginal probabilities exactly representable by stratum counts.
+    constexpr std::uint32_t side = 192u;
+    constexpr std::uint32_t count = side * side;
+    constexpr psycles::Mat4f frame{{0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 4, -2, 1, 1}};
+    std::array<float, n * n> weights{};
+    weights[n + 2u] = 32.0f;
+    weights[n + 6u] = 16.0f;
+    weights[4u * n + 3u] = 8.0f;
+    weights[7u * n + 5u] = 8.0f;
+    const auto table = psycles::sampling::build_cycles_background_map_distribution_from_importance(
+        weights, n, n);
+    std::vector<luisa::float2> conditional, marginal;
+    for (const auto &e : table.conditional) { conditional.emplace_back(e.function, e.cumulative); }
+    for (const auto &e : table.marginal) { marginal.emplace_back(e.function, e.cumulative); }
+    auto rows = device.create_buffer<luisa::float2>(conditional.size());
+    auto columns = device.create_buffer<luisa::float2>(marginal.size());
+    auto data = device.create_buffer<luisa::float4>(count);
+    auto world = device.create_buffer<luisa::float4>(count);
+    Kernel1D probe = [=](BufferFloat2 c, BufferFloat2 m, BufferFloat4 sampled,
+                             BufferFloat4 projected) noexcept {
+        const auto i = dispatch_x();
+        const auto u = (cast<float>(i % side) + 0.5f) / float(side);
+        const auto v = (cast<float>(i / side) + 0.5f) / float(side);
+        const auto r = make_float2(u, v);
+        const auto sample = background_sampling::sample_equal_area(c, m, n, frame, r);
+        const auto uv = ea::world_coordinates(frame, sample.direction);
+        const auto pdf = background_sampling::equal_area_pdf(c, m, n, frame, sample.direction);
+        sampled.write(i, make_float4(uv, sample.pdf, pdf));
+        const auto w = ea::world_direction(frame, r);
+        projected.write(i, make_float4(w, background_sampling::equal_area_pdf(c, m, n, frame, w)));
+    };
+    auto shader = device.compile(probe);
+    std::vector<luisa::float4> samples(count), directions(count);
+    stream << rows.copy_from(luisa::span{conditional}) << columns.copy_from(luisa::span{marginal})
+           << shader(rows, columns, data, world).dispatch(count)
+           << data.copy_to(luisa::span{samples}) << world.copy_to(luisa::span{directions})
+           << synchronize();
+    std::array<unsigned, n * n> hits{};
+    double integral{};
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &a = samples[i];
+        if (!(a.x >= 0 && a.x < 1 && a.y >= 0 && a.y < 1)) { return false; }
+        const auto bin = unsigned(a.x * n) + n * unsigned(a.y * n);
+        ++hits[bin];
+        const float expected = weights[bin] * background_sampling::uniform_sphere_pdf;
+        if (!(expected > 0) || !is_near(a.z, expected, 2.e-5f) || !is_near(a.w, expected, 2.e-5f)) {
+            std::cerr << "equal-area density mismatch at " << i << ", " << a.z << ", " << a.w
+                      << ", expected " << expected << "\n";
+            return false;
+        }
+        const auto &w = directions[i];
+        const float x = (2 * float(i % side) + 1) / side - 1;
+        const float y = 1 - (2 * float(i / side) + 1) / side;
+        const float d = 1 - std::abs(x) - std::abs(y), r = 1 - std::abs(d);
+        const float phi = (1 + (std::abs(y) - std::abs(x)) / r) * background_sampling::pi / 4;
+        const float s = r * std::sqrt(2 - r * r);
+        if (!is_near(w.x, std::copysign(1 - r * r, d), 2.e-5f) ||
+            !is_near(w.y, std::copysign(s * std::cos(phi), x), 2.e-5f) ||
+            !is_near(w.z, std::copysign(s * std::sin(phi), y), 2.e-5f)) {
+            std::cerr << "equal-area projection mismatch at " << i << "\n";
+            return false;
+        }
+        integral += w.w;
+    }
+    for (unsigned k = 0; k < hits.size(); ++k) {
+        if (hits[k] != unsigned(weights[k]) * (count / (n * n))) {
+            std::cerr << "equal-area frequency mismatch bin " << k << " hits " << hits[k] << "\n";
+            return false;
+        }
+    }
+    return std::abs(integral / count / background_sampling::uniform_sphere_pdf - 1.0) < 1.e-5;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -63,6 +164,10 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
+    if (!check_equal_area(device, stream)) {
+        std::cerr << "Equal-area environment regression on " << backend << '\n';
+        return EXIT_FAILURE;
+    }
     auto conditional_buffer =
         device.create_buffer<luisa::float2>(conditional.size());
     auto marginal_buffer = device.create_buffer<luisa::float2>(marginal.size());

@@ -467,6 +467,10 @@ CompiledSceneDataResult compile_scene_data(
         .resolved_staging_bytes = std::min<std::uint64_t>(
             film_pixels * 16ull, 8ull << 20u),
         .session_misc_bytes = 64ull << 20u,
+        .environment_cdf = snapshot.world_equal_area_frame &&
+                                   snapshot.world_sampling == contract::WorldSampling::automatic
+                               ? equal_area_cdf_memory(snapshot.world_sample_map_resolution)
+                               : EnvironmentCdfMemory{},
     };
     data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
         0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs, data->vram_plan.stage_d_inputs);
@@ -659,6 +663,9 @@ CompiledSceneDataResult compile_scene_data(
         return result;
     }
     if (data->vram_plan.initialized) {
+        data->vram_plan.stage_d_inputs.environment_cdf = data->background_equal_area_frame
+            ? equal_area_cdf_memory(data->background_map_width)
+            : EnvironmentCdfMemory{};
         if (data->ooc_instance_partition_cache) {
             const auto pstats = data->ooc_instance_partition_cache->stats();
             const std::uint64_t slot_cap =
