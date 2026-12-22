@@ -1290,6 +1290,10 @@ public:
       usage.surface_closure_mask |=
           ClosureUsage::bit(CLOSURE_BSDF_MICROFACET_GGX_ID);
       usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_dielectric;
+      if (has_positive_weight("CoatAnisotropic")) {
+        usage.principled_mask |= ClosureUsage::principled_coat_anisotropic;
+        usage.microfacet_fresnel_mask |= ClosureUsage::fresnel_anisotropic;
+      }
       if (is_nonunit_color("CoatTint")) {
         usage.principled_mask |= ClosureUsage::principled_coat_tint;
       }
@@ -1535,6 +1539,10 @@ public:
       disconnect_input(input("CoatRoughness"));
       disconnect_input(input("CoatTint"));
     }
+    if (!has_positive_weight("CoatWeight") || !has_positive_weight("CoatAnisotropic")) {
+      disconnect_input(input("CoatAnisotropic"));
+      disconnect_input(input("CoatTangent"));
+    }
     if (!has_nonzero_weight("SheenWeight")) {
       disconnect_input(input("SheenWeight"));
       disconnect_input(input("SheenRoughness"));
@@ -1574,11 +1582,17 @@ public:
       options = SVMNodePrincipledBsdfData::with_subsurface_color(
           options, compiler.input_stack("SubsurfaceColor"));
     }
+    SVMNodeClosureBsdf header{
+        .closure_type = CLOSURE_BSDF_PRINCIPLED_ID,
+        .mix_weight_offset = compiler.closure_mix_weight_offset(),
+        ._pad = {0u, 0u, 0u}};
+    if (has_positive_weight("CoatWeight") && has_positive_weight("CoatAnisotropic")) {
+      const auto amount = compiler.input_stack("CoatAnisotropic");
+      header = SVMNodePrincipledBsdfData::with_coat_anisotropy(
+          header, amount, compiler.input_link("CoatTangent"));
+    }
     compiler.add_bsdf_node(
-        SVMNodeClosureBsdf{
-            .closure_type = CLOSURE_BSDF_PRINCIPLED_ID,
-            .mix_weight_offset = compiler.closure_mix_weight_offset(),
-            ._pad = {0u, 0u, 0u}},
+        header,
         SVMNodePrincipledBsdfData{
             .distribution = *distribution,
             .ior = compiler.input_float("IOR"),

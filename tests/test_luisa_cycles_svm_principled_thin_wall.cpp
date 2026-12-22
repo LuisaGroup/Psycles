@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -419,6 +420,32 @@ inline constexpr std::uint32_t meta_stride = 13u;
                 << actual_meta[meta_base + 10u] << ", "
                 << actual_meta[meta_base + 11u] << ", "
                 << actual_meta[meta_base + 12u] << ")\n";
+    }
+  }
+  // Keep the original Cycles cases intact. Only a MaterialX interface
+  // opts into the same anisotropic NDF for both sides of a sheet.
+  using Data = SVMNodePrincipledBsdfData;
+  constexpr auto offsets_word = 10u + 13u;
+  constexpr auto anisotropy_word = 10u + 18u;
+  static_assert(principled_thin_wall_words[offsets_word] == 0x0000ff00u);
+  for (const bool open_pbr : {false, true}) {
+    auto variant = principled_thin_wall_words;
+    // Reuse the normal in slot 0 to exercise the degenerate-axis fallback.
+    const auto flags = open_pbr ? Data::anisotropic_transmission | Data::open_pbr_anisotropy : 0u;
+    variant[offsets_word] = static_cast<std::uint32_t>(flags) << 24u;
+    variant[anisotropy_word] = std::bit_cast<std::uint32_t>(0.75f);
+    stream << words.copy_from(variant.data())
+           << shader(words, table, output, meta, camera_visibility, 0u).dispatch(1u)
+           << output.copy_to(actual.data()) << synchronize();
+    const float x = open_pbr ? std::sqrt(2.f / (1.f + .25f * .25f)) : 1.f;
+    const float y = open_pbr ? .25f * x : 1.f;
+    if (!is_near(actual[10u].x, .0961f * x) || !is_near(actual[10u].y, .0961f * y) ||
+        !is_near(actual[11u].x, .0668216149f * x) ||
+        !is_near(actual[11u].y, .0668216149f * y)) {
+      std::cerr << "Thin glass reflection/transmission widths on " << backend
+                << " (OpenPBR " << open_pbr << ") were " << actual[10u].x << ", "
+                << actual[10u].y << " and " << actual[11u].x << ", " << actual[11u].y << '\n';
+      valid = false;
     }
   }
   return valid;

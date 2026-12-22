@@ -1,3 +1,4 @@
+#include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_svm.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -5,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -97,6 +99,8 @@ make_shader_data(device_svm::ClosurePool *closures) noexcept {
   result[NODE_END] = true;
   result[NODE_SHADER_JUMP] = true;
   result[NODE_GEOMETRY] = true;
+  result[NODE_VALUE_F] = true;
+  result[NODE_VALUE_V] = true;
   result[NODE_CLOSURE_BSDF] = true;
   return result;
 }
@@ -350,6 +354,51 @@ inline constexpr std::uint32_t meta_stride = 9u;
               << actual[reflective_base + 4u].y << ", "
               << actual[reflective_base + 4u].z << ", "
               << actual[reflective_base + 4u].w << ")\n";
+  }
+  // Keep the Cycles oracle above unchanged. Supply an independent coat
+  // axis and scalar through stack slots to exercise the extended header.
+  constexpr auto first_closure = 3u;
+  static_assert(principled_coat_words[first_closure] == NODE_CLOSURE_BSDF);
+  constexpr auto header = SVMNodePrincipledBsdfData::with_coat_anisotropy(
+      SVMNodeClosureBsdf{CLOSURE_BSDF_PRINCIPLED_ID, SVM_STACK_INVALID, {}}, 3u, 4u);
+  constexpr auto encoded = std::bit_cast<std::array<std::uint32_t, 2u>>(header);
+  std::array<std::uint32_t, principled_coat_words.size() + 8u> extended{};
+  auto probe = device.create_buffer<std::uint32_t>(extended.size());
+  constexpr auto roughness_word = 37u;
+  static_assert(principled_coat_words[roughness_word] == std::bit_cast<std::uint32_t>(.28f));
+  struct Probe { float amount; float roughness; };
+  for (const auto [amount, roughness] :
+       {Probe{0.f, .28f}, Probe{.75f, .28f}, Probe{1.f, .28f},
+        Probe{1.f, .101f}, Probe{1.f, .099f}, Probe{1.f, .02f}, Probe{1.f, 0.f}}) {
+    const std::array<std::uint32_t, 8u> inputs{
+        NODE_VALUE_F, std::bit_cast<std::uint32_t>(amount), 3u,
+        NODE_VALUE_V, 4u, 0u, std::bit_cast<std::uint32_t>(2.f),
+        std::bit_cast<std::uint32_t>(-1.f)};
+    auto pos = std::copy_n(principled_coat_words.begin(), first_closure, extended.begin());
+    pos = std::copy(inputs.begin(), inputs.end(), pos);
+    std::copy(principled_coat_words.begin() + first_closure, principled_coat_words.end(), pos);
+    std::copy(encoded.begin(), encoded.end(), pos + 1u);
+    extended[roughness_word + inputs.size()] = std::bit_cast<std::uint32_t>(roughness);
+    stream << probe.copy_from(extended.data())
+           << bsdf(probe, table, output, meta).dispatch(1u)
+           << output.copy_to(actual.data()) << synchronize();
+    constexpr auto delta = psycles::luisa_backend::cycles_closure::microfacet_singular_alpha_product;
+    const auto x = actual[4u].x;
+    const auto y = actual[4u].y;
+    const auto alpha = roughness * roughness;
+    const auto axis = amount > 0.f ? luisa::float3{0.f, 1.f, 0.f} : zero;
+    const bool widths_ok = alpha == 0.f ? (x == 0.f && y == 0.f) :
+        (x >= y && y > 0.f && x * y > delta &&
+         std::abs((x * x + y * y) / (2.f * alpha * alpha) - 1.f) < 1.e-4f &&
+         (amount == 1.f ? y <= 1.01f * std::sqrt(delta) :
+                          is_near(y / x, 1.f - amount, 1.e-6f)));
+    if (!widths_ok || !is_near(actual[5u].xyz(), axis)) {
+      std::cerr << "OpenPBR coat width/tangent mismatch on " << backend
+                << " at anisotropy " << amount << " roughness " << roughness
+                << " (" << actual[4u].x << ", "
+                << actual[4u].y << ", axis Y " << actual[5u].y << ")\n";
+      valid = false;
+    }
   }
   return valid;
 }
