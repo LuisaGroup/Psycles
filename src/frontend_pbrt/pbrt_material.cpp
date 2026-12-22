@@ -565,6 +565,17 @@ void Import::build_materials() {
             with_fallback.insert(mesh.material_slots.begin(),mesh.material_slots.end());
         }
     }
+    // A potentially zero interpolated S requests the derivative fallback
+    // for the entire authored mesh. Partitioning must not change its layout.
+    if (options.spatial_mesh_blocks && !fallback_meshes.empty()) {
+        std::set<std::uint64_t> shapes;
+        for (const auto &part:result.mesh_blocks) {
+            if (fallback_meshes.contains(GeometryId{part.geometry})) { shapes.insert(part.shape); }
+        }
+        for (const auto &part:result.mesh_blocks) {
+            if (shapes.contains(part.shape)) { fallback_meshes.insert(GeometryId{part.geometry}); }
+        }
+    }
     optics::TableCache cache;
     for (const auto &[binding,id] : bindings) {
         MaterialDesc m;

@@ -123,7 +123,7 @@ Options parse(int argc,char **argv) {
         };
         if (arg=="--help" || arg=="-h") {
             std::cout << "Usage: " << argv[0] << " scene.pbrt [--parse-only|--inspect] [--report result.json]\n"
-                      << "  [--strict] [--multi-ggx] [--radial-segments N] [--mesh-block-triangles N] [--bindings PATH.jsonl]\n";
+                      << "  [--strict] [--multi-ggx] [--radial-segments N] [--mesh-block-triangles N [--spatial-mesh-blocks]] [--bindings PATH.jsonl]\n";
 #ifdef PSYCLES_PBRT_RENDER
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
@@ -138,6 +138,7 @@ Options parse(int argc,char **argv) {
         else if (arg=="--multi-ggx") { o.load.multi_ggx=true; }
         else if (arg=="--strict") { o.load.require_exact=true; }
         else if (arg=="--radial-segments") { o.load.radial_segments=integer(value()); }
+        else if (arg=="--spatial-mesh-blocks") { o.load.spatial_mesh_blocks=true; }
         else if (arg=="--mesh-block-triangles") { o.load.mesh_block_triangles=integer(value(),true); }
         else if (arg=="--report") { o.report=value(); }
         else if (arg=="--bindings") { o.bindings=value(); }
@@ -319,6 +320,7 @@ void report(const Options &o,const PbrtLoadResult &r,const Measurements &m) {
         << ",\"second_mesh_triangles\":" << s.second_mesh_triangles
         << ",\"largest_mesh_vertices\":" << s.largest_mesh_vertices
         << ",\"mesh_block_triangles\":" << o.load.mesh_block_triangles
+        << ",\"spatial_mesh_blocks\":" << (o.load.spatial_mesh_blocks ? "true":"false")
         << ",\"source_vertices\":" << s.source_vertices
         << ",\"source_largest_mesh_triangles\":" << s.source_largest_mesh_triangles
         << ",\"split_shapes\":" << s.split_shapes
@@ -353,7 +355,16 @@ void report(const Options &o,const PbrtLoadResult &r,const Measurements &m) {
         const auto &block=r.mesh_blocks[i];
         if (i) { out << ','; }
         out << "{\"source_shape\":" << block.shape << ",\"geometry\":" << block.geometry
-            << ",\"first_triangle\":" << block.first_triangle << ",\"triangles\":" << block.triangles << '}';
+            << ",\"first_triangle\":" << block.first_triangle << ",\"triangles\":" << block.triangles;
+        if (!block.source_runs.empty()) {
+            out << ",\"source_runs\":[";
+            for (const auto &r:block.source_runs) {
+                if (r.local) { out << ','; }
+                out << '[' << r.local << ',' << r.source << ']';
+            }
+            out << ']';
+        }
+        out << '}';
     }
     out << ']';
     out << ",\n \"sensor_limit_disabled\":" << (o.skip_sample_limit ? "true":"false")

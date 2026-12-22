@@ -310,6 +310,9 @@ PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &pat
         if (options.radial_segments < 3u || options.radial_segments > 4096u) {
             job.fail("invalid radial segment count");
         }
+        if (options.spatial_mesh_blocks && !options.mesh_block_triangles) {
+            job.fail("spatial mesh blocks require a nonzero triangle limit");
+        }
         const auto entry = std::filesystem::absolute(path).lexically_normal();
         job.directory = entry.parent_path();
         job.materials.emplace("",detail::Entity{"diffuse"});

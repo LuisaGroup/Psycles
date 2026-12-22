@@ -89,6 +89,55 @@ def mesh_bound(source, entry, report):
     return None
 
 
+def mesh_block_fingerprint(blocks):
+    """Exact source shape, placement geometry and primitive maps."""
+    h = hashlib.sha256()
+    for block in blocks:
+        h.update(json.dumps(block, sort_keys=True, separators=(",", ":")).encode())
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def mesh_block_counts(blocks, limit, spatial):
+    """Each source primitive must appear once with the same integer ID."""
+    counts, seen = {}, set()
+    spans = {}
+    for block in blocks:
+        shape = block["source_shape"]
+        first, count = block["first_triangle"], block["triangles"]
+        if (block["geometry"] in seen or not 0 < count <= limit or
+                not isinstance(first, int) or first < 0):
+            raise ValueError("invalid mesh block")
+        seen.add(block["geometry"])
+        runs = block.get("source_runs", [])
+        if not spatial:
+            if runs or first != counts.get(shape, 0):
+                raise ValueError("discontinuous mesh blocks")
+        elif runs:
+            if runs[0] != [0, first]:
+                raise ValueError("wrong first source primitive")
+            for i, (local, source) in enumerate(runs):
+                end = runs[i+1][0] if i+1 < len(runs) else count
+                if (not isinstance(local, int) or not isinstance(source, int) or
+                        not 0 <= local < end <= count or source < 0 or
+                        (i and source <= runs[i-1][1])):
+                    raise ValueError("invalid spatial run")
+                spans.setdefault(shape, []).append((source, end-local))
+        else:
+            spans.setdefault(shape, []).append((first, count))
+        counts[shape] = counts.get(shape, 0) + count
+    for shape, ranges in spans.items():
+        cursor = 0
+        ranges.sort()
+        for start, count in ranges:
+            if start != cursor:
+                raise ValueError("overlapping or incomplete spatial primitive ranges")
+            cursor += count
+        if cursor != counts[shape]:
+            raise ValueError("incomplete spatial primitive ranges")
+    return counts, len(seen)
+
+
 def partition_evidence(report, split, limit):
     """Use a measured post-partition build for planning, never for rendering."""
     if not split or not all(split.get(k) for k in ("parsed", "assets_ok", "built", "load_ok")):
@@ -112,21 +161,16 @@ def partition_evidence(report, split, limit):
             raise ValueError("changed mesh-block dependencies")
     elif not key or key != supplied:
         raise ValueError("partitioned build from another world")
-    counts, seen = {}, set()
-    for block in split.get("mesh_blocks", []):
-        shape = block["source_shape"]
-        if (block["geometry"] in seen or block["first_triangle"] != counts.get(shape, 0) or
-                not 0 < block["triangles"] <= limit):
-            raise ValueError("discontinuous mesh blocks")
-        seen.add(block["geometry"])
-        counts[shape] = block["first_triangle"] + block["triangles"]
+    blocks = split.get("mesh_blocks", [])
+    counts, nblocks = mesh_block_counts(blocks, limit, actual.get("spatial_mesh_blocks", False))
     if (len(counts) != actual.get("split_shapes") or
-            actual.get("meshes") != expected.get("meshes") + len(seen) - len(counts) or
+            actual.get("meshes") != expected.get("meshes") + nblocks - len(counts) or
             (counts and max(counts.values()) != actual.get("source_largest_mesh_triangles")) or
             actual.get("placements", 0) < expected.get("placements", 0)):
         raise ValueError("incomplete mesh partition")
     return dict(inspected_entry=str(path), world_sha256=key[1] if key else None,
-                split_shapes=len(counts), max_triangles=limit)
+                split_shapes=len(counts), max_triangles=limit,
+                block_sha256=mesh_block_fingerprint(blocks))
 
 
 def stage_counts(source, row, split=None, limit=0):

@@ -6,7 +6,8 @@ import unittest
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from pbrt_preflight import estimate, world_key, mesh_bound, partition_evidence
+from pbrt_preflight import (estimate, world_key, mesh_bound, partition_evidence,
+                            mesh_block_counts, mesh_block_fingerprint)
 from pbrt_visual import counters
 
 
@@ -75,6 +76,21 @@ class Admission(unittest.TestCase):
             other.write_text(world + 'Shape "sphere"\n')
             with self.assertRaises(ValueError):
                 partition_evidence(report, split, 16)
+
+    def test_spatial_block_coverage(self):
+        blocks = [dict(source_shape=3, geometry=1, first_triangle=0, triangles=4,
+                       source_runs=[[0, 0], [2, 4]]),
+                  dict(source_shape=3, geometry=2, first_triangle=2, triangles=4,
+                       source_runs=[[0, 2], [2, 6]])]
+        self.assertEqual(mesh_block_counts(blocks, 4, True), ({3: 8}, 2))
+        with self.assertRaises(ValueError):
+            mesh_block_counts(blocks, 4, False)
+        original = mesh_block_fingerprint(blocks)
+        for bad in ([2, 5], [1, 6], [4, 6], [2, 1], [2, 6.5]):
+            blocks[1]["source_runs"][1] = bad
+            with self.assertRaises(ValueError):
+                mesh_block_counts(blocks, 4, True)
+            self.assertNotEqual(mesh_block_fingerprint(blocks), original)
 
     def test_curves(self):
         no_curves = self.plan()

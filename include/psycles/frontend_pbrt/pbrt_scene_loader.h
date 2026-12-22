@@ -2,7 +2,10 @@
 
 #include <psycles/contract/render.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
+#include <stdexcept>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -23,6 +26,8 @@ struct PbrtLoadOptions {
     // Explicit variant for uncoated rough interfaces. PBRT single scattering
     // stays the reference when this option is absent.
     bool multi_ggx{};
+    // Optional compact blocks for independent surfaces. Requires a block limit.
+    bool spatial_mesh_blocks{};
     // Mark supported interface and receiving meshes by their bound
     // material model, without changing the shader or triangle stream.
     bool mark_caustics{};
@@ -65,8 +70,26 @@ struct PbrtStats {
     std::map<std::string, std::uint64_t, std::less<>> features;
 };
 
+// Runs map block-local primitive ordinals to the final triangle stream of
+// the source shape (after subdivision/displacement, before partitioning).
+// No float conversion is used, including on meshes with >2^24 triangles.
+struct PbrtSourceRun {
+    std::uint32_t local{}, source{};
+    bool operator==(const PbrtSourceRun &) const = default;
+};
+
 struct PbrtMeshBlock {
     std::uint64_t shape{}, geometry{}, first_triangle{}, triangles{};
+    // Empty for a single contiguous range. Otherwise begins with local=0.
+    std::vector<PbrtSourceRun> source_runs;
+    [[nodiscard]] std::uint64_t source_triangle(std::uint64_t local) const {
+        if (local>=triangles) { throw std::out_of_range("PBRT mesh block triangle"); }
+        if (source_runs.empty()) { return first_triangle+local; }
+        const auto next=std::upper_bound(source_runs.begin(),source_runs.end(),local,
+            [](std::uint64_t i,const PbrtSourceRun &r) { return i<r.local; });
+        const auto &run=*std::prev(next);
+        return run.source + (local-run.local);
+    }
 };
 
 struct PbrtLoadResult {

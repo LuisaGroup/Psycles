@@ -23,7 +23,7 @@ import subprocess
 import time
 
 from pbrt_corpus import CORPUS, ORACLE, available_mib, child_mib, git, save
-from pbrt_preflight import device_samples, estimate, load_reports, stage_counts
+from pbrt_preflight import device_samples, estimate, load_reports, stage_counts, mesh_block_fingerprint
 from pbrt_cpu_reference import classify, reference
 
 
@@ -271,6 +271,10 @@ def frames(opts):
                  if opts.partition_report else None)
         for row in rows:
             row["inventory"] = stage_counts(source, row, split, opts.mesh_block_triangles)
+            if opts.mesh_block_triangles and row["inventory"]:
+                compact = row["inventory"]["stats"].get("spatial_mesh_blocks", False)
+                if compact != opts.spatial_mesh_blocks:
+                    raise ValueError("spatial settings differ from post-partition evidence")
     return rows
 
 
@@ -416,6 +420,8 @@ def render(opts, row, device, video):
     command.extend(["--pixelbounds", ",".join(map(str, box))])
     if opts.mesh_block_triangles:
         command.extend(["--mesh-block-triangles", str(opts.mesh_block_triangles)])
+        if opts.spatial_mesh_blocks:
+            command.append("--spatial-mesh-blocks")
     if row.get("diagnostic_depth"):
         command.extend(["--max-depth", str(row["depth"])])
     if opts.frame_capacity:
@@ -485,10 +491,14 @@ def render(opts, row, device, video):
             raise ValueError("missing multi-GGX audit")
         if opts.mesh_block_triangles:
             stats = report["stats"]
-            if stats.get("mesh_block_triangles") != opts.mesh_block_triangles:
+            if (stats.get("mesh_block_triangles") != opts.mesh_block_triangles or
+                    stats.get("spatial_mesh_blocks", False) != opts.spatial_mesh_blocks):
                 raise ValueError("requested mesh partition not confirmed")
             if not row["startup"]:
                 expected = row["inventory"]["stats"]
+                if (mesh_block_fingerprint(report["mesh_blocks"]) !=
+                        row["inventory"]["partition"]["block_sha256"]):
+                    raise ValueError("changed source primitive map")
                 for key in ("source_vertices", "shapes", "mesh_block_triangles", "split_shapes",
                             "triangles", "vertices", "largest_mesh_triangles", "placements",
                             "materials", "images", "media", "spans", "area_shapes"):
@@ -532,6 +542,8 @@ def main():
                    help="A successful --inspect --mesh-block-triangles report of the same world")
     p.add_argument("--persistent-mesh-mib", type=int, default=0,
                    help="require a measured cap for retained triangle sources and local SVM tables")
+    p.add_argument("--spatial-mesh-blocks", action="store_true",
+                   help="Use spatial grouping with verified source primitive IDs")
     p.add_argument("--mesh-block-triangles", type=int, default=0,
                    help="Subdivide large post-displacement meshes into bounded triangle buffers")
     p.add_argument("--frame-capacity", type=int, default=0)
@@ -578,6 +590,8 @@ def main():
         p.error("--curve-span-limit requires measured mode and at most 4M spans")
     if opts.diagnostic_max_depth is not None and not 0 <= opts.diagnostic_max_depth <= 1024:
         p.error("expected a diagnostic depth from 0 through 1024")
+    if opts.spatial_mesh_blocks and not opts.mesh_block_triangles:
+        p.error("spatial blocks require a nonzero triangle limit")
     if not 0 <= opts.mesh_block_triangles <= 8_000_000:
         p.error("mesh blocks require at most 8M triangles")
     if bool(opts.mesh_block_triangles) != bool(opts.partition_report):
