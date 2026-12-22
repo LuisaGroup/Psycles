@@ -103,7 +103,7 @@ namespace abi = ::psycles::compiler::cycles_svm;
 [[nodiscard]] UInt evaluation_events(
     const svm_detail::SurfaceShaderBsdfEval &evaluation,
     const svm::ShaderData &shader_data,
-    Expr<luisa::float3> outgoing) noexcept {
+    Expr<luisa::float3> outgoing, const UInt *sides) noexcept {
   const auto has_diffuse = evaluation.spectral_diffuse
                                ? any_nonzero(*evaluation.spectral_diffuse)
                                : nonzero(evaluation.diffuse);
@@ -118,6 +118,13 @@ namespace abi = ::psycles::compiler::cycles_svm;
                    has_diffuse);
   result |= select(0u, static_cast<std::uint32_t>(contract::event_glossy),
                    has_glossy);
+  if (sides) {
+    result |= select(0u, static_cast<std::uint32_t>(contract::event_reflection),
+                     (*sides & closure::label_reflect) != 0u);
+    result |= select(0u, static_cast<std::uint32_t>(contract::event_transmission),
+                     (*sides & closure::label_transmit) != 0u);
+    return result;
+  }
   const auto reflection = dot(shader_data.Ng, outgoing) >= 0.0f;
   result |= select(0u,
                    static_cast<std::uint32_t>(contract::event_reflection),
@@ -828,9 +835,13 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         }
       }
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_eval") {
+        std::optional<UInt> sides;
+        if ((_closure_types & abi::ClosureUsage::bit(closure::type_frame_diffuse)) != 0u) {
+          sides.emplace(0u);
+        }
         const auto evaluation = svm_detail::surface_shader_bsdf_eval(
             _kernel_globals, *_shader_data, outgoing, query.shader_flags,
-            _closure_types);
+            _closure_types, cycles_radiance, sides ? &*sides : nullptr);
         eval_sum = evaluation.sum;
         eval_diffuse = evaluation.diffuse;
         eval_glossy = evaluation.glossy;
@@ -847,7 +858,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     : _spectrum->constant(evaluation.pdf);
           }
         }
-        eval_events = evaluation_events(evaluation, *_shader_data, outgoing);
+        eval_events = evaluation_events(evaluation, *_shader_data, outgoing,
+                                        sides ? &*sides : nullptr);
       };
       auto result = SurfaceEvaluation{
           .f = eval_sum,

@@ -124,12 +124,13 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
 [[nodiscard]] constexpr std::uint32_t emissive_triangle_flags(
     bool smooth,
     std::uint32_t visibility,
-    bool is_shadow_catcher) noexcept {
+    bool is_shadow_catcher,
+    bool has_competing_bsdf_technique = true) noexcept {
     // Triangle lights retain the surface topology flags, then add the
     // sampled-emitter MIS and object-visibility flags at light upload time.
     return cast_shadow |
            (smooth ? smooth_normal : 0u) |
-           use_mis |
+           (has_competing_bsdf_technique ? use_mis : 0u) |
            object_visibility(
                visibility, is_shadow_catcher);
 }
@@ -138,10 +139,11 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
     std::uint32_t shader_index,
     bool smooth,
     std::uint32_t visibility,
-    bool is_shadow_catcher) noexcept {
+    bool is_shadow_catcher,
+    bool has_competing_bsdf_technique = true) noexcept {
     return shader_index |
            emissive_triangle_flags(
-               smooth, visibility, is_shadow_catcher);
+               smooth, visibility, is_shadow_catcher, has_competing_bsdf_technique);
 }
 
 [[nodiscard]] constexpr std::uint32_t background_light_flags(

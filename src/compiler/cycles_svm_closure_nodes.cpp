@@ -293,6 +293,13 @@ class DiffuseBsdfNode final : public BsdfNode {
 public:
   DiffuseBsdfNode() noexcept : BsdfNode{CLOSURE_BSDF_DIFFUSE_ID} {}
 
+  [[nodiscard]] bool shading_frame() const noexcept {
+    const auto it = properties.find("ShadingFrame");
+    if (it == properties.end()) { return false; }
+    const auto *value = std::get_if<bool>(&it->second.value);
+    return value && *value;
+  }
+
   [[nodiscard]] ClosureUsage
   get_surface_closure_usage() const noexcept override {
     auto usage = ClosureUsage::none();
@@ -302,7 +309,8 @@ public:
     if (roughness && std::isfinite(*roughness)) {
       if (*roughness < 1.0e-5f) {
         usage.diffuse_node_mask = ClosureUsage::diffuse_lambertian;
-        usage.surface_closure_mask = ClosureUsage::bit(CLOSURE_BSDF_DIFFUSE_ID);
+        usage.surface_closure_mask = ClosureUsage::bit(
+            shading_frame() ? CLOSURE_BSDF_FRAME_DIFFUSE_ID : CLOSURE_BSDF_DIFFUSE_ID);
       } else {
         usage.diffuse_node_mask = ClosureUsage::diffuse_oren_nayar;
         usage.surface_closure_mask =
@@ -317,6 +325,14 @@ public:
   }
 
   void compile(SVMCompiler &compiler) override {
+    const bool frame = shading_frame();
+    if (frame) {
+      const auto roughness = literal<float>(input("Roughness"), contract::SocketType::floating);
+      if (!roughness || !std::isfinite(*roughness) || *roughness != 0.0f) {
+        compiler.fail("ShadingFrame requires a Lambertian diffuse BSDF");
+        return;
+      }
+    }
     compile_bsdf(
         compiler,
         SVMNodeDiffuseBsdfData{.color = compiler.input_float3("Color"),
@@ -324,7 +340,8 @@ public:
                                    compiler.input_float("Roughness"),
                                .normal_offset =
                                    compiler.input_link("Normal"),
-                               ._pad = {0u, 0u, 0u}});
+                               .shading_frame = static_cast<uint8_t>(frame),
+                               ._pad = {0u, 0u}});
   }
 };
 

@@ -84,6 +84,9 @@ void load_settings(Import &job) {
         s.samples = std::uint32_t(n);
     }
     s.max_depth = count(job.integrator.params,"maxdepth",5u,true);
+    if (s.integrator=="path" || s.integrator=="volpath") {
+        job.regularize=job.integrator.params.flag("regularize",false);
+    }
     if (s.filter != "gaussian" && s.filter != "box") {
         job.fail("unsupported PBRT pixel filter " + s.filter);
     }

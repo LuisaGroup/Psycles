@@ -95,6 +95,10 @@ void chart(const fs::path &directory, const std::string &chart_name) {
         for (const auto &node:material.shader.nodes()) {
             check(node.type!=node_type::principled_bsdf,"unexpected Principled fallback");
             stochastic |= node.type==node_type::white_noise_texture;
+            if (node.type==node_type::diffuse_bsdf) {
+                check(std::get<bool>(node.properties.at("ShadingFrame").value),
+                      "PBRT Lambertian lacks shading-frame support");
+            }
             if (node.type==node_type::attribute && node.properties.contains("Attribute")) {
                 fallback_link |= std::get<std::string>(node.properties.at("Attribute").value)=="surface_dpdu_fallback";
             }
@@ -255,6 +259,66 @@ void chart(const fs::path &directory, const std::string &chart_name) {
 }
 
 
+void sampled_emitter_visibility() {
+    static_assert(!sampled_emission_only(~0u) && instance_ray_visibility(~0u)==all_ray_visibility);
+    static_assert(!sampled_emission_only(0xffu) && instance_ray_visibility(0xffu)==0xffu);
+    static_assert(!sampled_emission_only(all_ray_visibility));
+    static_assert(instance_ray_visibility(all_ray_visibility)==all_ray_visibility);
+    static_assert(!sampled_emission_only(0u) && instance_ray_visibility(0u)==0u);
+    static_assert(instance_ray_visibility(sampled_emission_only_visibility)==0u);
+
+    const auto path=fs::temp_directory_path()/("psycles-emitter-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".pbrt");
+    struct Cleanup {
+        fs::path file;
+        ~Cleanup() { std::error_code ec; fs::remove(file,ec); }
+    } cleanup{path};
+    // Share a single material and light declaration across six shapes. Only
+    // literal zero and a named zero FloatConstantTexture are sampling-only.
+    {
+        std::ofstream f(path);
+        f<<R"(WorldBegin
+Texture "zero" "float" "constant" "float value" [0]
+Texture "folded" "float" "mix" "float tex1" [0] "float tex2" [0] "float amount" [.5]
+Texture "spatial" "float" "checkerboard" "float tex1" [0] "float tex2" [1]
+MakeNamedMaterial "shared" "string type" "diffuse" "rgb reflectance" [.2 .2 .2]
+NamedMaterial "shared"
+AttributeBegin
+AreaLightSource "diffuse" "rgb L" [1 1 1]
+)";
+        const auto card=[&](int x,const char *alpha) {
+            f<<"AttributeBegin\nTranslate "<<x<<" 0 0\n"
+                R"(Shape "trianglemesh" "point3 P" [0 0 1 1 0 1 0 1 1] "integer indices" [0 1 2] )"
+             <<alpha<<"\nAttributeEnd\n";
+        };
+        card(0,R"("float alpha" 0)");
+        card(1,R"("texture alpha" "zero")");
+        card(2,R"("float alpha" 1)");
+        card(3,R"("texture alpha" "folded")");
+        card(4,R"("texture alpha" "spatial")");
+        card(5,R"("float alpha" .5)");
+        f<<"AttributeEnd\n";
+        card(6,R"("float alpha" 0)");
+        card(7,R"("texture alpha" "zero")");
+    }
+    PbrtSceneSession session;
+    const auto r=session.load_pbrt_file(path);
+    if (!r.ok) { for (const auto &s:r.diagnostics) { std::cerr<<s<<'\n'; } }
+    check(r.ok && r.assets_ok && r.built,"area emitter fixture failed to load");
+    const auto &scene=session.snapshot();
+    std::set<int> seen;
+    for (const auto &[id,instance]:scene.instances) {
+        const int x=int(std::round(instance.transform.elements[12]));
+        check(x>=0 && x<=7 && seen.insert(x).second,"unexpected area emitter instance");
+        check(sampled_emission_only(instance.visibility_mask)==(x<2),
+              "emitter visibility leaked across shape bindings at "+std::to_string(x));
+        const auto &mesh=scene.geometries.at(instance.geometry);
+        check(mesh.material_slots.size()==1 && mesh.triangles.size()==1,"lost emitter shape");
+    }
+    check(seen.size()==8,"emitter fixture dropped a binding");
+    std::cout<<"sampling-only emitter visibility and shared bindings verified\n";
+}
+
 double declaration_peak_mib() {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS p{};
@@ -395,6 +459,112 @@ void declarations(const fs::path &input,const fs::path &output={}) {
     }
 }
 
+// A Lambertian tagged by the PBRT frontend changes the post-setup closure,
+// while the SVM opcode stream and ordinary Cycles diffuse remain compatible.
+void diffuse_frames() {
+    const ShaderCompiler frontend{make_core_node_registry()};
+    const auto compile=[&](const ShaderGraph &graph) {
+        const auto shader=frontend.compile(graph);
+        check(shader.ok(),"diffuse graph validation");
+        AttributeIDMap attributes;
+        ImageIDMap images;
+        return compile_shader(*shader.program,attributes,images,ShaderCompileContext{.background=false});
+    };
+    ShaderGraph graph;
+    const auto a=graph.add_node(node_type::diffuse_bsdf);
+    graph.set_root(ShaderDomain::surface,OutputRef{a,"Closure"});
+    const auto plain=compile(graph);
+    const auto legacy=ClosureUsage::bit(CLOSURE_BSDF_DIFFUSE_ID);
+    const auto shading=ClosureUsage::bit(CLOSURE_BSDF_FRAME_DIFFUSE_ID);
+    check(plain.valid && plain.metadata.surface_closure_usage.surface_closure_mask==legacy,
+          "diffuse default must retain Cycles hemisphere");
+    check(graph.set_property(a,"ShadingFrame",SocketValue::boolean(false)),"cannot disable shading frame");
+    const auto disabled=compile(graph);
+    check(disabled.valid && disabled.words==plain.words,"default diffuse SVM stream changed");
+    check(graph.set_property(a,"ShadingFrame",SocketValue::boolean(true)),"cannot enable shading frame");
+    const auto frame=compile(graph);
+    const auto &usage=frame.metadata.surface_closure_usage;
+    check(frame.valid && usage.svm_bsdf_node_mask==legacy && usage.surface_closure_mask==shading &&
+          frame.words.size()==plain.words.size(),"frame closure masks or instruction size");
+    unsigned changed{};
+    for (std::size_t i=0;i<plain.words.size();++i) {
+        const auto delta=plain.words[i]^frame.words[i];
+        if (delta) { ++changed;check(delta==0x100u,"frame bit escaped its allocated byte"); }
+    }
+    check(changed==1,"missing shading-frame payload");
+    auto rough=graph;
+    check(rough.set_input(a,"Roughness",SocketValue::floating(.1f)),"cannot set roughness");
+    check(!compile(rough).valid,"unimplemented rough Lambertian must not use frame tag");
+
+    const auto b=graph.add_node(node_type::diffuse_bsdf);
+    const auto add=graph.add_node(node_type::add_closure);
+    check(graph.connect({a,"Closure"},add,"A") && graph.connect({b,"Closure"},add,"B"),
+          "cannot create diffuse closure mixture");
+    graph.set_root(ShaderDomain::surface,OutputRef{add,"Closure"});
+    const auto both=compile(graph);
+    check(both.valid && both.metadata.surface_closure_usage.surface_closure_mask==(shading|legacy) &&
+          both.metadata.surface_num_closures>=2,
+          "differently supported diffuse lobes were folded together");
+}
+
+void regularization() {
+    const auto path=fs::temp_directory_path()/("psycles-regularize-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".pbrt");
+    struct Cleanup {
+        fs::path file;
+        ~Cleanup() { std::error_code ec; fs::remove(file,ec); }
+    } cleanup{path};
+    const ShaderCompiler compiler{make_core_node_registry()};
+    for (int mode=0;mode!=4;++mode) {
+        std::ofstream src(path);
+        if (mode) {
+            src<<"Integrator \""<<(mode==3 ? "path":"volpath")
+               <<"\" \"bool regularize\" "<<(mode==1 ? "false":"true")<<"\n";
+        }
+        src<<R"(WorldBegin
+Material "dielectric" "float roughness" .01
+Shape "sphere"
+Translate 3 0 0
+Material "coatedconductor" "float interface.roughness" .2
+Shape "sphere"
+Translate 3 0 0
+Material "thindielectric"
+Shape "sphere"
+)";
+        src.close();
+        PbrtSceneSession session;
+        const auto r=session.load_pbrt_file(path);
+        check(r.ok && r.built && r.assets_ok,"regularized input failed");
+        check(std::ranges::none_of(r.approximations,[](const auto &s) {
+            return s.find("integrator option regularize")!=std::string::npos;
+        }),"regularize was not consumed");
+        unsigned hits=0;
+        for (const auto &[id,material]:session.snapshot().materials) {
+            const auto result=compiler.compile(material.shader);
+            check(result.ok(),"regularization graph failed");
+            AttributeIDMap attributes;
+            ImageIDMap images;
+            const auto image=compile_shader(*result.program,attributes,images,ShaderCompileContext{});
+            check(image.valid,"regularization SVM failed");
+            constexpr auto width=sizeof(SVMNodeScatteringBsdfData)/sizeof(std::uint32_t);
+            constexpr auto h=sizeof(SVMNodeClosureBsdf)/sizeof(std::uint32_t);
+            for (std::size_t i=0;i+1+h+width<=image.words.size();++i) {
+                if (image.words[i]!=NODE_CLOSURE_BSDF) { continue; }
+                const auto type=image.words[i+1];
+                const bool ggx=type==CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID ||
+                               type==CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID;
+                if (!ggx && type!=CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID) { continue; }
+                SVMNodeScatteringBsdfData payload{};
+                std::memcpy(&payload,image.words.data()+i+1+h,sizeof(payload));
+                check(payload.regularize==static_cast<unsigned>(ggx && mode>=2),
+                      "incorrect scattering regularization flag");
+                ++hits;
+            }
+        }
+        check(hits==3u,"regularization did not reach all three interfaces");
+    }
+}
+
 void invalid_inputs() {
     const auto path=fs::temp_directory_path()/("psycles-material-"+
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".pbrt");
@@ -436,12 +606,15 @@ int main(int argc,char **argv) {
             return 0;
         }
         check(argc>=2 && argc<=4,"supply PBRT fixtures and optionally generated charts and angular charts");
+        sampled_emitter_visibility();
         for (const char *name:{"uniform","mixture","spectra","diffusion","fiber","frames","boundary"}) { chart(argv[1],name); }
         if (argc>=3) {
             chart(argv[2],"normalmaps");
             if (fs::exists(fs::path(argv[2])/"measured.pbrt")) { chart(argv[2],"measured"); }
         }
         if (argc==4) { chart(argv[3],"angular"); }
+        diffuse_frames();
+        regularization();
         invalid_inputs();
         return 0;
     } catch (const std::exception &e) {

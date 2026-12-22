@@ -6,6 +6,7 @@
 #include <psycles/compiler/scattering_options.h>
 #include <psycles/contract/beam_diffusion.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/luisa/cycles_path_state.h>
 #include <psycles/sampling/surface_scattering.h>
 #include <psycles/sampling/layered_surface.h>
 #include <psycles/sampling/fiber_scattering.h>
@@ -61,14 +62,15 @@ static_assert(tag::type_scattering_fiber==CLOSURE_BSDF_SCATTERING_FIBER_ID);
 static_assert(tag::type_scattering_diffuse_transmission==CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID);
 
 void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
-                     Expr<luisa::float3> weight,Expr<float> mix,ShaderData &sd) noexcept {
+                     Expr<luisa::float3> weight,Expr<float> mix,ShaderData &sd,
+                     Expr<unsigned> path_flags) noexcept {
     auto read3=[&]() {
         const auto x=cursor.word(),y=cursor.word(),z=cursor.word();
         return stack_load_input_float3(stack,x,y,z);
     };
     auto read=[&](){return stack_load_input_float(stack,cursor.word());};
     const Float3 primary=read3(),secondary=read3(),albedo=read3();
-    const Float alpha_u=read(),alpha_v=read(),base_u=read(),base_v=read();
+    Float alpha_u=read(),alpha_v=read(),base_u=read(),base_v=read();
     const Float ior=read(),thickness=read(),phase_g=read(),tilt=read();
     const auto depth=cursor.word(),samples=cursor.word(),optical=cursor.word(),packed=cursor.word();
     if (!sd.closure) { return; }
@@ -88,6 +90,22 @@ void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
         const Float e=select(1.f,ior,ior>0.f);
         const Float eta=select(e,1.f/e,glass&back);
         const Bool from_reflectance=cursor.byte(packed,2u)!=0u;
+        // Apply the integrator's optional regularization to the resolved
+        // GGX axes before deciding whether this closure is delta. Evaluation,
+        // sampling and PDFs all consume the same, once-adjusted values.
+        const Bool regularize=(cursor.byte(packed,3u)!=0u) &
+            ((path_flags & cycles_path_state::flag_uncorrelated_footprint)!=0u);
+        const auto adjusted=[](Float a) {
+            return select(a,clamp(2.f*a,.1f,.3f),a<.3f);
+        };
+        $if(regularize) {
+            alpha_u=adjusted(alpha_u);
+            alpha_v=adjusted(alpha_v);
+            $if(type==tag::type_scattering_coated_conductor) {
+                base_u=adjusted(base_u);
+                base_v=adjusted(base_v);
+            };
+        };
         pool.set_type(a.index,type);
         pool.set_normal(a.index,n);
         pool.set_scattering(a.index,{t,alpha_u,alpha_v,eta,tilt,primary,secondary,

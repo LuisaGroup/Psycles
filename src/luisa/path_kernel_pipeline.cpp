@@ -797,16 +797,16 @@ DirectLightTransportState emit_direct_light_nee(
                   direct_light.pdf,
                   sample.mis_pdf(evaluation.pdf,
                                  evaluation.spectral_lane_pdf));
+          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
           if (direct_light_trace != nullptr) {
             direct_light_trace->record_evaluation(
                 bounce, {.distance = direct_light.distance,
                          .bsdf_pdf = evaluation.pdf,
-                         .mis_weight = cycles_mis_weight,
+                         .mis_weight = mis_weight,
                          .bsdf = evaluation.f,
                          .diffuse = evaluation.diffuse_f,
                          .glossy = evaluation.glossy_f});
           }
-          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
           if (config.scene->needs_shadow_mis()) {
             // Ordinary cutouts and volume boundaries retain MIS. Delay it
             // until we know whether this connection has a forward proposal.

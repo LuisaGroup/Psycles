@@ -76,7 +76,8 @@ void surface_shader_prepare_closures(
     luisa::compute::Expr<luisa::float3> wo,
     luisa::compute::Expr<std::uint32_t> light_shader_flags,
     ClosureTypeMask closure_types = all_closure_types,
-    BsdfTransport transport = cycles_radiance) noexcept;
+    BsdfTransport transport = cycles_radiance,
+    luisa::compute::UInt *contributing_sides = nullptr) noexcept;
 
 [[nodiscard]] SurfaceShaderClosurePick surface_shader_bsdf_bssrdf_pick(
     const ShaderData &shader_data,

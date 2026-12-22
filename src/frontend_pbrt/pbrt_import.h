@@ -179,6 +179,7 @@ struct Import {
     std::vector<std::pair<char,State>> stack;
     std::string object;
     bool world{};
+    bool regularize{};
     std::uint64_t next_geometry{1u};
     std::optional<GeometryId> last_curves;
     std::string last_curve_object;

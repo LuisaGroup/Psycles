@@ -165,7 +165,8 @@ surface_shader_exclude(Expr<std::uint32_t> type,
     Expr<float> sum_pdf_roughness_squared,
     ClosureTypeMask closure_types, BsdfTransport transport,
     Expr<bool> selected_atom,
-    std::optional<SampledSpectrum> initial_lane_pdf = std::nullopt) noexcept {
+    std::optional<SampledSpectrum> initial_lane_pdf = std::nullopt,
+    UInt *contributing_sides = nullptr) noexcept {
   const auto &pool = *shader_data.closure;
   Float accumulated_pdf = sum_pdf;
   Float accumulated_sample_weight = sum_sample_weight;
@@ -181,6 +182,21 @@ surface_shader_exclude(Expr<std::uint32_t> type,
   const auto eval_slot = [&](Expr<std::uint32_t> index) noexcept {
     const auto common = pool.common(index);
     const auto eligible = eligible_closure(common.type, transport.domain);
+    const auto add = [&](const auto &value) {
+      bsdf_eval_accum(result, common, wo, value);
+      if (contributing_sides) {
+        // Keep the classification of every nonzero term in a mixture. A
+        // shading-frame Lambertian always reflects, even when wo crosses Ng.
+        const Bool reflected = (common.type == closure::type_frame_diffuse) |
+                               (dot(shader_data.Ng, wo) >= 0.f);
+        const auto side = select(closure::label_transmit, closure::label_reflect, reflected);
+        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, SampledSpectrum>) {
+          *contributing_sides |= select(0u, side, any_nonzero(value));
+        } else {
+          *contributing_sides |= select(0u, side, any(value != make_float3(0.f)));
+        }
+      }
+    };
     $if(eligible & ((!has_skip) | (index != skip_index))) {
       // A delta sample lives on the joint (closure, discrete branch)
       // space. Count every pick weight, but never add solid angle densities
@@ -195,10 +211,8 @@ surface_shader_exclude(Expr<std::uint32_t> type,
               kernel_globals, shader_data, index, wo, spec, swl, closure_types, transport);
           $if(evaluation.pdf != 0.0f) {
             $if(!surface_shader_exclude(common.type, light_shader_flags)) {
-              bsdf_eval_accum(
-                  result, common, wo,
-                  evaluation.value *
-                      closure_spectral_weight(pool, index, common, spec, swl));
+              add(evaluation.value *
+                  closure_spectral_weight(pool, index, common, spec, swl));
             };
             const auto weighted_pdf = evaluation.pdf * common.sample_weight;
             accumulated_pdf += weighted_pdf;
@@ -216,8 +230,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
               bsdf_eval(kernel_globals, shader_data, index, wo, closure_types, transport);
           $if(evaluation.pdf != 0.0f) {
             $if(!surface_shader_exclude(common.type, light_shader_flags)) {
-              bsdf_eval_accum(result, common, wo,
-                              evaluation.value * common.weight);
+              add(evaluation.value * common.weight);
             };
             const auto weighted_pdf = evaluation.pdf * common.sample_weight;
             accumulated_pdf += weighted_pdf;
@@ -298,7 +311,8 @@ SurfaceShaderBsdfEval
 surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
                          ShaderData &shader_data, Expr<luisa::float3> wo,
                          Expr<std::uint32_t> light_shader_flags,
-                         ClosureTypeMask closure_types, BsdfTransport transport) noexcept {
+                         ClosureTypeMask closure_types, BsdfTransport transport,
+                         UInt *contributing_sides) noexcept {
   const bool spectral = shader_data.spectral_active();
   const std::uint32_t spectral_dim =
       spectral ? shader_data.spectrum->dimension() : 0u;
@@ -306,7 +320,7 @@ surface_shader_bsdf_eval(const KernelGlobals &kernel_globals,
   auto result = surface_shader_bsdf_eval_mis(
       kernel_globals, shader_data, wo, 0u, false, light_shader_flags,
       zero_evaluation(spectral_dim, spectral, lane_pdf), 0.0f, 0.0f, 0.0f,
-      closure_types, transport, false);
+      closure_types, transport, false, std::nullopt, contributing_sides);
   result.pdf =
       select(0.0f, result.pdf, (light_shader_flags & shader_use_mis) != 0u);
   if (result.spectral_lane_pdf.has_value()) {

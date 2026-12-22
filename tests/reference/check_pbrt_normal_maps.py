@@ -62,7 +62,7 @@ def observe(image, column, row, prediction):
                 spatial_se=se, within_tolerance=abs(error) < .001 + 6*se)
 
 
-def check(entry):
+def check(entry, legacy=False):
     cmd = entry["candidate"]["argv"]
     if cmd[cmd.index("--spectrum")+1] != "xyz3" or entry["candidate"]["audit"]["min_spp"] < 64:
         raise ValueError("Expected the XYZ3 control at 64 or more samples")
@@ -92,7 +92,11 @@ def check(entry):
     for name, (n, column, row) in cases.items():
         result = model(unit(n))
         result["reference"] = observe(ref, column, row, result["unmasked_direct"]+result["unmasked_dome"])
-        result["candidate"] = observe(test, column, row, result["masked_direct"]+result["masked_dome"])
+        # PBRT diffuse integrates the entire projected shading hemisphere.
+        # Keep both predictions in the report for historical comparisons.
+        mode = "masked" if legacy else "unmasked"
+        prediction = result[mode + "_direct"] + result[mode + "_dome"]
+        result["candidate"] = observe(test, column, row, prediction)
         print(name, *(f"{result[k]['observed']:.6f}/{result[k]['prediction']:.6f}"
                       for k in ("reference", "candidate")))
         rows[name] = result
@@ -103,11 +107,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--legacy-cycles", action="store_true",
+                        help="Check archived charts from before PBRT shading-frame support")
     args = parser.parse_args()
     data = json.loads(args.manifest.read_text(encoding="utf-8"))
     match, = (r for r in data if r["chart"] == "normalmaps")
-    results = check(match)
+    results = check(match, args.legacy_cycles)
     if args.json:
-        save(args.json, dict(inputs=match["fixture_sha256"], rows=results))
+        save(args.json, dict(legacy=args.legacy_cycles, inputs=match["fixture_sha256"], rows=results))
     if not all(r[k]["within_tolerance"] for r in results.values() for k in ("reference", "candidate")):
         raise SystemExit("Normal map model mismatch")

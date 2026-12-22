@@ -508,7 +508,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     if (!resolved_particle) {
       return reject("Cycles particle table omits an instance object");
     }
-    const auto visibility = cycles_visibility(instance.visibility_mask);
+    const auto visibility = cycles_visibility(contract::instance_ray_visibility(instance.visibility_mask));
     if (!visibility) {
       return reject("Cycles instance visibility leaves the contract domain");
     }

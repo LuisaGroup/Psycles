@@ -165,7 +165,8 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                          .light_object = emitter.cycles_object_index,
                          .light_primitive = emitter.cycles_primitive_index,
                          .shader_flags = emitter.cycles_shader_flags,
-                         .apply_mis = true,
+                         .apply_mis =
+                             (emitter.cycles_shader_flags & cycles_shader_identity::use_mis) != 0u,
                          .constant_light_shader = constant_emission,
                          .distant = false,
                          .valid = true,

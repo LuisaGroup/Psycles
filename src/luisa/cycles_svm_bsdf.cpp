@@ -155,7 +155,11 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
   const auto surface = closure_type::is_reflection_microfacet(common.type) |
                        dielectric_interface(common.type) |
                        (common.type == closure_type::type_thin_glass_transmission);
-  const auto valid = (wi_ns * wi_ng > 0.0f) & (wo_ns * wo_ng > 0.0f);
+  // Shading-frame reflection can cross Ng. The adjoint still converts
+  // between projected areas, with zero weight at either singular measure.
+  const auto valid = select((wi_ns * wi_ng > 0.f) & (wo_ns * wo_ng > 0.f),
+                            (wi_ns * wi_ng != 0.f) & (wo_ns * wo_ng != 0.f),
+                            common.type == closure_type::type_frame_diffuse);
   if constexpr (sampling) {
     // Cycles represents a microfacet atom with the same proxy in value
     // and PDF. Undo it once. Preserve the Fresnel branch probability.
@@ -223,10 +227,13 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
                                         const ShaderData &shader_data,
                                         const ShaderClosureCommon &closure,
                                         Expr<luisa::float3> direction,
-                                        Expr<bool> is_eval) noexcept {
+                                        Expr<bool> is_eval, ClosureTypeMask types) noexcept {
   Float result = 1.0f;
-  $if((!all(closure.N == shader_data.N)) &
-      (!is_curve(kernel_globals, shader_data))) {
+  Bool adjust = !all(closure.N == shader_data.N) & !is_curve(kernel_globals, shader_data);
+  if (closure_enabled(types, closure_type::type_frame_diffuse)) {
+    adjust &= closure.type != closure_type::type_frame_diffuse;
+  }
+  $if(adjust) {
     const auto cosine_smooth_direction = dot(shader_data.N, direction);
     const auto cosine_smooth_closure = dot(shader_data.N, closure.N);
     const auto cosine_closure_direction = dot(closure.N, direction);
@@ -397,6 +404,12 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
                     .label = closure_type::label_none};
 
   $switch(common.type) {
+    if (closure_enabled(closure_types, closure_type::type_frame_diffuse)) {
+      $case(closure_type::type_frame_diffuse) {
+        assign(result, bsdf_diffuse_sample(common, common.N,
+                                           shader_data.wi, random.xy()));
+      };
+    }
     if (closure_enabled(closure_types, closure_type::type_diffuse)) {
       $case(closure_type::type_diffuse) {
         assign(result, bsdf_diffuse_sample(common, geometric_normal,
@@ -562,7 +575,7 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
       };
     }
     result.value *= bump_shadowing_term(kernel_globals, shader_data, common,
-                                        result.wo, false);
+                                        result.wo, false, closure_types);
   };
   transport_value<false, true>(transport, kernel_globals, shader_data, closure_index,
                                 common, result.wo, result);
@@ -650,11 +663,8 @@ UInt bsdf_label(const KernelGlobals &kernel_globals, const ClosurePool &pool,
   const auto common = pool.common(closure_index);
   UInt result = closure_type::label_none;
   $switch(common.type) {
-    if (closure_enabled(closure_types, closure_type::type_diffuse)) {
-      $case(closure_type::type_diffuse) {
-        result = closure_type::label_reflect | closure_type::label_diffuse;
-      };
-    }
+    closure_cases(closure_types, {closure_type::type_diffuse, closure_type::type_frame_diffuse},
+                  [&] { result = closure_type::label_reflect | closure_type::label_diffuse; });
     if (closure_enabled(closure_types, closure_type::type_bssrdf_burley)) {
       $case(closure_type::type_bssrdf_burley) {
         result = closure_type::label_reflect | closure_type::label_diffuse;
@@ -813,7 +823,7 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
   const auto common = pool.common(closure_index);
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
   Float bump =
-      bump_shadowing_term(kernel_globals, shader_data, common, wo, true);
+      bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
   if (!transport.legacy()) {
     // The reflection terminator must not reject a transmitted direction.
     $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
@@ -823,11 +833,8 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
   $if(closure_type::is_scattering(common.type) & (dot(wo,common.N)<0.f)) { bump=1.f; };
   $if(bump != 0.0f) {
     $switch(common.type) {
-      if (closure_enabled(closure_types, closure_type::type_diffuse)) {
-        $case(closure_type::type_diffuse) {
-          assign(result, bsdf_diffuse_eval(common, shader_data.wi, wo));
-        };
-      }
+      closure_cases(closure_types, {closure_type::type_diffuse, closure_type::type_frame_diffuse},
+                    [&] { assign(result, bsdf_diffuse_eval(common, shader_data.wi, wo)); });
       if (closure_enabled(closure_types, closure_type::type_oren_nayar)) {
         $case(closure_type::type_oren_nayar) {
           assign(result, bsdf_oren_nayar_eval(pool.oren_nayar(closure_index),
@@ -1222,7 +1229,7 @@ BsdfSpectralSample bsdf_sample_spectral(
         };
       }
       result.value *= bump_shadowing_term(kernel_globals, shader_data, common,
-                                          result.wo, false);
+                                          result.wo, false, closure_types);
     };
   };
   transport_value<true, true>(transport, kernel_globals, shader_data, closure_index,
@@ -1243,7 +1250,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
     result.lane_pdf.emplace(spectrum.zero());
   }
   Float bump =
-      bump_shadowing_term(kernel_globals, shader_data, common, wo, true);
+      bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
   if (!transport.legacy()) {
     // The reflection terminator must not reject a transmitted direction.
     $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
