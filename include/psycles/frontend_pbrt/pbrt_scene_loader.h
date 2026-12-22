@@ -23,6 +23,9 @@ struct PbrtLoadOptions {
     // Explicit variant for uncoated rough interfaces. PBRT single scattering
     // stays the reference when this option is absent.
     bool multi_ggx{};
+    // Mark supported interface and receiving meshes by their bound
+    // material model, without changing the shader or triangle stream.
+    bool mark_caustics{};
 };
 
 struct PbrtFilmSettings {

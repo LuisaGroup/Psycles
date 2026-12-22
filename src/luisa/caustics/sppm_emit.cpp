@@ -8,6 +8,9 @@
 #include "../ooc_instance_partition_cache.h"
 #include "../path_camera_footprint.h"
 #include "../path_kernel_area_light.h"
+#include "../path_tracer_environment.h"
+#include <psycles/luisa/background_sampling.h>
+#include "../path_kernel_volume_boundary.h"
 #include "../path_kernel_volume_shadow.h"
 #include "../path_light_links.h"
 #include "../path_tracer_geometry.h"
@@ -254,6 +257,16 @@ struct MediumDomain {
     }
 };
 
+// The BSDF visibility test runs from the receiver towards the light.
+// An explicitly assigned medium is directional, though: an open interface
+// changes the state of subsequent edges, even when neither endpoint itself
+// is a boundary. Keep the actual forward segment and its starting medium.
+struct PhotonMediumEdge {
+    VolumeStack stack;
+    Var<luisa::compute::Ray> ray{};
+    explicit PhotonMediumEdge(std::size_t n) noexcept : stack{n} { stack.clear(); }
+};
+
 struct PhotonAttempt {
     UInt vt{vt_invalid_page};
     UInt geometry{ooc_invalid_geometry};
@@ -294,6 +307,81 @@ struct IncidentLight {
         s.factor = l.evaluation_factor / l.conditional_pdf;
     };
     return s;
+}
+
+// Uniform object selection prevents dense tessellation of a second interface
+// from starving a large, simple first interface. Mix conditional area and
+// uniform triangle sampling: even triangles lost to float CDF rounding retain
+// strictly positive mass. The Jacobian below uses the actual world area.
+struct CasterChoice {
+    UInt index;
+    Float inverse_probability;
+};
+
+[[nodiscard]] CasterChoice choose_world_caster(
+    const LuisaSceneData &scene, PhotonSampler &random) noexcept {
+    const auto n = scene.caustics_caster_object_count;
+    const auto obj = (*scene.caustics_caster_objects)->read(random.index(n));
+    const auto base = obj.tri_offset;
+    const auto size = obj.tri_count;
+    const auto &tris = *scene.caustics_caster_triangles;
+    const auto coin = random.bits();
+    const auto target = random.pair().x;
+    UInt i = random.index(size);
+    $if((coin & 1u) != 0u) {
+        UInt lo = 0u;
+        UInt hi = size - 1u;
+        $while(lo < hi) {
+            const auto mid = lo + ((hi - lo) >> 1u);
+            const auto end = tris->read(base + mid).cdf;
+            $if(end <= target) { lo = mid + 1u; }
+            $else { hi = mid; };
+        };
+        i = lo;
+    };
+    Float prev = 0.0f;
+    $if(i > 0u) { prev = tris->read(base + i - 1u).cdf; };
+    const auto interval = max(0.0f, tris->read(base + i).cdf - prev);
+    return {base + i, (2.0f * float(n)) / (interval + 1.0f / size.cast<float>())};
+}
+
+[[nodiscard]] IncidentLight sample_world(
+    const PathKernelConfig &path, PhotonSampler &random) noexcept {
+    const auto &map = *path.background_sampling;
+    const auto &frame = *path.scene->background_equal_area_frame;
+    const auto size = path.scene->background_map_width;
+    const auto uniform = (random.bits() & 63u) == 0u;
+    const auto xi = random.pair();
+    const auto draw = background_sampling::sample_equal_area(
+        map.conditional, map.marginal, size, frame, xi);
+    // A small uniform mixture supplies support at seams and on very dim
+    // texels where the exclusive float CDF can have coincident endpoints.
+    IncidentLight light;
+    light.wi = draw.direction;
+    Float map_pdf = draw.pdf;
+    $if(uniform) {
+        light.wi = background_sampling::sample_uniform_sphere(xi);
+        map_pdf = background_sampling::equal_area_pdf(
+            map.conditional, map.marginal, size, frame, light.wi);
+    };
+    light.factor = 64.0f / (63.0f * map_pdf + background_sampling::uniform_sphere_pdf);
+    return light;
+}
+
+[[nodiscard]] SampledSpectrum world_radiance(
+    const PathKernelConfig &path, const CausticsSpectralContext &ctx,
+    const Var<RenderKernelParameters> &parameters, Float3 p, Float3 wi,
+    UInt key, PhotonAttempt &attempt) noexcept {
+    const svm::PathState state{0u, svm::path_ray_emission};
+    auto *miss = path.scene->virtual_texture_cache ? &attempt.vt : nullptr;
+    if (ctx.swl) {
+        return evaluate_environment_emission_spectral(
+            path.scene, parameters, p, wi, 0.f, 0.5f, state, key,
+            CyclesSvmBackgroundEvaluation::light, *path.spectrum, *ctx.swl, miss);
+    }
+    return SampledSpectrum::from_vec3(evaluate_environment_emission(
+        path.scene, parameters, p, wi, 0.f, 0.5f, state, key,
+        CyclesSvmBackgroundEvaluation::light, miss));
 }
 
 // Keep light factors and the photon record in wavelength evaluation order.
@@ -340,13 +428,19 @@ struct IncidentLight {
                 Usage::bit(cc::type_microfacet_beckmann_refraction) |
                 Usage::bit(cc::type_microfacet_beckmann_glass) |
                 Usage::bit(cc::type_thin_glass_transmission) |
-                                   Usage::bit(cc::type_transparent);
+                Usage::bit(cc::type_scattering_dielectric) |
+                Usage::bit(cc::type_scattering_thin_dielectric) |
+                Usage::bit(cc::type_scattering_conductor) |
+                Usage::bit(cc::type_transparent);
             $if(pool.count() > 0u) {
                 const auto pick = bsdf::surface_shader_bsdf_bssrdf_pick(
                     sd, xi, photon_importance.domain);
                 const auto type = pool.closure_type(pick.index);
                 const auto eligible = cc::is_glass_microfacet(type) |
                     cc::is_refraction_microfacet(type) | cc::is_reflection_microfacet(type) |
+                    (type == cc::type_scattering_dielectric) |
+                    (type == cc::type_scattering_thin_dielectric) |
+                    (type == cc::type_scattering_conductor) |
                     (type == cc::type_thin_glass_transmission) | (type == cc::type_transparent);
                 $if(eligible & (pool.closure_sample_weight(pick.index) > 0.f)) {
                     const auto sample = bsdf::surface_shader_bsdf_sample_closure(
@@ -378,7 +472,7 @@ struct IncidentLight {
     const CausticsSpectralContext &ctx, Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, UInt inst, UInt prim,
     UInt part_gid, Float3 from, Float3 dir, Float distance, Bool in_medium,
-    PhotonAttempt &attempt) noexcept {
+    PhotonAttempt &attempt, PhotonMediumEdge *forward) noexcept {
     auto weight = SampledSpectrum::one(ctx.spec_dim);
     // One exit path for opaque blockers, VT/OOC replay and extinguished edges.
     $for(once, 1u) {
@@ -455,9 +549,10 @@ struct IncidentLight {
         if (path.volume_state) {
             UInt2 medium = make_uint2(0u);
             const auto transfer = photon_volume_transmittance(
-                path, task, parameters, ray, select(inst, ~0u, in_medium | is_part),
+                path, task, parameters, forward ? forward->ray : ray,
+                select(inst, ~0u, in_medium | is_part),
                 select(prim, ~0u, in_medium | is_part), i,
-                path.sppm.volume ? &medium : nullptr);
+                path.sppm.volume ? &medium : nullptr, forward ? &forward->stack : nullptr);
             if (path.sppm.volume) {
                 $if(in_medium) {
                     attempt.medium = medium;
@@ -1017,12 +1112,24 @@ void CausticPhotonMap::compile_emitter(
         Bool has_guiding_block = false;
         Bool valid = false;
 
-        $if((ris_candidates <= 1u) & !use_guiding) {
-            task.light_index = lights.read(random.index(light_count));
-            l = _scene->light_buffer->read(task.light_index);
-            task.light_cycles_object = l.cycles_object_index;
-            task.light_shader_flags = l.cycles_shader_flags;
-            const auto t = (*_scene->caustics_caster_triangles)->read(random.index(triangle_count));
+        const auto emit_single = [&]() noexcept {
+            UInt tri = 0u;
+            Float inv_tri_pdf = float(triangle_count);
+            if (_settings.environment_only) {
+                task.light_index = ~0u;
+                task.light_cycles_object = _scene->cycles_background_object_index;
+                task.light_shader_flags = _scene->cycles_background_shader_flags;
+                const auto selected = choose_world_caster(*_scene, random);
+                tri = selected.index;
+                inv_tri_pdf = selected.inverse_probability;
+            } else {
+                task.light_index = lights.read(random.index(light_count));
+                l = _scene->light_buffer->read(task.light_index);
+                task.light_cycles_object = l.cycles_object_index;
+                task.light_shader_flags = l.cycles_shader_flags;
+                tri = random.index(triangle_count);
+            }
+            const auto t = (*_scene->caustics_caster_triangles)->read(tri);
             caster.hit = true;
             caster.cycles_object = t.cycles_object_index;
             caster.inst = t.instance_id;
@@ -1034,14 +1141,15 @@ void CausticPhotonMap::compile_emitter(
             const auto uv = random.pair();
             caster.bary = make_float2(uv.y, 1.f - uv.y) * sqrt(uv.x);
             p = v.v0 + caster.bary.x * a + caster.bary.y * b;
-            light = sample_incident(l, p, random.pair());
+            light = _settings.environment_only
+                ? sample_world(path, random)
+                : sample_incident(l, p, random.pair());
             ng = cross(a, b);
-            // Uniform triangle selection followed by a uniform area sample.
             area_cos = 0.5f * abs(dot(ng, light.wi));
-            ris_geom_weight = light.factor * area_cos * float(triangle_count) * light_count.cast<float>();
+            ris_geom_weight = light.factor * area_cos * inv_tri_pdf * light_count.cast<float>();
             valid = (area_cos > 0.f) & (light.factor > 0.f);
-        }
-        $else {
+        };
+        const auto emit_ris = [&]() noexcept {
             // Advance baseline proposal dimensions identically regardless of M
             // or guiding rejection so scattering dimensions stay clean.
             random.dimension += 8u;
@@ -1219,6 +1327,12 @@ void CausticPhotonMap::compile_emitter(
                 valid = (area_cos > 0.f) & (light.factor > 0.f) & (ris_geom_weight > 0.f);
             };
         };
+        if (_settings.environment_only) {
+            emit_single();
+        } else {
+            $if((ris_candidates <= 1u) & !use_guiding) { emit_single(); }
+            $else { emit_ris(); };
+        }
         $if(valid) {
             // Sampling a point on each possible first interface must not also
             // start a path on an interface behind it. Include shadow-only
@@ -1230,7 +1344,10 @@ void CausticPhotonMap::compile_emitter(
                                         task.light_cycles_object, attempt.geometry);
             valid &= !previous.hit & !attempt.missed();
 
-            auto power = emitted_radiance(path, ctx, l) * ris_geom_weight;
+            const auto emission = _settings.environment_only
+                ? world_radiance(path, ctx, parameters, p, light.wi, random.key, attempt)
+                : emitted_radiance(path, ctx, l);
+            auto power = emission * ris_geom_weight;
             Float3 from = start;
             Float3 dir = light.wi;
             Float distance = light.distance;
@@ -1250,6 +1367,19 @@ void CausticPhotonMap::compile_emitter(
             Float3 track_direction = make_float3(0.f);
             auto track_power = SampledSpectrum::zero(ctx.spec_dim);
             UInt4 track_depth = make_uint4(0u);
+            std::optional<PhotonMediumEdge> forward;
+            std::optional<VolumeStack> saved_medium;
+            if (path.volume_state && _scene->volume_metadata.outgoing_medium) {
+                forward.emplace(path.volume_stack_size);
+                if (_volume_records) { saved_medium.emplace(path.volume_stack_size); }
+                // Infinite lights have no finite origin. Begin in vacuum
+                // upstream of every bounded interface. Avoid subtracting a
+                // renderer ray maximum from the scene position.
+                const auto span = max(abs(start - make_float3(media.lo)),
+                                      abs(start - make_float3(media.hi)));
+                const auto reach = min(distance, length(span) * 2.f + 1.f);
+                forward->ray = make_ray(start + reach * dir, -dir, 0.f, reach);
+            }
             UInt track_inst = caster.inst;
             UInt track_prim = caster.prim;
             UInt caster_part_gid = ooc_part_invalid_id;
@@ -1267,6 +1397,10 @@ void CausticPhotonMap::compile_emitter(
                         dir = -track_direction;
                         distance = length(track_origin - track_point);
                         power = track_power * track_sum;
+                        if (forward) {
+                            forward->stack.copy_from(*saved_medium);
+                            forward->ray = make_ray(track_origin, track_direction, 0.f, distance);
+                        }
                         caster.inst = track_inst;
                         caster.prim = track_prim;
                         caster_part_gid = ooc_part_invalid_id;
@@ -1282,7 +1416,8 @@ void CausticPhotonMap::compile_emitter(
                 $while(valid & !attempt.missed()) {
                     const auto transfer = visibility_segment(
                         path, shadow, ctx, task, parameters, caster.inst, caster.prim,
-                        caster_part_gid, from, dir, distance, connection, attempt);
+                        caster_part_gid, from, dir, distance, connection, attempt,
+                        forward ? &*forward : nullptr);
                     power *= transfer;
                     $if(attempt.missed() | !any_nonzero(power)) { $break; };
                     $if(connection | at_receiver) {
@@ -1303,7 +1438,7 @@ void CausticPhotonMap::compile_emitter(
                                     _cell_counts},
                                 bucket,
                                 _scene->device.compute_warp_size());
-                            photon.incoming_flags = make_float4(-wo, l.cycles_shader_flags.bitcast<float>());
+                            photon.incoming_flags = make_float4(-wo, task.light_shader_flags.bitcast<float>());
                             photon.normal_pad = make_float4(rnormal, 0.f);
                             photon.flux = power.chunk_at(0u);
                             photon.path = depth;
@@ -1365,7 +1500,7 @@ void CausticPhotonMap::compile_emitter(
                     $else {
                         if (_scene->has_receiver_links) {
                             $if(!attempt.through & excludes_light_path(
-                                    *_scene, l.cycles_object_index, caster.cycles_object, false)) { $break; };
+                                    *_scene, task.light_cycles_object, caster.cycles_object, false)) { $break; };
                         }
                         task.path_depth += 1u;
                         task.transmission_depth += select(0u, 1u, transmission);
@@ -1377,6 +1512,14 @@ void CausticPhotonMap::compile_emitter(
                             (task.glossy_depth > parameters.max_glossy_bounces)) { $break; };
                         attempt.through = true;
                     };
+                    if (forward) {
+                        // Use the actual geometric winding. Reflection and
+                        // refraction can select different outgoing media.
+                        const auto b = make_triangle_volume_boundary_component()->resolve(
+                            _scene, caster.inst, caster.prim, wo);
+                        forward->stack.assign_medium(b.primitive.volume_stack_entry(),
+                                                     b.primitive.has_volume, !b.back_facing);
+                    }
                     incoming = make_ray(origin, wo, 0.f, ray_maximum);
                     const auto target = select(kTargetAnyCausticsCaster, kTargetCausticsVertex, attempt.through);
                     auto vertex = trace(incoming, caster, target,
@@ -1438,6 +1581,7 @@ void CausticPhotonMap::compile_emitter(
                                     track_power = power;
                                     track_depth = make_uint4(task.transmission_depth, task.glossy_depth,
                                                          task.transparent_depth, task.path_visibility);
+                                    if (forward) { saved_medium->copy_from(forward->stack); }
                                     track_inst = caster.inst;
                                     track_prim = caster.prim;
                                 };
@@ -1449,6 +1593,7 @@ void CausticPhotonMap::compile_emitter(
                         (vertex.object_flags & unsigned(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
                     at_receiver = !is_caster;
                     $if(at_receiver & volume) { $break; };
+                    if (forward) { forward->ray = make_ray(origin, wo, 0.f, vertex.t); }
                     caster = vertex;
                     caster_part_gid = vertex_part_gid;
                     const auto rv = partitioned_world_triangle(

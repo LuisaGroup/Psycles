@@ -20,7 +20,7 @@ ShadowTraceEmitter make_resident_shadow_trace(const PathSampleContext &sample,
                                               bool volume) noexcept {
   const auto &config = sample.invocation.config;
   const auto photons = volume && config.photon_map && config.sppm.volume &&
-                       (config.scene->has_caustics_lights ||
+                       (config.sppm.environment_only || config.scene->has_caustics_lights ||
                         config.scene->photon_only_light_count != 0u) &&
                        config.scene->needs_shadow_mis()
       ? config.scene : nullptr;

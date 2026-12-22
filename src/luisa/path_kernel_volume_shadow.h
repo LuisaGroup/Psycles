@@ -7,7 +7,9 @@
 namespace psycles::luisa_backend::detail {
 
 // Visibility of a segment starting at an arbitrary light-side vertex.
-// The caller supplies a point just inside the medium used by the segment.
+// In an explicit outgoing-side medium, the forward light path owns the
+// medium state. Pass it in/out with a forward ray and query the end medium.
+// Closed-stack mode instead queries the origin of the reverse connection.
 struct CausticTaskCall;
 // At a volume photon, identify a common enclosing region independently
 // of the order in which eye and light rays crossed its boundaries.
@@ -16,7 +18,8 @@ struct CausticTaskCall;
     const PathKernelConfig &config, const Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, Var<luisa::compute::Ray> ray,
     UInt source_instance, UInt source_primitive, UInt segment,
-    UInt2 *origin_medium = nullptr) noexcept;
+    UInt2 *medium = nullptr,
+    VolumeStack *forward_stack = nullptr) noexcept;
 
 // Integrate the light segment while the path still owns its incoming volume
 // stack. The surface shader and the shadow queue must never mutate this stack.

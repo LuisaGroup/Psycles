@@ -107,6 +107,9 @@ struct SppmConfig {
     std::uint32_t ris_candidates{0u};
     // Closed-loop caster-block guiding with projective screen-area/frustum prior.
     bool guiding{true};
+    // Use the sampled world instead of marked analytic emitters. This
+    // proposal is independent of the analytic-light RIS block hierarchy.
+    bool environment_only{false};
 
     [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };

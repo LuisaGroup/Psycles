@@ -536,6 +536,7 @@ void parameter_derivatives(TriangleMeshDesc &mesh,bool fallback) {
 
 void Import::build_materials() {
     std::set<MaterialId> oriented,with_fallback;
+    std::set<MaterialId> interfaces,receivers;
     std::set<GeometryId> fallback_meshes;
     for (const auto &[id,mesh]:scene.geometries) {
         if (needs_tangent_fallback(mesh)) {
@@ -548,6 +549,15 @@ void Import::build_materials() {
         MaterialDesc m;
         MaterialBuilder builder(*this,m,cache,with_fallback.contains(id));
         builder.build(binding);
+        if (options.mark_caustics) {
+            const auto &type=materials.at(binding.material).type;
+            if (type=="dielectric" || type=="thindielectric" || type=="conductor") {
+                interfaces.insert(id);
+            } else if (type=="diffuse" || type=="coateddiffuse" ||
+                       type=="coatedconductor" || type=="diffusetransmission") {
+                receivers.insert(id);
+            }
+        }
         if (builder.has_surface_frame()) { oriented.insert(id); }
         scene.materials.emplace(id,std::move(m));
     }
@@ -556,6 +566,23 @@ void Import::build_materials() {
         auto &world=scene.materials[*scene.world_shader];
         if (world.name.empty()) { world.name="world"; }
         MaterialBuilder(*this,world,cache,false).build_camera_medium(camera_medium);
+    }
+    if (options.mark_caustics) {
+        std::size_t caster_count=0,receiver_count=0;
+        for (auto &[id,instance]:scene.instances) {
+            const auto mesh=scene.geometries.find(instance.geometry);
+            if (mesh==scene.geometries.end()) { continue; }
+            const auto &slots=mesh->second.material_slots;
+            // The frontend assigns one material per shape. Do not mark a
+            // mixed interface as wholly specular.
+            if (slots.size()!=1u || !instance.material_overrides.empty()) { continue; }
+            instance.is_caustics_caster=interfaces.contains(slots.front());
+            instance.is_caustics_receiver=receivers.contains(slots.front());
+            caster_count+=instance.is_caustics_caster;
+            receiver_count+=instance.is_caustics_receiver;
+        }
+        result.diagnostics.emplace_back("SPPM triangle placements: interfaces="+
+            std::to_string(caster_count)+" receivers="+std::to_string(receiver_count));
     }
     if (oriented.empty()) { return; }
     for (auto &[id,mesh]:scene.geometries) {

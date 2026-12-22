@@ -61,6 +61,12 @@ class BackgroundEventStageImpl final
         Bool world_visible =
             (scene->world_visibility_mask &
              traversal_ray_visibility) != 0u;
+        // The photon estimate owns only chains starting at a gathered
+        // receiver and continuing through at least one marked interface.
+        // Directly visible worlds and specular camera paths stay with PT.
+        if (config.photon_map && config.sppm.environment_only) {
+            world_visible &= (path_flags & cycles_path_state::flag_caustic_caster_chain) == 0u;
+        }
         if (scene->has_receiver_links) {
             world_visible &= !excludes_light_path(*scene, scene->cycles_background_object_index,
                                                  sample.light_receiver_object, false);

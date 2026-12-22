@@ -554,33 +554,39 @@ DirectLightTransportState emit_direct_light_nee(
         Bool cand_photon_conn = false;
         Float cand_shadow_mis = 1.0f;
         if (allow_caustics && config.photon_map) {
-          $if(direct_light.valid &
-              (direct_light.emitter_kind == static_cast<unsigned>(
-                  sampling::LightDistributionEmitterKind::analytic_light))) {
-            const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
-            const auto marked = (l.flags & light_flag_caustics) != 0u;
-            cand_photon_conn =
-                (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
-            // A light sample from the caster after scattering at the
-            // visible point is also covered by light-side transport.
-        const auto parent = (sample.path_flags &
-                             (cycles_path_state::flag_caustic_receiver_parent |
-                              cycles_path_state::flag_caustic_caster_chain)) != 0u;
+          if (config.sppm.environment_only) {
+            cand_photon_conn = direct_light.valid &
+                (direct_light.emitter_kind == static_cast<unsigned>(
+                    sampling::LightDistributionEmitterKind::environment));
+          } else {
+            $if(direct_light.valid &
+                (direct_light.emitter_kind == static_cast<unsigned>(
+                    sampling::LightDistributionEmitterKind::analytic_light))) {
+              const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
+              cand_photon_conn =
+                  (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
+            };
+          }
+          // A light sample on an interface following a visible point is
+          // covered by the same light-side estimator as a forward escape.
+          $if(cand_photon_conn) {
+            const auto parent = (sample.path_flags &
+                                 (cycles_path_state::flag_caustic_receiver_parent |
+                                  cycles_path_state::flag_caustic_caster_chain)) != 0u;
             const auto flags = lighting.surface.cycles_object_flags
                 ? *lighting.surface.cycles_object_flags
                 : config.scene->cycles_svm->objects->object_flag_buffer
                       ->read(lighting.surface.cycles_object_index);
             const auto caster = (flags & unsigned(
                 compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
-        // Exclude the light-side lobes only. A mixed diffuse layer on
-        // the same caster must retain its ordinary NEE contribution.
-        $if(cand_photon_conn & parent & caster) {
-          direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
-                                       cycles_svm::shader_exclude_transmit;
-          if (lighting.linked) {
-            direct_light.valid &= !lighting.linked->use_delta;
-          }
-        };
+            // Retain diffuse contributions on mixed materials.
+            $if(parent & caster) {
+              direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
+                                           cycles_svm::shader_exclude_transmit;
+              if (lighting.linked) {
+                direct_light.valid &= !lighting.linked->use_delta;
+              }
+            };
           };
           if (out_ris_y == nullptr) {
             cand_transport.photon_connection = cand_photon_conn;

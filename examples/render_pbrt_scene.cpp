@@ -77,6 +77,9 @@ struct Options {
     unsigned seed{}, vt_mib{}, ooc_mib{};
     std::string spectrum{"rgb"}, scheduler;
     bool gbuffer{}, adaptive_capacity{};
+    bool skip_sample_limit{}, sppm_volume{}, sppm_stats{};
+    unsigned photons{};
+    float radius{}, volume_radius{};
     std::optional<unsigned> frame_capacity;
 #ifdef PSYCLES_PBRT_RENDER
     examples::RenderDeviceOptions devices;
@@ -94,6 +97,17 @@ unsigned integer(std::string_view value, bool allow_zero=false) {
     }
     return n;
 }
+#ifdef PSYCLES_PBRT_RENDER
+float positive_radius(std::string_view value) {
+    float r{};
+    const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),r);
+    if (ec!=std::errc{} || end!=value.data()+value.size() || !(r>0.f) || !std::isfinite(r)) {
+        throw std::runtime_error("expected a positive finite photon radius");
+    }
+    return r;
+}
+#endif
+
 Options parse(int argc,char **argv) {
     Options o;
     for (int i=1;i<argc;++i) {
@@ -114,6 +128,8 @@ Options parse(int argc,char **argv) {
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
                          "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib N] [--ooc-mib N]\n"
+                         "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
+                         "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
                          "  [--frame-capacity N] [--adaptive-capacity] [--gbuffer] [--trace X Y SAMPLE PATH.json]\n";
 #endif
             std::exit(0);
@@ -130,6 +146,13 @@ Options parse(int argc,char **argv) {
         else if (arg=="--exr") { o.exr=value(); }
         else if (arg=="--png") { o.png=value(); }
         else if (arg=="--gbuffer") { o.gbuffer=true; }
+        else if (arg=="--sppm-world") { o.load.mark_caustics=true; }
+        else if (arg=="--sppm-photons") { o.photons=integer(value()); }
+        else if (arg=="--sppm-radius") { o.radius=positive_radius(value()); }
+        else if (arg=="--sppm-volume") { o.sppm_volume=true; }
+        else if (arg=="--sppm-volume-radius") { o.volume_radius=positive_radius(value()); }
+        else if (arg=="--sppm-stats") { o.sppm_stats=true; }
+        else if (arg=="--no-sample-limit") { o.skip_sample_limit=true; }
         else if (arg=="--trace") {
             for (auto &n:o.trace_at) { n=integer(value(),true); }
             o.trace=value();
@@ -168,6 +191,15 @@ Options parse(int argc,char **argv) {
     if (o.input.empty()) { throw std::runtime_error("no .pbrt entry supplied"); }
     if (!o.bindings.empty() && o.load.parse_only) { throw std::runtime_error("--bindings requires scene build"); }
     if (!o.trace.empty() && o.inspect) { throw std::runtime_error("--trace requires a render"); }
+    if (!o.load.mark_caustics && (o.sppm_volume || o.sppm_stats || o.photons || o.radius || o.volume_radius)) {
+        throw std::runtime_error("photon options require --sppm-world");
+    }
+    if (o.load.mark_caustics && (!o.radius || !o.trace.empty())) {
+        throw std::runtime_error("--sppm-world requires --sppm-radius R and a complete path render");
+    }
+    if (o.volume_radius && !o.sppm_volume) {
+        throw std::runtime_error("--sppm-volume-radius requires --sppm-volume");
+    }
     std::vector<fs::path> outputs;
     for (const auto &p : {o.report,o.exr,o.png,o.bindings,o.trace}) {
         if (p.empty()) { continue; }
@@ -324,6 +356,13 @@ void report(const Options &o,const PbrtLoadResult &r,const Measurements &m) {
             << ",\"first_triangle\":" << block.first_triangle << ",\"triangles\":" << block.triangles << '}';
     }
     out << ']';
+    out << ",\n \"sensor_limit_disabled\":" << (o.skip_sample_limit ? "true":"false")
+        << ",\"sppm_world\":" << (o.load.mark_caustics ? "true":"false");
+    if (o.load.mark_caustics) {
+        out << ",\"sppm_photons\":" << o.photons << ",\"sppm_radius\":" << o.radius
+            << ",\"sppm_volume\":" << (o.sppm_volume ? "true":"false")
+            << ",\"sppm_volume_radius\":" << (o.volume_radius ? o.volume_radius:o.radius);
+    }
     out << ",\n \"multi_ggx\":" << (o.load.multi_ggx ? "true":"false");
     array("missing",r.missing); array("diagnostics",r.diagnostics); array("approximations",r.approximations);
 #ifdef PSYCLES_PBRT_RENDER
@@ -376,7 +415,12 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     m.x0=x; m.y0=y; m.crop_w=xmax-x; m.crop_h=ymax-y;
     if (!settings.window.width || !settings.window.height) { throw std::runtime_error("crop has no pixels"); }
     settings.seed=o.seed;
-    settings.sample_limit=f.sample_limit;
+    if (!o.skip_sample_limit) { settings.sample_limit=f.sample_limit; }
+    if (o.load.mark_caustics && settings.sample_limit) {
+        throw std::runtime_error(
+            "SPPM cannot mix the progressive estimate with Film maxcomponentvalue. "
+            "Use --no-sample-limit for both PT and SPPM to compare unclamped transport.");
+    }
     if (f.filter=="gaussian") {
         settings.pixel_filter=PixelFilter::edge_subtracted_gaussian;
         settings.filter_width=f.filter_radius;
@@ -391,7 +435,12 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     it.transparent_max_bounces=64u;
     it.film_exposure=f.exposure;
     it.light_sampling_threshold=0.f;
-    it.caustics_method=CausticsMethod::none;
+    it.caustics_method=o.load.mark_caustics ? CausticsMethod::sppm : CausticsMethod::none;
+    if (o.load.mark_caustics) {
+        it.sppm={.photons_per_iteration=o.photons,.initial_radius=o.radius,
+                 .statistics=o.sppm_stats,.volume=o.sppm_volume,.volume_radius=o.volume_radius,
+                 .ris_candidates=1u,.guiding=false,.environment_only=true};
+    }
     it.nee_ris_candidates=1u;
     it.use_light_tree=true;
     if (f.sampler=="independent") { it.sampler.kind=SamplerKind::independent; }
@@ -410,6 +459,12 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     }
     settings.passes={{.kind=PassKind::combined,.name="Combined",.channels=4u},
                      {.kind=PassKind::sample_count,.name="SampleCount",.channels=1u}};
+    if (o.load.mark_caustics) {
+        settings.passes.push_back({.kind=PassKind::sppm_caustic,.name="SPPM",.channels=3u});
+        if (o.sppm_volume) {
+            settings.passes.push_back({.kind=PassKind::sppm_volume_caustic,.name="SPPMVolume",.channels=3u});
+        }
+    }
     if (o.gbuffer) {
         // First accepted surface attributes. Positions and normals use
         // world coordinates. P.A stores fractional surface coverage.
@@ -465,6 +520,9 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         return std::any_of(items.begin(),items.end(),[](const auto &item){return !item.second.motion.empty();});
     };
     const auto motion=animated(scene.instances) || animated(scene.cameras);
+    if (motion && o.load.mark_caustics) {
+        throw std::runtime_error("progressive photon estimates require static transforms");
+    }
     if (motion && trace) { throw std::runtime_error("path trace diagnostics require static transforms"); }
     std::optional<SceneSnapshot> slice;
     if (motion) {
@@ -537,6 +595,17 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     m.min_spp=double(m.spp);
     m.finite=std::all_of(image->pixels.begin(),image->pixels.end(),[](float x){return std::isfinite(x);});
     if (!m.finite) { throw std::runtime_error("nonfinite Combined pass"); }
+    if (o.load.mark_caustics) {
+        for (auto kind:{PassKind::sppm_caustic,PassKind::sppm_volume_caustic}) {
+            if (kind==PassKind::sppm_volume_caustic && !o.sppm_volume) { continue; }
+            const auto *pass=find(kind);
+            if (!pass || pass->channels!=3u || pass->pixels.size()!=std::size_t(m.w)*m.h*3 ||
+                !std::all_of(pass->pixels.begin(),pass->pixels.end(),[](float x){return std::isfinite(x);})) {
+                m.finite=false;
+                throw std::runtime_error("missing or nonfinite SPPM pass");
+            }
+        }
+    }
     if (o.gbuffer) {
         for (auto kind:{PassKind::position,PassKind::geometric_normal,PassKind::normal,PassKind::albedo}) {
             const auto *pass=find(kind);

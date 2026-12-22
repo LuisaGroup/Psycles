@@ -34,6 +34,48 @@ build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/killeroos/killeroo-simple.pbrt
 
 The raster dimensions, pixel window and sample count are explicit here. Film dimensions default to the source when unspecified. Supplying only width or height retains the original aspect ratio within rounding. Bounds are `x0,x1,y0,y1`, with exclusive upper endpoints. The image report includes actual sample bounds, timings, emitted warnings and measured resource statistics. Texture and BLAS cache budgets cannot constrain instance tables, acceleration scratch, the driver or frame buffers. Check their counters in the render log.
 
+## Experimental environment caustics
+
+The PBRT frontend can opt into Psycles' stochastic progressive photon mapping
+with a single static image-based infinite light. The example uses scene-space
+radii and emits a separate batch for each enabled estimator on every iteration.
+
+```sh
+build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/dambreak/dambreak0.pbrt" \
+    --backend vk --scheduler wavefront-staged --spectrum xyz3 --multi-ggx \
+    --width 2048 --spp 64 --seed 17 --no-sample-limit \
+    --sppm-world --sppm-radius 1.2 --sppm-photons 1048576 \
+    --sppm-volume --sppm-volume-radius 2 --sppm-stats \
+    --exr caustics.exr --report caustics.json
+```
+
+For an unclamped PT comparison omit all `--sppm-*` arguments and keep
+`--no-sample-limit`. A progressive estimate cannot obey a per-camera-sample
+Film `maxcomponentvalue` bound. The CLI requires explicit permission to
+disable that bound. The default PT path still honors the film setting.
+
+* Combined includes the caustics estimates. Inspect the linear SPPM and
+  SPPMVolume passes separately. Do not add them to Combined again.
+* The surface radius is required. The volume radius defaults to the surface
+  radius. The default photon count is the number of pixels in the render window.
+  Like other density estimates these passes have finite-radius bias.
+* The light proposal uses the equal-area image distribution with a uniform
+  component. It requires NEE. Constant, portal-restricted and multi-environment
+  worlds are unsupported. Analytic lamps remain in ordinary path tracing.
+  Analytic photon guiding and photon RIS are disabled in this mode.
+* The importer marks single-material triangle placements using dielectric,
+  thin dielectric or conductor as interfaces. Diffuse, diffuse transmission,
+  coated diffuse and coated conductor placements support reflection gathering.
+  Other shapes and shaders continue to use normal path tracing. They are not
+  approximated by a substitute photon shader.
+* Volume gathering requires a participating medium. Infinite-light photons
+  begin in vacuum and carry the medium selected by each crossed interface.
+  Only a specular chain ending at a gathered scattering event contributes to
+  this estimate. Other paths, including subsequent scattering, use PT.
+* Run `python tests/test_pbrt_sppm.py build-pbrt/bin/psycles_render_pbrt_scene`
+  to test a glass slab, an oriented medium, an opaque blocker and matched PT.
+  The test requires NumPy and the Python bindings for OpenImageIO.
+
 ## Supported paths and limits
 
 - `Include` and `Import` resolve filenames relative to the initial scene directory. Scopes, named definitions, object instances, coordinate systems, face winding and material/medium bindings survive construction. The foreign-directory test follows a nested Include, Import, Include and PLY chain. No visibility culling or population cap is applied.

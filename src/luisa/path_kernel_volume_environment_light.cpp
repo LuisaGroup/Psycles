@@ -118,6 +118,10 @@ class EnvironmentVolumeLightProvider final
                 _result.emission_is_constant =
                     _event.bounce.sample.invocation.config.scene
                         ->environment_emission_is_constant;
+                const auto &config = _event.bounce.sample.invocation.config;
+                if (config.photon_map && config.sppm.environment_only && config.sppm.volume) {
+                    _result.caustics = true;
+                }
                 _result.valid = true;
             };
         };
