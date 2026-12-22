@@ -99,6 +99,23 @@ struct BidirSurfaceContext {
     UInt prim_id,
     Float2 bary) noexcept;
 
+// Evaluate Cycles SVM shader at a known world-space hit point (supports triangles and curves).
+void bidir_with_surface_svm_at(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &parameters,
+    Float3 world_p,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    Float3 wi_world,
+    const std::function<void(cycles_svm::ShaderData &,
+                             const cycles_svm::ClosurePool &,
+                             const cycles_svm::TransformState &,
+                             const cycles_svm::TriangleVertices &,
+                             const cycles_svm::TriangleNormals &,
+                             Bool backfacing)> &callback) noexcept;
+
 // Evaluate Cycles SVM shader at a surface hit and pass populated ShaderData & ClosurePool to callback.
 void bidir_with_surface_svm(
     const std::shared_ptr<LuisaSceneData> &scene,

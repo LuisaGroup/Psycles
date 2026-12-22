@@ -1,6 +1,7 @@
 #include "bidir_light.h"
 #include "bidir_wavefront.h"
 #include "gdpt_bsdf.h"
+#include "gdpt_cpu_megakernel.h"
 #include "gdpt_poisson.h"
 #include "gdpt_subsurface.h"
 #include "gdpt_types.h"
@@ -124,9 +125,34 @@ public:
     const bool has_sss = _scene->subsurface_accel.has_value();
 
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
+    const PixelWindow win{.x = 0u, .y = 0u, .width = width, .height = height};
+    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const float tau_r = std::clamp(_int_cfg.gdpt_roughness_threshold, 0.0f, 1.0f);
+    const float d_min = std::max(_int_cfg.gdpt_min_distance, 0.0f);
+
+    if (is_cpu) {
+      ensure_cpu_buffers_and_kernel(pixel_count, has_sss);
+      if (is_first_batch || _accum_samples == 0u) {
+        _tracer.clear_f32(stream, _accum_primal, pixel_count * 3u);
+        _tracer.clear_f32(stream, _accum_gx, pixel_count * 3u);
+        _tracer.clear_f32(stream, _accum_gy, pixel_count * 3u);
+        _accum_samples = 0u;
+      }
+      stream << (*_cpu_mega_k)(_accum_primal, _accum_gx, _accum_gy,
+                               dispatch.parameters, cam_params,
+                               pixel_count, dispatch.sample_first, total_samples,
+                               max_depth, tau_r, d_min)
+                    .dispatch(pixel_count);
+      _accum_samples += total_samples;
+      _poisson.solve(_scene->device, stream, _accum_primal, _accum_gx, _accum_gy,
+                     dispatch.combined, dispatch.sample_count,
+                     width, height, _accum_samples, _int_cfg);
+      return;
+    }
+
     const std::uint64_t total_lanes =
         static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(total_samples);
-    const std::uint32_t base_wave_cap = is_cpu ? 1024u : 32768u;
+    const std::uint32_t base_wave_cap = 32768u;
     const std::uint32_t alloc_base = static_cast<std::uint32_t>(
         std::min<std::uint64_t>(total_lanes, base_wave_cap));
     const std::uint32_t alloc_shift = alloc_base * kGdptNeighborCount;
@@ -136,7 +162,7 @@ public:
 
     ensure_buffers(pixel_count, alloc_base, alloc_shift, stride_d,
                    base_shadow_cap, grad_shadow_cap, rc_vis_cap, has_sss);
-    ensure_kernels(max_depth, stride_d, is_cpu, has_sss);
+    ensure_kernels(max_depth, stride_d, false, has_sss);
 
     if (is_first_batch || _accum_samples == 0u) {
       _tracer.clear_f32(stream, _accum_primal, pixel_count * 3u);
@@ -144,11 +170,6 @@ public:
       _tracer.clear_f32(stream, _accum_gy, pixel_count * 3u);
       _accum_samples = 0u;
     }
-
-    const PixelWindow win{.x = 0u, .y = 0u, .width = width, .height = height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
-    const float tau_r = std::clamp(_int_cfg.gdpt_roughness_threshold, 0.0f, 1.0f);
-    const float d_min = std::max(_int_cfg.gdpt_min_distance, 0.0f);
 
     for (std::uint32_t s_off = 0u; s_off < total_samples;) {
       const std::uint32_t max_s_this = std::max(1u, alloc_base / pixel_count);
@@ -277,6 +298,22 @@ public:
   }
 
 private:
+  void ensure_cpu_buffers_and_kernel(std::uint32_t pixel_count, bool has_sss) {
+    _tracer.initialize(_scene, _enable_cache);
+    _poisson.initialize(_scene->device, _enable_cache);
+    if (!_accum_primal || _accum_primal.size() < static_cast<std::size_t>(pixel_count) * 3u) {
+      _accum_primal = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
+      _accum_gx = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
+      _accum_gy = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
+      _accum_samples = 0u;
+    }
+    if (!_cpu_mega_k) {
+      const ShaderOption opt{.enable_cache = _enable_cache};
+      _cpu_mega_k = gdpt_compile_cpu_megakernel(
+          _scene, _camera_projection, _light_meta, has_sss, opt);
+    }
+  }
+
   void ensure_buffers(std::uint32_t pixel_count,
                       std::uint32_t alloc_base,
                       std::uint32_t alloc_shift,
@@ -1643,6 +1680,8 @@ private:
       Buffer<GdptReconnectRecGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
       Buffer<float>, Buffer<float>,
       RenderKernelParameters, float>> _rc_eval_xk_k;
+
+  std::optional<GdptCpuMegaShader> _cpu_mega_k;
 };
 
 class GdptIntegratorInstance final : public IntegratorInstance {

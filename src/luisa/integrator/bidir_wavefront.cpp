@@ -1,6 +1,8 @@
 #include "bidir_wavefront.h"
 #include "bidir_surface.h"
 
+#include "../curve_ribbon_component.h"
+
 namespace psycles::luisa_backend::detail::bidir {
 
 void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache) {
@@ -65,17 +67,33 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, boo
         Bool vis = true;
         $if(it.t_max > 0.0f) {
           const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-          const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-                             .on_surface_candidate([&](auto &candidate) noexcept {
-                               const auto ch = candidate.hit();
-                               const Bool s0 = (ch->inst == it.skip_inst0) & (ch->prim == it.skip_prim0);
-                               const Bool s1 = (ch->inst == it.skip_inst1) & (ch->prim == it.skip_prim1);
-                               $if(!s0 & !s1) {
-                                 candidate.commit();
-                               };
-                             })
-                             .trace();
-          vis = h->miss();
+          const auto on_surface = [&](auto &candidate) noexcept {
+            const auto ch = candidate.hit();
+            const Bool s0 = (ch->inst == it.skip_inst0) & (ch->prim == it.skip_prim0);
+            const Bool s1 = (it.skip_prim1 != kInvalidId) & (ch->prim == it.skip_prim1) &
+                            ((it.skip_inst1 == kInvalidId) | (ch->inst == it.skip_inst1));
+            $if(!s0 & !s1) {
+              candidate.commit();
+            };
+          };
+          if (!sc->curve_geometries.empty()) {
+            const auto ribbon = make_curve_ribbon_component();
+            const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                               .on_surface_candidate(on_surface)
+                               .on_procedural_candidate([&](auto &candidate) noexcept {
+                                 bidir_handle_curve_procedural_candidate(
+                                     sc, *ribbon, candidate,
+                                     it.skip_inst0, it.skip_prim0,
+                                     it.skip_inst1, it.skip_prim1);
+                               })
+                               .trace();
+            vis = h->miss();
+          } else {
+            const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                               .on_surface_candidate(on_surface)
+                               .trace();
+            vis = h->miss();
+          }
         };
         $if(vis) {
           const UInt target = it.target_and_flag & kWfTargetMask;

@@ -98,9 +98,26 @@ Var<CommittedHit> bidir_trace_closest(
         })
         .trace();
   }
-  return scene->accel->traverse(ray, {.visibility_mask = 0xffu})
-      .on_surface_candidate(on_surface)
-      .trace();
+  Var<CommittedHit> result{};
+  $if(skip_inst == kInvalidId) {
+    const auto surface_hit =
+        scene->accel->intersect(ray, {.visibility_mask = 0xffu});
+    result->inst = surface_hit.inst;
+    result->prim = surface_hit.prim;
+    result->bary = surface_hit.bary;
+    result->hit_type = select(
+        static_cast<std::uint32_t>(luisa::compute::HitType::Surface),
+        static_cast<std::uint32_t>(luisa::compute::HitType::Miss),
+        surface_hit->miss());
+    result->committed_ray_t = select(
+        surface_hit.committed_ray_t, ray->t_max(), surface_hit->miss());
+  }
+  $else {
+    result = scene->accel->traverse(ray, {.visibility_mask = 0xffu})
+                 .on_surface_candidate(on_surface)
+                 .trace();
+  };
+  return result;
 }
 
 Var<CommittedHit> bidir_trace_object(
@@ -137,17 +154,32 @@ Bool bidir_test_visibility(
     const Float3 o = offset_ray_origin_dir(p0, ng0, dir);
     const Float tmax = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
     const auto ray = make_ray(o, dir, 0.0f, tmax);
-    const auto hit = scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-                         .on_surface_candidate([&](auto &candidate) noexcept {
-                           const auto h = candidate.hit();
-                           const Bool s0 = (h->inst == inst0) & (h->prim == prim0);
-                           const Bool s1 = (h->inst == inst1) & (h->prim == prim1);
-                           $if(!s0 & !s1) {
-                             candidate.commit();
-                           };
-                         })
-                         .trace();
-    vis = hit->miss();
+    const auto on_surface = [&](auto &candidate) noexcept {
+      const auto h = candidate.hit();
+      const Bool s0 = (h->inst == inst0) & (h->prim == prim0);
+      const Bool s1 = (prim1 != kInvalidId) & (h->prim == prim1) &
+                      ((inst1 == kInvalidId) | (h->inst == inst1));
+      $if(!s0 & !s1) {
+        candidate.commit();
+      };
+    };
+    if (!scene->curve_geometries.empty()) {
+      const auto ribbon = make_curve_ribbon_component();
+      const auto hit = scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                           .on_surface_candidate(on_surface)
+                           .on_procedural_candidate([&](auto &candidate) noexcept {
+                             bidir_handle_curve_procedural_candidate(
+                                 scene, *ribbon, candidate,
+                                 inst0, prim0, inst1, prim1);
+                           })
+                           .trace();
+      vis = hit->miss();
+    } else {
+      const auto hit = scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                           .on_surface_candidate(on_surface)
+                           .trace();
+      vis = hit->miss();
+    }
     (void)ng1;
   };
   return vis;
@@ -160,19 +192,38 @@ Float3 bidir_triangle_world_pos(
     Float2 bary) noexcept {
   const auto inst = scene->instance_buffer->read(inst_id);
   const auto geom_gpu = scene->geometry_buffer->read(inst.geometry_index);
-  const auto tris = scene->heap->buffer<Triangle>(geom_gpu.bindless_base + 0u);
-  const auto pos = scene->heap->buffer<luisa::float3>(geom_gpu.bindless_base + 1u);
-  const auto tri = tris.read(prim_id);
-  Float3 p0 = pos.read(tri.i0);
-  Float3 p1 = pos.read(tri.i1);
-  Float3 p2 = pos.read(tri.i2);
-  $if(inst.cycles_transform_applied == 0u) {
-    const auto o2w = scene->accel->instance_transform(inst_id);
-    p0 = (o2w * make_float4(p0, 1.0f)).xyz();
-    p1 = (o2w * make_float4(p1, 1.0f)).xyz();
-    p2 = (o2w * make_float4(p2, 1.0f)).xyz();
+  Float3 result = make_float3(0.0f);
+  $if(geom_gpu.primitive_kind == geometry_kind_curve) {
+    if (!scene->curve_geometries.empty()) {
+      const auto seg =
+          scene->heap->buffer<CurveSegmentGpu>(geom_gpu.bindless_base).read(prim_id);
+      const auto keys = load_curve_control_points(
+          scene, geom_gpu.bindless_base, inst.cycles_object_index,
+          geom_gpu.curve_subdivision_level, seg);
+      Float3 p = lerp(keys.begin.xyz(), keys.end.xyz(), clamp(bary.x, 0.0f, 1.0f));
+      $if(inst.cycles_transform_applied == 0u) {
+        const auto o2w = scene->accel->instance_transform(inst_id);
+        p = (o2w * make_float4(p, 1.0f)).xyz();
+      };
+      result = p;
+    }
+  }
+  $else {
+    const auto tris = scene->heap->buffer<Triangle>(geom_gpu.bindless_base + 0u);
+    const auto pos = scene->heap->buffer<luisa::float3>(geom_gpu.bindless_base + 1u);
+    const auto tri = tris.read(prim_id);
+    Float3 p0 = pos.read(tri.i0);
+    Float3 p1 = pos.read(tri.i1);
+    Float3 p2 = pos.read(tri.i2);
+    $if(inst.cycles_transform_applied == 0u) {
+      const auto o2w = scene->accel->instance_transform(inst_id);
+      p0 = (o2w * make_float4(p0, 1.0f)).xyz();
+      p1 = (o2w * make_float4(p1, 1.0f)).xyz();
+      p2 = (o2w * make_float4(p2, 1.0f)).xyz();
+    };
+    result = (1.0f - bary.x - bary.y) * p0 + bary.x * p1 + bary.y * p2;
   };
-  return (1.0f - bary.x - bary.y) * p0 + bary.x * p1 + bary.y * p2;
+  return result;
 }
 
 namespace {
@@ -247,6 +298,28 @@ void bidir_with_ray_hit_svm(
   callback(sd, closures, setup.transforms, vertices, normals, backfacing);
 }
 
+void bidir_with_surface_svm_at(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const BidirSurfaceContext &ctx,
+    const Var<RenderKernelParameters> &parameters,
+    Float3 world_p,
+    UInt inst_id,
+    UInt prim_id,
+    Float2 bary,
+    Float3 wi_world,
+    const std::function<void(svm::ShaderData &,
+                             const svm::ClosurePool &,
+                             const svm::TransformState &,
+                             const svm::TriangleVertices &,
+                             const svm::TriangleNormals &,
+                             Bool backfacing)> &callback) noexcept {
+  $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
+    const Float3 w = safe_normalize(wi_world);
+    const auto synth_ray = make_ray(world_p + w, -w, 0.0f, kInfDist);
+    bidir_with_ray_hit_svm(scene, ctx, parameters, synth_ray, inst_id, prim_id, bary, 1.0f, callback);
+  };
+}
+
 void bidir_with_surface_svm(
     const std::shared_ptr<LuisaSceneData> &scene,
     const BidirSurfaceContext &ctx,
@@ -263,9 +336,7 @@ void bidir_with_surface_svm(
                              Bool backfacing)> &callback) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 p = bidir_triangle_world_pos(scene, inst_id, prim_id, bary);
-    const Float3 w = safe_normalize(wi_world);
-    const auto synth_ray = make_ray(p + w, -w, 0.0f, kInfDist);
-    bidir_with_ray_hit_svm(scene, ctx, parameters, synth_ray, inst_id, prim_id, bary, 1.0f, callback);
+    bidir_with_surface_svm_at(scene, ctx, parameters, p, inst_id, prim_id, bary, wi_world, callback);
   };
 }
 
