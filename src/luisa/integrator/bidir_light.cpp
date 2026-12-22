@@ -239,17 +239,18 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
-        const Float3 base_em = bidir_eval_light_emission(*scene, light.cycles_shader_id, light.color, light.power);
+        const Float3 base_em = bidir_eval_light_emission(
+            *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
         out.shader_id = light.cycles_shader_id;
         out.light_obj = light.cycles_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-          const Float3 ax = light.axis_x * light.size_u;
-          const Float3 ay = light.axis_y * light.size_v;
+          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
+          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
           const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-          const Float3 n_emit = -safe_normalize(light.axis_z, make_float3(0.0f, 0.0f, 1.0f));
-          const Float3 p = light.position + (u_pos.x - 0.5f) * ax + (u_pos.y - 0.5f) * ay;
+          const Float3 n_emit = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
+          const Float3 p = light_gpu_position(light) + (u_pos.x - 0.5f) * ax + (u_pos.y - 0.5f) * ay;
           Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
           Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
           build_onb(n_emit, s_tan, t_tan);
@@ -270,7 +271,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
         }
         $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
           const Float3 dir = normalize(sample_uniform_sphere(u_dir));
-          out.origin = light.position;
+          out.origin = light_gpu_position(light);
           out.dir = dir;
           out.ng = dir;
           out.Le = base_em * kInv4Pi;
@@ -281,7 +282,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           out.valid = !is_black(out.Le);
         }
         $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
-          const Float3 dir = -safe_normalize(light.axis_z, make_float3(0.0f, 0.0f, 1.0f));
+          const Float3 dir = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
           Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
           Float3 t_tan = make_float3(0.0f, 1.0f, 0.0f);
           build_onb(-dir, s_tan, t_tan);
@@ -289,7 +290,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
           out.origin = meta.scene_center + s_tan * disk.x + t_tan * disk.y - dir * meta.scene_radius;
           out.dir = dir;
           out.ng = dir;
-          out.Le = base_em * distant_light_flux_factor(light.angle, (light.flags & light_flag_normalize) != 0u);
+          out.Le = base_em * distant_light_flux_factor(light_gpu_angle(light), (light.flags & light_flag_normalize) != 0u);
           out.pdf_pos = 1.0f / meta.world_area;
           out.pdf_dir = sel_pdf;
           out.is_delta = true;
@@ -393,17 +394,18 @@ Var<BidirLightLiSample> bidir_light_sample_li(
     $elif(sel.kind == static_cast<std::uint32_t>(Kind::analytic_light)) {
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
-        const Float3 base_em = bidir_eval_light_emission(*scene, light.cycles_shader_id, light.color, light.power);
+        const Float3 base_em = bidir_eval_light_emission(
+            *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
         out.shader_id = light.cycles_shader_id;
         out.light_obj = light.cycles_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-          const Float3 ax = light.axis_x * light.size_u;
-          const Float3 ay = light.axis_y * light.size_v;
+          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
+          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
           const Float area = max(length(cross(ax, ay)), 1.0e-12f);
-          const Float3 ng = -safe_normalize(light.axis_z, make_float3(0.0f, 0.0f, 1.0f));
-          const Float3 lp = light.position + (u_2d.x - 0.5f) * ax + (u_2d.y - 0.5f) * ay;
+          const Float3 ng = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
+          const Float3 lp = light_gpu_position(light) + (u_2d.x - 0.5f) * ax + (u_2d.y - 0.5f) * ay;
           const Float3 to_l = lp - ref_p;
           const Float d2 = dot(to_l, to_l);
           $if(d2 > 1.0e-12f) {
@@ -428,12 +430,12 @@ Var<BidirLightLiSample> bidir_light_sample_li(
           };
         }
         $elif(light.type == static_cast<std::uint32_t>(LightType::point)) {
-          const Float3 to_l = light.position - ref_p;
+          const Float3 to_l = light_gpu_position(light) - ref_p;
           const Float d2 = dot(to_l, to_l);
           $if(d2 > 1.0e-12f) {
             const Float dist = sqrt(d2);
             out.wi = to_l / dist;
-            out.light_p = light.position;
+            out.light_p = light_gpu_position(light);
             out.light_ng = -out.wi;
             out.Le = base_em * (kInv4Pi / d2);
             out.dist = dist;
@@ -446,11 +448,11 @@ Var<BidirLightLiSample> bidir_light_sample_li(
           };
         }
         $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
-          const Float3 wi = safe_normalize(light.axis_z, make_float3(0.0f, 0.0f, 1.0f));
+          const Float3 wi = safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
           out.wi = wi;
           out.light_p = ref_p + wi * (meta.scene_radius * 2.0f);
           out.light_ng = -wi;
-          out.Le = base_em * distant_light_flux_factor(light.angle, (light.flags & light_flag_normalize) != 0u);
+          out.Le = base_em * distant_light_flux_factor(light_gpu_angle(light), (light.flags & light_flag_normalize) != 0u);
           out.dist = kInfDist;
           out.pdf_solid = sel_pdf;
           out.pdf_pos = 1.0f / meta.world_area;
@@ -501,8 +503,8 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
       const UInt lidx = min(v_light.prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
-        const Float3 ax = light.axis_x * light.size_u;
-        const Float3 ay = light.axis_y * light.size_v;
+        const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
+        const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
         const Float area = max(length(cross(ax, ay)), 1.0e-12f);
         out.pdf_pos = std::max(meta.light_selection_pdf, 0.0f) / area;
         out.pdf_dir = max(0.0f, dot(v_light.ng, dir_out)) * kInvPi;
@@ -586,11 +588,12 @@ Float3 bidir_eval_vertex_emission(
     if (scene->light_count > 0u) {
       const UInt lidx = min(prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
-      const Float3 base_em = bidir_eval_light_emission(*scene, light.cycles_shader_id, light.color, light.power);
+      const Float3 base_em = bidir_eval_light_emission(
+          *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
         $if(dot(ng, dir_out) > 0.0f) {
-          const Float3 ax = light.axis_x * light.size_u;
-          const Float3 ay = light.axis_y * light.size_v;
+          const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
+          const Float3 ay = light_gpu_axis_y(light) * light_gpu_size_v(light);
           const Float area = max(length(cross(ax, ay)), 1.0e-12f);
           const Float norm_factor = kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
           Le = base_em * norm_factor;
@@ -600,7 +603,7 @@ Float3 bidir_eval_vertex_emission(
         Le = base_em * kInv4Pi;
       }
       $elif(light.type == static_cast<std::uint32_t>(LightType::distant)) {
-        Le = base_em * distant_light_flux_factor(light.angle, (light.flags & light_flag_normalize) != 0u);
+        Le = base_em * distant_light_flux_factor(light_gpu_angle(light), (light.flags & light_flag_normalize) != 0u);
       };
     }
   }
@@ -634,23 +637,29 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
     const auto light = scene->light_buffer->read(i);
     $if((light.type == static_cast<std::uint32_t>(LightType::area)) &
         ((light.flags & light_flag_forward_intersectable) != 0u)) {
-      const Float3 ng = -safe_normalize(light.axis_z, make_float3(0.0f, 0.0f, 1.0f));
+      const Float3 ng = -safe_normalize(light_gpu_axis_z(light), make_float3(0.0f, 0.0f, 1.0f));
       const Float denom = dot(ng, ray_d);
       $if(denom < -1.0e-6f) {
-        const Float t = dot(light.position - ray_o, ng) / denom;
+        const Float3 light_pos = light_gpu_position(light);
+        const Float t = dot(light_pos - ray_o, ng) / denom;
         $if((t > 1.0e-4f) & (t < best_t)) {
           const Float3 hp = ray_o + ray_d * t;
-          const Float3 rel = hp - light.position;
-          const Float u = dot(rel, light.axis_x) / max(light.size_u, 1.0e-6f);
-          const Float v = dot(rel, light.axis_y) / max(light.size_v, 1.0e-6f);
+          const Float3 rel = hp - light_pos;
+          const Float3 axis_x = light_gpu_axis_x(light);
+          const Float3 axis_y = light_gpu_axis_y(light);
+          const Float size_u = light_gpu_size_u(light);
+          const Float size_v = light_gpu_size_v(light);
+          const Float u = dot(rel, axis_x) / max(size_u, 1.0e-6f);
+          const Float v = dot(rel, axis_y) / max(size_v, 1.0e-6f);
           $if((abs(u) <= 0.5f) & (abs(v) <= 0.5f)) {
-            const Float3 ax = light.axis_x * light.size_u;
-            const Float3 ay = light.axis_y * light.size_v;
+            const Float3 ax = axis_x * size_u;
+            const Float3 ay = axis_y * size_v;
             const Float area = max(length(cross(ax, ay)), 1.0e-12f);
             const Float norm_factor =
                 kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
             const Float3 Le =
-                bidir_eval_light_emission(*scene, light.cycles_shader_id, light.color, light.power) *
+                bidir_eval_light_emission(
+                    *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light)) *
                 norm_factor;
             $if(!is_black(Le)) {
               best_t = t;

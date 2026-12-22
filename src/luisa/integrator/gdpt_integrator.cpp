@@ -20,6 +20,8 @@ namespace {
 
 using namespace bidir;
 using namespace gdpt;
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 [[nodiscard]] inline Float gdpt_rc_geom_jacobian(
     Float3 x_prev_p, Float3 x_k_p, Float3 x_k_ng,

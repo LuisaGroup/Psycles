@@ -7,6 +7,9 @@
 
 namespace psycles::luisa_backend::detail::gdpt {
 
+using luisa::compute::isinf;
+using luisa::compute::isnan;
+
 struct GdptBsdfSample {
   luisa::float3 wo{};
   luisa::float3 weight{};
