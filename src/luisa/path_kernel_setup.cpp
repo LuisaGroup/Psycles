@@ -13,6 +13,8 @@ namespace psycles::luisa_backend::detail {
 PathKernelInvocation
 begin_path_kernel(const PathKernelConfig &config,
                   PathFilmAccumulation film_accumulation,
+                  UInt local_x,
+                  UInt local_y,
                   UInt pixel,
                   const BufferFloat4 &combined,
                   const BufferFloat4 &normal,
@@ -36,8 +38,6 @@ begin_path_kernel(const PathKernelConfig &config,
                    ? make_float4(0.0f)
                    : buffer.read(index);
     };
-    UInt local_x = pixel % parameters.window_width;
-    UInt local_y = pixel / parameters.window_width;
     UInt full_x = local_x + parameters.window_x;
     UInt full_y = local_y + parameters.window_y;
     Float4 combined_sum = film_value(combined, pixel);

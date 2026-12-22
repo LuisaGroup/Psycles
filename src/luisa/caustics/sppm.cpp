@@ -1,4 +1,5 @@
 #include "sppm_internal.h"
+#include "../warp_append_task_queue.h"
 
 #include "../ooc_accel_cache.h"
 #include "../ooc_instance_partition_cache.h"
@@ -162,40 +163,47 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
         $if(i == 0u) { _counters->write(unsigned(retry), 0u); };
     };
     Kernel1D clear_retry = [&]() noexcept { _counters->write(unsigned(retry), 0u); };
-    Kernel1D csr_scan_blocks = [&, cell_count](BufferUInt offsets) noexcept {
+    Kernel1D csr_scan_blocks = [&, cell_count,
+        ws = _scene->device.compute_warp_size()](BufferUInt offsets) noexcept {
         set_block_size(kCsrScanBlock);
         const auto b = block_x();
         const auto lane = thread_x();
         const auto idx = b * kCsrScanBlock + lane;
         UInt orig = 0u;
         $if(idx < cell_count) { orig = _cell_counts->read(idx); };
-        UInt val = orig;
-        Shared<luisa::uint> sh{kCsrScanBlock};
-        sh[lane] = val;
-        sync_block();
-        for (std::uint32_t offset = 1u; offset < kCsrScanBlock; offset <<= 1u) {
-            UInt add = 0u;
-            $if(lane >= offset) { add = sh[lane - offset]; };
+        const bool use_warp_scan =
+            ws >= 16u && ws <= 64u && (kCsrScanBlock % ws) == 0u;
+        if (use_warp_scan) {
+            const auto num_warps = kCsrScanBlock / ws;
+            std::uint32_t warp_shift = 0u;
+            for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+            const auto warp_id = lane >> warp_shift;
+            const auto lane_id = lane & (ws - 1u);
+            Shared<luisa::uint> warp_sums{num_warps + 1u};
+            const auto w_prefix = warp_prefix_sum(orig);
+            $if(lane_id == ws - 1u) {
+                warp_sums[warp_id] = w_prefix + orig;
+            };
             sync_block();
-            val = val + add;
-            sh[lane] = val;
+            $if(warp_id == 0u) {
+                UInt v = 0u;
+                $if(lane_id < num_warps) { v = warp_sums[lane_id]; };
+                const auto wp = warp_prefix_sum(v);
+                $if(lane_id < num_warps) { warp_sums[lane_id] = wp; };
+                $if(lane_id == num_warps - 1u) {
+                    warp_sums[num_warps] = wp + v;
+                };
+            };
             sync_block();
-        }
-        $if(idx < cell_count) { offsets.write(idx, val - orig); };
-        $if(lane == kCsrScanBlock - 1u) { _scan_block_sums->write(b, val); };
-    };
-    const auto scan_block_count = _scan_block_count;
-    const auto top_tiles = (_scan_block_count + kCsrScanBlock - 1u) / kCsrScanBlock;
-    Kernel1D csr_scan_tops = [&, cell_count, scan_block_count, top_tiles](BufferUInt offsets) noexcept {
-        set_block_size(kCsrScanBlock);
-        const auto lane = thread_x();
-        Shared<luisa::uint> sh{kCsrScanBlock};
-        UInt running_base = 0u;
-        $for(tile, top_tiles) {
-            const auto s = tile * kCsrScanBlock + lane;
-            UInt orig = 0u;
-            $if(s < scan_block_count) { orig = _scan_block_sums->read(s); };
+            const auto exclusive = warp_sums[warp_id] + w_prefix;
+            const auto block_total = warp_sums[num_warps];
+            $if(idx < cell_count) { offsets.write(idx, exclusive); };
+            $if(lane == kCsrScanBlock - 1u) {
+                _scan_block_sums->write(b, block_total);
+            };
+        } else {
             UInt val = orig;
+            Shared<luisa::uint> sh{kCsrScanBlock};
             sh[lane] = val;
             sync_block();
             for (std::uint32_t offset = 1u; offset < kCsrScanBlock; offset <<= 1u) {
@@ -206,12 +214,77 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                 sh[lane] = val;
                 sync_block();
             }
-            const UInt tile_total = sh[kCsrScanBlock - 1u];
-            $if(s < scan_block_count) {
-                _scan_block_sums->write(s, running_base + (val - orig));
+            $if(idx < cell_count) { offsets.write(idx, val - orig); };
+            $if(lane == kCsrScanBlock - 1u) { _scan_block_sums->write(b, val); };
+        };
+    };
+    const auto scan_block_count = _scan_block_count;
+    const auto top_tiles = (_scan_block_count + kCsrScanBlock - 1u) / kCsrScanBlock;
+    Kernel1D csr_scan_tops = [&, cell_count, scan_block_count, top_tiles,
+        ws = _scene->device.compute_warp_size()](BufferUInt offsets) noexcept {
+        set_block_size(kCsrScanBlock);
+        const auto lane = thread_x();
+        UInt running_base = 0u;
+        const bool use_warp_scan =
+            ws >= 16u && ws <= 64u && (kCsrScanBlock % ws) == 0u;
+        if (use_warp_scan) {
+            const auto num_warps = kCsrScanBlock / ws;
+            std::uint32_t warp_shift = 0u;
+            for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+            const auto warp_id = lane >> warp_shift;
+            const auto lane_id = lane & (ws - 1u);
+            Shared<luisa::uint> warp_sums{num_warps + 1u};
+            $for(tile, top_tiles) {
+                const auto s = tile * kCsrScanBlock + lane;
+                UInt orig = 0u;
+                $if(s < scan_block_count) { orig = _scan_block_sums->read(s); };
+                const auto w_prefix = warp_prefix_sum(orig);
+                $if(lane_id == ws - 1u) {
+                    warp_sums[warp_id] = w_prefix + orig;
+                };
+                sync_block();
+                $if(warp_id == 0u) {
+                    UInt v = 0u;
+                    $if(lane_id < num_warps) { v = warp_sums[lane_id]; };
+                    const auto wp = warp_prefix_sum(v);
+                    $if(lane_id < num_warps) { warp_sums[lane_id] = wp; };
+                    $if(lane_id == num_warps - 1u) {
+                        warp_sums[num_warps] = wp + v;
+                    };
+                };
+                sync_block();
+                const auto exclusive = warp_sums[warp_id] + w_prefix;
+                const UInt tile_total = warp_sums[num_warps];
+                $if(s < scan_block_count) {
+                    _scan_block_sums->write(s, running_base + exclusive);
+                };
+                running_base = running_base + tile_total;
+                sync_block();
             };
-            running_base = running_base + tile_total;
-            sync_block();
+        } else {
+            Shared<luisa::uint> sh{kCsrScanBlock};
+            $for(tile, top_tiles) {
+                const auto s = tile * kCsrScanBlock + lane;
+                UInt orig = 0u;
+                $if(s < scan_block_count) { orig = _scan_block_sums->read(s); };
+                UInt val = orig;
+                sh[lane] = val;
+                sync_block();
+                for (std::uint32_t offset = 1u; offset < kCsrScanBlock; offset <<= 1u) {
+                    UInt add = 0u;
+                    $if(lane >= offset) { add = sh[lane - offset]; };
+                    sync_block();
+                    val = val + add;
+                    sh[lane] = val;
+                    sync_block();
+                }
+                const UInt tile_total = sh[kCsrScanBlock - 1u];
+                $if(s < scan_block_count) {
+                    _scan_block_sums->write(s, running_base + (val - orig));
+                };
+                running_base = running_base + tile_total;
+                sync_block();
+            };
         };
         $if(lane == 0u) { offsets.write(cell_count, running_base); };
     };
@@ -223,13 +296,18 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
         offsets.write(idx, off);
         _cell_counts->write(idx, off);
     };
-    Kernel1D csr_scatter = [&](BufferFloat4 sorted_hot, BufferUInt sorted_id) noexcept {
+    Kernel1D csr_scatter = [&, ws = _scene->device.compute_warp_size()](
+                               BufferFloat4 sorted_hot,
+                               BufferUInt sorted_id) noexcept {
         set_block_size(kCsrScanBlock);
         const auto id = dispatch_x();
         $if(id >= _photons) { $return(); };
         const auto b = _unsorted_cell->read(id);
         $if(b != ~0u) {
-            const auto dst = _cell_counts->atomic(b).fetch_add(1u);
+            const auto dst = warp_atomic_alloc_slot(
+                luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+                    _cell_counts},
+                b, ws);
             sorted_hot.write(dst, _unsorted_hot->read(id));
             sorted_id.write(dst, id);
         };
@@ -266,12 +344,12 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
         }
         _light_indices.emplace_back(i);
         const float luma = std::max(1.0e-6f,
-            (0.2126f * std::abs(light.color.x) +
-             0.7152f * std::abs(light.color.y) +
-             0.0722f * std::abs(light.color.z)) * std::abs(light.power));
+            (0.2126f * std::abs(light_gpu_color(light).x) +
+             0.7152f * std::abs(light_gpu_color(light).y) +
+             0.0722f * std::abs(light_gpu_color(light).z)) * std::abs(light_gpu_power(light)));
         float sharpness = 1.0f;
-        if (light.type == static_cast<unsigned>(contract::LightType::distant) && light.angle > 0.0f) {
-            sharpness = std::clamp(0.06f / std::max(std::sin(0.5f * light.angle), 0.004f), 1.0f, 3.0f);
+        if (light.type == static_cast<unsigned>(contract::LightType::distant) && light_gpu_angle(light) > 0.0f) {
+            sharpness = std::clamp(0.06f / std::max(std::sin(0.5f * light_gpu_angle(light)), 0.004f), 1.0f, 3.0f);
         }
         light_meta.emplace_back(luma, sharpness);
     }
@@ -440,7 +518,12 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
                     $if((pb & 0x80000000u) == 0u) {
                         const auto old_pb = _guiding[0]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
                         $if((old_pb & 0x80000000u) == 0u) {
-                            _guiding[0]->block_hits->atomic(old_pb & 0x7fffffffu).fetch_add(1u);
+                            warp_atomic_histogram_add(
+                                luisa::compute::Expr<
+                                    luisa::compute::Buffer<luisa::uint>>{
+                                    _guiding[0]->block_hits},
+                                old_pb & 0x7fffffffu,
+                                _scene->device.compute_warp_size());
                             newly_marked = true;
                         };
                     };
@@ -538,7 +621,7 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
             // A failed attempt publishes neither a photon nor an estimator
             // weight. Replay the same random stream after the exact page arrives.
             while (pending != 0u) {
-                if (rounds > 0u || (domain != 0u && !_scene->has_caustics_receivers)) {
+                if (rounds > 0u) {
                     stream << _clear_retry().dispatch(1u);
                 }
                 stream << _emit(camera.parameters, camera.sample_first, _lights, _light_meta,

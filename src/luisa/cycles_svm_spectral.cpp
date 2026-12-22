@@ -43,7 +43,7 @@ void node_blackbody(Cursor &cursor, Stack &stack,
       stack_load_input_float(stack, temperature_input);
   const Float3 color = luisa::compute::max(
       rec709_to_rgb(kernel_globals,
-                    cycles_color_nodes::blackbody_rec709(temperature)),
+                    blackbody_rec709_from_globals(kernel_globals, temperature)),
       make_float3(0.0f));
   stack_store_float3(stack, color_offset, color);
   if (shader_data != nullptr && shader_data->spectral_active() &&
@@ -65,7 +65,7 @@ void node_wavelength(Cursor &cursor, Stack &stack,
       stack_load_input_float(stack, wavelength_input);
   const Float3 color = luisa::compute::max(
       xyz_to_rgb(kernel_globals,
-                 cycles_color_nodes::wavelength_xyz(wavelength)) *
+                 wavelength_xyz_from_globals(kernel_globals, wavelength)) *
           (1.0f / 2.52f),
       make_float3(0.0f));
   stack_store_float3(stack, color_offset, color);

@@ -9,6 +9,7 @@
 #include "path_kernel_transitions.h"
 #include "cycles_surface_sort.h"
 #include "path_tracer_backend_policy.h"
+#include "detail/fast_u32_div.h"
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
 #include "scheduler_tiling.h"
@@ -25,6 +26,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string_view>
@@ -200,12 +202,33 @@ template<typename Program>
 [[nodiscard]] auto
 bind_path_program(Program &program,
     const PathKernelDispatch &dispatch) noexcept {
+  auto parameters = dispatch.parameters;
+  auto set_div = [](std::uint32_t divisor, std::uint32_t &mul,
+                    std::uint32_t &shift) noexcept {
+    const auto fd = make_fast_div_u32(std::max(divisor, 1u));
+    mul = fd.mul;
+    shift = fd.shift;
+  };
+  set_div(parameters.window_width, parameters.window_width_div_mul,
+          parameters.window_width_div_shift);
+  const auto edge = soft_tile_edge_host();
+  const auto tile_h_nom = std::min(edge, std::max(dispatch.height, 1u));
+  const auto band_size64 =
+      static_cast<std::uint64_t>(dispatch.width) * tile_h_nom *
+      std::max(dispatch.samples, 1u);
+  const auto band_size =
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          band_size64, std::numeric_limits<std::uint32_t>::max()));
+  set_div(band_size, parameters.soft_band_div_mul,
+          parameters.soft_band_div_shift);
+  set_div(std::max(dispatch.samples, 1u), parameters.soft_samples_div_mul,
+          parameters.soft_samples_div_shift);
   return program(dispatch.combined, dispatch.normal, dispatch.albedo,
                  dispatch.light_passes, dispatch.sample_count,
                  dispatch.volume_guiding_raw, dispatch.volume_guiding_denoised,
                  dispatch.path_trace, dispatch.diagnostic_aovs,
                  dispatch.sample_first, dispatch.samples, dispatch.filter_table,
-                 dispatch.parameters);
+                 parameters);
 }
 
 [[nodiscard]] PathKernelDispatch slice_dispatch_for_tile(
@@ -720,6 +743,15 @@ public:
                 auto tile_dispatch = dispatch;
                 // All film and aux views keep the full render-window origin and stride.
                 tile_dispatch.parameters.wavefront_tile_first_pixel = tile.y * dispatch.width + tile.x;
+                tile_dispatch.parameters.wavefront_tile_origin_x = tile.x;
+                tile_dispatch.parameters.wavefront_tile_origin_y = tile.y;
+                tile_dispatch.parameters.wavefront_tile_reverse =
+                    ((tile.y / _order.edge) & 1u) != 0u ? 1u : 0u;
+                {
+                  const auto width_div = make_fast_div_u32(std::max(tile.width, 1u));
+                  tile_dispatch.parameters.wavefront_tile_width_div_mul = width_div.mul;
+                  tile_dispatch.parameters.wavefront_tile_width_div_shift = width_div.shift;
+                }
                 tile_dispatch.width = tile.width;
                 tile_dispatch.height = tile.height;
                 tile_dispatch.pixel_count = tile.width * tile.height;

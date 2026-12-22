@@ -52,13 +52,13 @@ static_assert(sobol_burley_directions_1_2_3[64u] == 0x00000001u);
 static_assert(sobol_burley_directions_1_2_3[65u] == 0x00000002u);
 static_assert(sobol_burley_directions_1_2_3[66u] == 0x00000005u);
 
-[[nodiscard]] Float sobol_burley_dim(UInt reversed_index, std::uint32_t dim,
-                                     UInt scramble_seed) noexcept {
+[[nodiscard]] Float sobol_burley_dim(
+    UInt reversed_index, std::uint32_t dim, UInt scramble_seed,
+    const Expr<Buffer<std::uint32_t>> &directions) noexcept {
   UInt result = 0u;
   if (dim == 0u) {
     result = cycles_sampler::reverse_bits(reversed_index);
   } else {
-    Constant<std::uint32_t> directions{sobol_burley_directions_1_2_3};
     const auto table_offset = static_cast<std::uint32_t>((dim - 1u) * 32u);
     UInt bit = 0u;
     $while(reversed_index != 0u) {
@@ -77,6 +77,10 @@ static_assert(sobol_burley_directions_1_2_3[66u] == 0x00000005u);
 class SobolBurleySamplerInstance final : public SamplerInstance {
 private:
   contract::SamplerConfig _config;
+  Buffer<std::uint32_t> _directions_buffer;
+  [[nodiscard]] Expr<Buffer<std::uint32_t>> directions() const noexcept {
+    return Expr<Buffer<std::uint32_t>>{_directions_buffer};
+  }
 
   [[nodiscard]] UInt prepare_index(Expr<std::uint32_t> sample,
                                    Expr<std::uint32_t> rng_hash,
@@ -88,8 +92,15 @@ private:
   }
 
 public:
-  explicit SobolBurleySamplerInstance(contract::SamplerConfig config) noexcept
-      : _config{std::move(config)} {}
+  SobolBurleySamplerInstance(Device &device, Stream &stream,
+                             contract::SamplerConfig config) noexcept
+      : _config{std::move(config)} {
+    _directions_buffer = device.create_buffer<std::uint32_t>(
+        sobol_burley_directions_1_2_3.size());
+    stream << _directions_buffer.copy_from(
+                  luisa::span{sobol_burley_directions_1_2_3})
+           << synchronize();
+  }
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "sobol_burley";
@@ -114,7 +125,7 @@ public:
       const noexcept override {
     UInt seed = 0u;
     const UInt idx = prepare_index(sample, rng_hash, dimension, seed);
-    return sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u);
+    return sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u, directions());
   }
 
   [[nodiscard]] Float2 sample_2d(Expr<std::uint32_t> sample,
@@ -123,8 +134,8 @@ public:
       const noexcept override {
     UInt seed = 0u;
     const UInt idx = prepare_index(sample, rng_hash, dimension, seed);
-    return make_float2(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u),
-                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u));
+    return make_float2(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u, directions()),
+                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u, directions()));
   }
 
   [[nodiscard]] Float3 sample_3d(Expr<std::uint32_t> sample,
@@ -133,9 +144,9 @@ public:
       const noexcept override {
     UInt seed = 0u;
     const UInt idx = prepare_index(sample, rng_hash, dimension, seed);
-    return make_float3(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u),
-                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u),
-                       sobol_burley_dim(idx, 2u, seed ^ 0x78c395c5u));
+    return make_float3(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u, directions()),
+                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u, directions()),
+                       sobol_burley_dim(idx, 2u, seed ^ 0x78c395c5u, directions()));
   }
 
   [[nodiscard]] Float4 sample_4d(Expr<std::uint32_t> sample,
@@ -144,10 +155,10 @@ public:
       const noexcept override {
     UInt seed = 0u;
     const UInt idx = prepare_index(sample, rng_hash, dimension, seed);
-    return make_float4(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u),
-                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u),
-                       sobol_burley_dim(idx, 2u, seed ^ 0x78c395c5u),
-                       sobol_burley_dim(idx, 3u, seed ^ 0x4b93a7d3u));
+    return make_float4(sobol_burley_dim(idx, 0u, seed ^ 0x9e78e391u, directions()),
+                       sobol_burley_dim(idx, 1u, seed ^ 0x67c33241u, directions()),
+                       sobol_burley_dim(idx, 2u, seed ^ 0x78c395c5u, directions()),
+                       sobol_burley_dim(idx, 3u, seed ^ 0x4b93a7d3u, directions()));
   }
 
   [[nodiscard]] Float2 sample_branched_2d(
@@ -179,8 +190,9 @@ public:
     return contract::SamplerKind::sobol_burley;
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
-      Device &, Stream &, const contract::SamplerConfig &config) const override {
-    return std::make_shared<SobolBurleySamplerInstance>(config);
+      Device &device, Stream &stream,
+      const contract::SamplerConfig &config) const override {
+    return std::make_shared<SobolBurleySamplerInstance>(device, stream, config);
   }
 };
 

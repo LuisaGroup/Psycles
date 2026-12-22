@@ -681,6 +681,13 @@ void VtGpuBcCompressor::ensure_bc7_shader_locked() {
   if (_has_bc7_shader) {
     return;
   }
+  if (!_bc7_partition_table) {
+    ensure_stream_locked();
+    const auto table = vt_gpu_bc7_partition_table_host();
+    _bc7_partition_table = _device.create_buffer<luisa::uint>(table.size());
+    _compute_stream << _bc7_partition_table.copy_from(luisa::span{table})
+                    << synchronize();
+  }
   _bc7_shader = compile_vt_gpu_bc7_shader(_device);
   _has_bc7_shader = true;
 }
@@ -688,6 +695,13 @@ void VtGpuBcCompressor::ensure_bc7_shader_locked() {
 void VtGpuBcCompressor::ensure_bc6h_shader_locked() {
   if (_has_bc6h_shader) {
     return;
+  }
+  if (!_bc6h_partition_table) {
+    ensure_stream_locked();
+    const auto table = vt_gpu_bc6h_partition_table_host();
+    _bc6h_partition_table = _device.create_buffer<luisa::uint>(table.size());
+    _compute_stream << _bc6h_partition_table.copy_from(luisa::span{table})
+                    << synchronize();
   }
   _bc6h_shader = compile_vt_gpu_bc6h_shader(_device);
   _has_bc6h_shader = true;
@@ -905,34 +919,42 @@ bool VtGpuBcCompressor::compress_group_dsl_locked(
         pack_tile_u32(t);
       }
     }
-    const std::size_t in_u32_count = static_cast<std::size_t>(N) * texels;
-    auto &shader = [&]() -> VtGpuBcBlockShader & {
-      switch (fmt) {
-        case VtTileFormat::bc1:
-          return _bc1_shader;
-        case VtTileFormat::bc3:
-          return _bc3_shader;
-        case VtTileFormat::bc4:
-          return _bc4_shader;
-        case VtTileFormat::bc5:
-          return _bc5_shader;
-        case VtTileFormat::bc7:
-        default:
-          return _bc7_shader;
+      const std::size_t in_u32_count = static_cast<std::size_t>(N) * texels;
+      const auto gpu_t0 = std::chrono::steady_clock::now();
+      _compute_stream << _dsl_buffers.ldr_in_u32.view(0u, in_u32_count)
+                             .copy_from(_host_in_u32.data());
+      if (fmt == VtTileFormat::bc7) {
+        _compute_stream
+            << _bc7_shader(ByteBufferView{_dsl_buffers.ldr_in_u32},
+                           ByteBufferView{_dsl_buffers.out_blocks_u32},
+                           _bc7_partition_table, P, total_blocks,
+                           static_cast<luisa::uint>(_quality))
+                   .dispatch(total_blocks);
+      } else {
+        auto &shader = [&]() -> VtGpuBcBlockShader & {
+          switch (fmt) {
+            case VtTileFormat::bc1:
+              return _bc1_shader;
+            case VtTileFormat::bc3:
+              return _bc3_shader;
+            case VtTileFormat::bc4:
+              return _bc4_shader;
+            case VtTileFormat::bc5:
+            default:
+              return _bc5_shader;
+          }
+        }();
+        _compute_stream
+            << shader(ByteBufferView{_dsl_buffers.ldr_in_u32},
+                      ByteBufferView{_dsl_buffers.out_blocks_u32}, P,
+                      total_blocks, static_cast<luisa::uint>(_quality))
+                   .dispatch(total_blocks);
       }
-    }();
-    const auto gpu_t0 = std::chrono::steady_clock::now();
-    _compute_stream
-        << _dsl_buffers.ldr_in_u32.view(0u, in_u32_count)
-               .copy_from(_host_in_u32.data())
-        << shader(ByteBufferView{_dsl_buffers.ldr_in_u32},
-                  ByteBufferView{_dsl_buffers.out_blocks_u32}, P,
-                  total_blocks, static_cast<luisa::uint>(_quality))
-               .dispatch(total_blocks)
-        << _dsl_buffers.out_blocks_u32
-               .view(0u, static_cast<std::size_t>(N) * tile_u32s)
-               .copy_to(_host_out_u32.data())
-        << synchronize();
+      _compute_stream
+          << _dsl_buffers.out_blocks_u32
+                 .view(0u, static_cast<std::size_t>(N) * tile_u32s)
+                 .copy_to(_host_out_u32.data())
+          << synchronize();
     const double gpu_ms = elapsed_ms_since(gpu_t0);
     _gpu_kernel_ms += gpu_ms;
     _last_gpu_kernel_ms += gpu_ms;
@@ -1033,7 +1055,8 @@ bool VtGpuBcCompressor::compress_group_dsl_locked(
         << _dsl_buffers.bc6h_in_u2.view(0u, in_u2_count)
                .copy_from(_host_in_u2.data())
         << _bc6h_shader(ByteBufferView{_dsl_buffers.bc6h_in_u2},
-                        ByteBufferView{_dsl_buffers.out_blocks_u32}, P,
+                        ByteBufferView{_dsl_buffers.out_blocks_u32},
+                        _bc6h_partition_table, P,
                         total_blocks, static_cast<luisa::uint>(_quality))
                .dispatch(total_blocks)
         << _dsl_buffers.out_blocks_u32

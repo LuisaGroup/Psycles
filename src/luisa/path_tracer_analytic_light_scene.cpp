@@ -102,52 +102,57 @@ namespace {
   flags |= light.is_caustics_light ? light_flag_caustics : 0u;
   flags |= light.opaque_to_camera ? light_flag_opaque_to_camera : 0u;
 
-  LightGpu result{.type = static_cast<std::uint32_t>(light.type),
-                  .position = to_luisa(matrix_translation(light.transform)),
-                  .axis_x = to_luisa(axis_x),
-                  .axis_y = to_luisa(axis_y),
-                  .axis_z = to_luisa(axis_z),
-                  .axis_scale = luisa::make_float3(axis_x_length, axis_y_length,
-                                                   axis_z_length),
-                  .color = to_luisa(light.color),
-                  .power = light.power,
-                  .radius = light.size,
-                  .size_u = light.size * axis_x_length,
-                  .size_v = (light.size_y > 0.0f ? light.size_y : light.size) *
-                            axis_y_length,
-                  .area = light.type == contract::LightType::area && !light.is_portal
-                      ? make_area_light_parameters(light.spread,
-                            light.angular_cone ? 0.5f * light.spot_angle : -1.f,
-                            light.spot_smooth)
-                      : AreaLightParameters{},
-                  .spot = light.type == contract::LightType::spot
-                      ? make_spot_light_parameters(light.spot_angle, light.spot_smooth,
-                            light.size, matrix_axis(light.transform, 0u),
-                            matrix_axis(light.transform, 1u), matrix_axis(light.transform, 2u),
-                            light.angular_cone)
-                      : SpotLightParameters{},
-                  .angle = light.angle,
-                  .flags = flags,
-                  .surface_tag = binding.surface_tag,
-                  .parameter_block = binding.parameter_block,
-                  .cycles_object_index =
-                      scene.cycles_svm->object_identities.light_indices.at(light_id),
-                  .cycles_light_group = contract::cycles_light_group_of(light),
-                  .cycles_shader_id = cycles_shader_id,
-                  .cycles_shader_flags = cycles_shader_flags,
-                  .cycles_type = cycles_shader_identity::light_type(light.type),
-                  .visibility_mask = light.visibility_mask,
-                  .max_bounces = light.max_bounces};
+  const auto position = to_luisa(matrix_translation(light.transform));
+  const auto color = to_luisa(light.color);
+  const auto size_v =
+      (light.size_y > 0.0f ? light.size_y : light.size) * axis_y_length;
+  LightGpu result{
+      .position_power = luisa::make_float4(position.x, position.y, position.z,
+                                            light.power),
+      .axis_x_size_u = luisa::make_float4(axis_x.x, axis_x.y, axis_x.z,
+                                         light.size * axis_x_length),
+      .axis_y_size_v = luisa::make_float4(axis_y.x, axis_y.y, axis_y.z,
+                                         size_v),
+      .axis_z_radius = luisa::make_float4(axis_z.x, axis_z.y, axis_z.z,
+                                         light.size),
+      .axis_scale_angle = luisa::make_float4(axis_x_length, axis_y_length,
+                                            axis_z_length, light.angle),
+      .color_pad = luisa::make_float4(color.x, color.y, color.z, 0.0f),
+      .area = light.type == contract::LightType::area && !light.is_portal
+                  ? make_area_light_parameters(light.spread,
+                        light.angular_cone ? 0.5f * light.spot_angle : -1.f,
+                        light.spot_smooth)
+                  : AreaLightParameters{},
+      .spot = light.type == contract::LightType::spot
+                  ? make_spot_light_parameters(light.spot_angle,
+                        light.spot_smooth, light.size,
+                        matrix_axis(light.transform, 0u),
+                        matrix_axis(light.transform, 1u),
+                        matrix_axis(light.transform, 2u),
+                        light.angular_cone)
+                  : SpotLightParameters{},
+      .type = static_cast<std::uint32_t>(light.type),
+      .flags = flags,
+      .surface_tag = binding.surface_tag,
+      .parameter_block = binding.parameter_block,
+      .cycles_object_index =
+          scene.cycles_svm->object_identities.light_indices.at(light_id),
+      .cycles_light_group = contract::cycles_light_group_of(light),
+      .cycles_shader_id = cycles_shader_id,
+      .cycles_shader_flags = cycles_shader_flags,
+      .cycles_type = cycles_shader_identity::light_type(light.type),
+      .visibility_mask = light.visibility_mask,
+      .max_bounces = light.max_bounces};
   if (light.type == contract::LightType::cylinder) {
-    result.size_v = light.size_y * axis_y_length;
-    result.radius = light.size_y * axis_z_length;
+    result.axis_y_size_v.w = light.size_y * axis_y_length;
+    result.axis_z_radius.w = light.size_y * axis_z_length;
     const auto area = cylinder_light::side_area(result);
     if (!(area > 0.0f && std::isfinite(area))) {
       throw std::invalid_argument("Degenerate cylinder light: " + light.name);
     }
     // Normalize once in world space for both estimators and the light tree.
     result.flags &= ~(light_flag_sphere | light_flag_normalize);
-    if (light.normalize) result.power /= area;
+    if (light.normalize) result.position_power.w /= area;
   }
   return result;
 }
@@ -207,10 +212,12 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
         const bool both = light.type == contract::LightType::area && light.two_sided;
         if (both) { face.flags |= light_flag_two_sided; }
         list.emplace_back(face);
-        if (both) {
-          face.axis_z = -face.axis_z;
-          list.emplace_back(face);
-        }
+      if (both) {
+        face.axis_z_radius.x = -face.axis_z_radius.x;
+        face.axis_z_radius.y = -face.axis_z_radius.y;
+        face.axis_z_radius.z = -face.axis_z_radius.z;
+        list.emplace_back(face);
+      }
       };
       if (light.photon_only && role != AnalyticLightRole::disabled) {
         if (role != AnalyticLightRole::regular ||
@@ -294,9 +301,10 @@ void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
       if (!is_directional_caustic(pl.type)) {
         continue;
       }
-      const float alignment = light.axis_z.x * pl.axis_z.x +
-                              light.axis_z.y * pl.axis_z.y +
-                              light.axis_z.z * pl.axis_z.z;
+        const auto alignment =
+            light_gpu_axis_z(light).x * light_gpu_axis_z(pl).x +
+            light_gpu_axis_z(light).y * light_gpu_axis_z(pl).y +
+            light_gpu_axis_z(light).z * light_gpu_axis_z(pl).z;
       if (alignment > 0.999f) {
         light.flags |= light_flag_caustics_shadow;
         break;

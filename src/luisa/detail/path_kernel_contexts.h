@@ -71,7 +71,8 @@ struct PathKernelInvocation {
 
 [[nodiscard]] PathKernelInvocation begin_path_kernel(
     const PathKernelConfig &config, PathFilmAccumulation film_accumulation,
-    UInt pixel, const BufferFloat4 &combined, const BufferFloat4 &normal,
+    UInt local_x, UInt local_y, UInt pixel,
+    const BufferFloat4 &combined, const BufferFloat4 &normal,
     const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
     const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
     const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,

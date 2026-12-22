@@ -83,11 +83,14 @@ struct ExactEmitterState {
     const auto at_end = !infinite & (closest_t == distance);
     const auto inside = (closest_t > 0.f) & (infinite | (closest_t < distance));
     const auto axial = select(select(0.f, pi, inside), half_pi, at_start | at_end);
-    const auto height = select(h, 1.f, h == 0.f);
-    const auto angle = select(
-        atan2(distance, height - closest_t * ((distance - closest_t) / height)),
-        atan2(closest_t, height) + half_pi, infinite);
-    return select(0.f, select(angle, axial, h == 0.f), distance > 0.f);
+      const auto height = select(h, 1.f, h == 0.f);
+      const auto finite_x =
+          height - closest_t * ((distance - closest_t) / height);
+      const auto angle_y = select(distance, closest_t, infinite);
+      const auto angle_x = select(finite_x, height, infinite);
+      const auto angle = atan2(angle_y, angle_x) +
+                         select(0.f, half_pi, infinite);
+      return select(0.f, select(angle, axial, h == 0.f), distance > 0.f);
 }
 
 [[nodiscard]] Float smooth_unit_interval(Float value) noexcept {
@@ -447,8 +450,8 @@ void area_parameters(
         state.centroid - point, minimum_distance);
     state.distances = make_float2(minimum_distance);
     state.cos_theta_u = 1.0f;
-    const auto extent_u = light.axis_x * light.size_u;
-    const auto extent_v = light.axis_y * light.size_v;
+    const auto extent_u = light_gpu_axis_x(light) * light_gpu_size_u(light);
+    const auto extent_v = light_gpu_axis_y(light) * light_gpu_size_v(light);
     const auto visit_corner = [&](Float3 corner) noexcept {
         Float corner_distance = 0.0f;
         const auto point_to_corner = safe_normalize_length(
@@ -496,23 +499,23 @@ void point_parameters(
     }
     const auto sphere =
         ((light.flags & light_flag_sphere) != 0u) &
-        (light.radius != 0.0f);
+        (light_gpu_radius(light) != 0.0f);
     $if (sphere) {
-        $if (minimum_distance > light.radius) {
+        $if (minimum_distance > light_gpu_radius(light)) {
             state.cos_theta_u = cos_from_sin(
-                light.radius / minimum_distance);
+                light_gpu_radius(light) / minimum_distance);
             state.distances.x =
                 minimum_distance / state.cos_theta_u;
         }
         $else {
             state.cos_theta_u = -1.0f;
             state.distances = make_float2(
-                light.radius * inverse_sqrt_two);
+                light_gpu_radius(light) * inverse_sqrt_two);
         };
     }
     $else {
         const auto hypotenuse = sqrt(
-            light.radius * light.radius +
+            light_gpu_radius(light) * light_gpu_radius(light) +
             minimum_distance * minimum_distance);
         state.cos_theta_u = safe_divide(
             minimum_distance, hypotenuse);
@@ -531,23 +534,23 @@ void spot_parameters(
     state.distances = make_float2(minimum_distance);
     const auto sphere =
         ((light.flags & light_flag_sphere) != 0u) &
-        (light.radius != 0.0f);
+        (light_gpu_radius(light) != 0.0f);
     $if (sphere) {
         state.cos_theta_u = select(
             -1.0f,
-            cos_from_sin(light.radius / minimum_distance),
-            minimum_distance > light.radius);
+            cos_from_sin(light_gpu_radius(light) / minimum_distance),
+            minimum_distance > light_gpu_radius(light));
         if (!in_volume) {
             state.distances = select(
-                make_float2(light.radius * inverse_sqrt_two),
+                make_float2(light_gpu_radius(light) * inverse_sqrt_two),
                 minimum_distance *
                     make_float2(1.0f / state.cos_theta_u, 1.0f),
-                minimum_distance > light.radius);
+                minimum_distance > light_gpu_radius(light));
         }
     }
     $else {
         const auto hypotenuse = sqrt(
-            light.radius * light.radius +
+            light_gpu_radius(light) * light_gpu_radius(light) +
             minimum_distance * minimum_distance);
         state.cos_theta_u = safe_divide(
             minimum_distance, hypotenuse);
@@ -607,10 +610,15 @@ void analytic_parameters(
         1u << static_cast<std::uint32_t>(contract::LightType::cylinder);
     if ((light_type_mask & cylinder_bit) != 0u) {
         $if (type == static_cast<std::uint32_t>(contract::LightType::cylinder)) {
-            // A bounding sphere is used only for light selection.
-            light.radius = 0.5f * light.size_u +
-                           sqrt(light.size_v * light.size_v + light.radius * light.radius);
-            light.flags |= light_flag_sphere;
+              // A bounding sphere is used only for light selection.
+              const auto effective_radius =
+                  0.5f * light_gpu_size_u(light) +
+                  sqrt(light_gpu_size_v(light) * light_gpu_size_v(light) +
+                       light_gpu_radius(light) * light_gpu_radius(light));
+              const auto axis_z = light_gpu_axis_z(light);
+              light.axis_z_radius = make_float4(
+                  axis_z.x, axis_z.y, axis_z.z, effective_radius);
+              light.flags |= light_flag_sphere;
             point_parameters(light, original_point, evaluation_point, state, in_volume);
         };
     }
@@ -725,9 +733,9 @@ void analytic_parameters(
         if (analytic_source_resident) {
             exact_source = true;
             const auto light = scene->light_buffer->read(emitter.identity.z);
-            state.centroid = light.position;
+            state.centroid = light_gpu_position(light);
             state.cone_axis = safe_normalize(
-                -light.axis_z,
+                -light_gpu_axis_z(light),
                 make_float3(0.0f, 0.0f, -1.0f));
             if ((scene->light_type_mask & distant_bit) != 0u) {
                 const auto distant =

@@ -373,26 +373,29 @@ Cursor::Cursor(
     luisa::compute::UInt &offset) noexcept
     : _words{words}, _offset{&offset} {}
 
-Cursor::Cursor(
-    luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
-    std::span<const std::uint32_t> static_words,
-    std::uint32_t global_base_offset,
-    const luisa::compute::Constant<luisa::uint> *param_lut,
-    const luisa::compute::UInt *param_base,
-    const std::uint32_t *param_indices,
-    std::optional<std::uint32_t> direct_image_ch_mode,
-    std::uint64_t dynamic_word_mask) noexcept
-    : _words{words},
-      _offset{nullptr},
-      _static_words{static_words.data()},
-      _static_count{static_words.size()},
-      _static_index{0u},
-      _global_base_offset{global_base_offset},
-      _param_lut{param_lut},
-      _param_base{param_base},
-      _param_indices{param_indices},
-      _direct_image_ch_mode{direct_image_ch_mode},
-      _dynamic_word_mask{dynamic_word_mask} {}
+  Cursor::Cursor(
+      luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
+      std::span<const std::uint32_t> static_words,
+      std::uint32_t global_base_offset,
+      const luisa::compute::Constant<luisa::uint> *param_lut,
+      const luisa::compute::UInt *param_base,
+      const std::uint32_t *param_indices,
+      std::optional<std::uint32_t> direct_image_ch_mode,
+      std::uint64_t dynamic_word_mask,
+      const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>
+          *param_buffer) noexcept
+      : _words{words},
+        _offset{nullptr},
+        _static_words{static_words.data()},
+        _static_count{static_words.size()},
+        _static_index{0u},
+        _global_base_offset{global_base_offset},
+        _param_lut{param_lut},
+        _param_buffer{param_buffer},
+        _param_base{param_base},
+        _param_indices{param_indices},
+        _direct_image_ch_mode{direct_image_ch_mode},
+        _dynamic_word_mask{dynamic_word_mask} {}
 
 std::optional<std::uint32_t>
 Cursor::static_word_at(std::uint32_t relative_word) const noexcept {
@@ -416,10 +419,10 @@ luisa::compute::Expr<std::uint32_t> Cursor::word() noexcept {
                  "Static SVM Cursor word() out of bounds ({} >= {}).",
                  _static_index, _static_count);
     const auto idx = _static_index++;
-    if (_param_indices != nullptr && _param_lut != nullptr &&
-        _param_base != nullptr && _param_indices[idx] != ~0u) {
-      return (*_param_lut)[*_param_base + _param_indices[idx]];
-    }
+    if (has_param_lut() && _param_indices[idx] != ~0u) {
+        if (_param_buffer != nullptr) { return (*_param_buffer).read(*_param_base + _param_indices[idx]); }
+        return (*_param_lut)[*_param_base + _param_indices[idx]];
+      }
     if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
       return _words.read(
           luisa::compute::def<std::uint32_t>(_global_base_offset +
@@ -440,8 +443,8 @@ luisa::compute::Expr<std::uint32_t> Cursor::word_at(
       LUISA_ASSERT(idx < _static_count,
                    "Static SVM Cursor word_at({}) out of bounds ({} >= {}).",
                    *rel, idx, _static_count);
-      if (_param_indices != nullptr && _param_lut != nullptr &&
-          _param_base != nullptr && _param_indices[idx] != ~0u) {
+      if (has_param_lut() && _param_indices[idx] != ~0u) {
+        if (_param_buffer != nullptr) { return (*_param_buffer).read(*_param_base + _param_indices[idx]); }
         return (*_param_lut)[*_param_base + _param_indices[idx]];
       }
       if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
@@ -465,10 +468,10 @@ luisa::compute::Expr<float> Cursor::floating() noexcept {
                  "Static SVM Cursor floating() out of bounds ({} >= {}).",
                  _static_index, _static_count);
     const auto idx = _static_index++;
-    if (_param_indices != nullptr && _param_lut != nullptr &&
-        _param_base != nullptr && _param_indices[idx] != ~0u) {
-      return (*_param_lut)[*_param_base + _param_indices[idx]].bitcast<float>();
-    }
+    if (has_param_lut() && _param_indices[idx] != ~0u) {
+        if (_param_buffer != nullptr) { return (*_param_buffer).read(*_param_base + _param_indices[idx]).bitcast<float>(); }
+        return (*_param_lut)[*_param_base + _param_indices[idx]].bitcast<float>();
+      }
     if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {
       return _words.read(luisa::compute::def<std::uint32_t>(
                              _global_base_offset +
@@ -490,8 +493,8 @@ luisa::compute::Expr<float> Cursor::floating_at(
           idx < _static_count,
           "Static SVM Cursor floating_at({}) out of bounds ({} >= {}).", *rel,
           idx, _static_count);
-      if (_param_indices != nullptr && _param_lut != nullptr &&
-          _param_base != nullptr && _param_indices[idx] != ~0u) {
+      if (has_param_lut() && _param_indices[idx] != ~0u) {
+        if (_param_buffer != nullptr) { return (*_param_buffer).read(*_param_base + _param_indices[idx]).bitcast<float>(); }
         return (*_param_lut)[*_param_base + _param_indices[idx]].bitcast<float>();
       }
       if (idx < 64u && (_dynamic_word_mask & (1ull << idx)) != 0ull) {

@@ -12,20 +12,20 @@ namespace sampling = analytic_light_sampling;
 
 [[nodiscard]] Bool possible_from(Var<LightGpu> light,
                                  Float3 reference) noexcept {
-  const auto portal_normal = -light.axis_z;
-  return dot(portal_normal, reference - light.position) > 1.0e-4f;
+  const auto portal_normal = -light_gpu_axis_z(light);
+  return dot(portal_normal, reference - light_gpu_position(light)) > 1.0e-4f;
 }
 
 [[nodiscard]] AreaLightSampleInput portal_sample_input(Var<LightGpu> light,
                                                        Float3 reference,
                                                        Float2 random) noexcept {
   return {.reference = std::move(reference),
-          .center = light.position,
-          .axis_u = light.axis_x,
-          .axis_v = light.axis_y,
-          .axis_z = light.axis_z,
-          .length_u = light.size_u,
-          .length_v = light.size_v,
+          .center = light_gpu_position(light),
+          .axis_u = light_gpu_axis_x(light),
+          .axis_v = light_gpu_axis_y(light),
+          .axis_z = light_gpu_axis_z(light),
+          .length_u = light_gpu_size_u(light),
+          .length_v = light_gpu_size_v(light),
           // Portals have no emitting spread profile. Their proposal uses
           // the authored primitive without spread clamping.
           .spread = Var<AreaLightParameters>{std::numeric_limits<float>::max(), 0.0f, -1.f, 0.f},
@@ -39,16 +39,16 @@ namespace sampling = analytic_light_sampling;
 
 [[nodiscard]] Float portal_direction_pdf(Var<LightGpu> light, Float3 reference,
                                          Float3 direction) noexcept {
-  const auto normal = -light.axis_z;
+  const auto normal = -light_gpu_axis_z(light);
   const auto direction_normal = dot(direction, normal);
   const auto distance = sampling::safe_divide(
-      dot(light.position - reference, normal), direction_normal);
+      dot(light_gpu_position(light) - reference, normal), direction_normal);
   const auto position = reference + distance * direction;
-  const auto inplane = position - light.position;
+  const auto inplane = position - light_gpu_position(light);
   const auto u =
-      sampling::safe_divide(dot(inplane, light.axis_x), light.size_u);
+      sampling::safe_divide(dot(inplane, light_gpu_axis_x(light)), light_gpu_size_u(light));
   const auto v =
-      sampling::safe_divide(dot(inplane, light.axis_y), light.size_v);
+      sampling::safe_divide(dot(inplane, light_gpu_axis_y(light)), light_gpu_size_v(light));
   const auto ellipse = (light.flags & light_flag_ellipse) != 0u;
   const auto inside = (u >= -0.5f) & (u <= 0.5f) & (v >= -0.5f) & (v <= 0.5f) &
                       (!ellipse | (u * u + v * v <= 0.25f));
@@ -56,18 +56,18 @@ namespace sampling = analytic_light_sampling;
                      (direction_normal < 0.0f) & (distance > 1.0e-4f) & inside;
 
   Float result = sampling::rectangle_solid_angle_pdf(
-      reference, light.position, light.axis_x, light.size_u, light.axis_y,
-      light.size_v);
+      reference, light_gpu_position(light), light_gpu_axis_x(light), light_gpu_size_u(light), light_gpu_axis_y(light),
+      light_gpu_size_v(light));
   $if(ellipse) {
     // Match Cycles background_portal_pdf: round portals evaluate the
     // area-to-solid-angle Jacobian at the portal center.
-    const auto center_offset = light.position - reference;
+    const auto center_offset = light_gpu_position(light) - reference;
     const auto center_distance_squared = dot(center_offset, center_offset);
     const auto center_distance = sqrt(max(center_distance_squared, 1.0e-30f));
     const auto center_direction = center_offset / center_distance;
     const auto cosine = dot(normal, -center_direction);
     const auto inverse_area =
-        sampling::safe_divide(4.0f, sampling::pi * light.size_u * light.size_v);
+        sampling::safe_divide(4.0f, sampling::pi * light_gpu_size_u(light) * light_gpu_size_v(light));
     result =
         sampling::safe_divide(inverse_area * center_distance_squared, cosine);
   };

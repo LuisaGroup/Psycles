@@ -25,7 +25,7 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_volume_boundary.h>
 #include <psycles/sampling/light_distribution.h>
-
+#include "detail/fast_u32_div.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -88,20 +88,22 @@ void emit_with_vt_retry(PathSampleContext &sample, SuspendFn &&emit_suspend,
   }
 }
 
-[[nodiscard]] PathKernelInvocation make_path_invocation(
-    const PathKernelConfig &config, PathFilmAccumulation film_accumulation,
-    UInt pixel, const BufferFloat4 &combined, const BufferFloat4 &normal,
-    const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
-    const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
-    const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
-    const BufferFloat4 &diagnostic_aovs,
-    const UInt &sample_first, const BufferFloat &filter_table,
-    const Var<RenderKernelParameters> &parameters) noexcept {
-  return begin_path_kernel(
-      config, film_accumulation, std::move(pixel), combined, normal, albedo,
-      light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, diagnostic_aovs, sample_first, filter_table, parameters);
-}
+  [[nodiscard]] PathKernelInvocation make_path_invocation(
+      const PathKernelConfig &config, PathFilmAccumulation film_accumulation,
+      UInt local_x, UInt local_y, UInt pixel,
+      const BufferFloat4 &combined, const BufferFloat4 &normal,
+      const BufferFloat4 &albedo, const BufferFloat4 &light_passes,
+      const BufferUInt &sample_count, const BufferFloat4 &volume_guiding_raw,
+      const BufferUInt &volume_guiding_denoised, const BufferFloat4 &path_trace,
+      const BufferFloat4 &diagnostic_aovs,
+      const UInt &sample_first, const BufferFloat &filter_table,
+      const Var<RenderKernelParameters> &parameters) noexcept {
+    return begin_path_kernel(
+        config, film_accumulation, std::move(local_x), std::move(local_y),
+        std::move(pixel), combined, normal, albedo, light_passes,
+        sample_count, volume_guiding_raw, volume_guiding_denoised, path_trace,
+        diagnostic_aovs, sample_first, filter_table, parameters);
+  }
 
 void emit_path_sample(const PathKernelConfig &config,
                       PathKernelInvocation &invocation,
@@ -135,20 +137,21 @@ void emit_serial_path_program(
                               ? luisa::compute::device_clock()
                               : luisa::compute::ULong{};
   const bool sample_parallel = simd_sample_parallel_enabled(config);
+  const auto local_x = sample_parallel
+                           ? (luisa::compute::dispatch_x() >> 3u)
+                           : luisa::compute::dispatch_x();
+  const auto local_y = luisa::compute::dispatch_y();
   const auto pixel =
       sample_parallel
-          ? (luisa::compute::dispatch_y() *
-                 (luisa::compute::dispatch_size().x >> 3u) +
-             (luisa::compute::dispatch_x() >> 3u))
-          : (luisa::compute::dispatch_y() * luisa::compute::dispatch_size().x +
-             dispatch_x());
+          ? (local_y * (luisa::compute::dispatch_size().x >> 3u) + local_x)
+          : (local_y * luisa::compute::dispatch_size().x + local_x);
   auto invocation = make_path_invocation(
       config,
       sample_parallel ? PathFilmAccumulation::warp_reduce
                       : PathFilmAccumulation::serial,
-      pixel, combined, normal, albedo, light_passes, sample_count,
-      volume_guiding_raw, volume_guiding_denoised, path_trace, diagnostic_aovs,
-      sample_first, filter_table, parameters);
+      local_x, local_y, pixel, combined, normal, albedo, light_passes,
+      sample_count, volume_guiding_raw, volume_guiding_denoised, path_trace,
+      diagnostic_aovs, sample_first, filter_table, parameters);
   if (config.megakernel_stage_profile_buffer != nullptr) {
     auto state = std::make_shared<MegakernelStageProfileState>();
     for (std::uint32_t i = 0u; i < MegakernelStageProfileState::stage_count;
@@ -245,86 +248,145 @@ void emit_per_sample_path_program(
       order.mode == WavefrontPixelOrder::drain_spp;
   const ScopedFilmAtomicWarpAggGuard film_atomic_agg_guard{
       same_pixel_adjacent ? 2u : 0u};
-  UInt pixel;
-  UInt sub_spp_index;
+    UInt local_x = 0u;
+  UInt local_y = 0u;
+  UInt pixel = 0u;
+  UInt sub_spp_index = 0u;
   if (order.edge) {
     const auto size = luisa::compute::dispatch_size();
-    const UInt pixels = size.x * size.y;
-    const UInt linear = luisa::compute::dispatch_z() * pixels +
-                        luisa::compute::dispatch_y() * size.x + dispatch_x();
-    const auto [local_pixel, sample] = decode_wavefront_tile_work<UInt>(
-        linear, pixels, size.z, order.mode == WavefrontPixelOrder::drain_spp);
-    const auto local_y = local_pixel / size.x;
-    const auto local_x = local_pixel - local_y * size.x;
+    UInt tile_x_local = 0u;
+    UInt tile_y_local = 0u;
+    UInt sample = 0u;
+    if (order.mode == WavefrontPixelOrder::drain_spp) {
+      const UInt pixels = size.x * size.y;
+      const UInt linear = luisa::compute::dispatch_z() * pixels +
+                          luisa::compute::dispatch_y() * size.x + dispatch_x();
+      const auto local_pixel = fast_div_u32(
+          linear, parameters.soft_samples_div_mul,
+          parameters.soft_samples_div_shift);
+      sample = linear - local_pixel * size.z;
+      const auto ly = fast_div_u32(
+          local_pixel, parameters.wavefront_tile_width_div_mul,
+          parameters.wavefront_tile_width_div_shift);
+      tile_x_local = local_pixel - ly * size.x;
+      tile_y_local = ly;
+    } else {
+      tile_x_local = dispatch_x();
+      tile_y_local = luisa::compute::dispatch_y();
+      sample = luisa::compute::dispatch_z();
+    }
+    const auto reverse = parameters.wavefront_tile_reverse != 0u;
+    const auto x = ite(reverse, size.x - 1u - tile_x_local, tile_x_local);
     const auto stride = parameters.window_width;
-    const auto origin = parameters.wavefront_tile_first_pixel;
-    const auto reverse = ((origin / stride / order.edge) & 1u) != 0u;
-    const auto x = ite(reverse, size.x - 1u - local_x, local_x);
-    pixel = origin + local_y * stride + x;
+    const auto origin_x = parameters.wavefront_tile_origin_x;
+    const auto origin_y = parameters.wavefront_tile_origin_y;
+    pixel = (origin_y + tile_y_local) * stride + origin_x + x;
+    local_x = origin_x + x;
+    local_y = origin_y + tile_y_local;
     sub_spp_index = sample;
   } else if (order.mode == WavefrontPixelOrder::tile_spp ||
              (order.mode == WavefrontPixelOrder::current &&
               cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
               !config.path_trace_enabled)) {
-    // Keep neighboring lanes on neighboring pixels for each sample, even when
-    // the whole scene fits in memory. Keep one dispatch for the entire epoch. Only permute the entries, so
-    // live paths can overlap tile boundaries without draining the queues.
-    unsigned edge = 128u;
-    if (const auto *value = std::getenv("PSYCLES_WAVEFRONT_SOFT_TILE")) {
-      const std::string_view setting{value};
-      unsigned requested = 0;
-      const auto end = setting.data() + setting.size();
-      const auto parsed = std::from_chars(setting.data(), end, requested);
-      if (parsed.ec == std::errc{} && parsed.ptr == end && requested && requested <= edge) {
-        edge = requested;
-        LUISA_INFO("Wavefront soft tile edge={} (no drain).", edge);
-      }
-    }
+    const unsigned edge = soft_tile_edge_host();
+    const bool edge_is_pow2 = edge != 0u && (edge & (edge - 1u)) == 0u;
+    std::uint32_t edge_shift = 0u;
+    for (auto v = edge; v > 1u; v >>= 1u) { ++edge_shift; }
+    const std::uint32_t edge_pixels = edge * edge;
     const auto w = luisa::compute::dispatch_size().x;
     const auto h = luisa::compute::dispatch_size().y;
     const auto s = luisa::compute::dispatch_size().z;
     const auto linear =
-        dispatch_x() + luisa::compute::dispatch_y() * w +
-        luisa::compute::dispatch_z() * (w * h);
+        dispatch_x() + luisa::compute::dispatch_y() * w + luisa::compute::dispatch_z() * (w * h);
     const auto tile_h_nom = min(UInt(edge), h);
     const auto tile_w_nom = min(UInt(edge), w);
     const auto band_size = w * tile_h_nom * s;
-    const auto band = linear / band_size;
+    const auto band = fast_div_u32(
+        linear, parameters.soft_band_div_mul,
+        parameters.soft_band_div_shift);
     const auto rem = linear - band * band_size;
     const auto y0 = band * tile_h_nom;
     const auto bh = min(tile_h_nom, h - y0);
-    const auto col_tile_size = tile_w_nom * bh * s;
-    const auto tx_raw = rem / col_tile_size;
-    const auto rem2 = rem - tx_raw * col_tile_size;
+    UInt tx_raw = 0u;
+    UInt rem2 = 0u;
+    if (edge_is_pow2) {
+      $if((bh == UInt(edge)) & (tile_w_nom == UInt(edge))) {
+        const auto col_tile_size = UInt(edge_pixels) * s;
+        tx_raw = fast_div_u32(
+            rem >> (edge_shift + edge_shift), parameters.soft_samples_div_mul,
+            parameters.soft_samples_div_shift);
+        rem2 = rem - tx_raw * col_tile_size;
+      } $else {
+        const auto col_tile_size = tile_w_nom * bh * s;
+        tx_raw = rem / col_tile_size;
+        rem2 = rem - tx_raw * col_tile_size;
+      };
+    } else {
+      const auto col_tile_size = tile_w_nom * bh * s;
+      tx_raw = rem / col_tile_size;
+      rem2 = rem - tx_raw * col_tile_size;
+    };
     const auto x0 = tx_raw * tile_w_nom;
     const auto tw = min(tile_w_nom, w - x0);
     const auto tile_pixels = tw * bh;
     auto set_tile_entry = [&](const auto &p_in_tile, const auto &sub_spp) {
-      const auto ly = p_in_tile / tw;
-      const auto lx = p_in_tile - ly * tw;
+      UInt ly = 0u;
+      UInt lx = 0u;
+      if (edge_is_pow2) {
+        $if(tw == UInt(edge)) {
+          ly = p_in_tile >> edge_shift;
+          lx = p_in_tile & (edge - 1u);
+        } $else {
+          ly = p_in_tile / tw;
+          lx = p_in_tile - ly * tw;
+        };
+      } else {
+        ly = p_in_tile / tw;
+        lx = p_in_tile - ly * tw;
+      };
       const auto px_raw = x0 + lx;
       const auto px = ite((band & 1u) != 0u, (w - 1u) - px_raw, px_raw);
       const auto py = y0 + ly;
       pixel = py * w + px;
+      local_x = px;
+      local_y = py;
       sub_spp_index = sub_spp;
     };
     if (order.mode == WavefrontPixelOrder::tile_spp) {
-      const auto [p_in_tile, sub_spp] = decode_wavefront_tile_work<UInt>(rem2, tile_pixels, s, true);
+      const auto p_in_tile = fast_div_u32(
+          rem2, parameters.soft_samples_div_mul,
+          parameters.soft_samples_div_shift);
+      const auto sub_spp = rem2 - p_in_tile * s;
       set_tile_entry(p_in_tile, sub_spp);
     } else {
-      const auto sub_spp = rem2 / tile_pixels;
-      const auto p_in_tile = rem2 - sub_spp * tile_pixels;
+      UInt sub_spp = 0u;
+      UInt p_in_tile = 0u;
+      if (edge_is_pow2) {
+        $if(tile_pixels == UInt(edge_pixels)) {
+          sub_spp = rem2 >> (edge_shift + edge_shift);
+          p_in_tile = rem2 & (edge_pixels - 1u);
+        } $else {
+          sub_spp = rem2 / tile_pixels;
+          p_in_tile = rem2 - sub_spp * tile_pixels;
+        };
+      } else {
+        sub_spp = rem2 / tile_pixels;
+        p_in_tile = rem2 - sub_spp * tile_pixels;
+      };
       set_tile_entry(p_in_tile, sub_spp);
-    }
+    };
   } else {
     pixel = luisa::compute::dispatch_y() * luisa::compute::dispatch_size().x +
             dispatch_x();
+    local_x = dispatch_x();
+    local_y = luisa::compute::dispatch_y();
     sub_spp_index = luisa::compute::dispatch_z();
   }
   auto invocation = make_path_invocation(
-      config, PathFilmAccumulation::atomic, pixel, combined, normal, albedo,
-      light_passes, sample_count, volume_guiding_raw, volume_guiding_denoised,
-      path_trace, diagnostic_aovs, sample_first, filter_table, parameters);
+      config, PathFilmAccumulation::atomic, local_x, local_y, pixel, combined,
+      normal, albedo, light_passes, sample_count, volume_guiding_raw,
+      volume_guiding_denoised, path_trace, diagnostic_aovs, sample_first,
+      filter_table, parameters);
   emit_path_sample(config, invocation, sub_spp_index, cut_policy);
   invocation.write_film();
   if (config.scene && config.scene->ooc_instance_partition_cache &&

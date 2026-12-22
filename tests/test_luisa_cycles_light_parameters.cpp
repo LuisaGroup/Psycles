@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
   Kernel1D kernel = [](Var<Buffer<LightGpu>> lights, BufferFloat4 inputs, BufferFloat out) {
     const auto index = dispatch_x(), base = index*f::outputs;
     const auto light = lights.read(index/f::probes);
-    const auto P = light.position + inputs.read(index*5u).xyz();
+    const auto P = light_gpu_position(light) + inputs.read(index*5u).xyz();
     const auto random = inputs.read(index*5u+1u).xy();
     const auto local_ray = inputs.read(index*5u+2u).xyz();
     const auto N = inputs.read(index*5u+3u).xyz();
@@ -191,26 +191,26 @@ int main(int argc, char **argv) {
       const auto uv = sampling::spot_light_uv(local_ray, light.spot.half_cot_half_spot_angle);
       out.write(base+1u, uv.x); out.write(base+2u, uv.y);
       out.write(base+3u, 1.0f-light.spot.cos_half_larger_spread);
-      const auto s = sampling::sample_spot_light(P, N, false, light.position, light.radius,
-          sphere, light.axis_x, light.axis_y, light.axis_z, light.axis_scale, light.spot, random, normalize);
+      const auto s = sampling::sample_spot_light(P, N, false, light_gpu_position(light), light_gpu_radius(light),
+          sphere, light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light), light.spot, random, normalize);
       save_sample(out, base+4u, s);
-      const VolumeSpotLightSampleInput v{{P,light.position,light.radius,sphere,light.axis_x,
-          light.axis_y,light.axis_z,light.axis_scale,random,normalize},light.spot};
+      const VolumeSpotLightSampleInput v{{P,light_gpu_position(light),light_gpu_radius(light),sphere,light_gpu_axis_x(light),
+          light_gpu_axis_y(light),light_gpu_axis_z(light),light_gpu_axis_scale(light),random,normalize},light.spot};
       save_sample(out, base+20u, VolumeAnalyticLightSampling{}.spot_from_segment(v));
-      interval = VolumeLightInterval{}.spot({P,interval_direction,{0.0f,10.0f},light.position,light.axis_x,
-          light.axis_y,light.axis_z,light.axis_scale,light.spot});
+      interval = VolumeLightInterval{}.spot({P,interval_direction,{0.0f,10.0f},light_gpu_position(light),light_gpu_axis_x(light),
+          light_gpu_axis_y(light),light_gpu_axis_z(light),light_gpu_axis_scale(light),light.spot});
     } $else {
       const auto spread = light.area.normalize_spread > 0.0f;
       Float value = 1.0f;
       $if(spread) { value = sampling::area_spread_attenuation(-local_ray,make_float3(0.0f,0.0f,1.0f),light.area); };
       out.write(base, value); out.write(base+3u, cast<float>(spread));
       const auto ellipse = (light.flags & light_flag_ellipse) != 0u;
-      const AreaLightSampleInput a{P,light.position,light.axis_x,light.axis_y,light.axis_z,
-          light.size_u,light.size_v,light.area,ellipse,random,normalize};
+      const AreaLightSampleInput a{P,light_gpu_position(light),light_gpu_axis_x(light),light_gpu_axis_y(light),light_gpu_axis_z(light),
+          light_gpu_size_u(light),light_gpu_size_v(light),light.area,ellipse,random,normalize};
       save_sample(out,base+4u,AreaLightSampling{}.from_position(a));
       save_sample(out,base+20u,AreaLightSampling{}.from_segment(a));
-      interval = VolumeLightInterval{}.area({P,interval_direction,{0.0f,10.0f},light.position,light.axis_x,
-          light.axis_y,light.axis_z,light.size_u,light.size_v,light.area,ellipse});
+      interval = VolumeLightInterval{}.area({P,interval_direction,{0.0f,10.0f},light_gpu_position(light),light_gpu_axis_x(light),
+          light_gpu_axis_y(light),light_gpu_axis_z(light),light_gpu_size_u(light),light_gpu_size_v(light),light.area,ellipse});
     };
     out.write(base+36u,cast<float>(interval.valid));
     $if(interval.valid) {

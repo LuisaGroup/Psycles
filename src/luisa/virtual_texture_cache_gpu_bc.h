@@ -72,14 +72,25 @@ using VtGpuBcBlockShader = luisa::compute::Shader1D<
 using VtGpuBc6hBlockShader = luisa::compute::Shader1D<
     luisa::compute::ByteBuffer,
     luisa::compute::ByteBuffer,
+    luisa::compute::Buffer<luisa::uint>,
     luisa::uint,
     luisa::uint,
     luisa::uint>;
 
-[[nodiscard]] VtGpuBcBlockShader compile_vt_gpu_bc7_shader(
+using VtGpuBc7BlockShader = luisa::compute::Shader1D<
+    luisa::compute::ByteBuffer,
+    luisa::compute::ByteBuffer,
+    luisa::compute::Buffer<luisa::uint>,
+    luisa::uint,
+    luisa::uint,
+    luisa::uint>;
+
+[[nodiscard]] VtGpuBc7BlockShader compile_vt_gpu_bc7_shader(
     luisa::compute::Device &device);
+[[nodiscard]] std::vector<luisa::uint> vt_gpu_bc7_partition_table_host();
 [[nodiscard]] VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(
     luisa::compute::Device &device);
+[[nodiscard]] std::vector<luisa::uint> vt_gpu_bc6h_partition_table_host();
 
 // GPU-accelerated BC1 / BC3 / BC4 / BC5 / BC6H / BC7 tile compressor used on
 // cold virtual texture streaming faults and disk prepack generation. Defaults
@@ -204,8 +215,10 @@ private:
   VtGpuBcBlockShader _bc3_shader;
   VtGpuBcBlockShader _bc4_shader;
   VtGpuBcBlockShader _bc5_shader;
-  VtGpuBcBlockShader _bc7_shader;
+  VtGpuBc7BlockShader _bc7_shader;
+  luisa::compute::Buffer<luisa::uint> _bc7_partition_table;
   VtGpuBc6hBlockShader _bc6h_shader;
+  luisa::compute::Buffer<luisa::uint> _bc6h_partition_table;
   bool _has_bc1_shader{false};
   bool _has_bc3_shader{false};
   bool _has_bc4_shader{false};

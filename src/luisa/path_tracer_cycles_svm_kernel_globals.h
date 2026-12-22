@@ -157,8 +157,13 @@ class PathCyclesSvmKernelGlobals final
     [[nodiscard]] std::span<const compiler::cycles_svm::OslScriptBinding>
     osl_scripts() const noexcept override;
 
-    [[nodiscard]] Float cycles_bsdf_data(
-        Expr<std::uint32_t> index) const noexcept override;
+      [[nodiscard]] Float cycles_bsdf_data(
+          Expr<std::uint32_t> index) const noexcept override;
+      [[nodiscard]] const luisa::compute::Buffer<luisa::float4> *
+      color_nodes_table() const noexcept override;
+      [[nodiscard]] std::optional<cycles_svm::JitLutAllocation>
+      allocate_jit_lut(
+          std::span<const luisa::uint> data) const noexcept override;
     [[nodiscard]] cycles_svm::TriangleVertices triangle_vertices(
         Expr<std::uint32_t> object,
         Expr<std::uint32_t> prim) const noexcept override;

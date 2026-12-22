@@ -485,14 +485,12 @@ public:
         };
         const auto hole_prefix =
             luisa::compute::warp_prefix_count_bits(is_hole);
-        const auto hole_total = luisa::compute::warp_read_lane(
-            hole_prefix + luisa::compute::select(0u, 1u, is_hole), ws - 1u);
         const auto src_prefix = luisa::compute::warp_prefix_count_bits(is_src);
-        const auto src_total = luisa::compute::warp_read_lane(
-            src_prefix + luisa::compute::select(0u, 1u, is_src), ws - 1u);
         $if(lane_id == ws - 1u) {
-          warp_holes[warp_id] = hole_total;
-          warp_srcs[warp_id] = src_total;
+          warp_holes[warp_id] =
+              hole_prefix + luisa::compute::select(0u, 1u, is_hole);
+          warp_srcs[warp_id] =
+              src_prefix + luisa::compute::select(0u, 1u, is_src);
         };
         luisa::compute::sync_block();
         $if(warp_id == 0u) {

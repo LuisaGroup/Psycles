@@ -437,10 +437,14 @@ struct WaveStaticOptions {
   bool may_have_distortion{true};
 };
 
-struct DirectImageSlotInfo {
-  std::uint32_t texture_slot{};
-  std::uint32_t channel_mode{};
-};
+  struct DirectImageSlotInfo {
+    std::uint32_t texture_slot{};
+    std::uint32_t channel_mode{};
+  };
+  struct JitLutAllocation {
+    luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> buffer;
+    std::uint32_t offset{0u};
+  };
 
 /* Host/JIT projection of the exact KernelGlobals services consumed by the
  * copied SVM handlers. Virtual dispatch happens while Luisa records the AST;
@@ -511,10 +515,18 @@ public:
            s->needs_rough_dispersion_lane_pdf(has_dispersive_materials());
   }
 
-  [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
-  spectral_tables() const noexcept {
-    const auto *s = spectrum();
-    return s != nullptr ? s->tables() : nullptr;
+    [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
+    spectral_tables() const noexcept {
+      const auto *s = spectrum();
+      return s != nullptr ? s->tables() : nullptr;
+    }
+  [[nodiscard]] virtual const luisa::compute::Buffer<luisa::float4> *
+  color_nodes_table() const noexcept {
+    return nullptr;
+  }
+  [[nodiscard]] virtual std::optional<JitLutAllocation> allocate_jit_lut(
+      std::span<const luisa::uint>) const noexcept {
+    return std::nullopt;
   }
 
   [[nodiscard]] virtual luisa::compute::Float shader_dispersion_abbe(

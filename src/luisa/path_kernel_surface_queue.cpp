@@ -49,23 +49,23 @@ struct FusedSurfaceSortShaders {
                            luisa::compute::Buffer<luisa::uint>, luisa::uint,
                            luisa::uint, luisa::uint, luisa::uint>
       single_block_sort;
-  luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                           luisa::compute::Buffer<luisa::uint>, luisa::uint,
-                           luisa::uint, luisa::uint, luisa::uint,
-                           luisa::uint, luisa::uint>
-      bucket;
+  luisa::compute::Shader2D<luisa::compute::ByteBuffer,
+                             luisa::compute::Buffer<luisa::uint>, luisa::uint,
+                             luisa::uint, luisa::uint, luisa::uint,
+                             luisa::uint, luisa::uint, luisa::uint>
+        bucket;
   std::optional<luisa::compute::Shader1D<luisa::compute::ByteBuffer,
                                          luisa::uint>>
       prefix_bytes;
   std::optional<luisa::compute::Shader1D<
       luisa::compute::Buffer<luisa::uint>, luisa::uint>>
       prefix_u32;
-  luisa::compute::Shader1D<luisa::compute::ByteBuffer,
-                           luisa::compute::Buffer<luisa::uint>,
-                           luisa::compute::Buffer<luisa::uint>, luisa::uint,
-                           luisa::uint, luisa::uint, luisa::uint,
-                           luisa::uint, luisa::uint>
-      scatter;
+  luisa::compute::Shader2D<luisa::compute::ByteBuffer,
+                             luisa::compute::Buffer<luisa::uint>,
+                             luisa::compute::Buffer<luisa::uint>, luisa::uint,
+                             luisa::uint, luisa::uint, luisa::uint,
+                             luisa::uint, luisa::uint, luisa::uint>
+        scatter;
 };
 
 struct SurfaceSortShaderCacheKey {
@@ -402,25 +402,23 @@ public:
               };
             };
 
-        Kernel1D fused_bucket_kernel =
+        Kernel2D fused_bucket_kernel =
             [read_shader, layout = context.frame_layout,
              soa = context.global_memory_soa, ws](
                 ByteBufferVar storage, BufferUInt block_hist, UInt capacity,
                 UInt source_queue, UInt scan_count, UInt partition_eff,
-                UInt subblocks_per_part, UInt shader_range) noexcept {
-              set_block_size(256u);
+                UInt subblocks_per_part, UInt sub_size,
+                UInt shader_range) noexcept {
+              set_block_size(256u, 1u, 1u);
               Shared<uint> local_hist{max_fused_shader_range};
               const auto tid = thread_x();
               $if(tid < shader_range) { local_hist[tid] = 0u; };
               sync_block();
 
-              const auto b = block_x();
-              const auto p = b / subblocks_per_part;
-              const auto s = b - p * subblocks_per_part;
+              const auto s = block_x();
+              const auto p = block_y();
               const auto part_begin = min(p * partition_eff, scan_count);
               const auto part_end = min(part_begin + partition_eff, scan_count);
-              const auto sub_size =
-                  (partition_eff + subblocks_per_part - 1u) / subblocks_per_part;
               const auto sub_begin = min(part_begin + s * sub_size, part_end);
               const auto sub_end = min(sub_begin + sub_size, part_end);
 
@@ -618,19 +616,19 @@ public:
               });
         }
 
-        Kernel1D fused_scatter_kernel =
+        Kernel2D fused_scatter_kernel =
             [read_shader, layout = context.frame_layout,
              soa = context.global_memory_soa, ws](
                 ByteBufferVar storage, BufferUInt block_offsets,
                 BufferUInt indices_out, UInt capacity, UInt source_queue,
                 UInt scan_count, UInt partition_eff,
-                UInt subblocks_per_part, UInt shader_range) noexcept {
-              set_block_size(256u);
+                UInt subblocks_per_part, UInt sub_size,
+                UInt shader_range) noexcept {
+              set_block_size(256u, 1u, 1u);
               Shared<uint> local_offsets{max_fused_shader_range};
               const auto tid = thread_x();
-              const auto b = block_x();
-              const auto p = b / subblocks_per_part;
-              const auto s = b - p * subblocks_per_part;
+              const auto s = block_x();
+              const auto p = block_y();
               $if(tid < shader_range) {
                 const auto hist_idx =
                     (p * shader_range + tid) * subblocks_per_part + s;
@@ -640,8 +638,6 @@ public:
 
               const auto part_begin = min(p * partition_eff, scan_count);
               const auto part_end = min(part_begin + partition_eff, scan_count);
-              const auto sub_size =
-                  (partition_eff + subblocks_per_part - 1u) / subblocks_per_part;
               const auto sub_begin = min(part_begin + s * sub_size, part_end);
               const auto sub_end = min(sub_begin + sub_size, part_end);
 
@@ -1021,12 +1017,14 @@ public:
             std::min(max_subblocks_by_buf, max_subblocks_by_work), 1u, 64u);
         const auto total_blocks = active_partitions * subblocks;
         const auto total_buckets = active_partitions * _range * subblocks;
+        const auto sub_size =
+            (partition_eff + subblocks - 1u) / subblocks;
         auto encode = [&](luisa::compute::CommandList &cmds) noexcept {
           cmds << _fused_shaders->bucket(
                       context.frame_buffer, _bucket_hist.view(),
                       context.frame_capacity, context.source_queue_token,
-                      scan_count, partition_eff, subblocks, _range)
-                      .dispatch(total_blocks * 256u);
+                      scan_count, partition_eff, subblocks, sub_size, _range)
+                      .dispatch(subblocks * 256u, active_partitions);
           if (_fused_shaders->prefix_bytes.has_value()) {
             cmds << (*_fused_shaders->prefix_bytes)(
                         luisa::compute::ByteBufferView{_bucket_hist.view()},
@@ -1040,8 +1038,8 @@ public:
           cmds << _fused_shaders->scatter(
                       context.frame_buffer, _bucket_hist.view(), out_indices,
                       context.frame_capacity, context.source_queue_token,
-                      scan_count, partition_eff, subblocks, _range)
-                      .dispatch(total_blocks * 256u);
+                      scan_count, partition_eff, subblocks, sub_size, _range)
+                      .dispatch(subblocks * 256u, active_partitions);
         };
         if (context.command_list != nullptr) {
           encode(*context.command_list);

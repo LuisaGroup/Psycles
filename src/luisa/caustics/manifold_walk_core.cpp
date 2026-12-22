@@ -1371,8 +1371,8 @@ LightTangentBasis compute_light_tangent_basis(
   Float3 light_e1 = make_float3(1.0f, 0.0f, 0.0f);
   Float3 light_e2 = make_float3(0.0f, 1.0f, 0.0f);
   $if(is_area) {
-    light_e1 = light.axis_x;
-    light_e2 = light.axis_y;
+    light_e1 = light_gpu_axis_x(light);
+    light_e2 = light_gpu_axis_y(light);
   }
   $elif(is_distant) {
     const auto basis = cycles_sample_mapping::make_orthonormals(last_wo);
@@ -1381,7 +1381,7 @@ LightTangentBasis compute_light_tangent_basis(
   }
   $else {
     const auto basis_ref =
-        select(last_wo, task.light_normal, light.radius > 0.0f);
+        select(last_wo, task.light_normal, light_gpu_radius(light) > 0.0f);
     const auto basis = cycles_sample_mapping::make_orthonormals(basis_ref);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
@@ -1421,7 +1421,7 @@ LightFactorResult evaluate_light_factor(
                            max(task.light_area_pdf, 1.0e-20f);
   }
   $elif(is_distant) {
-    const auto half_angle = 0.5f * max(light.angle, 0.0f);
+    const auto half_angle = 0.5f * max(light_gpu_angle(light), 0.0f);
     const auto finite = half_angle > 0.0f;
     const auto sine_half = sin(half_angle);
     const auto disk_area = pi * sine_half * sine_half;
@@ -1436,13 +1436,13 @@ LightFactorResult evaluate_light_factor(
     const auto spot = light.type == static_cast<std::uint32_t>(LightType::spot);
     const auto normalize_power = (light.flags & light_flag_normalize) != 0u;
     const auto pt_factor = analytic_light_sampling::point_eval_factor(
-        light.radius, normalize_power);
+        light_gpu_radius(light), normalize_power);
     Float atten = 1.0f;
-    Bool side_ok = (light.radius == 0.0f) |
+    Bool side_ok = (light_gpu_radius(light) == 0.0f) |
                    (dot(-light_basis.last_wo, task.light_normal) > 0.0f);
     $if(spot) {
       const auto l_tfm = analytic_light_sampling::light_linear_transform(
-          light.axis_x, light.axis_y, light.axis_z, light.axis_scale);
+          light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light));
       const auto local_ray = analytic_light_sampling::spot_light_to_local(
           -light_basis.last_wo, l_tfm);
       atten = analytic_light_sampling::spot_light_attenuation(
@@ -1490,12 +1490,12 @@ LightFactorResult evaluate_light_factor(
     };
     if (ctx.spectral && ctx.swl) {
       const auto color_spec =
-          eval.spectrum->decode_reflectance_eval(light.color, *ctx.swl);
+          eval.spectrum->decode_reflectance_eval(light_gpu_color(light), *ctx.swl);
       out.spec =
-          color_spec * *shader_spec * (light.power * scalar_eval_over_pdf);
+          color_spec * *shader_spec * (light_gpu_power(light) * scalar_eval_over_pdf);
     } else {
       out.rgb =
-          light.color * shader_rgb * (light.power * scalar_eval_over_pdf);
+          light_gpu_color(light) * shader_rgb * (light_gpu_power(light) * scalar_eval_over_pdf);
     }
   };
   return out;

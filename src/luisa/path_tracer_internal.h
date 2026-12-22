@@ -38,6 +38,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <deque>
 #include <vector>
 
 #include <luisa/core/basic_types.h>
@@ -455,7 +456,8 @@ struct CyclesSvmRuntime {
     // never alias a scene ImageId.
     std::vector<CyclesSvmNishitaImageRuntime> nishita_images;
     luisa::vector<CyclesSvmParticleGpu> particle_records;
-    std::optional<Buffer<luisa::uint>> word_buffer;
+          std::optional<Buffer<luisa::uint>> word_buffer;
+      std::deque<Buffer<luisa::uint>> jit_lut_buffers;
     std::optional<Buffer<compiler::cycles_svm::KernelShader>>
         kernel_shader_buffer;
     std::vector<luisa::uint> shadow_only_skip;
@@ -523,7 +525,8 @@ struct LuisaSceneData {
     std::uint32_t world_visibility_mask{
         contract::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};
-    Buffer<float> cycles_bsdf_table_buffer;
+          Buffer<float> cycles_bsdf_table_buffer;
+      Buffer<luisa::float4> cycles_color_nodes_table;
     std::shared_ptr<SpectrumTableCache> spectrum_cache;
     bool has_dispersive_materials{false};
     [[nodiscard]] bool needs_shadow_mis() const noexcept {

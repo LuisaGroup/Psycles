@@ -213,14 +213,14 @@ first_objects_by_geometry(
 constexpr std::uint32_t k_block_size = 64u;
 constexpr std::uint32_t k_max_dispatch_lanes = 65535u * k_block_size;
 
-using DisplacementEvalShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::uint4>,
-    luisa::compute::Buffer<luisa::float3>,
-    luisa::uint,
-    luisa::uint,
-    luisa::uint,
-    luisa::float4x4,
-    luisa::float4x4>;
+  using DisplacementEvalShader = luisa::compute::Shader1D<
+      luisa::compute::Buffer<luisa::uint4>,
+      luisa::compute::Buffer<float>,
+      luisa::uint,
+      luisa::uint,
+      luisa::uint,
+      luisa::float4x4,
+      luisa::float4x4>;
 
 [[nodiscard]] Float3 ensure_finite_device(
     Float3 value) noexcept {
@@ -391,12 +391,12 @@ MeshDisplacementSceneComponent::build(
         // `active_shader_mask`, so an exact mask key is complete.
         std::map<std::vector<std::uint8_t>, DisplacementEvalShader> shader_cache;
 
-        struct DisplacementEvalJob {
-            std::size_t work_index{};
-            luisa::vector<luisa::uint4> evaluations;
-            luisa::vector<luisa::float3> output;
-            luisa::compute::Buffer<luisa::uint4> evaluation_buffer;
-            luisa::compute::Buffer<luisa::float3> output_buffer;
+          struct DisplacementEvalJob {
+              std::size_t work_index{};
+              luisa::vector<luisa::uint4> evaluations;
+              luisa::vector<float> output;
+              luisa::compute::Buffer<luisa::uint4> evaluation_buffer;
+              luisa::compute::Buffer<float> output_buffer;
             DisplacementEvalShader shader;
             std::uint32_t cycles_object_index{};
             std::uint32_t primitive_offset{};
@@ -436,14 +436,19 @@ MeshDisplacementSceneComponent::build(
             // Every host vector and GPU buffer referenced by the command list
             // stays alive in `batch` until this synchronization completes.
             stream << command_list.commit() << synchronize();
-            for (auto &job : batch) {
-                auto &work = work_items[job.work_index];
-                auto &upload = uploads[work.geometry_index];
-                for (std::size_t index = 0u; index < job.evaluations.size(); ++index) {
-                    const auto vertex = job.evaluations[index].x;
-                    upload.positions[vertex] = host_add(
-                        upload.positions[vertex], job.output[index]);
-                }
+              for (auto &job : batch) {
+                  auto &work = work_items[job.work_index];
+                  auto &upload = uploads[work.geometry_index];
+                  const auto evaluation_count = job.evaluations.size();
+                  for (std::size_t index = 0u; index < evaluation_count; ++index) {
+                      const auto vertex = job.evaluations[index].x;
+                      const auto offset = luisa::make_float3(
+                          job.output[index],
+                          job.output[evaluation_count + index],
+                          job.output[2u * evaluation_count + index]);
+                      upload.positions[vertex] = host_add(
+                          upload.positions[vertex], offset);
+                  }
                 recompute_cycles_displaced_normals(
                     upload, work.plan, work.pre_displacement_vertex_normals);
                 // Cycles regenerates current MikkTSpace after positions and any
@@ -497,8 +502,8 @@ MeshDisplacementSceneComponent::build(
                  camera_inverse_transform,
                  camera_world_to_ndc,
                  strategy](
-                    luisa::compute::BufferVar<luisa::uint4> records,
-                    luisa::compute::BufferVar<luisa::float3> output_values,
+                      luisa::compute::BufferVar<luisa::uint4> records,
+                      luisa::compute::BufferVar<float> output_values,
                     UInt cycles_object_index,
                     UInt primitive_offset,
                     UInt evaluation_count,
@@ -624,9 +629,13 @@ MeshDisplacementSceneComponent::build(
                             (world_to_object *
                              make_float4(world_displacement, 0.0f))
                                 .xyz();
-                        output_values.write(
-                            eval_idx,
-                            ensure_finite_device(object_displacement));
+                          const Float3 finite_displacement =
+                              ensure_finite_device(object_displacement);
+                          output_values.write(eval_idx, finite_displacement.x);
+                          output_values.write(evaluation_count + eval_idx,
+                                              finite_displacement.y);
+                          output_values.write(2u * evaluation_count + eval_idx,
+                                              finite_displacement.z);
                     };
                 };
 
@@ -657,10 +666,10 @@ MeshDisplacementSceneComponent::build(
                     active_shader_mask, std::move(compiled)).first;
             }
 
-            const auto evaluation_count = evaluations.size();
-            const auto job_gpu_bytes =
-                evaluation_count *
-                (sizeof(luisa::uint4) + sizeof(luisa::float3));
+              const auto evaluation_count = evaluations.size();
+              const auto job_gpu_bytes =
+                  evaluation_count *
+                  (sizeof(luisa::uint4) + 3u * sizeof(float));
             if (!batch.empty() &&
                 (batch_gpu_bytes >= kMaxDisplacementBatchBytes ||
                  job_gpu_bytes > kMaxDisplacementBatchBytes - batch_gpu_bytes)) {
@@ -670,7 +679,7 @@ MeshDisplacementSceneComponent::build(
             DisplacementEvalJob job;
             job.work_index = work_index;
             job.evaluations = std::move(evaluations);
-            job.output.resize(job.evaluations.size());
+                          job.output.resize(job.evaluations.size() * 3u);
             job.shader = shader_iter->second;
             job.cycles_object_index = work.cycles_object_index;
             job.primitive_offset = work.primitive_offset;
@@ -680,8 +689,8 @@ MeshDisplacementSceneComponent::build(
                 std::min<std::size_t>(job.evaluations.size(), k_max_dispatch_lanes));
             job.evaluation_buffer =
                 scene->device.create_buffer<luisa::uint4>(job.evaluations.size());
-            job.output_buffer =
-                scene->device.create_buffer<luisa::float3>(job.evaluations.size());
+              job.output_buffer =
+                  scene->device.create_buffer<float>(job.evaluations.size() * 3u);
             batch.emplace_back(std::move(job));
             batch_gpu_bytes += job_gpu_bytes;
         }

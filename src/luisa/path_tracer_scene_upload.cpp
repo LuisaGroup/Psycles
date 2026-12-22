@@ -793,31 +793,31 @@ build_intersectable_lights_and_guide(
         double aabb_half_z = 0.0;
         bool aabb_supported = false;
         if (light.type == area_type) {
-            if (!(light.size_u > 0.0f && light.size_v > 0.0f)) {
+            if (!(light_gpu_size_u(light) > 0.0f && light_gpu_size_v(light) > 0.0f)) {
                 continue;
             }
-            const auto az = light.axis_z;
+            const auto az = light_gpu_axis_z(light);
             const auto dot3 = [](luisa::float3 a, luisa::float3 b) noexcept {
                 return a.x * b.x + a.y * b.y + a.z * b.z;
             };
-            const auto ax_z = dot3(light.axis_x, az);
-            const auto ay_z = dot3(light.axis_y, az);
+            const auto ax_z = dot3(light_gpu_axis_x(light), az);
+            const auto ay_z = dot3(light_gpu_axis_y(light), az);
             const auto u_proj = luisa::make_float3(
-                light.axis_x.x - ax_z * az.x,
-                light.axis_x.y - ax_z * az.y,
-                light.axis_x.z - ax_z * az.z);
+                light_gpu_axis_x(light).x - ax_z * az.x,
+                light_gpu_axis_x(light).y - ax_z * az.y,
+                light_gpu_axis_x(light).z - ax_z * az.z);
             const auto v_proj = luisa::make_float3(
-                light.axis_y.x - ay_z * az.x,
-                light.axis_y.y - ay_z * az.y,
-                light.axis_y.z - ay_z * az.z);
+                light_gpu_axis_y(light).x - ay_z * az.x,
+                light_gpu_axis_y(light).y - ay_z * az.y,
+                light_gpu_axis_y(light).z - ay_z * az.z);
             const double a = static_cast<double>(dot3(u_proj, u_proj));
             const double b = static_cast<double>(dot3(u_proj, v_proj));
             const double d = static_cast<double>(dot3(v_proj, v_proj));
             const double det = a * d - b * b;
             if (det > 1.0e-12) {
                 const double inv_det = 1.0 / det;
-                const double su = 0.5 * static_cast<double>(light.size_u);
-                const double sv = 0.5 * static_cast<double>(light.size_v);
+                const double su = 0.5 * static_cast<double>(light_gpu_size_u(light));
+                const double sv = 0.5 * static_cast<double>(light_gpu_size_v(light));
                 const double ex = (d * static_cast<double>(u_proj.x) -
                                    b * static_cast<double>(v_proj.x)) *
                                   inv_det;
@@ -882,27 +882,27 @@ build_intersectable_lights_and_guide(
                        half_v * std::abs(comp(ay)) +
                        half_w * std::abs(comp(az));
             };
-            const double half_u = 0.5 * static_cast<double>(light.size_u);
-            const double half_v = static_cast<double>(light.size_v);
-            const double half_w = static_cast<double>(light.radius);
-            aabb_half_x = axis_extent(half_u, half_v, half_w, light.axis_x,
-                                      light.axis_y, light.axis_z, 0u);
-            aabb_half_y = axis_extent(half_u, half_v, half_w, light.axis_x,
-                                      light.axis_y, light.axis_z, 1u);
-            aabb_half_z = axis_extent(half_u, half_v, half_w, light.axis_x,
-                                      light.axis_y, light.axis_z, 2u);
+            const double half_u = 0.5 * static_cast<double>(light_gpu_size_u(light));
+            const double half_v = static_cast<double>(light_gpu_size_v(light));
+            const double half_w = static_cast<double>(light_gpu_radius(light));
+            aabb_half_x = axis_extent(half_u, half_v, half_w, light_gpu_axis_x(light),
+                                      light_gpu_axis_y(light), light_gpu_axis_z(light), 0u);
+            aabb_half_y = axis_extent(half_u, half_v, half_w, light_gpu_axis_x(light),
+                                      light_gpu_axis_y(light), light_gpu_axis_z(light), 1u);
+            aabb_half_z = axis_extent(half_u, half_v, half_w, light_gpu_axis_x(light),
+                                      light_gpu_axis_y(light), light_gpu_axis_z(light), 2u);
             aabb_supported = true;
         } else if (light.type == point_type || light.type == spot_type) {
-            if (!(light.radius > 0.0f)) {
+            if (!(light_gpu_radius(light) > 0.0f)) {
                 continue;
             }
             const double r_pad =
-                static_cast<double>(light.radius) * 1.01 + 1.0e-2;
+                static_cast<double>(light_gpu_radius(light)) * 1.01 + 1.0e-2;
             const double bound_w_d = std::min(r_pad * r_pad, 1.0e36);
             bound_w = std::isfinite(bound_w_d)
                           ? static_cast<float>(bound_w_d)
                           : 1.0e38f;
-            aabb_half_x = static_cast<double>(light.radius);
+            aabb_half_x = static_cast<double>(light_gpu_radius(light));
             aabb_half_y = aabb_half_x;
             aabb_half_z = aabb_half_x;
             aabb_supported = true;
@@ -910,14 +910,14 @@ build_intersectable_lights_and_guide(
             continue;
         }
         out.intersectable_light_bounds.emplace_back(
-            luisa::make_float4(light.position.x, light.position.y,
-                               light.position.z, bound_w));
+            luisa::make_float4(light_gpu_position(light).x, light_gpu_position(light).y,
+                               light_gpu_position(light).z, bound_w));
         out.intersectable_light_indices.emplace_back(
             static_cast<luisa::uint>(light_index));
         IntersectableLightAabb aabb{
             luisa::make_float3(0.0f), luisa::make_float3(0.0f)};
         if (!aabb_supported ||
-            !make_intersectable_light_aabb(light.position, aabb_half_x,
+            !make_intersectable_light_aabb(light_gpu_position(light), aabb_half_x,
                                            aabb_half_y, aabb_half_z,
                                            aabb)) {
             has_unbounded_light = true;

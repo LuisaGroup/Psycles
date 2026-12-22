@@ -427,11 +427,17 @@ void bc6h_pack_2sub_header(
 
 } // namespace
 
+std::vector<luisa::uint> vt_gpu_bc6h_partition_table_host() {
+  return std::vector<luisa::uint>(kBc6hPart2Info.begin(), kBc6hPart2Info.end());
+}
+
 VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) {
   return device.compile<1>(
       [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
+         BufferVar<luisa::uint> bc6h_part_table,
          UInt P, UInt total_blocks, UInt quality) noexcept {
         set_block_size(kBc6hBlockSize, 1u, 1u);
+        const Expr<Buffer<luisa::uint>> part_table = bc6h_part_table;
         const UInt tid = thread_x();
         // Thread-private, bank-conflict-free 16-pixel storage: pixel i for lane
         // tid lives at [i * kBc6hBlockSize + tid]. Every lane only reads and
@@ -711,7 +717,6 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
         // ---- 2-Subset Modes 1, 2, 10 (balanced & high, screened across 32 parts) ----
         const Float gate_2sub = ite(quality >= 2u, 4.0f, 16.0f);
         $if((quality >= 1u) & (best_err > gate_2sub)) {
-          const Constant<uint> part_info{kBc6hPart2Info};
           // Screen all 32 partitions using luminance-extremal endpoints (as in
           // bc6_trymode_le10cs), picking top K (K=2 balanced, K=4 high).
           const Int top_k = ite(quality >= 2u, 4, 2);
@@ -722,7 +727,7 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
           // are compact device $for loops reading the thread-private Shared
           // pixels and luminance (no local-memory allocas).
           $for(p, 32u) {
-            const UInt pmask = part_info[p] & 0xffffu;
+            const UInt pmask = part_table.read(p) & 0xffffu;
             Float lum_lo0 = 1e30f, lum_hi0 = -1e30f;
             Float lum_lo1 = 1e30f, lum_hi1 = -1e30f;
             Float3 e00 = make_float3(0.0f), e01 = make_float3(0.0f);
@@ -786,12 +791,14 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
           const int ls_iters_2sub = 1;
           // Device loop over the selected top-K partitions keeps the PCA+LS
           // refinement emitted once instead of being host-unrolled 4x.
+          // Read divergent per-block winning `part` from L1 Buffer<uint>
+          // instead of Constant<uint> (avoids divergent constant-cache stalls).
           $for(ti, cast<uint>(top_k)) {
             const UInt part = ite(
                 ti == 0u, top_p0,
                 ite(ti == 1u, top_p1,
                     ite(ti == 2u, top_p2, top_p3)));
-            const UInt info = part_info[part];
+            const UInt info = part_table.read(part);
             const UInt pmask = info & 0xffffu;
             const UInt anchor2 = info >> 16u;
             // Expand pmask into 3-bit-per-pixel XOR masks once per

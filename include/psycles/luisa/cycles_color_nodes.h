@@ -137,6 +137,31 @@ inline constexpr std::array<luisa::float3, 81u> cie_color_match{{
     {0.0000f, 0.0000f, 0.0000f},
 }};
 
+inline constexpr std::uint32_t color_table_blackbody_r_offset = 0u;
+inline constexpr std::uint32_t color_table_blackbody_g_offset = 7u;
+inline constexpr std::uint32_t color_table_blackbody_b_offset = 14u;
+inline constexpr std::uint32_t color_table_cie_offset = 21u;
+inline constexpr std::uint32_t color_table_entry_count = 102u;
+
+[[nodiscard]] inline std::vector<luisa::float4>
+build_color_table_host() noexcept {
+    std::vector<luisa::float4> table;
+    table.reserve(color_table_entry_count);
+    for (const auto &v : blackbody_r) {
+        table.emplace_back(v.x, v.y, v.z, 0.0f);
+    }
+    for (const auto &v : blackbody_g) {
+        table.emplace_back(v.x, v.y, v.z, 0.0f);
+    }
+    for (const auto &v : blackbody_b) {
+        table.emplace_back(v);
+    }
+    for (const auto &v : cie_color_match) {
+        table.emplace_back(v.x, v.y, v.z, 0.0f);
+    }
+    return table;
+}
+
 [[nodiscard]] inline Float3 blackbody_rec709(Float temperature) noexcept {
     Float3 color;
     $if (temperature >= 12000.0f) {
@@ -212,6 +237,63 @@ inline constexpr std::array<luisa::float3, 81u> cie_color_match{{
           table.read(table_index + 1u),
           snapped_scaled - cast<float>(index));
       return select(make_float3(0.0f), xyz, valid);
+}
+
+[[nodiscard]] inline Float3 blackbody_rec709(
+    Float temperature,
+    Expr<luisa::compute::Buffer<luisa::float4>> table) noexcept {
+    Float3 color;
+    $if (temperature >= 12000.0f) {
+        color = make_float3(
+            0.8262954810464208f,
+            0.9945080501520986f,
+            1.566307710274283f);
+    }
+    $elif (temperature < 800.0f) {
+        color = make_float3(
+            5.413294490189271f,
+            -0.20319390035873933f,
+            -0.0822535242887164f);
+    }
+    $else {
+        luisa::compute::Int segment = 0;
+        $if (temperature >= 6365.0f) { segment = 6; }
+        $elif (temperature >= 3315.0f) { segment = 5; }
+        $elif (temperature >= 1902.0f) { segment = 4; }
+        $elif (temperature >= 1449.0f) { segment = 3; }
+        $elif (temperature >= 1167.0f) { segment = 2; }
+        $elif (temperature >= 965.0f) { segment = 1; };
+        const auto index = segment.cast<luisa::uint>();
+        const Float4 r = table.read(color_table_blackbody_r_offset + index);
+        const Float4 g = table.read(color_table_blackbody_g_offset + index);
+        const Float4 b = table.read(color_table_blackbody_b_offset + index);
+        const Float inverse_temperature = 1.0f / temperature;
+        color = make_float3(
+            r.x * inverse_temperature + r.y * temperature + r.z,
+            g.x * inverse_temperature + g.y * temperature + g.z,
+            ((b.x * temperature + b.y) * temperature + b.z) *
+                    temperature +
+                b.w);
+    };
+    return color;
+}
+
+[[nodiscard]] inline Float3 wavelength_xyz(
+    Float wavelength,
+    Expr<luisa::compute::Buffer<luisa::float4>> table) noexcept {
+    auto scaled = (wavelength - 380.0f) * 0.2f;
+    const auto nearest_bin = round(scaled);
+    const auto snapped_scaled =
+        select(scaled, nearest_bin, abs(scaled - nearest_bin) < 1.0e-5f);
+    auto index = cast<int>(snapped_scaled);
+    auto valid = (index >= 0) & (index < 80);
+    auto safe_index = max(min(index, 79), 0);
+    auto table_index = cast<luisa::uint>(safe_index);
+    auto xyz = lerp(
+        table.read(color_table_cie_offset + table_index).xyz(),
+        table.read(color_table_cie_offset + table_index + 1u).xyz(),
+        snapped_scaled - cast<float>(index));
+    return select(make_float3(0.0f), xyz, valid);
 }
 
 }// namespace psycles::luisa_backend::cycles_color_nodes

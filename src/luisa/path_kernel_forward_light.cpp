@@ -56,16 +56,16 @@ public:
       if (spectral) {
         const auto &spec = sample.spectrum();
         const auto swl = sample.effective_wavelengths();
-        const auto tint_spec = spec.decode_reflectance(light.color, swl);
+        const auto tint_spec = spec.decode_reflectance(light_gpu_color(light), swl);
         const auto shader_spec = sample.analytic_light_shader_spectrum(
             light, event.light_index, event.light_position, event.light_normal,
             event.light_uv, -ray->direction(), event.distance);
         *light_radiance_spec =
-            tint_spec * (light.power * event.light_evaluation_factor) *
+            tint_spec * (light_gpu_power(light) * event.light_evaluation_factor) *
             shader_spec;
       } else {
         light_radiance =
-            light.color * (light.power * event.light_evaluation_factor);
+            light_gpu_color(light) * (light_gpu_power(light) * event.light_evaluation_factor);
         light_radiance *= sample.analytic_light_shader(
             light, event.light_index, event.light_position, event.light_normal,
             event.light_uv, -ray->direction(), event.distance);

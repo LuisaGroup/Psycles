@@ -95,12 +95,12 @@ void setup_lamp(const LuisaSceneData &scene,
   Float3 normal = -task.ray_direction;
   Float2 uv = make_float2(0.0f);
   const auto transform = analytic_light_sampling::light_linear_transform(
-      light.axis_x, light.axis_y, light.axis_z, light.axis_scale);
+      light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light));
   auto setup_other = [&]() {
       $if((light.type == static_cast<unsigned>(LightType::point)) |
           (light.type == static_cast<unsigned>(LightType::spot))) {
-        $if(((light.flags & light_flag_sphere) != 0u) & (light.radius != 0.0f)) {
-          normal = sd_detail::normalize_cycles(sd.P - light.position);
+        $if(((light.flags & light_flag_sphere) != 0u) & (light_gpu_radius(light) != 0.0f)) {
+          normal = sd_detail::normalize_cycles(sd.P - light_gpu_position(light));
         };
         $if(light.type == static_cast<unsigned>(LightType::spot)) {
           auto local = sd_detail::safe_normalize_cycles(
@@ -112,20 +112,20 @@ void setup_lamp(const LuisaSceneData &scene,
         $else { uv = analytic_light_sampling::point_light_uv(normal, transform); };
       }
       $elif(light.type == static_cast<unsigned>(LightType::area)) {
-        normal = -light.axis_z;
-        const auto inplane = sd.P - light.position;
+        normal = -light_gpu_axis_z(light);
+        const auto inplane = sd.P - light_gpu_position(light);
         const auto u =
-            clamp(dot(inplane, light.axis_x / light.size_u), -0.5f, 0.5f);
+            clamp(dot(inplane, light_gpu_axis_x(light) / light_gpu_size_u(light)), -0.5f, 0.5f);
         const auto v =
-            clamp(dot(inplane, light.axis_y / light.size_v), -0.5f, 0.5f);
+            clamp(dot(inplane, light_gpu_axis_y(light) / light_gpu_size_v(light)), -0.5f, 0.5f);
         uv = make_float2(v + 0.5f, -u - v);
       }
       $else {
         // KernelSunLight uses co = -axis_z and angle = half the authored angle.
         const auto half_inverse =
-            select(0.5f / sin(0.25f * light.angle), 0.0f, light.angle == 0.0f);
+            select(0.5f / sin(0.25f * light_gpu_angle(light)), 0.0f, light_gpu_angle(light) == 0.0f);
         const auto factor =
-            half_inverse / length(task.ray_direction + light.axis_z);
+            half_inverse / length(task.ray_direction + light_gpu_axis_z(light));
         const auto local = analytic_light_sampling::world_to_light_direction(
             task.ray_direction, transform);
         const auto u = local.x * factor;
@@ -136,7 +136,7 @@ void setup_lamp(const LuisaSceneData &scene,
   if ((scene.light_type_mask & cylinder_light::bit) != 0u) {
       $if(light.type == cylinder_light::type) {
           const auto f = cylinder_light::frame(light);
-          const auto local = f.map(sd.P - light.position);
+          const auto local = f.map(sd.P - light_gpu_position(light));
           normal = f.normal(local.yz());
           uv = cylinder_light::uv(local);
       }

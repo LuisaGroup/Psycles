@@ -65,17 +65,18 @@ inline constexpr std::uint32_t x_tile_width =
 // lane local_x 1:1 onto all 32 shared-memory banks with zero bank conflicts,
 // and seven groups fit in Ada's 100 KiB SMEM carveout, reaching 48 warps/SM
 // (100% occupancy).
-inline constexpr std::uint32_t y_block_x = 32u;
-inline constexpr std::uint32_t y_block_y = 8u;
-inline constexpr std::uint32_t y_tile_height =
-    y_block_y + 2u * guiding::filter_radius;
-inline constexpr std::uint32_t y_block_threads = y_block_x * y_block_y;
-inline constexpr std::uint32_t y_tile_texels = y_block_x * y_tile_height;
-static_assert((y_block_x & (y_block_x - 1u)) == 0u);
-// The flat staging path recovers the tile row with a shift by 5.
-static_assert(y_block_x == 32u);
-static_assert(y_tile_texels > 2u * y_block_threads);
-static_assert(y_tile_texels <= 3u * y_block_threads);
+  inline constexpr std::uint32_t y_block_x = 32u;
+  inline constexpr std::uint32_t y_block_y = 8u;
+  inline constexpr std::uint32_t y_block_output_rows = 2u * y_block_y;
+  inline constexpr std::uint32_t y_tile_height =
+      y_block_output_rows + 2u * guiding::filter_radius;
+  inline constexpr std::uint32_t y_block_threads = y_block_x * y_block_y;
+  inline constexpr std::uint32_t y_tile_texels = y_block_x * y_tile_height;
+  static_assert((y_block_x & (y_block_x - 1u)) == 0u);
+  // The flat staging path recovers the tile row with a shift by 5.
+  static_assert(y_block_x == 32u);
+  static_assert(y_tile_texels > 3u * y_block_threads);
+  static_assert(y_tile_texels <= 4u * y_block_threads);
 
 // Bit-exact branchless decode_rgbe: (rgbe >> 24) & 0x1f is in [0, 31], so the
 // unbiased exponent (e - 23) is in [-23, 8] and always normal in IEEE fp32.
@@ -260,8 +261,8 @@ template<bool UseByteBuffer>
         const auto local_x = thread_x();
         const auto local_y = thread_y();
         const auto x = block_x() * y_block_x + local_x;
-        const auto base_y = cast<int>(block_y() * y_block_y) -
-                            static_cast<int>(guiding::filter_radius);
+          const auto base_y = cast<int>(block_y() * y_block_output_rows) -
+                              static_cast<int>(guiding::filter_radius);
 
         // Flat 1D staging: 576 texels / 256 threads = two full batches plus a
         // 64-texel tail (rows 16..17) handled uniformly by warps 0 and 1.
@@ -307,50 +308,76 @@ template<bool UseByteBuffer>
             };
         };
 
-        const auto tid = local_y * y_block_x + local_x;
-        stage_texel(tid);
-        stage_texel(tid + y_block_threads);
-        $if(tid < y_tile_texels - 2u * y_block_threads) {
-            stage_texel(tid + 2u * y_block_threads);
-        };
-        sync_block();
-
-        const auto y = block_y() * y_block_y + local_y;
-        $if((x < width) & (y < height)) {
-            Float3 scatter = make_float3(0.0f);
-            Float3 transmit = make_float3(0.0f);
-            const auto shared_base = local_y * y_block_x + local_x;
-            for (auto tap = 0u;
-                 tap < guiding::filter_width;
-                 ++tap) {
-                const auto index = shared_base + tap * y_block_x;
-                const auto weight = gaussian[tap];
-                scatter += make_float3(tile_sx.read(index),
-                                       tile_sy.read(index),
-                                       tile_sz.read(index)) *
-                           weight;
-                transmit += make_float3(tile_tx.read(index),
-                                        tile_ty.read(index),
-                                        tile_tz.read(index)) *
-                            weight;
-            }
-            const auto pixel = y * width + x;
-            if constexpr (UseByteBuffer) {
-                denoised.write(
-                    pixel * 8u,
-                    make_uint2(guiding::encode_rgbe(abs(scatter)),
-                               guiding::encode_rgbe(abs(transmit))));
-            } else {
-                const auto output_base =
-                    pixel * guiding::denoised_pixel_stride;
-                denoised.write(
-                    output_base + guiding::denoised_scatter_slot,
-                    guiding::encode_rgbe(abs(scatter)));
-                denoised.write(
-                    output_base + guiding::denoised_transmit_slot,
-                    guiding::encode_rgbe(abs(transmit)));
-            };
-        };
+          const auto tid = local_y * y_block_x + local_x;
+          stage_texel(tid);
+          stage_texel(tid + y_block_threads);
+          stage_texel(tid + 2u * y_block_threads);
+          $if(tid < y_tile_texels - 3u * y_block_threads) {
+              stage_texel(tid + 3u * y_block_threads);
+          };
+          sync_block();
+          const auto y0 = block_y() * y_block_output_rows + 2u * local_y;
+          const auto y1 = y0 + 1u;
+          const auto shared_base = (2u * local_y) * y_block_x + local_x;
+          Float3 scatter0 = make_float3(0.0f);
+          Float3 transmit0 = make_float3(0.0f);
+          Float3 scatter1 = make_float3(0.0f);
+          Float3 transmit1 = make_float3(0.0f);
+          for (auto tap = 0u; tap < guiding::filter_width + 1u; ++tap) {
+              const auto index = shared_base + tap * y_block_x;
+              const auto s = make_float3(tile_sx.read(index),
+                                         tile_sy.read(index),
+                                         tile_sz.read(index));
+              const auto t = make_float3(tile_tx.read(index),
+                                         tile_ty.read(index),
+                                         tile_tz.read(index));
+              if (tap < guiding::filter_width) {
+                  const auto weight = gaussian[tap];
+                  scatter0 += s * weight;
+                  transmit0 += t * weight;
+              }
+              if (tap > 0u) {
+                  const auto weight = gaussian[tap - 1u];
+                  scatter1 += s * weight;
+                  transmit1 += t * weight;
+              }
+          }
+          $if((x < width) & (y0 < height)) {
+              const auto pixel = y0 * width + x;
+              if constexpr (UseByteBuffer) {
+                  denoised.write(
+                      pixel * 8u,
+                      make_uint2(guiding::encode_rgbe(abs(scatter0)),
+                                 guiding::encode_rgbe(abs(transmit0))));
+              } else {
+                  const auto output_base =
+                      pixel * guiding::denoised_pixel_stride;
+                  denoised.write(
+                      output_base + guiding::denoised_scatter_slot,
+                      guiding::encode_rgbe(abs(scatter0)));
+                  denoised.write(
+                      output_base + guiding::denoised_transmit_slot,
+                      guiding::encode_rgbe(abs(transmit0)));
+              };
+          };
+          $if((x < width) & (y1 < height)) {
+              const auto pixel = y1 * width + x;
+              if constexpr (UseByteBuffer) {
+                  denoised.write(
+                      pixel * 8u,
+                      make_uint2(guiding::encode_rgbe(abs(scatter1)),
+                                 guiding::encode_rgbe(abs(transmit1))));
+              } else {
+                  const auto output_base =
+                      pixel * guiding::denoised_pixel_stride;
+                  denoised.write(
+                      output_base + guiding::denoised_scatter_slot,
+                      guiding::encode_rgbe(abs(scatter1)));
+                  denoised.write(
+                      output_base + guiding::denoised_transmit_slot,
+                      guiding::encode_rgbe(abs(transmit1)));
+              };
+          };
     };
 #ifdef PSYCLES_COST_MODEL_ENABLE
     kernel.function()->set_name("volume_guiding_filter_y");
@@ -409,8 +436,9 @@ void VolumeGuidingFilter::dispatch(
         (width + filter_block_x - 1u) / filter_block_x * filter_block_x;
     const auto dispatch_height_x =
         (height + filter_block_y - 1u) / filter_block_y * filter_block_y;
-    const auto dispatch_height_y =
-        (height + y_block_y - 1u) / y_block_y * y_block_y;
+      const auto dispatch_height_y =
+          (height + y_block_output_rows - 1u) / y_block_output_rows *
+          y_block_y;
     if (_filter_x) {
         stream
             << _filter_x(raw,

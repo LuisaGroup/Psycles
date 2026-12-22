@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <psycles/luisa/cycles_color_nodes.h>
 #include <psycles/luisa/cycles_svm.h>
 
 #include <array>
@@ -137,7 +138,8 @@ private:
   std::size_t _static_count{};
   std::size_t _static_index{};
   std::uint32_t _global_base_offset{};
-  const luisa::compute::Constant<luisa::uint> *_param_lut{nullptr};
+      const luisa::compute::Constant<luisa::uint> *_param_lut{nullptr};
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> *_param_buffer{nullptr};
   const luisa::compute::UInt *_param_base{nullptr};
   const std::uint32_t *_param_indices{nullptr};
   std::optional<std::uint32_t> _direct_image_ch_mode{std::nullopt};
@@ -146,14 +148,20 @@ private:
 public:
   Cursor(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
          luisa::compute::UInt &offset) noexcept;
-  Cursor(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
-         std::span<const std::uint32_t> static_words,
-         std::uint32_t global_base_offset,
-         const luisa::compute::Constant<luisa::uint> *param_lut = nullptr,
-         const luisa::compute::UInt *param_base = nullptr,
-         const std::uint32_t *param_indices = nullptr,
-         std::optional<std::uint32_t> direct_image_ch_mode = std::nullopt,
-         std::uint64_t dynamic_word_mask = 0ull) noexcept;
+    Cursor(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
+           std::span<const std::uint32_t> static_words,
+           std::uint32_t global_base_offset,
+           const luisa::compute::Constant<luisa::uint> *param_lut = nullptr,
+           const luisa::compute::UInt *param_base = nullptr,
+           const std::uint32_t *param_indices = nullptr,
+           std::optional<std::uint32_t> direct_image_ch_mode = std::nullopt,
+           std::uint64_t dynamic_word_mask = 0ull,
+           const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>
+               *param_buffer = nullptr) noexcept;
+    [[nodiscard]] bool has_param_lut() const noexcept {
+      return _param_indices != nullptr && _param_base != nullptr &&
+             (_param_lut != nullptr || _param_buffer != nullptr);
+    }
 
   [[nodiscard]] bool is_static() const noexcept {
     return _static_words != nullptr;
@@ -641,10 +649,18 @@ public:
   [[nodiscard]] bool xyz3_rough_dispersion() const noexcept override {
     return _inner.xyz3_rough_dispersion();
   }
-  [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
-  spectral_tables() const noexcept override {
-    return _inner.spectral_tables();
-  }
+    [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
+    spectral_tables() const noexcept override {
+      return _inner.spectral_tables();
+    }
+    [[nodiscard]] const luisa::compute::Buffer<luisa::float4> *
+    color_nodes_table() const noexcept override {
+      return _inner.color_nodes_table();
+    }
+    [[nodiscard]] std::optional<JitLutAllocation> allocate_jit_lut(
+        std::span<const luisa::uint> data) const noexcept override {
+      return _inner.allocate_jit_lut(data);
+    }
   [[nodiscard]] bool has_dispersive_materials() const noexcept override {
     return _inner.has_dispersive_materials();
   }
@@ -920,10 +936,30 @@ public:
     return _inner.kernel_image_interp_3d(shader_data, image_texture_id,
                                          position, interpolation, stochastic);
   }
-  [[nodiscard]] std::span<const compiler::cycles_svm::OslScriptBinding>
-  osl_scripts() const noexcept override {
-    return _inner.osl_scripts();
-  }
-};
+    [[nodiscard]] std::span<const compiler::cycles_svm::OslScriptBinding>
+    osl_scripts() const noexcept override {
+      return _inner.osl_scripts();
+    }
+  };
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+  [[nodiscard]] inline luisa::compute::Float3 blackbody_rec709_from_globals(
+      const KernelGlobals &kg, luisa::compute::Expr<float> temperature) noexcept {
+    if (const auto *table = kg.color_nodes_table()) {
+      return cycles_color_nodes::blackbody_rec709(
+          temperature,
+          luisa::compute::Expr<luisa::compute::Buffer<luisa::float4>>{*table});
+    }
+    return cycles_color_nodes::blackbody_rec709(temperature);
+  }
+
+  [[nodiscard]] inline luisa::compute::Float3 wavelength_xyz_from_globals(
+      const KernelGlobals &kg, luisa::compute::Expr<float> wavelength) noexcept {
+    if (const auto *table = kg.color_nodes_table()) {
+      return cycles_color_nodes::wavelength_xyz(
+          wavelength,
+          luisa::compute::Expr<luisa::compute::Buffer<luisa::float4>>{*table});
+    }
+    return cycles_color_nodes::wavelength_xyz(wavelength);
+  }
+
+  } // namespace psycles::luisa_backend::cycles_svm::detail

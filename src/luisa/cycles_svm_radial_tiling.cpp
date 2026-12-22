@@ -87,16 +87,12 @@ inline constexpr float radial_tau = 6.28318530717958647692f;
          radial_tau - last_segment_divider_A_x_axis -
              segment_divider_A_bevel_start) |
         (x_axis_A_coord < segment_divider_A_bevel_start)) {
-      /* Regular straight part. */
-      const Float l_angle_bisector =
-          l_coord *
-          cos(segment_divider_A_angle_bisector - segment_divider_A_coord);
-      Float r_gon_parameter =
-          l_angle_bisector *
-          tan(abs(segment_divider_A_angle_bisector - segment_divider_A_coord));
-      $if(segment_divider_A_coord < segment_divider_A_angle_bisector) {
-        r_gon_parameter *= -1.0f;
-      };
+        /* Regular straight part. */
+        const Float angle_bisector_delta =
+            segment_divider_A_angle_bisector - segment_divider_A_coord;
+        const Float l_angle_bisector = l_coord * cos(angle_bisector_delta);
+        Float r_gon_parameter =
+            -l_coord * sin(angle_bisector_delta);
       if (normalize_r_gon_parameter) {
         $if((x_axis_A_coord >=
              radial_tau - last_segment_divider_A_x_axis -

@@ -183,6 +183,33 @@ inline constexpr std::array<std::uint32_t, 64u>
             index, 2u, seed ^ 0x78c395c5u));
 }
 
+// Bit-exact LUT-free equivalent of
+// sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu). The first three
+// reversed-bit Sobol direction tables satisfy exact GF(2) recurrences:
+// d1[k] = d1[k-1] ^ (d1[k-1] << 1) (k >= 1, d1[0] = 1)
+// d2[k] = d2[k-3] ^ (d2[k-4] << 2) ^ (d2[k-4] << 4) (k >= 4, {1,3,6,9})
+// Evaluating them while scanning MSB->LSB avoids Constant<uint> dynamic reads.
+[[nodiscard]] inline Float3 sobol_burley_sample_3d_lut_free(UInt index) noexcept {
+  constexpr std::uint32_t seed = 0xe6fe3bebu;
+  index = reversed_bit_owen(reverse_bits(index), seed ^ 0xcaa726acu);
+  UInt r1 = 0u, r2 = 0u;
+  UInt scan = index;
+  for (std::uint32_t k = 0u; k < 32u; ++k) {
+    const UInt bit = scan >> 31u;
+    scan <<= 1u;
+    const UInt mask = 0u - bit;
+    r1 ^= sobol_burley_directions_1_2[k] & mask;
+    r2 ^= sobol_burley_directions_1_2[32u + k] & mask;
+  }
+  const UInt s0 = reverse_bits(reversed_bit_owen(
+      reverse_bits(index), seed ^ 0x9e78e391u));
+  const UInt s1 = reverse_bits(reversed_bit_owen(r1, seed ^ 0x67c33241u));
+  const UInt s2 = reverse_bits(reversed_bit_owen(r2, seed ^ 0x78c395c5u));
+  return make_float3(
+             cast<float>(s0), cast<float>(s1), cast<float>(s2)) *
+         (1.0f / 4294967808.0f);
+}
+
 [[nodiscard]] inline UInt shuffled_pattern_index(
     UInt dimension,
     UInt seed) noexcept {

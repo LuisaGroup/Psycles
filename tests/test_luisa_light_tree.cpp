@@ -150,10 +150,9 @@ constexpr std::uint32_t sample_count = 8192u;
         make_float3(0.0f, 2.0f, 3.0f)};
     const std::array lights{
         LightGpu{
+            .position_power = make_float4(20.0f, 0.0f, 2.0f, 1.0f),
+            .color_pad = make_float4(1.0f, 1.0f, 1.0f, 0.0f),
             .type = static_cast<std::uint32_t>(LightType::point),
-            .position = make_float3(20.0f, 0.0f, 2.0f),
-            .color = make_float3(1.0f),
-            .power = 1.0f,
             .flags = light_flag_normalize}};
     constexpr std::array light_emission_estimates{
         Vec3f{1.0f, 1.0f, 1.0f}};
@@ -360,9 +359,12 @@ constexpr std::uint32_t sample_count = 8192u;
     const auto &front = pair.device_lights[0];
     const auto &back = pair.device_lights[1];
     if (front.cycles_object_index != 11u || back.cycles_object_index != 11u ||
-        front.axis_z.z != -back.axis_z.z || front.axis_z.z == 0.f ||
-        front.axis_x.x != back.axis_x.x || front.axis_y.y != back.axis_y.y ||
-        front.power != panel.power || back.power != panel.power) {
+        front.axis_z_radius.z != -back.axis_z_radius.z ||
+        front.axis_z_radius.z == 0.f ||
+        front.axis_x_size_u.x != back.axis_x_size_u.x ||
+        front.axis_y_size_v.y != back.axis_y_size_v.y ||
+        front.position_power.w != panel.power ||
+        back.position_power.w != panel.power) {
         std::cerr << "two-sided face orientation, UVs or power changed\n";
         return false;
     }

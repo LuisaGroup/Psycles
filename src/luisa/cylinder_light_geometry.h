@@ -11,20 +11,23 @@ namespace psycles::luisa_backend::detail::cylinder_light {
 // of the cylinder frame in size_u, size_v and radius. Keep the directions
 // independent: the original transform can contain shear or a reflection.
 [[nodiscard]] inline float side_area(const LightGpu &light) noexcept {
-    const auto x = light.axis_x;
-    const auto y = light.axis_y;
-    const auto z = light.axis_z;
+    const auto x = light_gpu_axis_x(light);
+    const auto y = light_gpu_axis_y(light);
+    const auto z = light_gpu_axis_z(light);
     const auto dot3 = [](luisa::float3 a, luisa::float3 b) noexcept {
         return double(a.x) * b.x + double(a.y) * b.y + double(a.z) * b.z;
     };
     const double det = x.x * (double(y.y) * z.z - double(y.z) * z.y)
                      + x.y * (double(y.z) * z.x - double(y.x) * z.z)
                      + x.z * (double(y.x) * z.y - double(y.y) * z.x);
-    if (!(light.size_u > 0.0f && light.size_v > 0.0f && light.radius > 0.0f &&
+    const auto size_u = light_gpu_size_u(light);
+    const auto size_v = light_gpu_size_v(light);
+    const auto radius = light_gpu_radius(light);
+    if (!(size_u > 0.0f && size_v > 0.0f && radius > 0.0f &&
           std::abs(det) > 1.0e-12)) return 0.0f;
     // World side area = axis length times the perimeter of the ellipse
     // projected onto the plane perpendicular to that axis.
-    const double u = light.size_v, v = light.radius;
+    const double u = size_v, v = radius;
     const double xy = dot3(x, y), xz = dot3(x, z), xx = dot3(x, x);
     const double a = u * u * (xx * dot3(y, y) - xy * xy);
     const double b = v * v * (xx * dot3(z, z) - xz * xz);
@@ -49,11 +52,12 @@ namespace psycles::luisa_backend::detail::cylinder_light {
         }
         e *= (1.0 - s) / p;
     }
-    return static_cast<float>(4.0 * light.size_u * std::sqrt(major2) * e);
+    return static_cast<float>(4.0 * size_u * std::sqrt(major2) * e);
 }
 
 [[nodiscard]] inline float bound_radius(const LightGpu &light) noexcept {
-    return 0.5f * light.size_u + std::hypot(light.size_v, light.radius);
+    return 0.5f * light_gpu_size_u(light) +
+           std::hypot(light_gpu_size_v(light), light_gpu_radius(light));
 }
 
 }// namespace psycles::luisa_backend::detail::cylinder_light

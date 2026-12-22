@@ -140,15 +140,12 @@ constexpr std::array point_cases{
     std::array<LightGpu, 2> lights{};
     for (auto &l : lights) {
         l.type = cyl::type;
-        l.axis_x = luisa::make_float3(1.f, 0.f, 0.f);
-        l.axis_y = luisa::make_float3(0.f, 1.f, 0.f);
-        l.axis_z = luisa::make_float3(0.f, 0.f, 1.f);
-        l.size_u = 2.0f;
-        l.size_v = 0.5f;
-        l.radius = 0.25f;
+        l.axis_x_size_u = luisa::make_float4(1.f, 0.f, 0.f, 2.0f);
+        l.axis_y_size_v = luisa::make_float4(0.f, 1.f, 0.f, 0.5f);
+        l.axis_z_radius = luisa::make_float4(0.f, 0.f, 1.f, 0.25f);
     }
-    lights[1].axis_y = luisa::make_float3(0.6f, 0.8f, 0.0f);
-    lights[1].axis_z.z = -1.0f;
+    lights[1].axis_y_size_v = luisa::make_float4(0.6f, 0.8f, 0.0f, 0.5f);
+    lights[1].axis_z_radius.z = -1.0f;
     constexpr double tau = 6.283185307179586;
     for (unsigned i = 0u; i < 2u; ++i) {
         double expected_area = 0.0;

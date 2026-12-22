@@ -91,11 +91,13 @@ struct GroupParameterPlan {
   [[nodiscard]] bool has_params() const noexcept { return param_stride > 0u; }
 };
 
-struct CursorParamBinding {
-  const luisa::compute::Constant<luisa::uint> *param_lut{nullptr};
-  const luisa::compute::UInt *param_base{nullptr};
-  const GroupParameterPlan *plan{nullptr};
-};
+  struct CursorParamBinding {
+    const luisa::compute::Constant<luisa::uint> *param_lut{nullptr};
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>
+        *param_buffer{nullptr};
+    const luisa::compute::UInt *param_base{nullptr};
+    const GroupParameterPlan *plan{nullptr};
+  };
 
 struct StructuralShaderGroup {
   luisa::vector<std::uint32_t> shader_ids;

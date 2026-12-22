@@ -44,8 +44,18 @@ struct ScalarRemap {
     Float alpha;
 };
 
-[[nodiscard]] ScalarRemap legacy_remap(
-    Float albedo, Float radius, Float anisotropy) noexcept {
+struct LegacyRemapAnisotropyCoeffs {
+    Float a;
+    Float b;
+    Float c;
+    Float d;
+    Float e;
+    Float f;
+    Float one_minus_g;
+};
+
+[[nodiscard]] LegacyRemapAnisotropyCoeffs
+make_legacy_remap_coeffs(Float anisotropy) noexcept {
     const auto g2 = anisotropy * anisotropy;
     const auto g3 = g2 * anisotropy;
     const auto g4 = g3 * anisotropy;
@@ -80,14 +90,27 @@ struct ScalarRemap {
                    9.18494908356f * g2 - 79.2191708682f * g3 +
                    259.082868209f * g4 - 403.613804597f * g5 +
                    302.85712436f * g6 - 87.4370473567f * g7;
-    const auto blend = pow(albedo, 0.25f);
-    auto alpha = (1.0f - blend) * a * pow(atan(b * albedo), c) +
-                 blend * d * pow(atan(e * albedo), f);
+    return {.a = a,
+            .b = b,
+            .c = c,
+            .d = d,
+            .e = e,
+            .f = f,
+            .one_minus_g = 1.0f - anisotropy};
+}
+
+[[nodiscard]] ScalarRemap legacy_remap(
+    Float albedo, Float radius,
+    const LegacyRemapAnisotropyCoeffs &coeffs) noexcept {
+    const auto blend = sqrt(sqrt(max(albedo, 0.0f)));
+    auto alpha = (1.0f - blend) * coeffs.a *
+                     pow(atan(coeffs.b * albedo), coeffs.c) +
+                 blend * coeffs.d *
+                     pow(atan(coeffs.e * albedo), coeffs.f);
     alpha = clamp(alpha, 0.0f, 0.999999f);
     const auto sigma_t_prime = 1.0f / max(radius, 1.0e-16f);
-    return {
-        .sigma_t = sigma_t_prime / (1.0f - anisotropy),
-        .alpha = alpha};
+    return {.sigma_t = sigma_t_prime / coeffs.one_minus_g,
+            .alpha = alpha};
 }
 
 struct VectorRemap {
@@ -461,10 +484,16 @@ template<typename ScenePtr, typename AccelT>
                                             SurfaceBssrdfMethod::random_walk);
         const auto van_de_hulst = standard | (anisotropy < 0.0f);
         $if(!van_de_hulst) {
-            const auto lx = legacy_remap(albedo4.x, radius4.x, anisotropy);
-            const auto ly = legacy_remap(albedo4.y, radius4.y, anisotropy);
-            const auto lz = legacy_remap(albedo4.z, radius4.z, anisotropy);
-            const auto lw = legacy_remap(albedo4.w, radius4.w, anisotropy);
+            const auto legacy_coeffs =
+                make_legacy_remap_coeffs(anisotropy);
+            const auto lx =
+                legacy_remap(albedo4.x, radius4.x, legacy_coeffs);
+            const auto ly =
+                legacy_remap(albedo4.y, radius4.y, legacy_coeffs);
+            const auto lz =
+                legacy_remap(albedo4.z, radius4.z, legacy_coeffs);
+            const auto lw =
+                legacy_remap(albedo4.w, radius4.w, legacy_coeffs);
             sigma_t4 = make_float4(lx.sigma_t, ly.sigma_t, lz.sigma_t, lw.sigma_t);
             alpha4 = make_float4(lx.alpha, ly.alpha, lz.alpha, lw.alpha);
         };
@@ -758,12 +787,14 @@ SubsurfaceRandomWalkComponent::coefficients(
                                           SurfaceBssrdfMethod::random_walk);
         const auto van_de_hulst = standard | (anisotropy < 0.0f);
         $if(!van_de_hulst) {
-            const auto legacy_x = legacy_remap(
-                albedo.x, radius.x, anisotropy);
-            const auto legacy_y = legacy_remap(
-                albedo.y, radius.y, anisotropy);
-            const auto legacy_z = legacy_remap(
-                albedo.z, radius.z, anisotropy);
+            const auto legacy_coeffs =
+                make_legacy_remap_coeffs(anisotropy);
+            const auto legacy_x =
+                legacy_remap(albedo.x, radius.x, legacy_coeffs);
+            const auto legacy_y =
+                legacy_remap(albedo.y, radius.y, legacy_coeffs);
+            const auto legacy_z =
+                legacy_remap(albedo.z, radius.z, legacy_coeffs);
             sigma_t = make_float3(
                 legacy_x.sigma_t, legacy_y.sigma_t, legacy_z.sigma_t);
             alpha = make_float3(

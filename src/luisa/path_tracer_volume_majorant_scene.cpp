@@ -39,44 +39,8 @@ namespace svm = cycles_svm;
 
 // Bit-exact equivalent of
 // cycles_sampler::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
-// The first three reversed-bit Sobol direction tables satisfy exact GF(2)
-// recurrences (verified against all 64 table entries):
-//   d1[k] = d1[k-1] ^ (d1[k-1] << 1)              (k >= 1, d1[0] = 1)
-//   d2[k] = d2[k-3] ^ (d2[k-4] << 2) ^ (d2[k-4] << 4) (k >= 4, {1,3,6,9})
-// Evaluating them while scanning MSB->LSB avoids Constant<uint> dynamic reads,
-// which DXIL lowers to two 32-deep OpSelect chains per dimension per sample.
 [[nodiscard]] Float3 majorant_sobol_sample_3d(UInt index) noexcept {
-    using namespace cycles_sampler;
-    // hash_hp_uint(0u) with dimension_set = 0 and seed = 0.
-    constexpr std::uint32_t seed = 0xe6fe3bebu;
-    index = reversed_bit_owen(reverse_bits(index), seed ^ 0xcaa726acu);
-
-    UInt r1 = 0u, r2 = 0u;
-    UInt v1 = 0x00000001u;
-    UInt c0 = 0x00000001u, c1 = 0x00000003u, c2 = 0x00000006u, c3 = 0x00000009u;
-    UInt scan = index;
-    // 32 flat straight-line steps (no nested host loops, no device loop).
-    for (std::uint32_t k = 0u; k < 32u; ++k) {
-        const UInt bit = scan >> 31u;
-        scan <<= 1u;
-        const UInt mask = 0u - bit;
-        r1 ^= v1 & mask;
-        r2 ^= c0 & mask;
-        v1 ^= (v1 << 1u);
-        const UInt next = c1 ^ (c0 << 2u) ^ (c0 << 4u);
-        c0 = c1;
-        c1 = c2;
-        c2 = c3;
-        c3 = next;
-    }
-
-    const UInt s0 = reverse_bits(reversed_bit_owen(
-        reverse_bits(index), seed ^ 0x9e78e391u));
-    const UInt s1 = reverse_bits(reversed_bit_owen(r1, seed ^ 0x67c33241u));
-    const UInt s2 = reverse_bits(reversed_bit_owen(r2, seed ^ 0x78c395c5u));
-    return make_float3(
-               cast<float>(s0), cast<float>(s1), cast<float>(s2)) *
-           (1.0f / 4294967808.0f);
+  return cycles_sampler::sobol_burley_sample_3d_lut_free(index);
 }
 
 [[nodiscard]] bool is_literal_u64(
@@ -409,21 +373,11 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry,
     const VolumeMajorantGrid &grid,
-    UInt cell_index,
+    luisa::compute::UInt3 coordinate,
     bool grid_in_object_space) noexcept {
     const auto resolution = grid.resolution;
-    luisa::compute::UInt3 coordinate;
-    $if((resolution & (resolution - 1u)) == 0u) {
-        const UInt shift = ctz(resolution);
-        coordinate = make_uint3(
-            cell_index & (resolution - 1u),
-            (cell_index >> shift) & (resolution - 1u),
-            cell_index >> (shift + shift));
-    } $else {
-        const auto xy = cell_index / resolution;
-        coordinate = make_uint3(
-            cell_index % resolution, xy % resolution, xy / resolution);
-    };
+    const auto cell_index =
+        (coordinate.z * resolution + coordinate.y) * resolution + coordinate.x;
     const auto inv_res = 1.0f / cast<float>(resolution);
     const auto cell_size = (grid.maximum - grid.minimum) * inv_res;
     const auto cell_minimum = grid.minimum +
@@ -957,21 +911,30 @@ VolumeMajorantSceneComponent::build(
         scene->tuning.native_sfu_fast_math};
     const ScopedDeviceFeaturesGuard device_features_guard{
         scene->device_features};
-    Kernel1D evaluate = [scene](
+    luisa::compute::Kernel3D evaluate = [scene](
             luisa::compute::BufferVar<luisa::float2> output,
             Var<RenderKernelParameters> parameters, UInt object, UInt shader,
             Float3 grid_minimum, Float3 grid_maximum, UInt grid_resolution) noexcept {
-        set_block_size(volume_majorant_eval_block_size(), 1u, 1u);
-        const VolumeStackEntry entry{
-            .object = object, .shader = shader,
-            .surface_tag = ~0u, .parameter_block = 0u, .instance_id = ~0u,
-            .sample_method = volume_sample_distance, .valid = true};
-        const VolumeMajorantGrid grid{
-            .minimum = grid_minimum, .maximum = grid_maximum,
-            .object_to_world = make_float4x4(1.0f), .resolution = grid_resolution};
-        const auto extrema = evaluate_volume_majorant_cell_fast(
-            scene, parameters, entry, grid, dispatch_x(), true);
-        output.write(dispatch_x(), make_float2(extrema.minimum, extrema.maximum));
+        set_block_size(8u, 4u, 4u);
+        const auto coordinate = dispatch_id();
+        $if((coordinate.x < grid_resolution) &
+            (coordinate.y < grid_resolution) &
+            (coordinate.z < grid_resolution)) {
+            const VolumeStackEntry entry{
+                .object = object, .shader = shader,
+                .surface_tag = ~0u, .parameter_block = 0u, .instance_id = ~0u,
+                .sample_method = volume_sample_distance, .valid = true};
+            const VolumeMajorantGrid grid{
+                .minimum = grid_minimum, .maximum = grid_maximum,
+                .object_to_world = make_float4x4(1.0f), .resolution = grid_resolution};
+            const auto extrema = evaluate_volume_majorant_cell_fast(
+                scene, parameters, entry, grid, coordinate, true);
+            const auto linear =
+                (coordinate.z * grid_resolution + coordinate.y) *
+                    grid_resolution +
+                coordinate.x;
+            output.write(linear, make_float2(extrema.minimum, extrema.maximum));
+        };
     };
     luisa::compute::ShaderOption shader_options;
     shader_options.enable_cache = true;
@@ -1066,8 +1029,9 @@ VolumeMajorantSceneComponent::build(
                            root.bounds.maximum,
                            resolution)
                            .dispatch(
-                               static_cast<luisa::uint>(
-                                   root_extrema_count))
+                               static_cast<luisa::uint>(resolution),
+                               static_cast<luisa::uint>(resolution),
+                               static_cast<luisa::uint>(resolution))
                     << slice.copy_to(
                            luisa::span{
                                readback.data() + offset,

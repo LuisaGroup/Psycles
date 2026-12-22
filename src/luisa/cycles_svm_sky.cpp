@@ -42,27 +42,29 @@ constexpr auto two_over_pi = 2.0f / pi;
           cursor.floating(), cursor.floating(), cursor.floating()};
 }
 
-[[nodiscard]] Float sky_perez(const std::array<Float, 9u> &c, Expr<float> theta,
-                              Expr<float> gamma) noexcept {
-  const auto ct = cos(theta);
-  const auto cg = cos(gamma);
-  return (1.0f + c[0] * exp(c[1] / ct)) *
-         (1.0f + c[2] * exp(c[3] * gamma) + c[4] * cg * cg);
-}
-
-[[nodiscard]] Float sky_radiance_internal(const std::array<Float, 9u> &c,
-                                          Expr<float> theta,
-                                          Expr<float> gamma) noexcept {
-  const auto ct = cos(theta);
-  const auto cg = cos(gamma);
-  const auto exp_m = exp(c[4] * gamma);
-  const auto ray_m = cg * cg;
-  const auto mie_m =
-      (1.0f + ray_m) / pow(1.0f + c[8] * c[8] - 2.0f * c[8] * cg, 1.5f);
-  const auto zenith = sqrt(ct);
-  return (1.0f + c[0] * exp(c[1] / (ct + 0.01f))) *
-         (c[2] + c[3] * exp_m + c[5] * ray_m + c[6] * mie_m + c[7] * zenith);
-}
+  [[nodiscard]] Float sky_perez(const std::array<Float, 9u> &c,
+                                const Float &ct,
+                                const Float &ray_m,
+                                Expr<float> gamma) noexcept {
+    return (1.0f + c[0] * exp(c[1] / ct)) *
+           (1.0f + c[2] * exp(c[3] * gamma) + c[4] * ray_m);
+  }
+  [[nodiscard]] Float sky_radiance_internal(const std::array<Float, 9u> &c,
+                                            const Float &ct,
+                                            const Float &cg,
+                                            const Float &ray_m,
+                                            const Float &zenith,
+                                            Expr<float> gamma) noexcept {
+    const auto exp_m = exp(c[4] * gamma);
+    const auto mie_base =
+        1.0f + c[8] * c[8] - 2.0f * c[8] * cg;
+    const auto mie_m =
+        (1.0f + ray_m) /
+        (mie_base * sqrt(max(mie_base, 0.0f)));
+    return (1.0f + c[0] * exp(c[1] / (ct + 0.01f))) *
+           (c[2] + c[3] * exp_m + c[5] * ray_m + c[6] * mie_m +
+            c[7] * zenith);
+  }
 
 [[nodiscard]] Float3
 sky_radiance_analytic(Cursor &cursor, const KernelGlobals &kg,
@@ -76,31 +78,43 @@ sky_radiance_analytic(Cursor &cursor, const KernelGlobals &kg,
   const auto config_x = sky_configuration(cursor);
   const auto config_y = sky_configuration(cursor);
   const auto config_z = sky_configuration(cursor);
-  const auto spherical = direction_to_spherical(direction);
-  const auto phi = -spherical.y + half_pi;
-  // Cycles computes the angular separation before clamping the query to the
-  // horizon. Moving this clamp above gamma changes below-horizon radiance.
-  const auto cospsi = sin(spherical.x) * sin(suntheta) * cos(sunphi - phi) +
-                      cos(spherical.x) * cos(suntheta);
-  const auto gamma = acos(clamp(cospsi, -1.0f, 1.0f));
-  const auto theta = min(spherical.x, half_pi - 0.001f);
-  const auto emit_preetham = [&]() noexcept {
-    const auto x = radiance_y * sky_perez(config_y, theta, gamma);
-    const auto y = radiance_z * sky_perez(config_z, theta, gamma);
-    const auto Y = radiance_x * sky_perez(config_x, theta, gamma);
-    Float X = 0.0f;
-    Float Z = 0.0f;
-    $if(y != 0.0f) { X = (x / y) * Y; };
-    $if((y != 0.0f) & (Y != 0.0f)) { Z = (1.0f - x - y) / y * Y; };
-    return max(xyz_to_rgb(kg, make_float3(X, Y, Z)), make_float3(0.0f));
-  };
-  const auto emit_hosek = [&]() noexcept {
-    const auto x = sky_radiance_internal(config_x, theta, gamma) * radiance_x;
-    const auto y = sky_radiance_internal(config_y, theta, gamma) * radiance_y;
-    const auto z = sky_radiance_internal(config_z, theta, gamma) * radiance_z;
-    return max(xyz_to_rgb(kg, make_float3(x, y, z)), make_float3(0.0f)) *
-           (2.0f * pi / 683.0f);
-  };
+    const auto spherical = direction_to_spherical(direction);
+    const auto phi = -spherical.y + half_pi;
+    // Cycles computes the angular separation before clamping the query to the
+    // horizon. Moving this clamp above gamma changes below-horizon radiance.
+    const auto clamped_z = clamp(direction.z, -1.0f, 1.0f);
+    const auto sin_theta = sqrt(max(1.0f - clamped_z * clamped_z, 0.0f));
+    const auto cospsi = sin_theta * sin(suntheta) * cos(sunphi - phi) +
+                        clamped_z * cos(suntheta);
+    const auto gamma = acos(clamp(cospsi, -1.0f, 1.0f));
+    const auto theta = min(spherical.x, half_pi - 0.001f);
+    const auto ct = cos(theta);
+    const auto cg = cos(gamma);
+    const auto ray_m = cg * cg;
+    const auto zenith = sqrt(ct);
+    const auto emit_preetham = [&]() noexcept {
+      const auto x = radiance_y * sky_perez(config_y, ct, ray_m, gamma);
+      const auto y = radiance_z * sky_perez(config_z, ct, ray_m, gamma);
+      const auto Y = radiance_x * sky_perez(config_x, ct, ray_m, gamma);
+      Float X = 0.0f;
+      Float Z = 0.0f;
+      $if(y != 0.0f) { X = (x / y) * Y; };
+      $if((y != 0.0f) & (Y != 0.0f)) { Z = (1.0f - x - y) / y * Y; };
+      return max(xyz_to_rgb(kg, make_float3(X, Y, Z)), make_float3(0.0f));
+    };
+    const auto emit_hosek = [&]() noexcept {
+      const auto x =
+          sky_radiance_internal(config_x, ct, cg, ray_m, zenith, gamma) *
+          radiance_x;
+      const auto y =
+          sky_radiance_internal(config_y, ct, cg, ray_m, zenith, gamma) *
+          radiance_y;
+      const auto z =
+          sky_radiance_internal(config_z, ct, cg, ray_m, zenith, gamma) *
+          radiance_z;
+      return max(xyz_to_rgb(kg, make_float3(x, y, z)), make_float3(0.0f)) *
+             (2.0f * pi / 683.0f);
+    };
   if (const auto ct = try_const_uint(type)) {
     return *ct == static_cast<unsigned>(NODE_SKY_PREETHAM) ? emit_preetham()
                                                            : emit_hosek();

@@ -169,11 +169,9 @@ bool run(const char *program, const char *backend) {
       light.type = unsigned(input.type == 0u   ? LightType::point
                             : input.type == 1u ? LightType::spot
                                                : LightType::area);
-      light.axis_x = luisa::make_float3(1, 0, 0);
-      light.axis_y = luisa::make_float3(0, 1, 0);
-      light.axis_z = luisa::make_float3(0, 0, 1);
-      light.radius = input.radius;
-      light.size_u = light.size_v = f::length;
+      light.axis_x_size_u = luisa::make_float4(1, 0, 0, f::length);
+      light.axis_y_size_v = luisa::make_float4(0, 1, 0, f::length);
+      light.axis_z_radius = luisa::make_float4(0, 0, 1, input.radius);
       light.spot = psycles::luisa_backend::make_spot_light_parameters(
           f::spot_angle, f::spot_smooth, input.radius, {1,0,0}, {0,1,0}, {0,0,1});
       light.area = psycles::luisa_backend::make_area_light_parameters(f::spread);
@@ -191,14 +189,16 @@ bool run(const char *program, const char *backend) {
       const auto visibility = mode == 0u || mode == 3u
                                   ? path::visibility_camera
                                   : path::visibility_diffuse;
+      const float size_u = light.axis_x_size_u.w;
+      const float size_v = light.axis_y_size_v.w;
       const float r =
           light.type == static_cast<unsigned>(LightType::area)
-              ? std::sqrt(0.25f * (light.size_u * light.size_u +
-                                   light.size_v * light.size_v))
-              : std::max(light.radius, 0.0f);
+              ? std::sqrt(0.25f * (size_u * size_u + size_v * size_v))
+              : std::max(light.axis_z_radius.w, 0.0f);
       const float r_pad = r * 1.01f + 1.0e-2f;
       const auto bound = luisa::make_float4(
-          light.position.x, light.position.y, light.position.z, r_pad * r_pad);
+          light.position_power.x, light.position_power.y,
+          light.position_power.z, r_pad * r_pad);
       stream << scene->light_buffer.copy_from(&light)
              << scene->intersectable_light_bounds.copy_from(&bound)
              << shader(records, unused_float, unused_uint,
@@ -259,21 +259,19 @@ bool run(const char *program, const char *backend) {
     const unsigned gx = i & 3u;
     const unsigned gy = (i >> 2u) & 3u;
     const unsigned gz = i >> 4u;
-    light.position = luisa::make_float3(
+    const float radius = 0.45f + 0.05f * static_cast<float>(i & 3u);
+    light.position_power = luisa::make_float4(
         -4.5f + 3.0f * static_cast<float>(gx),
         -4.5f + 3.0f * static_cast<float>(gy),
-        2.0f + 2.5f * static_cast<float>(gz));
+        2.0f + 2.5f * static_cast<float>(gz), 0.0f);
     light.type = static_cast<unsigned>(
         (i % 3u == 0u) ? LightType::area
                        : ((i % 3u == 1u) ? LightType::point : LightType::spot));
-    light.axis_x = luisa::make_float3(1.0f, 0.0f, 0.0f);
-    light.axis_y = luisa::make_float3(0.0f, 1.0f, 0.0f);
-    light.axis_z = luisa::make_float3(0.0f, 0.0f, -1.0f);
-    light.radius = 0.45f + 0.05f * static_cast<float>(i & 3u);
-    light.size_u = 1.1f;
-    light.size_v = 0.9f;
+    light.axis_x_size_u = luisa::make_float4(1.0f, 0.0f, 0.0f, 1.1f);
+    light.axis_y_size_v = luisa::make_float4(0.0f, 1.0f, 0.0f, 0.9f);
+    light.axis_z_radius = luisa::make_float4(0.0f, 0.0f, -1.0f, radius);
     light.spot = psycles::luisa_backend::make_spot_light_parameters(
-        f::spot_angle, f::spot_smooth, light.radius, {1, 0, 0}, {0, 1, 0},
+        f::spot_angle, f::spot_smooth, radius, {1, 0, 0}, {0, 1, 0},
         {0, 0, -1});
     light.area = psycles::luisa_backend::make_area_light_parameters(f::spread);
     light.flags = light_flag_normalize | light_flag_use_mis |
@@ -333,7 +331,7 @@ bool run(const char *program, const char *backend) {
   for (unsigned r = 0u; r < bvh_ray_count; ++r) {
     if (r < bvh_light_count * 2u) {
       const unsigned li = r % bvh_light_count;
-      const auto &p = bvh_lights[li].position;
+      const auto &p = light_gpu_position(bvh_lights[li]);
       if (r < bvh_light_count) {
         // Pure +Z axis-aligned ray (dx == 0, dy == 0) hitting a column of 4 lights.
         ray_origins[r] = luisa::make_float4(p.x, p.y, -2.0f, 1.0e-4f);

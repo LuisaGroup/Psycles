@@ -39,15 +39,15 @@ volume_point_light_input(
     Float2 random) noexcept {
     return {
         .reference = std::move(reference),
-        .center = light.position,
-        .radius = light.radius,
+        .center = light_gpu_position(light),
+        .radius = light_gpu_radius(light),
         .sphere =
             (light.flags &
              light_flag_sphere) != 0u,
-        .axis_x = light.axis_x,
-        .axis_y = light.axis_y,
-        .axis_z = light.axis_z,
-        .axis_scale = light.axis_scale,
+        .axis_x = light_gpu_axis_x(light),
+        .axis_y = light_gpu_axis_y(light),
+        .axis_z = light_gpu_axis_z(light),
+        .axis_scale = light_gpu_axis_scale(light),
         .random = std::move(random),
         .normalize_power =
             (light.flags &
@@ -157,15 +157,15 @@ class AnalyticVolumeLightProvider final
         const auto distant_sample =
             analytic_light_sampling::
                 sample_distant_light(
-                    light.axis_z,
-                    light.angle,
+                    light_gpu_axis_z(light),
+                    light_gpu_angle(light),
                     random.xy(),
                     normalize_power);
         const auto direction =
             distant_sample.direction;
         auto radiance =
-            light.color *
-            (light.power *
+            light_gpu_color(light) *
+            (light_gpu_power(light) *
              distant_sample
                  .evaluation_factor);
         const auto pdf =
@@ -199,8 +199,8 @@ class AnalyticVolumeLightProvider final
             const auto &spec = _event.bounce.sample.spectrum();
             const auto swl = _event.bounce.sample.effective_wavelengths();
             const auto spec_rad =
-                spec.decode_reflectance_eval(light.color, swl).chunk_at(0u) *
-                (light.power * distant_sample.evaluation_factor);
+                spec.decode_reflectance_eval(light_gpu_color(light), swl).chunk_at(0u) *
+                (light_gpu_power(light) * distant_sample.evaluation_factor);
             *_result.spectral_radiance = select(
                 *_result.spectral_radiance, spec_rad, valid);
         }
@@ -230,8 +230,8 @@ class AnalyticVolumeLightProvider final
             FiniteLightSample &finite,
         Bool active) const noexcept {
         auto radiance =
-            light.color *
-            (light.power *
+            light_gpu_color(light) *
+            (light_gpu_power(light) *
              finite.evaluation_factor);
         const auto pdf =
             finite.conditional_pdf *
@@ -265,8 +265,8 @@ class AnalyticVolumeLightProvider final
             const auto &spec = _event.bounce.sample.spectrum();
             const auto swl = _event.bounce.sample.effective_wavelengths();
             const auto spec_rad =
-                spec.decode_reflectance_eval(light.color, swl).chunk_at(0u) *
-                (light.power * finite.evaluation_factor);
+                spec.decode_reflectance_eval(light_gpu_color(light), swl).chunk_at(0u) *
+                (light_gpu_power(light) * finite.evaluation_factor);
             *_result.spectral_radiance = select(
                 *_result.spectral_radiance, spec_rad, valid);
         }
@@ -714,15 +714,15 @@ class PathVolumeDirectLightingComponent final
                           .maximum =
                               segment_length},
                      .center =
-                         light.position,
+                         light_gpu_position(light),
                      .axis_x =
-                         light.axis_x,
+                         light_gpu_axis_x(light),
                      .axis_y =
-                         light.axis_y,
+                         light_gpu_axis_y(light),
                      .axis_z =
-                         light.axis_z,
+                         light_gpu_axis_z(light),
                      .axis_scale =
-                         light.axis_scale,
+                         light_gpu_axis_scale(light),
                      .spot = light.spot});
             $if(interval.valid) {
                 result.emitter_kind =
@@ -769,17 +769,17 @@ class PathVolumeDirectLightingComponent final
                           .maximum =
                               segment_length},
                      .center =
-                         light.position,
+                         light_gpu_position(light),
                      .axis_u =
-                         light.axis_x,
+                         light_gpu_axis_x(light),
                      .axis_v =
-                         light.axis_y,
+                         light_gpu_axis_y(light),
                      .axis_z =
-                         light.axis_z,
+                         light_gpu_axis_z(light),
                      .length_u =
-                         light.size_u,
+                         light_gpu_size_u(light),
                      .length_v =
-                         light.size_v,
+                         light_gpu_size_v(light),
                      .spread =
                          light.area,
                      .ellipse =

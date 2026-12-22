@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <span>
@@ -42,6 +43,25 @@ struct WavefrontPixelOrder {
 struct WavefrontScreenTile {
   std::uint32_t x{}, y{}, width{}, height{};
 };
+
+// Effective soft-tile edge for the non-drained wavefront pixel order. Shared
+// between AST construction and host fast-division parameter preparation so
+// both always observe the same value.
+[[nodiscard]] inline std::uint32_t
+soft_tile_edge_host() noexcept {
+  constexpr std::uint32_t default_edge = 128u;
+  if (const auto *value = std::getenv("PSYCLES_WAVEFRONT_SOFT_TILE")) {
+    const std::string_view setting{value};
+    std::uint32_t requested = 0u;
+    const auto end = setting.data() + setting.size();
+    const auto parsed = std::from_chars(setting.data(), end, requested);
+    if (parsed.ec == std::errc{} && parsed.ptr == end && requested &&
+        requested <= default_edge) {
+      return requested;
+    }
+  }
+  return default_edge;
+}
 
 // The same integer map is used to emit the device expression and check every
 // (local pixel, epoch-relative sample) pair on the CPU.

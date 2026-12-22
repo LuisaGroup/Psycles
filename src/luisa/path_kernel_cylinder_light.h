@@ -26,11 +26,11 @@ struct Frame {
 };
 
 [[nodiscard]] inline Frame frame(const Var<LightGpu> &light) noexcept {
-    const auto yz = cross(light.axis_y, light.axis_z);
-    const auto inv = 1.0f / dot(light.axis_x, yz);
-    return {yz * (inv / light.size_u),
-            cross(light.axis_z, light.axis_x) * (inv / light.size_v),
-            cross(light.axis_x, light.axis_y) * (inv / light.radius)};
+    const auto yz = cross(light_gpu_axis_y(light), light_gpu_axis_z(light));
+    const auto inv = 1.0f / dot(light_gpu_axis_x(light), yz);
+    return {yz * (inv / light_gpu_size_u(light)),
+            cross(light_gpu_axis_z(light), light_gpu_axis_x(light)) * (inv / light_gpu_size_v(light)),
+            cross(light_gpu_axis_x(light), light_gpu_axis_y(light)) * (inv / light_gpu_radius(light))};
 }
 
 [[nodiscard]] inline Float2 uv(Float3 local) noexcept {
@@ -40,10 +40,10 @@ struct Frame {
 
 [[nodiscard]] inline Float3 position(const Var<LightGpu> &light, Float2 rnd) noexcept {
     const auto angle = tau * rnd.y;
-    return light.position +
-           light.axis_x * (light.size_u * (rnd.x - 0.5f)) +
-           light.axis_y * (light.size_v * cos(angle)) +
-           light.axis_z * (light.radius * sin(angle));
+    return light_gpu_position(light) +
+           light_gpu_axis_x(light) * (light_gpu_size_u(light) * (rnd.x - 0.5f)) +
+           light_gpu_axis_y(light) * (light_gpu_size_v(light) * cos(angle)) +
+           light_gpu_axis_z(light) * (light_gpu_radius(light) * sin(angle));
 }
 
 // A uniform angle is not uniform area on an elliptical cylinder. Convert
@@ -51,9 +51,9 @@ struct Frame {
 [[nodiscard]] inline FiniteLightSample evaluate(
     const Var<LightGpu> &light, Float3 point, Float3 direction, Float distance,
     Float3 normal, Float2 texcoord, Float2 circle, Bool valid) noexcept {
-    const auto tangent = light.axis_z * (light.radius * circle.x) -
-                         light.axis_y * (light.size_v * circle.y);
-    const auto jac = tau * light.size_u * length(cross(light.axis_x, tangent));
+    const auto tangent = light_gpu_axis_z(light) * (light_gpu_radius(light) * circle.x) -
+                         light_gpu_axis_y(light) * (light_gpu_size_v(light) * circle.y);
+    const auto jac = tau * light_gpu_size_u(light) * length(cross(light_gpu_axis_x(light), tangent));
     const auto cosine = dot(-direction, normal);
     const auto projected = jac * cosine;
     valid &= (distance > 0.0f) & (projected > 0.0f);
@@ -79,7 +79,7 @@ struct Frame {
     const Var<LightGpu> &light, Float3 origin, Float3 direction,
     Float t_min, Float t_max) noexcept {
     const auto f = frame(light);
-    const auto o = f.map(origin - light.position);
+    const auto o = f.map(origin - light_gpu_position(light));
     const auto d = f.map(direction);
     // Compute the discriminant via the line-to-axis distance. Subtracting
     // b*b and a*c loses the entire radius of distant narrow emitters.

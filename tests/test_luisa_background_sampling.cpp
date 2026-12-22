@@ -73,18 +73,14 @@ int main(int argc, char **argv) {
     auto pole_uv_buffer = device.create_buffer<luisa::float2>(3u);
     auto cycles_sun_oracle_buffer = device.create_buffer<luisa::float4>(1u);
     constexpr std::array portal_lights{
-        LightGpu{.position = luisa::float3{0.0f, 0.0f, 0.0f},
-                 .axis_x = luisa::float3{1.0f, 0.0f, 0.0f},
-                 .axis_y = luisa::float3{0.0f, 1.0f, 0.0f},
-                 .axis_z = luisa::float3{0.0f, 0.0f, -1.0f},
-                 .size_u = 2.0f,
-                 .size_v = 2.0f},
-        LightGpu{.position = luisa::float3{0.0f, 0.0f, 0.0f},
-                 .axis_x = luisa::float3{1.0f, 0.0f, 0.0f},
-                 .axis_y = luisa::float3{0.0f, 1.0f, 0.0f},
-                 .axis_z = luisa::float3{0.0f, 0.0f, 1.0f},
-                 .size_u = 2.0f,
-                 .size_v = 2.0f}};
+        LightGpu{.position_power = luisa::float4{0.0f, 0.0f, 0.0f, 0.0f},
+                 .axis_x_size_u = luisa::float4{1.0f, 0.0f, 0.0f, 2.0f},
+                 .axis_y_size_v = luisa::float4{0.0f, 1.0f, 0.0f, 2.0f},
+                 .axis_z_radius = luisa::float4{0.0f, 0.0f, -1.0f, 0.0f}},
+        LightGpu{.position_power = luisa::float4{0.0f, 0.0f, 0.0f, 0.0f},
+                 .axis_x_size_u = luisa::float4{1.0f, 0.0f, 0.0f, 2.0f},
+                 .axis_y_size_v = luisa::float4{0.0f, 1.0f, 0.0f, 2.0f},
+                 .axis_z_radius = luisa::float4{0.0f, 0.0f, 1.0f, 0.0f}}};
     auto portal_light_buffer =
         device.create_buffer<LightGpu>(portal_lights.size());
     auto portal_result_buffer = device.create_buffer<luisa::float4>(3u);

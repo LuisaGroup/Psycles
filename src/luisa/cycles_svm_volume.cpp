@@ -549,7 +549,7 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                 const auto bb =
                     tint * intensity *
                     rec709_to_rgb(
-                        kg, cycles_color_nodes::blackbody_rec709(temperature));
+                        kg, blackbody_rec709_from_globals(kg, temperature));
                 if (has_spectral) {
                   const auto &spec = *sd.spectrum;
                   const auto &swl = *sd.wavelengths;

@@ -25,8 +25,10 @@ class NodeDataView final {
   luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> _words;
   luisa::compute::UInt _offset{0u};
   const std::uint32_t *_static_base{nullptr};
-  const luisa::compute::Constant<luisa::uint> *_param_lut{nullptr};
-  const luisa::compute::UInt *_param_base{nullptr};
+    const luisa::compute::Constant<luisa::uint> *_param_lut{nullptr};
+    const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> *
+        _param_buffer{nullptr};
+    const luisa::compute::UInt *_param_base{nullptr};
   const std::uint32_t *_param_indices_base{nullptr};
 
  public:
@@ -38,12 +40,12 @@ class NodeDataView final {
       LUISA_ASSERT(cursor._static_index + payload_words <= cursor._static_count,
                    "Static SVM Cursor overflow in NodeDataView.");
       _static_base = cursor._static_words + cursor._static_index;
-      if (cursor._param_indices != nullptr && cursor._param_lut != nullptr &&
-          cursor._param_base != nullptr) {
-        _param_lut = cursor._param_lut;
-        _param_base = cursor._param_base;
-        _param_indices_base = cursor._param_indices + cursor._static_index;
-      }
+        if (cursor.has_param_lut()) {
+          _param_lut = cursor._param_lut;
+          _param_buffer = cursor._param_buffer;
+          _param_base = cursor._param_base;
+          _param_indices_base = cursor._param_indices + cursor._static_index;
+        }
       cursor._static_index += payload_words;
     } else {
       _offset = *cursor._offset;
@@ -58,9 +60,14 @@ class NodeDataView final {
     constexpr auto word_idx =
         static_cast<std::uint32_t>(ByteOffset / sizeof(std::uint32_t));
     if (_static_base != nullptr) {
-      if (_param_indices_base != nullptr && _param_indices_base[word_idx] != ~0u) {
-        return (*_param_lut)[*_param_base + _param_indices_base[word_idx]];
-      }
+        if (_param_indices_base != nullptr &&
+            _param_indices_base[word_idx] != ~0u) {
+          if (_param_buffer != nullptr) {
+            return (*_param_buffer).read(
+                *_param_base + _param_indices_base[word_idx]);
+          }
+          return (*_param_lut)[*_param_base + _param_indices_base[word_idx]];
+        }
       return luisa::compute::Expr<std::uint32_t>{_static_base[word_idx]};
     }
     return luisa::compute::Expr<std::uint32_t>{

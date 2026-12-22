@@ -8,6 +8,7 @@
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_executor.h"
 #include "scheduler_tiling.h"
+#include "detail/fast_u32_div.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "detail/vt_clear_dispatch.h"
@@ -391,10 +392,12 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         wavefront_capacity_plan
             ? wavefront_capacity_plan->effective_capacity
             : 1u;
+    const auto window_width = std::max(render_window.width, 1u);
+    const auto window_width_div = make_fast_div_u32(window_width);
     _kernel_parameters = RenderKernelParameters{
         .window_x = render_window.x,
         .window_y = render_window.y,
-        .window_width = std::max(render_window.width, 1u),
+        .window_width = window_width,
         .full_width = std::max(settings.full_extent.width, 1u),
         .full_height = std::max(settings.full_extent.height, 1u),
         .seed = settings.seed,
@@ -457,6 +460,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
                            : luisa::make_float2(0.0f),
         .nee_ris_max_candidates = nee_ris_enabled ? nee_ris_max_m : 1u,
         .nee_ris_probe_active = 0u};
+    _kernel_parameters.window_width_div_mul = window_width_div.mul;
+    _kernel_parameters.window_width_div_shift = window_width_div.shift;
     _configured_nee_ris_max_candidates =
         _kernel_parameters.nee_ris_max_candidates;
 
@@ -655,7 +660,8 @@ void LuisaRenderSession::initialize_executor(
         .nee_ris_table = signature.nee_ris_enabled
                              ? NeeRisTileTableBinding{
                                    .tile_m = &_nee_ris_tile_m,
-                                   .tile_stats = &_nee_ris_tile_stats}
+                                   .tile_stats = &_nee_ris_tile_stats,
+                                   .warp_size = _scene->device.compute_warp_size()}
                              : NeeRisTileTableBinding{},
         .transparent_background = signature.transparent_background,
         .device_features = session_device_features};

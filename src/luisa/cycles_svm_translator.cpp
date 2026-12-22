@@ -60,11 +60,12 @@ void emit_jit_instruction(
       req.words,
       payload_span,
       inst.payload_offset,
-      param_binding != nullptr ? param_binding->param_lut : nullptr,
-      param_binding != nullptr ? param_binding->param_base : nullptr,
-      param_indices_ptr,
-      direct_ch_mode,
-      dynamic_mask};
+        param_binding != nullptr ? param_binding->param_lut : nullptr,
+        param_binding != nullptr ? param_binding->param_base : nullptr,
+        param_indices_ptr,
+        direct_ch_mode,
+        dynamic_mask,
+        param_binding != nullptr ? param_binding->param_buffer : nullptr};
   const InstructionScopedKernelGlobals kg{req.kernel_globals,
                                           inst.specialization,
                                           req.table.osl_scripts};
@@ -160,9 +161,10 @@ void emit_jit_block(
 }
 
 
-[[nodiscard]] UInt resolve_group_local_index(
-    const StructuralShaderGroup &group,
-    Expr<luisa::uint> shader_index) noexcept {
+  [[nodiscard]] UInt resolve_group_local_index(
+      const StructuralShaderGroup &group,
+      Expr<luisa::uint> shader_index,
+      const KernelGlobals &kernel_globals) noexcept {
   const auto G = group.shader_ids.size();
   if (G <= 1u) {
     return 0u;
@@ -178,14 +180,17 @@ void emit_jit_block(
   if (span == G) {
     return shader_index - def<luisa::uint>(min_id);
   }
-  luisa::vector<luisa::uint> id_map(span, 0u);
-  for (std::size_t s = 0u; s < G; ++s) {
-    id_map[group.shader_ids[s] - min_id] = static_cast<luisa::uint>(s);
-  }
-  Constant<luisa::uint> id_lut{id_map};
-  const UInt idx = min(shader_index - def<luisa::uint>(min_id),
-                       def<luisa::uint>(static_cast<std::uint32_t>(span - 1u)));
-  return id_lut[idx];
+    luisa::vector<luisa::uint> id_map(span, 0u);
+    for (std::size_t s = 0u; s < G; ++s) {
+      id_map[group.shader_ids[s] - min_id] = static_cast<luisa::uint>(s);
+    }
+    const UInt idx = min(shader_index - def<luisa::uint>(min_id),
+                         def<luisa::uint>(static_cast<std::uint32_t>(span - 1u)));
+    if (auto allocation = kernel_globals.allocate_jit_lut(id_map)) {
+      return allocation->buffer.read(allocation->offset + idx);
+    }
+    Constant<luisa::uint> id_lut{id_map};
+    return id_lut[idx];
 }
 
 void emit_jit_group_body(
@@ -209,21 +214,40 @@ void emit_jit_group_body(
       !group.varying_keys.empty()) {
     plan = build_group_parameter_plan(req, group);
   }
-  if (plan.has_value() && plan->has_params()) {
-    const UInt local_idx = resolve_group_local_index(group, shader_index);
-    const Constant<luisa::uint> param_lut{plan->param_data};
-    const UInt param_base =
-        local_idx * static_cast<std::uint32_t>(plan->param_stride);
-    const CursorParamBinding binding{
-        .param_lut = &param_lut,
-        .param_base = &param_base,
-        .plan = &*plan};
-    std::size_t leaf_cursor = 0u;
-    emit_jit_block(req, *group.representative(), case_stack, closure_weight,
-                   spectral_weight ? &*spectral_weight : nullptr, &binding,
-                   &leaf_cursor);
-    return;
-  }
+    if (plan.has_value() && plan->has_params()) {
+      const UInt local_idx =
+          resolve_group_local_index(group, shader_index, req.kernel_globals);
+      const UInt param_stride =
+          static_cast<std::uint32_t>(plan->param_stride);
+      if (auto allocation =
+              req.kernel_globals.allocate_jit_lut(plan->param_data)) {
+        const Expr<Buffer<luisa::uint>> param_buffer = allocation->buffer;
+        const UInt param_base =
+            local_idx * param_stride + allocation->offset;
+        const CursorParamBinding binding{
+            .param_lut = nullptr,
+            .param_buffer = &param_buffer,
+            .param_base = &param_base,
+            .plan = &*plan};
+        std::size_t leaf_cursor = 0u;
+        emit_jit_block(req, *group.representative(), case_stack, closure_weight,
+                       spectral_weight ? &*spectral_weight : nullptr, &binding,
+                       &leaf_cursor);
+      } else {
+        const Constant<luisa::uint> param_lut{plan->param_data};
+        const UInt param_base = local_idx * param_stride;
+        const CursorParamBinding binding{
+            .param_lut = &param_lut,
+            .param_buffer = nullptr,
+            .param_base = &param_base,
+            .plan = &*plan};
+        std::size_t leaf_cursor = 0u;
+        emit_jit_block(req, *group.representative(), case_stack, closure_weight,
+                       spectral_weight ? &*spectral_weight : nullptr, &binding,
+                       &leaf_cursor);
+      }
+      return;
+    }
   emit_jit_block(req, *group.representative(), case_stack, closure_weight,
                  spectral_weight ? &*spectral_weight : nullptr);
 }

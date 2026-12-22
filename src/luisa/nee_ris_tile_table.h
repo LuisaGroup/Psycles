@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path_tracer_types.h"
+#include "detail/fast_u32_div.h"
 
 #include <algorithm>
 #include <charconv>
@@ -45,9 +46,37 @@ nee_ris_slot_count(std::uint32_t full_width, std::uint32_t full_height) noexcept
 struct NeeRisTileTableBinding {
     const luisa::compute::Buffer<luisa::uint> *tile_m{nullptr};
     const luisa::compute::Buffer<luisa::uint> *tile_stats{nullptr};
+    std::uint32_t warp_size{1u};
 
     [[nodiscard]] bool enabled() const noexcept {
         return tile_m != nullptr && tile_stats != nullptr;
+    }
+
+    static void atomic_add_pair(
+        const luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>
+            &stats,
+        const luisa::compute::UInt &base,
+        std::uint32_t off_count,
+        std::uint32_t off_val,
+        const luisa::compute::UInt &val,
+        std::uint32_t warp_size) noexcept {
+        if (warp_size <= 1u) {
+            stats.atomic(base + off_count).fetch_add(1u);
+            stats.atomic(base + off_val).fetch_add(val);
+            return;
+        }
+        $if(luisa::compute::warp_active_all_equal(base)) {
+            const auto count =
+                luisa::compute::warp_active_count_bits(true);
+            const auto sum = luisa::compute::warp_active_sum(val);
+            $if(luisa::compute::warp_is_first_active_lane()) {
+                stats.atomic(base + off_count).fetch_add(count);
+                stats.atomic(base + off_val).fetch_add(sum);
+            };
+        } $else {
+            stats.atomic(base + off_count).fetch_add(1u);
+            stats.atomic(base + off_val).fetch_add(val);
+        };
     }
 
     [[nodiscard]] luisa::compute::UInt slot_index(
@@ -68,7 +97,10 @@ struct NeeRisTileTableBinding {
         const luisa::compute::UInt &path_depth,
         const luisa::compute::Var<RenderKernelParameters> &params) const noexcept {
         const auto w = luisa::compute::max(params.window_width, 1u);
-        const auto local_y = local_pixel / w;
+        (void)w;
+        const auto local_y = fast_div_u32(
+            local_pixel, params.window_width_div_mul,
+            params.window_width_div_shift);
         const auto local_x = local_pixel - local_y * w;
         return slot_index(local_x + params.window_x,
                           local_y + params.window_y,
@@ -93,8 +125,9 @@ struct NeeRisTileTableBinding {
         const auto ess_q = (luisa::compute::clamp(ess_norm, 0.0f, 1.0f) *
                             kNeeRisFixedScale + 0.5f)
                                .cast<luisa::uint>();
-        (*tile_stats)->atomic(base + 0u).fetch_add(1u);
-        (*tile_stats)->atomic(base + 1u).fetch_add(ess_q);
+        atomic_add_pair(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+                            *tile_stats},
+                        base, 0u, 1u, ess_q, warp_size);
     }
 
     void record_shadow_proposed_pixel(
@@ -112,8 +145,9 @@ struct NeeRisTileTableBinding {
         const auto g = luma / (luma + 0.5f);
         const auto eq = (luisa::compute::clamp(g, 0.0f, 1.0f) * kNeeRisFixedScale + 0.5f)
                             .cast<luisa::uint>();
-        (*tile_stats)->atomic(base + 2u).fetch_add(1u);
-        (*tile_stats)->atomic(base + 3u).fetch_add(eq);
+        atomic_add_pair(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+                            *tile_stats},
+                        base, 2u, 3u, eq, warp_size);
     }
 
     void record_shadow_survived_pixel(
@@ -131,8 +165,9 @@ struct NeeRisTileTableBinding {
         const auto g = luma / (luma + 0.5f);
         const auto eq = (luisa::compute::clamp(g, 0.0f, 1.0f) * kNeeRisFixedScale + 0.5f)
                             .cast<luisa::uint>();
-        (*tile_stats)->atomic(base + 4u).fetch_add(1u);
-        (*tile_stats)->atomic(base + 5u).fetch_add(eq);
+        atomic_add_pair(luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>>{
+                            *tile_stats},
+                        base, 4u, 5u, eq, warp_size);
     }
 };
 

@@ -64,8 +64,9 @@ inline constexpr std::uint32_t bench_x_tile_width =
     bench_block_x + 2u * guiding::filter_radius;
 inline constexpr std::uint32_t bench_y_block_x = 32u;
 inline constexpr std::uint32_t bench_y_block_y = 8u;
+inline constexpr std::uint32_t bench_y_output_rows = 2u * bench_y_block_y;
 inline constexpr std::uint32_t bench_y_tile_height =
-    bench_y_block_y + 2u * guiding::filter_radius;
+    bench_y_output_rows + 2u * guiding::filter_radius;
 inline constexpr std::uint32_t bench_y_block_threads =
     bench_y_block_x * bench_y_block_y;
 inline constexpr std::uint32_t bench_y_tile_texels =
@@ -73,8 +74,8 @@ inline constexpr std::uint32_t bench_y_tile_texels =
 static_assert((bench_y_block_x & (bench_y_block_x - 1u)) == 0u);
 // The flat staging path recovers the tile row with a shift by 5.
 static_assert(bench_y_block_x == 32u);
-static_assert(bench_y_tile_texels > 2u * bench_y_block_threads);
-static_assert(bench_y_tile_texels <= 3u * bench_y_block_threads);
+static_assert(bench_y_tile_texels > 3u * bench_y_block_threads);
+static_assert(bench_y_tile_texels <= 4u * bench_y_block_threads);
 
 [[nodiscard]] Float3 decode_rgbe_fast(Expr<luisa::uint> rgbe) noexcept {
     const auto scale = as<Float>((((rgbe >> 24u) & 0x1fu) + 104u) << 23u);
@@ -237,7 +238,7 @@ make_bench_filter_y() {
         const auto local_x = thread_x();
         const auto local_y = thread_y();
         const auto x = block_x() * bench_y_block_x + local_x;
-        const auto base_y = cast<int>(block_y() * bench_y_block_y) -
+                const auto base_y = cast<int>(block_y() * bench_y_output_rows) -
                             static_cast<int>(guiding::filter_radius);
 
         // Flat 1D staging: 576 texels / 256 threads = two full batches plus a
@@ -271,37 +272,55 @@ make_bench_filter_y() {
             };
         };
 
-        const auto tid = local_y * bench_y_block_x + local_x;
+                const auto tid = local_y * bench_y_block_x + local_x;
         stage_texel(tid);
         stage_texel(tid + bench_y_block_threads);
-        $if(tid < bench_y_tile_texels - 2u * bench_y_block_threads) {
-            stage_texel(tid + 2u * bench_y_block_threads);
+        stage_texel(tid + 2u * bench_y_block_threads);
+        $if(tid < bench_y_tile_texels - 3u * bench_y_block_threads) {
+            stage_texel(tid + 3u * bench_y_block_threads);
         };
         sync_block();
 
-        const auto y = block_y() * bench_y_block_y + local_y;
-        $if((x < width) & (y < height)) {
-            Float3 scatter = make_float3(0.0f);
-            Float3 transmit = make_float3(0.0f);
-            const auto shared_base = local_y * bench_y_block_x + local_x;
-            for (auto tap = 0u; tap < guiding::filter_width; ++tap) {
-                const auto index = shared_base + tap * bench_y_block_x;
-                const auto weight = bench_gaussian[tap];
-                scatter += make_float3(tile_sx.read(index),
+        const auto y0 = block_y() * bench_y_output_rows + 2u * local_y;
+        const auto y1 = y0 + 1u;
+        const auto shared_base = (2u * local_y) * bench_y_block_x + local_x;
+        Float3 scatter0 = make_float3(0.0f);
+        Float3 transmit0 = make_float3(0.0f);
+        Float3 scatter1 = make_float3(0.0f);
+        Float3 transmit1 = make_float3(0.0f);
+        for (auto tap = 0u; tap < guiding::filter_width + 1u; ++tap) {
+            const auto index = shared_base + tap * bench_y_block_x;
+            const auto s = make_float3(tile_sx.read(index),
                                        tile_sy.read(index),
-                                       tile_sz.read(index)) *
-                           weight;
-                transmit += make_float3(tile_tx.read(index),
-                                        tile_ty.read(index),
-                                        tile_tz.read(index)) *
-                            weight;
+                                       tile_sz.read(index));
+            const auto t = make_float3(tile_tx.read(index),
+                                       tile_ty.read(index),
+                                       tile_tz.read(index));
+            if (tap < guiding::filter_width) {
+                const auto weight = bench_gaussian[tap];
+                scatter0 += s * weight;
+                transmit0 += t * weight;
             }
+            if (tap > 0u) {
+                const auto weight = bench_gaussian[tap - 1u];
+                scatter1 += s * weight;
+                transmit1 += t * weight;
+            }
+        }
+        auto store_row = [&](const auto &y, const auto &scatter,
+                             const auto &transmit) noexcept {
             const auto output_base =
                 (y * width + x) * guiding::denoised_pixel_stride;
             denoised.write(output_base + guiding::denoised_scatter_slot,
                            guiding::encode_rgbe(abs(scatter)));
             denoised.write(output_base + guiding::denoised_transmit_slot,
                            guiding::encode_rgbe(abs(transmit)));
+        };
+        $if((x < width) & (y0 < height)) {
+            store_row(y0, scatter0, transmit0);
+        };
+        $if((x < width) & (y1 < height)) {
+            store_row(y1, scatter1, transmit1);
         };
     }};
 #if defined(PSYCLES_COST_MODEL_ENABLE)
@@ -492,12 +511,15 @@ make_bench_filter_y() {
         // Match VolumeGuidingFilter::dispatch(): launch whole 32x4 (X) / 32x8
         // (Y) tiles so no lane is clipped by the codegen's dispatch_size
         // prologue guard before cooperative shared staging.
-        const auto bx = pass == 0u ? bench_block_x : bench_y_block_x;
+                const auto bx = pass == 0u ? bench_block_x : bench_y_block_x;
         const auto by = pass == 0u ? bench_block_y : bench_y_block_y;
         const auto dispatch_width =
             (width + bx - 1u) / bx * bx;
         const auto dispatch_height =
-            (height + by - 1u) / by * by;
+            pass == 0u
+                ? (height + by - 1u) / by * by
+                : (height + bench_y_output_rows - 1u) /
+                      bench_y_output_rows * bench_y_block_y;
         auto dispatch_once = [&]() noexcept {
             if (pass == 0u) {
                 stream << filter_x(raw_buffer, count_buffer, intermediate_buffer, width)

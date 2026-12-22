@@ -215,20 +215,18 @@ static_assert(offsetof(MaterialBindingGpu, flags) == 16u);
 static_assert(offsetof(MaterialBindingGpu, volume_sampling) == 20u);
 
 struct LightGpu {
-    luisa::uint type{};
-    luisa::float3 position{};
-    luisa::float3 axis_x{};
-    luisa::float3 axis_y{};
-    luisa::float3 axis_z{};
-    luisa::float3 axis_scale{1.0f, 1.0f, 1.0f};
-    luisa::float3 color{};
-    float power{};
-    float radius{};
-    float size_u{};
-    float size_v{};
+    // Packed 16-byte lanes: each float3 shares its .w lane with a companion
+    // scalar, eliminating the 4-byte float3 tail pad and the implicit 12-byte
+    // padding after `type`. sizeof(LightGpu) is 192 bytes (down from 224).
+    luisa::float4 position_power{};
+    luisa::float4 axis_x_size_u{};
+    luisa::float4 axis_y_size_v{};
+    luisa::float4 axis_z_radius{};
+    luisa::float4 axis_scale_angle{1.0f, 1.0f, 1.0f, 0.0f};
+    luisa::float4 color_pad{};
     AreaLightParameters area{};
     SpotLightParameters spot{};
-    float angle{};
+    luisa::uint type{};
     luisa::uint flags{};
     luisa::uint surface_tag{};
     luisa::uint parameter_block{};
@@ -240,6 +238,58 @@ struct LightGpu {
     luisa::uint visibility_mask{};
     luisa::uint max_bounces{1024u};
 };
+static_assert(sizeof(LightGpu) == 192u);
+static_assert(offsetof(LightGpu, area) == 96u);
+static_assert(offsetof(LightGpu, spot) == 112u);
+static_assert(offsetof(LightGpu, type) == 136u);
+
+// Host/device transparent accessors over the packed LightGpu lanes. The
+// template works for both host LightGpu values and DSL Var<LightGpu>/
+// Expr<LightGpu> handles.
+template<typename L>
+[[nodiscard]] inline auto light_gpu_position(const L &l) noexcept {
+    return l.position_power.xyz();
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_power(const L &l) noexcept {
+    return l.position_power.w;
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_axis_x(const L &l) noexcept {
+    return l.axis_x_size_u.xyz();
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_size_u(const L &l) noexcept {
+    return l.axis_x_size_u.w;
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_axis_y(const L &l) noexcept {
+    return l.axis_y_size_v.xyz();
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_size_v(const L &l) noexcept {
+    return l.axis_y_size_v.w;
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_axis_z(const L &l) noexcept {
+    return l.axis_z_radius.xyz();
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_radius(const L &l) noexcept {
+    return l.axis_z_radius.w;
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_axis_scale(const L &l) noexcept {
+    return l.axis_scale_angle.xyz();
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_angle(const L &l) noexcept {
+    return l.axis_scale_angle.w;
+}
+template<typename L>
+[[nodiscard]] inline auto light_gpu_color(const L &l) noexcept {
+    return l.color_pad.xyz();
+}
 
 struct EmissiveTriangleGpu {
     luisa::uint instance_index{};
@@ -562,6 +612,18 @@ struct RenderKernelParameters {
     luisa::float2 camera_film{};
     // Top-left pixel of a drained rectangle in the full render-window film.
     luisa::uint wavefront_tile_first_pixel{};
+    // Host-precomputed fast-division parameters (see detail/fast_u32_div.h).
+    luisa::uint window_width_div_mul{};
+    luisa::uint window_width_div_shift{};
+    luisa::uint soft_band_div_mul{};
+    luisa::uint soft_band_div_shift{};
+    luisa::uint soft_samples_div_mul{};
+    luisa::uint soft_samples_div_shift{};
+    luisa::uint wavefront_tile_origin_x{};
+    luisa::uint wavefront_tile_origin_y{};
+    luisa::uint wavefront_tile_reverse{};
+    luisa::uint wavefront_tile_width_div_mul{};
+    luisa::uint wavefront_tile_width_div_shift{};
     luisa::uint nee_ris_max_candidates{1u};
     luisa::uint nee_ris_probe_active{0u};
 };
@@ -619,20 +681,15 @@ LUISA_STRUCT(
     volume_sampling) {};
 LUISA_STRUCT(
     psycles::luisa_backend::detail::LightGpu,
-    type,
-    position,
-    axis_x,
-    axis_y,
-    axis_z,
-    axis_scale,
-    color,
-    power,
-    radius,
-    size_u,
-    size_v,
+    position_power,
+    axis_x_size_u,
+    axis_y_size_v,
+    axis_z_radius,
+    axis_scale_angle,
+    color_pad,
     area,
     spot,
-    angle,
+    type,
     flags,
     surface_tag,
     parameter_block,
@@ -800,6 +857,17 @@ LUISA_STRUCT(
     camera_distortion,
     camera_film,
     wavefront_tile_first_pixel,
+    window_width_div_mul,
+    window_width_div_shift,
+    soft_band_div_mul,
+    soft_band_div_shift,
+    soft_samples_div_mul,
+    soft_samples_div_shift,
+    wavefront_tile_origin_x,
+    wavefront_tile_origin_y,
+    wavefront_tile_reverse,
+    wavefront_tile_width_div_mul,
+    wavefront_tile_width_div_shift,
     nee_ris_max_candidates,
     nee_ris_probe_active) {};
 

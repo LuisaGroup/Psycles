@@ -1,5 +1,7 @@
 #include "sppm_internal.h"
 
+#include "../warp_append_task_queue.h"
+
 #include "../path_kernel_direct_light_task.h"
 #include "../path_kernel_volume_shadow.h"
 
@@ -61,7 +63,12 @@ void CausticPhotonMap::gather_volume(PathSampleContext &sample, Float3 position,
                     $if((pb & 0x80000000u) == 0u) {
                         const auto old_pb = _guiding[1]->photon_block->atomic(curr_id).fetch_or(0x80000000u);
                         $if((old_pb & 0x80000000u) == 0u) {
-                            _guiding[1]->block_hits->atomic(old_pb & 0x7fffffffu).fetch_add(1u);
+                            warp_atomic_histogram_add(
+                                luisa::compute::Expr<
+                                    luisa::compute::Buffer<luisa::uint>>{
+                                    _guiding[1]->block_hits},
+                                old_pb & 0x7fffffffu,
+                                _scene->device.compute_warp_size());
                             newly_marked = true;
                         };
                     };

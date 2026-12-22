@@ -80,20 +80,19 @@ bool run(const char *program, const char *backend) {
         : input.kind == NeeSetupKind::sun
             ? psycles::contract::LightType::distant
             : psycles::contract::LightType::point);
-    light.position =
-        luisa::make_float3(input.tfm.x.w, input.tfm.y.w, input.tfm.z.w);
-    light.axis_x = luisa::make_float3(1.0f, 0.0f, 0.0f);
-    light.axis_y = luisa::make_float3(0.0f, 1.0f, 0.0f);
-    light.axis_z = luisa::make_float3(0.0f, 0.0f, 1.0f);
-    light.axis_scale =
-        luisa::make_float3(input.tfm.x.x, input.tfm.y.y, input.tfm.z.z);
-    light.radius = input.radius;
-    light.size_u = input.size_u;
-    light.size_v = input.size_v;
+    light.position_power = luisa::make_float4(
+        input.tfm.x.w, input.tfm.y.w, input.tfm.z.w, 0.0f);
+    light.axis_x_size_u =
+        luisa::make_float4(1.0f, 0.0f, 0.0f, input.size_u);
+    light.axis_y_size_v =
+        luisa::make_float4(0.0f, 1.0f, 0.0f, input.size_v);
+    light.axis_z_radius =
+        luisa::make_float4(0.0f, 0.0f, 1.0f, input.radius);
+    light.axis_scale_angle = luisa::make_float4(
+        input.tfm.x.x, input.tfm.y.y, input.tfm.z.z, input.angle);
     light.spot = psycles::luisa_backend::make_spot_light_parameters(
         input.angle, 0.0f, input.radius, {input.tfm.x.x, 0, 0},
         {0, input.tfm.y.y, 0}, {0, 0, input.tfm.z.z});
-    light.angle = input.angle;
     light.flags = input.sphere ? light_flag_sphere : 0u;
     light.cycles_shader_id = 0u;
     rays[i * 3u] = luisa::make_float4(input.ray_P.x, input.ray_P.y,

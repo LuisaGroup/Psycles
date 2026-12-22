@@ -278,31 +278,31 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
     const contract::LightDesc &source,
     Vec3f shader_emission_estimate) noexcept {
     const auto type = static_cast<contract::LightType>(light.type);
-    const auto position = from_luisa_host(light.position);
-    const auto axis_x = from_luisa_host(light.axis_x);
-    const auto axis_y = from_luisa_host(light.axis_y);
-    const auto axis_z = from_luisa_host(light.axis_z);
+    const auto position = from_luisa_host(light_gpu_position(light));
+    const auto axis_x = from_luisa_host(light_gpu_axis_x(light));
+    const auto axis_y = from_luisa_host(light_gpu_axis_y(light));
+    const auto axis_z = from_luisa_host(light_gpu_axis_z(light));
     auto strength = multiply(
-        multiply(from_luisa_host(light.color), light.power),
+        multiply(from_luisa_host(light_gpu_color(light)), light_gpu_power(light)),
         shader_emission_estimate);
     const auto normalize = (light.flags & light_flag_normalize) != 0u;
     if (!normalize) {
         auto area = 1.0f;
         if (type == contract::LightType::point ||
             type == contract::LightType::spot) {
-            area = light.radius > 0.0f
-                       ? 4.0f * light_tree_pi * light.radius * light.radius
+            area = light_gpu_radius(light) > 0.0f
+                       ? 4.0f * light_tree_pi * light_gpu_radius(light) * light_gpu_radius(light)
                        : 4.0f;
         } else if (type == contract::LightType::cylinder) {
             area = cylinder_light::side_area(light);
         } else if (type == contract::LightType::area) {
-            area = std::abs(light.size_u * light.size_v);
+            area = std::abs(light_gpu_size_u(light) * light_gpu_size_v(light));
             if ((light.flags & light_flag_ellipse) != 0u) {
                 area *= 0.25f * light_tree_pi;
             }
         } else if (type == contract::LightType::distant &&
-                   light.angle > 0.0f) {
-            const auto sine = std::sin(0.5f * light.angle);
+                   light_gpu_angle(light) > 0.0f) {
+            const auto sine = std::sin(0.5f * light_gpu_angle(light));
             area = light_tree_pi * sine * sine;
         }
         strength = multiply(strength, area);
@@ -315,8 +315,8 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
     if (type == contract::LightType::area) {
         measure.orientation.theta_e = 0.5f * (source.angular_cone
             ? std::min(source.spread, source.spot_angle) : source.spread);
-        const auto half_u = multiply(axis_x, 0.5f * light.size_u);
-        const auto half_v = multiply(axis_y, 0.5f * light.size_v);
+        const auto half_u = multiply(axis_x, 0.5f * light_gpu_size_u(light));
+        const auto half_v = multiply(axis_y, 0.5f * light_gpu_size_v(light));
         const std::array corners{
             add(position, add(half_u, half_v)),
             add(position, subtract(half_u, half_v)),
@@ -326,8 +326,8 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
         strength = multiply(strength, 1.0f / light_tree_pi);
     } else if (type == contract::LightType::cylinder) {
         const auto extent = [&](float x, float y, float z) noexcept {
-            return 0.5f * light.size_u * std::abs(x) +
-                   std::hypot(light.size_v * y, light.radius * z);
+            return 0.5f * light_gpu_size_u(light) * std::abs(x) +
+                   std::hypot(light_gpu_size_v(light) * y, light_gpu_radius(light) * z);
         };
         const auto radius = Vec3f{extent(axis_x.x, axis_y.x, axis_z.x),
                                   extent(axis_x.y, axis_y.y, axis_z.y),
@@ -347,17 +347,17 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
         if (std::abs(light_tree_half_pi - theta_e) >= 1.0e-6f) {
             theta_e = std::atan(
                 std::tan(theta_e) *
-                std::max(light.axis_scale.x, light.axis_scale.y) /
-                std::max(light.axis_scale.z, 1.0e-20f));
+                std::max(light_gpu_axis_scale(light).x, light_gpu_axis_scale(light).y) /
+                std::max(light_gpu_axis_scale(light).z, 1.0e-20f));
         }
         measure.orientation.theta_e = theta_e;
     } else if (type == contract::LightType::distant) {
-        measure.orientation.theta_e = 0.5f * light.angle;
+        measure.orientation.theta_e = 0.5f * light_gpu_angle(light);
         distant = true;
     }
     if (type == contract::LightType::point ||
         type == contract::LightType::spot) {
-        const auto radius = Vec3f{light.radius, light.radius, light.radius};
+        const auto radius = Vec3f{light_gpu_radius(light), light_gpu_radius(light), light_gpu_radius(light)};
         const std::array points{
             subtract(position, radius), add(position, radius)};
         measure.bounds = bounds_from_points(points);

@@ -494,13 +494,13 @@ void screen_top_part2_dsl(
     const Shared<uint> &sh_rgba,
     const UInt &tid,
     Bool include_alpha,
-    const Constant<uint> &part_masks,
+    const Expr<Buffer<luisa::uint>> &part_masks,
     UInt part_limit,
     UInt &tp0, UInt &tp1, UInt &tp2, UInt &tp3) noexcept {
   tp0 = 0u; tp1 = 0u; tp2 = 0u; tp3 = 0u;
   UInt ts0 = 0xffffffffu, ts1 = 0xffffffffu, ts2 = 0xffffffffu, ts3 = 0xffffffffu;
   $for(p, part_limit) {
-    const UInt pmask = part_masks[p];
+    const UInt pmask = part_masks.read(p);
     Int mn0r = 255, mn0g = 255, mn0b = 255, mn0a = 255;
     Int mx0r = 0, mx0g = 0, mx0b = 0, mx0a = 0;
     Int mn1r = 255, mn1g = 255, mn1b = 255, mn1a = 255;
@@ -554,11 +554,24 @@ void screen_top_part2_dsl(
 
 } // namespace
 
-VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
+std::vector<luisa::uint> vt_gpu_bc7_partition_table_host() {
+  std::vector<luisa::uint> table;
+  table.reserve(320u);
+  table.insert(table.end(), kPart2Masks.begin(), kPart2Masks.end());
+  table.insert(table.end(), kPart2Anchor.begin(), kPart2Anchor.end());
+  table.insert(table.end(), kPart3Masks.begin(), kPart3Masks.end());
+  table.insert(table.end(), kPart3Anchor1.begin(), kPart3Anchor1.end());
+  table.insert(table.end(), kPart3Anchor2.begin(), kPart3Anchor2.end());
+  return table;
+}
+
+VtGpuBc7BlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
   return device.compile<1>(
       [](ByteBufferVar in_tiles, ByteBufferVar out_blocks,
+         BufferVar<luisa::uint> bc_table,
          UInt P, UInt total_blocks, UInt quality) noexcept {
         set_block_size(kBc7BlockSize, 1u, 1u);
+      const Expr<Buffer<luisa::uint>> part_table = bc_table;
         const UInt tid = thread_x();
         Shared<uint> sh_rgba{16u * kBc7BlockSize};
         const UInt gid = dispatch_x();
@@ -1276,8 +1289,6 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         }
 
         // ---- 2-Subset Modes 1, 3, 7 with fast 16/64-partition screening ----
-        const Constant<uint> part2_masks{kPart2Masks};
-        const Constant<uint> part2_anchors{kPart2Anchor};
         const UInt gate_2sub =
             ite(quality >= 2u, 64u, ite(quality == 1u, 256u, 1024u));
         const UInt part2_limit = ite(quality >= 1u, 64u, 16u);
@@ -1287,7 +1298,7 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
         $if(best_sse > gate_2sub) {
           UInt tp0 = 0u, tp1 = 0u, tp2 = 0u, tp3 = 0u;
           screen_top_part2_dsl(
-              sh_rgba, tid, !all_opaque, part2_masks, part2_limit,
+              sh_rgba, tid, !all_opaque, part_table, part2_limit,
               tp0, tp1, tp2, tp3);
 
           $if(all_opaque) {
@@ -1295,8 +1306,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             $for(ti, topk_2sub) {
               const UInt part = ite(ti == 0u, tp0,
                                     ite(ti == 1u, tp1, ite(ti == 2u, tp2, tp3)));
-              const UInt pmask = part2_masks[part];
-              const UInt anchor2 = part2_anchors[part];
+              const UInt pmask = part_table.read(part);
+              const UInt anchor2 = part_table.read(64u + part);
 
               ArrayFloat<3> s0e0, s0e1, s1e0, s1e1;
               Float3 f0a = make_float3(0.0f), f0b = make_float3(0.0f);
@@ -1531,8 +1542,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
             $for(ti, topk_2sub) {
               const UInt part = ite(ti == 0u, tp0,
                                     ite(ti == 1u, tp1, ite(ti == 2u, tp2, tp3)));
-              const UInt pmask = part2_masks[part];
-              const UInt anchor2 = part2_anchors[part];
+              const UInt pmask = part_table.read(part);
+              const UInt anchor2 = part_table.read(64u + part);
               UInt m0_lo = 0u, m0_hi = 0u, m1_lo = 0u, m1_hi = 0u;
               bc7_expand_pmask3_dsl(pmask, m0_lo, m0_hi, m1_lo, m1_hi);
               const UInt m0_3_lo = m0_lo & kBc7Field3All3;
@@ -1658,15 +1669,12 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
 
         // ---- 3-Subset Modes 0 & 2 (high quality only, opaque blocks) ----
         $if((quality >= 2u) & all_opaque & (best_sse > 256u)) {
-          const Constant<uint> p3_masks{kPart3Masks};
-          const Constant<uint> p3_a1{kPart3Anchor1};
-          const Constant<uint> p3_a2{kPart3Anchor2};
           // Screen 64 3-subset partitions in pure SSA registers (zero local allocas).
           UInt top_m2_0 = 0u, top_m2_1 = 0u, top_m0_0 = 0u, top_m0_1 = 0u;
           UInt top_m2_s0 = 0xffffffffu, top_m2_s1 = 0xffffffffu;
           UInt top_m0_s0 = 0xffffffffu, top_m0_s1 = 0xffffffffu;
           $for(p, 64u) {
-            const UInt pm3 = p3_masks[p];
+            const UInt pm3 = part_table.read(128u + p);
             Int3 mn0 = make_int3(255), mx0 = make_int3(0);
             Int3 mn1 = make_int3(255), mx1 = make_int3(0);
             Int3 mn2 = make_int3(255), mx2 = make_int3(0);
@@ -1710,8 +1718,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           // Mode 2: 3-subset 5.5.5, 2b idx (top-2 of 64 partitions).
           $for(ti, 2u) {
             const UInt part = ite(ti == 0u, top_m2_0, top_m2_1);
-            const UInt pm3 = p3_masks[part];
-            const UInt a1 = p3_a1[part], a2 = p3_a2[part];
+            const UInt pm3 = part_table.read(128u + part);
+            const UInt a1 = part_table.read(192u + part), a2 = part_table.read(256u + part);
             // 6 x 5-bit endpoints per channel packed into one UInt each (30b).
             UInt ep_r = 0u, ep_g = 0u, ep_b = 0u;
             UInt cur_packed = 0u;
@@ -1793,8 +1801,8 @@ VtGpuBcBlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
           // Mode 0: 3-subset 4.4.4 + 6 P-bits, 3b idx (top-2 of 0..15).
           $for(ti, 2u) {
             const UInt part = ite(ti == 0u, top_m0_0, top_m0_1);
-            const UInt pm3 = p3_masks[part];
-            const UInt a1 = p3_a1[part], a2 = p3_a2[part];
+            const UInt pm3 = part_table.read(128u + part);
+            const UInt a1 = part_table.read(192u + part), a2 = part_table.read(256u + part);
             // 6 x 4-bit endpoints per channel packed into one UInt each (24b).
             UInt ep_r = 0u, ep_g = 0u, ep_b = 0u;
             UInt pb_mask = 0u;

@@ -713,6 +713,34 @@ Float PathCyclesSvmKernelGlobals::cycles_bsdf_data(
   return _scene->cycles_bsdf_table_buffer->read(index);
 }
 
+const luisa::compute::Buffer<luisa::float4> *
+PathCyclesSvmKernelGlobals::color_nodes_table() const noexcept {
+  return _scene->cycles_color_nodes_table ? &_scene->cycles_color_nodes_table
+                                          : nullptr;
+}
+
+std::optional<cycles_svm::JitLutAllocation>
+PathCyclesSvmKernelGlobals::allocate_jit_lut(
+    std::span<const luisa::uint> data) const noexcept {
+  if (!_scene || !_scene->device || !_scene->cycles_svm || data.empty()) {
+    return std::nullopt;
+  }
+  try {
+    auto buffer = _scene->device.create_buffer<luisa::uint>(data.size());
+    auto stream = _scene->device.create_stream(StreamTag::COMPUTE);
+    stream << buffer.copy_from(luisa::span<const luisa::uint>{data.data(),
+                                                               data.size()})
+           << synchronize();
+    _scene->cycles_svm->jit_lut_buffers.emplace_back(buffer);
+    return cycles_svm::JitLutAllocation{
+        .buffer = Expr<Buffer<luisa::uint>>{
+            _scene->cycles_svm->jit_lut_buffers.back()},
+        .offset = 0u};
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 svm::TriangleVertices PathCyclesSvmKernelGlobals::triangle_vertices(
     Expr<std::uint32_t> object, Expr<std::uint32_t> prim) const noexcept {
   const auto record = object_record(*_scene, object);

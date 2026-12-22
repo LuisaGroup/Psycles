@@ -52,7 +52,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     path_depth, light.max_bounces);
             Float3 wi = make_float3(0.0f);
             Float3 light_radiance = make_float3(0.0f);
-            Float3 light_position = light.position;
+            Float3 light_position = light_gpu_position(light);
             Float3 light_normal = make_float3(0.0f, 0.0f, 1.0f);
             Float2 light_uv = make_float2(0.5f);
             Float light_distance = ray_maximum;
@@ -83,8 +83,8 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         finite_sample
                             .evaluation_factor;
                     light_radiance =
-                        light.color *
-                        (light.power *
+                        light_gpu_color(light) *
+                        (light_gpu_power(light) *
                          light_eval_factor);
                     light_valid =
                         finite_sample.valid;
@@ -95,16 +95,16 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         (light.flags & light_flag_normalize) != 0u;
                     const auto distant_sample =
                         analytic_light_sampling::sample_distant_light(
-                            light.axis_z,
-                            light.angle,
+                            light_gpu_axis_z(light),
+                            light_gpu_angle(light),
                             light_sample.xy(),
                             normalize_power);
                     wi = distant_sample.direction;
                     light_pdf = distant_sample.conditional_pdf;
                     light_eval_factor = distant_sample.evaluation_factor;
                     light_radiance =
-                        light.color *
-                        (light.power * distant_sample.evaluation_factor);
+                        light_gpu_color(light) *
+                        (light_gpu_power(light) * distant_sample.evaluation_factor);
                     light_position = -wi;
                     light_normal = -wi;
                     light_distance = cycles_light::distant_ray_length;
@@ -113,9 +113,9 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                 $else {
                     const auto sphere = (light.flags & light_flag_sphere) != 0u;
                     const auto inside_sphere =
-                        sphere & (light.radius > 0.0f) &
-                        (length_squared(hit_position - light.position) <=
-                         light.radius * light.radius);
+                        sphere & (light_gpu_radius(light) > 0.0f) &
+                        (length_squared(hit_position - light_gpu_position(light)) <=
+                         light_gpu_radius(light) * light_gpu_radius(light));
                     // The unified pre-NEE closure capability summary also
                     // supplies Cycles' transmission bit for the special case of
                     // a shading point inside spherical emitter geometry.
@@ -127,7 +127,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     analytic_light_sampling::FiniteLightSample finite_sample{
                         .valid = false,
                         .direction = make_float3(0.0f),
-                        .position = light.position,
+                        .position = light_gpu_position(light),
                         .normal = make_float3(0.0f),
                         .uv = make_float2(0.0f),
                         .distance = 0.0f,
@@ -140,13 +140,13 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
-                            light.position,
-                            light.radius,
+                            light_gpu_position(light),
+                            light_gpu_radius(light),
                             sphere,
-                            light.axis_x,
-                            light.axis_y,
-                            light.axis_z,
-                            light.axis_scale,
+                            light_gpu_axis_x(light),
+                            light_gpu_axis_y(light),
+                            light_gpu_axis_z(light),
+                            light_gpu_axis_scale(light),
                             light.spot,
                             light_sample.xy(),
                             normalize_power);
@@ -156,13 +156,13 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
-                            light.position,
-                            light.radius,
+                            light_gpu_position(light),
+                            light_gpu_radius(light),
                             sphere,
-                            light.axis_x,
-                            light.axis_y,
-                            light.axis_z,
-                            light.axis_scale,
+                            light_gpu_axis_x(light),
+                            light_gpu_axis_y(light),
+                            light_gpu_axis_z(light),
+                            light_gpu_axis_scale(light),
                             light_sample.xy(),
                             normalize_power);
                     };
@@ -174,7 +174,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     light_pdf = finite_sample.conditional_pdf;
                     light_eval_factor = finite_sample.evaluation_factor;
                     light_radiance =
-                        light.color * (light.power * light_eval_factor);
+                        light_gpu_color(light) * (light_gpu_power(light) * light_eval_factor);
                     light_valid = finite_sample.valid;
                 };
             };
@@ -189,7 +189,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     light_distance = finite.distance;
                     light_pdf = finite.conditional_pdf;
                     light_eval_factor = finite.evaluation_factor;
-                    light_radiance = light.color * (light.power * light_eval_factor);
+                    light_radiance = light_gpu_color(light) * (light_gpu_power(light) * light_eval_factor);
                     light_valid = finite.valid;
                 }
                 $else { sample_other(); };
@@ -213,7 +213,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                                 light_pdf = hit.conditional_pdf;
                                 light_eval_factor = hit.evaluation_factor;
                                 light_valid = true;
-                                light_radiance = light.color * (light.power * light_eval_factor);
+                                light_radiance = light_gpu_color(light) * (light_gpu_power(light) * light_eval_factor);
                             };
                         };
                     };
@@ -225,9 +225,9 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     if (has(LightType::area)) {
                         $if(light.type == static_cast<unsigned>(LightType::area)) {
                             accept_hit(intersect::intersect_area(
-                                hit_position, p.direction, 0.0f, ray_maximum, light.position,
-                                light.axis_x, light.size_u, light.axis_y, light.size_v,
-                                light.axis_z, (light.flags & light_flag_ellipse) != 0u,
+                                hit_position, p.direction, 0.0f, ray_maximum, light_gpu_position(light),
+                                light_gpu_axis_x(light), light_gpu_size_u(light), light_gpu_axis_y(light), light_gpu_size_v(light),
+                                light_gpu_axis_z(light), (light.flags & light_flag_ellipse) != 0u,
                                 light.area, normalized));
                         };
                     }
@@ -235,8 +235,8 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         $if(light.type == static_cast<unsigned>(LightType::distant)) {
                             // The cone's density and radiance are constant.
                             // Compare chord lengths for small angular radii.
-                            const auto chord = 2.0f * sin(0.25f * light.angle);
-                            $if(length_squared(p.direction - light.axis_z) <= chord * chord) {
+                            const auto chord = 2.0f * sin(0.25f * light_gpu_angle(light));
+                            $if(length_squared(p.direction - light_gpu_axis_z(light)) <= chord * chord) {
                                 p.accept_hit();
                                 $if(p.sample_bsdf) {
                                     wi = p.direction;
@@ -253,18 +253,18 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         if (has(LightType::point)) {
                             $if(light.type == static_cast<unsigned>(LightType::point)) {
                                 accept_hit(intersect::intersect_point(
-                                    hit_position, p.direction, 0.0f, ray_maximum, light.position,
-                                    light.radius, sphere, light.axis_x, light.axis_y,
-                                    light.axis_z, light.axis_scale, normalized,
+                                    hit_position, p.direction, 0.0f, ray_maximum, light_gpu_position(light),
+                                    light_gpu_radius(light), sphere, light_gpu_axis_x(light), light_gpu_axis_y(light),
+                                    light_gpu_axis_z(light), light_gpu_axis_scale(light), normalized,
                                     _context.shading.shading_normal, transmission));
                             };
                         }
                         if (has(LightType::spot)) {
                             $if(light.type == static_cast<unsigned>(LightType::spot)) {
                                 accept_hit(intersect::intersect_spot(
-                                    hit_position, p.direction, 0.0f, ray_maximum, light.position,
-                                    light.radius, sphere, light.axis_x, light.axis_y,
-                                    light.axis_z, light.axis_scale, light.spot, normalized,
+                                    hit_position, p.direction, 0.0f, ray_maximum, light_gpu_position(light),
+                                    light_gpu_radius(light), sphere, light_gpu_axis_x(light), light_gpu_axis_y(light),
+                                    light_gpu_axis_z(light), light_gpu_axis_scale(light), light.spot, normalized,
                                     _context.shading.shading_normal, transmission));
                             };
                         }
@@ -305,8 +305,8 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     const auto &spec = sample.spectrum();
                     const auto swl = sample.effective_wavelengths();
                     spectral_radiometric_weight.emplace(
-                        spec.decode_reflectance(light.color, swl) *
-                        (light.power * light_eval_factor));
+                        spec.decode_reflectance(light_gpu_color(light), swl) *
+                        (light_gpu_power(light) * light_eval_factor));
                     spectral_light_shader.emplace(spec.zero());
                 }
                 $if(constant_emission) {

@@ -1,4 +1,5 @@
 #include "sppm_internal.h"
+#include "../warp_append_task_queue.h"
 #include "manifold_walk_core.h"
 #include "../cycles_svm_surface_shader.h"
 
@@ -288,7 +289,7 @@ struct IncidentLight {
     }
     $else {
         const auto l = analytic_light_sampling::sample_distant_light(
-            light.axis_z, light.angle, xi, (light.flags & light_flag_normalize) != 0u);
+            light_gpu_axis_z(light), light_gpu_angle(light), xi, (light.flags & light_flag_normalize) != 0u);
         s.wi = l.direction;
         s.factor = l.evaluation_factor / l.conditional_pdf;
     };
@@ -306,10 +307,10 @@ struct IncidentLight {
         assume(constant);
     };
     if (ctx.swl) {
-        return path.spectrum->decode_reflectance_eval(light.color, *ctx.swl) *
-               path.spectrum->decode_illuminant_eval(emission, *ctx.swl) * light.power;
+        return path.spectrum->decode_reflectance_eval(light_gpu_color(light), *ctx.swl) *
+               path.spectrum->decode_illuminant_eval(emission, *ctx.swl) * light_gpu_power(light);
     }
-    return SampledSpectrum::from_vec3(light.color * emission * light.power);
+    return SampledSpectrum::from_vec3(light_gpu_color(light) * emission * light_gpu_power(light));
 }
 
 // Light subpaths sample the same SVM closure mixture as the eye, restricted
@@ -487,7 +488,8 @@ void CausticPhotonMap::compile_guiding_kernels(
         Kernel1D init_prior = [scene = _scene, triangle_count, block_count,
                                projection = path.camera_projection,
                                prior_weights = _prior_weights,
-                               caster_cache = _caster_tri_cache](
+                               caster_cache = _caster_tri_cache,
+                               ws = _scene->device.compute_warp_size()](
                                   Var<RenderKernelParameters> parameters) noexcept {
             set_block_size(kGuidingBlockTris);
             const auto b = block_x();
@@ -514,15 +516,41 @@ void CausticPhotonMap::compile_guiding_kernels(
                 }
             };
             if (prior_weights) {
-                Shared<float> sh{kGuidingBlockTris};
-                sh[lane] = w;
-                sync_block();
-                for (std::uint32_t stride = kGuidingBlockTris >> 1u; stride > 0u; stride >>= 1u) {
-                    $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+                const bool use_warp_reduce =
+                    ws >= 16u && ws <= 64u &&
+                    (kGuidingBlockTris % ws) == 0u;
+                if (use_warp_reduce) {
+                    const auto num_warps = kGuidingBlockTris / ws;
+                    std::uint32_t warp_shift = 0u;
+                    for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+                    const auto warp_id = lane >> warp_shift;
+                    const auto lane_id = lane & (ws - 1u);
+                    const auto wsum = warp_active_sum(w);
+                    Shared<float> warp_sums{num_warps};
+                    $if(lane_id == ws - 1u) {
+                        warp_sums[warp_id] = wsum;
+                    };
                     sync_block();
-                }
-                $if((lane == 0u) & (b < block_count)) {
-                    (*prior_weights)->write(b, max(sh[0u], 1.0e-12f));
+                    $if(lane == 0u) {
+                        Float total = 0.0f;
+                        for (std::uint32_t ww = 0u; ww < num_warps; ++ww) {
+                            total += warp_sums[ww];
+                        };
+                        $if(b < block_count) {
+                            (*prior_weights)->write(b, max(total, 1.0e-12f));
+                        };
+                    };
+                } else {
+                    Shared<float> sh{kGuidingBlockTris};
+                    sh[lane] = w;
+                    sync_block();
+                    for (std::uint32_t stride = kGuidingBlockTris >> 1u; stride > 0u; stride >>= 1u) {
+                        $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+                        sync_block();
+                    }
+                    $if((lane == 0u) & (b < block_count)) {
+                        (*prior_weights)->write(b, max(sh[0u], 1.0e-12f));
+                    };
                 };
             }
         };
@@ -531,7 +559,8 @@ void CausticPhotonMap::compile_guiding_kernels(
     if (block_count == 0u || super_count == 0u || !_prior_weights) { return; }
 
     Kernel1D reduce_blocks = [block_count, super_count,
-                              prior_weights = *_prior_weights](
+                              prior_weights = *_prior_weights,
+                              ws = _scene->device.compute_warp_size()](
                                  BufferFloat block_ema, BufferFloat block_weight,
                                  BufferUInt block_hits, BufferUInt block_emitted,
                                  BufferUInt domain_counts, BufferFloat super_ema,
@@ -584,85 +613,190 @@ void CausticPhotonMap::compile_guiding_kernels(
             };
             block_weight.write(b, val);
         };
-        Shared<float> sh{kGuidingSuperBlocks};
-        sh[lane] = val;
-        sync_block();
-        for (std::uint32_t stride = kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
-            $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+        const bool use_warp_reduce =
+            ws >= 16u && ws <= 64u &&
+            (kGuidingSuperBlocks % ws) == 0u;
+        if (use_warp_reduce) {
+            const auto num_warps = kGuidingSuperBlocks / ws;
+            std::uint32_t warp_shift = 0u;
+            for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+            const auto warp_id = lane >> warp_shift;
+            const auto lane_id = lane & (ws - 1u);
+            const auto wsum = warp_active_sum(val);
+            Shared<float> warp_sums{num_warps};
+            $if(lane_id == ws - 1u) {
+                warp_sums[warp_id] = wsum;
+            };
             sync_block();
-        }
-        $if((lane == 0u) & (s < super_count)) {
-            super_ema.write(s, max(sh[0u], 1.0e-20f));
-        };
-    };
-
-    const std::uint32_t tiles =
-        (super_count + kGuidingSuperBlocks - 1u) / kGuidingSuperBlocks;
-    Kernel1D build_super_cdf = [block_count, super_count, tiles](
-                                   BufferFloat super_ema, BufferFloat super_cdf,
-                                   BufferFloat4 totals, BufferUInt domain_counts,
-                                   UInt reset) noexcept {
-        set_block_size(kGuidingSuperBlocks);
-        const auto lane = thread_x();
-        Shared<float> sh{kGuidingSuperBlocks};
-        Shared<float> s_scalar{2u};
-        $if(lane == 0u) { s_scalar[0u] = 0.0f; };
-        sync_block();
-        $for(tile, tiles) {
-            const auto s = tile * kGuidingSuperBlocks + lane;
-            Float v = 0.0f;
-            $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
-            sh[lane] = v;
+            $if(lane == 0u) {
+                Float total = 0.0f;
+                for (std::uint32_t ww = 0u; ww < num_warps; ++ww) {
+                    total += warp_sums[ww];
+                };
+                $if(s < super_count) {
+                    super_ema.write(s, max(total, 1.0e-20f));
+                };
+            };
+        } else {
+            Shared<float> sh{kGuidingSuperBlocks};
+            sh[lane] = val;
             sync_block();
             for (std::uint32_t stride = kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
                 $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
                 sync_block();
             }
-            $if(lane == 0u) { s_scalar[0u] = s_scalar[0u] + sh[0u]; };
-            sync_block();
-        };
-        $if(lane == 0u) {
-            const auto total_ema = max(s_scalar[0u], 1.0e-20f);
-            const auto prior_sum = select(totals.read(0u).y, total_ema, reset != 0u);
-            totals.write(0u, make_float4(total_ema, prior_sum, 0.0f, 0.0f));
-            domain_counts.write(0u, 0u);
-            domain_counts.write(1u, 0u);
-            s_scalar[1u] = total_ema;
-            s_scalar[0u] = 0.0f;
-        };
-        sync_block();
-        const auto total_ema = s_scalar[1u];
-        $for(tile, tiles) {
-            const auto s = tile * kGuidingSuperBlocks + lane;
-            Float p = 0.0f;
-            $if(s < super_count) {
-                const auto rem = block_count - s * kGuidingSuperBlocks;
-                const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
-                p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
-                    0.002f * (n_b.cast<float>() / float(block_count));
+            $if((lane == 0u) & (s < super_count)) {
+                super_ema.write(s, max(sh[0u], 1.0e-20f));
             };
-            Float val = p;
-            sh[lane] = val;
-            sync_block();
-            for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
-                Float add = 0.0f;
-                $if(lane >= offset) { add = sh[lane - offset]; };
-                sync_block();
-                val = val + add;
-                sh[lane] = val;
-                sync_block();
-            }
-            const auto base = s_scalar[0u];
-            $if(s < super_count) {
-                const auto cdf = select(min(base + val, 1.0f), 1.0f, s + 1u == super_count);
-                super_cdf.write(s, cdf);
-            };
-            $if(lane == 0u) { s_scalar[0u] = base + sh[kGuidingSuperBlocks - 1u]; };
-            sync_block();
         };
     };
 
-    Kernel1D build_block_cdfs = [block_count, super_count](
+    const std::uint32_t tiles =
+        (super_count + kGuidingSuperBlocks - 1u) / kGuidingSuperBlocks;
+    Kernel1D build_super_cdf = [block_count, super_count, tiles,
+                                   ws = _scene->device.compute_warp_size()](
+                                   BufferFloat super_ema, BufferFloat super_cdf,
+                                   BufferFloat4 totals, BufferUInt domain_counts,
+                                   UInt reset) noexcept {
+        set_block_size(kGuidingSuperBlocks);
+        const auto lane = thread_x();
+        Shared<float> s_scalar{2u};
+        $if(lane == 0u) { s_scalar[0u] = 0.0f; };
+        sync_block();
+        const bool use_warp_scan =
+            ws >= 16u && ws <= 64u &&
+            (kGuidingSuperBlocks % ws) == 0u;
+        if (use_warp_scan) {
+            const auto num_warps = kGuidingSuperBlocks / ws;
+            std::uint32_t warp_shift = 0u;
+            for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+            const auto warp_id = lane >> warp_shift;
+            const auto lane_id = lane & (ws - 1u);
+            Shared<float> warp_sums{num_warps + 1u};
+            $for(tile, tiles) {
+                const auto s = tile * kGuidingSuperBlocks + lane;
+                Float v = 0.0f;
+                $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
+                const auto wp = warp_prefix_sum(v);
+                $if(lane_id == ws - 1u) {
+                    warp_sums[warp_id] = wp + v;
+                };
+                sync_block();
+                $if(lane == 0u) {
+                    Float tile_total = 0.0f;
+                    for (std::uint32_t ww = 0u; ww < num_warps; ++ww) {
+                        tile_total += warp_sums[ww];
+                    };
+                    s_scalar[0u] = s_scalar[0u] + tile_total;
+                };
+                sync_block();
+            };
+            $if(lane == 0u) {
+                const auto total_ema = max(s_scalar[0u], 1.0e-20f);
+                const auto prior_sum = select(totals.read(0u).y, total_ema, reset != 0u);
+                totals.write(0u, make_float4(total_ema, prior_sum, 0.0f, 0.0f));
+                domain_counts.write(0u, 0u);
+                domain_counts.write(1u, 0u);
+                s_scalar[1u] = total_ema;
+                s_scalar[0u] = 0.0f;
+            };
+            sync_block();
+            const auto total_ema = s_scalar[1u];
+            $for(tile, tiles) {
+                const auto s = tile * kGuidingSuperBlocks + lane;
+                Float p = 0.0f;
+                $if(s < super_count) {
+                    const auto rem = block_count - s * kGuidingSuperBlocks;
+                    const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
+                    p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
+                        0.002f * (n_b.cast<float>() / float(block_count));
+                };
+                const auto wp = warp_prefix_sum(p);
+                $if(lane_id == ws - 1u) {
+                    warp_sums[warp_id] = wp + p;
+                };
+                sync_block();
+                $if(lane == 0u) {
+                    Float running = 0.0f;
+                    for (std::uint32_t ww = 0u; ww < num_warps; ++ww) {
+                        const auto wt = warp_sums[ww];
+                        warp_sums[ww] = running;
+                        running += wt;
+                    };
+                    warp_sums[num_warps] = running;
+                };
+                sync_block();
+                const auto base = s_scalar[0u];
+                const auto inclusive = warp_sums[warp_id] + wp + p;
+                $if(s < super_count) {
+                    const auto cdf = select(min(base + inclusive, 1.0f), 1.0f,
+                                            s + 1u == super_count);
+                    super_cdf.write(s, cdf);
+                };
+                $if(lane == 0u) {
+                    s_scalar[0u] = base + warp_sums[num_warps];
+                };
+                sync_block();
+            };
+        } else {
+            Shared<float> sh{kGuidingSuperBlocks};
+            $for(tile, tiles) {
+                const auto s = tile * kGuidingSuperBlocks + lane;
+                Float v = 0.0f;
+                $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
+                sh[lane] = v;
+                sync_block();
+                for (std::uint32_t stride = kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
+                    $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
+                    sync_block();
+                }
+                $if(lane == 0u) { s_scalar[0u] = s_scalar[0u] + sh[0u]; };
+                sync_block();
+            };
+            $if(lane == 0u) {
+                const auto total_ema = max(s_scalar[0u], 1.0e-20f);
+                const auto prior_sum = select(totals.read(0u).y, total_ema, reset != 0u);
+                totals.write(0u, make_float4(total_ema, prior_sum, 0.0f, 0.0f));
+                domain_counts.write(0u, 0u);
+                domain_counts.write(1u, 0u);
+                s_scalar[1u] = total_ema;
+                s_scalar[0u] = 0.0f;
+            };
+            sync_block();
+            const auto total_ema = s_scalar[1u];
+            $for(tile, tiles) {
+                const auto s = tile * kGuidingSuperBlocks + lane;
+                Float p = 0.0f;
+                $if(s < super_count) {
+                    const auto rem = block_count - s * kGuidingSuperBlocks;
+                    const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
+                    p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
+                        0.002f * (n_b.cast<float>() / float(block_count));
+                };
+                Float val = p;
+                sh[lane] = val;
+                sync_block();
+                for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
+                    Float add = 0.0f;
+                    $if(lane >= offset) { add = sh[lane - offset]; };
+                    sync_block();
+                    val = val + add;
+                    sh[lane] = val;
+                    sync_block();
+                }
+                const auto base = s_scalar[0u];
+                $if(s < super_count) {
+                    const auto cdf = select(min(base + val, 1.0f), 1.0f, s + 1u == super_count);
+                    super_cdf.write(s, cdf);
+                };
+                $if(lane == 0u) { s_scalar[0u] = base + sh[kGuidingSuperBlocks - 1u]; };
+                sync_block();
+            };
+        };
+    };
+
+    Kernel1D build_block_cdfs = [block_count, super_count,
+                                    ws = _scene->device.compute_warp_size()](
                                     BufferFloat block_ema, BufferFloat super_cdf,
                                     BufferFloat block_cdf, BufferFloat block_prob) noexcept {
         set_block_size(kGuidingSuperBlocks);
@@ -675,37 +809,86 @@ void CausticPhotonMap::compile_guiding_kernels(
         const auto n_b = min(rem, UInt{kGuidingSuperBlocks});
         Float w = 0.0f;
         $if(active_super & (lane < n_b)) { w = max(block_ema.read(b), 0.0f); };
-        Float val = w;
-        Shared<float> sh{kGuidingSuperBlocks};
-        sh[lane] = val;
-        sync_block();
-        for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
-            Float add = 0.0f;
-            $if(lane >= offset) { add = sh[lane - offset]; };
+        const bool use_warp_scan =
+            ws >= 16u && ws <= 64u &&
+            (kGuidingSuperBlocks % ws) == 0u;
+        if (use_warp_scan) {
+            const auto num_warps = kGuidingSuperBlocks / ws;
+            std::uint32_t warp_shift = 0u;
+            for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
+            const auto warp_id = lane >> warp_shift;
+            const auto lane_id = lane & (ws - 1u);
+            Shared<float> warp_sums{num_warps + 1u};
+            const auto wp = warp_prefix_sum(w);
+            $if(lane_id == ws - 1u) {
+                warp_sums[warp_id] = wp + w;
+            };
             sync_block();
-            val = val + add;
+            $if(lane == 0u) {
+                Float running = 0.0f;
+                for (std::uint32_t ww = 0u; ww < num_warps; ++ww) {
+                    const auto wt = warp_sums[ww];
+                    warp_sums[ww] = running;
+                    running += wt;
+                };
+                warp_sums[num_warps] = running;
+            };
+            sync_block();
+            const auto sum_w = warp_sums[num_warps];
+            const auto inclusive = warp_sums[warp_id] + wp + w;
+            $if(active_super & (lane < n_b)) {
+                const auto s_clamped = min(s, super_count - 1u);
+                const auto p_super = max(
+                    super_cdf.read(s_clamped) -
+                        select(0.0f, super_cdf.read(max(s_clamped, 1u) - 1u), s_clamped > 0u),
+                    0.0f);
+                const auto n_b_f = n_b.cast<float>();
+                const auto inv_nb = 1.0f / n_b_f;
+                const auto has_sum = sum_w > 1.0e-20f;
+                const auto norm_w = select(inv_nb, w / max(sum_w, 1.0e-20f), has_sum);
+                const auto norm_incl = select(
+                    (lane + 1u).cast<float>() * inv_nb,
+                    inclusive / max(sum_w, 1.0e-20f), has_sum);
+                const auto cond_p = 0.998f * norm_w + 0.002f * inv_nb;
+                const auto cond_cdf = select(
+                    min(0.998f * norm_incl + 0.002f * (lane + 1u).cast<float>() * inv_nb, 1.0f),
+                    1.0f, lane + 1u == n_b);
+                block_cdf.write(b, cond_cdf);
+                block_prob.write(b, p_super * cond_p);
+            };
+        } else {
+            Float val = w;
+            Shared<float> sh{kGuidingSuperBlocks};
             sh[lane] = val;
             sync_block();
-        }
-        $if(active_super & (lane < n_b)) {
-            const auto s_clamped = min(s, super_count - 1u);
-            const auto p_super = max(
-                super_cdf.read(s_clamped) -
-                    select(0.0f, super_cdf.read(max(s_clamped, 1u) - 1u), s_clamped > 0u),
-                0.0f);
-            const auto sum_w = sh[max(n_b, 1u) - 1u];
-            const auto n_b_f = n_b.cast<float>();
-            const auto inv_nb = 1.0f / n_b_f;
-            const auto has_sum = sum_w > 1.0e-20f;
-            const auto norm_w = select(inv_nb, w / max(sum_w, 1.0e-20f), has_sum);
-            const auto norm_incl = select((lane + 1u).cast<float>() * inv_nb,
-                                          val / max(sum_w, 1.0e-20f), has_sum);
-            const auto cond_p = 0.998f * norm_w + 0.002f * inv_nb;
-            const auto cond_cdf = select(
-                min(0.998f * norm_incl + 0.002f * (lane + 1u).cast<float>() * inv_nb, 1.0f),
-                1.0f, lane + 1u == n_b);
-            block_cdf.write(b, cond_cdf);
-            block_prob.write(b, p_super * cond_p);
+            for (std::uint32_t offset = 1u; offset < kGuidingSuperBlocks; offset <<= 1u) {
+                Float add = 0.0f;
+                $if(lane >= offset) { add = sh[lane - offset]; };
+                sync_block();
+                val = val + add;
+                sh[lane] = val;
+                sync_block();
+            }
+            $if(active_super & (lane < n_b)) {
+                const auto s_clamped = min(s, super_count - 1u);
+                const auto p_super = max(
+                    super_cdf.read(s_clamped) -
+                        select(0.0f, super_cdf.read(max(s_clamped, 1u) - 1u), s_clamped > 0u),
+                    0.0f);
+                const auto sum_w = sh[max(n_b, 1u) - 1u];
+                const auto n_b_f = n_b.cast<float>();
+                const auto inv_nb = 1.0f / n_b_f;
+                const auto has_sum = sum_w > 1.0e-20f;
+                const auto norm_w = select(inv_nb, w / max(sum_w, 1.0e-20f), has_sum);
+                const auto norm_incl = select((lane + 1u).cast<float>() * inv_nb,
+                                              val / max(sum_w, 1.0e-20f), has_sum);
+                const auto cond_p = 0.998f * norm_w + 0.002f * inv_nb;
+                const auto cond_cdf = select(
+                    min(0.998f * norm_incl + 0.002f * (lane + 1u).cast<float>() * inv_nb, 1.0f),
+                    1.0f, lane + 1u == n_b);
+                block_cdf.write(b, cond_cdf);
+                block_prob.write(b, p_super * cond_p);
+            };
         };
     };
 
@@ -973,7 +1156,7 @@ void CausticPhotonMap::compile_emitter(
                         $if(l_c.type != unsigned(LightType::area)) {
                             const auto cached = (*_caster_tri_cache)->read(cand_tri_idx);
                             const auto dl = analytic_light_sampling::sample_distant_light(
-                                l_c.axis_z, l_c.angle, light_uv_c,
+                                light_gpu_axis_z(l_c), light_gpu_angle(l_c), light_uv_c,
                                 (l_c.flags & light_flag_normalize) != 0u);
                             const auto factor_c = dl.evaluation_factor / dl.conditional_pdf;
                             const auto unit_ng_c = unpack_oct_normal(cached.x);
@@ -1114,7 +1297,12 @@ void CausticPhotonMap::compile_emitter(
                             _unsorted_hot->write(
                                 id, make_float4(hit_p, caster.cycles_object.bitcast<float>()));
                             _unsorted_cell->write(id, bucket);
-                            _cell_counts->atomic(bucket).fetch_add(1u);
+                            warp_atomic_histogram_add(
+                                luisa::compute::Expr<
+                                    luisa::compute::Buffer<luisa::uint>>{
+                                    _cell_counts},
+                                bucket,
+                                _scene->device.compute_warp_size());
                             photon.incoming_flags = make_float4(-wo, l.cycles_shader_flags.bitcast<float>());
                             photon.normal_pad = make_float4(rnormal, 0.f);
                             photon.flux = power.chunk_at(0u);
@@ -1133,7 +1321,12 @@ void CausticPhotonMap::compile_emitter(
                                 _unsorted_hot->write(
                                     id, make_float4(hit_p, attempt.medium.x.bitcast<float>()));
                                 _unsorted_cell->write(id, bucket);
-                                _cell_counts->atomic(bucket).fetch_add(1u);
+                                warp_atomic_histogram_add(
+                                    luisa::compute::Expr<
+                                        luisa::compute::Buffer<luisa::uint>>{
+                                        _cell_counts},
+                                    bucket,
+                                    _scene->device.compute_warp_size());
                                 photon.incoming_pad = make_float4(-wo, 0.f);
                                 photon.flux = power.chunk_at(0u);
                                 photon.path = make_uint4(depth.xyz(), attempt.medium.y);
@@ -1288,12 +1481,20 @@ void CausticPhotonMap::compile_emitter(
                     _scene->ooc_instance_partition_cache->record_aux_miss(attempt.partition);
                 };
             }
-            const auto index = _counters->atomic(unsigned(retry)).fetch_add(1u);
+            const auto index = warp_append_slot(
+                _counters, static_cast<std::uint32_t>(retry),
+                _scene->device.compute_warp_size());
             out.write(index, id);
         }
         $else {
             const auto record_emitted = [&](const GuidingDomainBuffers &g) noexcept {
-                $if(has_guiding_block) { g.block_emitted->atomic(win_block).fetch_add(1u); };
+                $if(has_guiding_block) {
+                    warp_atomic_histogram_add(
+                        luisa::compute::Expr<
+                            luisa::compute::Buffer<luisa::uint>>{
+                            g.block_emitted},
+                        win_block, _scene->device.compute_warp_size());
+                };
                 if (_scene->device.compute_warp_size() > 1u) {
                     const auto em_n = warp_active_count_bits(has_guiding_block);
                     $if((em_n > 0u) & warp_is_first_active_lane()) {

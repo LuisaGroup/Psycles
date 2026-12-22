@@ -37,7 +37,7 @@ namespace psycles::luisa_backend::detail {
     const luisa::compute::Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry,
     const VolumeMajorantGrid &grid,
-    luisa::compute::UInt cell_index,
+    luisa::compute::UInt3 coordinate,
     bool grid_in_object_space) noexcept;
 } // namespace psycles::luisa_backend::detail
 
@@ -1447,7 +1447,7 @@ void run_scene_build(
 // timing excludes the host octree reduction and readback inside build().
 [[nodiscard]] auto make_bench_majorant_eval(
     const std::shared_ptr<LuisaSceneData> &scene) {
-    return Kernel1D{[scene](
+    return Kernel3D{[scene](
                BufferVar<luisa::float2> output,
                Var<RenderKernelParameters> parameters,
                UInt object,
@@ -1455,25 +1455,34 @@ void run_scene_build(
                Float3 grid_minimum,
                Float3 grid_maximum,
                UInt grid_resolution) noexcept {
-        set_block_size(volume_majorant_eval_block_size(), 1u, 1u);
-        const VolumeStackEntry entry{
-            .object = object,
-            .shader = shader,
-            .surface_tag = ~0u,
-            .parameter_block = 0u,
-            .instance_id = ~0u,
-            .sample_method = volume_sample_distance,
-            .valid = true};
-        const VolumeMajorantGrid grid{
-            .minimum = grid_minimum,
-            .maximum = grid_maximum,
-            .object_to_world = make_float4x4(1.0f),
-            .resolution = grid_resolution};
-        const auto extrema = evaluate_volume_majorant_cell_fast(
-            scene, parameters, entry, grid, dispatch_x(), true);
-        output.write(
-            dispatch_x(),
-            make_float2(extrema.minimum, extrema.maximum));
+        set_block_size(8u, 4u, 4u);
+        const auto coordinate = dispatch_id();
+        $if((coordinate.x < grid_resolution) &
+            (coordinate.y < grid_resolution) &
+            (coordinate.z < grid_resolution)) {
+            const VolumeStackEntry entry{
+                .object = object,
+                .shader = shader,
+                .surface_tag = ~0u,
+                .parameter_block = 0u,
+                .instance_id = ~0u,
+                .sample_method = volume_sample_distance,
+                .valid = true};
+            const VolumeMajorantGrid grid{
+                .minimum = grid_minimum,
+                .maximum = grid_maximum,
+                .object_to_world = make_float4x4(1.0f),
+                .resolution = grid_resolution};
+            const auto extrema = evaluate_volume_majorant_cell_fast(
+                scene, parameters, entry, grid, coordinate, true);
+            const auto linear =
+                (coordinate.z * grid_resolution + coordinate.y) *
+                    grid_resolution +
+                coordinate.x;
+            output.write(
+                linear,
+                make_float2(extrema.minimum, extrema.maximum));
+        };
     }};
 }
 
@@ -1606,7 +1615,7 @@ void run_scene_build(
                          root.bounds.minimum,
                          root.bounds.maximum,
                          resolution)
-                      .dispatch(cell_count);
+                      .dispatch(resolution, resolution, resolution);
     };
 
     psycles_bench::BenchCaseResult result;

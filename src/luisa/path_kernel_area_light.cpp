@@ -13,12 +13,12 @@ area_light_sample_input(
     Float2 random) noexcept {
     return {
         .reference = std::move(reference),
-        .center = light.position,
-        .axis_u = light.axis_x,
-        .axis_v = light.axis_y,
-        .axis_z = light.axis_z,
-        .length_u = light.size_u,
-        .length_v = light.size_v,
+        .center = light_gpu_position(light),
+        .axis_u = light_gpu_axis_x(light),
+        .axis_v = light_gpu_axis_y(light),
+        .axis_z = light_gpu_axis_z(light),
+        .length_u = light_gpu_size_u(light),
+        .length_v = light_gpu_size_v(light),
         .spread = light.area,
         .ellipse =
             (light.flags &

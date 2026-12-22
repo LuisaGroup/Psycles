@@ -13,8 +13,9 @@
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_internal.h"
+#include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
-
+#include <psycles/luisa/cycles_color_nodes.h>
 #include <psycles/luisa/spectrum.h>
 
 #include <bit>
@@ -444,10 +445,14 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
 
-    auto cycles_bsdf_values =
-        make_cycles_bsdf_table_values(snapshot.shader_color_space);
-    data->cycles_bsdf_table_buffer =
-        data->device.create_buffer<float>(cycles_bsdf_values.size());
+      auto cycles_bsdf_values =
+          make_cycles_bsdf_table_values(snapshot.shader_color_space);
+      data->cycles_bsdf_table_buffer =
+          data->device.create_buffer<float>(cycles_bsdf_values.size());
+      auto cycles_color_values =
+          cycles_color_nodes::build_color_table_host();
+      data->cycles_color_nodes_table = data->device.create_buffer<luisa::float4>(
+          cycles_color_values.size());
 
     state.attribute_residency = build_scene_attribute_residency_plan(
         snapshot,
@@ -517,8 +522,10 @@ CompiledSceneDataResult compile_scene_data(
             data->device.create_buffer<luisa::float2>(links.contributions.size()));
         *state.stream << data->light_contributions->copy_from(links.contributions.data());
     }
-    *state.stream << data->cycles_bsdf_table_buffer.copy_from(
-                         luisa::span{cycles_bsdf_values});
+      *state.stream << data->cycles_bsdf_table_buffer.copy_from(
+                           luisa::span{cycles_bsdf_values})
+                    << data->cycles_color_nodes_table.copy_from(
+                           luisa::span{cycles_color_values});
     state.ambient_occlusion_scene->upload_distance(
         *state.stream, data, snapshot.ambient_occlusion_distance);
     upload_cycles_svm_runtime(*state.stream, *data->cycles_svm);
