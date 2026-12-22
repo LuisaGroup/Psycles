@@ -374,6 +374,16 @@ void VolumeStack::clean_for_background(
     }
 }
 
+void VolumeStack::assign_medium(
+    const VolumeStackEntry &entry,
+    Bool has_boundary,
+    Bool negative_side) noexcept {
+    $if(has_boundary) {
+        clear();
+        _append(entry, negative_side & entry.valid, false);
+    };
+}
+
 void VolumeStack::cross_boundary(
     const VolumeStackEntry &entry,
     Bool back_facing,

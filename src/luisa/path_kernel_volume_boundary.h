@@ -37,6 +37,14 @@ class TriangleVolumeBoundaryComponent {
         const noexcept = 0;
 };
 
+struct SurfaceGeometryContext;
+
+// Use the geometric side of the emitted ray for both BSDF continuation
+// and direct-light shadows. This remains independent of shading-normal edits.
+void assign_outgoing_medium(
+    VolumeStack &stack, const SurfaceGeometryContext &surface,
+    Expr<luisa::float3> direction) noexcept;
+
 void cross_coincident_volume_boundaries(
     const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
     const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,

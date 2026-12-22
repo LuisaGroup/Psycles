@@ -81,6 +81,16 @@ std::vector<Case> cases() {
                    spline, 1.8f, .5f, -1.f});
     out.push_back({"same keys, distinct basis", curved, eye, forward, spline, -1.f});
     out.push_back({"ribbon in mixed scene", straight, eye, forward, 2u, 2.f, .5f, -1.f});
+    // Match the CPU reference's signed strip offset and t. A surface with
+    // cylindrical shading still intersects the strip rather than a solid tube.
+    for (float h : {-.99f, -.6f, -.125f, 0.f, .125f, .6f, .99f}) {
+        constexpr unsigned flat = curve_profile_flag | 3u;
+        constexpr unsigned angular = flat | curve_cylindrical_flag;
+        const V origin{0.f, .2f * h, 0.f, 0.f};
+        out.push_back({"flat strip", straight, origin, forward, flat, 2.f, .5f, -1.f, h});
+        out.push_back({"cylindrical strip", straight, origin, forward, angular, 2.f, .5f,
+                       -std::cos(1.5707963267948966f * h), h});
+    }
     constexpr unsigned strip = curve_oriented_flag | curve_basis_bspline_flag;
     out.push_back({"front of leaf", straight, eye, forward, strip, 2.f, .5f, -1.f});
     out.push_back({"back of leaf", straight, {0, 0, 4, 0}, {0, 0, -1, 10},
@@ -128,15 +138,16 @@ int main(int argc, char **argv) {
         const auto ray = make_ray(o.xyz(), d.xyz(), o.w, d.w);
         const auto tag = tags.read(i);
         constexpr auto mask = curve_round_lines | curve_round_cubics | curve_ribbons |
-                              curve_oriented_strips | curve_varying_widths;
+                              curve_oriented_strips | curve_varying_widths | curve_profiled_ribbons;
         const auto hit = intersect_curve(*basis, mask, ray, keys, tag);
         const auto frame = curve_frame(*basis, mask, keys, tag, hit.u, hit.v,
                                        o.xyz() + hit.distance * d.xyz(), normalize(d.xyz()));
-        results.write(i, make_float4(select(-1.f, hit.distance, hit.valid),
-                                     hit.u, hit.v, frame.normal.z));
+        results.write(2u * i, make_float4(select(-1.f, hit.distance, hit.valid),
+                                          hit.u, hit.v, frame.normal.z));
+        results.write(2u * i + 1u, make_float4(frame.normal, 0.f));
     };
     const auto samples = cases();
-    std::vector<V> data, results(samples.size());
+    std::vector<V> data, results(2u * samples.size());
     std::vector<unsigned> tags;
     for (const auto &c : samples) {
         data.insert(data.end(), c.keys.begin(), c.keys.end());
@@ -151,12 +162,21 @@ int main(int argc, char **argv) {
     auto output = device.create_buffer<V>(results.size());
     auto kernel = device.compile(check);
     stream << input.copy_from(data.data()) << models.copy_from(tags.data())
-           << kernel(input, models, output).dispatch(static_cast<unsigned>(results.size()))
+           << kernel(input, models, output).dispatch(static_cast<unsigned>(samples.size()))
            << output.copy_to(results.data()) << synchronize();
     bool ok = true;
-    for (unsigned i = 0; i < results.size(); ++i) {
+    for (unsigned i = 0; i < samples.size(); ++i) {
         const auto &c = samples[i];
-        const auto &p = results[i];
+        const auto &p = results[2u * i];
+        if (c.tag & curve_profile_flag) {
+            const auto &n = results[2u * i + 1u];
+            const float angle = (c.tag & curve_cylindrical_flag) ?
+                1.5707963267948966f * c.v : 0.f;
+            if (!(std::abs(n.x) <= 1.e-5f && std::abs(n.y + std::sin(angle)) <= 1.e-4f)) {
+                std::cerr << c.name << " v " << c.v << " got Nx/y " << n.x << '/' << n.y << '\n';
+                ok = false;
+            }
+        }
         if (std::abs(p.x - c.distance) <= 2.e-6f &&
             (c.distance < 0.f || (std::abs(p.y - c.u) <= 2.e-5f &&
                                   std::abs(p.z - c.v) <= 1.e-5f &&
@@ -166,6 +186,6 @@ int main(int argc, char **argv) {
                   << p.y << '/' << p.z << '/' << p.w << '\n';
         ok = false;
     }
-    if (ok) { std::cout << results.size() << " curve checks passed\n"; }
+    if (ok) { std::cout << samples.size() << " curve checks passed\n"; }
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

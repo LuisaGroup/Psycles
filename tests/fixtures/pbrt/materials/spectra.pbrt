@@ -1,0 +1,58 @@
+# Wavelength-dependent interfaces with identical camera, lights and geometry.
+Film "rgb" "integer xresolution" 256 "integer yresolution" 128
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "path" "integer maxdepth" 8
+LookAt 0 0 -8  0 0 0  0 1 0
+Camera "perspective" "float fov" 28
+WorldBegin
+LightSource "infinite" "rgb L" [.25 .25 .25]
+LightSource "distant" "point3 from" [-.12 .25 -2] "point3 to" [0 0 0] "rgb L" [1 1 1]
+AttributeBegin
+    Translate -2.7 .9 0
+    Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" .08
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -.9 .9 0
+    Material "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+        "float uroughness" .04 "float vroughness" .16
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate .9 .9 0
+    Material "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k"
+        "float uroughness" .04 "float vroughness" .16
+    Shape "trianglemesh"
+        "point3 P" [-.8 -.8 0   .8 -.8 0   .8 .8 0   -.8 .8 0]
+        "integer indices" [0 2 1 0 3 2] "point2 uv" [0 0 1 0 1 1 0 1]
+        "normal N" [0 0 -1  0 0 -1  0 0 -1  0 0 -1]
+        "vector3 S" [0 1 0  0 1 0  0 1 0  0 1 0]
+AttributeEnd
+AttributeBegin
+    Translate 2.7 .9 0
+    Material "coatedconductor" "spectrum conductor.eta" "metal-Ag-eta"
+        "spectrum conductor.k" "metal-Ag-k" "float conductor.roughness" .06
+        "float interface.roughness" .08 "spectrum interface.eta" "glass-BK7"
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -2.7 -.9 0
+    Material "dielectric" "spectrum eta" "glass-BK7"
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -.9 -.9 0
+    Material "dielectric" "spectrum eta" "glass-F11" "float roughness" .01
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate .9 -.9 0
+    Material "thindielectric" "spectrum eta" [360 1.63 460 1.54 580 1.5 830 1.47]
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 2.7 -.9 0
+    Material "diffuse" "rgb reflectance" [.5 .5 .5]
+    Include "card.pbrt"
+AttributeEnd

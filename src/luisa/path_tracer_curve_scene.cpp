@@ -385,6 +385,13 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
       data->curve_models |= curve_varying_widths;
       shape_flags |= curve_linear_radii_flag;
     }
+    if (geometry.ribbon_profile != contract::CurveRibbonProfile::standard) {
+      data->curve_models |= curve_profiled_ribbons;
+      shape_flags |= curve_profile_flag;
+      if (geometry.ribbon_profile == contract::CurveRibbonProfile::cylindrical) {
+        shape_flags |= curve_cylindrical_flag;
+      }
+    }
     if (geometry.ray_facing_normals) {
       data->curve_models |= curve_ray_facing_normals;
       shape_flags |= curve_ray_facing_flag;

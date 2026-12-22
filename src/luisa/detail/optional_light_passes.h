@@ -43,9 +43,12 @@ void with_light_storage(const Buffer &buffer, Emit emit) noexcept {
 struct DiagnosticPassStorage {
   bool vectors{};
   bool depth{};
+  bool position{};
 
   [[nodiscard]] constexpr std::size_t slots(std::size_t pixels) const noexcept {
-    if (vectors) return 2u * pixels;
+    // Preserve the legacy two-vector layout for Z, N and object IDs.
+    // The position vector additionally carries first-surface coverage.
+    if (vectors) return (position ? 3u : 2u) * pixels;
     return depth ? pixels / 4u + (pixels % 4u != 0u) : 1u;
   }
 };
@@ -56,9 +59,10 @@ struct DiagnosticPassStorage {
   for (const auto &p : passes) {
     using contract::PassKind;
     storage.depth |= p.kind == PassKind::depth;
+    storage.position |= p.kind == PassKind::position;
     storage.vectors |= p.kind == PassKind::geometric_normal || p.kind == PassKind::object_id;
   }
-  storage.vectors |= storage.depth && !optional_staged;
+  storage.vectors |= storage.position || (storage.depth && !optional_staged);
   return storage;
 }
 
@@ -72,6 +76,7 @@ struct DiagnosticPassStorage {
         using contract::PassKind;
         return pass.kind == PassKind::combined || pass.kind == PassKind::depth ||
                pass.kind == PassKind::geometric_normal || pass.kind == PassKind::object_id ||
+               pass.kind == PassKind::position ||
                pass.kind == PassKind::sample_count ||
                pass.kind == PassKind::sppm_caustic ||
                pass.kind == PassKind::sppm_volume_caustic;
@@ -106,6 +111,7 @@ struct FilmStoragePlan {
         return p.kind == PassKind::combined || p.kind == PassKind::normal ||
                p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
                p.kind == PassKind::object_id || p.kind == PassKind::depth ||
+               p.kind == PassKind::position ||
                p.kind == PassKind::sample_count ||
                p.kind == PassKind::sppm_caustic ||
                p.kind == PassKind::sppm_volume_caustic;

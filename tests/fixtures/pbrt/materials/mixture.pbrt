@@ -1,0 +1,58 @@
+# Constant unit incident radiance. No floor, ambient override or post processing.
+Film "rgb" "integer xresolution" 256 "integer yresolution" 128
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "path" "integer maxdepth" 6
+LookAt 0 0 -8  0 0 0  0 1 0
+Camera "perspective" "float fov" 28
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1]
+# Testing whole-material selection. White and black diffuse controls have
+# a known expected return under the unit dome. The nested material pairs
+# need independent decisions at the same position and incoming direction.
+MakeNamedMaterial "dark" "string type" "diffuse" "rgb reflectance" [0 0 0]
+MakeNamedMaterial "bright" "string type" "diffuse" "rgb reflectance" [1 1 1]
+Texture "low" "float" "constant" "float value" .25
+Texture "high" "float" "constant" "float value" .875
+MakeNamedMaterial "first" "string type" "mix" "string materials" ["dark" "bright"] "texture amount" "low"
+MakeNamedMaterial "other" "string type" "mix" "string materials" ["bright" "dark"] "float amount" .5
+AttributeBegin
+    Translate -2.7 0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "float amount" 0
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -0.9 0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "float amount" .125
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 0.9 0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "float amount" .5
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 2.7 0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "float amount" 1
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -2.7 -0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "texture amount" "low"
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -0.9 -0.9 0
+    Material "mix" "string materials" ["dark" "bright"] "texture amount" "high"
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 0.9 -0.9 0
+    Material "mix" "string materials" ["first" "bright"] "float amount" .5
+    Include "card.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 2.7 -0.9 0
+    Material "mix" "string materials" ["other" "bright"] "float amount" .25
+    Include "card.pbrt"
+AttributeEnd

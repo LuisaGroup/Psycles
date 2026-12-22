@@ -1,4 +1,10 @@
 #include <psycles/luisa/spectrum.h>
+#include <psycles/luisa/illuminant_atlas.h>
+#include <algorithm>
+#include <cstdlib>
+#include <cstdio>
+#include <stdexcept>
+#include <string_view>
 
 #include <utility>
 
@@ -56,7 +62,9 @@ SpectrumTableCache::ensure_base_tables(luisa::compute::Stream *upload_stream) {
 }
 
 const cycles_spectrum::SpectralTablesGpu &
-SpectrumTableCache::ensure_xyz3_tables(luisa::compute::Stream *upload_stream) {
+SpectrumTableCache::ensure_xyz3_tables(
+    luisa::compute::Stream *upload_stream,
+    const std::shared_ptr<const contract::SpectralDetector> &detector) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
     _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
@@ -78,15 +86,70 @@ SpectrumTableCache::ensure_xyz3_tables(luisa::compute::Stream *upload_stream) {
     }
     return *tmp_stream;
   };
-  if (!_gpu_tables->cie_illuminant_buffer) {
+  auto gpu = _gpu_tables;
+  if (!gpu->xyz3_cdfinv_buffer) {
+    _first_detector = detector;
+  } else if (_first_detector != detector) {
+    for (const auto &[id, found] : _other_detectors) {
+      if (id == detector) { return *found; }
+    }
+    gpu = std::make_shared<cycles_spectrum::SpectralTablesGpu>();
+    gpu->illuminants = _gpu_tables->illuminants;
+  }
+  if (!gpu->cie_illuminant_buffer) {
     cycles_spectrum::upload_spectral_base_tables(
-        _device, resolve_stream(), *_host_tables, *_gpu_tables);
+        _device, resolve_stream(), *_host_tables, *gpu);
   }
-  if (!_gpu_tables->xyz3_cdfinv_buffer) {
-    cycles_spectrum::upload_spectral_xyz3_tables(
-        _device, resolve_stream(), *_host_tables, *_gpu_tables);
+  if (!gpu->xyz3_cdfinv_buffer) {
+    if (detector) {
+      auto channels = cycles_spectrum::build_xyz3_detector_host(*_host_tables, *detector);
+      cycles_spectrum::upload_spectral_xyz3_tables(
+          _device, resolve_stream(), channels, *gpu);
+    } else {
+      cycles_spectrum::upload_spectral_xyz3_tables(
+          _device, resolve_stream(), *_host_tables, *gpu);
+    }
+    if (gpu != _gpu_tables) { _other_detectors.emplace_back(detector, gpu); }
   }
-  return *_gpu_tables;
+  return *gpu;
+}
+
+void SpectrumTableCache::ensure_illuminants(
+    std::span<const io::LinearLightSpace> spaces,
+    luisa::compute::Stream &stream) {
+  if (spaces.empty()) { return; }
+  std::lock_guard lock{_mutex};
+  if (!_gpu_tables) {
+    throw std::logic_error("Source illuminant requested before spectral tables");
+  }
+  if (_gpu_tables->illuminants) {
+    if (!std::ranges::equal(_gpu_tables->illuminants->spaces, spaces)) {
+      throw std::logic_error("Changed illuminant slots require a new scene cache");
+    }
+    return;
+  }
+  auto mode = cycles_spectrum::IlluminantFilter::exact;
+  const auto *filter = std::getenv("PSYCLES_ILLUMINANT_FILTER");
+  const auto name = std::string_view{filter ? filter : "exact"};
+  if (name == "trilinear") {
+    mode = cycles_spectrum::IlluminantFilter::trilinear;
+  } else if (name != "exact") {
+    throw std::invalid_argument("PSYCLES_ILLUMINANT_FILTER expects exact or trilinear");
+  }
+  auto atlas = std::make_shared<cycles_spectrum::IlluminantAtlas>();
+  atlas->upload(_device, stream, spaces, mode);
+  if (std::getenv("PSYCLES_SPECTRUM_AUDIT")) {
+    for (unsigned i = 0; i < spaces.size(); ++i) {
+      std::fprintf(stderr, "PSYCLES_ILLUMINANT slot=%u profile=%u offset=%u "
+                   "bytes=%zu filter=%s\n", i + 1u, static_cast<unsigned>(spaces[i]),
+                   i * io::illuminants::entries, io::illuminants::entries * sizeof(luisa::float4),
+                   name.data());
+    }
+  }
+  for (const auto &[detector, gpu] : _other_detectors) {
+    gpu->illuminants = atlas;
+  }
+  _gpu_tables->illuminants = std::move(atlas);
 }
 
 const cycles_spectrum::SpectralTablesGpu *
@@ -112,7 +175,8 @@ std::shared_ptr<const SpectrumInstance> SpectrumTableCache::get_or_create(
       .kind = config.kind,
       .plugin_name = config.plugin_name,
       .lambda_min_nm = config.lambda_min_nm,
-      .lambda_max_nm = config.lambda_max_nm};
+      .lambda_max_nm = config.lambda_max_nm,
+      .detector = config.detector};
   {
     std::lock_guard lock{_mutex};
     for (const auto &[k, inst] : _instances) {

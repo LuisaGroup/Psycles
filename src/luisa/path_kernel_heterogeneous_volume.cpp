@@ -102,7 +102,7 @@ class PathHeterogeneousVolumeComponentImpl final
                 input.shader,
                 input.stack,
                 input.ray_origin,
-                input.ray_direction);
+                input.ray_direction, _majorants->all_extinction_bounds);
         return _segment->emit(
             {.segments = traversal,
              .random = random,
@@ -183,7 +183,7 @@ class PathHeterogeneousVolumeComponentImpl final
                 input.shader,
                 input.stack,
                 input.ray_origin,
-                input.ray_direction);
+                input.ray_direction, _majorants->all_extinction_bounds);
         return _segment->emit_spectral(
             {.segments = traversal,
              .random = random,

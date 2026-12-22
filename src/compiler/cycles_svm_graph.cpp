@@ -86,6 +86,8 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
          type == node_type::subsurface_scattering ||
          type == node_type::glossy_bsdf ||
          type == node_type::metallic_bsdf ||
+         type == node_type::scattering_bsdf ||
+         type == node_type::measured_bsdf ||
          type == node_type::sheen_bsdf || type == node_type::toon_bsdf ||
          type == node_type::ray_portal_bsdf ||
          type == node_type::hair_bsdf ||

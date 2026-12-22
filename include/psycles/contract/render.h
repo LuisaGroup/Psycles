@@ -75,6 +75,9 @@ enum class PixelFilter : std::uint8_t {
     blackman_harris,
     // 16-bin truncated Gaussian on [-1, 1] pixels with sigma = width/3.
     truncated_gaussian,
+    // Separable finite Gaussian with the boundary density subtracted.
+    // Width denotes the support radius, and sigma is measured in pixels.
+    edge_subtracted_gaussian,
 };
 
 enum class DirectLightSampling : std::uint8_t {
@@ -123,11 +126,21 @@ enum class SpectrumKind : std::uint8_t {
     custom
 };
 
+// An immutable spectral detector for three-channel importance sampling.
+// Each nonempty entry contains the channel responses at 1 nm intervals
+// from 360 through 830 nm, normalized to the incident radiance units. An
+// empty vector selects CIE 1931 sensitivities with a calibrated transform.
+struct SpectralDetector {
+    std::vector<Vec3f> sensitivity;
+    std::array<Vec3f, 3> to_rgb;
+};
+
 struct SpectrumConfig {
     SpectrumKind kind{SpectrumKind::srgb};
     std::string plugin_name;
     float lambda_min_nm{360.0f};
     float lambda_max_nm{830.0f};
+    std::shared_ptr<const SpectralDetector> detector;
 
     [[nodiscard]] bool operator==(const SpectrumConfig &) const noexcept = default;
 };
@@ -300,6 +313,17 @@ struct PathIntegratorSettings {
 // is no longer correlated with the sampled direction.
 enum class SecondaryFootprint : std::uint8_t { ray_cone, projected };
 
+// Optional per-camera-sample RGB sensor saturation for Combined. Rows take
+// scene-linear RGB to the sensor primaries. A single scale is applied to all
+// three color channels using the exposed sensor maximum. Alpha, coverage,
+// auxiliary passes and the integrator's per-event light clamps are independent.
+struct FilmSampleLimit {
+    float max_component{};
+    Vec3f red{1.f, 0.f, 0.f};
+    Vec3f green{0.f, 1.f, 0.f};
+    Vec3f blue{0.f, 0.f, 1.f};
+};
+
 struct RenderSettings {
     ImageExtent full_extent;
     PixelWindow window;
@@ -314,6 +338,8 @@ struct RenderSettings {
     // full pixel for every sample, including progressive sample ranges.
     bool sample_scaled_differentials{false};
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
+    float filter_sigma{0.5f};
+    std::optional<FilmSampleLimit> sample_limit;
 };
 
 struct SampleRange {

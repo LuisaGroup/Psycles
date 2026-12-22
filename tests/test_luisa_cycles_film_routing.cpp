@@ -54,6 +54,14 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   for (const auto count : {1u, 3u, 4u, 5u, 17u, 4096u * 2160u}) {
     if (scalar.slots(count) != (count + 3) / 4 || legacy.slots(count) != 2u * count)
       return false;
+    const std::array with_position{PassRequest{.kind = PassKind::position},
+                                   PassRequest{.kind = PassKind::object_id},
+                                   PassRequest{.kind = PassKind::geometric_normal}, z.back()};
+    for (const bool optional : {false, true}) {
+      const auto p = d::diagnostic_pass_storage(optional, with_position);
+      if (!p.vectors || !p.position || !p.depth || p.slots(count) != 3u * count)
+        return false;
+    }
     for (const auto kind : {PassKind::geometric_normal, PassKind::object_id}) {
       const std::array extra{PassRequest{.kind = kind}, z.back()};
       const auto packed = d::diagnostic_pass_storage(true, extra);

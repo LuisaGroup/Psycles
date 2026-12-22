@@ -1,0 +1,11 @@
+# Every dependency, including nested references, is relative to this entry.
+Film "rgb" "integer xresolution" 96 "integer yresolution" 64 "string filename" "do-not-create.exr"
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 8
+Integrator "path" "integer maxdepth" 4
+LookAt 0 0 -4  0 0 0  0 1 0
+Camera "perspective" "float fov" 42
+WorldBegin
+LightSource "infinite" "rgb L" [.1 .15 .2]
+LightSource "point" "point3 from" [0 3 -1] "rgb I" [4 4 4]
+Include "sub/assembly.pbrt"

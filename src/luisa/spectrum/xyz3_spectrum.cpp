@@ -372,6 +372,11 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     LUISA_ASSERT(swl.raw_lambdas_xyz.has_value(),
                  "xyz3 luminance requires raw_lambdas_xyz.");
+    if (_config.detector) {
+      // A measured green response need not be CIE y-bar. Use the calibrated
+      // three-channel value for any sensor luminance request.
+      return dot(reflectance_to_rgb(reflectance, swl), make_float3(_tables->rgb_to_y));
+    }
     return cycles_spectrum::xyz3_luminance(
         *_tables, reflectance.vec3(), *swl.raw_lambdas_xyz);
   }
@@ -556,7 +561,7 @@ public:
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
       const contract::SpectrumConfig &config) const override {
-    const auto &tables = table_cache.ensure_xyz3_tables();
+    const auto &tables = table_cache.ensure_xyz3_tables(nullptr, config.detector);
     return std::make_shared<Xyz3SpectrumInstance>(config, &tables);
   }
 };

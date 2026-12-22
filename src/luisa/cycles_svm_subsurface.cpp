@@ -3,6 +3,7 @@
 #include "cycles_svm_subsurface.h"
 
 #include "cycles_svm_simple_closure.h"
+#include "cycles_svm_scattering.h"
 
 #include <psycles/luisa/cycles_closure.h>
 
@@ -17,7 +18,8 @@ Bool surface_shader_material_eval_required(Expr<bool> subsurface_exit,
          ((flags & static_cast<std::uint32_t>(abi::SD_HAS_BSSRDF_BUMP)) != 0u);
 }
 
-void subsurface_shader_data_setup(ShaderData &sd) noexcept {
+void subsurface_shader_data_setup(ShaderData &sd,const KernelGlobals *kg,
+                                  Expr<unsigned> diffusion_table) noexcept {
   auto &pool = *sd.closure;
   Float3 normal = sd.N;
   $if((sd.flag & static_cast<std::uint32_t>(abi::SD_HAS_BSSRDF_BUMP)) != 0u) {
@@ -27,7 +29,7 @@ void subsurface_shader_data_setup(ShaderData &sd) noexcept {
     UInt index = 0u;
     $while(index < pool.count()) {
       const auto common = pool.common(index);
-      $if(closure::is_bssrdf(common.type)) {
+      $if(closure::is_bssrdf(common.type) | (common.type==closure::type_scattering_subsurface)) {
         sum += common.N * abs((common.weight.x + common.weight.y +
                                common.weight.z) / 3.0f);
       };
@@ -37,6 +39,11 @@ void subsurface_shader_data_setup(ShaderData &sd) noexcept {
   };
   sd.flag &= ~static_cast<std::uint32_t>(abi::SD_CLOSURE_FLAGS);
   pool.reset();
-  diffuse_setup(sd, normal, make_float3(1.0f));
+  if (kg) {
+    $if(diffusion_table!=0u) { setup_diffusion_exit(sd,*kg,diffusion_table,normal); }
+    $else { diffuse_setup(sd, normal, make_float3(1.0f)); };
+  } else {
+    diffuse_setup(sd, normal, make_float3(1.0f));
+  }
 }
 } // namespace psycles::luisa_backend::cycles_svm::detail

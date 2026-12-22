@@ -589,6 +589,53 @@ int main(int argc, char **argv) {
         expect(result.updated && result.blas_rebuilt && result.tlas_rebuilt,
                "same-count instance replacement reused stale placement IDs");
     }
+    // A tangent-space Normal Map can change from a named layer to the
+    // default st alias without changing the SVM word count or attribute IDs.
+    // The upload has to rebuild the appropriate frame in this case.
+    {
+        auto geom = db.snapshot().geometries.at(panel_geom);
+        geom.uv.values = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, {.5f, .5f}};
+        geom.uv_layers["mirror"].values =
+            {{1.f, 0.f}, {0.f, 0.f}, {0.f, 1.f}, {1.f, 1.f}, {.5f, .5f}};
+        auto shader = [](const std::string &name) {
+            ShaderGraph graph;
+            const auto normal = graph.add_node(node_type::normal_map, "Map");
+            const auto vector = graph.add_node(node_type::normal_to_vector, "Vector");
+            const auto color = graph.add_node(node_type::vector_to_color, "Color");
+            const auto emission = graph.add_node(node_type::emission, "Emission");
+            expect(graph.set_property(normal, "Attribute", SocketValue::string(name)) &&
+                       graph.set_input(normal, "Color", SocketValue::color({.85f, .5f, 1.f})) &&
+                       graph.connect({normal, "Normal"}, vector, "Normal") &&
+                       graph.connect({vector, "Vector"}, color, "Vector") &&
+                       graph.connect({color, "Color"}, emission, "Color"),
+                   "normal visibility probe construction failed");
+            graph.set_root(ShaderDomain::surface, OutputRef{emission, "Closure"});
+            return graph;
+        };
+        const auto replace = [&](const std::string &name, bool first) {
+            SceneDelta change{.base_revision = db.snapshot().revision};
+            if (first) { change.emplace<UpsertGeometry>(panel_geom, geom); }
+            change.emplace<UpsertMaterial>(
+                panel_mat, MaterialDesc{.name = "PanelMat", .shader = shader(name)});
+            const auto applied = db.apply(change);
+            expect(applied.committed, "normal-map delta failed");
+            const auto changed = compiled.scene->apply_delta(db.snapshot(), change, applied.changes);
+            expect(changed.updated && changed.blas_rebuilt && changed.tlas_rebuilt,
+                   "changing the required UV frame reused stale attributes");
+            session->reset(settings);
+            return render_frame(*session, settings);
+        };
+        const auto named = replace("mirror", true);
+        const auto primary = replace("st", false);
+        expect(mean_abs_diff(named, primary) > 1.e-4,
+               "opposite U directions did not change tangent-space shading");
+        auto fresh = renderer.compile_scene(db.snapshot());
+        expect(fresh.ok() && fresh.scene != nullptr, "fresh normal probe compilation failed");
+        auto baseline = renderer.create_session(*fresh.scene, settings);
+        expect(baseline != nullptr &&
+                   mean_abs_diff(primary, render_frame(*baseline, settings)) < 1.e-5,
+               "normal-map shader update disagrees with fresh scene construction");
+    }
     std::cout << "test_luisa_scene_delta(" << backend << "): PASS\n";
     return 0;
 }

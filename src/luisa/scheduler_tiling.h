@@ -161,7 +161,8 @@ struct PixelSampleDispatchPlan {
   // the guiding filter only at the integrator's original milestone.
   template<typename Milestone>
   [[nodiscard]] static constexpr std::optional<Milestone>
-  take_batch(std::span<Milestone> &pending, std::uint64_t pixels) noexcept {
+  take_batch(std::span<Milestone> &pending, std::uint64_t pixels,
+             bool separate_samples = false) noexcept {
     constexpr auto limit = std::numeric_limits<std::uint32_t>::max();
     if (pending.empty() || pixels == 0u || pixels > limit) {
       return std::nullopt;
@@ -171,7 +172,14 @@ struct PixelSampleDispatchPlan {
       return std::nullopt;
     }
     auto batch = front;
-    if (make(static_cast<std::uint32_t>(pixels), batch.count)) {
+    if (separate_samples && batch.count > 1u) {
+      // A nonlinear sensor operation must observe a complete individual
+      // sample. Leave the original volume-guiding filter on the last plane.
+      batch.count = 1u;
+      batch.filter_volume_guiding = false;
+      ++front.first;
+      --front.count;
+    } else if (make(static_cast<std::uint32_t>(pixels), batch.count)) {
       pending = pending.subspan(1u);
     } else {
       batch.count = static_cast<std::uint32_t>(limit / pixels);

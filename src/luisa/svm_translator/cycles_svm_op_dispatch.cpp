@@ -272,11 +272,11 @@ void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept {
       }
       return;
     case NODE_TEXTURE_MAPPING:
-      node_texture_mapping(cursor, stack, false);
+      node_texture_mapping(cursor, stack, false, shader_data);
       return;
     case NODE_TEXTURE_MAPPING_DERIVATIVE:
       if (!is_volume_mask) {
-        node_texture_mapping(cursor, stack, true);
+        node_texture_mapping(cursor, stack, true, shader_data);
       }
       return;
     case NODE_MIN_MAX:

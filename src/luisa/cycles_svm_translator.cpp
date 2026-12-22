@@ -104,14 +104,19 @@ void emit_jit_instruction(
       .advance_inactive_cursor = false});
 }
 
-[[nodiscard]] bool block_has_spectral_source(const SvmBlockIr &block) noexcept {
+[[nodiscard]] bool block_has_spectral_source(
+    const SvmBlockIr &block, std::span<const std::uint32_t> words) noexcept {
   for (const auto &op : block) {
     if (op.is_conditional) {
-      if (block_has_spectral_source(op.children)) {
+      if (block_has_spectral_source(op.children, words)) {
         return true;
       }
     } else if (op.instruction.opcode == NODE_BLACKBODY ||
-               op.instruction.opcode == NODE_WAVELENGTH) {
+               op.instruction.opcode == NODE_WAVELENGTH ||
+               ((op.instruction.opcode == NODE_TEXTURE_MAPPING ||
+                 op.instruction.opcode == NODE_TEXTURE_MAPPING_DERIVATIVE) &&
+                op.instruction.payload_offset < words.size() &&
+                (words[op.instruction.payload_offset] & 0xff0000u) != 0u)) {
       return true;
     }
   }
@@ -201,7 +206,7 @@ void emit_jit_group_body(
   detail::DirectJitCaseCacheGuard attr_cache_guard;
   const bool has_spectral =
       req.shader_data.spectral_active() &&
-      block_has_spectral_source(*group.representative());
+      block_has_spectral_source(*group.representative(), req.table.words);
   const std::uint32_t spectral_dim =
       has_spectral ? req.shader_data.spectrum->dimension() : 0u;
   auto case_stack = detail::Stack::direct_jit(req.stack_size, spectral_dim);

@@ -159,6 +159,17 @@ target_include_directories(psycles_contract
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
 target_compile_features(psycles_contract PUBLIC cxx_std_20)
+target_sources(psycles_contract PRIVATE src/io/linear_light.cpp src/io/illuminant_lut.cpp)
+option(PSYCLES_ENABLE_OCIO "Use OpenColorIO for affine shader color transforms when available" ON)
+if(PSYCLES_ENABLE_OCIO)
+    find_package(OpenColorIO CONFIG QUIET)
+    if(TARGET OpenColorIO::OpenColorIO AND OpenColorIO_VERSION VERSION_GREATER_EQUAL 2.2)
+        target_link_libraries(psycles_contract PRIVATE OpenColorIO::OpenColorIO)
+        set_property(SOURCE src/io/linear_light.cpp APPEND PROPERTY
+                     COMPILE_DEFINITIONS PSYCLES_WITH_OCIO=1)
+    endif()
+endif()
+
 
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     find_package(OpenImageIO CONFIG REQUIRED)
@@ -205,6 +216,75 @@ if(MSVC)
 else()
     target_compile_options(psycles_frontend_blender PRIVATE
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endif()
+
+add_library(psycles_frontend_pbrt
+    src/frontend_pbrt/pbrt_scene_loader.cpp
+    src/frontend_pbrt/pbrt_detector.cpp
+    src/frontend_pbrt/pbrt_parser.cpp
+    src/frontend_pbrt/pbrt_ply.cpp
+    src/frontend_pbrt/pbrt_geometry.cpp
+    src/frontend_pbrt/pbrt_loop.cpp
+    src/frontend_pbrt/pbrt_displace.cpp
+    src/frontend_pbrt/pbrt_color.cpp
+    src/frontend_pbrt/pbrt_textures.cpp
+    src/frontend_pbrt/pbrt_measured.cpp
+    src/frontend_pbrt/pbrt_material.cpp
+    src/frontend_pbrt/pbrt_media.cpp
+    src/frontend_pbrt/pbrt_lights.cpp)
+add_library(Psycles::frontend_pbrt ALIAS psycles_frontend_pbrt)
+target_compile_features(psycles_frontend_pbrt PUBLIC cxx_std_20)
+target_link_libraries(psycles_frontend_pbrt PUBLIC Psycles::contract)
+if(TARGET OpenImageIO::OpenImageIO)
+    target_link_libraries(psycles_frontend_pbrt PRIVATE OpenImageIO::OpenImageIO)
+endif()
+find_package(ZLIB QUIET)
+if(TARGET ZLIB::ZLIB)
+    target_link_libraries(psycles_frontend_pbrt PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(psycles_frontend_pbrt PRIVATE PSYCLES_PBRT_WITH_ZLIB=1)
+    find_path(PSYCLES_PBRT_NANOVDB_INCLUDE_DIR nanovdb/util/IO.h)
+    if(PSYCLES_PBRT_NANOVDB_INCLUDE_DIR)
+        target_include_directories(psycles_frontend_pbrt SYSTEM PRIVATE
+            "${PSYCLES_PBRT_NANOVDB_INCLUDE_DIR}")
+        target_compile_definitions(psycles_frontend_pbrt PRIVATE
+            PSYCLES_PBRT_WITH_NANOVDB=1 NANOVDB_USE_ZIP=1)
+    endif()
+endif()
+if(WIN32)
+    set_target_properties(psycles_frontend_pbrt PROPERTIES
+        WINDOWS_EXPORT_ALL_SYMBOLS ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+if(PSYCLES_BUILD_EXAMPLES)
+    add_executable(psycles_pbrt_inspect examples/render_pbrt_scene.cpp)
+    target_link_libraries(psycles_pbrt_inspect PRIVATE Psycles::frontend_pbrt)
+    set_target_properties(psycles_pbrt_inspect PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
+
+if(PSYCLES_BUILD_TESTS)
+    add_executable(psycles_linear_light_tests tests/test_linear_light.cpp)
+    target_link_libraries(psycles_linear_light_tests PRIVATE Psycles::contract)
+    set_target_properties(psycles_linear_light_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME psycles.linear_light COMMAND psycles_linear_light_tests
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_linear_light.ocio")
+    add_executable(psycles_frontend_pbrt_tests tests/test_frontend_pbrt.cpp)
+    target_link_libraries(psycles_frontend_pbrt_tests PRIVATE Psycles::frontend_pbrt)
+    set_target_properties(psycles_frontend_pbrt_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME frontend_pbrt COMMAND psycles_frontend_pbrt_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/nested/entry.pbrt")
+    add_executable(psycles_scattering_tests tests/test_scattering_models.cpp)
+    target_link_libraries(psycles_scattering_tests PRIVATE Psycles::contract)
+    set_target_properties(psycles_scattering_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME scattering_models COMMAND psycles_scattering_tests)
+    add_executable(psycles_pbrt_material_tests tests/test_pbrt_materials.cpp)
+    target_link_libraries(psycles_pbrt_material_tests PRIVATE Psycles::frontend_pbrt)
+    set_target_properties(psycles_pbrt_material_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME frontend_pbrt_materials COMMAND psycles_pbrt_material_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/materials")
 endif()
 
 add_library(psycles_frontend_sms
@@ -771,6 +851,29 @@ if(PSYCLES_ENABLE_LUISA)
 
             psycles_add_luisa_backend_test(
                 TARGET
+                    psycles_luisa_scattering_tests
+                SOURCE
+                    tests/test_luisa_scattering.cpp
+                TEST_STEM
+                    luisa_scattering
+                LIBRARIES
+                    Psycles::luisa)
+            target_include_directories(psycles_luisa_scattering_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_scattering_packets_tests
+                SOURCE
+                    tests/test_luisa_scattering_packets.cpp
+                TEST_STEM
+                    luisa_scattering_packets
+                LIBRARIES
+                    Psycles::engine)
+            target_include_directories(psycles_luisa_scattering_packets_tests PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+
+            psycles_add_luisa_backend_test(
+                TARGET
                     psycles_luisa_usd_material_frontend_tests
                 SOURCE
                     tests/test_luisa_usd_material_frontend.cpp
@@ -1071,6 +1174,11 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_heterogeneous_volume_shadow
                 LIBRARIES Psycles::luisa)
+
+            add_executable(psycles_volume_density_bounds_tests tests/test_volume_density_bounds.cpp)
+            target_compile_features(psycles_volume_density_bounds_tests PRIVATE cxx_std_20)
+            target_link_libraries(psycles_volume_density_bounds_tests PRIVATE Psycles::contract)
+            add_test(NAME psycles.volume_density_bounds COMMAND psycles_volume_density_bounds_tests)
 
             add_executable(
                 psycles_luisa_volume_majorant_tests
@@ -2360,6 +2468,10 @@ if(PSYCLES_ENABLE_LUISA)
                 TEST_STEM
                     luisa_spectral_xyz3
                 LIBRARIES Psycles::luisa_runtime)
+            if(TEST psycles.luisa_spectral_xyz3_fallback)
+                add_test(NAME psycles.xyz3_detectors_fallback
+                         COMMAND psycles_luisa_spectral_xyz3_tests fallback --detectors-only)
+            endif()
             target_include_directories(
                 psycles_luisa_spectral_xyz3_tests
                 PRIVATE
@@ -2625,6 +2737,16 @@ if(PSYCLES_ENABLE_LUISA)
                 COMMAND psycles_sample_dispatch_partition_tests)
 
             add_executable(
+                psycles_persistent_mesh_budget_tests
+                tests/test_persistent_mesh_budget.cpp)
+            target_compile_features(psycles_persistent_mesh_budget_tests PRIVATE cxx_std_20)
+            target_include_directories(
+                psycles_persistent_mesh_budget_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+            add_test(
+                NAME psycles.persistent_mesh_budget
+                COMMAND psycles_persistent_mesh_budget_tests)
+
+            add_executable(
                 psycles_cycles_integrator_limits_tests
                 tests/test_cycles_integrator_limits.cpp)
             target_compile_features(
@@ -2740,6 +2862,32 @@ if(PSYCLES_ENABLE_LUISA)
                     add_dependencies(
                         psycles_render_blender_scene
                         luisa-compute-backend-${_backend})
+                endif()
+            endforeach()
+
+            add_executable(psycles_render_pbrt_scene examples/render_pbrt_scene.cpp)
+            target_compile_definitions(psycles_render_pbrt_scene PRIVATE PSYCLES_PBRT_RENDER=1)
+            target_link_libraries(psycles_render_pbrt_scene PRIVATE
+                Psycles::luisa_runtime Psycles::frontend_pbrt)
+            set_target_properties(psycles_render_pbrt_scene PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+            if(TARGET OpenImageIO::OpenImageIO)
+                target_link_libraries(psycles_render_pbrt_scene PRIVATE OpenImageIO::OpenImageIO)
+                if(PSYCLES_BUILD_TESTS AND TARGET luisa-compute-backend-fallback)
+                    find_package(Python3 COMPONENTS Interpreter QUIET)
+                    if(Python3_Interpreter_FOUND)
+                        add_test(NAME psycles.pbrt_material_runtime_fallback
+                            COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/check_pbrt_material_runtime.py"
+                                "$<TARGET_FILE:psycles_render_pbrt_scene>")
+                        set_tests_properties(psycles.pbrt_material_runtime_fallback PROPERTIES
+                            ENVIRONMENT "LUISA_FALLBACK_THREADS=1")
+                    endif()
+                endif()
+            endif()
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TARGET luisa-compute-backend-${_backend})
+                    add_dependencies(psycles_render_pbrt_scene luisa-compute-backend-${_backend})
                 endif()
             endforeach()
 

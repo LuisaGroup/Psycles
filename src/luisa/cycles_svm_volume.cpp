@@ -4,6 +4,10 @@
 #include "cycles_svm_volume.h"
 #include "cycles_svm_closure_layout.h"
 #include "cycles_svm_microfacet.h"
+#include "cycles_svm_scattering_ops.h"
+
+#include <psycles/compiler/cycles_svm_volume_emission.h>
+#include <psycles/sampling/thermal_spectrum.h>
 
 #include <psycles/luisa/cycles_color_nodes.h>
 #include <psycles/luisa/cycles_spectrum.h>
@@ -349,6 +353,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
           const auto type = node.word(offsetof(Node, closure_type));
           const auto absorption =
               node.vector(offsetof(Node, absorption_coeffs));
+          std::optional<SampledSpectrum> absorption_spec;
           if (has_spectral) {
             const auto &spec = *sd.spectrum;
             const auto &swl = *sd.wavelengths;
@@ -363,11 +368,9 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                                       node.word(offsetof(Node, param_extra)),
                                       &scatter_spec);
             };
-            const auto abs_spec =
-                clamp_nonnegative(
-                    spec.decode_reflectance_eval(absorption, swl)) *
-                weight;
-            const auto ext_spec = scatter_spec + abs_spec;
+            absorption_spec.emplace(
+                clamp_nonnegative(spec.decode_reflectance_eval(absorption, swl)) * weight);
+            const auto ext_spec = scatter_spec + *absorption_spec;
             extinction_setup(sd, weight * (scatter_coeffs + absorption),
                              &ext_spec);
           } else {
@@ -379,36 +382,77 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
             };
             extinction_setup(sd, weight * (scatter_coeffs + absorption));
           }
-          const auto emission = node.vector(offsetof(Node, emission_coeffs));
           $if((path.visibility & path_ray_visibility_shadow) == 0u) {
-            $if(any(emission != make_float3(0.0f))) {
-              if (has_spectral) {
-                const auto &spec = *sd.spectrum;
-                const auto &swl = *sd.wavelengths;
-                auto em_spd = spec.decode_illuminant_eval(emission, swl);
-                if (stack.is_spectral()) {
-                  const auto em_x = node.word(offsetof(Node, emission_coeffs));
-                  const auto try_slot = [&](Expr<std::uint32_t> off) noexcept {
-                    auto slot_spd = spec.zero();
-                    const Bool found = stack.try_load_spectral_slot(off, slot_spd);
-                    em_spd = spec_select(em_spd, slot_spd, found);
-                  };
-                  if (const auto ex = try_const_uint(em_x)) {
-                    if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
-                      try_slot(*ex & 0xffu);
-                    }
-                  } else {
-                    $if((em_x >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
-                      try_slot(em_x & 0xffu);
+            const auto coefficients = [&] {
+              const auto emission = node.vector(offsetof(Node, emission_coeffs));
+              $if(any(emission != make_float3(0.0f))) {
+                if (has_spectral) {
+                  const auto &spec = *sd.spectrum;
+                  const auto &swl = *sd.wavelengths;
+                  auto em_spd = spec.decode_illuminant_eval(emission, swl);
+                  if (stack.is_spectral()) {
+                    const auto em_x = node.word(offsetof(Node, emission_coeffs));
+                    const auto try_slot = [&](Expr<std::uint32_t> off) noexcept {
+                      auto slot_spd = spec.zero();
+                      const Bool found = stack.try_load_spectral_slot(off, slot_spd);
+                      em_spd = spec_select(em_spd, slot_spd, found);
                     };
+                    if (const auto ex = try_const_uint(em_x)) {
+                      if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
+                        try_slot(*ex & 0xffu);
+                      }
+                    } else {
+                      $if((em_x >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
+                        try_slot(em_x & 0xffu);
+                      };
+                    }
                   }
+                  const auto em_spec = clamp_nonnegative(em_spd) * weight;
+                  volume_emission_setup(sd, weight * emission, &em_spec);
+                } else {
+                  volume_emission_setup(sd, weight * emission);
                 }
-                const auto em_spec = clamp_nonnegative(em_spd) * weight;
-                volume_emission_setup(sd, weight * emission, &em_spec);
-              } else {
-                volume_emission_setup(sd, weight * emission);
-              }
+              };
             };
+            const auto thermal = [&] {
+              const Float temperature = node.scalar(volume_emission::temperature);
+              const Float scale = node.scalar(volume_emission::scale);
+              $if((scale > 0.f) & (temperature > 0.f) & any(absorption > make_float3(0.f))) {
+                const auto radiance = [&](Float nm) {
+                  return psycles::sampling::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
+                };
+                // A three-wavelength proxy is retained for the RGB field.
+                // Spectral transport consumes the separate per-lane source.
+                const auto proxy = max(absorption, make_float3(0.f)) * (weight * scale) *
+                    make_float3(radiance(610.f), radiance(550.f), radiance(460.f));
+                if (has_spectral) {
+                  const auto &swl = *sd.wavelengths;
+                  auto emitted = sd.spectrum->zero();
+                  for (unsigned i = 0u; i < emitted.dim(); ++i) {
+                    // The absorption coefficient already includes local
+                    // density, object density and closure mixing exactly once.
+                    emitted.set_lane(i, absorption_spec->lane(i) * scale *
+                                           radiance(swl.lambdas.lane(i)));
+                  }
+                  volume_emission_setup(sd, proxy, &emitted);
+                } else {
+                  volume_emission_setup(sd, proxy);
+                }
+              };
+            };
+            const auto packed = node.word(volume_emission::tag_offset);
+            if (const auto tag = try_const_uint(packed)) {
+              if (((*tag >> volume_emission::tag_shift) & 0xffu) ==
+                  volume_emission::peak_blackbody) {
+                thermal();
+              } else {
+                coefficients();
+              }
+            } else {
+              $if(cursor.byte(packed, volume_emission::tag_offset % 4u) ==
+                  unsigned(volume_emission::peak_blackbody)) { thermal(); }
+              $else { coefficients(); };
+            }
           };
         });
   };

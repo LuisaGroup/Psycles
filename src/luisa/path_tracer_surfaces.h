@@ -35,6 +35,7 @@ struct SurfacePopulationContext {
     Expr<float> ray_direction_differential;
     Expr<std::uint32_t> path_flags;
     Expr<std::uint32_t> portal_depth = 0u;
+    Expr<std::uint32_t> diffusion_table = 0u;
     Expr<std::uint32_t> sample_index;
     Expr<std::uint32_t> rng_hash;
     Expr<std::uint32_t> rng_offset;

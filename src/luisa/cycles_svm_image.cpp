@@ -292,6 +292,24 @@ constexpr auto inverse_two_pi = 0.5f / pi;
   return make_dual2(u, v);
 }
 
+// Equal-area octahedral map (Clarberg). V is reversed here because SVM
+// textures use bottom-left coordinates while the map is defined in row order.
+[[nodiscard]] Float2 direction_to_equal_area(Float3 d) noexcept {
+  const Float r = sqrt(max(0.0f, 1.0f - abs(d.z)));
+  const Float v = r * (2.0f * inverse_pi) * compatible_atan2(abs(d.y), abs(d.x));
+  const Float u = r - v;
+  const auto x = copysign(select(u, 1.0f - v, d.z < 0.0f), d.x);
+  const auto y = copysign(select(v, 1.0f - u, d.z < 0.0f), d.y);
+  return make_float2(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+}
+
+[[nodiscard]] Dual2 direction_to_equal_area(const Dual3 &d) noexcept {
+  const auto uv = direction_to_equal_area(d.val);
+  return {.val = uv,
+          .dx = direction_to_equal_area(safe_normalize_cycles(d.val + d.dx)) - uv,
+          .dy = direction_to_equal_area(safe_normalize_cycles(d.val + d.dy)) - uv};
+}
+
 [[nodiscard]] Float2 direction_to_mirrorball(Float3 direction) noexcept {
   direction.y -= 1.0f;
   const auto divisor =
@@ -761,14 +779,18 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
   if (const auto cp = try_const_uint(projection)) {
     const bool mirror_ball =
         *cp == static_cast<std::uint32_t>(NODE_ENVIRONMENT_MIRROR_BALL);
+    const bool equal_area =
+        *cp == static_cast<std::uint32_t>(NODE_ENVIRONMENT_EQUAL_AREA);
     if (use_derivatives) {
       const auto direction = safe_normalize_dual(coordinate);
-      uv = mirror_ball ? direction_to_mirrorball(direction)
-                       : direction_to_equirectangular(direction);
+      uv = equal_area ? direction_to_equal_area(direction)
+           : mirror_ball ? direction_to_mirrorball(direction)
+                         : direction_to_equirectangular(direction);
     } else {
       const auto direction = safe_normalize_cycles(coordinate.val);
-      uv = {.val = mirror_ball ? direction_to_mirrorball(direction)
-                               : direction_to_equirectangular(direction),
+      uv = {.val = equal_area ? direction_to_equal_area(direction)
+                  : mirror_ball ? direction_to_mirrorball(direction)
+                                : direction_to_equirectangular(direction),
             .dx = make_float2(0.0f),
             .dy = make_float2(0.0f)};
     }
@@ -779,6 +801,10 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
         static_cast<std::uint32_t>(NODE_ENVIRONMENT_MIRROR_BALL)) {
       uv = direction_to_mirrorball(direction);
     };
+    $if(projection ==
+        static_cast<std::uint32_t>(NODE_ENVIRONMENT_EQUAL_AREA)) {
+      uv = direction_to_equal_area(direction);
+    };
   } else {
     const auto direction = safe_normalize_cycles(coordinate.val);
     uv = {.val = direction_to_equirectangular(direction),
@@ -787,6 +813,10 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
     $if(projection ==
         static_cast<std::uint32_t>(NODE_ENVIRONMENT_MIRROR_BALL)) {
       uv.val = direction_to_mirrorball(direction);
+    };
+    $if(projection ==
+        static_cast<std::uint32_t>(NODE_ENVIRONMENT_EQUAL_AREA)) {
+      uv.val = direction_to_equal_area(direction);
     };
   }
   store_image_sample(

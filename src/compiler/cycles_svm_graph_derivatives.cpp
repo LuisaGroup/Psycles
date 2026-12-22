@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_graph.h"
+#include <psycles/compiler/ocio_node.h>
 
 #include <psycles/compiler/core_nodes.h>
 
@@ -114,7 +115,9 @@ struct DerivativeRule {
   DerivativeRule rule{};
   if (op == NODE_MAPPING || op == NODE_TEXTURE_MAPPING) {
     rule.role = DerivativeRole::interior;
-    if (const auto *vec = node.input("Vector"); vec != nullptr) {
+    const auto *name = (node.type == node_type::ocio_matrix ||
+                        node.type == node_type::source_illuminant) ? "Color" : "Vector";
+    if (const auto *vec = node.input(name); vec != nullptr) {
       rule.dual_inputs.push_back(vec);
     }
     return rule;

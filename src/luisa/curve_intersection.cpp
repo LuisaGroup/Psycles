@@ -469,7 +469,7 @@ CurveRibbonIntersection intersect_curve(
         return intersect_curve(basis, models & ~curve_varying_widths, ray,
                                varying_widths(keys, tag), tag, probe);
     }
-    models &= ~curve_ray_facing_normals;
+    models &= ~(curve_ray_facing_normals | curve_profiled_ribbons);
     if (models & curve_oriented_strips) {
         auto hit = miss(ray);
         const auto oriented = [&] { oriented_sweep(ray, keys, tag, hit, probe); };
@@ -542,7 +542,8 @@ CurveFrame curve_frame(const CurveRibbonComponent &basis, std::uint32_t models,
         return curve_frame(basis, models & ~curve_varying_widths, varying_widths(keys, tag),
                            tag, u, v, position, direction);
     }
-    models &= ~curve_ray_facing_normals;
+    const bool profiled = (models & curve_profiled_ribbons) != 0u;
+    models &= ~(curve_ray_facing_normals | curve_profiled_ribbons);
     const Bool bspline = (tag & curve_basis_bspline_flag) != 0u;
     const Bool linear = (tag & curve_linear_flag) != 0u;
     const Float3 chord = keys.end.xyz() - keys.begin.xyz();
@@ -555,7 +556,20 @@ CurveFrame curve_frame(const CurveRibbonComponent &basis, std::uint32_t models,
         const Float3 tangent = unit(dpdu);
         const Float3 bitangent = unit(cross(tangent, -direction));
         const Float cosine = sqrt(luisa::compute::max(0.f, 1.f - v * v));
-        n = unit(v * bitangent - cosine * unit(cross(tangent, bitangent)));
+        const Float3 plane = unit(cross(tangent, bitangent));
+        n = unit(v * bitangent - cosine * plane);
+        if (profiled) {
+            // The normalized transverse coordinate h=v spans [-1,1].
+            // Rotate the strip's width vector by -pi*h/2 around dPdu, then
+            // use the side facing the incident ray. Keep the original hit t.
+            $if((tag & curve_profile_flag) != 0u) {
+                n = -plane;
+                $if((tag & curve_cylindrical_flag) != 0u) {
+                    const Float angle = 1.5707963267948966f * clamp(v, -1.f, 1.f);
+                    n = unit(-sin(angle) * bitangent - luisa::compute::max(0.f, cos(angle)) * plane);
+                };
+            };
+        }
     }
     if (models & (curve_round_cubics | curve_round_lines)) {
         // Evaluate relative to the hit to keep sub-pixel radii significant.

@@ -3,6 +3,7 @@
 #include "cycles_svm_scene_image.h"
 #include "detail/attribute_packing.h"
 #include "detail/geometry_residency_plan.h"
+#include "detail/persistent_mesh_budget.h"
 #include "detail/indexed_quads.h"
 #include "detail/triangle_packing.h"
 #include "detail/vram_residency_planner.h"
@@ -865,6 +866,35 @@ bool finalize_cycles_svm_scene_runtime(
   };
   const bool trace_allocations = scene->indexed_quads && std::getenv("PSYCLES_VRAM_TRACE");
   const auto is_mapped = mapped_geometry_tables(geometry_image, mapped_tables);
+  if (auto budget = PersistentMeshBudget::from_environment()) {
+    // Count actual retained resources after archive fallback/release, then
+    // the exact set of SVM arrays scheduled for local allocation. This guard
+    // also covers unavailable host mapping or depleted host-map credit.
+    for (const auto &resource : scene->geometries) {
+      const auto charge = [&](const auto &buffer) {
+        if (buffer) { budget->charge(buffer.size_bytes()); }
+      };
+      charge(resource.positions);
+      charge(resource.triangles);
+      charge(resource.triangle_material_slots);
+      charge(resource.triangle_smooth);
+      if (resource.cycles_intersection_positions) {
+        charge(*resource.cycles_intersection_positions);
+      }
+    }
+    const auto retained = budget->used();
+    const auto local_bytes = [&]<typename T>(const std::vector<T> &source) {
+      const bool mapped = pinned && !source.empty() && is_mapped(source);
+      return mapped ? std::uint64_t{0} :
+          std::uint64_t{device_scene_extent(source.size()) * sizeof(T)};
+    };
+    for (const auto bytes : post_hit_tables(geometry_image, local_bytes)) {
+      budget->charge(bytes);
+    }
+    budget->charge(local_bytes(attributes.curve_keys));
+    LUISA_INFO("PSYCLES_PERSISTENT_MESH retained={} tables={} limit={}",
+               retained, budget->used() - retained, budget->limit());
+  }
   const auto allocate_geometry = [&]<typename T>(const std::vector<T> &source) {
     const bool mapped = pinned && !source.empty() && is_mapped(source);
     const auto total_elems =

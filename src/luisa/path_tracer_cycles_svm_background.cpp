@@ -58,6 +58,8 @@ svm::ShaderData setup_cycles_svm_background_shader_data(
       differential, 0.0f, 0.0f, differential,
       basis.dx, basis.dy, identity, identity};
   sd.ray_P = origin;
+  sd.background_importance_bake =
+      evaluation == CyclesSvmBackgroundEvaluation::importance_bake;
   return sd;
 }
 

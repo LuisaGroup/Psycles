@@ -14,7 +14,21 @@ namespace psycles::sampling {
 inline constexpr std::size_t pixel_filter_table_size = 1024u;
 using PixelFilterTable = std::array<float, pixel_filter_table_size>;
 
+// The edge-subtracted Gaussian uses the same camera buffer extent with
+// a different layout. Count and radius are followed by all original CDF
+// knots and then a coarse inverse index. Lens calibration starts after
+// the table in either mode.
+inline constexpr std::size_t filter_cdf_begin = 2u;
+inline constexpr std::size_t filter_coarse_count = 256u;
+inline constexpr std::size_t filter_coarse_begin = pixel_filter_table_size - filter_coarse_count;
+inline constexpr std::size_t filter_max_segments = filter_coarse_begin - filter_cdf_begin - 1u;
+
+[[nodiscard]] float sample_piecewise_filter(const PixelFilterTable &table, float u);
+
 [[nodiscard]] PixelFilterTable
 make_pixel_filter_table(contract::PixelFilter filter, float width);
+[[nodiscard]] PixelFilterTable
+make_pixel_filter_table(contract::PixelFilter filter, float width,
+                        float sigma);
 
 } // namespace psycles::sampling

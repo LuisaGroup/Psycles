@@ -1,0 +1,17 @@
+# Perspective with a nonzero camera translation, a mirrored X axis, and
+# partial coverage. No textures, indirect volume or opacity selection.
+Film "gbuffer" "integer xresolution" 96 "integer yresolution" 64
+    "string coordinatesystem" "camera" "bool savefp16" false
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "path" "integer maxdepth" 3
+Scale -1 1 1
+LookAt 1.25 0.25 -4  0 0 0  0 1 0
+Camera "perspective" "float fov" 40
+WorldBegin
+LightSource "infinite" "rgb L" [1 .75 .5]
+Material "diffuse" "rgb reflectance" [.6 .3 .1]
+Shape "trianglemesh"
+    "point3 P" [-1 -.8 0  -1 .8 0  1 .8 0  1 -.8 0]
+    "integer indices" [0 1 2  0 2 3]
+    "normal N" [0 -.2 -.9797959  0 .2 -.9797959  0 .2 -.9797959  0 -.2 -.9797959]

@@ -1,0 +1,3 @@
+Translate 0 .75 0
+Material "diffuse" "rgb reflectance" [.05 .65 .2]
+Include "parts/geometry.pbrt"

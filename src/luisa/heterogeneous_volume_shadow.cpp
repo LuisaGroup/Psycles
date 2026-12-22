@@ -67,6 +67,8 @@ template <bool Spectral, typename ThroughputT>
                 ((sigma_maximum - sigma_minimum) *
                      (group_maximum - group_minimum) <
                  1.0f);
+            // Do not integrate a long run of empty space at the rate of the next dense leaf.
+            if (collisions.has_extinction_bounds()) { collecting = false; }
             $while(collecting) {
                 const auto advanced = segments.advance(
                     random.shade_offset(tracking_rng_offset));

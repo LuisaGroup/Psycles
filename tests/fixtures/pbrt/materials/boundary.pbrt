@@ -1,0 +1,90 @@
+# A single smooth planar interface and a unit white receiver behind it.
+# Rows: scalar eta 3 and dispersive F11. Columns: interior, exterior,
+# interior reversed, exterior reversed, unobstructed reference. A vacuum
+# tests the authored side without absorption or in-scattering.
+Film "rgb" "integer xresolution" 160 "integer yresolution" 64
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 256
+Integrator "volpath" "integer maxdepth" 4
+LookAt 0 0 -8 0 0 0 0 1 0
+Camera "orthographic"
+WorldBegin
+MakeNamedMedium "clear" "string type" "homogeneous"
+    "rgb sigma_a" [0 0 0] "rgb sigma_s" [0 0 0]
+MakeNamedMaterial "scalar" "string type" "dielectric" "float eta" 3
+MakeNamedMaterial "spectral" "string type" "dielectric" "spectrum eta" "glass-F11"
+
+AttributeBegin
+    AreaLightSource "diffuse" "rgb L" [1 1 1]
+    Material "diffuse" "rgb reflectance" [0 0 0]
+    Shape "trianglemesh" "point3 P" [-3 -2 1  3 -2 1  3 2 1  -3 2 1]
+        "integer indices" [0 2 1 0 3 2]
+AttributeEnd
+
+AttributeBegin
+    Translate -2 .5 0
+    Scale .6 .6 1
+    NamedMaterial "scalar"
+    MediumInterface "clear" ""
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate -1 .5 0
+    Scale .6 .6 1
+    NamedMaterial "scalar"
+    MediumInterface "" "clear"
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate 0 .5 0
+    Scale .6 .6 1
+    NamedMaterial "scalar"
+    MediumInterface "clear" ""
+    ReverseOrientation
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate 1 .5 0
+    Scale .6 .6 1
+    NamedMaterial "scalar"
+    MediumInterface "" "clear"
+    ReverseOrientation
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate -2 -.5 0
+    Scale .6 .6 1
+    NamedMaterial "spectral"
+    MediumInterface "clear" ""
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate -1 -.5 0
+    Scale .6 .6 1
+    NamedMaterial "spectral"
+    MediumInterface "" "clear"
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate 0 -.5 0
+    Scale .6 .6 1
+    NamedMaterial "spectral"
+    MediumInterface "clear" ""
+    ReverseOrientation
+    Include "card.pbrt"
+AttributeEnd
+
+AttributeBegin
+    Translate 1 -.5 0
+    Scale .6 .6 1
+    NamedMaterial "spectral"
+    MediumInterface "" "clear"
+    ReverseOrientation
+    Include "card.pbrt"
+AttributeEnd

@@ -1,4 +1,5 @@
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/ocio_node.h>
 
 #include <utility>
 
@@ -100,6 +101,14 @@ NodeRegistry make_core_node_registry() {
                              output("View Distance", SocketType::floating)},
                  .properties = {},
                  .required_features = {}}));
+
+  static_cast<void>(registry.register_schema(NodeSchema{
+      .type = node_type::environment_portal,
+      .inputs = {},
+      .outputs = {output("Mask", SocketType::color)},
+      .properties = {property("PortalToWorld", SocketType::transform,
+                              SocketValue::transform(Mat4f{}))},
+      .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(NodeSchema{
       .type = node_type::texture_coordinate,
@@ -1028,6 +1037,24 @@ NodeRegistry make_core_node_registry() {
                  .required_features = {}}));
 
   static_cast<void>(registry.register_schema(
+      NodeSchema{.type = node_type::source_illuminant,
+                 .inputs = {input("Color", SocketType::color,
+                                  SocketValue::color({0.0f, 0.0f, 0.0f}))},
+                 .outputs = {output("Color", SocketType::color)},
+                 .properties = {property("Space", SocketType::unsigned_integer,
+                                         SocketValue::unsigned_integer(0u))},
+                 .required_features = {}}));
+
+  static_cast<void>(registry.register_schema(
+      NodeSchema{.type = node_type::ocio_matrix,
+                 .inputs = {input("Color", SocketType::color,
+                                  SocketValue::color({0.0f, 0.0f, 0.0f}))},
+                 .outputs = {output("Color", SocketType::color)},
+                 .properties = {property("Matrix", SocketType::transform,
+                                         SocketValue::transform(Mat4f{}))},
+                 .required_features = {}}));
+
+  static_cast<void>(registry.register_schema(
       NodeSchema{.type = node_type::gamma_color,
                  .inputs = {input("Color", SocketType::color,
                                   SocketValue::color({1.0f, 1.0f, 1.0f})),
@@ -1534,6 +1561,50 @@ NodeRegistry make_core_node_registry() {
                  .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(
+      NodeSchema{.type = node_type::scattering_bsdf,
+                 .inputs = {input("Color", SocketType::color, SocketValue::color({1.f, 1.f, 1.f})),
+                            input("Normal", SocketType::normal, SocketValue::normal({})),
+                            input("Tangent", SocketType::vector, SocketValue::vector({})),
+                            input("Reflectance", SocketType::color, SocketValue::color({.5f, .5f, .5f})),
+                            input("Transmittance", SocketType::color, SocketValue::color({})),
+                            input("ConductorEta", SocketType::color, SocketValue::color({1.f, 1.f, 1.f})),
+                            input("ConductorK", SocketType::color, SocketValue::color({})),
+                            input("Absorption", SocketType::color, SocketValue::color({})),
+                            input("Scattering", SocketType::color, SocketValue::color({})),
+                            input("MeanFreePath", SocketType::color, SocketValue::color({1.f, 1.f, 1.f})),
+                            input("LayerAlbedo", SocketType::color, SocketValue::color({})),
+                            input("AlphaU", SocketType::floating, SocketValue::floating(0.f)),
+                            input("AlphaV", SocketType::floating, SocketValue::floating(0.f)),
+                            input("BaseAlphaU", SocketType::floating, SocketValue::floating(0.f)),
+                            input("BaseAlphaV", SocketType::floating, SocketValue::floating(0.f)),
+                            input("IOR", SocketType::floating, SocketValue::floating(1.5f)),
+                            input("Thickness", SocketType::floating, SocketValue::floating(.01f)),
+                            input("PhaseG", SocketType::floating, SocketValue::floating(0.f)),
+                            input("Tilt", SocketType::floating, SocketValue::floating(2.f))},
+                 .outputs = {output("Closure", SocketType::closure)},
+                 .properties = {property("Model", SocketType::string, SocketValue::string("DIELECTRIC")),
+                                property("OpticalTable", SocketType::unsigned_integer, SocketValue::unsigned_integer(0u)),
+                                property("DiffusionTable", SocketType::unsigned_integer, SocketValue::unsigned_integer(0u)),
+                                property("FromReflectance", SocketType::boolean, SocketValue::boolean(false)),
+                                property("MultiGGX", SocketType::boolean, SocketValue::boolean(false)),
+                                property("MaxDepth", SocketType::unsigned_integer, SocketValue::unsigned_integer(10u)),
+                                property("Samples", SocketType::unsigned_integer, SocketValue::unsigned_integer(1u))},
+                 .required_features = feature_bit(ShaderFeature::surface)}));
+
+  static_cast<void>(registry.register_schema(
+      NodeSchema{.type = node_type::measured_bsdf,
+                 .inputs = {input("Color", SocketType::color,
+                                  SocketValue::color({1.0f, 1.0f, 1.0f})),
+                            input("Normal", SocketType::normal,
+                                  SocketValue::normal({0.0f, 0.0f, 0.0f})),
+                            input("Tangent", SocketType::vector,
+                                  SocketValue::vector({0.0f, 0.0f, 0.0f}))},
+                 .outputs = {output("Closure", SocketType::closure)},
+                 .properties = {property("TableOffset", SocketType::unsigned_integer,
+                                         SocketValue::unsigned_integer(0u))},
+                 .required_features = feature_bit(ShaderFeature::surface)}));
+
+  static_cast<void>(registry.register_schema(
       NodeSchema{.type = node_type::toon_bsdf,
                  .inputs = {input("Color", SocketType::color,
                                   SocketValue::color({0.8f, 0.8f, 0.8f})),
@@ -1776,10 +1847,16 @@ NodeRegistry make_core_node_registry() {
            input("Diameter", SocketType::floating,
                  SocketValue::floating(20.0f)),
            input("EmissionCoefficients", SocketType::vector,
-                 SocketValue::vector({0.0f, 0.0f, 0.0f}))},
+                 SocketValue::vector({0.0f, 0.0f, 0.0f})),
+           input("EmissionTemperature", SocketType::floating,
+                 SocketValue::floating(0.0f)),
+           input("EmissionScale", SocketType::floating,
+                 SocketValue::floating(1.0f))},
       .outputs = {output("Volume", SocketType::volume_closure)},
       .properties = {property("Phase", SocketType::string,
-                              SocketValue::string("HENYEY_GREENSTEIN"))},
+                              SocketValue::string("HENYEY_GREENSTEIN")),
+                     property("EmissionModel", SocketType::string,
+                              SocketValue::string("COEFFICIENTS"))},
       .required_features = feature_bit(ShaderFeature::volume)}));
 
   static_cast<void>(registry.register_schema(

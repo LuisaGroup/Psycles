@@ -32,6 +32,8 @@ class VolumeMajorantTraversal {
     UInt _root_node;
     UInt _node;
     Float _ray_maximum;
+    Float _support_begin;
+    Float _support_end;
     Float _minimum;
     Float _maximum;
     Float3 _ray_origin;
@@ -79,6 +81,7 @@ class VolumeMajorantTraversal {
 
     // Advances to the adjacent leaf, or to the root-majorant tail used by
     // Cycles when a still-active implicit medium extends beyond its bbox.
+    // Proven compact fields instead expose vacuum segments outside support.
     [[nodiscard]] Bool advance() noexcept;
 };
 

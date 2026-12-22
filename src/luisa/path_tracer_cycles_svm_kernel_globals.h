@@ -84,6 +84,7 @@ class PathCyclesSvmKernelGlobals final
     bool _force_direct_textures{false};
     UInt *_vt_miss_page{nullptr};
     const UInt *_vt_preflight_weight{nullptr};
+    const Float *_volume_range_endpoint{nullptr};
     const PathSurfaceAmbientOcclusionContext *_ambient_occlusion{nullptr};
     const SpectrumInstance *_spectrum{nullptr};
     Bool _caustics_reflective;
@@ -94,6 +95,12 @@ class PathCyclesSvmKernelGlobals final
     const PartitionHitPayload *_partition_hit{nullptr};
 
   public:
+    // Only the majorant bake supplies a bound. Camera and shadow paths
+    // always evaluate the procedural field at the actual point.
+    void use_volume_range_endpoint(const Float &value) noexcept {
+        _volume_range_endpoint = &value;
+    }
+
     PathCyclesSvmKernelGlobals(
         std::shared_ptr<LuisaSceneData> scene,
         const Var<RenderKernelParameters> &parameters,
@@ -204,6 +211,8 @@ class PathCyclesSvmKernelGlobals final
     [[nodiscard]] UInt triangle_shader(
         Expr<std::uint32_t> prim) const noexcept override;
     [[nodiscard]] Int object_normal_offset(
+        Expr<std::uint32_t> object) const noexcept override;
+    [[nodiscard]] std::optional<UInt> normal_vector_code(
         Expr<std::uint32_t> object) const noexcept override;
     [[nodiscard]] UInt object_num_geom_steps(
         Expr<std::uint32_t> object) const noexcept override;

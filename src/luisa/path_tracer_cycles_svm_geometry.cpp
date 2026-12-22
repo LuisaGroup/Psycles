@@ -11,6 +11,7 @@
 #include <luisa/core/logging.h>
 #include <psycles/compiler/cycles_svm_attribute_request.h>
 #include <psycles/core/parallel.h>
+#include <psycles/sampling/gradient_cloud.h>
 
 #include <algorithm>
 #include <array>
@@ -113,6 +114,29 @@ struct GeometryPackingStats {
   return {.x = {e[0u], e[4u], e[8u], e[12u]},
           .y = {e[1u], e[5u], e[9u], e[13u]},
           .z = {e[2u], e[6u], e[10u], e[14u]}};
+}
+
+// The Cycles octahedral packer expects a direction. Its small absolute
+// denominator guard would otherwise tilt short but valid authoring normals.
+// Keep the length separately so normalize(sum(b_i * n_i)) is preserved.
+struct NormalVector {
+  packed_float3 direction;
+  float length;
+};
+
+[[nodiscard]] NormalVector normal_vector(const StaticMeshTransform *transform,
+                                         luisa::float3 value) noexcept {
+  auto v = pack(value);
+  if (transform) {
+    const auto &e = transform->plan->world_to_object.elements;
+    const auto component = [&](unsigned i) {
+      return std::fma(e[i], v.x, std::fma(e[i+1], v.y, e[i+2]*v.z));
+    };
+    v = {component(0u), component(4u), component(8u)};
+  }
+  const float len = std::hypot(v.x, v.y, v.z);
+  if (len == 0.f) { return {{0.f, 0.f, 1.f}, 0.f}; }
+  return {{v.x / len, v.y / len, v.z / len}, len};
 }
 
 [[nodiscard]] packed_normal transform_static_normal(
@@ -667,7 +691,10 @@ template <typename Geometry>
                                 : ATTR_ELEMENT_VERTEX_NORMAL,
       .type = NODE_ATTR_FLOAT3,
       .payload = convert_values<packed_normal>(
-          upload.normals, [static_transform](luisa::float3 value) {
+          upload.normals, [static_transform, &geometry](luisa::float3 value) {
+            if (geometry.authoritative_vertex_normals) {
+              return pack_geometry_normal(normal_vector(static_transform, value).direction);
+            }
             return static_transform == nullptr
                                     ? pack_geometry_normal(pack(value))
                                     : transform_static_normal(
@@ -985,23 +1012,30 @@ template <typename Geometry>
   std::set<std::uint64_t> emitted_named;
   bool any_emitted = false;
   for (const auto &grid : geometry.volume_grids) {
-    if (grid.format != contract::VolumeGridFormat::dense_float32 ||
-        grid.payload.size() < 16u) {
+    const bool cloud = grid.format == contract::VolumeGridFormat::procedural_cloud;
+    constexpr auto parameters = sampling::cloud::parameter_count;
+    if (cloud && grid.payload.size() != parameters * sizeof(float)) {
+      diagnostic = "malformed procedural cloud parameters";
+      return false;
+    }
+    if (!cloud && (grid.format != contract::VolumeGridFormat::dense_float32 ||
+                   grid.payload.size() < 16u)) {
       continue;
     }
+    // A zero-width grid is reserved for the analytic evaluator. Its data
+    // offset references the field parameters and permutation, not samples.
     std::uint32_t header[4]{};
-    std::memcpy(header, grid.payload.data(), 16u);
+    if (!cloud) { std::memcpy(header, grid.payload.data(), 16u); }
     const std::uint32_t dim_x = header[0u];
     const std::uint32_t dim_y = header[1u];
     const std::uint32_t dim_z = header[2u];
-    if (dim_x == 0u || dim_y == 0u || dim_z == 0u) {
+    if (!cloud && (dim_x == 0u || dim_y == 0u || dim_z == 0u)) {
       continue;
     }
-    const std::size_t voxel_count =
-        static_cast<std::size_t>(dim_x) *
-        static_cast<std::size_t>(dim_y) *
-        static_cast<std::size_t>(dim_z);
-    if (grid.payload.size() != 16u + voxel_count * sizeof(float)) {
+    const std::size_t voxel_count = cloud
+        ? parameters + sampling::cloud::permutation.size()
+        : static_cast<std::size_t>(dim_x) * dim_y * dim_z;
+    if (!cloud && grid.payload.size() != 16u + voxel_count * sizeof(float)) {
       diagnostic = "Cycles volume grid '" + grid.name +
                    "' dense_float32 payload size mismatch";
       return false;
@@ -1049,9 +1083,14 @@ template <typename Geometry>
         .dim_y = dim_y,
         .dim_z = dim_z});
     result.volume_voxel_data.resize(data_offset + voxel_count);
-    std::memcpy(result.volume_voxel_data.data() + data_offset,
-                grid.payload.data() + 16u,
-                voxel_count * sizeof(float));
+    auto *dst = result.volume_voxel_data.data() + data_offset;
+    if (cloud) {
+      std::memcpy(dst, grid.payload.data(), parameters * sizeof(float));
+      std::copy(sampling::cloud::permutation.begin(), sampling::cloud::permutation.end(),
+                dst + parameters);
+    } else {
+      std::memcpy(dst, grid.payload.data() + 16u, voxel_count * sizeof(float));
+    }
 
     if (want_std) {
       emitted_std.insert(std_attr);
@@ -1539,6 +1578,35 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   result.attributes = build_geometry_attribute_table(std::move(inputs));
   if (!result.attributes.valid) {
     return reject(result.attributes.diagnostic);
+  }
+
+  // Keep ordinary attributes and every existing offset unchanged. Append
+  // optional full precision scalar weights to the same paged 32-bit buffer.
+  // The device reads them only for the meshes that explicitly request them.
+  for (const auto &[id, mesh] : snapshot.geometries) {
+    if (!mesh.authoritative_vertex_normals) { continue; }
+    if (mesh.refinement || mesh.normals.domain != contract::MeshAttributeDomain::point ||
+        mesh.normals.values.size() != mesh.positions.size() || mesh.normals.values.empty()) {
+      return reject("Expected an authored normal vector per linear mesh vertex");
+    }
+    const auto &normals = mesh_uploads[resource_geometry_indices.at(id)].normals;
+    const auto t = static_mesh_transforms.find(id);
+    const auto *transform = t == static_mesh_transforms.end() ? nullptr : &t->second;
+    auto &words = result.attributes.attributes_normal;
+    const auto start = words.size();
+    constexpr auto limit = std::numeric_limits<std::int32_t>::max();
+    if (start >= limit || normals.size() > limit - start) {
+      return reject("Vertex normal lengths exceed the supported attribute address domain");
+    }
+    bool needs_weights = false;
+    for (const auto n : normals) {
+      const auto length = normal_vector(transform, n).length;
+      if (!std::isfinite(length)) { return reject("Nonfinite vertex normal length"); }
+      needs_weights |= std::abs(length - 1.f) > 4.f * std::numeric_limits<float>::epsilon();
+      words.emplace_back(packed_normal{std::bit_cast<std::uint32_t>(length)});
+    }
+    if (!needs_weights) { words.resize(start); }
+    result.normal_vector_codes.emplace(id, needs_weights ? 2u + static_cast<std::uint32_t>(start) : 1u);
   }
 
   // Indexed virtual vertices already include their prototype's global base.

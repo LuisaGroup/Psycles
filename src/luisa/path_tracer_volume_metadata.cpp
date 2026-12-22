@@ -253,6 +253,8 @@ VolumeSceneMetadataComponent::analyze(
     const std::set<contract::MaterialId>
         &volume_materials) const {
     VolumeSceneMetadata metadata;
+    metadata.outgoing_medium = snapshot.medium_boundary_policy ==
+        contract::MediumBoundaryPolicy::outgoing_side;
     metadata.has_world_volume =
         snapshot.world_shader &&
         volume_materials.contains(

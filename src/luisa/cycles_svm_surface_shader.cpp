@@ -19,7 +19,9 @@ namespace closure = ::psycles::luisa_backend::cycles_closure;
 [[nodiscard]] static Bool eligible_closure(Expr<unsigned> type,
                                             ClosureDomain domain) noexcept {
   if (domain == ClosureDomain::SpecularInterfaces) {
-    return closure::is_reflection_microfacet(type) |
+    return (closure::is_scattering_glass(type) & (type != closure::type_scattering_subsurface)) |
+           (type == closure::type_scattering_conductor) |
+           closure::is_reflection_microfacet(type) |
            closure::is_refraction_microfacet(type) |
            closure::is_glass_microfacet(type) |
            (type == closure::type_thin_glass_transmission) |
@@ -91,14 +93,14 @@ void bsdf_eval_accum(SurfaceShaderBsdfEval &result,
   if constexpr (std::is_same_v<Vec, SampledSpectrum>) {
     $if(closure::is_bsdf_diffuse(common.type)) { *result.spectral_diffuse += value; }
     $elif(closure::is_bsdf_glossy(common.type)) { *result.spectral_glossy += value; }
-    $elif(closure::is_glass(common.type) & (dot(common.N, wo) > 0.0f)) {
+    $elif((closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) & (dot(common.N, wo) > 0.0f)) {
       *result.spectral_glossy += value;
     };
     *result.spectral_sum += value;
   } else {
     $if(closure::is_bsdf_diffuse(common.type)) { result.diffuse += value; }
     $elif(closure::is_bsdf_glossy(common.type)) { result.glossy += value; }
-    $elif(closure::is_glass(common.type) & (dot(common.N, wo) > 0.0f)) {
+    $elif((closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) & (dot(common.N, wo) > 0.0f)) {
       result.glossy += value;
     };
     result.sum += value;
@@ -137,7 +139,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
     constexpr auto exclude_glass =
         shader_exclude_transmit | shader_exclude_glossy;
     $if(((light_shader_flags & exclude_glass) == exclude_glass) &
-        closure::is_glass(type)) {
+        (closure::is_glass(type) | closure::is_scattering_glass(type))) {
       result = true;
     };
   };
@@ -184,8 +186,7 @@ surface_shader_exclude(Expr<std::uint32_t> type,
       // space. Count every pick weight, but never add solid angle densities
       // or values to the selected atom.
       const auto eval_here = closure::is_bsdf(common.type);
-      const Bool continuous = transport.legacy() ? Bool{eval_here}
-                                                  : Bool{eval_here & !selected_atom};
+      const Bool continuous = eval_here & !selected_atom;
       $if(continuous) {
         if (spectral) {
           const auto &spec = *shader_data.spectrum;
@@ -469,7 +470,8 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
               shader_data.wavelengths->secondary_terminated;
           shader_data.wavelengths->secondary_terminated =
               saved_terminated | sampled.terminated_secondary;
-          const Bool is_atom = transport.legacy() ? Bool{false} :
+          const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+            ((sampled.label & closure::label_singular) != 0u)} :
               Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
           const auto weighted_pdf = sampled.pdf * common.sample_weight;
           const std::optional<SampledSpectrum> initial_lane_pdf =
@@ -528,7 +530,8 @@ surface_shader_bsdf_sample_closure(const KernelGlobals &kernel_globals,
       result.evaluation.average_roughness_squared = roughness_squared;
     } else {
       $if(pool.count() > 1u) {
-        const Bool is_atom = transport.legacy() ? Bool{false} :
+        const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+            ((sampled.label & closure::label_singular) != 0u)} :
             Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
         const auto weighted_pdf = sampled.pdf * common.sample_weight;
         result.evaluation = surface_shader_bsdf_eval_mis(

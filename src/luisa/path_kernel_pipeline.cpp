@@ -1597,11 +1597,15 @@ void PathKernelPipeline::emit(
                                   next.ray_tmin, sample.ray->t_max());
             sample.ray_source_object = surface.traversal_source_object();
             sample.ray_source_primitive = surface.cycles_primitive_index;
-            config.volume_state->cross_surface(
-                sample.volume, surface.volume_stack_entry,
-                surface.point.back_facing, surface.surface_has_volume,
-                cycles_closure::label_transmit |
-                    cycles_closure::label_transparent);
+            if (scene->volume_metadata.outgoing_medium) {
+              assign_outgoing_medium(*sample.volume.stack, surface, sample.ray->direction());
+            } else {
+              config.volume_state->cross_surface(
+                  sample.volume, surface.volume_stack_entry,
+                  surface.point.back_facing, surface.surface_has_volume,
+                  cycles_closure::label_transmit |
+                      cycles_closure::label_transparent);
+            }
           };
           if (ctrl.sample_done != nullptr) {
             *ctrl.volume_only_skipped = true;

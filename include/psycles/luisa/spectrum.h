@@ -1,4 +1,6 @@
 #pragma once
+#include <psycles/io/linear_light.h>
+#include <span>
 
 #if !defined(PSYCLES_WITH_LUISA)
 #error "Include <psycles/luisa/spectrum.h> through the Psycles::luisa target."
@@ -288,6 +290,7 @@ private:
     std::string plugin_name;
     float lambda_min_nm{360.0f};
     float lambda_max_nm{830.0f};
+    std::shared_ptr<const contract::SpectralDetector> detector;
 
     [[nodiscard]] bool operator==(const ConfigKey &) const noexcept = default;
   };
@@ -300,6 +303,12 @@ private:
   mutable std::mutex _create_mutex;
   std::optional<cycles_spectrum::SpectralTablesHost> _host_tables;
   std::shared_ptr<cycles_spectrum::SpectralTablesGpu> _gpu_tables;
+  // A device scene normally uses one detector. If a render session switches
+  // sensor, keep the previously compiled instance and its tables immutable.
+  using Detector = std::shared_ptr<const contract::SpectralDetector>;
+  Detector _first_detector;
+  std::vector<std::pair<Detector, std::shared_ptr<cycles_spectrum::SpectralTablesGpu>>>
+      _other_detectors;
   std::vector<std::pair<ConfigKey, std::shared_ptr<const SpectrumInstance>>>
       _instances;
 
@@ -310,6 +319,8 @@ public:
                      luisa::compute::Stream &stream,
                      contract::ShaderColorSpace color_space = {}) noexcept;
 
+  void ensure_illuminants(std::span<const io::LinearLightSpace> spaces,
+                          luisa::compute::Stream &stream);
   [[nodiscard]] luisa::compute::Device &device() noexcept { return _device; }
   [[nodiscard]] luisa::compute::Stream *default_stream() noexcept {
     return _default_stream;
@@ -321,7 +332,8 @@ public:
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_base_tables(
       luisa::compute::Stream *upload_stream = nullptr);
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_xyz3_tables(
-      luisa::compute::Stream *upload_stream = nullptr);
+      luisa::compute::Stream *upload_stream = nullptr,
+      const std::shared_ptr<const contract::SpectralDetector> &detector = {});
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
   try_gpu_tables() const noexcept;
   [[nodiscard]] bool has_gpu_tables() const noexcept;

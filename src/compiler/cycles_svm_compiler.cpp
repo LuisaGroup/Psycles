@@ -612,6 +612,9 @@ private:
   [[nodiscard]] std::uint32_t
   attribute_standard(std::string_view name) override;
 
+  [[nodiscard]] std::uint8_t illuminant_slot(io::LinearLightSpace space) override {
+    return _image_ids.illuminant_slot(space);
+  }
   [[nodiscard]] std::int32_t image(
       std::uint64_t resource_id,
       ImageInterpolation interpolation,
@@ -1740,6 +1743,21 @@ std::int32_t ImageIDMap::get_image_id(ImageBinding binding) {
   _bindings.emplace_back(binding);
   _image_ids.emplace(binding, id);
   return id;
+}
+
+std::uint8_t ImageIDMap::illuminant_slot(io::LinearLightSpace space) {
+  const std::scoped_lock lock{_image_lock};
+  const auto it = std::find(_illuminants.begin(), _illuminants.end(), space);
+  if (it != _illuminants.end()) {
+    return static_cast<std::uint8_t>(1u + std::distance(_illuminants.begin(), it));
+  }
+  _illuminants.emplace_back(space);
+  return static_cast<std::uint8_t>(_illuminants.size());
+}
+
+std::vector<io::LinearLightSpace> ImageIDMap::illuminants() const {
+  const std::scoped_lock lock{_image_lock};
+  return _illuminants;
 }
 
 std::vector<ImageBinding> ImageIDMap::bindings() const {

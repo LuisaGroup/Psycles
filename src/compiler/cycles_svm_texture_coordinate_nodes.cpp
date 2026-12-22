@@ -80,6 +80,33 @@ transform_property(const GraphNode *node, std::string_view name) noexcept {
   return out != nullptr && !out->links.empty();
 }
 
+class EnvironmentPortalNode final : public GraphNode {
+public:
+  [[nodiscard]] bool has_spatial_varying() const noexcept override {
+    return true;
+  }
+  [[nodiscard]] ShaderNodeType shader_node_type() const noexcept override {
+    return NODE_TEX_COORD;
+  }
+  void compile(SVMCompiler &compiler) override {
+    const auto t = transform_property(this, "PortalToWorld");
+    if (!compiler.background() || !t) {
+      compiler.fail("Environment portal requires a world shader and a transform");
+      return;
+    }
+    if (!output_is_live(this, "Mask")) { return; }
+    compiler.add_node(
+        this, NODE_TEX_COORD,
+        SVMNodeTexCoord{.texco_type = NODE_TEXCO_PORTAL_MASK,
+                        .bump_offset = NODE_BUMP_OFFSET_CENTER,
+                        .store_derivatives = static_cast<std::uint8_t>(need_derivatives),
+                        .out_offset = compiler.output("Mask"),
+                        .bump_filter_width = bump_filter_width},
+        need_derivatives);
+    compiler.add_node_data(make_transform(cycles_inverse_affine_transform(*t)));
+  }
+};
+
 class TextureCoordinateNode final : public GraphNode {
 public:
   [[nodiscard]] bool has_attribute_dependency() const noexcept override {
@@ -311,6 +338,9 @@ public:
 
 std::unique_ptr<GraphNode>
 make_texture_coordinate_graph_node(std::string_view type) {
+  if (type == node_type::environment_portal) {
+    return std::make_unique<EnvironmentPortalNode>();
+  }
   if (type == node_type::texture_coordinate ||
       type == cycles_synthetic_texture_coordinate) {
     return std::make_unique<TextureCoordinateNode>();

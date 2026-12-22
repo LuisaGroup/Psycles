@@ -1,0 +1,5 @@
+# Unit normal points toward the camera. UV derivatives follow the card axes.
+Shape "trianglemesh"
+    "point3 P" [ -.8 -.8 0   .8 -.8 0   .8 .8 0   -.8 .8 0 ]
+    "integer indices" [ 0 2 1   0 3 2 ]
+    "point2 uv" [ 0 0  1 0  1 1  0 1 ]

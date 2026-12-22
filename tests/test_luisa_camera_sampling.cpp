@@ -290,6 +290,40 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
     }
+    // A separate specialization leaves the Cycles inverse-table sampler
+    // untouched. Sweep each midpoint and CDF knot, including the tails.
+    const auto cdf = psycles::sampling::make_pixel_filter_table(
+        psycles::contract::PixelFilter::edge_subtracted_gaussian, 1.5f, .5f);
+    constexpr auto cdf_base = psycles::sampling::filter_cdf_begin;
+    std::array<float, 3u * 48u + 1u> knots{};
+    for (unsigned i=0u; i<48u; ++i) {
+        knots[3*i] = cdf[cdf_base + i];
+        knots[3*i+1] = .5f * (cdf[cdf_base+i] + cdf[cdf_base+i+1]);
+        knots[3*i+2] = std::nextafter(cdf[cdf_base+i+1], 0.f);
+    }
+    knots.back() = 1.f;
+    auto probabilities = device.create_buffer<float>(knots.size());
+    auto positions = device.create_buffer<float>(knots.size());
+    std::array<float, knots.size()> actual{};
+    Kernel1D invert = [](BufferFloat table, BufferFloat input, BufferFloat output) noexcept {
+        const auto i = dispatch_x();
+        output.write(i, psycles::luisa_backend::pixel_filter::sample_piecewise(table, input.read(i)));
+    };
+    auto inverse_shader = device.compile(invert);
+    stream << filter_table_buffer.copy_from(luisa::span{cdf})
+           << probabilities.copy_from(luisa::span{knots})
+           << inverse_shader(filter_table_buffer, probabilities, positions)
+                  .dispatch(static_cast<std::uint32_t>(knots.size()))
+           << positions.copy_to(luisa::span{actual})
+           << synchronize();
+    for (std::size_t i=0; i<knots.size(); ++i) {
+        const auto expected = psycles::sampling::sample_piecewise_filter(cdf, knots[i]);
+        if (!(std::abs(actual[i]-expected) < 2.e-6f)) {
+            std::cerr << "piecewise CDF mismatch on " << backend << " at " << i
+                      << ": " << actual[i] << " vs " << expected << '\n';
+            return EXIT_FAILURE;
+        }
+    }
     constexpr std::array expected_clipping{
         luisa::float4{0.1f, 0.05f, 999.9f, 1000.0f},
         luisa::float4{0.125f, 0.1675f, 1249.875f, 1250.0f},

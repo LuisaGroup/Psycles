@@ -129,6 +129,12 @@ class VolumeStack {
     // artifacts that Cycles' volume_stack_clean() explicitly prevents.
     void clean_for_background(
         bool keep_background) noexcept;
+    // The selected material describes one medium on the negative side
+    // of the interface. An ordinary non-boundary surface inherits the
+    // incoming medium, even when the material itself has no volume.
+    void assign_medium(const VolumeStackEntry &entry,
+                       luisa::compute::Bool has_boundary,
+                       luisa::compute::Bool negative_side) noexcept;
     void cross_boundary(
         const VolumeStackEntry &entry,
         luisa::compute::Bool back_facing,

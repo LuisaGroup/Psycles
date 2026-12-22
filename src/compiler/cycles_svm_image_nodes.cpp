@@ -129,6 +129,9 @@ environment_projection(std::string_view name) noexcept {
   if (name == "MIRROR_BALL" || name == "mirror_ball") {
     return NODE_ENVIRONMENT_MIRROR_BALL;
   }
+  if (name == "EQUAL_AREA" || name == "equal_area") {
+    return NODE_ENVIRONMENT_EQUAL_AREA;
+  }
   return std::nullopt;
 }
 
@@ -274,7 +277,8 @@ public:
       return;
     }
     const auto image_id = compiler.image(
-        *resource, *interpolation, ImageExtension::repeat);
+        *resource, *interpolation, *projection == NODE_ENVIRONMENT_EQUAL_AREA
+            ? ImageExtension::extend : ImageExtension::repeat);
     if (image_id == std::numeric_limits<std::int32_t>::max()) {
       compiler.fail("Cycles SVM image handle table overflow");
       return;

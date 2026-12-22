@@ -8,6 +8,21 @@
 
 namespace psycles::luisa_backend {
 
+// A straight segment can cross each triangle at most once. At a shared
+// plane, rounding can make three or more overlapping triangles recur at
+// successive representable t values. Keep the last four identities, newest
+// first, without rejecting other placements or moving the interval by epsilon.
+struct VolumeShadowHitHistory {
+    luisa::compute::UInt4 instances = luisa::compute::make_uint4(~0u);
+    luisa::compute::UInt4 primitives = luisa::compute::make_uint4(~0u);
+
+    [[nodiscard]] luisa::compute::Bool contains(
+        luisa::compute::Expr<luisa::uint> instance,
+        luisa::compute::Expr<luisa::uint> primitive) const noexcept;
+    void observe(luisa::compute::Expr<luisa::uint> instance,
+                 luisa::compute::Expr<luisa::uint> primitive) noexcept;
+};
+
 // Stateful host-stage representation of Cycles' transparent-shadow interval
 // contract. A committed surface t has two deliberately distinct consumers:
 // volume transport starts at the raw t, while the next surface query starts

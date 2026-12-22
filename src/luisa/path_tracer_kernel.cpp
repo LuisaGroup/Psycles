@@ -25,6 +25,7 @@
 #include <psycles/luisa/device_features.h>
 #include <psycles/luisa/pixel_filter.h>
 #include <psycles/sampling/light_distribution.h>
+#include <psycles/sampling/compound_lens_table.h>
 
 #include <algorithm>
 #include <array>
@@ -114,6 +115,34 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     _stream << synchronize();
 }
 
+void LuisaRenderSession::prepare_camera_sample_table(const RenderSettings &settings) {
+    const auto lens = _camera.model.effective_kind() == contract::CameraModelKind::compound_lens
+                          ? _camera.model.compound_lens : nullptr;
+    const bool rebuild_filter =
+        !_pixel_filter_table || _allocated_lens != lens ||
+        settings.pixel_filter != _allocated_filter ||
+        settings.filter_width != _allocated_filter_width ||
+        (settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian &&
+         settings.filter_sigma != _allocated_filter_sigma);
+    if (rebuild_filter) {
+        const auto generated_filter_table = sampling::make_pixel_filter_table(
+            settings.pixel_filter, settings.filter_width, settings.filter_sigma);
+        luisa::vector<float> filter_table;
+        filter_table.reserve(generated_filter_table.size());
+        for (const auto value : generated_filter_table) {
+            filter_table.emplace_back(value);
+        }
+        if (lens) { sampling::lens::append_calibration(*lens, filter_table); }
+        _allocated_lens = lens;
+        _pixel_filter_table =
+            _scene->device.create_buffer<float>(filter_table.size());
+        _stream << _pixel_filter_table.copy_from(luisa::span{filter_table});
+        _allocated_filter = settings.pixel_filter;
+        _allocated_filter_width = settings.filter_width;
+        _allocated_filter_sigma = settings.filter_sigma;
+    }
+}
+
 void LuisaRenderSession::prepare_film_buffers(
     std::size_t count,
     const RenderSettings &settings,
@@ -165,6 +194,14 @@ void LuisaRenderSession::prepare_film_buffers(
         _path_trace = _scene->device.create_buffer<luisa::float4>(
             diagnostic_layout.allocation_slot_count);
         _allocated_path_trace_slots = diagnostic_layout.allocation_slot_count;
+    }
+    if (settings.sample_limit) {
+        if (!_sample_combined || _sample_combined.size() != count) {
+            _sample_combined = _scene->device.create_buffer<luisa::float4>(count);
+        }
+    } else {
+        _sample_combined = {};
+        _sample_response.reset();
     }
     const auto diagnostics = film.diagnostics;
     const auto target_diag_aov_slots = diagnostics.slots(count);
@@ -218,24 +255,7 @@ void LuisaRenderSession::prepare_film_buffers(
         _allocated_nee_ris_slots = target_nee_ris_slots;
     }
 
-    const bool rebuild_filter =
-        !_pixel_filter_table ||
-        settings.pixel_filter != _allocated_filter ||
-        settings.filter_width != _allocated_filter_width;
-    if (rebuild_filter) {
-        const auto generated_filter_table = sampling::make_pixel_filter_table(
-            settings.pixel_filter, settings.filter_width);
-        luisa::vector<float> filter_table;
-        filter_table.reserve(generated_filter_table.size());
-        for (const auto value : generated_filter_table) {
-            filter_table.emplace_back(value);
-        }
-        _pixel_filter_table =
-            _scene->device.create_buffer<float>(filter_table.size());
-        _stream << _pixel_filter_table.copy_from(luisa::span{filter_table});
-        _allocated_filter = settings.pixel_filter;
-        _allocated_filter_width = settings.filter_width;
-    }
+    prepare_camera_sample_table(settings);
 
     prepare_film_pass_accessor();
     if (clear_now) {
@@ -475,6 +495,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     return SessionKernelSignature{
         .camera_projection = camera_projection,
         .camera_model = camera_model,
+        .piecewise_filter = settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian,
         .project_secondary_footprint =
             settings.secondary_footprint == contract::SecondaryFootprint::projected,
         .camera_depth_of_field = camera_depth_of_field,
@@ -512,6 +533,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
                                        [](const auto &p) { return p.kind == PassKind::sppm_volume_caustic; }),
         .diagnostic_aovs_enabled = diagnostics.vectors,
         .camera_depth_pass = diagnostics.depth,
+        .camera_position_pass = diagnostics.position,
         .texture_lod_telemetry_enabled =
             _options.texture_lod_telemetry.has_value(),
         .valid = true};
@@ -597,6 +619,7 @@ void LuisaRenderSession::initialize_executor(
         .scene = _scene,
         .camera_projection = signature.camera_projection,
         .camera_model = signature.camera_model,
+        .piecewise_filter = signature.piecewise_filter,
         .project_secondary_footprint = signature.project_secondary_footprint,
         .camera_depth_of_field = signature.camera_depth_of_field,
         .camera_aperture_blades = signature.camera_aperture_blades,
@@ -613,6 +636,7 @@ void LuisaRenderSession::initialize_executor(
         .path_trace_enabled = _options.path_trace.has_value(),
         .diagnostic_aovs_enabled = signature.diagnostic_aovs_enabled,
         .camera_depth_pass = signature.camera_depth_pass,
+        .camera_position_pass = signature.camera_position_pass,
         .surface_closure_count_histogram_enabled =
             static_cast<bool>(_options.surface_closure_count_histogram),
         .surface_closure_count_histogram_base = static_cast<std::uint32_t>(
@@ -834,6 +858,20 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     if (!_spectrum || _spectrum->config() != signature.spectrum) {
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
+    }
+    if (_spectrum->is_spectral() && _scene->cycles_svm &&
+        !_scene->cycles_svm->compilation.illuminants.empty()) {
+        _scene->spectrum_cache->ensure_illuminants(
+            _scene->cycles_svm->compilation.illuminants, _stream);
+    }
+    // Inspect the resolved plugin after cache selection, independently of
+    // which frontend (if any) supplied a spectrum option.
+    if (std::getenv("PSYCLES_SPECTRUM_AUDIT")) {
+        LUISA_INFO("PSYCLES_KERNEL_SPECTRUM={} lanes={} spectral={} wavelengths={} "
+                   "dispersion_supported={} volume_stack={} volumes={}",
+                   _spectrum->name(), _spectrum->dimension(), _spectrum->is_spectral(),
+                   _spectrum->has_wavelength_state(), _spectrum->supports_dispersion(),
+                   _scene->volume_metadata.stack_size, _scene->volume_metadata.has_volumes());
     }
     if (!_sampler || _sampler->config() != signature.sampler) {
         _sampler = SamplerRegistry::instance().create(

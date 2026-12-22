@@ -306,20 +306,26 @@ void append_cycles_named_uv_layers(
     }
 }
 
-void recompute_cycles_tangent_space(GeometryUpload &upload) {
-    compute_tangents(
-        upload,
-        UvView{
-            .vectors = {
-                upload.uv.data(),
-                upload.uv.size()},
-            .domain =
-                (upload.attribute_domains & geometry_uv_corner) != 0u
-                    ? attribute_domain_corner
-                    : attribute_domain_point,
-            .available = upload.default_uv_available},
-        upload.uv_tangents);
-    upload.attribute_domains |= geometry_uv_tangent_corner;
+void recompute_cycles_tangent_space(
+    GeometryUpload &upload, bool default_tangents_needed) {
+    if (default_tangents_needed) {
+        compute_tangents(
+            upload,
+            UvView{
+                .vectors = {
+                    upload.uv.data(),
+                    upload.uv.size()},
+                .domain =
+                    (upload.attribute_domains & geometry_uv_corner) != 0u
+                        ? attribute_domain_corner
+                        : attribute_domain_point,
+                .available = upload.default_uv_available},
+            upload.uv_tangents);
+        upload.attribute_domains |= geometry_uv_tangent_corner;
+    } else {
+        upload.uv_tangents.clear();
+        upload.attribute_domains &= ~geometry_uv_tangent_corner;
+    }
 
     for (const auto &layer : upload.uv_tangent_layers) {
         if (layer.uv_attribute_index >= upload.attributes.size() ||

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_microfacet.h"
+#include "cycles_svm_scattering.h"
 #include "cycles_svm_node_data.h"
 
 #include "cycles_svm_microfacet_fresnel.h"
@@ -300,13 +301,9 @@ struct MultiGgxEnergyAdjustment {
     return result;
 }
 
-[[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_reflection_energy(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
+[[nodiscard]] MultiGgxEnergyAdjustment reflection_energy_at(
+    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
     Expr<luisa::float3> average_fresnel) noexcept {
-    const auto mu = dot(incoming, normal);
-    const auto table_roughness =
-        sqrt(sqrt(microfacet.alpha_x * microfacet.alpha_y));
     const auto energy = table_detail::cycles_table_2d(
         kernel_globals, table_roughness, mu,
         UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
@@ -315,6 +312,38 @@ struct MultiGgxEnergyAdjustment {
         UInt{cycles45_tables::ggx_eavg_offset}, 32u);
     return multi_ggx_energy_adjustment(energy, average_energy,
                                       average_fresnel);
+}
+
+[[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_reflection_energy(
+    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
+    Expr<luisa::float3> average_fresnel) noexcept {
+    const auto mu = dot(incoming, normal);
+    const auto table_roughness =
+        sqrt(sqrt(microfacet.alpha_x * microfacet.alpha_y));
+    return reflection_energy_at(kernel_globals, mu, table_roughness, average_fresnel);
+}
+
+struct GlassDirectionalEnergy {
+    Float energy, z;
+    UInt average_offset;
+};
+
+[[nodiscard]] GlassDirectionalEnergy glass_directional_energy(
+    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
+    Expr<float> ior) noexcept {
+    Float lookup_ior = ior;
+    UInt energy_offset = cycles45_tables::ggx_glass_e_offset;
+    UInt average_offset = cycles45_tables::ggx_glass_eavg_offset;
+    $if (lookup_ior < 1.0f) {
+        lookup_ior = 1.0f / lookup_ior;
+        energy_offset = cycles45_tables::ggx_glass_inv_e_offset;
+        average_offset = cycles45_tables::ggx_glass_inv_eavg_offset;
+    };
+    const auto z = sqrt(abs((lookup_ior - 1.0f) / (lookup_ior + 1.0f)));
+    const auto energy = table_detail::cycles_table_3d(
+        kernel_globals, table_roughness, mu, z, energy_offset, 16u, 16u, 16u);
+    return {energy, z, average_offset};
 }
 
 void apply_multi_ggx_energy(ClosurePool &pool,
@@ -342,17 +371,8 @@ void preserve_multi_ggx_glass_energy(
     const auto mu = dot(incoming, normal);
     const auto table_roughness =
         sqrt(sqrt(microfacet.alpha_x * microfacet.alpha_y));
-    Float lookup_ior = microfacet.ior;
-    UInt energy_offset = cycles45_tables::ggx_glass_e_offset;
-    UInt average_offset = cycles45_tables::ggx_glass_eavg_offset;
-    $if (lookup_ior < 1.0f) {
-        lookup_ior = 1.0f / lookup_ior;
-        energy_offset = cycles45_tables::ggx_glass_inv_e_offset;
-        average_offset = cycles45_tables::ggx_glass_inv_eavg_offset;
-    };
-    const auto z = sqrt(abs((lookup_ior - 1.0f) / (lookup_ior + 1.0f)));
-    const auto energy = table_detail::cycles_table_3d(
-        kernel_globals, table_roughness, mu, z, energy_offset, 16u, 16u, 16u);
+    const auto [energy, z, average_offset] = glass_directional_energy(
+        kernel_globals, mu, table_roughness, microfacet.ior);
     const auto average_energy = table_detail::cycles_table_2d(
         kernel_globals, table_roughness, z, average_offset, 16u, 16u);
 
@@ -458,6 +478,21 @@ void preserve_multi_ggx_reflection_energy_known(
 }
 
 }// namespace
+
+Float scattering_glass_energy_scale(const KernelGlobals &kg, Float mu, Float roughness,
+                                    Float eta) noexcept {
+    // A bare dielectric has unit transmission tint, hence Fms = 1.
+    const auto energy = glass_directional_energy(kg, mu, roughness, eta).energy;
+    return 1.f + (1.f - energy) / energy;
+}
+
+Float3 scattering_conductor_energy_scale(const KernelGlobals &kg, Float mu, Float roughness,
+                                         Float3 n, Float3 k) noexcept {
+    const auto adjustment = reflection_energy_at(kg, mu, roughness, fresnel_conductor_fss(n, k));
+    // Cycles applies the two factors to the closure and BSDF separately.
+    // A spectral interface must defer both until n and k are evaluated.
+    return adjustment.energy_scale * adjustment.darkening;
+}
 
 Float3 rotate_around_axis(Expr<luisa::float3> point,
                           Expr<luisa::float3> axis,

@@ -65,6 +65,32 @@ inline constexpr std::uint32_t type_bssrdf_random_walk_skin = 34u;
 // Virtual SVM aggregate. Principled population expands it into physical
 // ShaderClosure entries and this value must never enter retained storage.
 inline constexpr std::uint32_t type_principled_virtual = 43u;
+// 44 is the Cycles closure sentinel.
+inline constexpr std::uint32_t type_measured = 45u;
+inline constexpr std::uint32_t type_scattering_dielectric = 46u;
+inline constexpr std::uint32_t type_scattering_thin_dielectric = 47u;
+inline constexpr std::uint32_t type_scattering_conductor = 48u;
+inline constexpr std::uint32_t type_scattering_coated_diffuse = 49u;
+inline constexpr std::uint32_t type_scattering_coated_conductor = 50u;
+inline constexpr std::uint32_t type_scattering_fiber = 51u;
+inline constexpr std::uint32_t type_scattering_diffuse_transmission = 52u;
+inline constexpr std::uint32_t type_scattering_subsurface = 53u;
+inline constexpr std::uint32_t type_scattering_fresnel_exit = 54u;
+
+inline constexpr std::uint64_t scattering_mask =
+    (std::uint64_t{1u} << (type_scattering_fresnel_exit+1u)) -
+    (std::uint64_t{1u} << type_scattering_dielectric);
+
+[[nodiscard]] inline luisa::compute::Bool
+is_scattering_glass(luisa::compute::UInt type) noexcept {
+  return (type == type_scattering_dielectric) | (type == type_scattering_thin_dielectric) |
+         (type == type_scattering_subsurface);
+}
+
+[[nodiscard]] inline luisa::compute::Bool
+is_scattering(luisa::compute::UInt type) noexcept {
+  return (type >= type_scattering_dielectric) & (type <= type_scattering_fresnel_exit);
+}
 
 inline constexpr std::uint32_t label_none = 0u;
 inline constexpr std::uint32_t label_transmit = 1u;
@@ -101,19 +127,21 @@ inline constexpr auto microfacet_singular_alpha_product = 2.0e-10f;
 // classification from an authoring node tag.
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf(luisa::compute::UInt type) noexcept {
-  return (type != type_none) & (type <= type_transparent);
+  return ((type != type_none) & (type <= type_transparent)) | (type == type_measured) | is_scattering(type);
 }
 
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf_diffuse(luisa::compute::UInt type) noexcept {
-  return (type >= type_diffuse) & (type <= type_translucent);
+  return ((type >= type_diffuse) & (type <= type_translucent)) |
+         (type == type_scattering_diffuse_transmission) | (type == type_scattering_fresnel_exit);
 }
 
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf_glossy(luisa::compute::UInt type) noexcept {
   return ((type >= type_microfacet_ggx) &
           (type <= type_hair_reflection)) |
-         (type == type_hair_chiang) | (type == type_hair_huang);
+         (type == type_hair_chiang) | (type == type_hair_huang) | (type == type_measured) |
+         (is_scattering(type) & !is_scattering_glass(type) & !is_bsdf_diffuse(type));
 }
 
 [[nodiscard]] inline luisa::compute::Bool
@@ -130,7 +158,7 @@ is_glass(luisa::compute::UInt type) noexcept {
 
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf_or_bssrdf(luisa::compute::UInt type) noexcept {
-  return (type != type_none) & (type <= type_bssrdf_random_walk_skin);
+  return ((type != type_none) & (type <= type_bssrdf_random_walk_skin)) | (type == type_measured) | is_scattering(type);
 }
 
 [[nodiscard]] inline luisa::compute::Bool

@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     auto ordered_hits_buffer =
         device.create_buffer<luisa::float4>(2u);
     auto volume_intervals_buffer =
-        device.create_buffer<luisa::float4>(2u);
+        device.create_buffer<luisa::float4>(3u);
 
     const std::array shadow_vertices{
         // Deliberately store the farther primitive first.
@@ -360,6 +360,11 @@ int main(int argc, char **argv) {
             psycles::luisa_backend::
                 VolumeShadowIntervalCursor
                     interval{0.25f};
+            psycles::luisa_backend::VolumeShadowHitHistory history;
+            history.observe(3u, 17u);
+            history.observe(3u, 42u);
+            const auto both = history.contains(3u, 17u) & history.contains(3u, 42u);
+            const auto other = !history.contains(4u, 42u) & !history.contains(3u, 41u);
             const auto first_query_minimum =
                 interval.advance(1.0f);
             output.write(
@@ -369,7 +374,7 @@ int main(int argc, char **argv) {
                     first_query_minimum,
                     interval
                         .shader_ray_length(),
-                    0.0f));
+                    select(0.0f, 1.0f, both)));
             const auto second_query_minimum =
                 interval.advance(8.5f);
             output.write(
@@ -379,7 +384,23 @@ int main(int argc, char **argv) {
                     second_query_minimum,
                     interval
                         .shader_ray_length(),
-                    0.0f));
+                    select(0.0f, 1.0f, other)));
+            // A near-plane query may alternate between three coplanar triangles,
+            // advancing one ULP per query. Only repeated identities are invalid.
+            history.observe(3u, 41u);
+            const auto repeated = history.contains(3u, 17u) &
+                                  history.contains(3u, 42u) &
+                                  history.contains(3u, 41u);
+            const auto adjacent = !history.contains(4u, 17u) &
+                                  !history.contains(3u, 18u);
+            history.observe(4u, 17u);
+            const auto placements = history.contains(3u, 17u) &
+                                    history.contains(4u, 17u) &
+                                    !history.contains(4u, 42u);
+            const auto third_query_minimum = interval.advance(second_query_minimum);
+            output.write(2u, make_float4(
+                interval.minimum(), third_query_minimum, interval.shader_ray_length(),
+                select(0.0f, 1.0f, repeated & adjacent & placements)));
         };
     auto volume_intervals_shader =
         device.compile(
@@ -390,7 +411,7 @@ int main(int argc, char **argv) {
     std::array<luisa::float4, 4u>
         neighboring_triangles{};
     std::array<luisa::float4, 2u> ordered_hits{};
-    std::array<luisa::float4, 2u>
+    std::array<luisa::float4, 3u>
         volume_intervals{};
     stream << shadow_vertices_buffer.copy_from(
                   luisa::span{shadow_vertices})
@@ -506,7 +527,7 @@ int main(int argc, char **argv) {
         }
     }
     const std::array committed{
-        1.0f, 8.5f};
+        1.0f, 8.5f, std::nextafter(8.5f, std::numeric_limits<float>::max())};
     for (auto index = std::size_t{0u};
          index < committed.size();
          ++index) {
@@ -522,7 +543,7 @@ int main(int argc, char **argv) {
             !equal_bits(
                 actual.y,
                 expected_query) ||
-            !equal_bits(actual.z, 0.0f)) {
+            !equal_bits(actual.z, 0.0f) || !equal_bits(actual.w, 1.0f)) {
             std::cerr
                 << "Cycles shadow volume interval "
                    "contract mismatch on "

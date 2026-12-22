@@ -236,11 +236,14 @@ struct MeshPointinessSource {
 enum class VolumeGridFormat : std::uint8_t {
     dense_float32 = 0u,
     nanovdb = 1u,
-    openvdb = 2u
+    openvdb = 2u,
+    // Continuous five-octave gradient noise with optional domain warping.
+    // The payload contains three float32 values (density, frequency, wispiness).
+    procedural_cloud = 3u
 };
 
-// Optional sparse or dense volumetric grid descriptor for NanoVDB/OpenVDB
-// buffers attached cleanly to meshes or scene-level volume containers.
+// Optional volumetric field attached to meshes or scene-level volumes.
+// A procedural field is evaluated directly in object space within its bounds.
 struct VolumeGridDesc {
     std::string name;
     VolumeGridFormat format{VolumeGridFormat::nanovdb};
@@ -340,6 +343,10 @@ struct TriangleMeshDesc {
     // When set, positions and triangles are the control cage, and only the
     // evaluated finite quads may be traced. Shared across snapshot copies.
     std::shared_ptr<const QuadRefinement> refinement;
+    // For vector-valued point normals, interpolate the authored vectors
+    // before normalization and orient Ng to the result at the hit. The
+    // ordinary Cycles path keeps its unit-direction convention.
+    bool authoritative_vertex_normals{};
 };
 
 // Cycles keeps legacy particle hair as an independent Geometry rather than
@@ -351,6 +358,15 @@ enum class CurveShape : std::uint8_t {
     ribbon,
     thick,
     thick_linear
+};
+
+// Normal profile across a camera-facing strip. The intersection remains
+// on the strip for all three modes. Cylindrical sweeps the normal through
+// a half turn as the transverse coordinate runs from -1 to 1.
+enum class CurveRibbonProfile : std::uint8_t {
+    standard,
+    flat,
+    cylindrical
 };
 
 enum class CurveBasis : std::uint8_t {
@@ -442,6 +458,7 @@ struct CurveGeometryDesc {
     // Oriented USD ribbons can interpolate normals between knots even
     // when position and radius are cubic.
     bool linear_normals{};
+    CurveRibbonProfile ribbon_profile{CurveRibbonProfile::standard};
 };
 
 struct MotionTransformKey {
@@ -576,7 +593,8 @@ struct CameraSensor {
 // sensor sample generates a ray, independently of aperture sampling.
 enum class CameraModelKind : std::uint8_t {
     standard,
-    classic_3de
+    classic_3de,
+    compound_lens
 };
 
 struct Classic3DECoefficients {
@@ -595,9 +613,12 @@ struct Classic3DECoefficients {
     }
 };
 
+struct CompoundLens;
+
 struct CameraModelDesc {
     CameraModelKind kind{CameraModelKind::standard};
     Classic3DECoefficients classic_3de{};
+    std::shared_ptr<const CompoundLens> compound_lens;
 
     [[nodiscard]] constexpr CameraModelKind effective_kind() const noexcept {
         if (kind == CameraModelKind::classic_3de && classic_3de.is_identity()) {
@@ -843,6 +864,12 @@ struct CyclesSceneCompatMeta {
 };
 using CyclesCompatMeta = CyclesSceneCompatMeta;
 
+// Closed volumes may overlap and accumulate on an object stack. An explicit
+// interface instead assigns a single medium to each outgoing ray, including
+// reflections. Its opposite side is vacuum. Geometry is oriented so the
+// assigned medium lies on the negative side of the geometric normal.
+enum class MediumBoundaryPolicy : std::uint8_t { closed_stack, outgoing_side };
+
 struct SceneSnapshot {
     std::uint64_t revision{};
     SceneCoordinateConvention coordinate_convention{};
@@ -882,6 +909,10 @@ struct SceneSnapshot {
     std::shared_ptr<const InstancedPartitionSet> partitioned_instances;
     // Optional Cycles-differential scene metadata omitted by USD / DCC builders.
     std::optional<CyclesSceneCompatMeta> cycles_compat;
+    // Immutable scattering data. Measured reflection, optical and diffusion
+    // tables share storage. Shader handles are validated against record kinds.
+    std::shared_ptr<const std::vector<float>> measured_brdf_tables;
+    MediumBoundaryPolicy medium_boundary_policy{MediumBoundaryPolicy::closed_stack};
 };
 
 [[nodiscard]] inline CyclesMaterialCompatMeta &ensure_cycles_compat(

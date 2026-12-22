@@ -80,6 +80,7 @@ struct PathKernelConfig {
     std::shared_ptr<LuisaSceneData> scene;
     CameraProjection camera_projection;
     contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
+    bool piecewise_filter{};
     bool project_secondary_footprint{};
     bool camera_depth_of_field{};
     std::uint32_t camera_aperture_blades{};
@@ -98,6 +99,10 @@ struct PathKernelConfig {
     bool path_trace_enabled{};
     bool diagnostic_aovs_enabled{};
     bool camera_depth_pass{};
+    bool camera_position_pass{};
+    [[nodiscard]] constexpr std::uint32_t diagnostic_stride() const noexcept {
+        return camera_position_pass ? 3u : 2u;
+    }
     // Host/JIT diagnostic policy. When false, no histogram operation or
     // device-side enable predicate is recorded. The base addresses a private
     // suffix of the existing diagnostic buffer and is independent of image

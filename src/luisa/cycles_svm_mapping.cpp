@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_internal.h"
+#include <psycles/luisa/illuminant_atlas.h>
 
 #include "surface_vector_mapping.h"
 
@@ -281,10 +282,36 @@ void node_mapping(Cursor &cursor, Stack &stack, bool use_derivatives,
 }
 
 void node_texture_mapping(Cursor &cursor, Stack &stack,
-                          bool use_derivatives) noexcept {
+                          bool use_derivatives, const ShaderData &sd) noexcept {
   const auto packed = cursor.word();
   const auto vector_offset = cursor.byte(packed, 0u);
   const auto result_offset = cursor.byte(packed, 1u);
+  // Snapshot the input before the affine output can reuse its stack slot.
+  const Float3 source = stack_load_float3(stack, vector_offset);
+  const auto record = [&] {
+    if (!stack.is_spectral() || !sd.spectral_active()) { return; }
+    const auto *tables = sd.spectrum->tables();
+    if (!tables || !tables->illuminants) { return; }
+    const auto &atlas = *tables->illuminants;
+    const auto evaluate = [&](Expr<std::uint32_t> slot) {
+      const UInt offset = (slot - 1u) * io::illuminants::entries;
+      const auto fit = atlas.fit(offset, source);
+      const auto &w = sd.wavelengths->lambdas;
+      luisa::vector<Float4> chunks;
+      for (std::uint32_t i = 0; i < w.chunk_count(); ++i) {
+        chunks.emplace_back(atlas.sample(offset, fit, w.chunk_at(i)));
+      }
+      stack.record_spectral_slot(
+          result_offset, SampledSpectrum::from_chunks(w.dim(), std::move(chunks)));
+    };
+    if (const auto word = try_const_uint(packed)) {
+      const auto slot = (*word >> 16u) & 255u;
+      if (slot) { evaluate(slot); }
+    } else {
+      const UInt slot = cursor.byte(packed, 2u);
+      $if (slot != 0u) { evaluate(slot); };
+    }
+  };
   const auto x0 = cursor.floating();
   const auto x1 = cursor.floating();
   const auto x2 = cursor.floating();
@@ -336,7 +363,7 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
     };
     if (use_derivatives) {
       const Dual3 out{
-          .val = apply_pt(stack_load_float3(stack, vector_offset)),
+          .val = apply_pt(source),
           .dx = apply_dir(
               stack_load_float3(stack, stack_offset_add(vector_offset, 3u))),
           .dy = apply_dir(
@@ -345,8 +372,9 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
     } else {
       stack_store_float3(
           stack, result_offset,
-          apply_pt(stack_load_float3(stack, vector_offset)));
+          apply_pt(source));
     }
+    record();
     return;
   }
 
@@ -356,7 +384,7 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
       make_float4(z0, z1, z2, z3));
   if (use_derivatives) {
     const Dual3 vector{
-        .val = stack_load_float3(stack, vector_offset),
+        .val = source,
         .dx = stack_load_float3(stack, stack_offset_add(vector_offset, 3u)),
         .dy = stack_load_float3(stack, stack_offset_add(vector_offset, 6u))};
     stack_store_dual3(stack, result_offset,
@@ -365,8 +393,9 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
     stack_store_float3(
         stack, result_offset,
         cycles_transform::point(
-            transform, stack_load_float3(stack, vector_offset)));
+            transform, source));
   }
+  record();
 }
 
 void node_min_max(Cursor &cursor, Stack &stack) noexcept {

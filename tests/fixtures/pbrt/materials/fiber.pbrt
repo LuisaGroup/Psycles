@@ -1,0 +1,59 @@
+# Single-segment straight fibers. Top row flat, bottom row cylinder.
+Film "rgb" "integer xresolution" 256 "integer yresolution" 128
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "path" "integer maxdepth" 6
+LookAt 0 0 -8  0 0 0  0 1 0
+Camera "perspective" "float fov" 28
+WorldBegin
+LightSource "infinite" "rgb L" [.2 .2 .2]
+LightSource "distant" "point3 from" [-.3 .25 -2] "point3 to" [0 0 0] "rgb L" [1 1 1]
+Texture "fiber_u" "float" "constant" "float value" .22
+AttributeBegin
+    Translate -2.7 .9 0
+    Material "hair" "rgb sigma_a" [.3 .3 .3]
+    Shape "curve" "string type" "flat" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate -.9 .9 0
+    Material "hair" "rgb reflectance" [.65 .35 .1]
+    Shape "curve" "string type" "flat" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate .9 .9 0
+    Material "hair" "float eumelanin" .4 "float pheomelanin" .2
+    Shape "curve" "string type" "flat" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate 2.7 .9 0
+    Material "hair" "texture beta_m" "fiber_u" "float beta_n" .1 "float alpha" 4
+    Shape "curve" "string type" "flat" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate -2.7 -.9 0
+    Material "hair" "rgb sigma_a" [.3 .3 .3]
+    Shape "curve" "string type" "cylinder" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate -.9 -.9 0
+    Material "hair" "rgb reflectance" [.65 .35 .1]
+    Shape "curve" "string type" "cylinder" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate .9 -.9 0
+    Material "hair" "float eumelanin" .4 "float pheomelanin" .2
+    Shape "curve" "string type" "cylinder" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd
+AttributeBegin
+    Translate 2.7 -.9 0
+    Material "hair" "texture beta_m" "fiber_u" "float beta_n" .1 "float alpha" 4
+    Shape "curve" "string type" "cylinder" "float width" 1.25
+        "point3 P" [0 -.8 0   0 -.26666667 0   0 .26666667 0   0 .8 0]
+AttributeEnd

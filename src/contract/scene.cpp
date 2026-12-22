@@ -1,4 +1,5 @@
 #include <psycles/contract/scene.h>
+#include <psycles/contract/compound_lens.h>
 
 #include <algorithm>
 #include <cmath>
@@ -446,6 +447,14 @@ struct SceneEdits {
                 "curve geometry '" + curves.name +
                     "' contains a non-finite key or negative radius");
         }
+        if (curves.ribbon_profile != CurveRibbonProfile::standard &&
+            (curves.shape != CurveShape::ribbon || curves.ray_facing_normals ||
+             !curves.orientation_normals.empty() ||
+             (curves.ribbon_profile != CurveRibbonProfile::flat &&
+              curves.ribbon_profile != CurveRibbonProfile::cylindrical))) {
+            diagnose(SceneDiagnosticCode::invalid_mesh,
+                     "conflicting or invalid ribbon profile in curve geometry '" + curves.name + "'");
+        }
         if (!curves.orientation_normals.empty() &&
             (curves.shape != CurveShape::ribbon ||
              curves.orientation_normals.size() != curves.keys.size() ||
@@ -596,6 +605,12 @@ struct SceneEdits {
             diagnose(
                 SceneDiagnosticCode::invalid_id,
                 "scene contains an invalid camera identifier");
+        }
+        if (camera.model.kind == CameraModelKind::compound_lens &&
+            (camera.projection != CameraProjection::perspective ||
+             !camera.model.compound_lens || !camera.model.compound_lens->valid())) {
+            diagnose(SceneDiagnosticCode::invalid_camera,
+                     "camera '" + camera.name + "' has an invalid lens prescription");
         }
         if (camera.near_clip <= 0.0f ||
             camera.far_clip <= camera.near_clip) {

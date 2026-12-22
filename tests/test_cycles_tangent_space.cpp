@@ -160,6 +160,9 @@ void test_uv_only_named_tangent_upload() {
         if (current_requested) {
             shaders.shader_attribute_ids_used = {{100u, 101u, 102u, 103u}};
         }
+        shaders.shader_node_types_used.resize(1u);
+        shaders.shader_node_types_used[0u][abi::NODE_NORMAL_MAP] = true;
+        shaders.shader_attribute_ids_in_request_order = shaders.shader_attribute_ids_used;
         const auto plan = build_scene_attribute_residency_plan(
             scene, shaders, {{material_id, 0u}});
         const auto &residency = plan.geometry(geometry_id);
@@ -183,14 +186,17 @@ void test_uv_only_named_tangent_upload() {
                     layer.tangent_attribute_index.has_value() == current_requested,
                 "tangent bindings selected a different UV or displacement basis");
 
-        recompute_cycles_tangent_space(upload);
+        recompute_cycles_tangent_space(upload, residency.default_tangents_needed);
+        require(!residency.default_tangents_needed && upload.uv_tangents.empty() &&
+                    upload.uv.size() == 3u,
+                "named frame unexpectedly allocated the primary frame or lost UVs");
         initialize_cycles_undisplaced_tangent_space(upload);
         const auto &original = upload.attributes.at(*layer.undisplaced_tangent_attribute_index);
         require(original.id == uv_undisplaced_tangent_attribute_id("normalUV") &&
                     original.domain == attribute_domain_corner && original.values.size() == 3u,
                 "original tangent has the wrong name, domain or size");
         upload.positions[1u].z = 1.f;
-        recompute_cycles_tangent_space(upload);
+        recompute_cycles_tangent_space(upload, residency.default_tangents_needed);
         for (std::size_t i = 0; i < 3u; ++i) {
             const auto before = original.values[i];
             require(near_equal(before.x, -1.f) && near_equal(before.y, 0.f) &&

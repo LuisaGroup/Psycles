@@ -454,7 +454,7 @@ MeshDisplacementSceneComponent::build(
                 // Cycles regenerates current MikkTSpace after positions and any
                 // affected normals change. ORIGINAL-base bindings remain on the
                 // immutable pre-displacement frames captured above.
-                recompute_cycles_tangent_space(upload);
+                recompute_cycles_tangent_space(upload, !upload.uv_tangents.empty());
                 result.displaced_geometry_indices.emplace_back(work.geometry_index);
             }
             batch.clear();

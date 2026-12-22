@@ -1,5 +1,6 @@
 #include "scene_geometry_upload.h"
 #include "../detail/indexed_quads.h"
+#include "../detail/persistent_mesh_budget.h"
 #include "../detail/triangle_self_aliases.h"
 #include "../detail/triangle_self_map.h"
 
@@ -204,16 +205,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 upload.uv.emplace_back(to_luisa(value));
             }
         }
-        if (geometry.uv_tangents.values.empty()) {
-            upload.uv_tangents.assign(
-                geometry.positions.size(), luisa::make_float4(0.0f));
-        } else {
-            upload.uv_tangents.reserve(geometry.uv_tangents.values.size());
-            for (const auto value : geometry.uv_tangents.values) {
-                upload.uv_tangents.emplace_back(luisa::make_float4(
-                    value.x, value.y, value.z, value.w));
-            }
-        }
+        // The shared Mikk generator overwrites the complete default corner
+        // stream below. Keep the authored input on the mesh for validation,
+        // without first making a redundant point-sized staging copy.
         if (geometry_attribute_residency.generated_needed) {
             if (geometry.generated.values.empty()) {
                 upload.generated.reserve(geometry.positions.size());
@@ -260,7 +254,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             upload, geometry, geometry_attribute_residency, diags);
         upload.triangles.reserve(geometry.triangles.size());
         upload.triangle_material_slots.reserve(geometry.triangles.size());
-        upload.triangle_random_per_island.reserve(geometry.triangles.size());
+        if (geometry_attribute_residency.random_per_island_needed) {
+            upload.triangle_random_per_island.reserve(geometry.triangles.size());
+        }
         upload.triangle_smooth.reserve(geometry.triangles.size());
         const bool has_ptex_face_id =
             geometry.triangle_ptex_face_id.size() == geometry.triangles.size() &&
@@ -290,10 +286,12 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 tri_idx < geometry.triangle_material_slots.size()
                     ? geometry.triangle_material_slots[tri_idx]
                     : 0u);
-            upload.triangle_random_per_island.emplace_back(
-                tri_idx < geometry.triangle_random_per_island.size()
-                    ? geometry.triangle_random_per_island[tri_idx]
-                    : 0.0f);
+            if (geometry_attribute_residency.random_per_island_needed) {
+                upload.triangle_random_per_island.emplace_back(
+                    tri_idx < geometry.triangle_random_per_island.size()
+                        ? geometry.triangle_random_per_island[tri_idx]
+                        : 0.0f);
+            }
             upload.triangle_smooth.emplace_back(
                 tri_idx < geometry.triangle_smooth.size() &&
                         geometry.triangle_smooth[tri_idx] != 0u
@@ -403,7 +401,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 upload.attribute_domains &= ~geometry_normal_corner;
             }
         }
-        recompute_cycles_tangent_space(upload);
+        recompute_cycles_tangent_space(
+            upload, geometry_attribute_residency.default_tangents_needed);
         initialize_cycles_undisplaced_tangent_space(upload);
     });
     for (auto &diags : mesh_diags) {
@@ -506,6 +505,29 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     }
     const bool defer_ooc_mesh_buffers =
         can_release_redundant_mesh_buffers && !has_any_shader_displacement;
+
+    // The immediate/retained source decision precedes the first device
+    // allocation. BLAS-only inputs use temporary batch buffers and are
+    // budgeted separately by the acceleration cache.
+    auto source_budget = PersistentMeshBudget::from_environment();
+    const auto charge_source = [&](const GeometryUpload &up, bool fallback) {
+        source_budget->charge(up.positions.size() * sizeof(luisa::float3));
+        source_budget->charge(up.cycles_intersection_positions.size() * sizeof(luisa::float3));
+        source_budget->charge(up.triangles.size() * sizeof(Triangle));
+        if (!fallback) {
+            source_budget->charge(up.triangle_material_slots.size() * sizeof(luisa::uint));
+            source_budget->charge(up.triangle_smooth.size() * sizeof(luisa::uint));
+        }
+    };
+    if (source_budget) {
+        for (std::size_t i = 0u; i < mesh_entries.size(); ++i) {
+            if (!defer_ooc_mesh_buffers || keep_bindless_geom_ids.contains(mesh_entries[i].id.value)) {
+                charge_source(state.uploads[i], false);
+            }
+        }
+        LUISA_INFO("PSYCLES_MESH_SOURCES deferred={} retained={} limit={}",
+                   defer_ooc_mesh_buffers, source_budget->used(), source_budget->limit());
+    }
 
     std::uint64_t queued_copy_bytes = 0u;
     constexpr std::uint64_t kMaxQueuedCopyBytes = 256ull * 1024ull * 1024ull;
@@ -689,6 +711,19 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         reset_upload_stream();
         trace_vram(data->device, "ooc_after_stream_reset", nullptr);
         if (defer_ooc_mesh_buffers) {
+            if (source_budget) {
+                // Check the complete fallback before enqueuing any copy. A
+                // failed archive must never silently force all BLAS sources
+                // back on device beyond the planned allocation.
+                for (std::size_t i = 0u; i < mesh_entries.size(); ++i) {
+                    const auto &entry = mesh_entries[i];
+                    if (!keep_bindless_geom_ids.contains(entry.id.value) &&
+                        !entry.geometry->refinement &&
+                        !ooc_cache->has_archive(state.geometry_indices.at(entry.id))) {
+                        charge_source(state.uploads[i], true);
+                    }
+                }
+            }
             std::uint64_t fallback_copy_bytes = 0u;
             for (std::size_t entry_idx = 0u; entry_idx < mesh_entries.size();
                  ++entry_idx) {

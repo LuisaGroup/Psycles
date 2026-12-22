@@ -16,14 +16,83 @@
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
 #include <psycles/luisa/cycles_color_nodes.h>
+
+#include <psycles/compiler/core_nodes.h>
+#include <psycles/contract/measured_brdf.h>
+#include <psycles/contract/optical_table.h>
+#include <psycles/contract/beam_diffusion.h>
+#include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/spectrum.h>
 
 #include <bit>
+#include <cstdlib>
+#include <set>
 
 namespace psycles::luisa_backend {
 using namespace detail;
 
 namespace detail {
+
+namespace {
+[[nodiscard]] bool check_measured_tables(const contract::SceneSnapshot &snapshot) {
+    namespace table = contract::measured_brdf;
+    namespace optical = contract::optical_table;
+    std::set<std::uint32_t> offsets, optics, beams;
+    if (snapshot.measured_brdf_tables) {
+        std::span<const float> values{*snapshot.measured_brdf_tables};
+        if (values.size() > UINT32_MAX - cycles45_tables::total_size) { return false; }
+        std::uint32_t offset = 0u;
+        while (!values.empty()) {
+            const auto count = values[table::length];
+            if (!(count >= 2.f && count <= float(table::max_table_size))) {
+                return false;
+            }
+            const auto n = static_cast<std::uint32_t>(count);
+            if (n > values.size()) { return false; }
+            if (values[optical::kind] == optical::tag) {
+                if (!optical::valid_table(values.first(n))) { return false; }
+                optics.insert(offset + 1u);
+            } else if (values[optical::kind] == contract::beam_diffusion::tag) {
+                if (!contract::beam_diffusion::valid_table(values.first(n))) { return false; }
+                beams.insert(offset + 1u);
+            } else {
+                if (!table::valid_table(values.first(n))) { return false; }
+                offsets.insert(offset);
+            }
+            offset += n;
+            values = values.subspan(n);
+        }
+    }
+    for (const auto &[id, material] : snapshot.materials) {
+        static_cast<void>(id);
+        for (const auto &node : material.shader.nodes()) {
+            if (node.type == compiler::node_type::scattering_bsdf) {
+                const auto model = node.properties.find("Model");
+                const auto *name = model == node.properties.end() ? nullptr :
+                    std::get_if<std::string>(&model->second.value);
+                const bool beam = name && *name == "SUBSURFACE";
+                if (const auto it = node.properties.find("DiffusionTable"); it != node.properties.end()) {
+                    const auto *handle = std::get_if<std::uint64_t>(&it->second.value);
+                    if (!handle || *handle > UINT32_MAX || (beam != (*handle != 0u)) ||
+                        (*handle && !beams.contains(static_cast<std::uint32_t>(*handle)))) { return false; }
+                } else if (beam) { return false; }
+                if (const auto it = node.properties.find("OpticalTable"); it != node.properties.end()) {
+                    const auto *handle = std::get_if<std::uint64_t>(&it->second.value);
+                    if (!handle || *handle > UINT32_MAX || (beam && *handle) ||
+                        (*handle && !optics.contains(static_cast<std::uint32_t>(*handle)))) { return false; }
+                }
+            }
+            if (node.type != compiler::node_type::measured_bsdf) { continue; }
+            const auto it = node.properties.find("TableOffset");
+            const auto *offset = it == node.properties.end()
+                ? nullptr : std::get_if<std::uint64_t>(&it->second.value);
+            if (!offset || *offset > UINT32_MAX ||
+                !offsets.contains(static_cast<std::uint32_t>(*offset))) { return false; }
+        }
+    }
+    return true;
+}
+} // namespace
 
 CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
@@ -33,6 +102,10 @@ CompiledSceneDataResult compile_scene_data(
     CompiledSceneDataResult result;
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
+        return result;
+    }
+    if (!check_measured_tables(snapshot)) {
+        diagnose(result.diagnostics, "Invalid optical, diffusion or measured BRDF table or shader offset.");
         return result;
     }
     if (!snapshot.active_camera) {
@@ -331,6 +404,9 @@ CompiledSceneDataResult compile_scene_data(
             light_pass_buffer_count);
         film_pixels = film.pixels;
         film_bytes = film.bytes();
+        if (initial_render.sample_limit) {
+            film_bytes += film_pixels * sizeof(luisa::float4);
+        }
         want_sppm_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
             [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
@@ -416,8 +492,11 @@ CompiledSceneDataResult compile_scene_data(
             snapshot.instances.size(), ~luisa::uint{0u});
     }
     if (data->volume_metadata.has_volumes()) {
+        // Opt-in diagnostics keep the first exhausted shadow ray, alongside
+        // the existing count. The default shader and storage remain unchanged.
+        const auto audit = std::getenv("PSYCLES_VOLUME_SHADOW_AUDIT") != nullptr;
         data->volume_shadow_guard_hits.emplace(
-            data->device.create_buffer<luisa::uint>(1u));
+            data->device.create_buffer<luisa::uint>(audit ? 18u : 1u));
     }
     data->volume_metadata.closure_allocation_budget =
         data->cycles_svm->compilation.max_closures;
@@ -445,8 +524,29 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
 
+      if (std::getenv("PSYCLES_SVM_BINDING_AUDIT")) {
+          const auto &runtime = *data->cycles_svm;
+          for (const auto &[id, shader_index] : runtime.material_shader_indices) {
+              const auto &meta = runtime.compilation.shader_metadata.at(shader_index);
+              LUISA_INFO("PSYCLES_SVM_MATERIAL id={} shader={} surface={} volume={} "
+                         "closures={} bump={} spatial={} transparent={}",
+                         id.value, shader_index, meta.has_surface, meta.has_volume,
+                         meta.surface_num_closures, meta.has_bump_from_surface || meta.has_bump_from_displacement,
+                         meta.has_surface_spatial_varying, meta.has_surface_transparent);
+          }
+          for (std::size_t i = 0u; i < runtime.image_bindings.size(); ++i) {
+              const auto &binding = runtime.image_bindings[i];
+              const auto &image = runtime.compilation.images[i];
+              LUISA_INFO("PSYCLES_SVM_IMAGE index={} id={} texture_slot={} sampler={}",
+                         i, image.resource_id, binding.texture_slot, binding.sampler);
+          }
+      }
       auto cycles_bsdf_values =
           make_cycles_bsdf_table_values(snapshot.shader_color_space);
+      if (snapshot.measured_brdf_tables) {
+          const auto &tables = *snapshot.measured_brdf_tables;
+          cycles_bsdf_values.insert(cycles_bsdf_values.end(), tables.begin(), tables.end());
+      }
       data->cycles_bsdf_table_buffer =
           data->device.create_buffer<float>(cycles_bsdf_values.size());
       auto cycles_color_values =
@@ -485,6 +585,12 @@ CompiledSceneDataResult compile_scene_data(
         state.attribute_residency.resident_device_bytes,
         state.attribute_residency.source_device_bytes);
 
+    if (std::getenv("PSYCLES_VRAM_TRACE")) {
+        const auto &r = state.attribute_residency;
+        LUISA_INFO("[VRAM] mesh attribute requests: triangles={} default_tangent_triangles={} "
+                   "random_per_island_triangles={}", r.triangles,
+                   r.default_tangent_triangles, r.random_per_island_triangles);
+    }
     const auto fixed_geometry_slots =
         (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
         geometry_bindless_stride;

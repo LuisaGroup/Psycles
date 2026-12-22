@@ -3,11 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_mapping_nodes.h"
+#include <psycles/compiler/ocio_node.h>
 
 #include "cycles_svm_compiler_internal.h"
 #include "cycles_svm_constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>
+
+#include <psycles/io/linear_light.h>
+#include <psycles/io/illuminant_lut.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -334,6 +338,70 @@ mapping_axis(std::string_view name) noexcept {
   return multiply(result, axis_transform);
 }
 
+// A resolved, unclamped colour transform, not a texture format conversion.
+// Reuse the affine SVM instruction so that backends, derivatives, and JIT
+// specialization agree. In particular no clamp follows this instruction.
+class OcioMatrixNode final : public GraphNode {
+  [[nodiscard]] const Mat4f *matrix() const noexcept {
+    const auto it = properties.find("Matrix");
+    if (it == properties.end() || it->second.type != contract::SocketType::transform) {
+      return nullptr;
+    }
+    const auto *m = std::get_if<Mat4f>(&it->second.value);
+    if (!m) { return nullptr; }
+    const auto &e = m->elements;
+    for (const float v : e) { if (!std::isfinite(v)) { return nullptr; } }
+    return e[3] == 0.f && e[7] == 0.f && e[11] == 0.f && e[15] == 1.f
+               ? m : nullptr;
+  }
+public:
+  [[nodiscard]] ShaderNodeType shader_node_type() const noexcept override {
+    return NODE_TEXTURE_MAPPING;
+  }
+  void constant_fold(const ConstantFolder &folder) override {
+    if (type == node_type::source_illuminant) { return; }
+    const auto *m = matrix();
+    if (!m) { return; }
+    auto *in = input("Color");
+    if (const auto c = float3_value(in)) {
+      folder.make_constant(io::evaluate_color_matrix(*m, *c));
+    } else if (*m == Mat4f{}) {
+      static_cast<void>(folder.try_bypass_or_make_constant(in, false));
+    }
+  }
+  void compile(SVMCompiler &compiler) override {
+    const auto *m = matrix();
+    std::uint8_t slot = 0u;
+    if (type == node_type::source_illuminant) {
+      const auto it = properties.find("Space");
+      const auto *value = it == properties.end() ? nullptr :
+          std::get_if<std::uint64_t>(&it->second.value);
+      if (!value || *value >= io::illuminants::profiles) {
+        compiler.fail("Invalid source illuminant colour space");
+        return;
+      }
+      const auto space = static_cast<io::LinearLightSpace>(*value);
+      m = &io::linear_light_matrix(space);
+      slot = compiler.illuminant_slot(space);
+    }
+    if (!m) {
+      compiler.fail("OCIO requires a finite affine RGB matrix");
+      return;
+    }
+    const auto &e = m->elements;
+    compiler.add_node(
+        this, NODE_TEXTURE_MAPPING,
+        SVMNodeTextureMapping{.vec_offset = compiler.input_stack("Color"),
+                              .out_offset = compiler.output("Color"),
+                              // Reserved byte 0 is a 1-based spectral slot.
+                              // Zero preserves the ordinary mapping opcode.
+                              ._pad = {slot, 0u},
+                              .tfm = make_transform(e[0], e[4], e[8], e[12],
+                                                    e[1], e[5], e[9], e[13],
+                                                    e[2], e[6], e[10], e[14])});
+  }
+};
+
 class MappingNode final : public GraphNode {
 public:
   [[nodiscard]] ShaderNodeType shader_node_type() const noexcept override {
@@ -466,6 +534,9 @@ bool TextureNode::equals(const GraphNode &other) const noexcept {
 }
 
 std::unique_ptr<GraphNode> make_mapping_graph_node(std::string_view type) {
+  if (type == node_type::ocio_matrix || type == node_type::source_illuminant) {
+    return std::make_unique<OcioMatrixNode>();
+  }
   if (type == node_type::mapping) {
     return std::make_unique<MappingNode>();
   }

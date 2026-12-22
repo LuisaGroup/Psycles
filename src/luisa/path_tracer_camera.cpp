@@ -1,4 +1,5 @@
 #include "path_tracer_camera.h"
+#include "compound_lens.h"
 
 #include <psycles/luisa/camera_sampling.h>
 #include <psycles/luisa/pixel_filter.h>
@@ -84,9 +85,12 @@ CameraRaySample construct_camera_ray(
     std::uint32_t aperture_blades,
     float aperture_rotation,
     const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model) noexcept {
-    const Float jitter_x = pixel_filter::sample(filter_table, sample.filter_sample.x);
-    const Float jitter_y = pixel_filter::sample(filter_table, sample.filter_sample.y);
+    contract::CameraModelKind model, bool piecewise_filter) noexcept {
+    // This is a host-side choice at DSL generation. Existing camera modes
+    // keep their original inverse-table lookup and Sobol dimensions.
+    const auto filter = piecewise_filter ? pixel_filter::sample_piecewise : pixel_filter::sample;
+    const Float jitter_x = filter(filter_table, sample.filter_sample.x);
+    const Float jitter_y = filter(filter_table, sample.filter_sample.y);
     Float3 origin = make_float3(0.0f);
     Float3 direction = make_float3(0.0f, 0.0f, 1.0f);
     Float dP = 0.0f, dD = 0.0f;
@@ -99,6 +103,11 @@ CameraRaySample construct_camera_ray(
         const auto raster = make_float3(
             cast<float>(full_x) + jitter_x,
             cast<float>(sample.cycles_y) + jitter_y, 0.0f);
+        if (model == contract::CameraModelKind::compound_lens) {
+            auto optical = optics::project(filter_table, parameters, raster.xy(),
+                                           sample.lens_time_sample.yz());
+            return {std::move(optical.ray), optical.dP, optical.dD, optical.weight};
+        }
         const auto Pcamera = cycles_transform::perspective(
             parameters.camera_raster_to_camera, raster);
         const auto t = parameters.camera_transform;

@@ -1,0 +1,628 @@
+#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/sampling/environment_portal.h>
+#include <psycles/sampling/pixel_filter.h>
+#include <psycles/sampling/gradient_cloud.h>
+#include <psycles/sampling/compound_lens_setup.h>
+#include "../src/frontend_pbrt/pbrt_import.h"
+
+#include "../src/frontend_pbrt/pbrt_measured.h"
+#include "reference/pbrt_measured_cpu.h"
+
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+
+namespace fs=std::filesystem;
+using psycles::Vec3f;
+using namespace psycles::frontend_pbrt;
+using namespace psycles::contract;
+namespace {
+
+void expect(bool pass,const std::string &msg) {
+    if (!pass) { throw std::runtime_error(msg); }
+}
+void expect_success(const PbrtLoadResult &r) {
+    if (!r.ok) {
+        for (const auto &msg:r.diagnostics) { std::cerr<<msg<<'\n'; }
+        throw std::runtime_error("front-end load failed");
+    }
+}
+
+void compound_lens(const fs::path &path) {
+    namespace lens=psycles::sampling::lens;
+    using Ops=lens::ScalarOps<float>;
+    PbrtSceneSession session;
+    const auto result=session.load_pbrt_file(path);
+    expect_success(result);
+    const auto &camera=session.snapshot().cameras.begin()->second;
+    expect(result.dependencies.size()==2,"lens file dependency");
+    expect(camera.model.kind==CameraModelKind::compound_lens &&
+           camera.model.compound_lens && camera.model.compound_lens->valid(),"calibrated optical model");
+    const auto &cal=*camera.model.compound_lens;
+    const auto &rear=cal.surfaces.front();
+    expect(cal.surfaces.size()==3 && rear.radius==0 && std::abs(rear.opening-.006f)<1.e-7f &&
+           std::abs(cal.film_diagonal-.035f)<1.e-7f && camera.focal_distance==40.f,
+           "prescription millimetres, diameter override and metre focus");
+    // Thick-lens maker equation for this synthetic singlet in air.
+    const float phi=.5f*(40.f-.5f*.005f/(1.5f*.05f*.05f));
+    expect(std::abs(cal.effective_focal_length-1.f/phi)<1.e-6f,"paraxial focal length");
+    const auto miss=lens::initial_ray<Ops>(0.f,0.f,.008f,0.f,rear.vertex_z);
+    const auto a=lens::transmit<Ops>(cal,miss);
+    expect(!a.valid && lens::sensor_weight<Ops>(miss.dz,rear.vertex_z,1.f,a.valid)==0.f,
+           "vignetted samples must count as zero");
+    const auto optical=lens::transmit<Ops>(cal,lens::initial_ray<Ops>(0.f,0.f,0.f,0.f,rear.vertex_z));
+    expect(optical.valid && std::abs(optical.dz-1.f)<1.e-6f && std::abs(optical.z-cal.surfaces.back().vertex_z)<1.e-6f,
+           "axial ray exits on object side");
+    // Uniform radiance through an on-axis rear stop has a closed-form
+    // sensor response: integral of cos^4(theta) dA / rear_z^2 over a disk.
+    const auto &p=cal.pupil[0u];
+    double sum=0.;
+    constexpr unsigned grid=256;
+    for (unsigned i=0;i<grid;++i) {
+        for (unsigned j=0;j<grid;++j) {
+            const auto q=lens::sample_pupil<Ops>(0.f,0.f,rear.opening,cal.pupil_scale,
+                (i+.5f)/grid,(j+.5f)/grid,p[0],p[1],p[2],p[3]);
+            expect(q.pdf>0.f,"sampled point without area-density support");
+            const auto ray=lens::initial_ray<Ops>(0.f,0.f,q.x,q.y,rear.vertex_z);
+            sum+=lens::sensor_weight<Ops>(ray.dz,rear.vertex_z,q.pdf,lens::transmit<Ops>(cal,ray).valid);
+        }
+    }
+    const float r2=rear.opening*rear.opening;
+    const double expected=std::numbers::pi*r2/(r2+rear.vertex_z*rear.vertex_z);
+    expect(std::abs(sum/(grid*grid)/expected-1.)<.012,"unit-radiance rear-stop integral");
+    bool invalid=false;
+    try { (void)lens::calibrate({{.05f,.005f,1.5f,.022f},{-.05f,0.f,1.f,.022f}},.035f,.01f,.01f); }
+    catch (const std::runtime_error &) { invalid=true; }
+    expect(invalid,"impossible focal setting must fail");
+}
+
+void nested(const fs::path &entry) {
+    PbrtSceneSession session;
+    expect(fs::current_path()!=entry.parent_path(),"nested include test needs foreign cwd");
+    auto parsed=session.load_pbrt_file(entry,{.parse_only=true});
+    expect_success(parsed);
+    expect(parsed.parsed && parsed.assets_ok && !parsed.built,"parse-only gate");
+    expect(parsed.dependencies.size()==6,"nested includes, imports and asset closure");
+    expect(parsed.stats.shapes==2 && parsed.stats.instance_uses==2,"shape and explicit instance count");
+    auto r=session.load_pbrt_file(entry);
+    expect_success(r);
+    expect(r.built && r.stats.placements==3 && r.stats.meshes==2,"object definition and import");
+    expect(r.stats.materials==3 && session.snapshot().world_shader && r.stats.lights==1 && r.stats.infinite_lights==1,"two bound materials, world shader and lights");
+    expect(r.settings.width==96 && r.settings.height==64 && r.settings.samples==8,"film settings");
+    const auto &s=session.snapshot();
+    const auto &a=s.instances.at(InstanceId{1}),&b=s.instances.at(InstanceId{2}),&c=s.instances.at(InstanceId{3});
+    expect(a.transform.elements[13]==.75f && b.transform.elements[13]==0.f,"Import state leakage");
+    expect(b.geometry==c.geometry && b.geometry!=a.geometry,"source mesh sharing");
+    expect(b.transform.elements[12]==-1 && c.transform.elements[12]==1,"nested world transforms");
+    const auto &mesh=s.geometries.at(b.geometry);
+    expect(mesh.triangles.size()==2 && mesh.uv.values.size()==4 && mesh.normals.values.size()==4,"PLY attributes");
+    expect(mesh.uv.values[2].x==1 && mesh.uv.values[2].y==1 && mesh.normals.values[2].z==-1,"UV orientation and normals");
+    expect(mesh.material_slots.front()!=s.geometries.at(a.geometry).material_slots.front(),"bound material slots");
+    const auto &cam=s.cameras.begin()->second;
+    expect(cam.transform.elements[14]==-4 && cam.transform.elements[10]==-1,"camera local +Z");
+    expect(std::abs(cam.field_of_view-42*std::numbers::pi_v<float>/180.f)<1e-5f,"vertical FOV");
+    auto missing=session.load_pbrt_file(entry.parent_path()/"missing-file.pbrt");
+    expect(!missing.ok && session.snapshot().instances.size()==3,"failed imports must preserve the committed scene");
+    expect(!fs::exists(entry.parent_path()/"do-not-create.exr"),"source film filename must not be written");
+}
+
+struct Scratch {
+    fs::path path=fs::temp_directory_path()/("psycles-pbrt-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Scratch(){expect(fs::create_directory(path),"create fixture directory");}
+    fs::path write(const char *name,const std::string &text) {
+        std::ofstream f(path/name,std::ios::binary);
+        f<<text;
+        expect(bool(f),"write temporary fixture");
+        return path/name;
+    }
+    ~Scratch(){
+        std::error_code ec;
+        for (const auto *name:{"grid.pbrt","data.pbrt","bad.pbrt","shape.pbrt","procedural.pbrt"}) { fs::remove(path/name,ec); }
+        fs::remove(path,ec);
+    }
+};
+
+void split_blocks() {
+    Scratch tmp;
+    const auto entry=tmp.write("shape.pbrt",R"(WorldBegin
+        MakeNamedMedium "glass" "string type" "homogeneous"
+            "rgb sigma_a" [.1 .1 .1] "rgb sigma_s" [0 0 0]
+        ObjectBegin "pane"
+            MediumInterface "glass" ""
+            Material "dielectric" "float uroughness" .02 "float vroughness" .1
+            Shape "trianglemesh"
+                "point3 P" [0 0 0  1 0 0  1 1 0  0 1 0  9 9 9]
+                "normal N" [0 0 1  0 0 1  0 0 1  0 0 1  1 0 0]
+                "vector3 S" [1 0 0  2 0 0  3 0 0  4 0 0  5 0 0]
+                "point2 uv" [0 0  1 0  1 1  0 1  4 5]
+                "integer indices" [0 1 2 0 2 3]
+                "integer faceIndices" [231 704]
+        ObjectEnd
+        AttributeBegin
+            Translate -1 0 2
+            ObjectInstance "pane"
+        AttributeEnd
+        AttributeBegin
+            Translate 2 0 3
+            ObjectInstance "pane"
+        AttributeEnd
+        AttributeBegin
+            ReverseOrientation
+            AreaLightSource "diffuse" "rgb L" [1 1 1]
+            Material "diffuse"
+            Shape "trianglemesh" "point3 P" [0 0 4  1 0 4  1 1 4  0 1 4]
+                "integer indices" [0 1 2 0 2 3]
+        AttributeEnd
+    )");
+    PbrtSceneSession whole, split;
+    const auto a=whole.load_pbrt_file(entry);
+    const auto b=split.load_pbrt_file(entry,{.mesh_block_triangles=1u});
+    expect_success(a); expect_success(b);
+    expect(a.stats.triangles==b.stats.triangles && b.stats.triangles==4 &&
+           a.stats.shapes==b.stats.shapes && b.stats.split_shapes==2u &&
+           a.stats.area_lights==b.stats.area_lights && b.stats.persistent_triangles==4u &&
+           b.stats.meshes==4u && b.stats.placements==6u && b.mesh_blocks.size()==4u,
+           "block split source and residency inventory");
+    const auto &base=whole.snapshot();
+    const auto &candidate=split.snapshot();
+    expect(candidate.medium_boundary_policy==MediumBoundaryPolicy::outgoing_side &&
+           SceneSnapshot{}.medium_boundary_policy==MediumBoundaryPolicy::closed_stack,
+           "explicit interface opt-in");
+    for (std::size_t k=0;k<b.mesh_blocks.size();++k) {
+        const auto &range=b.mesh_blocks[k];
+        const auto &m=base.geometries.at(GeometryId{range.shape});
+        const auto &part=candidate.geometries.at(GeometryId{range.geometry});
+        const auto f=range.first_triangle;
+        expect(f==k%2 && range.triangles==1 && part.triangles.size()==1 &&
+               part.material_slots==m.material_slots && part.normals.domain==m.normals.domain &&
+               part.uv.domain==m.uv.domain,"face order, binding and attribute domains");
+        auto material=part.material_slots.front();
+        expect(bool(candidate.materials.at(material).shader.root(ShaderDomain::volume))==(k<2),
+               "volume binding agrees with source");
+        for (std::size_t j=0;j<3;++j) {
+            const auto i=m.triangles[f][j],v=part.triangles[0][j];
+            expect(m.positions[i]==part.positions[v],"split position");
+            if (k<2) {
+                expect(m.normals.values[i]==part.normals.values[v] &&
+                       m.uv.values[i]==part.uv.values[v] &&
+                       m.uv_tangents.values[i]==part.uv_tangents.values[v] &&
+                       m.float3_attributes.at("surface_dpdu").values[i]==
+                           part.float3_attributes.at("surface_dpdu").values[v] &&
+                       m.float_attributes.at("pbrt:faceIndices").values[f]==
+                           part.float_attributes.at("pbrt:faceIndices").values[0],"point, face and tangent data");
+            } else {
+                expect(m.uv.values[3*f+j]==part.uv.values[j],"corner UV order");
+            }
+        }
+        if (k==1) { expect(part.positions.back()==Vec3f{9,9,9},"isolated source vertex"); }
+    }
+    for (std::uint64_t n=0;n<3u;++n) {
+        const auto &source=base.instances.at(InstanceId{1u+n});
+        for (std::uint64_t j=0;j<2u;++j) {
+            const auto &piece=candidate.instances.at(InstanceId{1u+n*2u+j});
+            expect(piece.transform==source.transform &&
+                   piece.geometry.value==(source.geometry.value-1u)*2u+1u+j,"block placement and transform");
+        }
+    }
+}
+
+void volume() {
+    Scratch tmp;
+    PbrtSceneSession session;
+    tmp.write("data.pbrt",R"(MakeNamedMedium "fog" "string type" "uniformgrid" "integer nx" 2 "float density" [0 1])");
+    auto entry=tmp.write("grid.pbrt",R"(WorldBegin
+        AttributeBegin
+           Translate 1 2 3
+           Include "data.pbrt"
+               "rgb sigma_s" [.2 .3 .4] "rgb sigma_a" [0 0 0]
+        AttributeEnd
+        MediumInterface "fog" ""
+        Material "interface"
+        Translate 2 2 3
+        Shape "sphere" "float radius" 2
+        )");
+    auto r=session.load_pbrt_file(entry,{.radial_segments=16});
+    expect_success(r);
+    const auto &s=session.snapshot();
+    const auto &g=s.geometries.begin()->second;
+    expect(g.volume_grids.size()==1 && g.volume_grids[0].name=="density","grid interface");
+    expect(r.stats.volume_grids==1 && r.stats.volume_instances==1 && r.stats.volume_payload_bytes==24 &&
+           r.stats.volume_instance_bytes==24,"dense volume planning inventory");
+    expect(g.volume_grids[0].payload.size()==24 && g.volume_grids[0].index_to_object.elements[12]==.25f,"cell bounds");
+    const auto &m=s.instances.begin()->second.transform;
+    expect(m.elements[12]==1 && m.elements[13]==2 && m.elements[14]==3,"medium and shape transform separation");
+    for (auto p:g.positions) {
+        const auto d=detail::operator-(detail::point(m,p),Vec3f{2,2,3});
+        expect(std::abs(detail::dot(d,d)-4.f)<1.e-4f,"medium changed world-space hull");
+    }
+    auto copies=tmp.write("shape.pbrt",R"(WorldBegin
+        Include "data.pbrt"
+        ObjectBegin "bubble"
+            MediumInterface "fog" ""
+            Material "interface"
+            Shape "sphere"
+        ObjectEnd
+        ObjectInstance "bubble"
+        Translate 0 3 0
+        ObjectInstance "bubble"
+        )");
+    auto instances=session.load_pbrt_file(copies,{.radial_segments=16});
+    expect_success(instances);
+    expect(instances.stats.volume_grids==1 && instances.stats.volume_instances==2 &&
+           instances.stats.volume_payload_bytes==24 && instances.stats.volume_instance_bytes==48,
+           "volume payload storage and instance estimates must remain distinct");
+}
+
+void procedural_field() {
+    namespace cloud=psycles::sampling::cloud;
+    Scratch tmp;
+    PbrtSceneSession session;
+    auto entry=tmp.write("procedural.pbrt",R"(WorldBegin
+        MakeNamedMedium "field" "string type" "cloud" "float density" 2
+            "float frequency" 5 "float wispiness" 1
+            "rgb sigma_a" [.01 .01 .01] "rgb sigma_s" [10 10 10]
+        MediumInterface "field" ""
+        Material "interface"
+        Translate .5 .5 .5
+        Shape "sphere"
+        )");
+    const auto r=session.load_pbrt_file(entry,{.radial_segments=16});
+    expect_success(r);
+    const auto &field=session.snapshot().geometries.begin()->second.volume_grids.at(0);
+    expect(r.stats.volume_grids==1 && r.stats.volume_instances==1 && r.stats.volume_payload_bytes==12 &&
+           r.stats.volume_instance_bytes==12,"procedural volume planning inventory");
+    expect(field.format==VolumeGridFormat::procedural_cloud && field.name=="density" &&
+           field.payload.size()==3*sizeof(float),"continuous field must not bake a grid");
+    const cloud::Host ops{};
+    expect(cloud::evaluate(ops,.2f,0.f,.3f,2.f,5.f,1.f)==1.f &&
+           cloud::evaluate(ops,.3f,1.f,.5f,2.f,5.f,1.f)==0.f,"altitude clamp");
+    expect(cloud::evaluate(ops,.2f,.25f,.3f,0.f,5.f,0.f)==.5f,"clear floor");
+}
+
+void reconstruction() {
+    using psycles::sampling::make_pixel_filter_table;
+    const auto table=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);
+    using psycles::sampling::sample_piecewise_filter;
+    using psycles::sampling::filter_cdf_begin;
+    expect(table[0]==48.f && sample_piecewise_filter(table,0.f)==-1.f &&
+           sample_piecewise_filter(table,1.f)==2.f,"Gaussian support or half-pixel shift");
+    double second=0.;
+    for (unsigned i=0;i<48;++i) {
+        const float lo=table[filter_cdf_begin+i],hi=table[filter_cdf_begin+i+1];
+        expect(lo<hi,"collapsed default Gaussian CDF interval");
+        const double a=sample_piecewise_filter(table,lo)-.5;
+        const double b=sample_piecewise_filter(table,hi)-.5;
+        expect(std::abs(a-(i/16.-1.5))<1.e-6 && std::abs(b-((i+1.)/16.-1.5))<1.e-6,
+               "piecewise sampling interpolated across a CDF boundary");
+        second+=(hi-lo)*(a*a+a*b+b*b)/3.;
+    }
+    // Independent midpoint integration of 48 constant 1/16-pixel bins.
+    // The support-edge subtraction is observable in the second moment.
+    double norm=0.,target=0.;
+    constexpr double dx=1./16.;
+    for (int i=-24;i<24;++i) {
+        const double p=(i+.5)*dx;
+        const double m=std::exp(-2*p*p)-std::exp(-4.5);
+        norm+=m;
+        target+=m*(p*p+dx*dx/12.);
+    }
+    expect(std::abs(second-target/norm)<1.e-7,"Gaussian sample variance");
+    const auto broad=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.75f);
+    expect(sample_piecewise_filter(broad,.25f)<sample_piecewise_filter(table,.25f) &&
+           sample_piecewise_filter(broad,1.f)==sample_piecewise_filter(table,1.f),
+           "filter radius and sigma conflated");
+    const auto legacy=make_pixel_filter_table(PixelFilter::truncated_gaussian,1.5f);
+    expect(legacy.front()==-.5f && legacy.back()==1.5f,"changed SMS reconstruction support");
+    Scratch tmp;
+    PbrtSceneSession session;
+    const auto read=[&](const char *directive) {
+        return session.load_pbrt_file(tmp.write("shape.pbrt",std::string{directive}+"\nWorldBegin\n"),
+                                      {.parse_only=true});
+    };
+    const auto defaults=read("");
+    expect_success(defaults);
+    expect(!defaults.settings.sample_limit,"implicit sample limit");
+    const auto capped=read(R"(Film "rgb" "float iso" 40 "float maxcomponentvalue" 20)");
+    expect_success(capped);
+    expect(capped.settings.sample_limit && capped.settings.sample_limit->max_component==20.f &&
+           std::abs(capped.settings.sample_limit->green.y-.71515077f)<1.e-6f,
+           "sensor max component must be resolved in exposed XYZ");
+    expect(!read(R"(Film "rgb" "float maxcomponentvalue" -2)").ok,
+           "negative sensor saturation");
+    const auto nikon=read(R"(Film "rgb" "string sensor" "nikon_d850" "float whitebalance" 5000 "float maxcomponentvalue" 10)");
+    expect_success(nikon);
+    const auto &n=nikon.settings;
+    expect(n.sensor=="nikon_d850" && n.white_balance==5000.f && !n.interpolated_calibration &&
+           n.detector && n.detector->sensitivity.size()==471 && n.sample_limit &&
+           std::abs(n.detector->to_rgb[0].x-3.572983265f)<1.e-6f,
+           "pinned measured channel lookup");
+    const Vec3f sensor{.1f,.23f,.05f};
+    const auto &m=n.detector->to_rgb;
+    const Vec3f rgb{detail::dot(m[0],sensor),detail::dot(m[1],sensor),detail::dot(m[2],sensor)};
+    expect(std::abs(detail::dot(n.sample_limit->red,rgb)-sensor.x)<1.e-6f &&
+           std::abs(detail::dot(n.sample_limit->green,rgb)-sensor.y)<1.e-6f &&
+           std::abs(detail::dot(n.sample_limit->blue,rgb)-sensor.z)<1.e-6f,
+           "recover the sensor response before applying saturation");
+    const auto canon=read(R"(Film "gbuffer" "string sensor" "canon_eos_100d" "float iso" 150)");
+    expect_success(canon);
+    expect(canon.settings.detector && canon.settings.white_balance==6500.f &&
+           canon.settings.exposure==1.5f && !canon.settings.interpolated_calibration &&
+           std::abs(canon.settings.detector->to_rgb[0].x-4.72185564f)<1.e-6f,
+           "physical sensor defaults to white balance at 6500K");
+    const auto custom_cie=read(R"(Film "rgb" "float whitebalance" 5000)");
+    expect_success(custom_cie);
+    expect(custom_cie.settings.detector && custom_cie.settings.detector->sensitivity.empty() &&
+           std::abs(custom_cie.settings.detector->to_rgb[0].x-3.133836508f)<1.e-6f,
+           "white balanced CIE keeps its sensitivity functions");
+    expect(!read(R"(Film "rgb" "string sensor" "missing-profile")").ok,"unknown sensor accepted");
+    expect(!read(R"(Film "rgb" "float whitebalance" 28000)").ok,"temperature extrapolation");
+
+    expect(defaults.settings.filter=="gaussian" && defaults.settings.filter_radius==1.5f &&
+           defaults.settings.filter_sigma==.5f,"default filter semantics");
+    const auto custom=read(R"(PixelFilter "gaussian" "float xradius" 1 "float yradius" 1 "float sigma" .35)");
+    expect_success(custom);
+    expect(custom.settings.filter_radius==1.f && custom.settings.filter_sigma==.35f,"custom sigma");
+    const auto box=read(R"(PixelFilter "box")");
+    expect_success(box);
+    expect(box.settings.filter_radius==.5f,"box support");
+    expect(!read(R"(PixelFilter "gaussian" "float xradius" 2)").ok,"unequal filter radii");
+    expect(!read(R"(PixelFilter "gaussian" "float sigma" 0)").ok,"nonpositive sigma");
+}
+
+void errors() {
+    Scratch tmp;
+    PbrtSceneSession session;
+    for (const char *body:{
+             R"(Shape "plymesh" "string filename" "absent.ply")",
+             R"(Include "bad.pbrt")",
+             R"(ObjectInstance "undefined")",
+             R"(NamedMaterial "undefined" Shape "disk")",
+             R"(Material "unknown" Shape "disk")",
+             R"(Material "diffuse" "float typo" .1 Shape "disk")",
+             R"(AttributeBegin Shape "disk")",
+             R"(Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 3])",
+             R"(Texture "t" "float" "scale" "texture tex" "t" Material "dielectric" "texture roughness" "t" Shape "disk")"}) {
+        auto f=tmp.write("bad.pbrt",std::string("WorldBegin\n")+body);
+        const auto r=session.load_pbrt_file(f);
+        expect(!r.ok && !r.diagnostics.empty(),std::string("missing error for ")+body);
+    }
+}
+
+void geometry() {
+    Scratch tmp;
+    PbrtSceneSession session;
+    auto f=tmp.write("shape.pbrt",R"(WorldBegin
+        AttributeBegin NamedMaterial "unused" AttributeEnd
+        AttributeBegin
+            ReverseOrientation
+            Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
+                "point2 uv" [0 0 1 0 0 1] "normal N" [0 0 1 0 0 1 0 0 1]
+        AttributeEnd
+        Material "hair"
+        Shape "curve" "string basis" "bezier" "string type" "cylinder"
+            "point3 P" [0 0 0 1 0 0 1 1 0 2 1 0] "float width0" .2 "float width1" .02
+    )");
+    auto r=session.load_pbrt_file(f);
+    expect_success(r);
+    const auto &mesh=session.snapshot().geometries.begin()->second;
+    expect(mesh.triangles.front()[1]==2 && mesh.normals.values.front().z==-1,"reverse winding and normals");
+    expect(r.stats.strands==1 && r.stats.spans==1 && r.stats.placements==2,"Bezier curve binding");
+}
+
+void shading_orientation() {
+    Scratch tmp;
+    PbrtSceneSession session;
+    auto f=tmp.write("orientation.pbrt",R"(WorldBegin
+        Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0]
+            "normal N" [0 0 -1 0 0 -1 0 0 -1]
+        ReverseOrientation
+        Shape "trianglemesh" "point3 P" [0 0 1 1 0 1 0 1 1]
+            "normal N" [0 0 -1 0 0 -1 0 0 -1]
+        Shape "trianglemesh" "point3 P" [0 0 2 1 0 2 0 1 2]
+    )");
+    expect_success(session.load_pbrt_file(f));
+    const auto &meshes=session.snapshot().geometries;
+    expect(meshes.size()==3u,"orientation shape count");
+    auto it=meshes.begin();
+    const auto &a=(it++)->second;
+    const auto &b=(it++)->second;
+    const auto &c=it->second;
+    expect(a.authoritative_vertex_normals && b.authoritative_vertex_normals &&
+           !c.authoritative_vertex_normals, "vertex normal interpolation policy");
+    expect(a.triangles[0][1]==2 && a.normals.values[0].z==-1.f &&
+           a.uv.values[1].y==1.f && a.uv.values[2].y==0.f,
+           "orient winding to vertex normals and preserve default corner UVs");
+    expect(b.triangles[0][1]==1 && b.normals.values[0].z==1.f &&
+           b.uv.values[1].y==0.f && b.uv.values[2].y==1.f,
+           "ReverseOrientation applied twice on opposing normals");
+    expect(c.triangles[0][1]==2 && c.normals.values.empty(),
+           "face-only winding no longer follows ReverseOrientation");
+}
+
+void subdivision() {
+    TriangleMeshDesc m;
+    m.positions={{0,0,0},{1,0,0},{0,1,0}};
+    m.triangles={{0,1,2}};
+    detail::loop_subdivide(m,1u);
+    expect(m.triangles.size()==4 && m.positions.size()==6,"Loop refinement size");
+    expect(std::abs(m.positions[0].x-.175f)<1.e-6f && std::abs(m.normals.values.at(0).z+.148750007f)<1.e-6f,"Loop boundary limit");
+    TriangleMeshDesc tet;
+    tet.positions={{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+    tet.triangles={{0,2,1},{0,1,3},{1,2,3},{0,3,2}};
+    detail::loop_subdivide(tet,1u);
+    expect(tet.triangles.size()==16 && tet.positions.size()==10,"Loop shared closed edges");
+    // Independent LoopSubdivide probe, pbrt-v4 b606ad9, level 1.
+    const auto n=tet.normals.values.at(0);
+    expect(std::abs(n.x-.018418087f)<1.e-6f &&
+           std::abs(n.y-.018418081f)<1.e-6f &&
+           std::abs(n.z-.018418077f)<1.e-6f,"Loop interior normal direction and magnitude");
+    TriangleMeshDesc open;
+    open.positions={{0,0,0},{2,0,0},{1,1,0},{0,1,1},{-1,1,0},{-2,0,0}};
+    open.triangles={{0,1,2},{0,2,3},{0,3,4},{0,4,5}};
+    detail::loop_subdivide(open,1u);
+    const auto edge=open.normals.values[0];
+    expect(std::abs(edge.x)<1.e-6f && std::abs(edge.y-.607314944f)<2.e-6f &&
+           std::abs(edge.z+1.40078068f)<2.e-6f,"Loop open fan normal");
+    TriangleMeshDesc fans;
+    fans.positions={{0,0,0},{1,0,0},{0,1,0},{-1,0,0},{0,-1,0}};
+    fans.triangles={{0,1,2},{0,3,4}};
+    expect(detail::loop_subdivide(fans,1)==1 && fans.triangles.size()==8,"separate disconnected vertex fans");
+}
+
+void displacement() {
+    TriangleMeshDesc m;
+    m.positions={{0,0,0},{1,0,0},{0,1,0},{1,1,0}};
+    m.uv.values={{0,0},{1,0},{0,1},{1,1}};
+    m.triangles={{0,1,2},{2,1,3}};
+    detail::Import job;
+    detail::Entity tex{"constant"};
+    tex.params.values["value"]={.type="float",.nums={.125f}};
+    job.textures.emplace("float:height",std::move(tex));
+    detail::displace(job,m,"height",1.1f);
+    expect(m.triangles.size()==4 && m.positions.size()==5,"longest edge split shared by adjacent faces");
+    expect(m.positions.back().z==.125f && m.uv.values.back().x==.5f && m.normals.values.back().z==1.f,
+           "displacement, UV interpolation and normal reconstruction");
+}
+
+void reflectance() {
+    Scratch tmp;
+    auto entry=tmp.write("shape.pbrt",R"(WorldBegin
+        Material "conductor" "rgb reflectance" [.4 .5 .6]
+        Shape "sphere"
+        Texture "board" "spectrum" "checkerboard" "integer dimension" 2
+        Material "conductor" "texture reflectance" "board"
+        Translate 3 0 0
+        Shape "sphere")");
+    PbrtSceneSession session;
+    expect_success(session.load_pbrt_file(entry,{.radial_segments=8}));
+}
+
+void measured() {
+    // Self-contained 2x2 tables. The conditional x densities are 2x and
+    // 2(1-x), so their warps and the resulting proposal are analytic.
+    struct Field {
+        std::string key;
+        std::vector<unsigned> shape;
+        std::vector<float> values;
+        unsigned type=10u;
+    };
+    const std::vector<Field> fields={
+        {"description",{1},{65},1u}, {"jacobian",{1},{1},1u},
+        {"phi_i",{1},{0}}, {"theta_i",{2},{0,1.571f}},
+        {"wavelengths",{3},{460,550,610}},
+        {"ndf",{2,2},{2,2,2,2}}, {"sigma",{2,2},{1,1,1,1}},
+        {"vndf",{1,2,2,2},{0,2,0,2,0,2,0,2}},
+        {"luminance",{1,2,2,2},{2,0,2,0,2,0,2,0}},
+        {"spectra",{1,2,3,2,2},{.2f,.2f,.2f,.2f,.4f,.4f,.4f,.4f,.8f,.8f,.8f,.8f,
+                                 .2f,.2f,.2f,.2f,.4f,.4f,.4f,.4f,.8f,.8f,.8f,.8f}}
+    };
+    const auto path=fs::temp_directory_path()/("psycles-brdf-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bsdf");
+    struct Cleanup { fs::path file; ~Cleanup(){std::error_code ec; fs::remove(file,ec);} } cleanup{path};
+    std::ofstream f(path,std::ios::binary);
+    auto emit=[&](std::uint64_t v,unsigned n){
+        for (unsigned i=0;i<n;++i) { f.put(static_cast<char>((v>>(8*i))&255u)); }
+    };
+    f.write("tensor_file",12); emit(1,2); emit(fields.size(),4);
+    std::size_t offset=18;
+    for (const auto &a:fields) { offset+=13+a.key.size()+a.shape.size()*8; }
+    for (const auto &a:fields) {
+        emit(a.key.size(),2); f<<a.key; emit(a.shape.size(),2); emit(a.type,1); emit(offset,8);
+        for (auto n:a.shape) { emit(n,8); }
+        offset+=(a.type==1 ? 1:4)*a.values.size();
+    }
+    for (const auto &a:fields) {
+        for (float v:a.values) {
+            if (a.type==1u) { emit(static_cast<unsigned>(v),1); }
+            else { emit(std::bit_cast<std::uint32_t>(v),4); }
+        }
+    }
+    f.close();
+    auto data=detail::read_measured(path);
+    expect(measured_brdf::valid_table(data),"valid measured table");
+    const auto old=data[measured_brdf::visible_width];
+    data[measured_brdf::visible_width]=0.f;
+    expect(!measured_brdf::valid_table(data),"reject invalid measured grid before upload");
+    data[measured_brdf::visible_width]=old;
+    Scratch tmp;
+    auto entry=tmp.write("shape.pbrt","WorldBegin\nMaterial \"measured\" \"string filename\" \""+
+                         path.generic_string()+"\"\nShape \"sphere\"\n");
+    PbrtSceneSession session;
+    expect_success(session.load_pbrt_file(entry,{.radial_segments=8}));
+    expect(session.snapshot().measured_brdf_tables && *session.snapshot().measured_brdf_tables==data,
+           "measured graph binds complete tensor");
+    psycles::tests::ScalarMeasured model({data},.4f);
+    auto near=[](float a,float b){return std::abs(a-b)<1.e-5f;};
+    for (int i=1;i<=64;++i) {
+        const float x=float(i)/65.f;
+        const auto d=model.draw({x,.6f});
+        const float u=1.f-std::sqrt(1.f-x),h=std::sqrt(u);
+        expect(near(u,d.parameter.x) && near(h,d.normal.x) && near(d.normal.y,.6f),"measured warp");
+        expect(near(d.density,4.f*(1.f-u)*h),"measured product density");
+        const auto a=model.sampled(d,{.25f,.5f},.5f,.8f);
+        const auto b=model.eval(d.normal,{.25f,.5f},.5f,.8f);
+        expect(near(a.pdf,b.pdf) && near(a.pdf,d.density/(4.f*.8f*19.739209f*h*.5f)),"measured Jacobian");
+        expect(near(b.r,.4f) && near(b.g,.2f) && near(b.b,.1f),"measured f times cosine");
+    }
+    fs::resize_file(path,offset-1);
+    bool rejected=false;
+    try { static_cast<void>(detail::read_measured(path)); }
+    catch (const std::runtime_error &) { rejected=true; }
+    expect(rejected,"truncated measured BRDF must fail");
+}
+
+void portals(const fs::path &entry) {
+    using psycles::sampling::environment_portal_visible;
+    const Vec3f o{.1f,.2f,-2.f};
+    expect(environment_portal_visible(o,Vec3f{0,0,1}),"normal portal ray");
+    expect(!environment_portal_visible(o,Vec3f{.5f,0,1}),"off-axis outside aperture");
+    expect(!environment_portal_visible(o,Vec3f{1,0,0}),"parallel ray");
+    expect(!environment_portal_visible(Vec3f{0,0,1},Vec3f{0,0,-1}),"wrong side");
+    expect(environment_portal_visible(Vec3f{0,0,-2},Vec3f{1,1,2}),"inclusive portal edge");
+    PbrtSceneSession session;
+    expect_success(session.load_pbrt_file(entry));
+    const auto &s=session.snapshot();
+    expect(s.world_shader && s.lights.size()==2,"two sampling portals");
+    unsigned masks=0;
+    for (const auto &node:s.materials.at(*s.world_shader).shader.nodes()) {
+        if (node.type=="psycles.environment.portal") { ++masks; }
+    }
+    expect(masks==2,"each environment closure has a separate support mask");
+}
+
+void direction() {
+    using detail::equal_area_coordinates;
+    const auto z=equal_area_coordinates({0,0,1});
+    const auto x=equal_area_coordinates({1,0,0});
+    const auto y=equal_area_coordinates({0,-1,0});
+    expect(z.x==.5f && z.y==.5f && x.x==1 && x.y==.5f && y.x==.5f && y.y==0,"equal-area axes");
+    auto uv=equal_area_coordinates(detail::unit({-3,1,-2}));
+    expect(uv.x<.2f && uv.y>.5f,"equal-area reflected octant");
+}
+} // namespace
+
+int main(int argc,char **argv) try {
+    expect(argc==2,"usage: psycles_frontend_pbrt_tests <entry.pbrt>");
+    nested(fs::absolute(argv[1]));
+    compound_lens(fs::absolute(argv[1]).parent_path().parent_path()/"realistic.pbrt");
+    geometry();
+    shading_orientation();
+    split_blocks();
+    volume();
+    procedural_field();
+    errors();
+    reconstruction();
+    subdivision();
+    displacement();
+    reflectance();
+    measured();
+    portals(fs::absolute(argv[1]).parent_path().parent_path()/"portals.pbrt");
+    direction();
+    std::cout<<"native PBRT-v4 contract checks passed\n";
+    return 0;
+} catch (const std::exception &e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

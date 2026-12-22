@@ -1,0 +1,18 @@
+# Camera in air and light at z=-3. The NEE segment leaves the diffuse
+# surface on its exterior side. The camera does not cross a medium boundary.
+Film "rgb" "integer xresolution" 32 "integer yresolution" 24
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 128
+Integrator "volpath" "integer maxdepth" 4
+LookAt 0 0 -1  0 0 0  0 1 0
+Camera "perspective" "float fov" 2
+WorldBegin
+MakeNamedMedium "absorber" "string type" "homogeneous"
+    "rgb sigma_a" [.5 .5 .5] "rgb sigma_s" [0 0 0]
+AttributeBegin
+    Material "diffuse" "rgb reflectance" [.75 .75 .75]
+    MediumInterface "" "absorber"
+    Shape "trianglemesh" "integer indices" [0 2 1 0 3 2]
+        "point3 P" [-1 -1 0  1 -1 0  1 1 0  -1 1 0]
+AttributeEnd
+LightSource "point" "point3 from" [0 0 -3] "rgb I" [25 25 25]

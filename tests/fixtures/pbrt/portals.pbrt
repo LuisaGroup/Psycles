@@ -1,0 +1,15 @@
+# Two disjoint gates. Only one can contribute to a camera ray.
+Film "rgb" "integer xresolution" 128 "integer yresolution" 80
+PixelFilter "box"
+Integrator "path" "integer maxdepth" 3
+Sampler "independent" "integer pixelsamples" 256
+LookAt 0 0 -3  0 0 0  0 1 0
+Camera "perspective" "float fov" 48
+WorldBegin
+LightSource "infinite" "rgb L" [1 .2 .1]
+    "point3 portal" [-1.4 -.5 0  -1.4 .8 0  -.3 .8 0  -.3 -.5 0]
+LightSource "infinite" "rgb L" [.1 .2 1]
+    "point3 portal" [.3 -.5 0  .3 .8 0  1.4 .8 0  1.4 -.5 0]
+Material "diffuse" "rgb reflectance" [.6 .6 .6]
+Shape "trianglemesh" "point3 P" [-3 -.8 -2  -3 -.8 0  3 -.8 0  3 -.8 -2]
+    "integer indices" [0 1 2  0 2 3]

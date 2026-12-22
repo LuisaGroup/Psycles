@@ -56,6 +56,9 @@ struct VolumeMajorantRootGpu {
     // Low Cycles shader identity. Stack entries may carry high surface
     // flags; production root lookup compares their masked identity.
     std::uint32_t shader{~std::uint32_t{0u}};
+    // Set only if the complete extinction and emission support is certified
+    // to lie inside this root. A mesh boundary alone is not such a proof.
+    std::uint32_t finite_support{};
 };
 
 // Contiguous roots belonging to one internal scene instance. A separate final
@@ -118,7 +121,8 @@ LUISA_STRUCT(
     scale,
     node,
     translation,
-    shader) {};
+    shader,
+    finite_support) {};
 LUISA_STRUCT(
     psycles::luisa_backend::VolumeMajorantRootRangeGpu,
     offset,

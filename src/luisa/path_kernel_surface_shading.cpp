@@ -126,6 +126,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .ray_direction_differential = sample.ray_dD,
                  .path_flags = sample.path_flags,
                  .portal_depth = sample.portal_depth,
+                 .diffusion_table = sample.pending_subsurface_hit.diffusion_table,
                  .sample_index = sample.sample_index,
                  .rng_hash = sample.rng_hash,
                  .rng_offset = sample.cycles_rng_offset,
@@ -357,7 +358,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                                            point.position).z;
                             if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
                                 if (config.diagnostic_aovs_enabled) {
-                                    invocation.diagnostic_aovs.atomic(invocation.pixel * 2u).w.fetch_add(depth);
+                                    invocation.diagnostic_aovs.atomic(invocation.pixel * config.diagnostic_stride()).w.fetch_add(depth);
                                 } else {
                                     invocation.diagnostic_aovs.atomic(invocation.pixel >> 2u)
                                         [invocation.pixel & 3u].fetch_add(depth);
@@ -368,6 +369,9 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                         };
                     }
                     sample.accumulate_normal_pass(aov.normal);
+                    if (config.camera_position_pass) {
+                        sample.accumulate_position_pass(point.position);
+                    }
                     if (config.diagnostic_aovs_enabled) {
                         sample.accumulate_diagnostic_aovs(
                             point.geometric_normal,

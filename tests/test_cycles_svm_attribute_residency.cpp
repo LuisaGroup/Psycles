@@ -12,10 +12,81 @@ namespace abi = psycles::compiler::cycles_svm;
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }
 }
+void check_primary_frames() {
+  constexpr MaterialId surface{91u}, tangent{14u}, override_mat{71u};
+  constexpr GeometryId id{5u};
+  SceneSnapshot snapshot;
+  auto &mesh = snapshot.geometries[id];
+  mesh.positions.resize(3u);
+  mesh.uv.values.resize(3u);
+  mesh.triangles = {{0u, 1u, 2u}};
+  mesh.triangle_material_slots = {0u};
+  mesh.material_slots = {surface};
+  mesh.float3_attributes["surface_dpdu"].values.resize(3u);
+  auto &instance = snapshot.instances[InstanceId{1u}];
+  instance.geometry = id;
+  abi::CompiledShaderTable table;
+  table.named_attributes = {{"st.tangent", 100u}, {"st0.undisplaced_tangent_sign", 101u},
+                            {"surface_dpdu", 102u}};
+  // Imported material IDs deliberately differ from the compiler's order.
+  std::map<MaterialId, std::uint32_t> shaders{
+      {surface, 2u}, {tangent, 0u}, {override_mat, 1u}};
+  table.shader_node_types_used.resize(3u);
+  table.shader_attribute_ids_used = {
+      {abi::ATTR_STD_UV_TANGENT_SIGN}, {abi::ATTR_STD_RANDOM_PER_ISLAND}, {102u}};
+  auto evaluate = [&] {
+    table.shader_attribute_ids_in_request_order = table.shader_attribute_ids_used;
+    return build_scene_attribute_residency_plan(snapshot, table, shaders).geometry(id);
+  };
+  auto frame = evaluate();
+  require(!frame.default_tangents_needed && !frame.random_per_island_needed &&
+              frame.contains(attribute_id("surface_dpdu")),
+          "explicit anisotropy attribute lost or incorrectly coupled to Mikk");
+  mesh.material_slots.push_back(tangent);
+  instance.material_overrides = {override_mat};
+  frame = evaluate();
+  require(frame.default_tangents_needed && frame.random_per_island_needed,
+          "unused slot or instance override was ignored");
+  mesh.material_slots.resize(1u);
+  instance.material_overrides.clear();
+  std::swap(shaders.at(surface), shaders.at(tangent));
+  for (const auto attr : {abi::ATTR_STD_UV_TANGENT, abi::ATTR_STD_UV_TANGENT_SIGN,
+                          abi::ATTR_STD_UV_TANGENT_UNDISPLACED,
+                          abi::ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED}) {
+    table.shader_attribute_ids_used[0] = {static_cast<std::uint64_t>(attr)};
+    require(evaluate().default_tangents_needed, "standard tangent request was lost");
+  }
+  for (const auto attr : {100u, 101u}) {
+    table.shader_attribute_ids_used[0] = {attr};
+    require(evaluate().default_tangents_needed, "st/st0 primary frame alias was lost");
+  }
+  mesh.uv_layers["st0"].values.resize(3u);
+  frame = evaluate();
+  require(!frame.default_tangents_needed &&
+              frame.contains(uv_undisplaced_tangent_attribute_id("st0")),
+          "named UV took the wrong frame");
+  table.shader_attribute_ids_used[0].clear();
+  frame = evaluate();
+  require(!frame.default_tangents_needed && !frame.random_per_island_needed,
+          "replaced shader kept dead streams");
+  for (const auto node : {abi::NODE_OSL_SCRIPT, abi::NODE_ATTR, abi::NODE_NORMAL_MAP}) {
+    table.shader_node_types_used[0][node] = true;
+    frame = evaluate();
+    require(frame.default_tangents_needed && frame.random_per_island_needed,
+            "unresolved shader reads must retain both streams");
+    table.shader_node_types_used[0][node] = false;
+  }
+  table.shader_attribute_ids_used[0] = {4096u};
+  require(evaluate().default_tangents_needed, "unbound named ID must be conservative");
+  table.shader_attribute_ids_used[0].clear();
+  table.shader_node_types_used.clear();
+  require(evaluate().default_tangents_needed, "missing shader metadata must be conservative");
+}
 } // namespace
 
 int main() {
   try {
+    check_primary_frames();
     // Inputs at the native compiler/geometry boundary, not an expected SVM
     // stream or a material evaluator. Native compiler request collection and
     // map packing have their separate original-Cycles oracle regressions.

@@ -262,9 +262,10 @@ bind_path_program(Program &program,
     tiled.volume_guiding_denoised =
         base.volume_guiding_denoised.subview(vg_den_off, vg_den_cnt);
   }
-  if (base.diagnostic_aovs.size() >= (px_off + px_cnt) * 2u) {
+  const auto stride = base.diagnostic_aovs.size() == base.combined.size() * 3u ? 3u : 2u;
+  if (base.diagnostic_aovs.size() >= (px_off + px_cnt) * stride) {
     tiled.diagnostic_aovs =
-        base.diagnostic_aovs.subview(px_off * 2u, px_cnt * 2u);
+        base.diagnostic_aovs.subview(px_off * stride, px_cnt * stride);
   }
   tiled.sample_first = tile.sample_first;
   tiled.samples = tile.sample_count;

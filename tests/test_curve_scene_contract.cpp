@@ -84,6 +84,18 @@ void test_curve_transaction_validation_is_atomic() {
     expect(!scene.apply(invalid_spans).committed,
            "incomplete independent Bezier span was accepted");
 
+    for (const auto shape : {CurveShape::thick, CurveShape::ribbon}) {
+        auto conflict = valid_curve();
+        conflict.shape = shape;
+        conflict.ray_facing_normals = shape == CurveShape::ribbon;
+        conflict.ribbon_profile = CurveRibbonProfile::cylindrical;
+        SceneDelta bad_profile{.base_revision = 1u, .commands = {}};
+        bad_profile.commands.emplace_back(UpsertCurveGeometry{
+            .id = GeometryId{6u}, .value = std::move(conflict)});
+        expect(!scene.apply(bad_profile).committed,
+               "incompatible cylinder shading mode was accepted");
+    }
+
     auto missing_default = valid_curve();
     missing_default.name = "Missing Default UV Hair";
     missing_default.default_uv_layer = "AbsentUV";

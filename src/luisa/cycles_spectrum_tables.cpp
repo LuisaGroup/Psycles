@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <process.h>
@@ -480,7 +481,8 @@ void try_save_cached(const std::filesystem::path &path, std::uint64_t cs_hash,
   return (exp_ratio * denom_peak) / std::max(l5 * denom, 1.0e-30);
 }
 
-void fill_xyz3_tables(SpectralTablesHost &tables) noexcept {
+void fill_xyz3_tables(SpectralTablesHost &tables,
+                      bool measured_detector = false) noexcept {
   // Exact normalized CIE 1931 2-deg PDFs reconstructed from cie_illuminant
   // (.xyz stores CMF / Y_int) using the same trapezoidal rule on [360..830] nm.
   constexpr std::size_t n_cie = spectral_cie_sample_count;
@@ -575,9 +577,12 @@ void fill_xyz3_tables(SpectralTablesHost &tables) noexcept {
   }
 
   // 3. Raw xyz3 -> working RGB matrix = M_spec * diag(I_X/I_Y, 1, I_Z/I_Y).
-  const double inv_iy = 1.0 / std::max(integrals[1u], 1.0e-30);
+  // A measured detector has already been scaled relative to the fixed CIE-Y
+  // integral, so dividing by its green-channel integral would change exposure.
+  const double inv_iy = measured_detector ? 1.0 : 1.0 / std::max(integrals[1u], 1.0e-30);
   tables.xyz3_integral_ratio = luisa::make_float3(
-      static_cast<float>(integrals[0u] * inv_iy), 1.0f,
+      static_cast<float>(integrals[0u] * inv_iy),
+      measured_detector ? static_cast<float>(integrals[1u]) : 1.0f,
       static_cast<float>(integrals[2u] * inv_iy));
   tables.xyz3_to_r = tables.spec_xyz_to_r * tables.xyz3_integral_ratio;
   tables.xyz3_to_g = tables.spec_xyz_to_g * tables.xyz3_integral_ratio;
@@ -771,6 +776,48 @@ void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept {
     return;
   }
   fill_xyz3_tables(tables);
+}
+
+SpectralTablesHost build_xyz3_detector_host(
+    const SpectralTablesHost &base, const contract::SpectralDetector &detector) {
+  // This small set of channel functions feeds only the three proposal CDFs,
+  // collapse weights and radiance transform. Never upload it as the base
+  // illuminant, blackbody normalization or RGB-to-spectrum reconstruction.
+  SpectralTablesHost variant;
+  variant.cie_illuminant = base.cie_illuminant;
+  const bool measured = !detector.sensitivity.empty();
+  if (variant.cie_illuminant.size() != spectral_cie_sample_count ||
+      (measured && detector.sensitivity.size() != spectral_cie_sample_count)) {
+    throw std::invalid_argument("invalid spectral detector wavelength range");
+  }
+  const auto finite = [](Vec3f v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  };
+  if (measured) {
+    bool red = false, green = false, blue = false;
+    for (std::size_t i = 0u; i < spectral_cie_sample_count; ++i) {
+      const auto v = detector.sensitivity[i];
+      if (!finite(v) || v.x < 0.f || v.y < 0.f || v.z < 0.f) {
+        throw std::invalid_argument("negative or non-finite detector sensitivity");
+      }
+      red |= v.x > 0.f; green |= v.y > 0.f; blue |= v.z > 0.f;
+      auto &s = variant.cie_illuminant[i];
+      s = luisa::make_float4(v.x, v.y, v.z, s.w);
+    }
+    if (!red || !green || !blue) {
+      throw std::invalid_argument("empty detector channel");
+    }
+  }
+  const auto row = [&](Vec3f v) {
+    if (!finite(v)) { throw std::invalid_argument("invalid detector calibration"); }
+    return luisa::make_float3(v.x, v.y, v.z);
+  };
+  variant.spec_xyz_to_r = row(detector.to_rgb[0]);
+  variant.spec_xyz_to_g = row(detector.to_rgb[1]);
+  variant.spec_xyz_to_b = row(detector.to_rgb[2]);
+  variant.rgb_to_y = base.rgb_to_y;
+  fill_xyz3_tables(variant, measured);
+  return variant;
 }
 
 SpectralTablesHost build_spectral_tables_host(

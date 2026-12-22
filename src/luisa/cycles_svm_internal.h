@@ -433,7 +433,7 @@ void node_tex_sky(Cursor &cursor, Stack &stack,
 void node_mapping(Cursor &cursor, Stack &stack, bool use_derivatives,
                   MappingStaticOptions options = {}) noexcept;
 void node_texture_mapping(Cursor &cursor, Stack &stack,
-                          bool use_derivatives) noexcept;
+                          bool use_derivatives, const ShaderData &sd) noexcept;
 void node_min_max(Cursor &cursor, Stack &stack) noexcept;
 void node_vector_math(Cursor &cursor, Stack &stack, bool use_derivatives,
                       std::uint64_t type_mask = ~0ull) noexcept;
@@ -820,6 +820,10 @@ public:
   [[nodiscard]] luisa::compute::Int object_normal_offset(
       luisa::compute::Expr<std::uint32_t> object) const noexcept override {
     return _inner.object_normal_offset(object);
+  }
+  [[nodiscard]] std::optional<luisa::compute::UInt> normal_vector_code(
+      luisa::compute::Expr<std::uint32_t> object) const noexcept override {
+    return _inner.normal_vector_code(object);
   }
   [[nodiscard]] luisa::compute::UInt object_num_geom_steps(
       luisa::compute::Expr<std::uint32_t> object) const noexcept override {

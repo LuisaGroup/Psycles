@@ -42,6 +42,7 @@ VolumeMajorantOverlapTraversal::_find_root(
         make_float3(0.0f);
     result.root.shader =
         invalid_volume_identity;
+    result.root.finite_support = 0u;
     result.found = false;
 
     if (_node_count == 0u ||

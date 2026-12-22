@@ -70,7 +70,9 @@ struct SpectralTablesHost {
   luisa::float3 xyz3_to_b{};
 };
 
+struct IlluminantAtlas;
 struct SpectralTablesGpu {
+  std::shared_ptr<const IlluminantAtlas> illuminants;
   luisa::compute::Buffer<luisa::float4> cie_illuminant_buffer;
   luisa::compute::Buffer<luisa::float4> rgb2spec_buffer;
   luisa::compute::Buffer<float> blackbody_norm_buffer;
@@ -91,6 +93,11 @@ struct SpectralTablesGpu {
     const contract::ShaderColorSpace &color_space);
 
 void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept;
+
+// Only the sampling PDFs, collapse weights and detector-to-working-space
+// matrix vary. The RGB reconstruction table and physical illuminant stay fixed.
+[[nodiscard]] SpectralTablesHost build_xyz3_detector_host(
+    const SpectralTablesHost &base, const contract::SpectralDetector &detector);
 
 [[nodiscard]] SpectralTablesHost build_spectral_tables_host(
     const contract::ShaderColorSpace &color_space);

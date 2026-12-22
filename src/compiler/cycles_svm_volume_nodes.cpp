@@ -6,6 +6,7 @@
 #include "cycles_svm_compiler_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/cycles_svm_volume_emission.h>
 
 #include <optional>
 #include <string>
@@ -219,19 +220,38 @@ public:
                         contract::SocketType::vector)) {
       return;
     }
+    const auto model = string_property(this, "EmissionModel").value_or("COEFFICIENTS");
+    const bool thermal = model == "PEAK_BLACKBODY";
+    if (!thermal && model != "COEFFICIENTS") {
+      compiler.fail("Unknown volume emission model");
+      return;
+    }
+    if (thermal) {
+      const auto coeffs = literal<Vec3f>(input("EmissionCoefficients"),
+                                         contract::SocketType::vector);
+      if (!coeffs || coeffs->x != 0.f || coeffs->y != 0.f || coeffs->z != 0.f) {
+        compiler.fail("Thermal volume emission requires zero explicit emission coefficients");
+        return;
+      }
+    }
+    const auto tag = thermal ? volume_emission::peak_blackbody
+                             : volume_emission::coefficients;
     compiler.add_node(
         this, NODE_VOLUME_COEFFICIENTS,
         SVMNodeVolumeCoefficients{
             .closure_type = *phase,
             .absorption_coeffs =
                 compiler.input_float3("AbsorptionCoefficients"),
-            .emission_coeffs = compiler.input_float3("EmissionCoefficients"),
+            .emission_coeffs = thermal
+                ? SVMInputFloat3{compiler.input_float("EmissionTemperature"),
+                                 compiler.input_float("EmissionScale"), SVMInputFloat{0u}}
+                : compiler.input_float3("EmissionCoefficients"),
             .param1 = param1.empty() ? SVMInputFloat{0u}
                                      : compiler.input_float(param1),
             .param_extra = param2.empty() ? SVMInputFloat{0u}
                                           : compiler.input_float(param2),
             .mix_weight_offset = compiler.closure_mix_weight_offset(),
-            ._pad = {0u, 0u, 0u}});
+            ._pad = {tag, 0u, 0u}});
   }
 };
 

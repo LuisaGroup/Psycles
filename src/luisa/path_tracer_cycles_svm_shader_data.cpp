@@ -84,6 +84,12 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
     sd_detail::object_dir_transform(sd.dPdu, transforms, sd, false);
     sd_detail::object_dir_transform(sd.dPdv, transforms, sd, false);
   };
+  // A centroid decision alone is insufficient for varying normals and
+  // nonuniform scales. Test the interpolated shading normal in world space
+  // before the common incoming-ray backface adjustment.
+  if (const auto code = kg.normal_vector_code(sd.object)) {
+    sd.Ng = select(sd.Ng, -sd.Ng, (*code != 0u) & (dot(sd.Ng,sd.N) < 0.f));
+  }
 }
 
 } // namespace psycles::luisa_backend::detail

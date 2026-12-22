@@ -1,0 +1,53 @@
+# Closed, flat geometry avoids curved-shape tessellation differences.
+Film "rgb" "integer xresolution" 256 "integer yresolution" 128
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 64
+Integrator "volpath" "integer maxdepth" 8
+LookAt 0 0 -8  0 0 0  0 1 0
+Camera "perspective" "float fov" 28
+WorldBegin
+LightSource "infinite" "rgb L" [.1 .1 .1]
+LightSource "point" "point3 from" [0 1.2 -3] "rgb I" [15 15 15]
+AttributeBegin
+    Translate -2.7 .9 0
+    Material "subsurface" "float scale" 2
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -.9 .9 0
+    Material "subsurface" "string name" "Marble" "float scale" 2
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate .9 .9 0
+    Material "subsurface" "rgb sigma_a" [.2 .2 .2] "rgb sigma_s" [8 8 8]
+        "float g" .6 "float eta" 1.5 "float roughness" .04
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 2.7 .9 0
+    Material "subsurface" "rgb reflectance" [.6 .6 .6] "rgb mfp" [.06 .06 .06]
+        "float eta" 1.33 "float roughness" .01
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -2.7 -.9 0
+    Material "diffuse" "rgb reflectance" [.5 .5 .5]
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate -.9 -.9 0
+    Material "subsurface" "string name" "Skin1" "float scale" 3
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate .9 -.9 0
+    Material "subsurface" "rgb sigma_a" [.03 .1 .3] "rgb sigma_s" [9 9 9]
+        "float g" -.3 "float eta" 1.4 "float uroughness" .02 "float vroughness" .15
+    Include "box.pbrt"
+AttributeEnd
+AttributeBegin
+    Translate 2.7 -.9 0
+    Material "interface"
+    Include "box.pbrt"
+AttributeEnd

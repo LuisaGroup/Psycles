@@ -7,6 +7,8 @@
 #include "cycles_svm_hair.h"
 #include "cycles_svm_internal.h"
 #include "cycles_svm_microfacet.h"
+#include "cycles_svm_measured.h"
+#include "cycles_svm_scattering.h"
 #include "cycles_svm_principled.h"
 #include "cycles_svm_principled_hair.h"
 #include "cycles_svm_ray_portal.h"
@@ -742,6 +744,23 @@ void ClosurePool::set_velvet_param(Expr<std::uint32_t> index,
                                    const VelvetParam &param) noexcept {
   store_float(index, layout::VelvetBsdf_sigma, param.sigma);
   store_float(index, layout::VelvetBsdf_invsigma2, param.invsigma2);
+}
+
+// The common header occupies the first two uint4 words. The relative
+// measured-table offset fits in both full and compact closure slots.
+static constexpr auto measured_table_word = 32u;
+static_assert(cycles_closure::type_measured == CLOSURE_BSDF_MEASURED_ID);
+
+void ClosurePool::set_measured(Expr<std::uint32_t> index, Expr<std::uint32_t> offset,
+                               Expr<luisa::float3> tangent) noexcept {
+  store_word(index, measured_table_word, offset);
+  store_float3(index, measured_table_word + 4u, tangent);
+}
+
+MeasuredClosure ClosurePool::measured(Expr<std::uint32_t> index) const noexcept {
+  return {.common = common(index),
+          .table_offset = load_word(index, measured_table_word),
+          .tangent = load_float3(index, measured_table_word + 4u)};
 }
 
 void ClosurePool::set_toon_param(Expr<std::uint32_t> index,
@@ -1586,6 +1605,10 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     });
   };
 
+  const auto emit_scattering = [&](Expr<std::uint32_t> type) noexcept {
+    node_scattering(cursor, stack, type, closure_weight, mix_weight, shader_data);
+  };
+
   const auto emit_static_bsdf = [&](std::uint32_t ct) noexcept {
     switch (static_cast<ClosureType>(ct)) {
       case CLOSURE_BSDF_PRINCIPLED_ID:
@@ -1631,6 +1654,20 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
       case CLOSURE_BSDF_SHEEN_ID:
         node_sheen(kernel_globals, cursor, stack, ct, closure_weight,
                    mix_weight, shader_data);
+        return;
+      case CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID:
+      case CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID:
+      case CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID:
+      case CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID:
+      case CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID:
+      case CLOSURE_BSDF_SCATTERING_FIBER_ID:
+      case CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID:
+      case CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID:
+        emit_scattering(ct);
+        return;
+      case CLOSURE_BSDF_MEASURED_ID:
+        node_measured(kernel_globals, cursor, stack, closure_weight,
+                      mix_weight, shader_data, path_state);
         return;
       case CLOSURE_BSDF_GLOSSY_TOON_ID:
       case CLOSURE_BSDF_DIFFUSE_TOON_ID:
@@ -1771,6 +1808,19 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                        closure_weight, mix_weight, shader_data);
           };
         }
+        cases({CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID,
+               CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID,
+               CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID,
+               CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID,
+               CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID,
+               CLOSURE_BSDF_SCATTERING_FIBER_ID,
+               CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID,
+               CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID},
+              [&] { emit_scattering(closure_type); });
+        cases({CLOSURE_BSDF_MEASURED_ID}, [&] {
+          node_measured(kernel_globals, cursor, stack, closure_weight,
+                        mix_weight, shader_data, path_state);
+        });
         cases({CLOSURE_BSDF_GLOSSY_TOON_ID, CLOSURE_BSDF_DIFFUSE_TOON_ID}, [&] {
           node_toon(kernel_globals, cursor, stack, closure_type, closure_weight,
                     mix_weight, shader_data, path_state);
@@ -1903,6 +1953,17 @@ void node_closure_bsdf_skip(Cursor &cursor,
                 CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID,
                 CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID},
                sizeof(SVMNodeGlassBsdfData) / sizeof(std::uint32_t));
+    skip_cases({CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID,
+                CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID,
+                CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID,
+                CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID,
+                CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID,
+                CLOSURE_BSDF_SCATTERING_FIBER_ID,
+                CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID,
+               CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID},
+               sizeof(SVMNodeScatteringBsdfData) / sizeof(std::uint32_t));
+    skip_cases({CLOSURE_BSDF_MEASURED_ID},
+               sizeof(SVMNodeMeasuredBsdfData) / sizeof(std::uint32_t));
     skip_cases({CLOSURE_BSDF_GLOSSY_TOON_ID, CLOSURE_BSDF_DIFFUSE_TOON_ID},
                sizeof(SVMNodeToonBsdfData) / sizeof(std::uint32_t));
     skip_cases({CLOSURE_BSDF_HAIR_REFLECTION_ID,
@@ -2052,6 +2113,21 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
     case CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID:
       skip_words = static_cast<std::uint32_t>(
           sizeof(SVMNodeGlassBsdfData) / sizeof(std::uint32_t));
+      break;
+    case CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID:
+    case CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID:
+    case CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID:
+    case CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID:
+    case CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID:
+    case CLOSURE_BSDF_SCATTERING_FIBER_ID:
+    case CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID:
+      case CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID:
+      skip_words = static_cast<std::uint32_t>(
+          sizeof(SVMNodeScatteringBsdfData) / sizeof(std::uint32_t));
+      break;
+    case CLOSURE_BSDF_MEASURED_ID:
+      skip_words = static_cast<std::uint32_t>(
+          sizeof(SVMNodeMeasuredBsdfData) / sizeof(std::uint32_t));
       break;
     case CLOSURE_BSDF_GLOSSY_TOON_ID:
     case CLOSURE_BSDF_DIFFUSE_TOON_ID:

@@ -3,6 +3,8 @@
 #include "path_tracer_lighting.h"
 #include <psycles/luisa/sampler.h>
 
+#include <optional>
+
 namespace psycles::luisa_backend::detail {
 
 // Camera dimensions are sampled separately from ray construction. This makes
@@ -19,6 +21,8 @@ struct CameraRaySample {
     Var<luisa::compute::Ray> ray;
     Float differential_position;
     Float differential_direction;
+    // Present only for optical models with a non-unit sensor response.
+    std::optional<Float> weight{};
 };
 
 [[nodiscard]] CameraDimensionSample
@@ -40,6 +44,7 @@ sample_camera_dimensions(
     std::uint32_t aperture_blades,
     float aperture_rotation,
     const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model = contract::CameraModelKind::standard) noexcept;
+    contract::CameraModelKind model = contract::CameraModelKind::standard,
+    bool piecewise_filter = false) noexcept;
 
 }// namespace psycles::luisa_backend::detail

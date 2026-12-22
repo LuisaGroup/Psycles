@@ -1,0 +1,24 @@
+# Camera in vacuum. The mirror is at z=0 with n=(0,0,-1).
+# Its reflection travels three units in the medium toward the emitting card.
+# No boundary is crossed on the original camera segment.
+Film "rgb" "integer xresolution" 32 "integer yresolution" 24
+PixelFilter "box"
+Sampler "independent" "integer pixelsamples" 128
+Integrator "volpath" "integer maxdepth" 4
+LookAt 0 0 -1  0 0 0  0 1 0
+Camera "perspective" "float fov" 2
+WorldBegin
+MakeNamedMedium "absorber" "string type" "homogeneous"
+    "rgb sigma_a" [.5 .5 .5] "rgb sigma_s" [0 0 0]
+AttributeBegin
+    Material "conductor" "rgb reflectance" [.95 .95 .95] "float roughness" 0
+    MediumInterface "" "absorber"
+    Shape "trianglemesh" "integer indices" [0 2 1 0 3 2]
+        "point3 P" [-1 -1 0  1 -1 0  1 1 0  -1 1 0]
+AttributeEnd
+AttributeBegin
+    AreaLightSource "diffuse" "rgb L" [1 1 1]
+    Material "diffuse" "rgb reflectance" [0 0 0]
+    Shape "trianglemesh" "integer indices" [0 1 2 0 2 3]
+        "point3 P" [-1 -1 -3  1 -1 -3  1 1 -3  -1 1 -3]
+AttributeEnd

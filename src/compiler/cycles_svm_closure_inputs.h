@@ -56,6 +56,13 @@ inline std::span<const std::string_view> closure_input_order(std::string_view ty
   if (type == node_type::metallic_bsdf) { return metallic; }
   if (type == node_type::glass_bsdf) { return glass; }
   if (type == node_type::refraction_bsdf) { return refraction; }
+  static constexpr std::string_view scattering[]{
+      "Color", "Normal", "SurfaceMixWeight", "Tangent", "Reflectance", "Transmittance",
+      "ConductorEta", "ConductorK", "Absorption", "Scattering", "MeanFreePath", "LayerAlbedo", "AlphaU", "AlphaV",
+      "BaseAlphaU", "BaseAlphaV", "IOR", "Thickness", "PhaseG", "Tilt"};
+  if (type == node_type::scattering_bsdf) { return scattering; }
+  static constexpr std::string_view measured[]{"Color", "Normal", "SurfaceMixWeight", "Tangent"};
+  if (type == node_type::measured_bsdf) { return measured; }
   if (type == node_type::toon_bsdf) { return toon; }
   if (type == node_type::subsurface_scattering) { return subsurface; }
   if (type == node_type::hair_bsdf) { return hair; }

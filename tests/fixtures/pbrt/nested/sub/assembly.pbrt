@@ -1,0 +1,12 @@
+Include "parts/materials.pbrt"
+Import "sub/import.pbrt"
+ObjectBegin "tile"
+    NamedMaterial "warm"
+    Include "parts/geometry.pbrt"
+ObjectEnd
+AttributeBegin
+    Translate -1 0 0
+    ObjectInstance "tile"
+AttributeEnd
+Translate 1 0 0
+ObjectInstance "tile"

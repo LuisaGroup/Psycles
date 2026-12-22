@@ -394,6 +394,16 @@ void require_bounded_dispatches() {
             "Split near the sample index limit wrapped");
   }
   require(pending.empty(), "Final sample did not consume the milestone");
+
+  batches = {{173u, 4u, true}, {177u, 2u, false}};
+  pending = std::span{batches};
+  for (std::uint32_t first = 173u; first < 179u; ++first) {
+    const auto plane = PixelSampleDispatchPlan::take_batch(pending, pixels, true);
+    require(plane && plane->count == 1u && plane->first == first &&
+                plane->filter_volume_guiding == (first == 176u),
+            "Per-sample film resolve changed sample identity or the guiding filter schedule");
+  }
+  require(pending.empty(), "Per-sample planes did not consume the full interval");
   batches = {{0u, 1u, false}};
   pending = std::span{batches};
   require(!PixelSampleDispatchPlan::take_batch(pending, 0u) &&

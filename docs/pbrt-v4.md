@@ -1,0 +1,80 @@
+# Native PBRT-v4 input
+
+`Psycles::frontend_pbrt` reads a PBRT source file and its dependencies into a shared `SceneDatabase`. A separate inspection executable uses the same loader as the full path tracer. Loading does not run PBRT, invoke another DCC, export a scene or rewrite source assets.
+
+## Build
+
+Use the same generator, dependency prefix, C++20 toolchain and LuisaCompute checkout as the rest of Psycles. A minimal invocation for an installation with those dependencies on the search path is
+
+```sh
+cmake -S . -B build-pbrt -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSYCLES_BUILD_TESTS=ON -DPSYCLES_BUILD_EXAMPLES=ON -DPSYCLES_ENABLE_OPENIMAGEIO=ON -DPSYCLES_ENABLE_OCIO=ON -DPSYCLES_ENABLE_LUISA=ON -DPSYCLES_ENABLE_LUISA_FALLBACK=ON -DPSYCLES_ENABLE_LUISA_VULKAN=ON -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF
+cmake --build build-pbrt --target psycles_pbrt_inspect psycles_frontend_pbrt_tests psycles_render_pbrt_scene
+ctest --test-dir build-pbrt -R '^frontend_pbrt$' --output-on-failure
+```
+
+OpenImageIO supplies texture and EXR support. Compressed sources need zlib. NanoVDB inputs need zlib and headers providing `nanovdb/util/IO.h`. If necessary pass `-DPSYCLES_PBRT_NANOVDB_INCLUDE_DIR=/path/to/include`. The upstream PBRT source tree is only used for reference tools and comparisons. No PBRT libraries are linked into the product.
+
+## Run
+
+The examples assume a single-config build and an output directory outside the source package. On Windows append `.exe` as appropriate. The authored film filename is metadata. Only explicit command-line output paths are written.
+
+```sh
+build-pbrt/bin/psycles_pbrt_inspect "$SCENES/watercolor/camera-1.pbrt" --parse-only --report parse.json
+build-pbrt/bin/psycles_pbrt_inspect "$SCENES/watercolor/camera-1.pbrt" --inspect --report scene.json
+build-pbrt/bin/psycles_render_pbrt_scene tests/fixtures/pbrt/gbuffer.pbrt --backend fallback --spectrum xyz3 --gbuffer --spp 64 --seed 17 --report report.json --exr linear.exr --png preview.png
+```
+
+`--parse-only` validates syntax, references and dependency paths. `--inspect` constructs and checks shared scene objects. `--strict` rejects recorded approximations at construction. Unsupported parameters produce diagnostics. Neither a successful parse nor an imported scene guarantees that material semantics match another renderer.
+
+For a full-frame render after a device, host and disk capacity check, an example using Vulkan is
+
+```sh
+build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/killeroos/killeroo-simple.pbrt" --backend vk --device-index 0 --scheduler wavefront-staged --spectrum xyz3 --multi-ggx --width 2048 --height 2048 --pixelbounds 0,2048,0,2048 --spp 64 --seed 17 --vt-mib 1024 --ooc-mib 4096 --frame-capacity 262144 --adaptive-capacity --report result.json --png preview.png --exr linear.exr
+```
+
+The raster dimensions, pixel window and sample count are explicit here. Film dimensions default to the source when unspecified. Supplying only width or height retains the original aspect ratio within rounding. Bounds are `x0,x1,y0,y1`, with exclusive upper endpoints. The image report includes actual sample bounds, timings, emitted warnings and measured resource statistics. Texture and BLAS cache budgets cannot constrain instance tables, acceleration scratch, the driver or frame buffers. Check their counters in the render log.
+
+## Supported paths and limits
+
+- `Include` and `Import` resolve filenames relative to the initial scene directory. Scopes, named definitions, object instances, coordinate systems, face winding and material/medium bindings survive construction. The foreign-directory test follows a nested Include, Import, Include and PLY chain. No visibility culling or population cap is applied.
+- Perspective and orthographic cameras use the shared projection. A realistic camera uses a compound-lens model with curved interfaces, refraction, a circular stop and blocked-ray rejection. Lens radii, aperture diameters, spacing and film diagonal are specified in millimetres. Focus distance is in metres. A textured aperture and motion other than the supported interpolation are reported as unsupported.
+- A physical pupil sample is reused for neighboring film positions at one-pixel spacing. Its area density includes both the radial box and a full-support proposal. The sensor factor is `cos(theta)^4 / (p_area * z_rear^2)`. Blocked samples count as zero without a retry. Focus uses paraxial cardinal points. The proposal is independent from PBRT's empirical exit-pupil table. The model does not simulate film stock response or wavelength-dependent lens elements.
+- Triangle meshes, PLY, transformed instances and cubic curves retain authored placements. Independent curve spans use the shared strand implementation. Bilinear patches are split into triangles. Sphere, cylinder and disk use a finite tessellation controlled by `--radial-segments`. Lens and geometry tests distinguish these approximations from unsupported input. Loop subdivision, displacement and disconnected fans have dedicated tests.
+- Environment EXRs use the PBRT equal-area octahedral map. Portal restrictions are evaluated against the current ray origin. Direct lookup of the original map differs from PBRT's rectification filter. The diagnostic uses two disjoint colored windows, a gap and a receiver.
+- The importer supplies volumetric coefficients and density fields. Uniform grids and NanoVDB use shared volume data. The procedural cloud evaluates warped gradient noise continuously at the medium point and bounds its density over [0,1]. Host density agreement does not demonstrate matching path transport.
+- Gaussian reconstruction uses a midpoint histogram at 32 bins per pixel of support radius. It subtracts the edge density and picks the exact interval in a separable CDF. The shared 1024-float camera table holds the probability knots and a 256-entry starting index. It supports up to 765 intervals per axis. Floating point accumulation can differ from the upstream 2D conditional distribution. Box filters retain the shared Cycles convention. Unequal horizontal and vertical radii are rejected. Reports identify the effective Psycles sampler separately from the PBRT sampler. Halton, Sobol and ZSobol requests use Psycles tabulated Sobol.
+- `--spectrum xyz3` selects three spectral samples. The stock PBRT renderer uses a different wavelength estimator. Texture emitters preserve native color initially and use the registered illuminant tables where supported. Raw color parameters, procedural textures and non-emission colors can still use different reconstruction or filtering than PBRT. The report lists approximations for the active scene.
+- The film detector supports CIE and tabulated camera sensitivities with the authored white balance and ISO. A finite `maxcomponentvalue` acts on each camera sample in sensor space before film accumulation. This differs from clamping a finished pixel. The detector tests check sensor-space saturation, multiple camera profiles and accumulated sample weights.
+- `--multi-ggx` selects the optional rough dielectric and conductor energy compensation in [PBRT material controls](pbrt-materials.md). Leave it off for direct comparison with PBRT's single-scattering microfacet model. The option leaves delta events, thin sheets and explicit layered walks alone. The compensated case is a camera-path comparison and has known importance-mode energy limitations.
+- The rendering CLI uses Psycles path transport. PBRT integrator names, depths and sampler requests are preserved for the audit. BDPT, SPPM and other independent PBRT transport estimators are not reproduced by this frontend.
+- `--gbuffer` emits world-space `ViewLayer.P.X/Y/Z` accumulated over camera samples and `ViewLayer.P.A` for accepted surface coverage, geometric `N`, shading `Ns`, and albedo. Divide the position by coverage on visible pixels. The comparison tool uses the recorded camera transform to enter the reference coordinate system. Opaque first hits are the primary control. Mixed surfaces and transparency may have different visibility semantics. UV, depth gradients and variance are not provided by this mode.
+
+## Geometry and queue admission
+
+`--mesh-block-triangles N` can divide large triangle meshes into contiguous ranges after displacement. The report records the source topology, ranges, additional shared-boundary vertices and resulting placement counts. Each range retains the original corner attributes, primitive order and bindings. Leave the option unset for ordinary imports. To request a persistent mesh cap in the Windows validation queue, supply the same partition size, a matching inspected-world `--partition-report` and `--persistent-mesh-mib`. Insufficient resident capacity fails the run instead of discarding geometry. Frame, BVH, texture, transient and host allocations require separate headroom.
+
+The Windows queue uses `Local\Psycles.SerialGpuQueue` for the complete selected batch, including its device and startup checks. By default a live renderer blocks admission. The optional `--cpu-reference PATH` only recognizes the pinned PBRT CPU executable at the specified path under its restricted small-window argument contract. It does not override memory limits or allow other rendering processes. Set `--curve-span-limit` only after checking curve memory against the device. `--binding-audit` records the runtime material bindings for `tools/pbrt_material_audit.py`. Diagnostic windows and depth overrides belong in distinct output roots.
+
+## Reproduce the corpus gates
+
+The audit pins [mmp/pbrt-v4-scenes](https://github.com/mmp/pbrt-v4-scenes/tree/30cf4a0346ae5a80a2d7a530a3ef7d0fa4f70572) and the [official PBRT-v4 implementation](https://github.com/mmp/pbrt-v4/tree/b606ad9939ba076952c99e3a1a3e0a5d10f37fd9). The directory resolution rule and source semantics follow the [v4 file format](https://pbrt.org/fileformat-v4). A clean Git tree supplies every `.pbrt` and `.pbrt.gz` file. The pinned manifest contains 98 entries with a WorldBegin and 72 excluded fragments, including five unreferenced files. The procedural `clouds/clouds.pbrt` and the two named NanoVDB cloud scenes are separate entries.
+
+Use Python 3.10 or newer, NumPy and OpenImageIO Python bindings. Choose fresh output directories. Each gate is separate so a memory limit or an untested scene cannot masquerade as a pass.
+
+```sh
+python tools/pbrt_corpus.py "$SCENES" evidence --gate inventory
+python tools/pbrt_corpus.py "$SCENES" evidence --gate parse --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
+python tools/pbrt_corpus.py "$SCENES" evidence --gate build --exe build-pbrt/bin/psycles_pbrt_inspect --threads 1
+python tools/pbrt_corpus.py "$SCENES" evidence --gate smoke --exe build-pbrt/bin/psycles_render_pbrt_scene --threads 1 --full-frame-from evidence --width 48 --spp 1 --spectrum xyz3 --entry '^killeroos/'
+python tools/pbrt_report.py audit evidence
+```
+
+The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
+
+A CPU-only reference command for the center of Watercolor is
+
+```sh
+python tools/pbrt_reference.py "$SCENES" watercolor/camera-1.pbrt reference/watercolor --source-repo "$PBRT_SOURCE" --pbrt "$PBRT_EXE" --bounds 960,1088,720,816 --size 2048 1536 --spp 64 --threads 1 --run
+```
+
+Only the Film resolution literals are changed in the in-memory stdin stream, whose exact bytes are saved. The official renderer runs from the original entry directory with explicit `--spp` and `--pixelbounds`. No quick mode or fitted exposure is used. Paired numbers are linear EXR measurements over the named window. Independent sampling patterns, spectral response, visibility definitions, material approximations and finite sample noise can all affect them.

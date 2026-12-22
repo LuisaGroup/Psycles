@@ -45,12 +45,17 @@ begin_path_kernel(const PathKernelConfig &config,
     Float4 albedo_sum = film_value(albedo, pixel);
     Float4 diagnostic_geom_normal_sum =
         config.diagnostic_aovs_enabled
-            ? film_value(diagnostic_aovs, pixel * 2u + 0u)
+            ? film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 0u)
             : make_float4(0.0f);
     Float4 diagnostic_object_id_sum =
         config.diagnostic_aovs_enabled
-            ? film_value(diagnostic_aovs, pixel * 2u + 1u)
+            ? film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 1u)
             : make_float4(0.0f);
+    std::optional<Float4> diagnostic_position_sum;
+    if (config.camera_position_pass) {
+        diagnostic_position_sum.emplace(
+            film_value(diagnostic_aovs, pixel * config.diagnostic_stride() + 2u));
+    }
     UInt light_pass_base = pixel * light_pass_buffer_count;
     Float4 diffuse_direct_sum = film_value(light_passes,
         light_pass_base + light_pass_index(LightPassBuffer::diffuse_direct));
@@ -167,6 +172,7 @@ begin_path_kernel(const PathKernelConfig &config,
             std::move(albedo_sum),
             std::move(diagnostic_geom_normal_sum),
             std::move(diagnostic_object_id_sum),
+            std::move(diagnostic_position_sum),
             std::move(light_pass_base),
             std::move(diffuse_direct_sum),
             std::move(diffuse_indirect_sum),
@@ -508,7 +514,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
                                            camera_depth_of_field,
                                            camera_aperture_blades,
                                            camera_aperture_rotation,
-                                           safe_normalize, config.camera_model);
+                                           safe_normalize, config.camera_model,
+                                           config.piecewise_filter);
     Var<luisa::compute::Ray> ray = std::move(camera_ray.ray);
     Float ray_dP = camera_ray.differential_position;
     Float ray_dD = camera_ray.differential_direction;
@@ -593,6 +600,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             config.xyz3_force_collapse, u_lambda, throughput, spectrum_state,
             path_flags);
     }
+    if (camera_ray.weight) { throughput *= *camera_ray.weight; }
     UInt cycles_path_visibility = initial_cycles_path_state.visibility;
     UInt cycles_rng_offset = initial_cycles_path_state.rng_offset;
     auto volume =
@@ -717,7 +725,8 @@ void reset_path_sample(PathSampleContext &sample,
                                            camera_depth_of_field,
                                            camera_aperture_blades,
                                            camera_aperture_rotation,
-                                           safe_normalize, config.camera_model);
+                                           safe_normalize, config.camera_model,
+                                           config.piecewise_filter);
     sample.ray = std::move(camera_ray.ray);
     sample.ray_dP = camera_ray.differential_position;
     sample.ray_dD = camera_ray.differential_direction;
@@ -809,6 +818,7 @@ void reset_path_sample(PathSampleContext &sample,
         sample.throughput = SampledSpectrum::one(3u);
         sample.spectrum_state = {};
     }
+    if (camera_ray.weight) { sample.throughput *= *camera_ray.weight; }
     sample.cycles_path_visibility = initial_cycles_path_state.visibility;
     sample.cycles_rng_offset = initial_cycles_path_state.rng_offset;
     if (config.volume_state) {

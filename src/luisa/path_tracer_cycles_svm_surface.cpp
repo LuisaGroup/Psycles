@@ -182,6 +182,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             bit(closure::type_microfacet_multi_ggx) |
             bit(closure::type_ashikhmin_shirley) |
             bit(closure::type_ashikhmin_velvet) |
+            closure::scattering_mask | bit(closure::type_measured) |
             bit(closure::type_glossy_toon) |
             bit(closure::type_hair_reflection) |
             bit(closure::type_microfacet_beckmann_glass) |
@@ -189,6 +190,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             bit(closure::type_microfacet_multi_ggx_glass) |
             bit(closure::type_hair_chiang) | bit(closure::type_hair_huang);
         constexpr auto transmission_or_glass_mask =
+            bit(closure::type_scattering_dielectric) | bit(closure::type_scattering_thin_dielectric) |
+            bit(closure::type_scattering_subsurface) | bit(closure::type_scattering_diffuse_transmission) |
             bit(closure::type_microfacet_beckmann_refraction) |
             bit(closure::type_microfacet_ggx_refraction) |
             bit(closure::type_thin_glass_transmission) |
@@ -214,7 +217,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           };
           if (active_glossy_mask != 0u) {
             $if(closure::is_bsdf_glossy(common.type) |
-                closure::is_glass(common.type)) {
+                closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
               glossy += svm_detail::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, true, false,
                   active_glossy_mask);
@@ -222,7 +225,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           }
           if (active_transmission_mask != 0u) {
             $if(closure::is_bsdf_transmission(common.type) |
-                closure::is_glass(common.type)) {
+                closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
               transmission += svm_detail::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, false, true,
                   active_transmission_mask);
@@ -724,7 +727,9 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             subsurface_exit, _shader_data->flag);
         $if(material_evaluated) { evaluate_material(); };
         $if(subsurface_exit) {
-          svm_detail::subsurface_shader_data_setup(*_shader_data);
+          const bool diffusion=(_closure_types & abi::ClosureUsage::bit(closure::type_scattering_fresnel_exit))!=0ull;
+          svm_detail::subsurface_shader_data_setup(*_shader_data,diffusion ? &_kernel_globals:nullptr,
+                                                  context.diffusion_table);
         }
         $else { prepare_closures(); };
       } else {

@@ -1,0 +1,21 @@
+# Standalone geometry and texture residency smoke. This fixture has no corpus dependencies.
+Film "rgb" "integer xresolution" 96 "integer yresolution" 64
+PixelFilter "box"
+Integrator "path" "integer maxdepth" 4
+Sampler "independent" "integer pixelsamples" 1
+LookAt 0 0 -4  0 0 0  0 1 0
+Camera "perspective" "float fov" 42
+WorldBegin
+LightSource "infinite" "rgb L" [.15 .15 .15]
+LightSource "point" "point3 from" [-2 3 -3] "rgb I" [18 18 18]
+Texture "chart" "spectrum" "imagemap" "string filename" "../../data/blender_jpeg_decode.jpg"
+AttributeBegin
+    Translate -.72 0 0
+    Material "coateddiffuse" "texture reflectance" "chart" "float roughness" .15
+    Shape "sphere" "float radius" .7
+AttributeEnd
+AttributeBegin
+    Translate .72 0 0
+    Material "coatedconductor" "spectrum conductor.eta" "metal-Au-eta" "spectrum conductor.k" "metal-Au-k"
+    Shape "sphere" "float radius" .7
+AttributeEnd

@@ -33,6 +33,8 @@ struct VolumeMajorantSceneRoot {
     luisa::float4x4 object_to_world{};
     float volume_scale{1.0f};
     bool heterogeneous{};
+    bool finite_support{};
+    std::shared_ptr<const std::vector<float>> extinction_bounds{};
 };
 
 struct VolumeMajorantScenePlan {

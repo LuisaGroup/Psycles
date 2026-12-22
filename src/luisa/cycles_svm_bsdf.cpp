@@ -21,6 +21,8 @@
 #include "cycles_svm_sheen.h"
 #include "cycles_svm_simple_closure.h"
 #include "cycles_svm_toon.h"
+#include "cycles_svm_measured.h"
+#include "cycles_svm_scattering.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 
@@ -52,6 +54,20 @@ void closure_cases(ClosureTypeMask mask,
         luisa::span<const std::uint32_t>{enabled}} %
         std::forward<Body>(body);
   }
+}
+
+template<typename Body>
+void scattering_cases(ClosureTypeMask mask,Body &&body) noexcept {
+  closure_cases(mask, {closure_type::type_scattering_dielectric,
+                       closure_type::type_scattering_thin_dielectric,
+                       closure_type::type_scattering_conductor,
+                       closure_type::type_scattering_coated_diffuse,
+                       closure_type::type_scattering_coated_conductor,
+                       closure_type::type_scattering_fiber,
+                       closure_type::type_scattering_diffuse_transmission,
+                       closure_type::type_scattering_subsurface,
+                       closure_type::type_scattering_fresnel_exit},
+                std::forward<Body>(body));
 }
 
 [[nodiscard]] constexpr ClosureTypeMask
@@ -154,7 +170,9 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
     };
   }
 
-  $if(surface & !valid) {
+  const auto measured = common.type == closure_type::type_measured;
+  $if((surface | measured | (closure_type::is_scattering(common.type) &
+                   (common.type != closure_type::type_scattering_fiber))) & !valid) {
     result.pdf = 0.0f;
     if constexpr (spectral) {
       result.value = spec->zero();
@@ -170,7 +188,8 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
       const auto denom = abs(wi_ng * wo_ns);
       const auto ratio = abs(wi_ns * wo_ng) / select(1.0f, denom, denom > 0.0f);
       const auto corrected = select(0.0f, ratio, valid & !luisa::compute::isinf(ratio) & !luisa::compute::isnan(ratio));
-      const auto directional = surface | closure_type::is_bsdf_diffuse(common.type) |
+      const auto directional = surface | measured | closure_type::is_scattering(common.type) |
+                               closure_type::is_bsdf_diffuse(common.type) |
                                (common.type == closure_type::type_translucent);
       result.value *= select(1.0f, corrected, directional);
     } else {
@@ -332,6 +351,10 @@ Float bsdf_get_specular_roughness_squared(
   const auto common = pool.common(closure_index);
   Float result = 1.0f;
   $if(is_singular(common.type)) { result = 0.0f; }
+  $elif(closure_type::is_scattering(common.type) & !closure_type::is_bsdf_diffuse(common.type)) {
+    const auto p = pool.scattering(closure_index);
+    result = p.alpha_u * p.alpha_v;
+  }
   $elif(is_microfacet(common.type)) {
     const auto param = pool.microfacet_param(closure_index);
     result = param.alpha_x * param.alpha_y;
@@ -463,6 +486,17 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
                                                 shader_data.wi, random.xy()));
       };
     }
+    scattering_cases(closure_types, [&] {
+      assign(result, scattering_sample(shader_data, common, pool.scattering(closure_index),
+                                       random, closure_types, transport, &kernel_globals));
+    });
+    if (closure_enabled(closure_types, closure_type::type_measured)) {
+      $case(closure_type::type_measured) {
+        assign(result, bsdf_measured_sample(kernel_globals, pool.measured(closure_index),
+                                            geometric_normal, shader_data.wi, random.xy(),
+                                            (shader_data.flag&shader_data_backfacing)!=0u));
+      };
+    }
     if (closure_enabled(closure_types, closure_type::type_glossy_toon)) {
       $case(closure_type::type_glossy_toon) {
         assign(result, bsdf_glossy_toon_sample(pool.toon(closure_index),
@@ -542,6 +576,12 @@ BsdfRoughnessEta bsdf_roughness_eta(const ClosurePool &pool,
   const auto common = pool.common(closure_index);
   BsdfRoughnessEta result{.roughness = make_float2(1.0f), .eta = 1.0f};
   $switch(common.type) {
+    scattering_cases(closure_types, [&] {
+      const auto p = pool.scattering(closure_index);
+      result.roughness = make_float2(p.alpha_u, p.alpha_v);
+      result.eta = select(1.f,p.ior,(common.type == closure_type::type_scattering_dielectric) &
+                                    (dot(common.N,wo) < 0.f));
+    });
     if (closure_enabled(closure_types, closure_type::type_transparent)) {
       $case(closure_type::type_transparent) {
         result.roughness = make_float2(0.0f);
@@ -701,6 +741,21 @@ UInt bsdf_label(const KernelGlobals &kernel_globals, const ClosurePool &pool,
         result = closure_type::label_reflect | closure_type::label_diffuse;
       };
     }
+    scattering_cases(closure_types, [&] {
+      const auto p = pool.scattering(closure_index);
+      const auto diffuse = closure_type::is_bsdf_diffuse(common.type);
+      const auto delta = (common.type == closure_type::type_scattering_thin_dielectric) |
+          (closure_type::is_scattering_glass(common.type) & (p.ior == 1.f)) |
+          (luisa::compute::max(p.alpha_u,p.alpha_v) < 1.e-3f);
+      result = select(closure_type::label_reflect, closure_type::label_transmit, dot(common.N, wo)<0.f) |
+          select(select(closure_type::label_glossy, closure_type::label_singular, delta),
+                 closure_type::label_diffuse, diffuse);
+    });
+    if (closure_enabled(closure_types, closure_type::type_measured)) {
+      $case(closure_type::type_measured) {
+        result = closure_type::label_reflect | closure_type::label_glossy;
+      };
+    }
     if (closure_enabled(closure_types, closure_type::type_glossy_toon)) {
       $case(closure_type::type_glossy_toon) {
         result = closure_type::label_reflect | closure_type::label_glossy;
@@ -765,6 +820,7 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
       bump = 1.0f;
     };
   }
+  $if(closure_type::is_scattering(common.type) & (dot(wo,common.N)<0.f)) { bump=1.f; };
   $if(bump != 0.0f) {
     $switch(common.type) {
       if (closure_enabled(closure_types, closure_type::type_diffuse)) {
@@ -848,6 +904,17 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
         $case(closure_type::type_diffuse_toon) {
           assign(result, bsdf_diffuse_toon_eval(pool.toon(closure_index),
                                                 shader_data.wi, wo));
+        };
+      }
+      scattering_cases(closure_types, [&] {
+        assign(result, scattering_eval(shader_data, common, pool.scattering(closure_index),
+                                       wo, closure_types, transport, kernel_globals));
+      });
+      if (closure_enabled(closure_types, closure_type::type_measured)) {
+        $case(closure_type::type_measured) {
+          assign(result, bsdf_measured_eval(kernel_globals, pool.measured(closure_index),
+                                            shader_data.wi, wo,
+                                            (shader_data.flag&shader_data_backfacing)!=0u));
         };
       }
       if (closure_enabled(closure_types, closure_type::type_glossy_toon)) {
@@ -1103,12 +1170,31 @@ BsdfSpectralSample bsdf_sample_spectral(
                      geometric_normal, shader_data.wi, random, spectrum, swl,
                      abbe));
         });
+    scattering_cases(closure_types, [&] {
+      scattering_sample_spectral(result,kernel_globals,shader_data,common,
+          pool.scattering(closure_index),random,spectrum,swl,closure_types,transport);
+    });
+    if (closure_enabled(closure_types, closure_type::type_measured)) {
+      $case(closure_type::type_measured) {
+        const MeasuredSpectralOutput target{result.value,spectrum,swl};
+        const auto s=bsdf_measured_sample(kernel_globals,pool.measured(closure_index),
+                                           geometric_normal,shader_data.wi,random.xy(),
+                                           (shader_data.flag&shader_data_backfacing)!=0u,&target);
+        result.wo=s.wo;
+        result.pdf=s.pdf;
+        result.sampled_roughness=s.sampled_roughness;
+        result.eta=s.eta;
+        result.label=s.label;
+        if (result.lane_pdf) { *result.lane_pdf=spectrum.constant(s.pdf); }
+      };
+    }
     $default {
       // All remaining closures evaluate analytically in RGB and upsample to
       // active wavelengths here. Strip only the microfacet types handled above
       // (preserving ashikhmin_shirley) so this branch does not duplicate AST.
       const auto non_microfacet_types =
-          closure_types & ~spectral_microfacet_type_mask;
+          closure_types & ~spectral_microfacet_type_mask & ~closure_type::scattering_mask &
+            ~closure_bit(closure_type::type_measured);
       to_spec_eval(bsdf_sample(kernel_globals, shader_data, closure_index,
                                random, non_microfacet_types));
       applied_tail = true;
@@ -1168,6 +1254,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
                          ? kernel_globals.shader_dispersion_abbe(
                                shader_data.shader)
                          : Float{0.0f};
+  $if(closure_type::is_scattering(common.type) & (dot(wo,common.N)<0.f)) { bump=1.f; };
   $if(bump != 0.0f) {
     Bool applied_tail = false;
     $switch(common.type) {
@@ -1202,9 +1289,24 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
                        kernel_globals, pool.microfacet(closure_index),
                        shader_data.wi, wo, spectrum, swl, abbe));
           });
+      scattering_cases(closure_types, [&] {
+        scattering_eval_spectral(result,kernel_globals,shader_data,common,
+            pool.scattering(closure_index),wo,spectrum,swl,closure_types,transport);
+      });
+      if (closure_enabled(closure_types, closure_type::type_measured)) {
+        $case(closure_type::type_measured) {
+          const MeasuredSpectralOutput target{result.value,spectrum,swl};
+          const auto e=bsdf_measured_eval(kernel_globals,pool.measured(closure_index),
+                                           shader_data.wi,wo,
+                                           (shader_data.flag&shader_data_backfacing)!=0u,&target);
+          result.pdf=e.pdf;
+          if (result.lane_pdf) { *result.lane_pdf=spectrum.constant(e.pdf); }
+        };
+      }
       $default {
         const auto non_microfacet_types =
-            closure_types & ~spectral_microfacet_type_mask;
+            closure_types & ~spectral_microfacet_type_mask & ~closure_type::scattering_mask &
+            ~closure_bit(closure_type::type_measured);
         const auto eval_rgb = bsdf_eval(kernel_globals, shader_data,
                                         closure_index, wo, non_microfacet_types);
         result.value = spectrum.decode_reflectance_eval(eval_rgb.value, swl);

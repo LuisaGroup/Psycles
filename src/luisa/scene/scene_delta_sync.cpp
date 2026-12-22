@@ -123,7 +123,13 @@ pack_kernel_transform(const Mat4f &matrix) noexcept {
     if (!old_svm.compilation.table.valid || !new_svm.compilation.table.valid) {
         return false;
     }
+    // Attribute tables and the frames they read were fixed when geometry
+    // was compiled. A changed request, even with the same bytecode shape,
+    // needs the normal structural rebuild.
     if (old_svm.material_shader_indices != new_svm.material_shader_indices ||
+        old_svm.compilation.named_attributes != new_svm.compilation.named_attributes ||
+        old_svm.compilation.shader_attribute_ids_in_request_order !=
+            new_svm.compilation.shader_attribute_ids_in_request_order ||
         old_svm.kernel_features != new_svm.kernel_features ||
         old_svm.has_dispersive_materials != new_svm.has_dispersive_materials ||
         old_svm.nishita_images.size() != new_svm.nishita_images.size() ||

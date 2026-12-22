@@ -142,7 +142,8 @@ enum class SurfaceBssrdfMethod : std::uint32_t {
     burley,
     random_walk,
     random_walk_legacy,
-    random_walk_skin
+    random_walk_skin,
+    beam_diffusion
 };
 
 // Cycles kernel/types.h::MAX_CLOSURE.
@@ -211,6 +212,7 @@ struct SurfaceSample {
     Float bssrdf_ior;
     Float bssrdf_roughness;
     Float bssrdf_anisotropy;
+    UInt bssrdf_table{0u};
     Bool valid;
 
     [[nodiscard]] static SurfaceSample zero(

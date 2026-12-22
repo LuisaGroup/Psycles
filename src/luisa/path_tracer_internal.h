@@ -479,6 +479,7 @@ struct VolumeMajorantScenePlan;
 class VirtualTextureCache;
 class DirectPtexStore;
 struct VolumeMajorantRuntime {
+    bool all_extinction_bounds{false};
     Buffer<VolumeMajorantNodeGpu> node_buffer;
     Buffer<VolumeMajorantRootGpu> root_buffer;
     Buffer<VolumeMajorantRootRangeGpu> range_buffer;
@@ -917,6 +918,7 @@ void attach_scene_film_pass_accessor(
 struct SessionKernelSignature {
     CameraProjection camera_projection{CameraProjection::perspective};
     contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
+    bool piecewise_filter{};
     bool project_secondary_footprint{};
     bool camera_depth_of_field{false};
     std::uint32_t camera_aperture_blades{};
@@ -949,6 +951,7 @@ struct SessionKernelSignature {
     bool sppm_volume_pass{};
     bool diagnostic_aovs_enabled{false};
     bool camera_depth_pass{};
+    bool camera_position_pass{};
     bool texture_lod_telemetry_enabled{false};
     bool valid{false};
 
@@ -967,6 +970,12 @@ private:
     PixelWindow _window;
     Stream _stream;
     Buffer<luisa::float4> _combined;
+    // One optional scratch plane spanning all contributions to the current
+    // camera sample, including deferred shadow work and replayed texture hits.
+    Buffer<luisa::float4> _sample_combined;
+    std::optional<luisa::compute::Shader1D<
+        Buffer<luisa::float4>, Buffer<luisa::float4>, luisa::uint, luisa::uint,
+        float, luisa::float3, luisa::float3, luisa::float3>> _sample_response;
     Buffer<luisa::float4> _normal;
     Buffer<luisa::float4> _albedo;
     Buffer<luisa::float4> _light_passes;
@@ -1012,6 +1021,8 @@ private:
         luisa::compute::invalid_resource_handle};
     contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
+    float _allocated_filter_sigma{-1.0f};
+    std::shared_ptr<const contract::CompoundLens> _allocated_lens;
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
     std::uint32_t _total_aa_samples{};
@@ -1044,6 +1055,7 @@ private:
     void refresh_environment_and_volume_runtime();
     [[nodiscard]] std::size_t pixel_count() const noexcept;
     void prepare_film_pass_accessor();
+    void prepare_camera_sample_table(const RenderSettings &settings);
     void prepare_film_buffers(std::size_t count, const RenderSettings &settings,
                               bool clear_now = true);
     void clear_film_buffers(std::size_t count);

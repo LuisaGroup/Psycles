@@ -254,9 +254,9 @@ void test_device_traversal(
         device.create_buffer<VolumeMajorantNodeGpu>(
             hierarchy.nodes.size());
     auto roots =
-        device.create_buffer<VolumeMajorantRootGpu>(2u);
+        device.create_buffer<VolumeMajorantRootGpu>(3u);
     auto output =
-        device.create_buffer<luisa::float4>(10u);
+        device.create_buffer<luisa::float4>(18u);
     auto ordinary_root = hierarchy.root;
     ordinary_root.shader = 17u;
     auto degenerate_root = hierarchy.root;
@@ -265,9 +265,12 @@ void test_device_traversal(
     degenerate_root.translation.x =
         std::numeric_limits<float>::quiet_NaN();
     degenerate_root.shader = 23u;
+    auto finite_root = ordinary_root;
+    finite_root.finite_support = 1u;
     const std::array root_upload{
         ordinary_root,
-        degenerate_root};
+        degenerate_root,
+        finite_root};
 
     Kernel1D trace =
         [](BufferVar<VolumeMajorantNodeGpu> node_buffer,
@@ -358,6 +361,22 @@ void test_device_traversal(
                     cast<float>(
                         reverse_0.node)));
 
+            // At an exact split, check both signs, simultaneous split
+            // planes and a nonzero ray interval. The nearest representable
+            // interior point must still return the short first segment.
+            const auto start = [&](UInt slot, Float3 origin, Float3 direction,
+                                   Float minimum) noexcept {
+                VolumeMajorantTraversal split{
+                    node_buffer, root, origin, direction, minimum, 0.75f};
+                write(slot, split.current());
+            };
+            start(10u, make_float3(0.0f), make_float3(1.0f, 0.0f, 0.0f), 0.0f);
+            start(11u, make_float3(0.0f), make_float3(-1.0f, 0.0f, 0.0f), 0.0f);
+            start(12u, make_float3(0.0f), make_float3(1.0f), 0.0f);
+            start(13u, make_float3(0.25f), make_float3(-1.0f), 0.25f);
+            start(14u, make_float3(0x1p-22f, 0.0f, 0.0f),
+                  make_float3(-1.0f, 0.0f, 0.0f), 0.0f);
+
             VolumeMajorantTraversal outside{
                 node_buffer,
                 root,
@@ -400,13 +419,53 @@ void test_device_traversal(
                         degenerate_leaf.valid &
                         (degenerate_root.shader ==
                          23u))));
+
+            // The ordinary root above must retain its implicit tail.
+            // A certified grid has zero support in that same interval.
+            const auto field = root_buffer.read(2u);
+            constexpr float ray_limit = std::numeric_limits<float>::max();
+            VolumeMajorantTraversal from_inside{
+                node_buffer, field, make_float3(-.75f,0.f,0.f),
+                make_float3(1.f,0.f,0.f), 0.f, ray_limit};
+            static_cast<void>(from_inside.advance());
+            static_cast<void>(from_inside.advance());
+            $if(from_inside.current().sigma_maximum > 0.f) {
+                static_cast<void>(from_inside.advance());
+            };
+            const auto tail = from_inside.current();
+            records.write(15u,make_float4(
+                flag(tail.valid), flag((tail.minimum >= 1.75f) & (tail.minimum < 1.751f)),
+                flag(tail.maximum == ray_limit), tail.sigma_maximum));
+
+            VolumeMajorantTraversal entering{
+                node_buffer, field, make_float3(-2.f,0.f,0.f),
+                make_float3(1.f,0.f,0.f), 0.f, ray_limit};
+            const auto leading = entering.current();
+            static_cast<void>(entering.advance());
+            const auto crossed = entering.current();
+            static_cast<void>(entering.advance());
+            const auto after = entering.current();
+            records.write(16u,make_float4(
+                flag(leading.valid & (leading.minimum == 0.f) &
+                     (leading.maximum > .999f) & (leading.maximum <= 1.f)),
+                leading.sigma_maximum, crossed.sigma_maximum,
+                flag((crossed.maximum >= 3.f) & (crossed.maximum < 3.001f) &
+                     (after.sigma_maximum == 0.f) & (after.maximum == ray_limit))));
+
+            VolumeMajorantTraversal parallel{
+                node_buffer, field, make_float3(0.f,1.25f,0.f),
+                make_float3(1.f,0.f,0.f), .2f, ray_limit};
+            const auto void_segment = parallel.current();
+            records.write(17u,make_float4(void_segment.minimum,
+                flag(void_segment.valid & (void_segment.maximum == ray_limit)),
+                void_segment.sigma_minimum, void_segment.sigma_maximum));
         };
     auto shader = device.compile(
         trace,
         ShaderOption{
             .enable_cache = false,
             .enable_fast_math = false});
-    std::array<luisa::float4, 10u> actual{};
+    std::array<luisa::float4, 18u> actual{};
     stream
         << nodes.copy_from(
                luisa::span{
@@ -423,7 +482,7 @@ void test_device_traversal(
                luisa::span{actual})
         << synchronize();
 
-    const std::array<luisa::float4, 10u>
+    const std::array<luisa::float4, 18u>
         expected{{
             {0.0f, 0.75f, 0.2f, 0.2f},
             {0.75f, 1.75f, 0.8f, 0.8f},
@@ -435,6 +494,14 @@ void test_device_traversal(
             {1.0f, 1.0f, 0.0f, 8.0f},
             {0.0f, 1.0f, 0.2f, 1.0f},
             {0.25f, 1.5f, 0.8f, 1.0f},
+            {0.0f, 0.75f, 0.8f, 0.8f},
+            {0.0f, 0.75f, 0.2f, 0.2f},
+            {0.0f, 0.75f, 0.8f, 0.8f},
+            {0.25f, 0.75f, 0.2f, 0.2f},
+            {0.0f, 0x1p-22f, 0.8f, 0.8f},
+            {1.f,1.f,1.f,0.f},
+            {1.f,0.f,.8f,1.f},
+            {.2f,1.f,0.f,0.f},
         }};
     for (auto index = std::size_t{0u};
          index < actual.size();

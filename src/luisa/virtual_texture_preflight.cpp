@@ -407,6 +407,7 @@ using PreflightShader = luisa::compute::Shader2D<
 struct VtPreflightCacheKey {
   CameraProjection projection{CameraProjection::perspective};
   contract::CameraModelKind model{contract::CameraModelKind::standard};
+  bool piecewise_filter{};
   bool depth_of_field{false};
   std::uint32_t aperture_blades{};
   float aperture_rotation{};
@@ -421,6 +422,7 @@ struct VtPreflightCacheKey {
   [[nodiscard]] bool operator==(
       const VtPreflightCacheKey &other) const noexcept {
     return projection == other.projection && model == other.model &&
+           piecewise_filter == other.piecewise_filter &&
            depth_of_field == other.depth_of_field &&
            aperture_blades == other.aperture_blades &&
            aperture_rotation == other.aperture_rotation &&
@@ -518,7 +520,8 @@ struct VtPreflightCacheEntry {
     const CameraRaySample cam_ray = construct_camera_ray(
         filter_table, parameters, full_x, full_y, cam_dim,
         key.projection, key.depth_of_field,
-        key.aperture_blades, key.aperture_rotation, safe_normalize, key.model);
+        key.aperture_blades, key.aperture_rotation, safe_normalize, key.model,
+        key.piecewise_filter);
 
     auto ray = cam_ray.ray;
     Float ray_dP = cam_ray.differential_position;
@@ -803,6 +806,7 @@ PreflightOverlapHandle start_vt_preflight(
   const VtPreflightCacheKey key{
       .projection = signature.camera_projection,
       .model = signature.camera_model,
+      .piecewise_filter = signature.piecewise_filter,
       .depth_of_field = signature.camera_depth_of_field,
       .aperture_blades = signature.camera_aperture_blades,
       .aperture_rotation = signature.camera_aperture_rotation,

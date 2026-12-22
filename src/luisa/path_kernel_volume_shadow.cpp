@@ -111,7 +111,9 @@ class VolumeShadowComponentImpl final
         shadow_stack.copy_from(path_stack);
         const auto ray_origin = shadow_ray->origin();
         const auto ray_direction = shadow_ray->direction();
-        if (source) {
+        if (source && _scene->volume_metadata.outgoing_medium) {
+            assign_outgoing_medium(shadow_stack, *source, ray_direction);
+        } else if (source) {
             // The geometric normal is oriented towards the incoming ray.
             // Only transmission crosses the boundary at the shading point.
             shadow_stack.cross_boundary(
@@ -123,9 +125,15 @@ class VolumeShadowComponentImpl final
         UInt shadow_rng_offset = sample.cycles_rng_offset;
         ColorT transmittance = make_color(1.0f);
         Bool active = true;
-        UInt last_instance = surface_ray::invalid_primitive;
-        UInt last_primitive = surface_ray::invalid_primitive;
+        VolumeShadowHitHistory history;
         UInt step_count = 0u;
+        const bool audit = _scene->volume_shadow_guard_hits &&
+                           _scene->volume_shadow_guard_hits->size() > 1u;
+        std::optional<Float> previous_t, hit_t;
+        if (audit) {
+            previous_t.emplace(0.0f);
+            hit_t.emplace(0.0f);
+        }
 
         const bool use_volume_boundary_accel =
             _scene->volume_boundary_accel.has_value() &&
@@ -144,41 +152,31 @@ class VolumeShadowComponentImpl final
 
         $while(active & (step_count < _max_volume_shadow_steps)) {
             const auto committed = [&]() noexcept {
+                const auto accept_surface = [&](auto &candidate) noexcept {
+                    const auto hit = candidate.hit();
+                    const auto &emitter = use_volume_boundary_accel ? local_light_inst : light_instance;
+                    auto accept = !history.contains(hit->inst, hit->prim) &
+                                  !surface_ray::same_primitive(hit->inst, hit->prim,
+                                                               emitter, light_primitive);
+                    if (use_volume_boundary_accel &&
+                        !_scene->all_volume_boundary_primitives_have_volume) {
+                        const auto primary =
+                            (*_scene->volume_boundary_accel)->instance_user_id(hit->inst);
+                        accept = accept & _boundary->has_volume(_scene, primary, hit->prim);
+                    }
+                    $if(accept) { candidate.commit(); };
+                };
                 if (use_volume_boundary_accel) {
                     return (*_scene->volume_boundary_accel)
-                        ->traverse(
-                            shadow_ray,
-                            {.visibility_mask = shadow_visibility})
-                        .on_surface_candidate(
-                            [&](luisa::compute::SurfaceCandidate
-                                    &candidate) noexcept {
-                                const auto hit = candidate.hit();
-                                auto accept =
-                                    !surface_ray::same_primitive(
-                                        hit->inst, hit->prim,
-                                        local_light_inst, light_primitive) &
-                                    !surface_ray::same_primitive(
-                                        hit->inst, hit->prim,
-                                        last_instance, last_primitive);
-                                if (!_scene->all_volume_boundary_primitives_have_volume) {
-                                    const auto p_inst =
-                                        (*_scene->volume_boundary_accel)
-                                            ->instance_user_id(hit->inst);
-                                    accept = accept & _boundary->has_volume(
-                                                          _scene, p_inst, hit->prim);
-                                }
-                                $if(accept) { candidate.commit(); };
-                            })
+                        ->traverse(shadow_ray, {.visibility_mask = shadow_visibility})
+                        .on_surface_candidate(accept_surface)
                         .trace();
                 }
-                return surface_ray::closest_shadow_intersection(
-                    _scene->accel,
-                    shadow_ray,
-                    last_instance,
-                    last_primitive,
-                    light_instance,
-                    light_primitive,
-                    shadow_visibility);
+                return _scene->accel
+                    ->traverse(shadow_ray, {.visibility_mask = shadow_visibility})
+                    .on_surface_candidate(accept_surface)
+                    .on_procedural_candidate([](auto &) noexcept {})
+                    .trace();
             }();
             Float segment_end = shadow_ray->t_max();
             $if(!committed->miss()) {
@@ -261,7 +259,7 @@ class VolumeShadowComponentImpl final
                                 volume_shader,
                                 shadow_stack,
                                 ray_origin,
-                                ray_direction);
+                                ray_direction, _majorants->all_extinction_bounds);
                         if constexpr (Spectral) {
                             const auto sec_term =
                                 sample.spectrum().dimension() == 1u
@@ -307,16 +305,25 @@ class VolumeShadowComponentImpl final
                         : committed->inst;
                 const auto boundary = _boundary->resolve(
                     _scene, resolved_inst, committed->prim, ray_direction);
-                shadow_stack.cross_boundary(
-                    boundary.primitive.volume_stack_entry(),
-                    boundary.back_facing,
-                    boundary.primitive.has_volume,
-                    true);
+                if (_scene->volume_metadata.outgoing_medium) {
+                    shadow_stack.assign_medium(
+                        boundary.primitive.volume_stack_entry(),
+                        boundary.primitive.has_volume, !boundary.back_facing);
+                } else {
+                    shadow_stack.cross_boundary(
+                        boundary.primitive.volume_stack_entry(),
+                        boundary.back_facing,
+                        boundary.primitive.has_volume,
+                        true);
+                }
                 cross_coincident_volume_boundaries(
                     _scene, shadow_stack, shadow_ray, shadow_visibility,
                     resolved_inst, committed->committed_ray_t);
-                last_instance = committed->inst;
-                last_primitive = committed->prim;
+                if (audit) {
+                    *previous_t = *hit_t;
+                    *hit_t = committed->committed_ray_t;
+                }
+                history.observe(committed->inst, committed->prim);
                 const auto advanced_t = interval.advance(
                     max(shadow_ray->t_min(), committed->committed_ray_t));
                 shadow_ray->set_t_min(advanced_t);
@@ -329,9 +336,32 @@ class VolumeShadowComponentImpl final
         };
         $if(active) {
             if (_scene && _scene->volume_shadow_guard_hits) {
-                Expr<Buffer<luisa::uint>>{*_scene->volume_shadow_guard_hits}
-                    .atomic(0u)
-                    .fetch_add(1u);
+                const auto log = Expr<Buffer<luisa::uint>>{*_scene->volume_shadow_guard_hits};
+                const auto old = log.atomic(0u).fetch_add(1u);
+                if (audit) {
+                    $if(old == 0u) {
+                        const auto put = [&](unsigned i, Expr<float> t) {
+                            log.write(i, luisa::compute::as<luisa::uint>(t));
+                        };
+                        log.write(1u, step_count);
+                        log.write(2u, _max_volume_shadow_steps);
+                        log.write(3u, history.instances.x);
+                        log.write(4u, history.primitives.x);
+                        log.write(5u, history.instances.y);
+                        log.write(6u, history.primitives.y);
+                        put(7u, *previous_t);
+                        put(8u, *hit_t);
+                        put(9u, shadow_ray->t_min());
+                        put(10u, shadow_ray->t_max());
+                        put(11u, ray_origin.x);
+                        put(12u, ray_origin.y);
+                        put(13u, ray_origin.z);
+                        put(14u, ray_direction.x);
+                        put(15u, ray_direction.y);
+                        put(16u, ray_direction.z);
+                        log.write(17u, use_volume_boundary_accel ? 1u : 0u);
+                    };
+                }
             }
         };
         return transmittance;

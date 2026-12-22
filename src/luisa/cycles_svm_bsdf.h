@@ -74,6 +74,8 @@ inline constexpr ClosureTypeMask all_closure_types = ~ClosureTypeMask{0u};
     result &= ~(ClosureTypeMask{1u} << closure::type_hair_huang);
   }
   if ((kernel_features & kernel_feature_subsurface) == 0u) {
+    result &= ~(ClosureTypeMask{1u} << closure::type_scattering_subsurface);
+    result &= ~(ClosureTypeMask{1u} << closure::type_scattering_fresnel_exit);
     result &= ~(ClosureTypeMask{1u} << closure::type_bssrdf_burley);
     result &= ~(ClosureTypeMask{1u} << closure::type_bssrdf_random_walk);
     result &= ~(ClosureTypeMask{1u} <<

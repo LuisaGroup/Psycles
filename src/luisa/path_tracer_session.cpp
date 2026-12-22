@@ -285,6 +285,8 @@ template<bool UseByteBuffer>
               return make_float4(divided, 1.0f);
             };
 
+            const auto diagnostic_stride = select(
+                2u, 3u, diagnostic_aovs.size() == 3u * combined.size());
             $switch (pass_kind) {
               $case (static_cast<std::uint32_t>(PassKind::combined)) {
                 const auto c = combined.read(i);
@@ -364,18 +366,21 @@ template<bool UseByteBuffer>
                   // Resolve uses a window-global index, including chunked reads.
                   // Select both indices before fetching to avoid speculative OOB.
                   const auto packed = diagnostic_aovs.size() <= combined.size();
-                  const auto slot = select(i * 2u, i >> 2u, packed);
+                  const auto slot = select(i * diagnostic_stride, i >> 2u, packed);
                   z = diagnostic_aovs.read(slot)[select(3u, i & 3u, packed)];
                 } else {
-                  z = diagnostic_aovs.read(i * 2u).w;
+                  z = diagnostic_aovs.read(i * diagnostic_stride).w;
                 }
                 value = make_float4(select(z, 1.0e10f, z == 0.0f), 0.0f, 0.0f, 0.0f);
               };
               $case (static_cast<std::uint32_t>(PassKind::geometric_normal)) {
-                value = make_float4(diagnostic_aovs.read(i * 2u).xyz() * inv_denominator, 1.0f);
+                value = make_float4(diagnostic_aovs.read(i * diagnostic_stride).xyz() * inv_denominator, 1.0f);
               };
               $case (static_cast<std::uint32_t>(PassKind::object_id)) {
-                value = diagnostic_aovs.read(i * 2u + 1u) * inv_denominator;
+                value = diagnostic_aovs.read(i * diagnostic_stride + 1u) * inv_denominator;
+              };
+              $case (static_cast<std::uint32_t>(PassKind::position)) {
+                value = diagnostic_aovs.read(i * diagnostic_stride + 2u) * inv_denominator;
               };
               $default {};
             };
@@ -1366,10 +1371,10 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   _total_aa_samples = samples.total;
   if (_scene && _scene->volume_shadow_guard_hits) {
-    const luisa::uint zero = 0u;
+    const std::array<luisa::uint, 18u> zero{};
     _scene->last_volume_shadow_guard_hits = 0ull;
     _stream << _scene->volume_shadow_guard_hits->copy_from(
-                   luisa::span{&zero, 1u})
+                   luisa::span{zero.data(), _scene->volume_shadow_guard_hits->size()})
             << synchronize();
   }
   const bool tl_active =
@@ -1382,6 +1387,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   if (_scene && _scene->revision != _synced_scene_revision) {
     _camera = _scene->camera;
+    prepare_camera_sample_table(_settings);
     _synced_scene_revision = _scene->revision;
     const auto sig = update_kernel_parameters(_settings);
     if (_built_structural_generation != _scene->structural_generation ||
@@ -1491,6 +1497,61 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   if (_scene && _scene->curve_profile) {
     curve_counts.resize(_scene->curve_profile->size());
   }
+  const auto &limit = _settings.sample_limit;
+  const auto apply_sample_response = [&](bool initialize) {
+    if (!_sample_response) {
+      Kernel1D kernel = [](BufferFloat4 film, BufferFloat4 single,
+                           UInt count, UInt clear_only, Float ceiling,
+                           Float3 red, Float3 green, Float3 blue) noexcept {
+        set_block_size(256u);
+        UInt i = dispatch_x();
+        const UInt stride = luisa::compute::dispatch_size().x;
+        $while(i < count) {
+          $if(clear_only == 0u) {
+            const auto value = single.read(i);
+            const auto peak = luisa::compute::max(dot(red, value.xyz()),
+                                  luisa::compute::max(dot(green, value.xyz()), dot(blue, value.xyz())));
+            Float scale = 1.f;
+            $if(peak > ceiling) { scale = ceiling / peak; };
+            film.write(i, film.read(i) + make_float4(scale * value.xyz(), value.w));
+          };
+          single.write(i, make_float4(0.f));
+          $if(count - i <= stride) { $break; };
+          i += stride;
+        };
+      };
+      kernel.function()->set_name("film_sensor_response");
+      _sample_response.emplace(_scene->device.compile(
+          kernel, make_cost_model_option(_scene->device, "film_sensor_response")));
+    }
+    const auto sensor_row = [&](Vec3f row) {
+      const float e = _settings.integrator.film_exposure;
+      return luisa::make_float3(e * row.x, e * row.y, e * row.z);
+    };
+    const auto count = static_cast<luisa::uint>(total_pixels);
+    _stream << (*_sample_response)(_combined, _sample_combined, count,
+                                    initialize ? 1u : 0u, limit->max_component,
+                                    sensor_row(limit->red), sensor_row(limit->green),
+                                    sensor_row(limit->blue))
+                   .dispatch(std::min(count, 65535u * 256u));
+  };
+  if (limit) {
+    const auto finite = [](Vec3f c) {
+      return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z);
+    };
+    if (!std::isfinite(limit->max_component) || limit->max_component < 0.f ||
+        !finite(limit->red) || !finite(limit->green) || !finite(limit->blue)) {
+      LUISA_WARNING("Invalid film sample response");
+      return false;
+    }
+    if (_sppm) {
+      // A progressive photon estimate has a different measure. Applying a
+      // sample response to it requires an explicit joint film estimator.
+      LUISA_WARNING("Per-camera-sample response cannot resolve a progressive photon estimate");
+      return false;
+    }
+    apply_sample_response(true);
+  }
   auto pending = std::span{batches};
   while (!pending.empty()) {
     if (_scene && _scene->ooc_accel_cache &&
@@ -1526,7 +1587,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _scene->vram_plan.batch_trim_hysteresis_active = false;
       }
     }
-    const auto next = PixelSampleDispatchPlan::take_batch(pending, total_pixels);
+    const auto next = PixelSampleDispatchPlan::take_batch(
+        pending, total_pixels, limit.has_value());
     if (!next) {
       return false;
     }
@@ -1549,7 +1611,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       _stream << _scene->curve_profile->copy_from(zero.data());
     }
     const PathKernelDispatch dispatch{
-        .combined = _combined.view(0u, total_pixels),
+        .combined = (limit ? _sample_combined : _combined).view(0u, total_pixels),
         .normal = _normal.view(),
         .albedo = _albedo.view(),
         .light_passes = _light_passes.view(0u, light_count),
@@ -1576,6 +1638,9 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     } else {
       _render_executor.dispatch(_stream, dispatch);
     }
+    // One completed sample per pixel by construction. All surface, volume,
+    // shadow and deferred tile work precedes this resolve in the same stream.
+    if (limit) { apply_sample_response(false); }
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }
@@ -1671,10 +1736,20 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     static_cast<void>(_scene->device.impl()->query("timeline_flush"));
   }
   if (_scene && _scene->volume_shadow_guard_hits) {
-    luisa::uint guard_hits = 0u;
+    std::array<luisa::uint, 18u> details{};
+    const auto length = _scene->volume_shadow_guard_hits->size();
     _stream << _scene->volume_shadow_guard_hits->copy_to(
-                   luisa::span{&guard_hits, 1u})
+                   luisa::span{details.data(), length})
             << synchronize();
+    const auto guard_hits = details[0];
+    if (guard_hits && length > 1u) {
+      const auto f = [&](unsigned i) { return std::bit_cast<float>(details[i]); };
+      LUISA_INFO("PSYCLES_VOLUME_SHADOW_AUDIT steps={} limit={} inst={} prim={} "
+                 "previous_inst={} previous_prim={} previous_t={} hit_t={} tmin={} tmax={} "
+                 "origin=({},{},{}) direction=({},{},{}) local_accel={}",
+                 details[1], details[2], details[3], details[4], details[5], details[6],
+                 f(7), f(8), f(9), f(10), f(11), f(12), f(13), f(14), f(15), f(16), details[17]);
+    }
     _scene->last_volume_shadow_guard_hits = guard_hits;
     if (guard_hits > 0u) {
       LUISA_WARNING(

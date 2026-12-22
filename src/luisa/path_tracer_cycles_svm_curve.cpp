@@ -72,7 +72,7 @@ void cycles_svm_curve_shader_setup(
   };
   sd.P = P;
   sd.N = curve_world_normal(scene->curve_models, tag, sd.N, sd.dPdu, sd.wi);
-  sd.Ng = select(sd.wi, sd.N, (tag & (curve_round_flag | curve_oriented_flag)) != 0u);
+  sd.Ng = select(sd.wi, sd.N, (tag & (curve_round_flag | curve_oriented_flag | curve_profile_flag)) != 0u);
   sd.dPdv = cross(sd.dPdu, sd.Ng);
   sd.shader = curve.shader_id.cast<unsigned>();
 }

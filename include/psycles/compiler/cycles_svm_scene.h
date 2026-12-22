@@ -98,6 +98,7 @@ struct CompiledShaderTable {
   std::vector<std::vector<std::uint64_t>> shader_attribute_ids_used;
   std::vector<std::pair<std::string, std::uint64_t>> named_attributes;
   std::vector<ImageBinding> images;
+  std::vector<io::LinearLightSpace> illuminants;
   std::vector<float> ies;
 };
 

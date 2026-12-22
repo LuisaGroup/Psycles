@@ -1,6 +1,7 @@
 #include "path_kernel_volume_boundary.h"
 
 #include "cycles_shader_identity.h"
+#include "detail/path_kernel_contexts.h"
 
 #include <psycles/luisa/surface_ray.h>
 
@@ -216,6 +217,12 @@ class CameraVolumeStackComponentImpl final
         stack.clear();
         _initialize_background(
             scene, stack);
+        if (scene->volume_metadata.outgoing_medium) {
+            // Explicit interfaces inherit the camera's declared medium.
+            // A reverse-side hit along an arbitrary probe says nothing
+            // about the camera's initial medium in an open scene.
+            return {.intersection_count = 0u, .enclosed_count = 0u};
+        }
         VolumeStackCameraInitializer initializer{
             stack};
         UInt intersection_count = 0u;
@@ -324,10 +331,23 @@ class CameraVolumeStackComponentImpl final
 
 }// namespace
 
+void assign_outgoing_medium(
+    VolumeStack &stack, const SurfaceGeometryContext &surface,
+    Expr<luisa::float3> direction) noexcept {
+    // geometric_normal is face-forwarded to the incident ray. Undo that
+    // flip for the medium test. Grazing directions choose the negative side.
+    const auto c = dot(surface.geometric_normal, direction);
+    const auto into_medium = select(c <= 0.0f, c >= 0.0f, surface.point.back_facing);
+    stack.assign_medium(surface.volume_stack_entry, surface.surface_has_volume, into_medium);
+}
+
 void cross_coincident_volume_boundaries(
     const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
     const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,
     UInt primary, Float distance) noexcept {
+    // With an explicit medium interface only the committed interaction
+    // chooses a medium, even when multiple faces have the same hit distance.
+    if (scene->volume_metadata.outgoing_medium) { return; }
     // The committed event is already accounted for. A continuation
     // advances t_min by one ULP. The lower bound of a traversal may
     // be exclusive. Process the complete range a continuation can skip,

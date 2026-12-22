@@ -1,4 +1,5 @@
 #include "path_tracer_volume_majorant_scene.h"
+#include "volume_density_bounds.h"
 
 #include "cycles_shader_identity.h"
 #include "cycles_svm_internal.h"
@@ -435,7 +436,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         world_to_object = unpack(obj.itfm);
     };
 
-    const PathCyclesSvmKernelGlobals kg{
+    PathCyclesSvmKernelGlobals kg{
         scene,
         parameters,
         scene->camera.projection,
@@ -447,6 +448,15 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         nullptr,
         nullptr,
         nullptr};
+    // The analytic field is clamped to [0,1]. Evaluate both endpoints
+    // through its linear coefficient graph instead of estimating a bound
+    // from finitely many samples of procedural noise.
+    const auto &geometry = scene->cycles_svm->geometry;
+    const bool has_cloud = geometry && std::any_of(
+        geometry->image.volume_grids.begin(), geometry->image.volume_grids.end(),
+        [](const auto &v) { return v.dim_x == 0u; });
+    Float endpoint = 1.0f;
+    if (has_cloud) { kg.use_volume_range_endpoint(endpoint); }
     // Precompute the generated-transform attribute lookup once per cell instead
     // of walking attribute_map_buffer on every sample.
     UInt2 generated_lookup = def(make_uint2(0u, 0u));
@@ -484,6 +494,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     UInt sample = 0u;
     const auto base_index = cell_index * samples;
     $while(sample < samples) {
+        if (has_cloud) { endpoint = select(1.0f, 0.0f, (sample & 1u) != 0u); }
         const auto random = majorant_sobol_sample_3d(base_index + sample);
         Float3 position = sample_minimum + random * sample_size;
         $if(transform) {
@@ -630,6 +641,8 @@ VolumeMajorantSceneComponent::plan(
         }
         return it->second;
     };
+    std::map<std::pair<contract::GeometryId, contract::MaterialId>,
+             std::shared_ptr<const std::vector<float>>> density_cache;
     auto instance_index = std::uint32_t{0u};
     for (const auto &[instance_id, instance] :
          snapshot.instances) {
@@ -678,8 +691,52 @@ VolumeMajorantSceneComponent::plan(
                             volume_scale)) {
                         return result;
                     }
-                    if (geom_has_voxels && result.roots.size() > prev_roots) {
-                        result.roots.back().heterogeneous = true;
+                    if (result.roots.size() > prev_roots) {
+                        auto &root = result.roots.back();
+                        if (geom_has_voxels) { root.heterogeneous = true; }
+                        const auto source = snapshot.materials.find(material);
+                        if (source != snapshot.materials.end()) {
+                            // Dense trilinear and procedural fields are exactly
+                            // zero outside the grid's inclusive object-space
+                            // bounds. The lookup rejects out-of-range UVW before
+                            // filtering. Include every edge voxel, even when a
+                            // user supplied a smaller or imprecise boundary.
+                            bool finite_field = false;
+                            const auto proof = density_bounds::extinction(source->second);
+                            if (proof && proof->field) {
+                                for (const auto &grid : geometry->second.volume_grids) {
+                                    if (grid.name != "density") { continue; }
+                                    const auto a = grid.bounds_min, b = grid.bounds_max;
+                                    if (std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) &&
+                                        std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z) &&
+                                        b.x > a.x && b.y > a.y && b.z > a.z) {
+                                        finite_field = true;
+                                        auto &lo = root.bounds.minimum;
+                                        auto &hi = root.bounds.maximum;
+                                        lo.x = std::min(lo.x, a.x); hi.x = std::max(hi.x, b.x);
+                                        lo.y = std::min(lo.y, a.y); hi.y = std::max(hi.y, b.y);
+                                        lo.z = std::min(lo.z, a.z); hi.z = std::max(hi.z, b.z);
+                                    }
+                                }
+                            }
+                            auto [it, inserted] = density_cache.try_emplace(
+                                std::make_pair(instance.geometry, material));
+                            if (inserted) {
+                                const auto lo = root.bounds.minimum, hi = root.bounds.maximum;
+                                auto maxima = density_bounds::majorants(
+                                    geometry->second, source->second,
+                                    {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z},
+                                    root.heterogeneous ? volume_majorant_grid_resolution :
+                                                         volume_majorant_homogeneous_resolution);
+                                if (!maxima.empty()) {
+                                    it->second = std::make_shared<const std::vector<float>>(
+                                        std::move(maxima));
+                                }
+                            }
+                            root.extinction_bounds = it->second;
+                            root.finite_support = finite_field && bool(it->second);
+                            if (!root.finite_support) { root.bounds = *bounds; }
+                        }
                     }
                 }
             }
@@ -839,6 +896,7 @@ VolumeMajorantSceneComponent::flatten(
                 node_offset);
         root.shader =
             plan.roots[root_index].shader;
+        root.finite_support = plan.roots[root_index].finite_support ? 1u : 0u;
         result.roots.emplace_back(root);
         result.nodes.reserve(new_node_count);
         for (auto node : source.nodes) {
@@ -897,6 +955,8 @@ VolumeMajorantSceneComponent::build(
     }
     runtime.world_range =
         plan.world_range;
+    runtime.all_extinction_bounds = !plan.roots.empty() && std::all_of(
+        plan.roots.begin(), plan.roots.end(), [](const auto &r) { return bool(r.extinction_bounds); });
     runtime.root_count = 0u;
     runtime.node_count = 0u;
     runtime.range_count = 0u;
@@ -987,7 +1047,8 @@ VolumeMajorantSceneComponent::build(
         std::size_t batch_end = batch_begin;
         std::size_t batch_elements = 0u;
         while (batch_end < plan.roots.size()) {
-            const auto root_elements = root_extrema_counts[batch_end];
+            const auto root_elements = plan.roots[batch_end].extinction_bounds
+                                           ? 0u : root_extrema_counts[batch_end];
             const auto current_bytes =
                 batch_elements * sizeof(luisa::float2);
             const auto added_bytes =
@@ -1004,7 +1065,7 @@ VolumeMajorantSceneComponent::build(
         {
             auto extrema_buffer =
                 scene->device.create_buffer<luisa::float2>(
-                    batch_elements);
+                    std::max<std::size_t>(1u, batch_elements));
             luisa::vector<luisa::float2> readback(
                 batch_elements);
             luisa::compute::CommandList command_list;
@@ -1017,6 +1078,13 @@ VolumeMajorantSceneComponent::build(
                     root_resolutions[root_index];
                 const auto root_extrema_count =
                     root_extrema_counts[root_index];
+                if (root.extinction_bounds) {
+                    if (root.extinction_bounds->size() != root_extrema_count) {
+                        result.diagnostic = "Inconsistent volume density resolution";
+                        return result;
+                    }
+                    continue;
+                }
                 const auto slice =
                     extrema_buffer.view(offset, root_extrema_count);
                 command_list
@@ -1040,7 +1108,7 @@ VolumeMajorantSceneComponent::build(
             }
             // Keep the combined GPU buffer and host readback alive until the
             // single batched submission has completed.
-            stream << command_list.commit() << synchronize();
+            if (batch_elements) { stream << command_list.commit() << synchronize(); }
 
             offset = 0u;
             for (std::size_t root_index = batch_begin;
@@ -1051,14 +1119,22 @@ VolumeMajorantSceneComponent::build(
                     root_resolutions[root_index];
                 const auto root_extrema_count =
                     root_extrema_counts[root_index];
-                for (auto index = std::size_t{0u};
-                     index < root_extrema_count;
-                     ++index) {
-                    extrema[index] = {
-                        .minimum =
-                            readback[offset + index].x,
-                        .maximum =
-                            readback[offset + index].y};
+                if (root.extinction_bounds) {
+                    for (std::size_t i=0u; i<root_extrema_count; ++i) {
+                        const float maximum = (*root.extinction_bounds)[i];
+                        extrema[i] = {.minimum = root.heterogeneous ? 0.f : maximum, .maximum = maximum};
+                    }
+                } else {
+                    for (auto index = std::size_t{0u};
+                         index < root_extrema_count;
+                         ++index) {
+                        extrema[index] = {
+                            .minimum =
+                                readback[offset + index].x,
+                            .maximum =
+                                readback[offset + index].y};
+                    }
+                    offset += root_extrema_count;
                 }
                 auto built =
                     builder.build(
@@ -1079,16 +1155,18 @@ VolumeMajorantSceneComponent::build(
                     std::size_t positive = 0u;
                     float maximum = 0.0f;
                     for (std::size_t i = 0; i < root_extrema_count; ++i) {
-                        positive += readback[offset + i].y > 0.0f;
+                        positive += extrema[i].maximum > 0.0f;
                         maximum =
-                            std::max(maximum, readback[offset + i].y);
+                            std::max(maximum, extrema[i].maximum);
                     }
+                    LUISA_INFO("Certified extinction bounds={} ratio tracking={}",
+                               bool(root.extinction_bounds), runtime.all_extinction_bounds);
+                    LUISA_INFO("Certified finite volume support={}", root.finite_support);
                     LUISA_INFO("Volume density bake: resolution={} cells={} positive={} maximum={} nodes={}",
                                resolution, root_extrema_count, positive, maximum, built.hierarchy.nodes.size());
                 }
                 hierarchies.emplace_back(
                     std::move(built.hierarchy));
-                offset += root_extrema_count;
             }
         }
         batch_begin = batch_end;

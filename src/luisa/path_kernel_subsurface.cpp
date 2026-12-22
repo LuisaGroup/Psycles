@@ -11,6 +11,8 @@
 #include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/sampling/beam_diffusion.h>
+#include <psycles/luisa/cycles_bsdf_tables.h>
 
 #include <array>
 #include <utility>
@@ -173,6 +175,8 @@ void conditional_swap(Value &left, Value &right, Bool predicate) noexcept {
     right = select(right_value, left_value, predicate);
 }
 
+#include "path_kernel_beam_diffusion.inl"
+
 // The reservoir lives in fixed-size ArrayVar locals whose elements are only
 // promoted to SSA registers by XIR SROA when every index is a compile-time
 // constant. Runtime reservoir writes/reads are therefore lowered to
@@ -238,11 +242,13 @@ public:
                   cycles_closure::type_bssrdf_random_walk_legacy) |
               compiler::cycles_svm::ClosureUsage::bit(
                   cycles_closure::type_bssrdf_random_walk_skin))) != 0ull;
-        const Bool is_burley =
-            may_have_burley
-                ? (closure_sample.bssrdf_method ==
-                   static_cast<std::uint32_t>(SurfaceBssrdfMethod::burley))
-                : Bool{false};
+        const bool may_have_beam=beam_enabled(*scene);
+        const bool may_have_disk=may_have_burley || may_have_beam;
+        const Bool beam_path=may_have_beam ?
+            closure_sample.bssrdf_method==static_cast<std::uint32_t>(SurfaceBssrdfMethod::beam_diffusion) :
+            Bool{false};
+        const Bool is_disk=beam_path | (closure_sample.bssrdf_method==
+                                      static_cast<std::uint32_t>(SurfaceBssrdfMethod::burley));
 
         // Cycles samples the random-walk entry while ShaderData is still
         // available. Doing the same here proves that neither SurfacePoint nor
@@ -250,7 +256,7 @@ public:
         Float3 entry_direction = path.ray->direction();
         Float3 transport_normal = surface.point.geometric_normal;
         Bool valid = true;
-        if (!may_have_burley) {
+        if (!may_have_disk) {
             const auto entry_random = invocation.config.sampler->sample_2d(
                 path.sample_index,
                 path.rng_hash,
@@ -263,7 +269,7 @@ public:
             valid = entry.valid;
             transport_normal = context.shading.shading_normal;
         } else {
-            $if(!is_burley) {
+            $if(!is_disk) {
                 const auto entry_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
@@ -289,12 +295,16 @@ public:
         // state. Before transport it names the entry primitive; successful
         // transport replaces it atomically with the selected exit.
         path.pending_subsurface_hit.store_surface(bounce.hit);
+        if (may_have_beam) {
+            path.pending_subsurface_hit.diffusion_table=select(0u,closure_sample.bssrdf_table,beam_path);
+            transport_normal=select(transport_normal,closure_sample.bssrdf_normal,beam_path);
+        }
         path.path_flags &= ~cycles_path_state::flag_subsurface;
         path.path_flags |=
-            may_have_burley
+            may_have_disk
                 ? select(cycles_path_state::flag_subsurface_random_walk,
                          cycles_path_state::flag_subsurface_disk,
-                         is_burley)
+                         is_disk)
                 : UInt{cycles_path_state::flag_subsurface_random_walk};
         path.path_flags |= select(
             0u,
@@ -323,6 +333,25 @@ public:
 
     Bool emit(PathSampleContext &path,
               const SubsurfaceTransportState &state) const noexcept override {
+        const auto &scene=path.invocation.config.scene;
+        if (!scene->subsurface_accel) { return false; }
+        if (!beam_enabled(*scene)) { return emit_cycles(path,state); }
+        const auto mask=scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask;
+        constexpr auto methods=compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_burley) |
+            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk) |
+            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk_legacy) |
+            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk_skin);
+        Bool success=false;
+        $if(path.pending_subsurface_hit.diffusion_table!=0u) {
+            success=transport_beam(path,state,*_triangle_geometry);
+        } $else {
+            if ((mask&methods)!=0ull) { success=emit_cycles(path,state); }
+        };
+        return success;
+    }
+
+private:
+    Bool emit_cycles(PathSampleContext &path,const SubsurfaceTransportState &state) const noexcept {
         auto &invocation = path.invocation;
         const auto &scene = invocation.config.scene;
         const auto &parameters = invocation.parameters;

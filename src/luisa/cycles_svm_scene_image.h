@@ -38,6 +38,9 @@ struct CyclesSvmGeometrySceneImage {
   std::string diagnostic;
   compiler::cycles_svm::GeometryAttributeTableImage attributes;
   std::map<contract::GeometryId, std::uint32_t> attribute_geometry_indices;
+  // Zero (absent) keeps the Cycles convention. Code 1 means authoritative
+  // unit normals, code 2 + i adds per-vertex lengths at normal-buffer word i.
+  std::map<contract::GeometryId, std::uint32_t> normal_vector_codes;
   std::map<contract::LightId, std::uint32_t>
       light_attribute_geometry_indices;
   std::optional<std::uint32_t> background_attribute_geometry_index;

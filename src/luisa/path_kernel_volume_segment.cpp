@@ -201,11 +201,15 @@ class PathVolumeSegmentStageImpl final
         auto &path_glossy_weight =
             sample.path_glossy_weight;
 
-        $if(event.background) {
-            stack.clean_for_background(
-                _scene->volume_metadata
-                    .has_world_volume);
-        };
+        // A closed object cannot contain the background. An explicit
+        // interface may have selected an exterior medium extending to it.
+        if (!_scene->volume_metadata.outgoing_medium) {
+            $if(event.background) {
+                stack.clean_for_background(
+                    _scene->volume_metadata
+                        .has_world_volume);
+            };
+        }
         const auto inside_volume =
             !stack.empty();
         path_flags |=

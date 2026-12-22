@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -1121,6 +1123,81 @@ struct Stats {
   return true;
 }
 
+// XYZ3 collapse and sampling must follow the active detector response, while
+// source RGB reconstruction remains a property of the scene.
+[[nodiscard]] bool test_xyz3_detectors(Device &device, Stream &stream) {
+  const auto base = spec::build_spectral_base_tables_host({});
+  auto a = std::make_shared<c::SpectralDetector>();
+  a->to_rgb = {{{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}}};
+  a->sensitivity.assign(471u, {1.f / 470.f, 2.f / 470.f, 3.f / 470.f});
+  const auto m = spec::build_xyz3_detector_host(base, *a);
+  if (std::abs(m.xyz3_to_r.x - 1.f) > 1.e-6f ||
+      std::abs(m.xyz3_to_g.y - 2.f) > 1.e-6f ||
+      std::abs(m.xyz3_to_b.z - 3.f) > 1.e-6f) {
+    std::cerr << "Detector channel gain was normalized away\n";
+    return false;
+  }
+  for (size_t i = 0; i < m.xyz3_cdfinv.size(); ++i) {
+    const auto expected = 360. + 470. * i / (m.xyz3_cdfinv.size() - 1u);
+    const auto sample = m.xyz3_cdfinv[i];
+    if (std::abs(sample.x - expected) > 1.e-4 ||
+        std::abs(sample.y - expected) > 1.e-4 ||
+        std::abs(sample.z - expected) > 1.e-4) {
+      std::cerr << "Uniform detector inverse CDF mismatch\n";
+      return false;
+    }
+  }
+  for (const auto w : m.xyz3_collapse) {
+    if (std::abs(w.x - 1.f) > 1.e-6f || std::abs(w.y - 1.f) > 1.e-6f ||
+        std::abs(w.z - 1.f) > 1.e-6f || std::abs(w.w - 1.f / 470.f) > 1.e-7f) {
+      std::cerr << "Detector collapse PDF mismatch\n";
+      return false;
+    }
+  }
+  for (int bad = 0; bad < 3; ++bad) {
+    auto invalid = *a;
+    if (bad == 0) { invalid.sensitivity.pop_back(); }
+    if (bad == 1) { invalid.sensitivity[16].z = -1.f; }
+    if (bad == 2) {
+      for (auto &s : invalid.sensitivity) { s.y = 0.f; }
+    }
+    try {
+      static_cast<void>(spec::build_xyz3_detector_host(base, invalid));
+      std::cerr << "Invalid detector accepted\n";
+      return false;
+    } catch (const std::invalid_argument &) {}
+  }
+  b::SpectrumTableCache cache{device, stream};
+  const c::SpectrumConfig standard{.kind = c::SpectrumKind::xyz3};
+  const c::SpectrumConfig custom{.kind = c::SpectrumKind::xyz3, .detector = a};
+  const auto first = cache.get_or_create(standard, &stream);
+  const auto second = cache.get_or_create(custom, &stream);
+  const auto *s = first->tables();
+  const auto *d = second->tables();
+  if (first != cache.get_or_create(standard, &stream) ||
+      second != cache.get_or_create(custom, &stream) || !s || !d || s == d ||
+      std::abs(d->xyz3_to_b.z - 3.f) > 1.e-6f ||
+      s->spec_xyz_to_r.x != d->spec_xyz_to_r.x ||
+      s->spec_xyz_to_r.x != base.spec_xyz_to_r.x) {
+    std::cerr << "Changing a detector changed the source color transform\n";
+    return false;
+  }
+  const std::array spaces{psycles::io::LinearLightSpace::aces2065_1};
+  cache.ensure_illuminants(spaces, stream);
+  auto third = std::make_shared<c::SpectralDetector>(*a);
+  third->to_rgb[1].y = .5f;
+  const auto after = cache.get_or_create(
+      {.kind = c::SpectrumKind::xyz3, .detector = third}, &stream);
+  if (!s->illuminants || d->illuminants != s->illuminants ||
+      after->tables()->illuminants != s->illuminants ||
+      std::abs(after->tables()->xyz3_to_g.y - 1.f) > 1.e-6f) {
+    std::cerr << "Detector variant lost its shared scene illuminant atlas\n";
+    return false;
+  }
+  std::cout << "XYZ3 detector response, CDF, cache and illuminants passed\n";
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1130,6 +1207,9 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     std::cout << "Running test_luisa_spectral_xyz3 on " << backend << "...\n";
+    if (argc > 2 && std::string_view{argv[2]} == "--detectors-only") {
+      return test_xyz3_detectors(device, stream) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (!test_xyz3_luts_and_quadrature() ||
         !test_xyz3_lane_pdf_consistency(device, stream, backend) ||
         !test_xyz3_lane_pdf_consistency(device, stream, backend, true) ||

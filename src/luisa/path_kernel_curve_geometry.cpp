@@ -66,7 +66,7 @@ public:
     const auto shading_normal =
         curve_world_normal(scene->curve_models, tag, world_normal, dpdu, incoming);
     const auto geometric_normal =
-        select(incoming, shading_normal, (tag & (curve_round_flag | curve_oriented_flag)) != 0u);
+        select(incoming, shading_normal, (tag & (curve_round_flag | curve_oriented_flag | curve_profile_flag)) != 0u);
     const auto dpdv = cross(dpdu, geometric_normal);
 
     const auto curve_index =

@@ -14,6 +14,7 @@ namespace psycles::luisa_backend::cycles_svm::detail {
 // Cycles integrator/subsurface.h. Reset closure metadata, not ShaderData.N
 // or storage bytes: the exit closure normal may differ from sd.N, and that
 // distinction is consumed by the ordinary BSDF bump-shadowing correction.
-void subsurface_shader_data_setup(ShaderData &shader_data) noexcept;
+void subsurface_shader_data_setup(ShaderData &shader_data,const KernelGlobals *kg=nullptr,
+                                  luisa::compute::Expr<unsigned> diffusion_table=0u) noexcept;
 
 } // namespace psycles::luisa_backend::cycles_svm::detail

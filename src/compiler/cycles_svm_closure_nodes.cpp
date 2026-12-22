@@ -9,6 +9,7 @@
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_svm_hair.h>
+#include <psycles/compiler/scattering_options.h>
 
 #include <algorithm>
 #include <cmath>
@@ -403,6 +404,36 @@ public:
         SVMNodeSimpleBsdfData{.param1 = compiler.input_float("Roughness"),
                               .normal_offset = compiler.input_link("Normal"),
                               ._pad = {0u, 0u, 0u}});
+  }
+};
+
+#include "cycles_svm_scattering_node.inl"
+
+class MeasuredBsdfNode final : public BsdfNode {
+public:
+  MeasuredBsdfNode() noexcept : BsdfNode{CLOSURE_BSDF_MEASURED_ID} {}
+
+  [[nodiscard]] ClosureUsage
+  get_surface_closure_usage() const noexcept override {
+    auto usage = ClosureUsage::none();
+    usage.svm_bsdf_node_mask = ClosureUsage::bit(CLOSURE_BSDF_MEASURED_ID);
+    usage.surface_closure_mask = usage.svm_bsdf_node_mask;
+    return usage;
+  }
+
+  void compile(SVMCompiler &compiler) override {
+    const auto it = properties.find("TableOffset");
+    const auto *offset = it == properties.end()
+        ? nullptr : std::get_if<std::uint64_t>(&it->second.value);
+    if (offset == nullptr || *offset > UINT32_MAX) {
+      compiler.fail("Invalid measured BRDF table offset");
+      return;
+    }
+    compile_bsdf(compiler,
+                 SVMNodeMeasuredBsdfData{.table_offset = static_cast<uint>(*offset),
+                                         .normal_offset = compiler.input_link("Normal"),
+                                         .tangent_plus_one = static_cast<uint8_t>(compiler.input_link("Tangent")+1u),
+                                         ._pad = {0u, 0u}});
   }
 };
 
@@ -1852,6 +1883,12 @@ make_closure_graph_node(std::string_view type) {
   if (type == node_type::sheen_bsdf) {
     return std::make_unique<SheenBsdfNode>();
   }
+  if (type == node_type::scattering_bsdf) {
+    return std::make_unique<ScatteringBsdfNode>();
+  }
+  if (type == node_type::measured_bsdf) {
+    return std::make_unique<MeasuredBsdfNode>();
+  }
   if (type == node_type::toon_bsdf) {
     return std::make_unique<ToonBsdfNode>();
   }
@@ -1905,7 +1942,7 @@ std::uint32_t CyclesGraph::get_num_closures() const noexcept {
       count += 12u;
     } else if (CLOSURE_IS_VOLUME(type)) {
       count += 32u; // Cycles MAX_VOLUME_STACK_SIZE, not active stack depth.
-    } else if (type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
+    } else if (CLOSURE_IS_SCATTERING(type) || type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
                type == CLOSURE_BSDF_F82_CONDUCTOR ||
                type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
                type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
@@ -1933,7 +1970,7 @@ std::uint32_t GraphNode::get_surface_closure_slots() const noexcept {
   if (CLOSURE_IS_PRINCIPLED(type)) {
     return 12u;
   }
-  if (type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
+  if (CLOSURE_IS_SCATTERING(type) || type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
       type == CLOSURE_BSDF_F82_CONDUCTOR ||
       type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
       type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||

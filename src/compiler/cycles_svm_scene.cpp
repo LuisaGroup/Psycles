@@ -496,6 +496,7 @@ compile_shader_table(std::span<const ShaderTableCompileUnit> shaders) {
   if (result.table.valid) {
     result.named_attributes = attribute_ids.bindings();
     result.images = image_ids.bindings();
+    result.illuminants = image_ids.illuminants();
     result.ies = ies_ids.packed_data();
   } else {
     result.kernel_shaders.clear();

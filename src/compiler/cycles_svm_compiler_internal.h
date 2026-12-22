@@ -58,6 +58,7 @@ public:
   attribute(AttributeStandard standard) = 0;
   [[nodiscard]] virtual std::uint32_t
   attribute_standard(std::string_view name) = 0;
+  [[nodiscard]] virtual std::uint8_t illuminant_slot(io::LinearLightSpace) = 0;
   [[nodiscard]] virtual std::int32_t image(
       std::uint64_t resource_id,
       ImageInterpolation interpolation,

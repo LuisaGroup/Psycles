@@ -4,8 +4,10 @@
 #include "path_kernel_cycles_svm_surface_scatter.h"
 #include <psycles/luisa/device_execution.h>
 #include "path_kernel_caustics_manifold.h"
+#include "path_kernel_volume_boundary.h"
 #include "cycles_svm_surface_integrator.h"
 #include "cycles_svm_surface_shader.h"
+#include "cycles_svm_scattering.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -48,6 +50,73 @@ namespace native = cycles_svm::detail;
 namespace closure = cycles_closure;
 namespace abi = compiler::cycles_svm;
 namespace path = cycles_path_state;
+
+namespace {
+constexpr auto classic_bssrdf_mask =
+    (native::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
+    (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
+
+struct SubsurfacePick {
+  Bool selected = false;
+  Float entry_weight = 1.f;
+};
+
+// Both continuation routes use the exact already-remapped closure variates.
+// Reflection falls through to the ordinary BSDF. Transmission enters the
+// spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
+[[nodiscard]] SubsurfacePick select_subsurface(
+    SurfaceSample &out,const svm::ShaderData &sd,const native::SurfaceShaderClosurePick &pick,
+    native::ClosureTypeMask types) noexcept {
+  const auto &pool=*sd.closure;
+  const auto sc=pool.common(pick.index);
+  SubsurfacePick result;
+  constexpr auto beam=native::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
+  if ((types&beam)!=0u) {
+    $if(sc.type==closure::type_scattering_subsurface) {
+      const auto params=pool.scattering(pick.index);
+      const auto entry=native::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
+      result.selected=(entry.pdf>0.f)&((entry.label&closure::label_transmit)!=0u);
+      result.entry_weight=entry.value.x/max(entry.pdf,1.e-30f);
+      out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::beam_diffusion);
+      out.bssrdf_table=params.optical_table;
+      out.bssrdf_albedo=params.primary;
+      out.bssrdf_radius=params.secondary;
+      out.bssrdf_normal=sc.N;
+      out.bssrdf_ior=params.ior;
+    };
+  }
+  // The classic layout stores alpha at byte 64. A beam-only kernel uses
+  // two compact slots, so no wide-layout load may be emitted even behind
+  // a runtime type test.
+  if ((types & classic_bssrdf_mask)==0u) { return result; }
+  $if(closure::is_bssrdf(sc.type)) {
+    const auto bssrdf=pool.bssrdf(pick.index);
+    out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::random_walk);
+    $switch(sc.type) {
+      $case(closure::type_bssrdf_burley) {
+        out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::burley);
+      };
+      $case(closure::type_bssrdf_random_walk_legacy) {
+        out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_legacy);
+      };
+      $case(closure::type_bssrdf_random_walk_skin) {
+        out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_skin);
+      };
+      $default {};
+    };
+    out.bssrdf_radius=bssrdf.param.radius;
+    out.bssrdf_albedo=bssrdf.param.albedo;
+    out.bssrdf_normal=sc.N;
+    out.bssrdf_ior=bssrdf.param.ior;
+    out.bssrdf_roughness=bssrdf.param.alpha;
+    out.bssrdf_anisotropy=bssrdf.param.anisotropy;
+    result.selected=true;
+  };
+  return result;
+}
+} // namespace
 
 void update_caustic_path_flags(PathSampleContext &sample,
                                const SurfaceGeometryContext &surface,
@@ -306,31 +375,8 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
     };
 
     if (bssrdf_enabled) {
-      $if(closure::is_bssrdf(sc.type)) {
-        const auto bssrdf = pool.bssrdf(pick.index);
-        out.bssrdf_sample.bssrdf_method =
-            static_cast<unsigned>(SurfaceBssrdfMethod::random_walk);
-        $switch(sc.type) {
-          $case(closure::type_bssrdf_burley) {
-            out.bssrdf_sample.bssrdf_method =
-                static_cast<unsigned>(SurfaceBssrdfMethod::burley);
-          };
-          $case(closure::type_bssrdf_random_walk_legacy) {
-            out.bssrdf_sample.bssrdf_method =
-                static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_legacy);
-          };
-          $case(closure::type_bssrdf_random_walk_skin) {
-            out.bssrdf_sample.bssrdf_method =
-                static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_skin);
-          };
-          $default {};
-        };
-        out.bssrdf_sample.bssrdf_radius = bssrdf.param.radius;
-        out.bssrdf_sample.bssrdf_albedo = bssrdf.param.albedo;
-        out.bssrdf_sample.bssrdf_normal = sc.N;
-        out.bssrdf_sample.bssrdf_ior = bssrdf.param.ior;
-        out.bssrdf_sample.bssrdf_roughness = bssrdf.param.alpha;
-        out.bssrdf_sample.bssrdf_anisotropy = bssrdf.param.anisotropy;
+      const auto choice=select_subsurface(out.bssrdf_sample,sd,pick,population.closure_types);
+      $if(choice.selected) {
         if (spectral) {
           out.throughput_weight = sample.spectrum_from_eval(
               native::surface_shader_bssrdf_sample_weight_spectral(
@@ -341,6 +387,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
               native::surface_shader_bssrdf_sample_weight(sd, pick.index);
           out.throughput_weight = SampledSpectrum::from_vec3(bssrdf_w);
         }
+        out.throughput_weight *= choice.entry_weight;
         out.subsurface = true;
         out.valid = true;
       }
@@ -461,7 +508,9 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
     }
     sample.ray_source_object = continuation_source_object(context.surface);
     sample.ray_source_primitive = context.surface.cycles_primitive_index;
-    if (config.volume_state) {
+    if (config.volume_state && config.scene->volume_metadata.outgoing_medium) {
+      assign_outgoing_medium(*sample.volume.stack, context.surface, sample.ray->direction());
+    } else if (config.volume_state) {
       config.volume_state->cross_surface(
           sample.volume, context.surface.volume_stack_entry,
           (prepared.sd_flag & unsigned(abi::SD_BACKFACING)) != 0u,
@@ -765,32 +814,14 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         ordinary_bsdf();
       }
     };
-    constexpr auto bssrdf_mask =
-        (native::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-        (native::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-        (native::ClosureTypeMask{1u} <<
-         closure::type_bssrdf_random_walk_legacy) |
-        (native::ClosureTypeMask{1u} <<
-         closure::type_bssrdf_random_walk_skin);
+    constexpr auto bssrdf_mask = classic_bssrdf_mask |
+        (native::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
     const bool has_subsurface =
         ((features & svm::kernel_feature_subsurface) != 0u) &&
         ((population.closure_types & bssrdf_mask) != 0ull);
     if (has_subsurface) {
-      $if(closure::is_bssrdf(sc.type)) {
-        const auto bssrdf = pool.bssrdf(pick.index);
-        bssrdf_sample.bssrdf_method = static_cast<unsigned>(SurfaceBssrdfMethod::random_walk);
-        $switch(sc.type) {
-          $case(closure::type_bssrdf_burley) { bssrdf_sample.bssrdf_method = static_cast<unsigned>(SurfaceBssrdfMethod::burley); };
-          $case(closure::type_bssrdf_random_walk_legacy) { bssrdf_sample.bssrdf_method = static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_legacy); };
-          $case(closure::type_bssrdf_random_walk_skin) { bssrdf_sample.bssrdf_method = static_cast<unsigned>(SurfaceBssrdfMethod::random_walk_skin); };
-          $default {};
-        };
-        bssrdf_sample.bssrdf_radius = bssrdf.param.radius;
-        bssrdf_sample.bssrdf_albedo = bssrdf.param.albedo;
-        bssrdf_sample.bssrdf_normal = sc.N;
-        bssrdf_sample.bssrdf_ior = bssrdf.param.ior;
-        bssrdf_sample.bssrdf_roughness = bssrdf.param.alpha;
-        bssrdf_sample.bssrdf_anisotropy = bssrdf.param.anisotropy;
+      const auto choice=select_subsurface(bssrdf_sample,sd,pick,population.closure_types);
+      $if(choice.selected) {
         if (spectral) {
           sample.throughput *= sample.spectrum_from_eval(
               native::surface_shader_bssrdf_sample_weight_spectral(
@@ -801,6 +832,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
               native::surface_shader_bssrdf_sample_weight(sd, pick.index);
           sample.throughput *= SampledSpectrum::from_vec3(bssrdf_w);
         }
+        sample.throughput *= choice.entry_weight;
         sample.cycles_rng_offset += path::bounce_dimension_count;
         sample.cycles_path_visibility &= ~path::visibility_camera;
         sample.ray_dP = sd.dP;
@@ -813,7 +845,9 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
     }
     $if(label != closure::label_none) {
       valid = true;
-      if (config.volume_state) {
+      if (config.volume_state && config.scene->volume_metadata.outgoing_medium) {
+        assign_outgoing_medium(*sample.volume.stack, context.surface, sample.ray->direction());
+      } else if (config.volume_state) {
         config.volume_state->cross_surface(sample.volume, context.surface.volume_stack_entry,
             (sd.flag & unsigned(abi::SD_BACKFACING)) != 0u, context.surface.surface_has_volume, label);
       }

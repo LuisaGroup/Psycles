@@ -3,6 +3,8 @@
 #include "path_kernel_stage_plan.h"
 #include "../ooc_instance_partition_cache.h"
 
+#include <optional>
+
 namespace psycles::luisa_backend::detail {
 
 struct PathKernelInvocation {
@@ -31,6 +33,7 @@ struct PathKernelInvocation {
     Float4 albedo_sum;
     Float4 diagnostic_geom_normal_sum;
     Float4 diagnostic_object_id_sum;
+    std::optional<Float4> diagnostic_position_sum;
     UInt light_pass_base;
     Float4 diffuse_direct_sum;
     Float4 diffuse_indirect_sum;
@@ -89,6 +92,7 @@ struct PendingSubsurfaceHit {
     UInt primitive;
     Float2 barycentric;
     Float committed_ray_t;
+    UInt diffusion_table{0u};
 
   void store_surface(UInt selected_instance, UInt selected_primitive,
                        Float2 selected_barycentric,
@@ -219,6 +223,7 @@ struct PathSampleContext {
   void accumulate_light_pass(UInt pass, Float3 contribution) noexcept;
     void accumulate_normal_pass(Float3 contribution) noexcept;
     void accumulate_albedo_pass(Float3 contribution) noexcept;
+    void accumulate_position_pass(Float3 position) noexcept;
     void accumulate_diagnostic_aovs(Float3 geom_normal,
                                     Float4 object_id) noexcept;
   void accumulate_scattered_light_at_state(Float3 contribution, UInt flags,

@@ -5,6 +5,7 @@
 #include "cycles_svm_internal.h"
 
 #include <psycles/luisa/cycles_transform.h>
+#include <psycles/sampling/environment_portal.h>
 
 #include <bit>
 
@@ -297,6 +298,17 @@ namespace {
   return result;
 }
 
+[[nodiscard]] Float3 portal_mask(Cursor &cursor, const ShaderData &sd) noexcept {
+  const auto matrix = packed_transform(cursor);
+  // The global proposal covers all portal directions. The actual light and
+  // background evaluations below both use their own ray origins.
+  if (sd.background_importance_bake) { return make_float3(1.0f); }
+  const auto origin = cycles_transform::point(matrix, sd.ray_P);
+  const auto direction = cycles_transform::direction(matrix, sd.P);
+  return make_float3(select(0.0f, 1.0f,
+      psycles::sampling::environment_portal_visible(origin, direction)));
+}
+
 [[nodiscard]] Float3 evaluate_plain_case(
     NodeTexCoord coord, Cursor &cursor, const KernelGlobals &kernel_globals,
     const TransformState &transform_state, const ShaderData &shader_data,
@@ -306,6 +318,8 @@ namespace {
   case NODE_TEXCO_OBJECT:
     return kernel_globals.object_inverse_position_transform_if_object(
         shader_data, shader_data.P);
+  case NODE_TEXCO_PORTAL_MASK:
+    return portal_mask(cursor, shader_data);
   case NODE_TEXCO_OBJECT_WITH_TRANSFORM:
     return cycles_transform::point(packed_transform(cursor), shader_data.P);
   case NODE_TEXCO_NORMAL: {
@@ -360,7 +374,7 @@ namespace {
       NODE_TEXCO_NORMAL,          NODE_TEXCO_CAMERA,
       NODE_TEXCO_WINDOW,          NODE_TEXCO_REFLECTION,
       NODE_TEXCO_DUPLI_GENERATED, NODE_TEXCO_DUPLI_UV,
-      NODE_TEXCO_VOLUME_GENERATED};
+      NODE_TEXCO_VOLUME_GENERATED, NODE_TEXCO_PORTAL_MASK};
   if (tex_coord_mask != ~0u && std::has_single_bit(tex_coord_mask)) {
     for (const auto coord : all_coords) {
       if (has_texco(tex_coord_mask, coord)) {
@@ -399,6 +413,9 @@ namespace {
   case NODE_TEXCO_OBJECT:
     return kernel_globals.object_inverse_position_transform_if_object_derivative(
         shader_data, shading_position(shader_data));
+  case NODE_TEXCO_PORTAL_MASK:
+    data.val = portal_mask(cursor, shader_data);
+    return data;
   case NODE_TEXCO_OBJECT_WITH_TRANSFORM:
     return transform_point(packed_transform(cursor),
                            shading_position(shader_data));
@@ -459,7 +476,7 @@ namespace {
       NODE_TEXCO_NORMAL,          NODE_TEXCO_CAMERA,
       NODE_TEXCO_WINDOW,          NODE_TEXCO_REFLECTION,
       NODE_TEXCO_DUPLI_GENERATED, NODE_TEXCO_DUPLI_UV,
-      NODE_TEXCO_VOLUME_GENERATED};
+      NODE_TEXCO_VOLUME_GENERATED, NODE_TEXCO_PORTAL_MASK};
   if (tex_coord_mask != ~0u && std::has_single_bit(tex_coord_mask)) {
     for (const auto coord : all_coords) {
       if (has_texco(tex_coord_mask, coord)) {

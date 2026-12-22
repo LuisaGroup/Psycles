@@ -197,14 +197,50 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                        instance.material_overrides.end());
         }
     }
+    // The native map packer consumes first-insertion order. Only elide a
+    // standard stream after seeing complete, matching request metadata.
+    // Unknown attribute IDs and dynamic/plugin consumers keep both streams.
+    std::set<std::uint64_t> named_ids;
+    for (const auto &[name, id] : compilation.named_attributes) {
+        static_cast<void>(name);
+        named_ids.insert(id);
+    }
+    const auto known_reads = [&](std::uint32_t index) {
+        if (index >= compilation.shader_node_types_used.size() ||
+            index >= compilation.shader_attribute_ids_in_request_order.size()) {
+            return false;
+        }
+        const auto &nodes = compilation.shader_node_types_used[index];
+        const auto &ids = compilation.shader_attribute_ids_used.at(index);
+        const auto &ordered = compilation.shader_attribute_ids_in_request_order[index];
+        if (nodes[abi::NODE_OSL_SCRIPT] ||
+            (ids.empty() && (nodes[abi::NODE_ATTR] || nodes[abi::NODE_ATTR_DERIVATIVE] ||
+                             nodes[abi::NODE_TANGENT] || nodes[abi::NODE_TANGENT_DERIVATIVE] ||
+                             nodes[abi::NODE_NORMAL_MAP]))) {
+            return false;
+        }
+        for (const auto id : ordered) {
+            if (id == abi::ATTR_STD_NONE ||
+                (id >= abi::ATTR_STD_NUM && !named_ids.contains(id)) ||
+                !std::ranges::binary_search(ids, id)) {
+                return false;
+            }
+        }
+        return ids.empty() || !ordered.empty();
+    };
     const auto geometry_requests =
-        [&](contract::GeometryId id, const auto &geometry, bool *out_reads_generated) {
+        [&](contract::GeometryId id, const auto &geometry, bool *out_reads_generated,
+            bool *out_known = nullptr) {
             std::set<std::uint64_t> requests;
             bool reads_generated = false;
+            bool known = true;
+            bool any_material = false;
             const auto append = [&](contract::MaterialId material) {
                 const auto index = material_shader_indices.at(material);
                 const auto &ids = compilation.shader_attribute_ids_used.at(index);
                 requests.insert(ids.begin(), ids.end());
+                any_material = true;
+                if (out_known) { known &= known_reads(index); }
                 if (out_reads_generated != nullptr && !reads_generated &&
                     shader_may_read_generated(compilation, index)) {
                     reads_generated = true;
@@ -218,10 +254,12 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
             if (out_reads_generated != nullptr) {
                 *out_reads_generated = reads_generated;
             }
+            if (out_known) { *out_known = any_material && known; }
             return requests;
         };
     const auto project_named = [&](SurfaceAttributeDemand &demand,
                                    const auto &geometry, const auto &requests) {
+        bool primary_frame = false;
         for (const auto &[name, id] : compilation.named_attributes) {
             if (!requests.contains(id)) { continue; }
             if (geometry.uv_layers.contains(name)) {
@@ -256,25 +294,46 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                             demand.ids.emplace(undisplaced
                                 ? contract::uv_undisplaced_tangent_attribute_id(base)
                                 : contract::uv_tangent_attribute_id(base));
+                        } else if (base == "st" || base == "st0") {
+                            // append_mesh_named_sources resolves an absent
+                            // st or st0 layer to the primary Mikk frame.
+                            primary_frame = true;
                         }
                         break;
                     }
                 }
             }
         }
+        return primary_frame;
     };
     SceneAttributeResidencyPlan result;
     for (const auto &[id, geometry] : snapshot.geometries) {
         auto &residency = result.geometries[id];
         bool reads_generated = false;
-        const auto requests = geometry_requests(id, geometry, &reads_generated);
+        bool known = false;
+        const auto requests = geometry_requests(id, geometry, &reads_generated, &known);
+        residency.default_tangents_needed =
+            !known || requests.contains(abi::ATTR_STD_UV_TANGENT) ||
+            requests.contains(abi::ATTR_STD_UV_TANGENT_SIGN) ||
+            requests.contains(abi::ATTR_STD_UV_TANGENT_UNDISPLACED) ||
+            requests.contains(abi::ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED);
+        residency.random_per_island_needed =
+            !known || requests.contains(abi::ATTR_STD_RANDOM_PER_ISLAND);
         residency.generated_needed =
             reads_generated && requests.contains(abi::ATTR_STD_GENERATED);
         if (requests.contains(abi::ATTR_STD_POINTINESS)) {
             residency.demand.ids.emplace(contract::cycles_pointiness_attribute_id);
         }
-        project_named(residency.demand, geometry, requests);
+        residency.default_tangents_needed |=
+            project_named(residency.demand, geometry, requests);
         close_tangent_dependencies(residency.demand, geometry);
+        result.triangles += geometry.triangles.size();
+        if (residency.default_tangents_needed) {
+            result.default_tangent_triangles += geometry.triangles.size();
+        }
+        if (residency.random_per_island_needed) {
+            result.random_per_island_triangles += geometry.triangles.size();
+        }
         measure_geometry(result, geometry, residency);
     }
     for (const auto &[id, geometry] : snapshot.curve_geometries) {

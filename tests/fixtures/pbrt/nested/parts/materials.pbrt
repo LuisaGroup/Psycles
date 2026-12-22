@@ -1,0 +1,3 @@
+Texture "coverage" "float" "constant" "float value" 0.25
+Texture "albedo" "spectrum" "mix" "rgb tex1" [.8 .1 .1] "rgb tex2" [.25 .25 .4] "texture amount" "coverage"
+MakeNamedMaterial "warm" "string type" "diffuse" "texture reflectance" "albedo"

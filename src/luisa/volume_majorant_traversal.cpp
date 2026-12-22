@@ -16,12 +16,20 @@ inline constexpr std::uint32_t
     float_mantissa_bits = 23u;
 inline constexpr float largest_below_two =
     1.9999999f;
-inline constexpr float half_smallest_leaf =
-    1.0f /
-    static_cast<float>(
-        2u << volume_majorant_maximum_depth);
 inline constexpr float overlap_epsilon =
     5.0e-4f;
+
+// After reflection, moving axes traverse [1, 2] towards smaller coordinates.
+// A ray on a split belongs to the cell it is entering. Otherwise the
+// t == minimum exit is discarded and the previous cell's bounds can be
+// used for an entire segment. Take the predecessor of the *address* only.
+// Each dyadic split is exactly representable, so the next float above it
+// still selects the upper child. Stationary axes keep their original side.
+UInt3 cell_address(Float3 position, Float3 direction) noexcept {
+    return as<luisa::uint3>(position) -
+           select(make_uint3(0u), make_uint3(1u),
+                  direction < make_float3(0.0f));
+}
 
 }// namespace
 
@@ -34,6 +42,8 @@ VolumeMajorantTraversal::
       _root_node{0u},
       _node{0u},
       _ray_maximum{ray_maximum},
+      _support_begin{0.f},
+      _support_end{ray_maximum},
       _minimum{ray_maximum},
       _maximum{ray_maximum},
       _ray_origin{make_float3(0.0f)},
@@ -99,16 +109,11 @@ Float VolumeMajorantTraversal::_intersect_leaf()
             min(
                 intersections.y,
                 intersections.z));
-    const auto next =
-        as<luisa::uint3>(
-            select(
-                _ray_direction * maximum +
-                    _ray_origin,
-                box_minimum -
-                    make_float3(
-                        half_smallest_leaf),
-                intersections ==
-                    make_float3(maximum)));
+    const auto next = cell_address(
+        select(_ray_direction * maximum + _ray_origin,
+               box_minimum,
+               intersections == make_float3(maximum)),
+        _ray_direction);
     const auto difference =
         (_current_position.x ^ next.x) |
         (_current_position.y ^ next.y) |
@@ -126,6 +131,8 @@ void VolumeMajorantTraversal::_select_from(
         _root_node = source._root_node;
         _node = source._node;
         _ray_maximum = source._ray_maximum;
+        _support_begin = source._support_begin;
+        _support_end = source._support_end;
         _minimum = source._minimum;
         _maximum = source._maximum;
         _ray_origin = source._ray_origin;
@@ -155,6 +162,8 @@ VolumeMajorantTraversal::
       _root_node{root.node},
       _node{root.node},
       _ray_maximum{ray_maximum},
+      _support_begin{ray_minimum},
+      _support_end{ray_maximum},
       _minimum{ray_minimum},
       _maximum{
           std::numeric_limits<float>::max()},
@@ -196,11 +205,10 @@ VolumeMajorantTraversal::
             local_position,
             make_float3(
                 largest_below_two));
-    _current_position =
-        as<luisa::uint3>(
-            local_position);
     _ray_direction =
         -abs(local_direction);
+    _current_position =
+        cell_address(local_position, _ray_direction);
     _ray_origin =
         local_position -
         _ray_direction * ray_minimum;
@@ -218,19 +226,62 @@ VolumeMajorantTraversal::
     $else {
         _maximum = ray_maximum;
     };
+
+    // Infinite-light rays can start just outside a tessellated boundary
+    // while retaining the adjacent medium. Only a certified field permits
+    // a finite support interval. A homogeneous medium may fill all space.
+    $if((root.finite_support != 0u) & finite_scale) {
+        const auto origin_scaled = ray_origin * root.scale;
+        const auto o = origin_scaled + root.translation;
+        const auto d = ray_direction * root.scale;
+        const auto stationary = d == make_float3(0.f);
+        const auto safe_d = select(d, make_float3(1.f), stationary);
+        const auto bound = std::numeric_limits<float>::max();
+        const auto pad = (32.f * std::numeric_limits<float>::epsilon()) *
+                         luisa::compute::max(make_float3(2.f), abs(origin_scaled) + abs(root.translation));
+        const auto lower = make_float3(1.f) - pad;
+        const auto upper = make_float3(2.f) + pad;
+        const auto a = (lower - o) / safe_d;
+        const auto b = (upper - o) / safe_d;
+        const auto near_t = select(luisa::compute::min(a, b), make_float3(-bound), stationary);
+        const auto far_t = select(luisa::compute::max(a, b), make_float3(bound), stationary);
+        _support_begin = luisa::compute::max(ray_minimum, luisa::compute::max(near_t.x, luisa::compute::max(near_t.y, near_t.z)));
+        _support_end = luisa::compute::min(ray_maximum, luisa::compute::min(far_t.x, luisa::compute::min(far_t.y, far_t.z)));
+        const auto outside = [](Bool fixed, Float v, Float lo, Float hi) {
+            return fixed & ((v < lo) | (v > hi));
+        };
+        const auto misses = outside(stationary.x, o.x, lower.x, upper.x) |
+                            outside(stationary.y, o.y, lower.y, upper.y) |
+                            outside(stationary.z, o.z, lower.z, upper.z);
+        $if(misses | (_support_begin >= _support_end)) {
+            _support_begin = ray_minimum;
+            _support_end = ray_minimum;
+            _maximum = ray_maximum;
+            _node = _root_node;
+        }
+        $elif(ray_minimum < _support_begin) {
+            // The leading vacuum participates in overlapping stack reduction.
+            _maximum = _support_begin;
+            _node = _root_node;
+        }
+        $else {
+            _maximum = luisa::compute::min(_maximum, _support_end);
+        };
+    };
 }
 
 VolumeMajorantLeaf
 VolumeMajorantTraversal::current()
     const noexcept {
     const auto node = _nodes.read(_node);
+    const auto inside = (_minimum >= _support_begin) & (_minimum < _support_end);
     return {
         .minimum = _minimum,
         .maximum = _maximum,
         .sigma_minimum =
-            node.sigma_minimum,
+            select(0.f, node.sigma_minimum, inside),
         .sigma_maximum =
-            node.sigma_maximum,
+            select(0.f, node.sigma_maximum, inside),
         .node = _node,
         .valid =
             _valid &
@@ -242,14 +293,27 @@ Bool VolumeMajorantTraversal::advance()
     Bool advanced = false;
     $if(_valid &
         (_maximum < _ray_maximum)) {
-        $if(_next_scale >
-            float_mantissa_bits) {
-            $if(abs(
-                    _maximum -
-                    _ray_maximum) >
-                overlap_epsilon) {
+        $if(_minimum < _support_begin) {
+            _minimum = _maximum;
+            _maximum = _support_end;
+            _node = _root_node;
+            _hierarchical = false;
+            advanced = true;
+        }
+        $elif(_maximum >= _support_end) {
+            // Preserve the remainder for any other active medium. Truncating
+            // the entire ray here would drop another root's contribution.
+            _minimum = _maximum;
+            _maximum = _ray_maximum;
+            _node = _root_node;
+            _hierarchical = false;
+            advanced = true;
+        }
+        $elif(_next_scale > float_mantissa_bits) {
+            $if((_support_end < _ray_maximum) |
+                (abs(_maximum - _ray_maximum) > overlap_epsilon)) {
                 _minimum = _maximum;
-                _maximum = _ray_maximum;
+                _maximum = _support_end;
                 _node = _root_node;
                 _hierarchical = false;
                 advanced = true;
@@ -265,7 +329,7 @@ Bool VolumeMajorantTraversal::advance()
             };
             _descend();
             _minimum = _maximum;
-            _maximum = _intersect_leaf();
+            _maximum = luisa::compute::min(_intersect_leaf(), _support_end);
             advanced = true;
         };
     };

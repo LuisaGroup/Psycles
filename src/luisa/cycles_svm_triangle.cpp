@@ -51,13 +51,25 @@ TriangleNormals triangle_normals(
   };
   const auto offset =
       kernel_globals.object_normal_offset(shader_data.object);
-  return {
+  TriangleNormals n{
       .n0 = decode_packed_normal(
           kernel_globals.attribute_normal(offset + normal_index(i0))),
       .n1 = decode_packed_normal(
           kernel_globals.attribute_normal(offset + normal_index(i1))),
       .n2 = decode_packed_normal(
           kernel_globals.attribute_normal(offset + normal_index(i2)))};
+  if (const auto code = kernel_globals.normal_vector_code(shader_data.object)) {
+    $if(*code >= 2u) {
+      const auto weight = [&](UInt index) {
+        const auto at = normal_index((*code - 2u) + index);
+        return as<float>(kernel_globals.attribute_normal(at).value);
+      };
+      n.n0 *= weight(i0);
+      n.n1 *= weight(i1);
+      n.n2 *= weight(i2);
+    };
+  }
+  return n;
 }
 
 Float3 triangle_smooth_normal_unnormalized_object_space(

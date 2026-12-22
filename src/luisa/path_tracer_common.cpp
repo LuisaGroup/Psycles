@@ -202,6 +202,7 @@ pack_shader_evaluation_state(
         case PassKind::denoising_normal:
         case PassKind::denoising_albedo:
         case PassKind::sample_count:
+        case PassKind::position:
         case PassKind::geometric_normal:
         case PassKind::sppm_caustic:
         case PassKind::sppm_volume_caustic:

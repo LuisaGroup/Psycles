@@ -694,6 +694,10 @@ public:
   }
   [[nodiscard]] virtual luisa::compute::Int object_normal_offset(
       luisa::compute::Expr<std::uint32_t> object) const noexcept = 0;
+  [[nodiscard]] virtual std::optional<luisa::compute::UInt> normal_vector_code(
+      luisa::compute::Expr<std::uint32_t>) const noexcept {
+    return std::nullopt;
+  }
   [[nodiscard]] virtual luisa::compute::UInt object_num_geom_steps(
       luisa::compute::Expr<std::uint32_t> object) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::Int object_num_vertices(
@@ -844,6 +848,23 @@ struct ToonParam {
 struct ToonClosure {
   ShaderClosureCommon common;
   ToonParam param;
+};
+
+// Compact common header and one tail slot for two-interface, fiber and
+// transmission parameters. The tail index uses the existing extra-slot ABI.
+struct ScatteringParam {
+  luisa::compute::Float3 tangent;
+  luisa::compute::Float alpha_u, alpha_v, ior, tilt;
+  luisa::compute::Float3 primary, secondary, albedo;
+  luisa::compute::Float thickness, phase_g, base_u, base_v;
+  luisa::compute::UInt depth, samples, optical_table;
+  luisa::compute::Bool from_reflectance = false;
+};
+
+struct MeasuredClosure {
+  ShaderClosureCommon common;
+  luisa::compute::UInt table_offset;
+  luisa::compute::Float3 tangent;
 };
 
 /* Typed projection of Cycles 5.2.1
@@ -1178,6 +1199,11 @@ public:
                        const SheenParam &param) noexcept;
   void set_velvet_param(luisa::compute::Expr<std::uint32_t> index,
                         const VelvetParam &param) noexcept;
+  void set_scattering(luisa::compute::Expr<std::uint32_t> index, const ScatteringParam &param) noexcept;
+  [[nodiscard]] ScatteringParam scattering(luisa::compute::Expr<std::uint32_t> index) const noexcept;
+  void set_measured(luisa::compute::Expr<std::uint32_t> index,
+                    luisa::compute::Expr<std::uint32_t> offset,
+                    luisa::compute::Expr<luisa::float3> tangent) noexcept;
   void set_toon_param(luisa::compute::Expr<std::uint32_t> index,
                       const ToonParam &param) noexcept;
   void set_ray_portal_param(luisa::compute::Expr<std::uint32_t> index,
@@ -1250,6 +1276,8 @@ public:
   sheen(luisa::compute::Expr<std::uint32_t> index) const noexcept;
   [[nodiscard]] VelvetClosure
   velvet(luisa::compute::Expr<std::uint32_t> index) const noexcept;
+  [[nodiscard]] MeasuredClosure
+  measured(luisa::compute::Expr<std::uint32_t> index) const noexcept;
   [[nodiscard]] ToonClosure
   toon(luisa::compute::Expr<std::uint32_t> index) const noexcept;
   [[nodiscard]] RayPortalClosure
@@ -1286,6 +1314,8 @@ MicrofacetClosure::load_generalized_schlick() const noexcept {
 struct ShaderData {
   luisa::compute::Float3 P;
   luisa::compute::Float3 ray_P;
+  // Host specialization only. The direction-only proposal has no ray origin.
+  bool background_importance_bake{};
   luisa::compute::Float3 N;
   luisa::compute::Float3 Ng;
   luisa::compute::Float3 wi;

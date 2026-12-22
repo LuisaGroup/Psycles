@@ -1,4 +1,5 @@
 #include "detail/indexed_quad_access.h"
+#include "detail/gradient_cloud.h"
 #include "detail/packed_geometry_access.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include <psycles/luisa/device_execution.h>
@@ -997,6 +998,15 @@ Int PathCyclesSvmKernelGlobals::object_normal_offset(
   return object_record(*_scene, object).normal_offset;
 }
 
+std::optional<UInt> PathCyclesSvmKernelGlobals::normal_vector_code(
+    Expr<std::uint32_t> object) const noexcept {
+  const auto &geometry = _scene->cycles_svm->geometry;
+  if (!geometry || geometry->image.normal_vector_codes.empty()) {
+    return std::nullopt;
+  }
+  return UInt{object_record(*_scene, object)._pad_tail[0u]};
+}
+
 UInt PathCyclesSvmKernelGlobals::object_num_geom_steps(
     Expr<std::uint32_t> object) const noexcept {
   return object_record(*_scene, object).num_geom_steps.cast<std::uint32_t>();
@@ -1793,7 +1803,24 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
     const auto g = grid_buf.read(id.cast<std::uint32_t>());
     const Float3 uvw =
         (P - g.bounds_min_pad.xyz()) * g.bounds_inv_extent_pad.xyz();
-    $if(all(uvw >= 0.0f) & all(uvw <= 1.0f)) {
+    const Bool inside = all(uvw >= 0.0f) & all(uvw <= 1.0f);
+    Bool dense = inside;
+    const auto &fields = _scene->cycles_svm->geometry->image.volume_grids;
+    if (std::any_of(fields.begin(), fields.end(), [](const auto &v) { return v.dim_x == 0u; })) {
+      $if(g.dim_x == 0u) {
+        dense = false;
+        if (_volume_range_endpoint) {
+          // Bound the complete field over each cell, even where a finite
+          // set of trial positions would miss a narrow density peak.
+          out_val = *_volume_range_endpoint;
+        } else {
+          $if(inside) {
+            out_val = sample_cloud(voxel_buf, g.data_offset, P);
+          };
+        }
+      };
+    }
+    $if(dense) {
       const Float3 dims_f = make_float3(
           g.dim_x.cast<float>(), g.dim_y.cast<float>(), g.dim_z.cast<float>());
       const Float3 fc = clamp(uvw * dims_f - 0.5f,

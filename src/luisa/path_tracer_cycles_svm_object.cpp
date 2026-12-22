@@ -36,6 +36,7 @@ struct PendingSceneObject {
   PendingKernelObject object;
   FinalizedKernelObjectGeometry geometry;
   ObjectBounds bounds;
+  std::uint32_t normal_vector_code{};
 };
 
 [[nodiscard]] CyclesSvmObjectSceneImage reject(std::string diagnostic) {
@@ -581,6 +582,10 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
       return reject("Cycles instance object " +
                     std::to_string(identity->second) + ": " + *error);
     }
+    if (const auto it = geometry_image.normal_vector_codes.find(instance.geometry);
+        it != geometry_image.normal_vector_codes.end()) {
+      pending[identity->second]->normal_vector_code = it->second;
+    }
   }
 
   for (const auto &[light_id, light] : snapshot.lights) {
@@ -690,6 +695,9 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
                     finalized.diagnostic);
     }
     result.objects[index] = finalized.object;
+    // Psycles extension in one reserved word. The 256-byte Cycles ABI and
+    // zero padding for all native Cycles objects remain unchanged.
+    result.objects[index]._pad_tail[0] = pending[index]->normal_vector_code;
     result.object_flags[index] = finalized.object_flag;
   }
   result.valid = true;

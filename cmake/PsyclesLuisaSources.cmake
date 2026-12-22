@@ -52,6 +52,8 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_principled_hair_math.cpp
     src/luisa/cycles_svm_ray_portal.cpp
     src/luisa/cycles_svm_sheen.cpp
+    src/luisa/cycles_svm_measured.cpp
+    src/luisa/cycles_svm_scattering.cpp
     src/luisa/cycles_svm_toon.cpp
     src/luisa/cycles_svm_osl.cpp
     src/luisa/cycles_svm_simple_closure.cpp
@@ -77,6 +79,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_spectral.cpp
     src/luisa/cycles_spectrum.cpp
     src/luisa/cycles_spectrum_tables.cpp
+    src/luisa/spectrum/illuminant_atlas.cpp
     src/luisa/spectrum/sampled_spectrum.cpp
     src/luisa/cycles_svm_volume_attribute.cpp
     src/luisa/cycles_svm_stack.cpp

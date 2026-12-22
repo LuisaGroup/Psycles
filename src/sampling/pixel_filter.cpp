@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
+#include <vector>
 
 namespace psycles::sampling {
 namespace {
@@ -33,6 +35,48 @@ using FilterFunction = float (*)(float, float);
     return inverse;
 }
 
+// Midpoint masses with a constant subtracted so the kernel vanishes at
+// both support edges. The joint distribution is separable and positive.
+// Sampling it cancels the tabulated importance weights up to a constant.
+// Raster locations in the shared camera are relative to the pixel corner.
+[[nodiscard]] PixelFilterTable edge_subtracted_gaussian(float radius,
+                                                       float sigma) {
+    if (!std::isfinite(radius) || radius < 1.f / 32.f ||
+        radius * 32.f >= filter_max_segments + 1u || !std::isfinite(sigma) || sigma <= 0.f) {
+        throw std::invalid_argument{"invalid zero-edge Gaussian radius or sigma"};
+    }
+    const auto bins = static_cast<std::size_t>(32.f * radius);
+    const double inv = .5 / (static_cast<double>(sigma) * sigma);
+    const double edge_squared = static_cast<double>(radius) * radius;
+    const double dx = 2. * radius / bins;
+    std::vector<double> cdf(bins + 1u);
+    for (std::size_t i = 0; i < bins; ++i) {
+        const double x = (static_cast<double>(i) + .5) * dx - radius;
+        const double weight = std::exp(-x * x * inv) *
+                              -std::expm1((x * x - edge_squared) * inv);
+        cdf[i + 1u] = cdf[i] + weight;
+    }
+    if (!(cdf.back() > 0.)) {
+        throw std::invalid_argument{"Gaussian too narrow for the requested filter bins"};
+    }
+    PixelFilterTable table{};
+    table[0] = static_cast<float>(bins);
+    table[1] = radius;
+    auto *knots = table.data() + filter_cdf_begin;
+    for (std::size_t i = 0; i <= bins; ++i) {
+        knots[i] = static_cast<float>(cdf[i] / cdf.back());
+    }
+    // Each bucket stores only a conservative starting interval. Follow
+    // real probability knots within the bucket instead of interpolating
+    // across a change of slope in the inverse CDF.
+    for (std::size_t i = 0; i < filter_coarse_count; ++i) {
+        const float u = static_cast<float>(i) / filter_coarse_count;
+        const auto it = std::upper_bound(knots, knots + bins, u);
+        table[filter_coarse_begin + i] = static_cast<float>(it - knots - 1);
+    }
+    return table;
+}
+
 [[nodiscard]] float box_filter(float, float) noexcept { return 1.0f; }
 
 [[nodiscard]] float gaussian_filter(float value, float width) noexcept {
@@ -52,9 +96,16 @@ using FilterFunction = float (*)(float, float);
 
 PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
                                          float width) {
+    return make_pixel_filter_table(filter, width, 0.5f);
+}
+
+PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
+                                         float width, float sigma) {
     width = std::max(width, 1.0e-5f);
     FilterFunction function = box_filter;
     switch (filter) {
+    case contract::PixelFilter::edge_subtracted_gaussian:
+        return edge_subtracted_gaussian(width, sigma);
     case contract::PixelFilter::truncated_gaussian:
         return truncated_gaussian(std::isfinite(width) ? width : 1.0f);
     case contract::PixelFilter::box:
@@ -108,6 +159,27 @@ PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
         inverse[half_size - i] = 0.5f * (1.0f - y);
     }
     return inverse;
+}
+
+float sample_piecewise_filter(const PixelFilterTable &table, float u) {
+    if (!(table[0] >= 1.f && table[0] <= filter_max_segments && std::isfinite(u))) {
+        throw std::invalid_argument{"invalid piecewise filter input"};
+    }
+    u = std::clamp(u, 0.f, 1.f);
+    const auto count = static_cast<std::size_t>(table[0]);
+    const auto coarse = std::min(static_cast<std::size_t>(u * filter_coarse_count),
+                                 filter_coarse_count - 1u);
+    const auto start = table[filter_coarse_begin + coarse];
+    if (!(start >= 0.f && start < table[0])) {
+        throw std::invalid_argument{"invalid piecewise filter index"};
+    }
+    auto i = static_cast<std::size_t>(start);
+    const auto *cdf = table.data() + filter_cdf_begin;
+    while (i + 1 < count && u >= cdf[i + 1]) { ++i; }
+    float offset = u - cdf[i];
+    if (cdf[i + 1] > cdf[i]) { offset /= cdf[i + 1] - cdf[i]; }
+    const float t = (static_cast<float>(i) + offset) / table[0];
+    return .5f + std::lerp(-table[1], table[1], t);
 }
 
 } // namespace psycles::sampling

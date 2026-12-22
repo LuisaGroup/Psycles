@@ -12,12 +12,15 @@ inline constexpr std::uint32_t curve_oriented_flag = 1u << 7u;
 inline constexpr std::uint32_t curve_linear_radii_flag = 1u << 8u;
 inline constexpr std::uint32_t curve_ray_facing_flag = 1u << 9u;
 inline constexpr std::uint32_t curve_linear_normals_flag = 1u << 10u;
+inline constexpr std::uint32_t curve_profile_flag = 1u << 11u;
+inline constexpr std::uint32_t curve_cylindrical_flag = 1u << 12u;
 inline constexpr std::uint32_t curve_ribbons = 1u;
 inline constexpr std::uint32_t curve_round_cubics = 2u;
 inline constexpr std::uint32_t curve_round_lines = 4u;
 inline constexpr std::uint32_t curve_oriented_strips = 8u;
 inline constexpr std::uint32_t curve_varying_widths = 16u;
 inline constexpr std::uint32_t curve_ray_facing_normals = 32u;
+inline constexpr std::uint32_t curve_profiled_ribbons = 64u;
 inline constexpr std::uint32_t curve_orientation_slot = 7u;
 
 [[nodiscard]] luisa::compute::Float3 curve_world_normal(

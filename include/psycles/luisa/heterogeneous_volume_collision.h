@@ -20,6 +20,8 @@ class HeterogeneousVolumeCollisionProvider {
     virtual ~HeterogeneousVolumeCollisionProvider()
         noexcept = default;
 
+    [[nodiscard]] virtual bool has_extinction_bounds() const noexcept { return false; }
+
     [[nodiscard]] virtual VolumeCoefficients
     evaluate(
         Float distance,
@@ -36,6 +38,6 @@ make_stacked_heterogeneous_volume_collision_provider(
     const VolumeShaderEvaluator &shader,
     const VolumeStack &stack,
     Float3 ray_origin,
-    Float3 ray_direction);
+    Float3 ray_direction, bool has_extinction_bounds = false);
 
 }// namespace psycles::luisa_backend

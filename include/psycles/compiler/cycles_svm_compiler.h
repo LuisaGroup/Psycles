@@ -8,6 +8,7 @@
 #include <psycles/compiler/cycles_svm_osl_binding.h>
 #include <psycles/compiler/shader_program.h>
 #include <psycles/contract/scene.h>
+#include <psycles/io/linear_light.h>
 
 #include <array>
 #include <bit>
@@ -265,10 +266,13 @@ private:
   mutable std::mutex _image_lock;
   std::map<ImageBinding, std::int32_t> _image_ids;
   std::vector<ImageBinding> _bindings;
+  std::vector<io::LinearLightSpace> _illuminants;
 
 public:
   [[nodiscard]] std::int32_t get_image_id(ImageBinding binding);
   [[nodiscard]] std::vector<ImageBinding> bindings() const;
+  [[nodiscard]] std::uint8_t illuminant_slot(io::LinearLightSpace space);
+  [[nodiscard]] std::vector<io::LinearLightSpace> illuminants() const;
 };
 
 // Scene-wide equivalent of Cycles 5.2.1 LightManager's IES slot table. Slot

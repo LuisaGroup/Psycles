@@ -1035,6 +1035,26 @@ struct SVMNodeDiffuseBsdfData {
 static_assert(alignof(SVMNodeDiffuseBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeDiffuseBsdfData) % sizeof(uint) == 0);
 
+// Interface, fiber and finite-layer models share a typed record. The color
+// pairs encode (R,T), (eta,k), or absorption depending on the selected model.
+struct SVMNodeScatteringBsdfData {
+  SVMInputFloat3 primary, secondary, albedo;
+  SVMInputFloat alpha_u, alpha_v, base_u, base_v, ior, thickness, phase_g, tilt;
+  uint max_depth, samples, optical_table;
+  SVMStackOffset normal_offset, tangent_offset;
+  uint8_t from_reflectance, _pad;
+};
+static_assert(sizeof(SVMNodeScatteringBsdfData) == 21u * sizeof(uint));
+
+struct SVMNodeMeasuredBsdfData {
+  uint table_offset;
+  SVMStackOffset normal_offset;
+  // Legacy payloads leave all three bytes zero. Offset 255 is invalid.
+  uint8_t tangent_plus_one;
+  uint8_t _pad[2];
+};
+static_assert(sizeof(SVMNodeMeasuredBsdfData) == 2u * sizeof(uint));
+
 /* Toon BSDF. */
 struct SVMNodeToonBsdfData {
   SVMInputFloat size;

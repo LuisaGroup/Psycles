@@ -28,6 +28,7 @@ struct VolumeObjectMetadata {
 struct VolumeSceneMetadata {
     std::vector<VolumeObjectMetadata> objects;
     bool has_world_volume{};
+    bool outgoing_medium{};
     // Zero is Psycles' host-specialization sentinel. A volume-enabled scene
     // stores Cycles' actual size, including background and terminator slots.
     std::uint32_t stack_size{};

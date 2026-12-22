@@ -23,7 +23,9 @@ void append_cycles_named_uv_layers(
 // Rebuild the current corner tangent attributes from the current positions,
 // normals, topology, and raw UV layers. The implementation is the same
 // MikkTSpace revision used by the aligned Cycles checkout.
-void recompute_cycles_tangent_space(GeometryUpload &upload);
+// Named UV requests still rebuild when the default frame has no consumer.
+void recompute_cycles_tangent_space(
+    GeometryUpload &upload, bool default_tangents_needed = true);
 
 // Named ORIGINAL-base attributes are separate immutable bindings. Call this
 // once after constructing the initial MikkTSpace frames and before any true
