@@ -601,9 +601,13 @@ struct VramResidencyPlanDecision {
     return out;
   }
 
-  // Healthy or pre-clamp guarded live GPU budget.
+  // Full residency is an expansion too. In particular, a smaller film
+  // can make the whole archive appear affordable without changing the
+  // caller's fixed paging budget.
+  const bool fixed_cap = has_explicit && !telemetry.allow_headroom_expansion;
   out.admit_all_candidate_blas =
-      ledger.stage_b_incoming_blas_bytes <= avail_after_reserve;
+      ledger.stage_b_incoming_blas_bytes <= avail_after_reserve &&
+      (!fixed_cap || ledger.stage_b_incoming_blas_bytes <= *explicit_opt);
   if (out.admit_all_candidate_blas) {
     out.effective_ooc_blas_budget_bytes =
         has_explicit ? std::max(*explicit_opt, ledger.stage_b_incoming_blas_bytes)
@@ -612,7 +616,7 @@ struct VramResidencyPlanDecision {
     return out;
   }
 
-  if (has_explicit && !telemetry.allow_headroom_expansion) {
+  if (fixed_cap) {
     if (*explicit_opt <= avail_after_reserve) {
       out.effective_ooc_blas_budget_bytes = *explicit_opt;
       out.explicit_budget_honored = true;

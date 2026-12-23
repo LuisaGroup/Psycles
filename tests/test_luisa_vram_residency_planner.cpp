@@ -388,6 +388,27 @@ void test_historical_telemetry_replay() {
                     "live_budget_partial_explicit_honored",
             "Replay 2b expanded explicit cap despite allow_headroom_expansion=false");
 
+    // Reducing the active film can move the full archive below the live
+    // headroom. A caller opting into paging still owns the same cap.
+    auto ample = fixed_explicit;
+    ample.local_usage_bytes = 128ull * mib;
+    const auto capped = bd::plan_vram_residency(ample, partial_ledger, true);
+    require(!capped.admit_all_candidate_blas &&
+                capped.effective_ooc_blas_budget_bytes == 1536ull * mib &&
+                capped.explicit_budget_honored,
+            "Full fit must not expand a fixed OOC budget");
+    ample.allow_headroom_expansion = true;
+    const auto elastic = bd::plan_vram_residency(ample, partial_ledger, true);
+    require(elastic.admit_all_candidate_blas &&
+                elastic.effective_ooc_blas_budget_bytes == 3900ull * mib,
+            "Full fit should still expand an elastic budget");
+    ample.allow_headroom_expansion = false;
+    ample.explicit_ooc_budget_bytes = 3900ull * mib;
+    const auto exact = bd::plan_vram_residency(ample, partial_ledger, true);
+    require(exact.admit_all_candidate_blas &&
+                exact.effective_ooc_blas_budget_bytes == 3900ull * mib,
+            "Full fit at a fixed cap should be admitted");
+
     auto synthetic_64 = partial_room;
     synthetic_64.explicit_ooc_budget_bytes = 64ull * mib;
     const auto synth = bd::plan_vram_residency(synthetic_64, partial_ledger, true);
