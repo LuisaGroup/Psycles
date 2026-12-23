@@ -324,23 +324,24 @@ Var<BidirLightLeSample> bidir_light_sample_le(
   return out;
 }
 
-Var<BidirLightLiSample> bidir_light_sample_li(
+Var<BidirLightLiSample> bidir_light_sample_li_selected(
     const std::shared_ptr<LuisaSceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ref_p,
-    Float u_light,
-    Float2 u_2d) noexcept {
+    const Var<LightDistributionGpu> &sel,
+    Float2 u_2d,
+    Float &unif_pdf_solid) noexcept {
   Var<BidirLightLiSample> out{};
   out.valid = false;
   out.light_dist_idx = kInvalidId;
   out.light_obj = kInvalidId;
   out.light_prim = kInvalidId;
+  unif_pdf_solid = 0.0f;
   if (scene->light_distribution_count == 0u) {
     return out;
   }
 
   using Kind = sampling::LightDistributionEmitterKind;
-  const auto sel = sample_light_dist(scene, u_light);
   const Float sel_pdf = sel.selection_pdf;
   $if(sel_pdf > 0.0f) {
     $if(sel.kind == static_cast<std::uint32_t>(Kind::emissive_triangle)) {
@@ -378,6 +379,9 @@ Var<BidirLightLiSample> bidir_light_sample_li(
               out.pdf_solid = pdf_solid;
               out.pdf_pos = pdf_pos;
               out.pdf_dir = side_prob * cos_l * kInvPi;
+              unif_pdf_solid = (meta.triangle_area_pdf > 0.0f)
+                                   ? (meta.triangle_area_pdf * d2 / cos_l)
+                                   : pdf_solid;
               out.light_dist_idx = sel.emitter_id;
               out.shader_id = g.shader_id;
               out.light_obj = g.obj_id;
@@ -423,6 +427,7 @@ Var<BidirLightLiSample> bidir_light_sample_li(
               out.pdf_solid = pdf_pos * d2 / cos_l;
               out.pdf_pos = pdf_pos;
               out.pdf_dir = cos_l * kInvPi;
+              unif_pdf_solid = (meta.light_selection_pdf / area) * d2 / cos_l;
               out.is_delta = false;
               out.is_infinite = false;
               out.valid = !is_black(out.Le);
@@ -442,6 +447,7 @@ Var<BidirLightLiSample> bidir_light_sample_li(
             out.pdf_solid = sel_pdf;
             out.pdf_pos = sel_pdf;
             out.pdf_dir = kInv4Pi;
+            unif_pdf_solid = sel_pdf;
             out.is_delta = true;
             out.is_infinite = false;
             out.valid = !is_black(out.Le);
@@ -457,6 +463,7 @@ Var<BidirLightLiSample> bidir_light_sample_li(
           out.pdf_solid = sel_pdf;
           out.pdf_pos = 1.0f / meta.world_area;
           out.pdf_dir = sel_pdf;
+          unif_pdf_solid = sel_pdf;
           out.is_delta = true;
           out.is_infinite = true;
           out.valid = !is_black(out.Le);
@@ -474,6 +481,7 @@ Var<BidirLightLiSample> bidir_light_sample_li(
         out.pdf_solid = sel_pdf * kInv4Pi;
         out.pdf_pos = 1.0f / meta.world_area;
         out.pdf_dir = sel_pdf * kInv4Pi;
+        unif_pdf_solid = std::max(meta.light_selection_pdf, 0.0f) * kInv4Pi;
         out.light_dist_idx = sel.emitter_id;
         out.is_delta = false;
         out.is_infinite = true;
@@ -482,6 +490,17 @@ Var<BidirLightLiSample> bidir_light_sample_li(
     };
   };
   return out;
+}
+
+Var<BidirLightLiSample> bidir_light_sample_li(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const BidirLightMeta &meta,
+    Float3 ref_p,
+    Float u_light,
+    Float2 u_2d) noexcept {
+  Float unif_pdf_solid = 0.0f;
+  const auto sel = sample_light_dist(scene, u_light);
+  return bidir_light_sample_li_selected(scene, meta, ref_p, sel, u_2d, unif_pdf_solid);
 }
 
 Var<BidirLightPdfPair> bidir_light_pdf_le(

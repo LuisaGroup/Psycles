@@ -923,6 +923,9 @@ void read_placement_chunks(
                 } else if (model == "gdpt" || model == "gradient_domain") {
                     cfg.kind = contract::IntegratorKind::gdpt;
                     cfg.plugin_name.clear();
+                } else if (model == "restir_pt" || model == "restir") {
+                    cfg.kind = contract::IntegratorKind::restir_pt;
+                    cfg.plugin_name.clear();
                 } else if (!raw_int.empty()) {
                     cfg.kind = contract::IntegratorKind::custom;
                     cfg.plugin_name = raw_int;

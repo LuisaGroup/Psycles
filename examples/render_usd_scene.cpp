@@ -1242,10 +1242,49 @@ void print_usage(const char *argv0) {
                 cfg.kind = IntegratorKind::veach_mlt;
             } else if (*v == "gdpt" || *v == "gradient_domain") {
                 cfg.kind = IntegratorKind::gdpt;
+            } else if (*v == "restir_pt" || *v == "restir") {
+                cfg.kind = IntegratorKind::restir_pt;
             } else {
                 cfg.kind = IntegratorKind::custom;
                 cfg.plugin_name = std::string{*v};
             }
+        } else if (a == "--restir-spatial-rounds") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.restir_spatial_rounds;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        } else if (a == "--restir-spatial-neighbors") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.restir_spatial_neighbors;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || dst == 0u) return false;
+        } else if (a == "--restir-spatial-radius") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.restir_spatial_radius = std::max(1.0f, std::stof(std::string{*v}));
+        } else if (a == "--restir-m-cap") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.restir_m_cap;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || dst == 0u) return false;
+        } else if (a == "--restir-temporal") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.restir_temporal_reuse = (*v == "1" || *v == "true" || *v == "on");
+        } else if (a == "--restir-roughness-threshold") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.restir_roughness_threshold = std::clamp(std::stof(std::string{*v}), 0.0f, 1.0f);
+        } else if (a == "--restir-min-distance") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.restir_min_distance = std::max(0.0f, std::stof(std::string{*v}));
         } else if (a == "--gdpt-reconstruct") {
             const auto v = next_val(a);
             if (!v) return false;

@@ -949,6 +949,8 @@ int main(int argc, char **argv) {
                 cfg.kind = psycles::contract::IntegratorKind::veach_mlt;
             } else if (model == "gdpt" || model == "gradient_domain") {
                 cfg.kind = psycles::contract::IntegratorKind::gdpt;
+            } else if (model == "restir_pt" || model == "restir") {
+                cfg.kind = psycles::contract::IntegratorKind::restir_pt;
             } else if (!model.empty()) {
                 cfg.kind = psycles::contract::IntegratorKind::custom;
                 cfg.plugin_name = std::string{model};
@@ -2089,6 +2091,8 @@ int main(int argc, char **argv) {
             return "veach_mlt";
         case psycles::contract::IntegratorKind::gdpt:
             return "gdpt";
+        case psycles::contract::IntegratorKind::restir_pt:
+            return "restir_pt";
         case psycles::contract::IntegratorKind::custom:
             return imported.integrator.integrator_config.plugin_name.empty()
                        ? "custom"

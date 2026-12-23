@@ -171,6 +171,7 @@ enum class IntegratorKind : std::uint8_t {
     mmlt = 7u,
     veach_mlt = 8u,
     gdpt = 9u,
+    restir_pt = 10u,
     custom = 255u
 };
 
@@ -203,6 +204,13 @@ struct IntegratorConfig {
     std::uint32_t gdpt_reconstruct_mode{0u}; // 0=L2 (unbiased), 1=L1 IRLS, 2=primal-only, 3=raw Gx, 4=raw Gy
     std::uint32_t gdpt_reconstruct_iters{100u};
     float gdpt_l1_eps{1.0e-4f};
+    std::uint32_t restir_spatial_rounds{3u};
+    std::uint32_t restir_spatial_neighbors{6u};
+    float restir_spatial_radius{24.0f};
+    std::uint32_t restir_m_cap{20u};
+    bool restir_temporal_reuse{false};
+    float restir_roughness_threshold{0.2f};
+    float restir_min_distance{0.1f};
 
     [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
 };

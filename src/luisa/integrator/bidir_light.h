@@ -115,6 +115,16 @@ namespace psycles::luisa_backend::detail::bidir {
     Float u_light,
     Float2 u_2d) noexcept;
 
+// Sample a point on a pre-selected emitter (e.g. from Light Tree), also returning
+// canonical uniform-distribution solid-angle PDF for position-independent MIS.
+[[nodiscard]] Var<BidirLightLiSample> bidir_light_sample_li_selected(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const BidirLightMeta &meta,
+    Float3 ref_p,
+    const Var<LightDistributionGpu> &sel,
+    Float2 u_2d,
+    Float &unif_pdf_solid) noexcept;
+
 // Evaluate emission PDFs (pdf_pos, pdf_dir) for a light vertex v_light emitting along dir_out.
 [[nodiscard]] Var<BidirLightPdfPair> bidir_light_pdf_le(
     const std::shared_ptr<LuisaSceneData> &scene,

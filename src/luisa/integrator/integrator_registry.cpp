@@ -21,6 +21,8 @@ make_mmlt_integrator_plugin() noexcept;
 make_veach_mlt_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
 make_gdpt_integrator_plugin() noexcept;
+[[nodiscard]] std::shared_ptr<const IntegratorPlugin>
+make_restir_pt_integrator_plugin() noexcept;
 } // namespace detail
 
 IntegratorRegistry::IntegratorRegistry() noexcept {
@@ -37,6 +39,7 @@ IntegratorRegistry::IntegratorRegistry() noexcept {
   _plugins.push_back(detail::make_mmlt_integrator_plugin());
   _plugins.push_back(detail::make_veach_mlt_integrator_plugin());
   _plugins.push_back(detail::make_gdpt_integrator_plugin());
+  _plugins.push_back(detail::make_restir_pt_integrator_plugin());
 }
 
 IntegratorRegistry &IntegratorRegistry::instance() noexcept {
@@ -121,6 +124,8 @@ default_integrator_plugin_name(contract::IntegratorKind kind) noexcept {
     return "veach_mlt";
   case contract::IntegratorKind::gdpt:
     return "gdpt";
+  case contract::IntegratorKind::restir_pt:
+    return "restir_pt";
   case contract::IntegratorKind::custom:
     return "";
   }
