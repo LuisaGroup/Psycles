@@ -111,7 +111,7 @@ triangle_solid_angle(luisa::compute::Float3 reference,
     return 2.0f * atan2(numerator, denominator);
 }
 
-// Cycles selects the more expensive solid-angle strategy exactly when the
+// Select the more expensive solid-angle strategy when the
 // triangle is large relative to its plane distance. This predicate is shared
 // by NEE sampling and the competing forward-hit PDF; keeping it in one
 // function is the invariant that makes MIS consistent.
@@ -128,10 +128,12 @@ use_triangle_solid_angle_sampling(luisa::compute::Float3 reference,
     const auto unnormalized_normal = cross(e0, e1);
     const auto normal_length_squared =
         dot(unnormalized_normal, unnormalized_normal);
-    const auto safe_normal_length_squared =
-        max(normal_length_squared, 1.0e-20f);
-    const auto distance_to_plane =
-        dot(unnormalized_normal, p0 - reference) / safe_normal_length_squared;
+    // A plane distance has units of length. Dividing by |n|^2 instead
+    // of |n| sends small, distant lights down the numerically unstable
+    // spherical branch when the same scene is expressed in larger units.
+    const auto unit_normal =
+        unnormalized_normal * rsqrt(max(normal_length_squared, 1.0e-20f));
+    const auto distance_to_plane = dot(unit_normal, p0 - reference);
     return (normal_length_squared > 1.0e-20f) &
            (longest_edge_squared > distance_to_plane * distance_to_plane);
 }
