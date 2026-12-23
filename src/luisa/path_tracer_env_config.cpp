@@ -92,12 +92,12 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
   }
   if (const auto mb =
           parse_env_uint<std::uint64_t>("PSYCLES_VIRTUAL_TEXTURE_CACHE_MB")) {
-    if (*mb > 0ull) {
+    if (*mb > 0ull && *mb <= (UINT64_MAX >> 20u)) {
       vt.gpu_cache_budget_bytes = *mb * 1024ull * 1024ull;
     }
   }
   if (const auto mb = parse_env_uint<std::uint64_t>("PSYCLES_VT_CACHE_MB")) {
-    if (*mb > 0ull) {
+    if (*mb > 0ull && *mb <= (UINT64_MAX >> 20u)) {
       vt.gpu_cache_budget_bytes = *mb * 1024ull * 1024ull;
     }
   }

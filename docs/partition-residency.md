@@ -50,6 +50,61 @@ For UVs and tangents the `split` options keep intermediate high bits in groups o
 
 Run `tests/test_sms_indexed_packing.py` with the SMS renderer to compare a subdivided strip, UV seam, primary depth and lighting passes. `cycles_svm_geometry_runtime` checks the raw words and spatial links on device. For numerical comparisons, pass `--no-fast-math` to `psycles_render_sms_scene` in both runs. The default enables shader fast math. Compiler changes to reassociation and contraction can affect reflected and transmitted paths even with identical decoded data.
 
+## Global VT admission
+
+Enable VT on a supported wavefront scheduler. In the C++ API leave
+`virtual_texture_cache.gpu_cache_budget_bytes` at zero to negotiate, or
+supply an explicit byte count. VT itself remains opt-in. A fixed budget
+covers padded atlas rows and per-slot decode ranges. Other device tables,
+transfer buffers and the decoded host cache are accounted separately.
+The cache still needs enough slots for a simultaneous sample in every
+active format. A smaller fixed value produces a warning.
+
+| Entry | Enable with automatic budget | Fixed example |
+| --- | --- | --- |
+| PBRT and SMS | `--vt-mib auto` | `--vt-mib 1024` |
+| USD | `--vt-budget-mb auto` | `--vt-budget-mb 1024` |
+| Blender | `--virtual-texture-cache` | `--virtual-texture-cache --vt-cache-mb 1024` |
+
+The CLI applies environment overrides after argument parsing. With only
+`PSYCLES_VT_CACHE=1`, a previously unspecified budget stays automatic.
+Positive values for `PSYCLES_VIRTUAL_TEXTURE_CACHE_MB`,
+`PSYCLES_VT_CACHE_MB`, and `PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES` take
+precedence in that order, last valid value wins. Embedders choose whether
+to call `apply_psycles_env_overrides`. To reproduce fixed runs keep host
+cache, format, resolution, queue and OOC limits constant as well.
+
+1. Probe the actual formats and page layout. Reserve tables, staging,
+   minimum concurrent mip slots and a bounded initial share for VT while
+   admitting optional geometry. Include build scratch in its own stage.
+2. After the TLAS fence, query memory again. Take the tighter of runtime
+   free memory and the planner's guarded OS headroom. If the projected
+   allocations would consume half or more of this headroom, also check
+   whole-adapter dedicated usage where available. On Windows the one-shot
+   PDH survey matches the exact adapter LUID, ignoring missing or ambiguous
+   counters. This can only reduce available bytes. Already allocated
+   geometry and retained build allocations are included in live usage.
+   Deduct the pending film, light tables, caustics and scheduler allocations,
+   peak scratch, a driver margin, and VT overhead. The additional margin
+   targets 10% of physical capacity (at least the planner hysteresis band),
+   capped at a third of the headroom. Unavailable telemetry
+   falls back to a demand-capped 256 MiB. An explicit zero free reading
+   counts as pressure.
+3. Fit the complete padded page layout when possible. Under pressure split
+   the available bytes across formats, checking the slot-dependent cost
+   before allocating. Full capacity still uses on-demand uploads. No mip,
+   filtering, compression, visibility or geometry settings change.
+   Storage is immutable for the lifetime of the compiled scene. Recompile
+   after major budget or film changes to negotiate again.
+
+Inspect `PSYCLES_VT_CACHE_STATS_JSON` with `PSYCLES_VT_STATS=1`.
+`gpu_budget_bytes` is the selected cap. `full_residency_bytes` counts all
+virtual pages at their actual physical sizes. Compare these to
+`gpu_allocated_atlas_bytes`, `device_allocated_vt_bytes` and
+`pool_lifetime` (unique, reloads, evictions). Device memory budgets and
+whole-adapter usage are distinct. An external launch guard can still be
+useful on a shared machine.
+
 ## Virtual texture feedback
 
 A suspended wavefront frame reports one primary page. If the frame count is at most one sixty-fourth of the virtual page count, the renderer copies a page ID per frame into the beginning of the existing demand buffer. The host groups equal IDs and merges secondary misses in ascending page order. Larger batches use the per-page histogram. A dense batch clears the histogram before counting, including when the previous batch used page IDs. The asynchronous worker keeps the format of each outstanding readback with its slot.

@@ -1,0 +1,196 @@
+/* SPDX-FileCopyrightText: 2026 Psycles Contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#include "virtual_texture_budget.h"
+#include "vram_residency_planner.h"
+#include <optional>
+#include <utility>
+
+namespace psycles::luisa_backend::detail {
+
+[[nodiscard]] std::optional<std::uint64_t> query_adapter_dedicated_usage(
+    std::uint64_t luid) noexcept;
+
+// A fixed budget is the historical atlas + per-slot decode limit. In automatic
+// mode these resources compete with other allocations on the same heap.
+struct VtResidencyDemand {
+  std::uint64_t full{};       // physical rows, including unused texels
+  std::uint64_t minimum{};    // one complete simultaneous sampling set
+  std::uint64_t world{};      // known accesses during importance-map construction
+  std::uint64_t overhead{};   // tables, epochs and transfer rings, outside atlas
+};
+
+[[nodiscard]] inline VtResidencyDemand vt_residency_demand(
+    std::span<const VtPoolDemand> pools, std::uint32_t simultaneous_pages,
+    std::uint64_t overhead) noexcept {
+  VtResidencyDemand d{};
+  d.overhead = overhead;
+  for (const auto &p : pools) {
+    const auto n = std::min(p.pages, std::max(1u, simultaneous_pages));
+    d.full = saturating_add_u64(d.full, p.resident_bytes(p.pages));
+    d.minimum = saturating_add_u64(d.minimum, p.resident_bytes(n));
+    d.world = saturating_add_u64(d.world,
+        p.resident_bytes(std::clamp(p.world_pages, n, p.pages)));
+  }
+  return d;
+}
+
+// Hold a bounded share for cold demand while admitting optional geometry. This
+// is released before the final query; it is neither allocated nor charged twice.
+[[nodiscard]] inline std::uint64_t vt_admission_reserve(
+    const VtResidencyDemand &d, std::uint64_t room) noexcept {
+  const auto allowance = saturating_sub_u64(room, d.overhead);
+  const auto target = std::max(allowance / 16u, std::min(d.world, allowance / 8u));
+  return saturating_add_u64(d.overhead, std::clamp(target, d.minimum, d.full));
+}
+
+struct VtResidencyPlan {
+  std::uint64_t budget{};
+  std::uint64_t headroom{};
+  std::uint64_t remaining_peak{};
+  std::uint64_t guard{};
+  const char *reason{"fixed"};
+  bool automatic{};
+  bool fits{true};
+};
+
+[[nodiscard]] inline VtResidencyPlan plan_vt_residency(
+    const VtResidencyDemand &d, std::uint64_t explicit_bytes,
+    const PlannerBudgetTelemetry &t, const StageLifetimeLedger &ledger) noexcept {
+  VtResidencyPlan plan{};
+  if (explicit_bytes) {
+    plan.budget = explicit_bytes;
+    return plan;
+  }
+  plan.automatic = true;
+  const auto live = compute_steady_local_ceiling(t);
+  // This boundary is after the TLAS build fence. Geometry, BLAS, TLAS,
+  // descriptors already uploaded and any unreleased allocator blocks are
+  // present in usage. Only future allocations belong on this side of it.
+  plan.remaining_peak = saturating_add_u64(
+      ledger.stage_d_steady_bytes(), ledger.stage_d_transient_scratch_bytes);
+  const bool os_live = t.local_budget_bytes && t.local_usage_bytes && !t.stale;
+  const bool runtime_live = t.runtime_free_bytes && !t.stale;
+  const bool adapter_live = t.device_local_total_bytes && t.adapter_usage_bytes &&
+                            !t.stale && !t.is_cpu;
+  const bool cpu_live = t.is_cpu && t.system_available_bytes && !t.stale;
+  if (!os_live && !runtime_live && !cpu_live && !adapter_live) {
+    constexpr std::uint64_t fallback = 256ull << 20u;
+    plan.budget = std::min(d.full, std::max(d.minimum, fallback));
+    plan.reason = "missing_telemetry";
+    return plan;
+  }
+  plan.headroom = live.live_headroom_bytes;
+  if (t.is_cpu && (cpu_live || runtime_live)) {
+    // Avoid promising all unified memory to device images on a host that
+    // will also decode textures and keep host-side geometry.
+    plan.headroom = std::min(t.system_available_bytes.value_or(UINT64_MAX),
+                             t.runtime_free_bytes.value_or(UINT64_MAX)) / 4u;
+  } else if (runtime_live) {
+    const auto free = saturating_sub_u64(*t.runtime_free_bytes, live.safety_margin_bytes);
+    plan.headroom = os_live || cpu_live ? std::min(plan.headroom, free) : free;
+  }
+  if (adapter_live) {
+    // Both figures already include the renderer. Subtract neither the
+    // process usage nor the other processes twice.
+    const auto available = saturating_sub_u64(*t.device_local_total_bytes, *t.adapter_usage_bytes);
+    const auto free = saturating_sub_u64(available, live.safety_margin_bytes);
+    plan.headroom = os_live || runtime_live ? std::min(plan.headroom, free) : free;
+  }
+  // Keep an allocation band for late pipeline/driver allocations and changing
+  // external pressure, in addition to the OS ceiling's safety margin.
+  // Budget estimates exclude driver caches, alignment and memory in flight.
+  // Reserve a tenth of capacity but consume at most a third of scarce room.
+  plan.guard = std::min(plan.headroom / 3u,
+      std::max(planner_hysteresis_band_bytes, t.device_local_total_bytes.value_or(0u) / 10u));
+  const auto mandatory = saturating_add_u64(plan.remaining_peak, d.overhead);
+  const auto room = saturating_sub_u64(plan.headroom, saturating_add_u64(mandatory, plan.guard));
+  plan.budget = std::min(d.full, std::max(d.minimum, room));
+  // The next admission check may still shrink the adaptive wavefront. Do
+  // not turn an estimated peak into a hard failure if today's floor fits.
+  plan.fits = saturating_add_u64(d.overhead, d.minimum) <= plan.headroom;
+  plan.reason = !plan.fits ? "insufficient_headroom" :
+                room >= d.full ? "all_pages" :
+                room < d.minimum ? "sampling_floor" : "available_headroom";
+  return plan;
+}
+
+// A desktop counter provider can be expensive to initialize. Avoid the
+// extra survey when even the projected full texture set, tables and future
+// allocations use less than half of the available process headroom.
+[[nodiscard]] inline bool vt_needs_adapter_survey(
+    const VtResidencyDemand &d, const PlannerBudgetTelemetry &t,
+    const VtResidencyPlan &p) noexcept {
+  if (!p.automatic || !d.full || !t.adapter_luid.value_or(0u) || t.is_cpu ||
+      t.stale || !t.device_local_total_bytes.value_or(0u)) return false;
+  return saturating_add_u64(saturating_add_u64(d.full, d.overhead), p.remaining_peak)
+         >= p.headroom / 2u;
+}
+
+// Page tables depend on virtual addresses. Epochs and metadata update
+// rings depend on physical capacity only. Charging them for every virtual
+// page can exhaust headroom on large, sparsely visited assets.
+[[nodiscard]] inline std::uint64_t vt_slot_overhead(
+    std::span<const VtPoolDemand> pools, std::span<const std::uint32_t> slots,
+    std::uint64_t ring_size) noexcept {
+  std::uint64_t total = 0;
+  for (std::size_t i = 0; i < pools.size(); ++i) {
+    // One epoch, two page updates, one epoch update, and per-word range updates.
+    const auto updates = 3u + pools[i].metadata_bytes / sizeof(std::uint32_t);
+    const auto bytes = sizeof(std::uint32_t) + ring_size * updates * 2u * sizeof(std::uint32_t);
+    total = saturating_add_u64(total, slots[i] * bytes);
+  }
+  return total;
+}
+
+struct VtStoragePlan {
+  VtResidencyPlan residency;
+  VtPoolPlan allocation;
+  std::uint64_t overhead{};
+};
+
+[[nodiscard]] inline VtStoragePlan plan_vt_storage(
+    const std::vector<VtPoolDemand> &pools, std::uint32_t simultaneous_pages,
+    std::uint64_t ring_size, const VtResidencyDemand &d, std::uint64_t explicit_bytes,
+    const PlannerBudgetTelemetry &t, const StageLifetimeLedger &ledger) {
+  auto decision = plan_vt_residency(d, explicit_bytes, t, ledger);
+  auto allocation = vt_plan_pools(pools, decision.budget, simultaneous_pages);
+  const auto overhead = [&] {
+    return saturating_add_u64(d.overhead, vt_slot_overhead(pools, allocation.slots, ring_size));
+  };
+  if (!decision.automatic || !decision.headroom || !decision.fits) {
+    const auto extra = overhead();
+    return {decision, std::move(allocation), extra};
+  }
+
+  // The actual format split can change at row and pool completion boundaries.
+  // Negotiate on the host only. Each correction strictly decreases the cap;
+  // in the unlikely case of an unstable split, use a conservative upper bound.
+  const auto available = saturating_sub_u64(decision.headroom,
+      saturating_add_u64(decision.remaining_peak, decision.guard));
+  for (unsigned i = 0; allocation.resident_bytes > d.minimum &&
+       saturating_add_u64(allocation.resident_bytes, overhead()) > available; ++i) {
+    auto extra = overhead();
+    if (i == 4u) {
+      std::uint64_t worst = 0;
+      for (const auto &p : pools) {
+        const auto words = 3u + p.metadata_bytes / sizeof(std::uint32_t);
+        const auto bytes = sizeof(std::uint32_t) + ring_size * words * 2u * sizeof(std::uint32_t);
+        worst = std::max(worst, (available / std::max(1u, p.tile_bytes)) * bytes);
+      }
+      extra = saturating_add_u64(d.overhead, worst);
+    }
+    decision.budget = std::max(d.minimum, saturating_sub_u64(available, extra));
+    decision.reason = decision.budget == d.minimum ? "sampling_floor" : "available_headroom";
+    allocation = vt_plan_pools(pools, decision.budget, simultaneous_pages);
+  }
+  const auto extra = overhead();
+  decision.fits = saturating_add_u64(allocation.resident_bytes, extra) <= decision.headroom;
+  if (!decision.fits) decision.reason = "insufficient_headroom";
+  return {decision, std::move(allocation), extra};
+}
+
+}// namespace psycles::luisa_backend::detail

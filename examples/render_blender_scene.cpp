@@ -509,8 +509,13 @@ int main(int argc, char **argv) {
                 std::cerr << "error: --vt-cache-mb requires a value\n";
                 return EXIT_FAILURE;
             }
-            const auto mb = parse_unsigned<std::uint64_t>(argv[++i]);
-            if (!mb || *mb == 0ull) {
+            const std::string_view value{argv[++i]};
+            if (value == "auto") {
+                vt_options.gpu_cache_budget_bytes = 0u;
+                continue;
+            }
+            const auto mb = parse_unsigned<std::uint64_t>(value);
+            if (!mb || *mb == 0ull || *mb > (UINT64_MAX >> 20u)) {
                 std::cerr << "error: invalid --vt-cache-mb value\n";
                 return EXIT_FAILURE;
             }

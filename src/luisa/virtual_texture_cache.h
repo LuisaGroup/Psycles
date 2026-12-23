@@ -162,6 +162,8 @@ struct VtProbedSceneImage {
   bool used_by_world{};
 };
 
+struct StageLifetimeLedger;
+
 struct VirtualTextureCacheStats {
   struct PoolWorkingSet {
     std::uint32_t sources{};
@@ -182,6 +184,15 @@ struct VirtualTextureCacheStats {
   std::uint32_t tile_border{vt_border_size};
   std::uint32_t logical_tile_size{};
   std::uint64_t gpu_budget_bytes{};
+  bool automatic_budget{};
+  std::uint64_t full_residency_bytes{};
+  std::uint64_t budget_headroom_bytes{};
+  std::uint64_t budget_peak_bytes{};
+  std::uint64_t budget_overhead_bytes{};
+  std::uint64_t budget_guard_bytes{};
+  std::optional<std::uint64_t> adapter_usage_bytes{};
+  std::uint64_t budget_capacity_bytes{};
+  const char *budget_reason{"fixed"};
   std::uint64_t gpu_allocated_atlas_bytes{};
   std::uint64_t gpu_allocated_metadata_bytes{};
   std::uint64_t fault_batches{};
@@ -430,7 +441,8 @@ public:
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
       const compiler::cycles_svm::CompiledShaderTable *compilation = nullptr,
       const RenderTuningConfig &tuning = {},
-      std::vector<std::string> *diagnostics = nullptr);
+      std::vector<std::string> *diagnostics = nullptr,
+      bool defer_automatic_storage = false);
   ~VirtualTextureCache() noexcept;
 
   [[nodiscard]] static std::shared_ptr<VirtualTextureCache> create(
@@ -442,7 +454,14 @@ public:
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
       const compiler::cycles_svm::CompiledShaderTable *compilation = nullptr,
       const RenderTuningConfig &tuning = {},
-      std::vector<std::string> *diagnostics = nullptr);
+      std::vector<std::string> *diagnostics = nullptr,
+      bool defer_automatic_storage = false);
+
+  // Only automatic scene builds may defer allocation. After the first commit
+  // there is no pending state and no live atlas can be moved.
+  [[nodiscard]] bool storage_pending() const noexcept;
+  [[nodiscard]] std::uint64_t storage_reserve_bytes(const StageLifetimeLedger &ledger) const;
+  void commit_storage(luisa::compute::Stream &stream, const StageLifetimeLedger &ledger);
 
   [[nodiscard]] bool has_virtual_images() const noexcept;
   [[nodiscard]] bool has_ptex_images() const noexcept;

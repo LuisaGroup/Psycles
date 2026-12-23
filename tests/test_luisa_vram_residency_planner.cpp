@@ -12,6 +12,7 @@
 #include "detail/geometry_residency_plan.h"
 #include "detail/optional_light_passes.h"
 #include "detail/vram_residency_planner.h"
+#include "detail/virtual_texture_residency.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_internal.h"
 
@@ -141,6 +142,145 @@ void require(bool cond, std::string_view msg) {
           .orthographic_scale = 4.0f});
   scene.active_camera = c::CameraId{1u};
   return scene;
+}
+
+void test_global_vt_budget() {
+  using namespace bd;
+  constexpr std::uint64_t MiB = 1ull << 20u;
+  // RGBA8, float4, BC with per-slot native transforms. Odd page counts
+  // intentionally require padding in the last physical row.
+  const std::array pools{VtPoolDemand{100001, 16384, 0, 128, 0},
+                         VtPoolDemand{12031, 65536, 0, 128, 0, 4096},
+                         VtPoolDemand{100003, 4096, 32, 128, 0}};
+  const auto d = vt_residency_demand(pools, 2, 12 * MiB);
+  require(d.full > 100001ull * 16384 + 12031ull * 65536 + 100003ull * 4128,
+          "Physical atlas rows were not counted");
+  require(d.minimum == 2 * (16384 + 65536 + 4128), "Missing concurrent mip slots");
+  const auto all = vt_plan_pools({pools.begin(), pools.end()}, d.full, 2);
+  require(all.resident_bytes == d.full &&
+              all.slots == std::vector<std::uint32_t>{100001, 12031, 100003},
+          "Whole-pool admission disagrees with the allocator");
+  auto t = PlannerBudgetTelemetry{
+      .device_local_total_bytes = 16 * 1024 * MiB,
+      .local_budget_bytes = 15 * 1024 * MiB,
+      .local_usage_bytes = 3500 * MiB,
+      .runtime_free_bytes = 11000 * MiB};
+  StageDLedgerInputs future{};
+  future.film_bytes = 320 * MiB;
+  future.wavefront.steady_bytes = 520 * MiB;
+  future.wavefront.transient_scratch_bytes = 160 * MiB;
+  future.sppm_bytes = 80 * MiB;
+  const auto ledger = build_stage_lifetime_ledger(0, 0, 0, {}, future);
+  const auto normal = plan_vt_residency(d, 0, t, ledger);
+  require(normal.automatic && normal.fits && normal.budget == d.full,
+          "Auto did not fully fit the demand");
+  require(normal.remaining_peak == ledger.stage_d_steady_bytes() + 160 * MiB,
+          "Future peak excludes scratch or includes already charged geometry");
+  auto shared = t;
+  shared.adapter_luid = 123;
+  require(!vt_needs_adapter_survey(d, shared, normal), "Unexpected counter on small demand");
+  shared.adapter_usage_bytes = 13 * 1024 * MiB;
+  const auto pressure = plan_vt_residency(d, 0, shared, ledger);
+  const auto os = compute_steady_local_ceiling(shared);
+  require(pressure.headroom == 3 * 1024 * MiB - os.safety_margin_bytes &&
+              pressure.budget < normal.budget && pressure.budget > d.minimum &&
+              vt_needs_adapter_survey(d, shared, pressure),
+          "External use or the process was counted twice");
+  shared.adapter_usage_bytes = shared.device_local_total_bytes;
+  require(!plan_vt_residency(d, 0, shared, ledger).fits, "Busy adapter ignored");
+  const auto kept = plan_vt_residency(d, 700 * MiB, shared, ledger);
+  require(kept.budget == 700 * MiB && !vt_needs_adapter_survey(d, shared, kept),
+          "Fixed VT budget must not sample or depend on external use");
+  shared.adapter_usage_bytes = 0u;
+  require(plan_vt_residency(d, 0, shared, ledger).budget == normal.budget,
+          "Empty adapter may not invalidate the live process limits");
+  shared.is_cpu = true;
+  require(plan_vt_residency(d, 0, shared, ledger).headroom == *t.runtime_free_bytes / 4u &&
+              !vt_needs_adapter_survey(d, shared, normal), "CPU buffer cap lost");
+  const auto reserve = vt_admission_reserve(d, 8192 * MiB);
+  future.pending_vt_bytes = reserve;
+  const auto before = build_stage_lifetime_ledger(0, 0, 0, {}, future);
+  require(before.post_blas_steady_bytes() == ledger.post_blas_steady_bytes() + reserve &&
+              reserve <= d.full + d.overhead && reserve >= d.world + d.overhead,
+          "VT not protected while admitting geometry");
+  t.runtime_free_bytes = 3072 * MiB;
+  const auto partial = plan_vt_residency(d, 0, t, ledger);
+  require(partial.headroom <= *t.runtime_free_bytes && partial.budget > d.minimum &&
+              partial.budget < d.full && partial.budget + d.overhead + partial.guard +
+              partial.remaining_peak == partial.headroom, "Excessive partial residency");
+  const auto limited = vt_plan_pools({pools.begin(), pools.end()}, partial.budget, 2);
+  require(limited.resident_bytes <= partial.budget, "Pool split exceeded global budget");
+  // Virtual addresses can vastly outnumber slots in the live cache.
+  const std::vector<VtPoolDemand> sparse{{30000000u, 2048, 32, 128, 0u}};
+  const auto large = vt_residency_demand(sparse, 2, 400 * MiB);
+  const auto storage = plan_vt_storage(sparse, 2, 2, large, 0, t, ledger);
+  require(storage.residency.fits && storage.allocation.slots[0] > 100000u &&
+              storage.overhead < 500 * MiB &&
+              storage.allocation.resident_bytes + storage.overhead + partial.guard +
+              partial.remaining_peak <= partial.headroom, "Virtual pages charged as physical slots");
+  const auto exact = plan_vt_storage(sparse, 2, 2, large, 256 * MiB, t, ledger);
+  require(exact.residency.budget == 256 * MiB &&
+              exact.allocation.slots == vt_plan_pools(sparse, 256 * MiB, 2).slots,
+          "User override must preserve the fixed allocator");
+  auto more = ledger;
+  more.stage_d_transient_scratch_bytes += 100 * MiB;
+  require(plan_vt_residency(d, 0, t, more).budget == partial.budget - 100 * MiB,
+          "Future scratch was silently borrowed");
+  t.runtime_free_bytes.reset();
+  t.local_usage_bytes = *t.local_budget_bytes;
+  require(!plan_vt_residency(d, 0, t, ledger).fits, "Exhausted OS budget ignored");
+  t.local_usage_bytes = 0;
+  t.runtime_free_bytes = 0;
+  require(!plan_vt_residency(d, 0, t, ledger).fits, "Reported zero free treated as unknown");
+  const auto fixed = plan_vt_residency(d, 256 * MiB, t, ledger);
+  require(!fixed.automatic && fixed.budget == 256 * MiB, "Explicit cap was renegotiated");
+  require(plan_vt_residency(d, 0, {}, ledger).budget == 256 * MiB,
+          "Missing telemetry must not imply unbounded memory");
+  require(plan_vt_residency({}, 0, {}, {}).budget == 0u, "No pages require no atlas");
+}
+
+void test_vt_budget_overrides() {
+  // Do not inherit the invoking user's test budget, or leave an override in
+  // effect for the runtime trim parity test below.
+  struct SavedVariable {
+    const char *key;
+    std::optional<std::string> saved;
+    explicit SavedVariable(const char *name) : key{name} {
+      if (auto *s = std::getenv(name)) saved.emplace(s);
+      set(nullptr);
+    }
+    void set(const char *s) const {
+#ifdef _WIN32
+      _putenv_s(key, s ? s : "");
+#else
+      if (s) setenv(key, s, 1);
+      else unsetenv(key);
+#endif
+    }
+    ~SavedVariable() { set(saved ? saved->c_str() : nullptr); }
+  };
+  SavedVariable mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
+  SavedVariable alias{"PSYCLES_VT_CACHE_MB"};
+  SavedVariable bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};
+  constexpr std::uint64_t MiB = 1ull << 20u;
+  const auto resolve = [](std::uint64_t preset) {
+    b::LuisaEngineConfig o{};
+    o.virtual_texture_cache.enabled = true;
+    if (preset) o.virtual_texture_cache.gpu_cache_budget_bytes = preset;
+    b::apply_psycles_env_overrides(o);
+    return o.virtual_texture_cache.gpu_cache_budget_bytes;
+  };
+  require(resolve(0) == 0 && resolve(512 * MiB) == 512 * MiB,
+          "Explicit API cap or auto default lost");
+  mb.set("91");
+  require(resolve(512 * MiB) == 91 * MiB, "Long-form environment cap ignored");
+  alias.set("23");
+  require(resolve(0) == 23 * MiB, "Short environment alias ignored");
+  bytes.set("1048577");
+  require(resolve(512 * MiB) == MiB + 1, "Byte override was rounded or ignored");
+  bytes.set("0");
+  alias.set("17592186044416");
+  require(resolve(512 * MiB) == 91 * MiB, "Overflowing MiB override forced automatic mode");
 }
 
 void test_environment_budget() {
@@ -644,6 +784,8 @@ int main(int argc, char **argv) {
     const std::string backend_name =
         argc > 1 && argv[1] && *argv[1] ? std::string{argv[1]} : "fallback";
     test_environment_budget();
+    test_global_vt_budget();
+    test_vt_budget_overrides();
     test_historical_telemetry_replay();
     test_rename_invariance_and_budget_edge_cases();
 

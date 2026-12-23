@@ -319,7 +319,9 @@ luisa_texture_mip_mode_uses_mipmaps(LuisaTextureMipMode mode) noexcept {
 // the wavefront extension stage protocol.
 struct LuisaVirtualTextureCacheOptions {
   bool enabled{false};
-  std::uint64_t gpu_cache_budget_bytes{256ull * 1024ull * 1024ull};
+  // Zero negotiates a device-local budget after geometry upload. Positive
+  // values select the fixed atlas + per-slot decode budget (bytes).
+  std::uint64_t gpu_cache_budget_bytes{};
   // Physical tile dimension P in texels (including a 2-texel border per side so
   // closest, linear, and cubic B-spline filtering never sample outside a tile).
   // Supported values are 64 (60x60 logical interior) and 128 (124x124 interior).

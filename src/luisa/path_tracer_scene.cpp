@@ -15,6 +15,7 @@
 #include "path_tracer_internal.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
+#include "ooc_accel_cache.h"
 #include <psycles/luisa/cycles_color_nodes.h>
 
 #include <psycles/compiler/core_nodes.h>
@@ -384,7 +385,9 @@ CompiledSceneDataResult compile_scene_data(
 
     std::uint64_t film_pixels = 0ull;
     std::uint64_t film_bytes =
-        options.ooc_accel_cache.enabled ? planner_unknown_film_fallback_bytes : 0ull;
+        (options.ooc_accel_cache.enabled ||
+         (options.virtual_texture_cache.enabled && !options.virtual_texture_cache.gpu_cache_budget_bytes))
+            ? planner_unknown_film_fallback_bytes : 0ull;
     std::uint64_t sppm_bytes = 0ull;
     std::uint32_t film_w = 0u;
     std::uint32_t film_h = 0u;
@@ -653,6 +656,13 @@ CompiledSceneDataResult compile_scene_data(
         return result;
     }
     reset_compile_stream();
+    auto *const vt = data->virtual_texture_cache.get();
+    if (vt && vt->storage_pending()) {
+        auto &plan = data->vram_plan;
+        plan.stage_d_inputs.pending_vt_bytes = vt->storage_reserve_bytes(plan.initial_ledger);
+        plan.initial_ledger = plan.current_ledger(0u, 0u, 0u);
+        data->ooc_post_geometry_reserve = plan.initial_ledger.post_blas_steady_bytes();
+    }
     if (!upload_scene_geometry(state, snapshot) ||
         !upload_scene_instances(state, snapshot)) {
         result.diagnostics = std::move(state.diagnostics);
@@ -664,6 +674,7 @@ CompiledSceneDataResult compile_scene_data(
         return result;
     }
     if (data->vram_plan.initialized) {
+        data->vram_plan.stage_d_inputs.pending_vt_bytes = 0u;
         data->vram_plan.stage_d_inputs.environment_cdf = data->background_equal_area_frame
             ? equal_area_cdf_memory(data->background_map_width)
             : EnvironmentCdfMemory{};
@@ -721,6 +732,14 @@ CompiledSceneDataResult compile_scene_data(
     }
     if (state.stream) {
         *state.stream << synchronize();
+        if (vt && vt->storage_pending()) {
+            vt->commit_storage(*state.stream, data->vram_plan.initial_ledger);
+            if (vt->has_fatal_error()) {
+                diagnose(result.diagnostics, vt->fatal_error_message());
+                return result;
+            }
+            trace_vram(data->device, "vt_storage_committed", &*state.stream);
+        }
         state.stream.reset();
     }
 

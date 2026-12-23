@@ -76,6 +76,7 @@ struct Options {
     std::optional<unsigned> width, height, samples, depth;
     std::optional<std::array<unsigned,4>> bounds;
     unsigned seed{}, vt_mib{}, ooc_mib{};
+    bool vt_auto{};
     std::string spectrum{"rgb"}, scheduler;
     bool gbuffer{}, adaptive_capacity{};
     bool skip_sample_limit{}, sppm_volume{}, sppm_stats{};
@@ -130,7 +131,7 @@ Options parse(int argc,char **argv) {
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
                          "  [--sample-limit-mode sensor|hue|consistent] [--max-component-value T] [--no-sample-limit]\n"
-                         "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib N] [--ooc-mib N]\n"
+                         "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
                          "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
                          "  [--frame-capacity N] [--adaptive-capacity] [--gbuffer] [--trace X Y SAMPLE PATH.json]\n";
@@ -188,7 +189,11 @@ Options parse(int argc,char **argv) {
         else if (arg=="--seed") { o.seed=integer(value(),true); }
         else if (arg=="--spectrum") { o.spectrum=value(); }
         else if (arg=="--scheduler") { o.scheduler=value(); }
-        else if (arg=="--vt-mib") { o.vt_mib=integer(value(),true); }
+        else if (arg == "--vt-mib") {
+            const auto v = value();
+            o.vt_auto = std::string_view{v} == "auto";
+            o.vt_mib = o.vt_auto ? 0u : integer(v,true);
+        }
         else if (arg=="--ooc-mib") { o.ooc_mib=integer(value(),true); }
 #endif
         else if (!arg.starts_with("-") && o.input.empty()) { o.input=arg; }
@@ -527,7 +532,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         if (!scheduler) { throw std::runtime_error("unknown scheduler"); }
         config.scheduler=*scheduler;
     }
-    if (o.vt_mib) {
+    if (o.vt_mib || o.vt_auto) {
         config.virtual_texture_cache.enabled=true;
         config.virtual_texture_cache.gpu_cache_budget_bytes=std::uint64_t(o.vt_mib)<<20u;
         config.virtual_texture_cache.report_stats=true;

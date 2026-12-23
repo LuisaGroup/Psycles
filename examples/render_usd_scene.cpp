@@ -484,6 +484,7 @@ struct CliArgs {
     float sample_clamp_indirect{0.0f};
     std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
+    bool vt_auto{};
     LuisaVirtualTextureCompressionMode vt_compression{LuisaVirtualTextureCompressionMode::off};
     LuisaVirtualTextureCopyQueueMode vt_copy_queue{LuisaVirtualTextureCopyQueueMode::off};
     bool vt_adaptive_bc{false};
@@ -620,7 +621,7 @@ void print_usage(const char *argv0) {
         << "  --spectral-mode <none|hero4|xyz3>    (default: none)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
-        << "  --vt-budget-mb <n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
+        << "  --vt-budget-mb <auto|n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
         << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also packs native EXR pages on demand. Ptex stays exact.\n"
         << "  --vt-pack <file>           Cache regular and native EXR pages in <file> and immutable .part-N files\n"
         << "  --vt-exr-ram-mb <n> --vt-exr-pack <file> --vt-exr-pack-mb <n>\n"
@@ -866,7 +867,12 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-budget-mb") {
             const auto v = next_val(a);
             if (!v) return false;
-            args.vt_budget_mb = std::stoull(*v);
+            args.vt_auto = *v == "auto";
+            args.vt_budget_mb = args.vt_auto ? 0ull : std::stoull(*v);
+            if (args.vt_budget_mb > (UINT64_MAX >> 20u)) {
+                std::cerr << "Invalid --vt-budget-mb\n";
+                return false;
+            }
         } else if (a == "--vt-copy-queue") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -3129,7 +3135,7 @@ int main(int argc, char **argv) {
             .capture_per_pixel = true,
             .callback = [&](const LuisaTextureLodTelemetry &t) { captured_lod = t; }};
     }
-    if (args.vt_budget_mb > 0u) {
+    if (args.vt_budget_mb > 0u || args.vt_auto) {
         backend_opts.virtual_texture_cache.enabled = true;
         backend_opts.virtual_texture_cache.gpu_cache_budget_bytes =
             args.vt_budget_mb * 1024ull * 1024ull;

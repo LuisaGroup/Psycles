@@ -398,6 +398,9 @@ PlannerBudgetTelemetry query_planner_budget_telemetry(
                                : raw_b;
   }
   t.local_usage_bytes = info->local_usage_bytes;
+  t.runtime_free_bytes = t.is_cpu && info->system_available_bytes
+                             ? info->system_available_bytes : info->free_bytes;
+  t.adapter_luid = info->adapter_luid;
   if (!t.is_cpu && info->discrete_host_mapping.value_or(0u) != 0u &&
       info->nonlocal_budget_bytes.has_value() &&
       info->nonlocal_usage_bytes.has_value()) {

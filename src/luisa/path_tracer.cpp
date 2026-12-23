@@ -11,7 +11,8 @@ namespace {
     if (options.virtual_texture_cache.enabled &&
         (!valid_luisa_virtual_texture_tile_size(
              options.virtual_texture_cache.physical_tile_size) ||
-         options.virtual_texture_cache.gpu_cache_budget_bytes < 64ull * 1024ull)) {
+         (options.virtual_texture_cache.gpu_cache_budget_bytes != 0u &&
+          options.virtual_texture_cache.gpu_cache_budget_bytes < 64ull * 1024ull))) {
         return false;
     }
     switch (options.scheduler) {

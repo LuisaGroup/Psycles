@@ -37,6 +37,7 @@ struct Options {
     bool use_file_settings{true};
     bool fast_math{true};
     unsigned vt_mib{}, ooc_mib{}, queue_size{}, progress_spp{};
+    bool vt_auto{};
     std::string ooc_dir;
     bool copy_source_blocks{true};
     LuisaTextureMipMode mip{LuisaTextureMipMode::anisotropic};
@@ -83,7 +84,7 @@ Options parse(int argc, char **argv) {
                          "  [--vram-trace]  Sample selected-device memory in a .vram.csv next to the EXR\n"
                          "  [--depth-pass] [--aovs]  Include camera Z, or Z and extra lighting passes in the EXR\n"
                          "  [--vt-source-blocks auto|decode]  Use compatible authored blocks directly\n"
-                         "  [--scheduler NAME] [--ooc-mib N] [--vt-mib N]\n"
+                         "  [--scheduler NAME] [--ooc-mib N] [--vt-mib auto|N]\n"
                          "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic]\n"
                          "  [--meters-per-unit SCALE] [--hide-object EXACT_PATH] ...\n"
                       << examples::device_help;
@@ -122,7 +123,11 @@ Options parse(int argc, char **argv) {
         else if (key == "--transmission-depth") { o.transmission_depth = number<unsigned>(arg()); }
         else if (key == "--shared-depth") { o.shared_depth = true; }
         else if (key == "--ignore-render-settings") { o.use_file_settings = false; }
-        else if (key == "--vt-mib") { o.vt_mib = number<unsigned>(arg()); }
+        else if (key == "--vt-mib") {
+            const auto v = arg();
+            o.vt_auto = std::string_view{v} == "auto";
+            o.vt_mib = o.vt_auto ? 0u : number<unsigned>(v);
+        }
         else if (key == "--ooc-mib") { o.ooc_mib = number<unsigned>(arg()); }
         else if (key == "--ooc-disk-dir") { o.ooc_dir = arg(); }
         else if (key == "--queue-size") {
@@ -305,7 +310,7 @@ int main(int argc, char **argv) try {
         if (!sched) { throw std::runtime_error{"invalid scheduler"}; }
         config.scheduler = *sched;
     }
-    if (o.vt_mib) {
+    if (o.vt_mib || o.vt_auto) {
         config.virtual_texture_cache.enabled = true;
         config.virtual_texture_cache.copy_source_blocks = o.copy_source_blocks;
         config.virtual_texture_cache.gpu_cache_budget_bytes = std::uint64_t{o.vt_mib} << 20;

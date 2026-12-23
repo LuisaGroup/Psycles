@@ -8,7 +8,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from pbrt_preflight import (estimate, world_key, mesh_bound, partition_evidence,
                             mesh_block_counts, mesh_block_fingerprint)
-from pbrt_visual import counters
+from pbrt_visual import counters, vt_budget
 
 
 class Admission(unittest.TestCase):
@@ -26,6 +26,18 @@ class Admission(unittest.TestCase):
 
     def plan(self, used=4000):
         return estimate(self.row, self.startup, used, self.opts)
+
+    def test_automatic_texture_budget_reaches_renderer(self):
+        baseline = self.plan()
+        self.assertEqual(vt_budget("256"), 256)
+        self.opts.vt_mib = vt_budget("auto")
+        auto = self.plan()
+        self.assertEqual(auto["ready"], baseline["ready"])
+        self.assertEqual(auto["required_mib"], baseline["required_mib"])
+        self.assertEqual(auto["vt_mib"], "auto")
+        self.assertEqual(auto["vt_growth_mib"], 0)
+        self.stats["images"] = 0
+        self.assertEqual(self.plan()["textures_mib"], 0)
 
     def test_texture_growth_is_opt_in_and_bounded(self):
         base = self.plan()

@@ -29,7 +29,7 @@ build-pbrt/bin/psycles_render_pbrt_scene tests/fixtures/pbrt/gbuffer.pbrt --back
 For a full-frame render after a device, host and disk capacity check, an example using Vulkan is
 
 ```sh
-build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/killeroos/killeroo-simple.pbrt" --backend vk --device-index 0 --scheduler wavefront-staged --spectrum xyz3 --multi-ggx --width 2048 --height 2048 --pixelbounds 0,2048,0,2048 --spp 64 --seed 17 --vt-mib 1024 --ooc-mib 4096 --frame-capacity 262144 --adaptive-capacity --report result.json --png preview.png --exr linear.exr
+build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/killeroos/killeroo-simple.pbrt" --backend vk --device-index 0 --scheduler wavefront-staged --spectrum xyz3 --multi-ggx --width 2048 --height 2048 --pixelbounds 0,2048,0,2048 --spp 64 --seed 17 --vt-mib auto --ooc-mib 4096 --frame-capacity 262144 --adaptive-capacity --report result.json --png preview.png --exr linear.exr
 ```
 
 The raster dimensions, pixel window and sample count are explicit here. Film dimensions default to the source when unspecified. Supplying only width or height retains the original aspect ratio within rounding. Bounds are `x0,x1,y0,y1`, with exclusive upper endpoints. The image report includes actual sample bounds, timings, emitted warnings and measured resource statistics. Texture and BLAS cache budgets cannot constrain instance tables, acceleration scratch, the driver or frame buffers. Check their counters in the render log.
@@ -155,7 +155,13 @@ python tools/pbrt_report.py audit evidence
 
 The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
 
-The visual queue keeps `--vt-mib` fixed by default. In measured mode
+The visual queue now passes `--vt-mib auto` to the renderer by default.
+Use a numeric `--vt-mib` for reproducible fixed-budget runs. See
+[global VT admission](partition-residency.md#global-vt-admission).
+Measured preflight retains its 1 GiB startup allowance when actual page
+demand is unknown. The renderer makes the final decision on the live heap.
+
+For the separate host-directed policy in measured mode
 (`--planning-evidence` with `--startup`), set an optional `--vt-max-mib`
 to let each frame use idle memory for textures. For example,
 `--vt-mib 1024 --vt-max-mib 6144` starts from a 1 GiB budget and allows

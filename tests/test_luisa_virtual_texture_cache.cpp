@@ -4,6 +4,7 @@
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
 #include "detail/vt_clear_dispatch.h"
+#include "detail/vram_residency_planner.h"
 #include "detail/vt_demand.h"
 #include "detail/vt_victim_selection.h"
 #include "virtual_texture_cache_prepack.h"
@@ -38,6 +39,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2825,6 +2827,73 @@ void test_path_only_2d_disk_streaming(Device &device) {
 }
 
 #ifdef PSYCLES_HAS_PTEX
+// Ptex page preparation must overlap geometry builds even when the device
+// atlas is deferred. Test the allocation boundary, not a wall-time threshold.
+void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path) {
+  using namespace compiler::cycles_svm;
+  auto stream = device.create_stream();
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "multi.ptx", .source_path = path.string(), .is_ptex = true}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::closest,
+       .extension = ImageExtension::repeat}};
+  std::vector<CyclesSvmImageBindingGpu> bindings{
+      make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+  bindings.front().sampler |= cycles_svm_image_ptex_flag;
+  const LuisaVirtualTextureCacheOptions opts{
+      .enabled = true, .gpu_cache_budget_bytes = 0u, .physical_tile_size = 64u,
+      .mip_mode = LuisaTextureMipMode::mip0};
+  auto prepare = [&] {
+    return VirtualTextureCache::create(
+        device, stream, opts, images, handles, bindings, nullptr, {}, nullptr, true);
+  };
+  struct HintEnv {
+    static int set(const char *value) {
+#ifdef _WIN32
+      return _putenv_s("PSYCLES_VT_HINTS_IN", value ? value : "");
+#else
+      return value ? setenv("PSYCLES_VT_HINTS_IN", value, 1) : unsetenv("PSYCLES_VT_HINTS_IN");
+#endif
+    }
+    std::optional<std::string> saved;
+    HintEnv() {
+      if (const auto *s = std::getenv("PSYCLES_VT_HINTS_IN")) { saved = s; }
+    }
+    ~HintEnv() { set(saved ? saved->c_str() : nullptr); }
+  } env;
+  require(env.set(nullptr) == 0, "could not clear Ptex hint input");
+  auto cold = prepare();
+  require(cold->storage_pending() && cold->has_ptex_images(), "Ptex storage should be deferred");
+  const auto &s = cold->stats();
+  require(s.total_mip_pages > 0u, "missing synthetic Ptex pages");
+  const std::array<std::uint32_t, 9> hint{
+      0x48545650u, 1u, static_cast<std::uint32_t>(s.total_mip_pages),
+      s.physical_tile_size, s.logical_tile_size, s.tile_border,
+      static_cast<std::uint32_t>(opts.mip_mode), 1u, 0u};
+  const auto file = path.parent_path() / "one-page.hints";
+  {
+    std::ofstream f(file, std::ios::binary);
+    f.write(reinterpret_cast<const char *>(hint.data()), sizeof(hint));
+    require(f.good(), "failed to write Ptex hint fixture");
+  }
+  cold->commit_storage(stream, {});
+  require(!cold->storage_pending() && !cold->has_fatal_error(), "cold Ptex commit failed");
+  const auto baseline = cold->stats().host_allocated_vt_bytes;
+  require(env.set(file.string().c_str()) == 0, "could not set Ptex hint input");
+  auto warm = prepare();
+  require(warm->storage_pending() && warm->stats().gpu_allocated_atlas_bytes == 0u,
+          "hint preparation allocated a device atlas too early");
+  const auto reserved = warm->stats().host_allocated_vt_bytes;
+  require(reserved >= 64u * 64u * 4u, "Ptex hint must start before device admission");
+  warm->commit_storage(stream, {});
+  require(!warm->storage_pending() && !warm->has_fatal_error() &&
+              warm->stats().host_allocated_vt_bytes == baseline + reserved,
+          "Ptex hints should be charged exactly once after allocation");
+  // Early scene failure can destroy a pending cache before a commit.
+  auto cancelled = prepare();
+  require(cancelled->storage_pending(), "missing cancellable hint preparation");
+}
+
 void test_ptex_native_parity_and_eviction(Device &device) {
   std::cout << "[VT Test 8] Native Ptex multi-face/seam/tiled/gamma/sRGB + eviction test...\n";
   const TempDirGuard tmp{
@@ -3058,6 +3127,8 @@ void test_ptex_native_parity_and_eviction(Device &device) {
     }
     return sink;
   };
+
+  test_deferred_ptex_hints(device, ptx_path);
 
   // (a) Raw OpenPtex parity (Gamma=1.0, Non-Color) + rotated/straight seams + constant + tiled.
   {
