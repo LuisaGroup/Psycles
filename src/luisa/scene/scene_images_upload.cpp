@@ -191,6 +191,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         std::uint64_t encoded_hash{};
         std::string diagnostic;
         bool is_unorm8{false};
+        bool srgb_view{false};
         std::uint8_t channels{4u};
         DecodedImageChannelMode channel_mode{DecodedImageChannelMode::rgba};
         std::uint32_t width{};
@@ -479,8 +480,12 @@ bool upload_scene_images(SceneUploadBuildState &state,
         }
         CompactDecodedImage compacted;
         bool decoded_ok = false;
+        // BYTE1/BYTE2 cannot expose an sRGB sample view. Preserve all
+        // four byte channels for scalar as well as color input in this mode.
+        const bool linear_filter =
+            image.color_space == contract::ImageColorSpace::srgb_linear_filter;
         const bool allow_opaque_gray = !use_vt && !slot.has_clip;
-        if (!use_vt && !slot.has_clip) {
+        if (allow_opaque_gray && !linear_filter) {
             if (const auto probed =
                     probe_scene_image_info(encoded_span, image.name);
                 probed && probed->storage == io::DecodedImageStorage::unorm8 &&
@@ -503,8 +508,9 @@ bool upload_scene_images(SceneUploadBuildState &state,
             }
             apply_scene_image_alpha(
                 *decoded, image.alpha_type, image.color_space);
-            downscale_scene_image_to_limit(*decoded, snapshot.texture_limit);
-            if (!use_vt) {
+            downscale_scene_image_to_limit(*decoded, snapshot.texture_limit, image.color_space);
+            slot.srgb_view = linear_filter && decoded->storage == io::DecodedImageStorage::unorm8;
+            if (!use_vt && !slot.srgb_view) {
                 compacted = compact_decoded_scene_image(
                     std::move(*decoded), allow_opaque_gray);
             } else {
@@ -539,7 +545,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
                     slot.width,
                     slot.height,
                     slot.channels,
-                    image.color_space == contract::ImageColorSpace::srgb);
+                    slot.srgb_view || image.color_space == contract::ImageColorSpace::srgb);
             } else {
                 slot.float_mips = vt_build_float_channel_tail_mips(
                     std::span<const float>{slot.float_pixels},
@@ -623,12 +629,11 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 compact_byte_uploads.emplace_back(std::move(slot.byte_pixels));
             const std::uint32_t mip_levels =
                 static_cast<std::uint32_t>(1u + slot.unorm8_mips.size());
+            using luisa::compute::PixelStorage;
             const auto storage =
-                slot.channels == 1u
-                    ? luisa::compute::PixelStorage::BYTE1
-                    : (slot.channels == 2u
-                           ? luisa::compute::PixelStorage::BYTE2
-                           : luisa::compute::PixelStorage::BYTE4);
+                slot.channels == 1u ? PixelStorage::BYTE1 :
+                slot.channels == 2u ? PixelStorage::BYTE2 :
+                slot.srgb_view ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
             if (slot.channels == 1u) {
                 ++byte1_count;
                 saved_base_bytes += px_count * 3u;

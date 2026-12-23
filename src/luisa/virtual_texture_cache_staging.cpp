@@ -1180,7 +1180,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   atlas_write_cursor.resize(num_atlases);
   std::copy(out_chunk.atlas_offsets.begin(), out_chunk.atlas_offsets.end(),
             atlas_write_cursor.begin());
-  if (pool.use_batch_copy_upload) {
+  if (pool.use_batch_copy_upload || pool.atlas_storage == PixelStorage::BYTE4_SRGB) {
     out_chunk.atlas_regions.resize(cpu_upload_count);
     const std::uint64_t tile_bytes_u64 = static_cast<std::uint64_t>(tile_bytes);
     for (const auto &a : assigned) {
@@ -1251,6 +1251,15 @@ void VirtualTextureCache::Impl::emit_chunk_atlas_upload(
       target_cmd << luisa::make_unique<BatchBufferToTextureCopyCommand>(
           src_handle, min_off, max_end - min_off, pool.atlases[a].handle(),
           storage, std::move(regions));
+    } else if (storage == PixelStorage::BYTE4_SRGB) {
+      // sRGB texture views cannot be storage-image destinations. Devices
+      // without batched uploads can still copy an individual region.
+      for (std::uint32_t i = 0u; i < count; ++i) {
+        const auto &r = chunk.atlas_regions[off + i];
+        target_cmd << luisa::make_unique<BufferToTextureCopyCommand>(
+            src_handle, r.buffer_offset, pool.atlases[a].handle(), storage,
+            r.mip_level, r.texture_extent, r.texture_offset);
+      }
     } else if (pool.format == VtTileFormat::float4) {
       target_cmd << _upload_float4_shader(
                         pool.atlases[a], luisa::compute::ByteBufferView{src_buf},

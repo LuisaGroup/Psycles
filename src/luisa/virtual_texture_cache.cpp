@@ -2063,14 +2063,15 @@ VirtualTextureCache::Impl::Impl(
     bool is_high_precision{false};
     bool is_ptex{false};
   };
-  // Deduplicate virtual page ranges by (image_id, extension).
-  std::unordered_map<std::uint64_t, std::pair<VtTileFormat, std::size_t>>
-      range_lookup;
-  std::array<std::vector<PendingVirtualRange>, kVtTileFormatCount>
-      ranges_by_format;
-  std::vector<std::pair<VtTileFormat, std::size_t>> handle_range_ref(
-      svm_image_handles.size(),
-      {VtTileFormat::rgba8, std::numeric_limits<std::size_t>::max()});
+  // Disk codecs are independent of the transfer function. The atlas
+  // sampling view is not. Distinct pool keys keep linear and encoded
+  // pages disjoint even when they use the same underlying byte layout.
+  constexpr std::size_t pool_key_count = kVtTileFormatCount * 2u;
+  using RangeRef = std::pair<std::size_t, std::size_t>;
+  std::unordered_map<std::uint64_t, RangeRef> range_lookup;
+  std::array<std::vector<PendingVirtualRange>, pool_key_count> ranges_by_format;
+  std::vector<RangeRef> handle_range_ref(svm_image_handles.size());
+  std::vector<std::size_t> pool_keys;
 
   _descs.resize(svm_image_handles.size());
   for (std::size_t i = 0u; i < svm_image_handles.size(); ++i) {
@@ -2129,7 +2130,7 @@ VirtualTextureCache::Impl::Impl(
             .format = fmt,
             .is_high_precision = vt_tile_format_is_high_precision(fmt),
             .is_ptex = true});
-        const std::pair<VtTileFormat, std::size_t> ref{fmt, idx};
+        const RangeRef ref{static_cast<std::size_t>(fmt), idx};
         range_lookup.emplace(dedup_key, ref);
         handle_range_ref[i] = ref;
       }
@@ -2181,7 +2182,12 @@ VirtualTextureCache::Impl::Impl(
         // instead needs transparent black, so retain a four-channel format.
         if ((ext & 0x3u) == 1u && fmt != VtTileFormat::bc7) fmt = VtTileFormat::float4;
       }
-      auto &vec = ranges_by_format[static_cast<std::size_t>(fmt)];
+      const bool srgb_view =
+          src.color_space == contract::ImageColorSpace::srgb_linear_filter &&
+          src.storage == io::DecodedImageStorage::unorm8;
+      const auto key = static_cast<std::size_t>(fmt) +
+                       (srgb_view ? kVtTileFormatCount : 0u);
+      auto &vec = ranges_by_format[key];
       const std::size_t idx = vec.size();
       vec.push_back(PendingVirtualRange{
           .source_index = src_it->second,
@@ -2190,7 +2196,7 @@ VirtualTextureCache::Impl::Impl(
           .tiles_y = ty,
           .format = fmt,
           .is_high_precision = vt_tile_format_is_high_precision(fmt)});
-      const std::pair<VtTileFormat, std::size_t> ref{fmt, idx};
+      const RangeRef ref{key, idx};
       range_lookup.emplace(dedup_key, ref);
       handle_range_ref[i] = ref;
     }
@@ -2202,15 +2208,15 @@ VirtualTextureCache::Impl::Impl(
     std::uint32_t base_page_offset{};
   };
   const bool use_mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
-  std::array<std::vector<PendingRangeAlloc>, kVtTileFormatCount>
+  std::array<std::vector<PendingRangeAlloc>, pool_key_count>
       allocs_by_format;
-  std::array<std::uint32_t, kVtTileFormatCount> world_pages{};
-  std::array<std::uint32_t, kVtTileFormatCount> pool_index_by_format{};
+  std::array<std::uint32_t, pool_key_count> world_pages{};
+  std::array<std::uint32_t, pool_key_count> pool_index_by_format{};
   pool_index_by_format.fill(std::numeric_limits<std::uint32_t>::max());
 
   std::vector<std::uint32_t> src_max_tx(_sources.size(), 0u);
   std::vector<std::uint32_t> src_max_ty(_sources.size(), 0u);
-  for (std::size_t fi = 0u; fi < kVtTileFormatCount; ++fi) {
+  for (std::size_t fi = 0u; fi < pool_key_count; ++fi) {
     for (const auto &pr : ranges_by_format[fi]) {
       src_max_tx[pr.source_index] = std::max(src_max_tx[pr.source_index], pr.tiles_x);
       src_max_ty[pr.source_index] = std::max(src_max_ty[pr.source_index], pr.tiles_y);
@@ -2228,20 +2234,27 @@ VirtualTextureCache::Impl::Impl(
 
   std::uint32_t max_mip_count = 1u;
   std::uint32_t page_cursor = 0u;
-  for (std::size_t fi = 0u; fi < kVtTileFormatCount; ++fi) {
+  for (std::size_t fi = 0u; fi < pool_key_count; ++fi) {
     const auto &ranges = ranges_by_format[fi];
     if (ranges.empty()) {
       continue;
     }
-    const auto fmt = static_cast<VtTileFormat>(fi);
+    const auto fmt = ranges.front().format;
+    const auto srgb_view = fi >= kVtTileFormatCount;
     const std::uint32_t pool_idx = static_cast<std::uint32_t>(_pools.size());
     pool_index_by_format[fi] = pool_idx;
+    pool_keys.push_back(fi);
     _pools.emplace_back();
     auto &pool = _pools.back().config;
     pool.format = fmt;
     pool.swizzle = vt_tile_format_swizzle(fmt);
     pool.is_high_precision = vt_tile_format_is_high_precision(fmt);
     pool.atlas_storage = vt_tile_format_storage(fmt);
+    if (srgb_view) {
+      LUISA_ASSERT(fmt == VtTileFormat::rgba8 || fmt == VtTileFormat::bc7);
+      pool.atlas_storage = fmt == VtTileFormat::bc7 ? PixelStorage::BC7_SRGB
+                                                     : PixelStorage::BYTE4_SRGB;
+    }
     pool.tile_bytes = vt_tile_format_bytes(_physical_tile_size, fmt);
     pool.tile_staging_u32s =
         (pool.tile_bytes +
@@ -2393,8 +2406,7 @@ VirtualTextureCache::Impl::Impl(
       _descs[i].mip_count = 1u;
       continue;
     }
-    const auto [fmt, idx] = handle_range_ref[i];
-    const auto fi = static_cast<std::size_t>(fmt);
+    const auto [fi, idx] = handle_range_ref[i];
     const auto &alloc = allocs_by_format[fi][idx];
     if ((_descs[i].flags & vt_desc_flag_ptex) != 0u) {
       _descs[i].page_table_offset = alloc.mip_table_offset;
@@ -2435,7 +2447,7 @@ VirtualTextureCache::Impl::Impl(
     const auto &pc = pr.config;
     demands.push_back({pc.virtual_pages, pc.tile_bytes, pc.slot_bytes() - pc.tile_bytes,
                        atlas_axis_limit(pc.is_high_precision, _physical_tile_size), 0u,
-                       world_pages[static_cast<std::size_t>(pc.format)]});
+                       world_pages[pool_keys[demands.size()]]});
   }
   const auto plan = vt_plan_pools(std::move(demands), options.gpu_cache_budget_bytes,
                                   _options.mip_mode == LuisaTextureMipMode::mip0 ? 1u : 2u);
@@ -2454,7 +2466,7 @@ VirtualTextureCache::Impl::Impl(
   std::uint32_t epoch_cursor = 0u;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     auto &pc = _pools[p].config;
-    if (const auto used = world_pages[static_cast<std::size_t>(pc.format)]) {
+    if (const auto used = world_pages[pool_keys[p]]) {
       LUISA_INFO("VT world texture pool: format={} world_pages={} virtual_pages={} capacity={}",
                  vt_tile_format_name(pc.format), used, pc.virtual_pages, pool_caps[p]);
     }
@@ -2493,7 +2505,7 @@ VirtualTextureCache::Impl::Impl(
     // Pools are disjoint. A spare byte or block-compressed slot cannot
     // satisfy a floating-point request. Count each physical source once,
     // even with several wrap modes or many sampler descriptors.
-    const auto &ranges = ranges_by_format[static_cast<std::size_t>(pc.format)];
+    const auto &ranges = ranges_by_format[pool_keys[p]];
     std::vector<std::uint32_t> sources;
     sources.reserve(ranges.size());
     for (const auto &range : ranges)
@@ -2505,7 +2517,8 @@ VirtualTextureCache::Impl::Impl(
     if (p > 0u) {
       _stats.pool_summary += ",";
     }
-    _stats.pool_summary += std::string(vt_tile_format_name(pc.format)) + ":" +
+    _stats.pool_summary += std::string(vt_tile_format_name(pc.format)) +
+                           (pool_keys[p] >= kVtTileFormatCount ? "_srgb:" : ":") +
                            std::to_string(pc.capacity) + "/" +
                            std::to_string(pc.virtual_pages);
     if (pc.is_high_precision) {
@@ -2651,6 +2664,7 @@ VirtualTextureCache::Impl::Impl(
   for (auto &pr : _pools) {
     pr.config.use_batch_copy_upload =
         _use_batch_texture_copy ||
+        (supports_batch_copy && pr.config.atlas_storage == PixelStorage::BYTE4_SRGB) ||
         (pr.config.format != VtTileFormat::rgba8 &&
          pr.config.format != VtTileFormat::float4);
   }

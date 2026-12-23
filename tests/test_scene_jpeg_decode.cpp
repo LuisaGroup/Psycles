@@ -23,6 +23,38 @@ void expect(bool cond, const std::string &msg) {
   }
 }
 
+void test_texel_transfer() {
+  using namespace psycles::contract;
+  using namespace psycles::io;
+  using namespace psycles::luisa_backend::detail;
+  constexpr auto filter = ImageColorSpace::srgb_linear_filter;
+  DecodedImageRgba encoded{
+      .width = 2u, .height = 2u, .storage = DecodedImageStorage::unorm8,
+      .unorm8_pixels = {0, 0, 0, 32, 255, 255, 255, 224,
+                        0, 0, 0, 32, 255, 255, 255, 224}};
+  auto alpha = encoded;
+  apply_scene_image_alpha(alpha, ImageAlphaType::alpha_as_color, filter);
+  expect(alpha.unorm8_pixels[0] == 32 && alpha.unorm8_pixels[2] == 32 &&
+         alpha.unorm8_pixels[3] == 255 && alpha.unorm8_pixels[5] == 224,
+         "encoded scalar from alpha was not moved to the color lanes");
+  auto legacy = encoded;
+  downscale_scene_image_to_limit(legacy, 1u, ImageColorSpace::srgb);
+  downscale_scene_image_to_limit(encoded, 1u, filter);
+  expect(legacy.unorm8_pixels == std::vector<std::uint8_t>{128, 128, 128, 128},
+         "legacy encoded interpolation changed");
+  expect(encoded.unorm8_pixels == std::vector<std::uint8_t>{188, 188, 188, 128},
+         "linear downsample must encode RGB only and keep alpha linear");
+
+  DecodedImageRgba wide{
+      .width = 1u, .height = 1u, .storage = DecodedImageStorage::float32,
+      .float_pixels = {.5f, .02f, 1.5f, .75f}};
+  apply_scene_image_alpha(wide, ImageAlphaType::channel_packed, filter);
+  expect(std::abs(wide.float_pixels[0] - .21404114f) < 1.e-6f &&
+         std::abs(wide.float_pixels[1] - .02f / 12.92f) < 1.e-7f &&
+         wide.float_pixels[2] > 1.f && wide.float_pixels[3] == .75f,
+         "float texture transfer clipped a highlight or changed alpha");
+}
+
 void test_texture_limit_downscale() {
   using namespace psycles::contract;
   using namespace psycles::io;
@@ -106,6 +138,7 @@ void test_texture_limit_downscale() {
 } // namespace
 
 int main() {
+  test_texel_transfer();
   test_texture_limit_downscale();
   const auto directory = std::filesystem::path{PSYCLES_JPEG_ORACLE_DIRECTORY};
   const auto encoded = read(directory / "blender_jpeg_decode.jpg");

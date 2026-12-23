@@ -98,6 +98,7 @@ compute_texture_limit_extent(
 
 void downscale_scene_image_to_limit(
     io::DecodedImageRgba &image,
-    std::uint32_t texture_limit);
+    std::uint32_t texture_limit,
+    contract::ImageColorSpace color_space = contract::ImageColorSpace::data);
 
 }// namespace psycles::luisa_backend::detail

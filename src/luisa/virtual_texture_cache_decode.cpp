@@ -83,7 +83,7 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
   }
   disk_bytes.reset();
   apply_scene_image_alpha(*decoded, src.alpha_type, src.color_space);
-  downscale_scene_image_to_limit(*decoded, src.texture_limit);
+  downscale_scene_image_to_limit(*decoded, src.texture_limit, src.color_space);
   out.ok = true;
   out.width = decoded->width;
   out.height = decoded->height;
@@ -99,7 +99,8 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
     if (build_mips) {
       out.unorm8_mips = vt_build_unorm8_tail_mips(
           out.unorm8_pixels, out.width, out.height,
-          src.color_space == contract::ImageColorSpace::srgb);
+          src.color_space == contract::ImageColorSpace::srgb ||
+          src.color_space == contract::ImageColorSpace::srgb_linear_filter);
     }
   } else {
     if (decoded->storage == io::DecodedImageStorage::float32) {
@@ -703,7 +704,9 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     if (!is_unorm8 && !is_float32) {
       continue;
     }
-    const auto storage = is_unorm8 ? PixelStorage::BYTE4 : PixelStorage::FLOAT4;
+    const auto storage = !is_unorm8 ? PixelStorage::FLOAT4 :
+        src.color_space == contract::ImageColorSpace::srgb_linear_filter
+            ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
     auto &resource = scene.images.emplace_back(
         scene.device.create_image<float>(storage, src.width, src.height));
     if (is_unorm8) {
@@ -774,7 +777,9 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     if (!is_unorm8 && !is_float32) {
       continue;
     }
-    const auto storage = is_unorm8 ? PixelStorage::BYTE4 : PixelStorage::FLOAT4;
+    const auto storage = !is_unorm8 ? PixelStorage::FLOAT4 :
+        src.color_space == contract::ImageColorSpace::srgb_linear_filter
+            ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
     const std::uint32_t mip_levels =
         is_unorm8
             ? static_cast<std::uint32_t>(1u + src.unorm8_mips.size())

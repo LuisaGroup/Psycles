@@ -201,7 +201,7 @@ struct Import {
     void build_lights();
     void build_materials();
     [[nodiscard]] Transform build_media(TriangleMeshDesc &mesh, const Binding &binding, const Transform &transform);
-    std::map<ImageId,bool> alpha_cache;
+    std::map<fs::path,bool> alpha_cache;
     // Radiance primaries describe the consumer, not the storage format.
     std::map<ImageId,io::LinearLightSpace> light_spaces;
     io::LinearLightSpace light_space(ImageId id) const {
@@ -214,7 +214,8 @@ struct Import {
     [[nodiscard]] Vec3f color(const Value &v, bool illuminant = false);
     [[nodiscard]] Vec3f portal_texel(const Value &v);
     [[nodiscard]] Vec3f rgb(Vec3f c, std::string_view space);
-    [[nodiscard]] ImageId image(const std::string &file, ImageColorSpace encoding);
+    [[nodiscard]] ImageId image(const std::string &file, ImageColorSpace encoding,
+                                ImageAlphaType alpha = ImageAlphaType::channel_packed);
 };
 [[nodiscard]] std::string read_file(const fs::path &path);
 [[nodiscard]] TriangleMeshDesc read_ply(const fs::path &path, bool &quads);

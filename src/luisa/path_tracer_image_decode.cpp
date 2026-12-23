@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include <stb/stb_image.h>
@@ -52,7 +54,12 @@ namespace {
     return false;
 }
 
-template<typename Pixel, typename Accum, typename ReduceFn>
+// A transfer function only. Float inputs may extend beyond display white.
+[[nodiscard]] float decode_srgb_texel(float x) noexcept {
+    return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+}
+
+template<typename Pixel, typename Accum, typename ReduceFn, typename LoadFn = std::nullptr_t>
 void downscale_rgba_box(
     const Pixel *src,
     std::uint32_t src_w,
@@ -61,7 +68,7 @@ void downscale_rgba_box(
     std::uint32_t dst_h,
     std::uint64_t step,
     Pixel *dst,
-    ReduceFn &&reduce) {
+    ReduceFn &&reduce, LoadFn load = nullptr) {
     // Cycles stores images bottom-up and truncates top remainder rows on odd heights.
     const std::uint64_t rem_h =
         (static_cast<std::uint64_t>(src_h) > static_cast<std::uint64_t>(dst_h) * step)
@@ -81,7 +88,11 @@ void downscale_rgba_box(
                     const std::size_t off =
                         (row_off + static_cast<std::size_t>(x)) * 4u;
                     for (std::size_t c = 0u; c < 4u; ++c) {
-                        sum[c] += static_cast<Accum>(src[off + c]);
+                        if constexpr (std::is_same_v<LoadFn, std::nullptr_t>) {
+                            sum[c] += static_cast<Accum>(src[off + c]);
+                        } else {
+                            sum[c] += load(src[off + c], c);
+                        }
                     }
                     ++count;
                 }
@@ -92,7 +103,11 @@ void downscale_rgba_box(
             const std::size_t dst_off =
                 (dy * dst_w + static_cast<std::size_t>(dx)) * 4u;
             for (std::size_t c = 0u; c < 4u; ++c) {
-                dst[dst_off + c] = reduce(sum[c], count);
+                if constexpr (std::is_same_v<LoadFn, std::nullptr_t>) {
+                    dst[dst_off + c] = reduce(sum[c], count);
+                } else {
+                    dst[dst_off + c] = reduce(sum[c], count, c);
+                }
             }
         }
     };
@@ -668,6 +683,7 @@ void apply_scene_image_alpha(
     io::DecodedImageRgba &image,
     contract::ImageAlphaType alpha_type,
     contract::ImageColorSpace color_space) noexcept {
+    const bool scalar_alpha = alpha_type == contract::ImageAlphaType::alpha_as_color;
     const auto premultiply =
         alpha_type == contract::ImageAlphaType::straight &&
         color_space != contract::ImageColorSpace::data;
@@ -678,7 +694,11 @@ void apply_scene_image_alpha(
         for (std::size_t offset = 0u;
              offset < image.unorm8_pixels.size();
              offset += 4u) {
-            if (premultiply) {
+            if (scalar_alpha) {
+                auto *v = image.unorm8_pixels.data() + offset;
+                v[0] = v[1] = v[2] = v[3];
+                v[3] = 255u;
+            } else if (premultiply) {
                 const auto alpha =
                     static_cast<std::uint32_t>(
                         image.unorm8_pixels[offset + 3u]);
@@ -701,6 +721,19 @@ void apply_scene_image_alpha(
     for (std::size_t offset = 0u;
          offset < image.float_pixels.size();
          offset += 4u) {
+        if (scalar_alpha) {
+            auto *v = image.float_pixels.data() + offset;
+            v[0] = v[1] = v[2] = v[3];
+            v[3] = 1.f;
+        }
+        // Only byte textures use an sRGB sampling view. Keep higher bit
+        // depths in float and linearize once before generating any mips.
+        if (color_space == contract::ImageColorSpace::srgb_linear_filter) {
+            for (std::size_t c = 0; c != 3u; ++c) {
+                auto &v = image.float_pixels[offset + c];
+                v = decode_srgb_texel(v);
+            }
+        }
         // AP1 / D60 to linear Rec.709 / D65, Bradford adapted. Do this
         // before filtering and mip generation on both the direct and VT
         // paths. Preserve out-of-gamut negatives and HDR highlights.
@@ -757,7 +790,8 @@ std::pair<std::uint32_t, std::uint32_t> compute_texture_limit_extent(
 
 void downscale_scene_image_to_limit(
     io::DecodedImageRgba &image,
-    std::uint32_t texture_limit) {
+    std::uint32_t texture_limit,
+    contract::ImageColorSpace color_space) {
     const std::uint32_t shift =
         compute_texture_limit_shift(image.width, image.height, texture_limit);
     if (shift == 0u) {
@@ -774,17 +808,41 @@ void downscale_scene_image_to_limit(
         }
         std::vector<std::uint8_t> dst(
             static_cast<std::size_t>(dst_w) * dst_h * 4u);
-        downscale_rgba_box<std::uint8_t, std::uint64_t>(
-            image.unorm8_pixels.data(),
-            image.width,
-            image.height,
-            dst_w,
-            dst_h,
-            step,
-            dst.data(),
-            [](std::uint64_t sum, std::uint64_t count) noexcept {
-                return static_cast<std::uint8_t>((sum + count / 2u) / count);
-            });
+        if (color_space == contract::ImageColorSpace::srgb_linear_filter) {
+            static const auto lut = [] {
+                std::array<float, 256u> values{};
+                for (std::size_t i = 0u; i != values.size(); ++i) {
+                    values[i] = decode_srgb_texel(static_cast<float>(i) / 255.f);
+                }
+                return values;
+            }();
+            downscale_rgba_box<std::uint8_t, double>(
+                image.unorm8_pixels.data(), image.width, image.height, dst_w, dst_h, step,
+                dst.data(),
+                [](double sum, std::uint64_t count, std::size_t c) noexcept {
+                    double x = sum / static_cast<double>(count);
+                    if (c != 3u) {
+                        x = x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1. / 2.4) - .055;
+                    }
+                    return static_cast<std::uint8_t>(
+                        std::lround(std::clamp(x, 0., 1.) * 255.));
+                },
+                [](std::uint8_t x, std::size_t c) noexcept {
+                    return c == 3u ? static_cast<float>(x) / 255.f : lut[x];
+                });
+        } else {
+            downscale_rgba_box<std::uint8_t, std::uint64_t>(
+                image.unorm8_pixels.data(),
+                image.width,
+                image.height,
+                dst_w,
+                dst_h,
+                step,
+                dst.data(),
+                [](std::uint64_t sum, std::uint64_t count) noexcept {
+                    return static_cast<std::uint8_t>((sum + count / 2u) / count);
+                });
+        }
         image.unorm8_pixels = std::move(dst);
     } else {
         if (image.float_pixels.size() != expected_src) {

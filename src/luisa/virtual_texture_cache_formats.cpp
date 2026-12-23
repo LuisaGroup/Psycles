@@ -409,6 +409,12 @@ VtTileFormat vt_select_tile_format(
       mode == LuisaVirtualTextureCompressionMode::off) {
     return is_float ? VtTileFormat::float4 : VtTileFormat::rgba8;
   }
+  // BYTE4 and BC7 have sRGB sampling views. BC1/3 and scalar BC4/5
+  // have no such view in the shared texture API. Do not select a format
+  // that would interpolate the encoded values.
+  if (!is_float && color_space == contract::ImageColorSpace::srgb_linear_filter) {
+    return VtTileFormat::bc7;
+  }
   switch (mode) {
     case LuisaVirtualTextureCompressionMode::off:
       return is_float ? VtTileFormat::float4 : VtTileFormat::rgba8;

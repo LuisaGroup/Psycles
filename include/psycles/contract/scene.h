@@ -163,15 +163,20 @@ struct MaterialDesc {
 enum class ImageColorSpace : std::uint8_t {
     data,
     linear,
-    srgb,
-    acescg
+    srgb, // Cycles filters encoded texels, then applies the transfer.
+    acescg,
+    // Apply the sRGB transfer to each texel before interpolation. The
+    // shader receives a linear sample. No primary or gamut conversion.
+    srgb_linear_filter
 };
 
 enum class ImageAlphaType : std::uint8_t {
     straight,
     premultiplied,
     channel_packed,
-    ignore
+    ignore,
+    // An encoded scalar in A, treated like a color channel for filtering.
+    alpha_as_color
 };
 
 struct ImageUdimTileDesc {

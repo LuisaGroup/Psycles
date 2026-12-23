@@ -26,12 +26,47 @@ Signal Textures::mapped_uv(const Params &p) {
                                  {0,0,1},{p.number("udelta",0),p.number("vdelta",0),0}));
 }
 
+static bool uses_alpha(Import &job,const std::string &file) {
+#ifdef PSYCLES_WITH_OPENIMAGEIO
+    // PBRT selects a non-opaque A from RGBA for a scalar texture.
+    // Gray+alpha PNGs load as Y, so their alpha must not replace Y.
+    const auto path=job.resolve(file);
+    auto it=job.alpha_cache.find(path);
+    if (it==job.alpha_cache.end()) {
+        bool nonopaque=false;
+        auto in=OIIO::ImageInput::open(path.string());
+        if (!in) { job.fail("cannot inspect float image "+file); }
+        const auto spec=in->spec();
+        const auto ch=spec.alpha_channel;
+        if (spec.nchannels>=4 && ch>=0) {
+            std::vector<float> row(spec.width);
+            for (int y=0;y<spec.height && !nonopaque;++y) {
+                if (!in->read_scanlines(0,0,spec.y+y,spec.y+y+1,0,ch,ch+1,OIIO::TypeDesc::FLOAT,row.data())) {
+                    job.fail("invalid alpha channel in "+file);
+                }
+                nonopaque=std::any_of(row.begin(),row.end(),[](float v){return v!=1.f;});
+            }
+        }
+        it=job.alpha_cache.emplace(path,nonopaque).first;
+    }
+    return it->second;
+#else
+    return false;
+#endif
+}
+
 Signal Textures::image(const std::string &file,Signal coords,ImageColorSpace space,bool spectral,
                        const std::string &wrap,const std::string &filter,bool illuminant) {
-    const auto image=job.image(file,space);
+    const bool alpha=!spectral && !illuminant && uses_alpha(job,file);
+    // PBRT's encoded float imagemaps also decode a selected alpha channel.
+    // Hardware sRGB filtering leaves A linear, so use the color lanes for it.
+    const bool scalar_color=alpha && space==ImageColorSpace::srgb_linear_filter;
+    const auto image=job.image(file,space,scalar_color ? ImageAlphaType::alpha_as_color:
+                                                        ImageAlphaType::channel_packed);
     const auto id=g.add_node(nt::image_texture,file);
     property(id,"Image",Literal::unsigned_integer(image.value));
-    property(id,"ColorSpace",Literal::string(space==ImageColorSpace::srgb ? "sRGB":"Linear"));
+    // The sampler already returns linear texels, including sRGB imagemaps.
+    property(id,"ColorSpace",Literal::string("Linear"));
     if (wrap!="repeat" && wrap!="clamp" && wrap!="black") { job.fail("unsupported imagemap wrap "+wrap); }
     property(id,"Extension",Literal::string(wrap=="black" ? "CLIP":wrap=="clamp" ? "EXTEND":"REPEAT"));
     if (filter!="bilinear" && filter!="point" && filter!="trilinear" && filter!="ewa") {
@@ -42,28 +77,7 @@ Signal Textures::image(const std::string &file,Signal coords,ImageColorSpace spa
     input(id,"Vector",coords);
     if (illuminant) { return light_color(image,{id,"Color"}); }
     if (spectral) { return {id,"Color"}; }
-#ifdef PSYCLES_WITH_OPENIMAGEIO
-    // PBRT's float image type uses non-opaque alpha in preference to RGB.
-    auto it=job.alpha_cache.find(image);
-    if (it==job.alpha_cache.end()) {
-        bool nonopaque=false;
-        auto in=OIIO::ImageInput::open(job.scene.images.at(image).source_path);
-        if (!in) { job.fail("cannot inspect float image "+file); }
-        const auto spec=in->spec();
-        const auto ch=spec.alpha_channel;
-        if (ch>=0) {
-            std::vector<float> row(spec.width);
-            for (int y=0;y<spec.height && !nonopaque;++y) {
-                if (!in->read_scanlines(0,0,spec.y+y,spec.y+y+1,0,ch,ch+1,OIIO::TypeDesc::FLOAT,row.data())) {
-                    job.fail("invalid alpha channel in "+file);
-                }
-                nonopaque=std::any_of(row.begin(),row.end(),[](float v){return v!=1.f;});
-            }
-        }
-        it=job.alpha_cache.emplace(image,nonopaque).first;
-    }
-    if (it->second) { return {id,"Alpha"}; }
-#endif
+    if (alpha && !scalar_color) { return {id,"Alpha"}; }
     return cast(nt::vector_to_scalar,"Vector",as_vector({id,"Color"}),"Value");
 }
 
@@ -190,7 +204,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         if (encoding!="sRGB" && encoding!="srgb" && encoding!="linear") {
             job.fail("unsupported texture encoding "+encoding);
         }
-        const auto space=encoding=="linear" ? ImageColorSpace::linear:ImageColorSpace::srgb;
+        const auto space=encoding=="linear" ? ImageColorSpace::linear:ImageColorSpace::srgb_linear_filter;
         auto data=image(file,coordinates(),space,spectral,p.text("wrap","repeat"),p.text("filter","bilinear"));
         if (p.get("maxanisotropy")) { job.approximate("PBRT maxanisotropy uses the shared texture sampler policy"); }
         data=scaled(data,scalar(p,"scale",1),spectral);

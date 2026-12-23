@@ -193,17 +193,18 @@ Vec3f Import::color(const Value &v, bool illuminant) {
     return {interpolate(d,610.f),interpolate(d,550.f),interpolate(d,460.f)};
 }
 
-ImageId Import::image(const std::string &file, ImageColorSpace encoding) {
+ImageId Import::image(const std::string &file, ImageColorSpace encoding, ImageAlphaType alpha) {
     const auto path = resolve(file);
     depend(path);
-    const auto key = path.generic_string() + "#" + std::to_string(int(encoding));
+    const auto key = path.generic_string() + "#" + std::to_string(int(encoding)) +
+                     "/" + std::to_string(int(alpha));
     if (const auto it = image_cache.find(key); it != image_cache.end()) { return it->second; }
     const ImageId id{scene.images.size()+1u};
     ImageDesc image;
     image.name = file;
     image.color_space = encoding;
     image.source_path = path.string();
-    image.alpha_type = ImageAlphaType::channel_packed;
+    image.alpha_type = alpha;
     image.source_format = path.extension().string().substr(1);
 #ifdef PSYCLES_WITH_OPENIMAGEIO
     auto input = OIIO::ImageInput::open(image.source_path);

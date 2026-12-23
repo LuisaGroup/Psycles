@@ -584,6 +584,66 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
 // must not change a material's transparency threshold. Exercise both axes
 // around interpolation boundaries using two distinct images with the same
 // texels in the sampled footprint.
+void test_transfer_views(Device &device, Stream &stream) {
+  using namespace compiler::cycles_svm;
+  constexpr unsigned side = 128u;
+  std::vector<std::uint8_t> pixels(side * side * 4u, 255u);
+  for (unsigned i = 0; i < side * side; ++i) {
+    pixels[4u * i] = (i % side < side / 2u) ? 0u : 255u;
+    pixels[4u * i + 1u] = 128u;
+  }
+  const auto bytes = encode_png_rgba8(side, side, pixels);
+  const auto info = probe_scene_image_info(bytes, "filter.png");
+  require(info.has_value(), "transfer test PNG probe");
+  const std::vector<VtProbedSceneImage> images{
+      {.id = ImageId{1u}, .name = "color.png", .encoded_data = bytes,
+       .alpha_type = ImageAlphaType::channel_packed,
+       .color_space = ImageColorSpace::srgb_linear_filter, .probed = *info},
+      {.id = ImageId{2u}, .name = "data.png", .encoded_data = bytes,
+       .alpha_type = ImageAlphaType::channel_packed,
+       .color_space = ImageColorSpace::data, .probed = *info}};
+  const std::vector<ImageBinding> handles{
+      {.resource_id = 1u, .interpolation = ImageInterpolation::linear,
+       .extension = ImageExtension::repeat},
+      {.resource_id = 2u, .interpolation = ImageInterpolation::linear,
+       .extension = ImageExtension::repeat}};
+  for (bool compressed : {false, true}) {
+    std::vector<CyclesSvmImageBindingGpu> bindings;
+    for (unsigned i = 0; i != 2u; ++i) {
+      bindings.push_back(make_cycles_svm_image_binding(
+          i, handles[i].interpolation, handles[i].extension));
+    }
+    LuisaVirtualTextureCacheOptions options{
+        .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u};
+    options.compression_mode = compressed ? LuisaVirtualTextureCompressionMode::bc7
+                                          : LuisaVirtualTextureCompressionMode::off;
+    auto vt = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
+    auto result = device.create_buffer<luisa::float4>(1u);
+    auto missing = device.create_buffer<luisa::uint>(1u);
+    auto sample = device.compile<1>([&](BufferVar<luisa::float4> dst,
+                                       BufferVar<luisa::uint> miss) noexcept {
+      UInt ma = vt_invalid_page, mb = vt_invalid_page;
+      const auto a = vt->sample_2d_const(0u, make_float2(.5f), &ma);
+      const auto b = vt->sample_2d_const(1u, make_float2(.5f), &mb);
+      miss.write(0u, select(0u, 1u, (ma != vt_invalid_page) | (mb != vt_invalid_page)));
+      dst.write(0u, make_float4(a.x, a.y, b.x, b.y));
+    });
+    std::uint32_t pending = 1u;
+    luisa::float4 v{};
+    for (unsigned pass = 0u; pending && pass < 5u; ++pass) {
+      stream << sample(result, missing).dispatch(1u)
+             << missing.copy_to(&pending) << result.copy_to(&v) << synchronize();
+      if (pending) { vt->service_bitset_misses(stream); }
+    }
+    const auto eps = compressed ? .025f : .003f;
+    std::cout << "Transfer views " << vt->stats().pool_summary << " samples="
+              << v.x << "," << v.y << "," << v.z << "," << v.w << '\n';
+    require(!pending && std::abs(v.x - .5f) < eps && std::abs(v.y - .21586f) < eps &&
+                std::abs(v.z - .5f) < eps && std::abs(v.w - 128.f / 255.f) < eps,
+            "texture transfer must precede interpolation without affecting a raw view");
+  }
+}
+
 void test_linear_slot_invariance(Device &device, Stream &stream) {
   using namespace compiler::cycles_svm;
   constexpr std::uint32_t size = 128u;
@@ -4384,6 +4444,10 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
     std::cout << "Running Psycles VT tests on backend: " << backend << '\n';
 
+    if (filter.empty() || filter == "transfer") {
+      test_transfer_views(device, stream);
+      if (filter == "transfer") { return EXIT_SUCCESS; }
+    }
     if (filter.empty() || filter == "tiers") {
       test_tiered_host_cache(device, stream);
       if (!filter.empty()) return EXIT_SUCCESS;
