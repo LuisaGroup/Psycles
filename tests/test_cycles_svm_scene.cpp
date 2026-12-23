@@ -216,6 +216,36 @@ void require_kernel_features(const CompiledShaderTable &table,
   }
 }
 
+void test_emission_sampling_keeps_dynamic_strength_scale() {
+  // A front-only mask is dynamic even if the unmasked emitter is constant.
+  // The same estimate is needed if the scale is on the left of the product.
+  for (bool swapped : {false, true}) {
+    ShaderGraph graph;
+    const auto emission = graph.add_node(node_type::emission);
+    const auto geometry = graph.add_node(node_type::geometry);
+    const auto front = graph.add_node(node_type::math);
+    const auto scaled = graph.add_node(node_type::math);
+    require(graph.set_property(front, "Operation", SocketValue::string("SUBTRACT")) &&
+                graph.set_input(front, "A", SocketValue::floating(1.0f)) &&
+                graph.connect({geometry, "Backfacing"}, front, "B") &&
+                graph.set_property(scaled, "Operation", SocketValue::string("MULTIPLY")) &&
+                graph.set_input(scaled, swapped ? "A" : "B", SocketValue::floating(120.0f)) &&
+                graph.connect({front, "Value"}, scaled, swapped ? "B" : "A") &&
+                graph.connect({scaled, "Value"}, emission, "Strength") &&
+                graph.set_input(emission, "Color", SocketValue::color({1.0f, .25f, .5f})),
+            "could not construct a masked area emitter");
+    graph.set_root(ShaderDomain::surface, OutputRef{emission, "Closure"});
+    const auto shader = compile_graph(std::move(graph), "masked area emitter did not compile");
+    const std::array units{ShaderTableCompileUnit{.shader_index = 0u, .shader = shader.get()}};
+    const auto compiled = compile_shader_table(units);
+    require(compiled.table.valid, compiled.table.diagnostic);
+    const auto &meta = compiled.shader_metadata.at(0u);
+    require(!meta.emission_is_constant &&
+                meta.emission_estimate == psycles::Vec3f{120.0f, 30.0f, 60.0f},
+            "one-sided emitter lost its strength or bypassed the material");
+  }
+}
+
 void test_kernel_shader_image_matches_cycles_metadata() {
   ShaderGraph graph;
   const auto emission = graph.add_node(node_type::emission, "Emission");
@@ -589,6 +619,7 @@ void test_scene_compile_transaction_preserves_shader_identity() {
 int main() {
   test_global_link_matches_cycles_5_2_1();
   test_malformed_local_images_are_rejected();
+  test_emission_sampling_keeps_dynamic_strength_scale();
   test_kernel_shader_image_matches_cycles_metadata();
   test_kernel_shader_transparency_and_duplicate_contract();
   test_kernel_shader_volume_and_light_path_flags();
