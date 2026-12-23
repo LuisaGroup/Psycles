@@ -1,6 +1,7 @@
 #include <psycles/frontend_pbrt/pbrt_scene_loader.h>
 #include <psycles/sampling/environment_portal.h>
 #include <psycles/sampling/pixel_filter.h>
+#include <psycles/sampling/film_response.h>
 #include <psycles/sampling/gradient_cloud.h>
 #include <psycles/sampling/compound_lens_setup.h>
 #include "../src/frontend_pbrt/pbrt_import.h"
@@ -541,6 +542,110 @@ void procedural_field() {
     expect(cloud::evaluate(ops,.2f,.25f,.3f,0.f,5.f,0.f)==.5f,"clear floor");
 }
 
+void film_chromaticity() {
+    namespace film=psycles::sampling::film;
+    const film::HostSelect pick;
+    FilmSampleLimit policy{.max_component=1.f};
+    expect(policy.mode==FilmSampleLimit::Mode::sensor && policy.scratch_planes()==1,
+           "sensor mode uses one temporary plane");
+    policy.mode=FilmSampleLimit::Mode::hue;
+    expect(policy.scratch_planes()==2,"hue mode reserves its history");
+    const auto y=[](Vec3f a) { return film::luminance(a.x,a.y,a.z); };
+    const auto peak=[](Vec3f a) { return std::max({a.x,a.y,a.z}); };
+    const auto test=[&](std::vector<Vec3f> samples,float cap) {
+        Vec3f raw{},sensor{};
+        float retained=-1.f;
+        unsigned count=0;
+        for (const auto c:samples) {
+            const float s=peak(c)>cap ? cap/peak(c):1.f;
+            expect(s==film::scale_to_limit(peak(c),cap,pick),"sensor response");
+            const auto previous=y(raw);
+            raw={raw.x+c.x,raw.y+c.y,raw.z+c.z};
+            sensor={sensor.x+s*c.x,sensor.y+s*c.y,sensor.z+s*c.z};
+            retained=film::retained_luminance(retained,previous,y(c),s,pick);
+            const float bound=cap*float(++count);
+            const float gain=film::pixel_gain(retained,y(raw),peak(raw),bound,pick);
+            const float target=y(raw)>0 ? y(sensor)/y(raw):1.f;
+            const auto reference=std::min(target,peak(raw)>bound ? bound/peak(raw):1.f);
+            expect(std::isfinite(gain) && gain>=0.f && gain<=1.f &&
+                   std::abs(gain-reference)<2.e-6f && gain*peak(raw)<=bound+2.e-5f,
+                   "hue, energy and sensor ceiling at every prefix");
+            if (retained<0.f) { expect(gain==1.f,"unlimited pixel changed"); }
+        }
+        return std::pair{raw,sensor};
+    };
+    // A bright red sample and a dim green sample lose different fractions
+    // of power when capped separately. Preserve their joint hue instead.
+    const auto [raw,limited]=test({{6,0,0},{0,1,0}},1);
+    expect(raw.x==6 && raw.y==1 && limited.x==limited.y,
+           "fixture must distinguish chromaticity from independent samples");
+    test({{0,1,0},{6,0,0}},1);
+    test({{0,0,0},{0,0,0}},0);
+    test({{0,0,0},{2,1,1}},0);
+    test({{.1f,.2f,.3f},{.2f,.2f,.2f},{10,1,1}},.5f);
+    test({{-.1f,.5f,.25f},{1,2,-.3f},{.125f,.0625f,.25f}},.7f);
+    test({{1,1,1},{1.e7f,0,0}},4);
+}
+
+void consistent_sample_limit() {
+    namespace film=psycles::sampling::film;
+    using S=film::Sensor<float>;
+    const film::HostSelect pick;
+    FilmSampleLimit limit{.max_component=1.f};
+    limit.mode=FilmSampleLimit::Mode::consistent;
+    expect(limit.scratch_planes()==2,"consistent mode needs one residual plane");
+    const auto score=[&](const std::vector<S> &samples,float cap,unsigned batch) {
+        S bounded{},mean{};
+        float centered=0.f;
+        double ref_q=0;
+        double rx=0,ry=0,rz=0;
+        const auto norm=[](S v){return double(v.x)*v.x+double(v.y)*v.y+double(v.z)*v.z;};
+        const auto scale=[](S v,float a){return S{v.x*a,v.y*a,v.z*a};};
+        const auto add=[](S a,S b){return S{a.x+b.x,a.y+b.y,a.z+b.z};};
+        unsigned n=0;
+        float w=0.f;
+        for (const auto sample:samples) {
+            ++n;
+            const auto c=film::scale_to_limit(film::peak(sample,pick),cap,pick);
+            bounded=add(bounded,scale(sample,c));
+            const auto delta=scale(sample,1.f-c);
+            const auto old=mean;
+            mean=add(old,scale(add(delta,scale(old,-1.f)),1.f/float(n)));
+            centered=film::add_moment(centered,old,delta,film::peak(mean,pick),float(n),pick);
+            rx+=delta.x; ry+=delta.y; rz+=delta.z;
+            ref_q+=norm(delta);
+            if (n%batch!=0 && n!=samples.size()) { continue; }
+            const auto s=rx*rx+ry*ry+rz*rz;
+            const auto u=norm(bounded);
+            double exact=0.;
+            if (n>1 && s>0.) {
+                const auto v=std::max(0.,(n*ref_q-s)/(n-1));
+                if (u+v>0.) { exact=std::clamp(1.-v/s,0.,1.)*(u/(u+v)); }
+            }
+            w=film::recovery_weight(scale(bounded,1.f/float(n)),mean,centered,float(n),pick);
+            expect(std::isfinite(w) && w>=0.f && w<=1.f &&
+                   std::abs(w-exact)<2.e-5,"consistent weight differs from double oracle");
+        }
+        return w;
+    };
+    expect(score({{.5f,.2f,0},{.9f,.3f,.1f}},1,1)==0,"no excess");
+    expect(score({{8,1,0}},1,1)==0,"one sample");
+    expect(score({{0,0,0},{2,1,0},{0,0,0}},1,1)==0,"isolated excess");
+    expect(score({{8,0,0},{0,8,0}},1,1)==0,"orthogonal excess");
+    expect(score({{4,2,1},{4,2,1}},1,1)==1,"identical excess");
+    expect(score({{1000,500,200},{1000,500,200},{1000,500,200}},1,1)==1,
+           "constant high radiance must not acquire variance");
+    expect(score({{1.e30f,5.e29f,0},{1.e30f,5.e29f,0}},1.e29f,1)==1,
+           "large identical sensor values");
+    expect(score({{.1f,.1f,.1f},{1.e30f,2.e30f,0},{.1f,.1f,.1f}},1,1)==0,
+           "large isolated excess");
+    const std::vector<S> mixed={{1,4,2},{0,0,0},{2,3,6},{7,2,1},{.2f,.9f,.8f},{0,0,0}};
+    const auto w=score(mixed,1,1);
+    expect(w>0 && w<1 && w==score(mixed,1,3) && w==score(mixed,1,6),
+           "progressive resolve changed the sufficient statistics");
+    expect(score({{4,2,1},{4,2,1},{0,0,0}},1,1)<1,"zero sample must count");
+}
+
 void reconstruction() {
     using psycles::sampling::make_pixel_filter_table;
     const auto table=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);
@@ -920,6 +1025,8 @@ int main(int argc,char **argv) try {
     volume();
     procedural_field();
     errors();
+    film_chromaticity();
+    consistent_sample_limit();
     reconstruction();
     subdivision();
     displacement();

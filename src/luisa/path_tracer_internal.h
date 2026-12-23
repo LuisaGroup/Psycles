@@ -972,12 +972,18 @@ private:
     PixelWindow _window;
     Stream _stream;
     Buffer<luisa::float4> _combined;
-    // One optional scratch plane spanning all contributions to the current
+    // The first optional plane spans all contributions to the current
     // camera sample, including deferred shadow work and replayed texture hits.
+    // An optional second plane carries either the raw sum and retained
+    // luminance (hue), or the excess sum and scaled sensor moment (consistent).
+    // Consistent mode keeps the bounded sum in _combined and resolves to
+    // the first scratch plane after the last complete sample of each call.
     Buffer<luisa::float4> _sample_combined;
+    using FilmMode = contract::FilmSampleLimit::Mode;
+    FilmMode _sample_response_mode{FilmMode::sensor};
     std::optional<luisa::compute::Shader1D<
         Buffer<luisa::float4>, Buffer<luisa::float4>, luisa::uint, luisa::uint,
-        float, luisa::float3, luisa::float3, luisa::float3>> _sample_response;
+        luisa::uint, float, luisa::float3, luisa::float3, luisa::float3>> _sample_response;
     Buffer<luisa::float4> _normal;
     Buffer<luisa::float4> _albedo;
     Buffer<luisa::float4> _light_passes;

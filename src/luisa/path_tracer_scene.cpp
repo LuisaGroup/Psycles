@@ -405,7 +405,8 @@ CompiledSceneDataResult compile_scene_data(
         film_pixels = film.pixels;
         film_bytes = film.bytes();
         if (initial_render.sample_limit) {
-            film_bytes += film_pixels * sizeof(luisa::float4);
+            film_bytes += film_pixels * sizeof(luisa::float4) *
+                          initial_render.sample_limit->scratch_planes();
         }
         want_sppm_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),

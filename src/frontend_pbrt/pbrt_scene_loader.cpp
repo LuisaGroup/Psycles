@@ -56,6 +56,7 @@ void load_settings(Import &job) {
     s.exposure = (s.shutter_close-s.shutter_open) * s.iso / 100.f;
     if (s.iso <= 0.f || !std::isfinite(s.exposure)) { job.fail("invalid Film exposure"); }
     configure_detector(s,film.text("sensor","cie1931"),film.number("whitebalance",0.f),
+                       job.options.max_component_value ? job.options.max_component_value :
                        film.get("maxcomponentvalue") ?
                            std::optional{film.number("maxcomponentvalue",0.f)} : std::nullopt);
     if (s.interpolated_calibration) {

@@ -481,6 +481,72 @@ render(luisa::compute::Context &context, std::string_view backend,
   return true;
 }
 
+// A resolve is observational. A partial read must not feed recovered
+// highlights back into the bounded sum, reset moments, or change other AOVs.
+[[nodiscard]] bool test_progressive_response(luisa::compute::Context &context,
+                                             std::string_view backend) {
+  psycles::luisa_backend::LuisaPathTracerBackend renderer{
+      context.create_device(backend), {.next_event_estimation = true}};
+  auto settings = make_settings();
+  settings.sample_limit = FilmSampleLimit{.max_component = .025f};
+  settings.integrator.film_exposure = 1.5f;
+  const auto scene = make_scene();
+  auto compilation = renderer.compile_scene(scene, settings);
+  if (!compilation.ok()) { return false; }
+  const auto run = [&](FilmSampleLimit::Mode mode, std::uint32_t chunk,
+                       RenderResult &out) {
+    settings.sample_limit->mode = mode;
+    auto session = renderer.create_session(*compilation.scene, settings);
+    if (!session) { return false; }
+    for (auto first = 0u; first < sample_count;) {
+      const auto count = std::min(chunk, sample_count - first);
+      psycles::io::MemoryOutputSink partial;
+      auto &sink = first + count == sample_count ? out.output : partial;
+      if (!session->render_samples({.first = first, .count = count,
+                                    .offset = 0u, .total = sample_count}, sink)) {
+        return false;
+      }
+      const auto *samples = sink.find(PassKind::sample_count);
+      first += count;
+      if (!samples || !std::all_of(samples->pixels.begin(), samples->pixels.end(),
+                                   [=](float v) { return v == float(first); })) {
+        return false;
+      }
+    }
+    return true;
+  };
+  using Mode = FilmSampleLimit::Mode;
+  RenderResult bounded;
+  if (!run(Mode::sensor, sample_count, bounded)) { return false; }
+  const auto *base = bounded.output.find(PassKind::combined);
+  if (!base) { return false; }
+  bool recovered = false;
+  for (const auto mode : {Mode::consistent, Mode::hue}) {
+    RenderResult whole, split;
+    if (!run(mode, sample_count, whole) || !run(mode, 3u, split) ||
+        !compare_outputs(whole, split, true, "progressive sensor response")) {
+      return false;
+    }
+    for (const auto kind : pass_kinds) {
+      const auto *a = bounded.output.find(kind);
+      const auto *b = whole.output.find(kind);
+      if (!a || !b || a->pixels.size() != b->pixels.size()) { return false; }
+      for (auto i = std::size_t{0}; i < a->pixels.size(); ++i) {
+        const float v = b->pixels[i];
+        if (!std::isfinite(v)) { return false; }
+        if (kind == PassKind::combined && (i & 3u) != 3u) {
+          recovered |= mode == Mode::consistent && v > a->pixels[i] + 1.e-5f;
+        } else if (!same_bits(a->pixels[i], v)) {
+          std::cerr << "Film response changed auxiliary or alpha value " << i << '\n';
+          return false;
+        }
+      }
+    }
+  }
+  if (!recovered) { std::cerr << "No supported residual recovered\n"; }
+  return recovered;
+}
+
 [[nodiscard]] bool validate_reference(const RenderResult &result) {
   const auto *samples = result.output.find(PassKind::sample_count);
   const auto *combined = result.output.find(PassKind::combined);
@@ -1069,6 +1135,10 @@ int main(int argc, char **argv) {
     return bench_detail::run_benchmarks(context, backend, bench_opt);
   }
 
+  if (!test_progressive_response(context, backend)) {
+    std::cerr << "Progressive sensor response failed\n";
+    return EXIT_FAILURE;
+  }
   const auto reference = render(
       context, backend, psycles::luisa_backend::LuisaPathScheduler::megakernel,
       sample_count, false);

@@ -5,6 +5,7 @@
 #include "render_device_cli.h"
 #include "render_memory_telemetry.h"
 #include <psycles/io/post_process.h>
+#include <psycles/sampling/film_response.h>
 #include <psycles/luisa/path_tracer.h>
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
@@ -78,6 +79,7 @@ struct Options {
     std::string spectrum{"rgb"}, scheduler;
     bool gbuffer{}, adaptive_capacity{};
     bool skip_sample_limit{}, sppm_volume{}, sppm_stats{};
+    std::string limit_mode{"sensor"};
     unsigned photons{};
     float radius{}, volume_radius{};
     std::optional<unsigned> frame_capacity;
@@ -98,11 +100,11 @@ unsigned integer(std::string_view value, bool allow_zero=false) {
     return n;
 }
 #ifdef PSYCLES_PBRT_RENDER
-float positive_radius(std::string_view value) {
+float positive_finite(std::string_view value) {
     float r{};
     const auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),r);
     if (ec!=std::errc{} || end!=value.data()+value.size() || !(r>0.f) || !std::isfinite(r)) {
-        throw std::runtime_error("expected a positive finite photon radius");
+        throw std::runtime_error("expected a positive finite value");
     }
     return r;
 }
@@ -127,6 +129,7 @@ Options parse(int argc,char **argv) {
 #ifdef PSYCLES_PBRT_RENDER
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
+                         "  [--sample-limit-mode sensor|hue|consistent] [--max-component-value T] [--no-sample-limit]\n"
                          "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
                          "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
@@ -149,11 +152,18 @@ Options parse(int argc,char **argv) {
         else if (arg=="--gbuffer") { o.gbuffer=true; }
         else if (arg=="--sppm-world") { o.load.mark_caustics=true; }
         else if (arg=="--sppm-photons") { o.photons=integer(value()); }
-        else if (arg=="--sppm-radius") { o.radius=positive_radius(value()); }
+        else if (arg=="--sppm-radius") { o.radius=positive_finite(value()); }
         else if (arg=="--sppm-volume") { o.sppm_volume=true; }
-        else if (arg=="--sppm-volume-radius") { o.volume_radius=positive_radius(value()); }
+        else if (arg=="--sppm-volume-radius") { o.volume_radius=positive_finite(value()); }
         else if (arg=="--sppm-stats") { o.sppm_stats=true; }
         else if (arg=="--no-sample-limit") { o.skip_sample_limit=true; }
+        else if (arg=="--max-component-value") { o.load.max_component_value=positive_finite(value()); }
+        else if (arg=="--sample-limit-mode") {
+            o.limit_mode=value();
+            if (o.limit_mode!="consistent" && o.limit_mode!="hue" && o.limit_mode!="sensor") {
+                throw std::runtime_error("expected --sample-limit-mode sensor, hue or consistent");
+            }
+        }
         else if (arg=="--trace") {
             for (auto &n:o.trace_at) { n=integer(value(),true); }
             o.trace=value();
@@ -368,6 +378,9 @@ void report(const Options &o,const PbrtLoadResult &r,const Measurements &m) {
     }
     out << ']';
     out << ",\n \"sensor_limit_disabled\":" << (o.skip_sample_limit ? "true":"false")
+        << ",\"sensor_limit_mode\":" << quote(o.skip_sample_limit || !f.sample_limit ? "off" :
+                                               o.limit_mode)
+        << ",\"sensor_limit_override\":" << (o.load.max_component_value ? "true":"false")
         << ",\"sppm_world\":" << (o.load.mark_caustics ? "true":"false");
     if (o.load.mark_caustics) {
         out << ",\"sppm_photons\":" << o.photons << ",\"sppm_radius\":" << o.radius
@@ -428,7 +441,17 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     m.x0=x; m.y0=y; m.crop_w=xmax-x; m.crop_h=ymax-y;
     if (!settings.window.width || !settings.window.height) { throw std::runtime_error("crop has no pixels"); }
     settings.seed=o.seed;
-    if (!o.skip_sample_limit) { settings.sample_limit=f.sample_limit; }
+    if (!o.skip_sample_limit && f.sample_limit) {
+        settings.sample_limit=f.sample_limit;
+        if (o.limit_mode=="consistent") {
+            if (!(f.sample_limit->max_component>0.f)) {
+                throw std::runtime_error("consistent sensor response requires maxcomponentvalue > 0");
+            }
+            settings.sample_limit->mode=FilmSampleLimit::Mode::consistent;
+        } else if (o.limit_mode=="hue") {
+            settings.sample_limit->mode=FilmSampleLimit::Mode::hue;
+        }
+    }
     if (o.load.mark_caustics && settings.sample_limit) {
         throw std::runtime_error(
             "SPPM cannot mix the progressive estimate with Film maxcomponentvalue. "
@@ -544,6 +567,26 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         slice.emplace(scene);
         std::cerr << "PBRT motion: coherent shutter strata, one geometry update per sample" << std::endl;
     }
+    // A translated scene uses a fresh session for each shutter stratum.
+    // The sink already includes the exposure, so these sensor rows apply
+    // directly to each stratum. Final normalization still happens once.
+    std::optional<FilmSampleLimit> temporal_limit;
+    std::vector<float> retained;
+    std::vector<std::array<float,4>> excess;
+    if (motion && settings.sample_limit && settings.sample_limit->mode!=FilmSampleLimit::Mode::sensor) {
+        temporal_limit=settings.sample_limit;
+        settings.sample_limit.reset();
+    }
+    const auto sensor=[](const FilmSampleLimit &limit,const float *v) {
+        const auto channel=[&](Vec3f row) {
+            return std::max(0.f,row.x*v[0]+row.y*v[1]+row.z*v[2]);
+        };
+        return sampling::film::Sensor<float>{channel(limit.red),channel(limit.green),channel(limit.blue)};
+    };
+    const auto luma=[](const float *v) {
+        return sampling::film::luminance(v[0],v[1],v[2]);
+    };
+    const sampling::film::HostSelect pick;
     std::mt19937 shutter(o.seed ^ 0x3b281f4bu);
     io::MemoryOutputSink sink;
     std::vector<io::PassImage> sum;
@@ -580,12 +623,52 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         m.render+=elapsed(begin);
         if (const auto timings=session->last_render_timings()) { m.integration+=timings->integration_seconds; }
         if (motion) {
-            if (!i) { sum=sink.images(); }
-            else {
-                for (auto &dst:sum) {
-                    const auto *src=sink.find(dst.pass.kind);
-                    if (!src || src->pixels.size()!=dst.pixels.size()) { throw std::runtime_error("missing temporal pass"); }
+            if (!i) {
+                sum=sink.images();
+                if (!temporal_limit) { continue; }
+            }
+            for (auto &dst:sum) {
+                const auto *src=sink.find(dst.pass.kind);
+                if (!src || src->pixels.size()!=dst.pixels.size()) {
+                    throw std::runtime_error("missing temporal pass");
+                }
+                if (!temporal_limit || dst.pass.kind!=PassKind::combined) {
+                    if (!i) { continue; }
                     for (std::size_t j=0;j<dst.pixels.size();++j) { dst.pixels[j]+=src->pixels[j]; }
+                    continue;
+                }
+                if (src->channels!=4u || src->pixels.size()%4u!=0u) {
+                    throw std::runtime_error("invalid temporal Combined");
+                }
+                if (!i) { std::fill(dst.pixels.begin(),dst.pixels.end(),0.f); }
+                const auto &limit=*temporal_limit;
+                const auto count=dst.pixels.size()/4u;
+                const bool consistent=limit.mode==FilmSampleLimit::Mode::consistent;
+                if (!i && consistent) { excess.resize(count); }
+                if (!i && !consistent) { retained.assign(count,-1.f); }
+                for (std::size_t j=0;j<count;++j) {
+                    const auto *v=&src->pixels[4u*j];
+                    auto *b=&dst.pixels[4u*j];
+                    const auto scale=sampling::film::scale_to_limit(
+                        sampling::film::peak(sensor(limit,v),pick),limit.max_component,pick);
+                    if (consistent) {
+                        auto &r=excess[j];
+                        const auto old=sensor(limit,r.data());
+                        const float n=float(i+1u);
+                        float delta[3];
+                        for (auto c=0u;c<3u;++c) {
+                            delta[c]=(1.f-scale)*v[c];
+                            r[c]+=(delta[c]-r[c])/n;
+                        }
+                        r[3]=sampling::film::add_moment(r[3],old,sensor(limit,delta),
+                            sampling::film::peak(sensor(limit,r.data()),pick),n,pick);
+                        for (auto c=0u;c<3u;++c) { b[c]+=scale*v[c]; }
+                    } else {
+                        retained[j]=sampling::film::retained_luminance(
+                            retained[j],luma(b),luma(v),scale,pick);
+                        for (auto c=0u;c<3u;++c) { b[c]+=v[c]; }
+                    }
+                    b[3]+=v[3];
                 }
             }
         }
@@ -593,6 +676,24 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     if (trace) { trace->save(o.trace,m.h); }
     if (memory) { m.peak_vram_mib=memory->peak_vram_mib(); }
     for (auto &dst:sum) {
+        if (temporal_limit && dst.pass.kind==PassKind::combined) {
+            const auto &limit=*temporal_limit;
+            for (std::size_t j=0;j<excess.size();++j) {
+                auto *v=&dst.pixels[4u*j];
+                const auto &r=excess[j];
+                const float n=float(m.spp);
+                const float b[3]={v[0]/n,v[1]/n,v[2]/n};
+                const auto w=sampling::film::recovery_weight(
+                    sensor(limit,b),sensor(limit,r.data()),r[3],n,pick);
+                for (auto c=0u;c<3u;++c) { v[c]+=(w*n)*r[c]; }
+            }
+            for (std::size_t j=0;j<retained.size();++j) {
+                auto *v=&dst.pixels[4u*j];
+                const auto gain=sampling::film::pixel_gain(retained[j],luma(v),
+                    sampling::film::peak(sensor(limit,v),pick),limit.max_component*float(m.spp),pick);
+                for (auto c=0u;c<3u;++c) { v[c]*=gain; }
+            }
+        }
         if (dst.pass.kind!=PassKind::sample_count) {
             for (auto &v:dst.pixels) { v/=float(m.spp); }
         }

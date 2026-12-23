@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,8 @@ struct PbrtLoadOptions {
     // Mark supported interface and receiving meshes by their bound
     // material model, without changing the shader or triangle stream.
     bool mark_caustics{};
+    // Optional sensor-space override for controlled film comparisons.
+    std::optional<float> max_component_value;
 };
 
 struct PbrtFilmSettings {

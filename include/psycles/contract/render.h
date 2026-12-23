@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -338,6 +339,16 @@ struct FilmSampleLimit {
     Vec3f red{1.f, 0.f, 0.f};
     Vec3f green{0.f, 1.f, 0.f};
     Vec3f blue{0.f, 0.f, 1.f};
+    enum class Mode : std::uint8_t {
+        sensor,     // PBRT per-sample maxcomponentvalue (default).
+        hue,        // Preserve raw chromaticity with bounded luminance.
+        consistent  // Recover supported residual energy at film resolve.
+    };
+    Mode mode{Mode::sensor};
+
+    [[nodiscard]] constexpr std::size_t scratch_planes() const noexcept {
+        return mode == Mode::sensor ? 1u : 2u;
+    }
 };
 
 struct RenderSettings {

@@ -196,8 +196,9 @@ void LuisaRenderSession::prepare_film_buffers(
         _allocated_path_trace_slots = diagnostic_layout.allocation_slot_count;
     }
     if (settings.sample_limit) {
-        if (!_sample_combined || _sample_combined.size() != count) {
-            _sample_combined = _scene->device.create_buffer<luisa::float4>(count);
+        const auto slots = count * settings.sample_limit->scratch_planes();
+        if (!_sample_combined || _sample_combined.size() != slots) {
+            _sample_combined = _scene->device.create_buffer<luisa::float4>(slots);
         }
     } else {
         _sample_combined = {};

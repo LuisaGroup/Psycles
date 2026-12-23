@@ -15,6 +15,7 @@
 #include <luisa/runtime/event.h>
 
 #include <psycles/core/parallel.h>
+#include <psycles/sampling/film_response.h>
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/volume_guiding.h>
 
@@ -950,6 +951,11 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
 
   output.begin(_settings);
   const auto exposure = _settings.integrator.film_exposure;
+  // Consistent response resolves to scratch. The persistent film holds
+  // B for subsequent calls, so a checkpoint never alters the estimator.
+  const auto &combined = _settings.sample_limit &&
+                         _settings.sample_limit->mode == FilmMode::consistent
+                             ? _sample_combined : _combined;
   const bool want_dstorage_download =
       (_options.tuning.film_download_dstorage == DStoragePathMode::Auto ||
        _scene->tuning.film_download_dstorage == DStoragePathMode::Auto) &&
@@ -1030,7 +1036,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       max_element_count = std::max(max_element_count, element_count);
       plans.emplace_back(PassChunkPlan{
           .pass = pass,
-          .source_film = caustic ? caustic_film : &_combined,
+          .source_film = caustic ? caustic_film : &combined,
           .resolved_kind = caustic ? PassKind::combined : pass->kind,
           .channels = channels,
           .element_count = element_count,
@@ -1083,7 +1089,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       luisa::compute::CommandList command_list;
       command_list
           << accessor->resolve_pass(
-                 *plan.source_film,
+                 plan.source_film->view(0u, count),
                  _normal,
                  _albedo,
                  _light_passes,
@@ -1227,7 +1233,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
       output.end(true);
       return false;
     }
-    const auto &source_film = caustic ? *caustic_film : _combined;
+    const auto &source_film = caustic ? *caustic_film : combined;
     const auto resolved_kind = caustic ? PassKind::combined : pass.kind;
     bool downloaded_via_dstorage = false;
     if (want_dstorage_download && count > 0u) {
@@ -1258,7 +1264,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
             const auto slot_view =
                 _resolved_pass_staging.view(slot * half_floats, floats);
             _stream << accessor->resolve_pass(
-                           source_film,
+                           source_film.view(0u, count),
                            _normal,
                            _albedo,
                            _light_passes,
@@ -1287,7 +1293,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto floats = count * channels;
         const auto view = _resolved_pass_staging.view(0u, floats);
         _stream << accessor->resolve_pass(
-                       source_film,
+                       source_film.view(0u, count),
                        _normal,
                        _albedo,
                        _light_passes,
@@ -1311,7 +1317,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
         const auto n = std::min<std::size_t>(chunk_pixels, count - first);
         const auto floats = n * channels;
         _stream << accessor->resolve_pass(
-                       source_film,
+                       source_film.view(0u, count),
                        _normal,
                        _albedo,
                        _light_passes,
@@ -1498,31 +1504,94 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     curve_counts.resize(_scene->curve_profile->size());
   }
   const auto &limit = _settings.sample_limit;
-  const auto apply_sample_response = [&](bool initialize) {
-    if (!_sample_response) {
-      Kernel1D kernel = [](BufferFloat4 film, BufferFloat4 single,
-                           UInt count, UInt clear_only, Float ceiling,
-                           Float3 red, Float3 green, Float3 blue) noexcept {
+  const auto apply_sample_response = [&](bool initialize, bool finish) {
+    const auto mode = limit->mode;
+    if (!_sample_response || _sample_response_mode != mode) {
+      Kernel1D kernel = [mode](BufferFloat4 film, BufferFloat4 single,
+                               UInt count, UInt ordinal, UInt resolve,
+                               Float ceiling, Float3 red, Float3 green,
+                               Float3 blue) noexcept {
         set_block_size(256u);
         UInt i = dispatch_x();
         const UInt stride = luisa::compute::dispatch_size().x;
+        const auto sensor_peak = [&](Float3 value) {
+          return luisa::compute::max(dot(red, value),
+                    luisa::compute::max(dot(green, value), dot(blue, value)));
+        };
         $while(i < count) {
-          $if(clear_only == 0u) {
+          Float4 resolved = make_float4(0.f);
+          $if(ordinal != 0u) {
             const auto value = single.read(i);
-            const auto peak = luisa::compute::max(dot(red, value.xyz()),
-                                  luisa::compute::max(dot(green, value.xyz()), dot(blue, value.xyz())));
+            const auto peak = sensor_peak(value.xyz());
             Float scale = 1.f;
             $if(peak > ceiling) { scale = ceiling / peak; };
-            film.write(i, film.read(i) + make_float4(scale * value.xyz(), value.w));
+            const auto old = film.read(i);
+            if (mode == FilmMode::consistent) {
+              // B stays in the regular film, R and a normalized sensor
+              // moment in the second plane. Neither is ever overwritten by
+              // a resolved estimate, even between render_samples() calls.
+              const auto bounded = old + make_float4(scale * value.xyz(), value.w);
+              film.write(i, bounded);
+              Float4 history = make_float4(0.f);
+              $if(ordinal > 1u) { history = single.read(i + count); };
+              const auto pick = [](Float a, Float b, Bool mask) {
+                return luisa::compute::select(a, b, mask);
+              };
+              const auto sensor = [&](Float3 v) {
+                return sampling::film::Sensor<Float>{
+                    luisa::compute::max(0.f, dot(red, v)),
+                    luisa::compute::max(0.f, dot(green, v)),
+                    luisa::compute::max(0.f, dot(blue, v))};
+              };
+              const Float n = cast<float>(ordinal);
+              const auto r = (1.f - scale) * value.xyz();
+              const auto mean = history.xyz() + (r - history.xyz()) / n;
+              const Float moment = sampling::film::add_moment<Float>(
+                  history.w, sensor(history.xyz()), sensor(r),
+                  sampling::film::peak(sensor(mean), pick), n, pick);
+              single.write(i + count, make_float4(mean, moment));
+              // The final dispatch reuses the current sample's scratch
+              // for output. The accessor applies exposure and 1/N.
+              $if(resolve != 0u) {
+                const Float w = sampling::film::recovery_weight<Float>(
+                    sensor(bounded.xyz() / n), sensor(mean), moment, n, pick);
+                resolved = make_float4(bounded.xyz() + (w * n) * mean, bounded.w);
+              };
+            } else if (mode == FilmMode::hue) {
+              // The optional second plane stores the *raw* sum and retained
+              // luminance. A negative fourth component means no clipping yet.
+              // Never feed a previously rescaled color back into the sum.
+              Float4 history = make_float4(0.f, 0.f, 0.f, -1.f);
+              $if(ordinal > 1u) { history = single.read(i + count); };
+              const auto raw = history.xyz() + value.xyz();
+              const auto luma = [](Float3 v) {
+                return sampling::film::luminance<Float>(v.x, v.y, v.z);
+              };
+              const auto pick = [](Float a, Float b, Bool mask) {
+                return luisa::compute::select(a, b, mask);
+              };
+              const Float retained = sampling::film::retained_luminance<Float>(
+                  history.w, luma(history.xyz()), luma(value.xyz()), scale, pick);
+              const Float gain = sampling::film::pixel_gain<Float>(
+                  retained, luma(raw), sensor_peak(raw),
+                  ceiling * cast<float>(ordinal), pick);
+              single.write(i + count, make_float4(raw, retained));
+              film.write(i, make_float4(gain * raw, old.w + value.w));
+            } else {
+              film.write(i, old + make_float4(scale * value.xyz(), value.w));
+            }
           };
-          single.write(i, make_float4(0.f));
+          single.write(i, resolved);
           $if(count - i <= stride) { $break; };
           i += stride;
         };
       };
-      kernel.function()->set_name("film_sensor_response");
+      kernel.function()->set_name(mode == FilmMode::consistent ? "film_sensor_consistent" :
+                                  mode == FilmMode::hue ? "film_sensor_hue" :
+                                                        "film_sensor_response");
       _sample_response.emplace(_scene->device.compile(
           kernel, make_cost_model_option(_scene->device, "film_sensor_response")));
+      _sample_response_mode = mode;
     }
     const auto sensor_row = [&](Vec3f row) {
       const float e = _settings.integrator.film_exposure;
@@ -1530,7 +1599,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     };
     const auto count = static_cast<luisa::uint>(total_pixels);
     _stream << (*_sample_response)(_combined, _sample_combined, count,
-                                    initialize ? 1u : 0u, limit->max_component,
+                                    initialize ? 0u : _rendered_samples + 1u,
+                                    finish ? 1u : 0u, limit->max_component,
                                     sensor_row(limit->red), sensor_row(limit->green),
                                     sensor_row(limit->blue))
                    .dispatch(std::min(count, 65535u * 256u));
@@ -1539,7 +1609,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     const auto finite = [](Vec3f c) {
       return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z);
     };
-    if (!std::isfinite(limit->max_component) || limit->max_component < 0.f ||
+    if (total_pixels > UINT32_MAX / limit->scratch_planes() ||
+        !std::isfinite(limit->max_component) || limit->max_component < 0.f ||
         !finite(limit->red) || !finite(limit->green) || !finite(limit->blue)) {
       LUISA_WARNING("Invalid film sample response");
       return false;
@@ -1550,7 +1621,11 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       LUISA_WARNING("Per-camera-sample response cannot resolve a progressive photon estimate");
       return false;
     }
-    apply_sample_response(true);
+    if (limit->mode == FilmMode::consistent && !(limit->max_component > 0.f)) {
+      LUISA_WARNING("Consistent sensor response requires a positive threshold");
+      return false;
+    }
+    apply_sample_response(true, false);
   }
   auto pending = std::span{batches};
   while (!pending.empty()) {
@@ -1640,7 +1715,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     }
     // One completed sample per pixel by construction. All surface, volume,
     // shadow and deferred tile work precedes this resolve in the same stream.
-    if (limit) { apply_sample_response(false); }
+    if (limit) { apply_sample_response(false, pending.empty()); }
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }
