@@ -500,6 +500,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .piecewise_filter = settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian,
         .project_secondary_footprint =
             settings.secondary_footprint == contract::SecondaryFootprint::projected,
+        .medium_emission_requires_bounce =
+            integrator.maximum_bounces_include_direct && scene->volume_metadata.has_volumes(),
         .camera_depth_of_field = camera_depth_of_field,
         .camera_aperture_blades = camera_aperture_blades,
         .camera_aperture_rotation = camera_aperture_rotation,
@@ -623,6 +625,7 @@ void LuisaRenderSession::initialize_executor(
         .camera_model = signature.camera_model,
         .piecewise_filter = signature.piecewise_filter,
         .project_secondary_footprint = signature.project_secondary_footprint,
+        .medium_emission_requires_bounce = signature.medium_emission_requires_bounce,
         .camera_depth_of_field = signature.camera_depth_of_field,
         .camera_aperture_blades = signature.camera_aperture_blades,
         .camera_aperture_rotation = signature.camera_aperture_rotation,

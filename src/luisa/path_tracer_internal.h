@@ -922,6 +922,7 @@ struct SessionKernelSignature {
     contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
     bool piecewise_filter{};
     bool project_secondary_footprint{};
+    bool medium_emission_requires_bounce{};
     bool camera_depth_of_field{false};
     std::uint32_t camera_aperture_blades{};
     float camera_aperture_rotation{};

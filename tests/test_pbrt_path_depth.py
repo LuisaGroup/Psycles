@@ -27,6 +27,21 @@ Material "diffuse" "rgb reflectance" [.5 .5 .5]
 ReverseOrientation
 Shape "sphere" "float radius" [1]
 """
+    if kind == "thermal":
+        # PBRT collects volume emission at an absorption event. A transparent
+        # boundary consumes no depth, but a preceding scattering vertex does.
+        return head + """MakeNamedMedium "fire" "string type" "uniformgrid"
+    "integer nx" 2 "integer ny" 2 "integer nz" 2
+    "point3 p0" [-4 -4 -2] "point3 p1" [4 4 6]
+    "spectrum sigma_a" [300 .5 830 .5] "spectrum sigma_s" [300 .5 830 .5]
+    "float density" [1 1 1 1 1 1 1 1]
+    "float temperature" [3000 3000 3000 3000 3000 3000 3000 3000]
+    "float Lescale" [.01 .01 .01 .01 .01 .01 .01 .01]
+Material "interface"
+MediumInterface "fire" ""
+Translate 0 0 2
+Shape "sphere" "float radius" [1]
+"""
     # Looking straight through the diameter. Optical depth is about 2.
     # The interface changes the medium without consuming a scattering event.
     return head + """LightSource "infinite" "rgb L" [1 1 1]
@@ -75,7 +90,7 @@ def render(args, root, case, n, reference):
 
 def check(args, root):
     results = {}
-    for kind in ("diffuse", "volume"):
+    for kind in ("diffuse", "volume", "thermal"):
         rows = []
         for i in (0, 1, 2):
             app = render(args, root, kind, i, False)
@@ -88,6 +103,8 @@ def check(args, root):
     np.testing.assert_allclose(d2 / d1, 1.5, atol=.06)
     v0, v1, v2 = (row[0] for row in results["volume"])
     assert .1 < v0 < .18 and v0 < v1 < v2
+    e0, e1, e2 = (row[0] for row in results["thermal"])
+    assert abs(e0) < 1e-6 and 0. < e1 < e2
     if args.reference:
         for rows in results.values():
             a, b = np.array(rows).T

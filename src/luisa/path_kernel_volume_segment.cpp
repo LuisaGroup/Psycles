@@ -212,6 +212,14 @@ class PathVolumeSegmentStageImpl final
         }
         const auto inside_volume =
             !stack.empty();
+        // In a scattering-event budget, emission sampled at absorption
+        // requires an available vertex. Still transport the terminal segment
+        // to a visible surface or environment, including its transmittance.
+        // The Cycles bounce convention collects emission on every segment.
+        const auto collect_emission =
+            invocation.config.medium_emission_requires_bounce
+                ? inside_volume & (path_depth < parameters.max_bounces)
+                : inside_volume;
         path_flags |=
             select(
                 0u,
@@ -509,7 +517,7 @@ class PathVolumeSegmentStageImpl final
             }
 
             const Float4 spec_emission =
-                select(make_float4(0.0f), result_emission_4, inside_volume);
+                select(make_float4(0.0f), result_emission_4, collect_emission);
             const Float3 raw_emission = sample.spectrum_to_rgb(
                 sample.spectrum_canon_from_chunk0(spec_emission));
             const auto emission = invocation.clamp_emission_contribution(
@@ -731,7 +739,7 @@ class PathVolumeSegmentStageImpl final
             }
 
             Float3 raw_emission =
-                select(make_float3(0.0f), result_emission, inside_volume);
+                select(make_float3(0.0f), result_emission, collect_emission);
             const auto emission =
                 invocation.clamp_emission_contribution(raw_emission, path_depth);
             sample.accumulate_radiance(
