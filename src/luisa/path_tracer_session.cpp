@@ -2,6 +2,7 @@
 #include "caustics/sppm.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
+#include "detail/host_profiler_hook.h"
 #include "curve_ribbon_component.h"
 #include "detail/curve_ribbon_audit.h"
 #include "scheduler_tiling.h"
@@ -908,6 +909,7 @@ void LuisaRenderSession::prepare_film_pass_accessor() {
 }
 
 bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
+  [[maybe_unused]] auto _hp_write = detail::host_profile_zone("psycles.session.write_passes");
   const auto count = pixel_count();
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
     return false;
@@ -1361,6 +1363,8 @@ void LuisaRenderSession::reset(const RenderSettings &settings) {
 
 bool LuisaRenderSession::render_samples(const SampleRange &samples,
                                         contract::OutputSink &output) {
+  maybe_register_host_profile_dump();
+  [[maybe_unused]] auto _hp_render = detail::host_profile_zone("psycles.session.render_samples");
   _last_render_timings.reset();
   const auto call_begin = std::chrono::steady_clock::now();
   if (_cancelled.load() || samples.count == 0u) {
@@ -1505,6 +1509,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   const auto &limit = _settings.sample_limit;
   const auto apply_sample_response = [&](bool initialize, bool finish) {
+    [[maybe_unused]] auto _hp_response = detail::host_profile_zone("psycles.session.film_response");
     const auto mode = limit->mode;
     if (!_sample_response || _sample_response_mode != mode) {
       Kernel1D kernel = [mode](BufferFloat4 film, BufferFloat4 single,
@@ -1514,6 +1519,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         set_block_size(256u);
         UInt i = dispatch_x();
         const UInt stride = luisa::compute::dispatch_size().x;
+        const Float inv_n = 1.0f / cast<float>(ordinal);
         const auto sensor_peak = [&](Float3 value) {
           return luisa::compute::max(dot(red, value),
                     luisa::compute::max(dot(green, value), dot(blue, value)));
@@ -1545,7 +1551,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
               };
               const Float n = cast<float>(ordinal);
               const auto r = (1.f - scale) * value.xyz();
-              const auto mean = history.xyz() + (r - history.xyz()) / n;
+              const auto mean = history.xyz() + (r - history.xyz()) * inv_n;
               const Float moment = sampling::film::add_moment<Float>(
                   history.w, sensor(history.xyz()), sensor(r),
                   sampling::film::peak(sensor(mean), pick), n, pick);
@@ -1554,7 +1560,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
               // for output. The accessor applies exposure and 1/N.
               $if(resolve != 0u) {
                 const Float w = sampling::film::recovery_weight<Float>(
-                    sensor(bounded.xyz() / n), sensor(mean), moment, n, pick);
+                    sensor(bounded.xyz() * inv_n), sensor(mean), moment, n, pick);
                 resolved = make_float4(bounded.xyz() + (w * n) * mean, bounded.w);
               };
             } else if (mode == FilmMode::hue) {
@@ -1628,6 +1634,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     apply_sample_response(true, false);
   }
   auto pending = std::span{batches};
+  bool stream_synced = false;
   while (!pending.empty()) {
     if (_scene && _scene->ooc_accel_cache &&
         _scene->ooc_accel_cache->has_ooc_geometries() &&
@@ -1652,6 +1659,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
             ooc_stats.resident_blas_bytes, trim.target_reclaim_bytes);
         const std::uint64_t freed = _scene->ooc_accel_cache->trim_to_target_bytes(
             target, _stream, /*allow_disable_full_residency=*/false);
+        stream_synced = false;
         if (freed > 0ull) {
           _scene->vram_plan.batch_trim_hysteresis_active = true;
           _scene->vram_plan.last_trim_batch_index = _rendered_samples;
@@ -1665,6 +1673,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     const auto next = PixelSampleDispatchPlan::take_batch(
         pending, total_pixels, limit.has_value());
     if (!next) {
+      if (!stream_synced) { _stream << synchronize(); }
       return false;
     }
     const auto &batch = *next;
@@ -1678,7 +1687,9 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       }
       batch_begin = std::chrono::steady_clock::now();
     }
+    stream_synced = false;
     if (_cancelled.load()) {
+      if (!stream_synced) { _stream << synchronize(); }
       return false;
     }
     if (!curve_counts.empty()) {
@@ -1719,11 +1730,22 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     if (!curve_counts.empty()) {
       _stream << _scene->curve_profile->copy_to(curve_counts.data());
     }
+    // Only stall the host when an in-loop consumer needs completed GPU work
+    // (or on the final batch). Otherwise stream ordering alone serializes
+    // dispatch -> sample response -> next dispatch on the GPU.
+    const bool needs_batch_sync =
+        profile_partition || !curve_counts.empty() ||
+        (_kernel_signature.nee_ris_enabled && _kernel_signature.nee_ris_adaptive &&
+         !_nee_ris_table_frozen &&
+         _rendered_samples + batch.count >= _nee_ris_probe_spp) ||
+        pending.empty();
     if (profile_partition && partition->sample_milestones_enabled()) {
       // Reuse the existing path-dispatch fence, before the shared guiding filter.
       partition->synchronize_sample_milestones(_stream);
-    } else {
+      stream_synced = true;
+    } else if (needs_batch_sync) {
       _stream << synchronize();
+      stream_synced = true;
     }
     ++actual_path_dispatches;
     if (!curve_counts.empty()) {
@@ -1775,6 +1797,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       }
       _kernel_parameters.nee_ris_probe_active = 0u;
       _nee_ris_table_frozen = true;
+      stream_synced = false;
     }
     if (batch.filter_volume_guiding) {
       _volume_guiding_filter->dispatch(
@@ -1782,6 +1805,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
           _volume_guiding_intermediate, _volume_guiding_denoised,
           std::max(_window.width, 1u), std::max(_window.height, 1u));
       _stream << synchronize();
+      stream_synced = true;
       ++actual_vspg_dispatches;
     }
     if (profile_partition) {
@@ -1801,8 +1825,12 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         _scene->virtual_texture_cache->has_fatal_error()) {
       LUISA_WARNING("VirtualTextureCache fatal error: {}",
                   _scene->virtual_texture_cache->fatal_error_message());
+      if (!stream_synced) { _stream << synchronize(); }
       return false;
     }
+  }
+  if (!stream_synced) {
+    _stream << synchronize();
   }
   const auto integration_end = std::chrono::steady_clock::now();
   if (tl_active) {

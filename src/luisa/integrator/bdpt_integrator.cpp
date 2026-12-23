@@ -2,6 +2,7 @@
 
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
+#include "../detail/host_profiler_hook.h"
 
 #include <psycles/luisa/integrator.h>
 
@@ -141,6 +142,7 @@ public:
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool) override {
+    [[maybe_unused]] auto _hp = detail::host_profile_zone("psycles.bdpt.render");
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, 10u);
     const std::uint32_t max_verts = std::min(max_depth + 2u, kMaxSubpathVerts);
@@ -183,14 +185,21 @@ public:
         const std::uint32_t p_cnt = std::min(p_step, pixel_count - p_off);
         const std::uint32_t num_lanes = p_cnt * s_batch;
 
+        // All passes run sequentially on the same GPU stream, so stream ordering alone
+        // guarantees hazard-free reuse of scratch buffers across tiles without host syncs.
         // 1. Camera subpath wavefront
-        _tracer.clear_u32(stream, _counters, 4u);
-        stream << (*_init_cam_k)(_cam_verts, _cam_counts, _walk_states,
-                                 _active_a, _trace_rays, _counters,
-                                 dispatch.parameters, cam_params,
-                                 p_off, p_cnt, dispatch.sample_first + s_off,
-                                 num_lanes, max_verts)
-                      .dispatch(num_lanes);
+        {
+          luisa::compute::CommandList cmd;
+          cmd.reserve(8u, 0u);
+          cmd << (*_clear_u32_k)(_counters, 4u).dispatch(4u);
+          cmd << (*_init_cam_k)(_cam_verts, _cam_counts, _walk_states,
+                                _active_a, _trace_rays, _counters,
+                                dispatch.parameters, cam_params,
+                                p_off, p_cnt, dispatch.sample_first + s_off,
+                                num_lanes, max_verts)
+                     .dispatch(num_lanes);
+          stream << cmd.commit();
+        }
 
         for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
           const bool flip = (bounce & 1u) == 0u;
@@ -199,24 +208,33 @@ public:
           const std::uint32_t in_cnt_off = flip ? 1u : 0u;
           const std::uint32_t out_cnt_off = flip ? 0u : 1u;
 
+          // Submit trace_closest first so GPU order is trace_closest -> clear -> walk.
           _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
-          _tracer.clear_u32(stream, _counters.view(out_cnt_off, 1u), 1u);
-          stream << (*_walk_cam_k)(_cam_verts, _cam_counts, _walk_states,
-                                   in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                   in_cnt_off, out_cnt_off,
-                                   dispatch.parameters, cam_params,
-                                   num_lanes, bounce, max_verts)
-                        .dispatch(num_lanes);
+          luisa::compute::CommandList cmd;
+          cmd.reserve(2u, 0u);
+          cmd << (*_clear_u32_k)(_counters.view(out_cnt_off, 1u), 1u).dispatch(1u);
+          cmd << (*_walk_cam_k)(_cam_verts, _cam_counts, _walk_states,
+                                in_idx, _trace_hits, out_idx, _trace_rays, _counters,
+                                in_cnt_off, out_cnt_off,
+                                dispatch.parameters, cam_params,
+                                num_lanes, bounce, max_verts)
+                     .dispatch(num_lanes);
+          stream << cmd.commit();
         }
 
         // 2. Light subpath wavefront
-        _tracer.clear_u32(stream, _counters, 4u);
-        stream << (*_init_light_k)(_light_verts, _light_counts, _walk_states,
-                                   _active_a, _trace_rays, _counters,
-                                   dispatch.parameters, cam_params,
-                                   p_off, p_cnt, dispatch.sample_first + s_off,
-                                   num_lanes, max_verts)
-                      .dispatch(num_lanes);
+        {
+          luisa::compute::CommandList cmd;
+          cmd.reserve(8u, 0u);
+          cmd << (*_clear_u32_k)(_counters, 4u).dispatch(4u);
+          cmd << (*_init_light_k)(_light_verts, _light_counts, _walk_states,
+                                  _active_a, _trace_rays, _counters,
+                                  dispatch.parameters, cam_params,
+                                  p_off, p_cnt, dispatch.sample_first + s_off,
+                                  num_lanes, max_verts)
+                     .dispatch(num_lanes);
+          stream << cmd.commit();
+        }
 
         for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
           const bool flip = (bounce & 1u) == 0u;
@@ -226,13 +244,16 @@ public:
           const std::uint32_t out_cnt_off = flip ? 0u : 1u;
 
           _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
-          _tracer.clear_u32(stream, _counters.view(out_cnt_off, 1u), 1u);
-          stream << (*_walk_light_k)(_light_verts, _light_counts, _walk_states,
-                                     in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                     in_cnt_off, out_cnt_off,
-                                     dispatch.parameters, cam_params,
-                                     num_lanes, bounce, max_verts)
-                        .dispatch(num_lanes);
+          luisa::compute::CommandList cmd;
+          cmd.reserve(2u, 0u);
+          cmd << (*_clear_u32_k)(_counters.view(out_cnt_off, 1u), 1u).dispatch(1u);
+          cmd << (*_walk_light_k)(_light_verts, _light_counts, _walk_states,
+                                  in_idx, _trace_hits, out_idx, _trace_rays, _counters,
+                                  in_cnt_off, out_cnt_off,
+                                  dispatch.parameters, cam_params,
+                                  num_lanes, bounce, max_verts)
+                     .dispatch(num_lanes);
+          stream << cmd.commit();
         }
 
         // 3. Wavefront connections per (t, s) chunk so shadow queue stays bounded without host sync.
@@ -244,17 +265,19 @@ public:
           const std::uint32_t s_max = max_verts - t;
           for (std::uint32_t s_beg = 0u; s_beg <= s_max; s_beg += max_s_per_chunk) {
             const std::uint32_t s_end = std::min(s_max, s_beg + max_s_per_chunk - 1u);
-            _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-            stream << (*_connect_k)(_cam_verts, _cam_counts, _light_verts, _light_counts,
-                                    _walk_states, _cam_rgb,
-                                    _shadow_items, _counters, shadow_cap,
-                                    dispatch.parameters, cam_params,
-                                    p_off, p_cnt, num_lanes, t, s_beg, s_end)
-                          .dispatch(num_lanes);
+            luisa::compute::CommandList cmd;
+            cmd.reserve(2u, 0u);
+            cmd << (*_clear_u32_k)(_counters.view(2u, 1u), 1u).dispatch(1u);
+            cmd << (*_connect_k)(_cam_verts, _cam_counts, _light_verts, _light_counts,
+                                 _walk_states, _cam_rgb,
+                                 _shadow_items, _counters, shadow_cap,
+                                 dispatch.parameters, cam_params,
+                                 p_off, p_cnt, num_lanes, t, s_beg, s_end)
+                        .dispatch(num_lanes);
+            stream << cmd.commit();
             _tracer.trace_shadow(stream, _shadow_items, _counters, 2u, shadow_cap, _cam_rgb, _splat_rgb);
           }
         }
-        stream << synchronize();
       }
       s_off += s_batch;
     }
@@ -297,6 +320,17 @@ private:
   }
 
   void ensure_kernels(std::uint32_t max_depth, std::uint32_t max_verts, bool is_cpu) {
+    if (!_clear_u32_k) {
+      Kernel1D k = [](BufferUInt buf, UInt count) noexcept {
+        set_block_size(64u);
+        const UInt tid = dispatch_x();
+        $if(tid < count) {
+          buf.write(tid, 0u);
+        };
+      };
+      k.function()->set_name("bdpt_wf_clear_u32_local");
+      _clear_u32_k = _scene->device.compile(k, ShaderOption{.enable_cache = _enable_cache});
+    }
     if (_connect_k && _compiled_max_verts == max_verts) {
       return;
     }
@@ -1653,6 +1687,7 @@ private:
   std::optional<Shader1D<
       Buffer<float>, Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> _combine_k;
+  std::optional<Shader1D<Buffer<luisa::uint>, std::uint32_t>> _clear_u32_k;
   std::optional<Shader1D<
       Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams,

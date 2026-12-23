@@ -1165,17 +1165,34 @@ inline Float veach_mutate_manifold(
   return b;
 }
 
-// Exact full-path strategy evaluation C_full(s_add) matching rrender_ref:919-1578 (no RR).
-[[nodiscard]] inline Float3 veach_eval_full_C_mid(
+// Per-vertex factors cached once per R_gen evaluation so that all splits sp share
+// the same O(L) SVM evaluations instead of re-running SVM O(L^2) times per mutation.
+struct VeachFullSplitCache {
+  ArrayVar<float3, kVeachMaxVerts> step_C_w;
+  ArrayVar<luisa::uint, kVeachMaxVerts> step_C_ok;
+  ArrayVar<float3, kVeachMaxVerts> f_cam_cos;
+  ArrayVar<float3, kVeachMaxVerts> step_L_w;
+  ArrayVar<luisa::uint, kVeachMaxVerts> step_L_ok;
+  ArrayVar<float3, kVeachMaxVerts> f_light_cos;
+  Bool v0_emissive{};
+  Bool cam_ok{};
+  Float3 Le_s0{};
+  Bool ok_l_base{};
+  Float3 beta_L_base{};
+  Bool t1_cw_ok{};
+  Float3 f_y_cos_t1{};
+  Float t1_scale{};
+};
+
+// Exact full-path strategy evaluation C_full(s_add) using precomputed per-vertex tables (no SVM here).
+[[nodiscard]] inline Float3 veach_eval_full_C_from_cache(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
-    const Var<RenderKernelParameters> &params,
-    const Var<BidirCameraParams> &cam,
     const BufferVar<VeachVertexGpu> &verts,
     UInt base,
     UInt len,
     UInt s_add,
+    const VeachFullSplitCache &cache,
     Bool &out_pdf_pos) noexcept {
   out_pdf_pos = false;
   Float3 result = make_float3(0.0f);
@@ -1183,54 +1200,23 @@ inline Float veach_mutate_manifold(
   $if((len >= 2u) & veach_bidir_split_allowed_full(len, s_add)) {
     const UInt t_add = len - s_add;
     const auto v0 = verts.read(base + 0u);
-    Bool ok = veach_has_flag(v0, kFlagEmissive);
 
     // 1. Direct camera walk hit on v[0]: s_add == 0
     $if(s_add == 0u) {
-      $if(ok & !veach_is_delta(v0)) {
-        const auto vcam = verts.read(base + len - 1u);
-        ok = bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, verts.read(base + len - 2u))) > 0.0f;
-        Float3 beta_C = make_float3(1.0f);
-        Int i = ilen - 2;
-        $while((i >= 1) & ok) {
-          const UInt ui = cast<luisa::uint>(i);
-          const auto vi = verts.read(base + ui);
-          const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
-          const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
-          bidir_with_surface_svm_at(
-              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
-                  Bool) noexcept {
-                $if(veach_is_delta(vi)) {
-                  const auto sp = bidir_bsdf_eval_specular_existing(
-                      surf_ctx, sd, pool, w_light, physical_radiance);
-                  $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { ok = false; }
-                  $else { beta_C *= sp.weight; };
-                }
-                $else {
-                  const auto ev = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, w_light, physical_radiance);
-                  $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { ok = false; }
-                  $else { beta_C *= ev.f_cos / ev.pdf_w; };
-                };
-              });
-          beta_C = sanitize_radiance(beta_C);
-          $if(is_black(beta_C)) { ok = false; };
-          i -= 1;
-        };
+      Bool ok = cache.v0_emissive & !veach_is_delta(v0) & cache.cam_ok;
+      Float3 beta_C = make_float3(1.0f);
+      Int i = ilen - 2;
+      $while((i >= 1) & ok) {
+        const UInt ui = cast<luisa::uint>(i);
+        beta_C *= cache.step_C_w[ui];
+        beta_C = sanitize_radiance(beta_C);
+        $if((cache.step_C_ok[ui] == 0u) | is_black(beta_C)) { ok = false; };
+        i -= 1;
+      };
 
-        $if(ok) {
-          const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
-          const Float3 Le = bidir_eval_vertex_emission(
-              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-              veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
-          result = sanitize_radiance(beta_C * Le);
-          out_pdf_pos = !is_black(result);
-        };
+      $if(ok) {
+        result = sanitize_radiance(beta_C * cache.Le_s0);
+        out_pdf_pos = !is_black(result);
       };
     }
     // 2. General case with connection between i_L = s_add - 1 and i_C = s_add
@@ -1238,6 +1224,7 @@ inline Float veach_mutate_manifold(
       const Int i_L = cast<int>(s_add) - 1;
       const Int i_C = cast<int>(s_add);
 
+      Bool ok = cache.v0_emissive;
       $if(ok) {
         $if(s_add == 1u) {
           const auto v1 = verts.read(base + 1u);
@@ -1258,108 +1245,37 @@ inline Float veach_mutate_manifold(
       // Light-side walk beta_L up to i_L (s_add >= 2)
       Float3 beta_L = make_float3(1.0f);
       $if(ok & (s_add >= 2u)) {
-        const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
-        const auto lp = bidir_light_pdf_le(scene, light_meta, veach_to_bidir_light(v0), w0);
-        $if((lp.pdf_pos <= 1.0e-18f) | (lp.pdf_dir <= 1.0e-18f)) {
+        $if(!cache.ok_l_base) {
           ok = false;
         }
         $else {
-          $if(veach_is_infinite(v0)) {
-            const Float3 Le = bidir_eval_vertex_emission(
-                scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-                Bool{true}, Bool{false});
-            beta_L = Le / (lp.pdf_pos * lp.pdf_dir);
-          }
-          $elif(veach_is_delta(v0)) {
-            const Float3 Le = bidir_eval_vertex_emission(
-                scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-                Bool{false}, Bool{false});
-            beta_L = Le / (lp.pdf_pos * lp.pdf_dir);
-          }
-          $else {
-            const Float cos0 = select(max(0.0f, dot(v0.ng, w0)), abs(dot(v0.ng, w0)),
-                                      veach_has_flag(v0, kFlagTwoSidedLight));
-            $if(cos0 <= 1.0e-8f) { ok = false; }
-            $else {
-              const Float3 Le = bidir_eval_vertex_emission(
-                  scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
-                  Bool{false}, veach_has_flag(v0, kFlagTwoSidedLight));
-              beta_L = Le * (cos0 / (lp.pdf_pos * lp.pdf_dir));
-            };
+          beta_L = cache.beta_L_base;
+          Int i = 1;
+          $while((i < i_L) & ok) {
+            const UInt ui = cast<luisa::uint>(i);
+            beta_L *= cache.step_L_w[ui];
+            beta_L = sanitize_radiance(beta_L);
+            $if((cache.step_L_ok[ui] == 0u) | is_black(beta_L)) { ok = false; };
+            i += 1;
           };
-          beta_L = sanitize_radiance(beta_L);
-          $if(is_black(beta_L)) { ok = false; };
-        };
-        Int i = 1;
-        $while((i < i_L) & ok) {
-          const UInt ui = cast<luisa::uint>(i);
-          const auto vi = verts.read(base + ui);
-          const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
-          const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
-          bidir_with_surface_svm_at(
-              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_light,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
-                  Bool) noexcept {
-                $if(veach_is_delta(vi)) {
-                  const auto sp = bidir_bsdf_eval_specular_existing(
-                      surf_ctx, sd, pool, w_cam, adjoint_importance);
-                  $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { ok = false; }
-                  $else { beta_L *= sp.weight; };
-                }
-                $else {
-                  const auto ev = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, w_cam, adjoint_importance);
-                  $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { ok = false; }
-                  $else { beta_L *= ev.f_cos / ev.pdf_w; };
-                };
-              });
-          beta_L = sanitize_radiance(beta_L);
-          $if(is_black(beta_L)) { ok = false; };
-          i += 1;
         };
       };
 
       // Camera-side walk beta_C down to i_C (t_add >= 2)
       Float3 beta_C = make_float3(1.0f);
       $if(ok & (t_add >= 2u)) {
-        const auto vcam = verts.read(base + len - 1u);
-        $if(bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, verts.read(base + len - 2u))) <= 0.0f) {
+        $if(!cache.cam_ok) {
           ok = false;
-        };
-        Int i = ilen - 2;
-        $while((i > i_C) & ok) {
-          const UInt ui = cast<luisa::uint>(i);
-          const auto vi = verts.read(base + ui);
-          const Float3 w_cam = veach_dir_between(vi, verts.read(base + ui + 1u));
-          const Float3 w_light = veach_dir_between(vi, verts.read(base + ui - 1u));
-          bidir_with_surface_svm_at(
-              scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
-                  Bool) noexcept {
-                $if(veach_is_delta(vi)) {
-                  const auto sp = bidir_bsdf_eval_specular_existing(
-                      surf_ctx, sd, pool, w_light, physical_radiance);
-                  $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { ok = false; }
-                  $else { beta_C *= sp.weight; };
-                }
-                $else {
-                  const auto ev = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, w_light, physical_radiance);
-                  $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { ok = false; }
-                  $else { beta_C *= ev.f_cos / ev.pdf_w; };
-                };
-              });
-          beta_C = sanitize_radiance(beta_C);
-          $if(is_black(beta_C)) { ok = false; };
-          i -= 1;
+        }
+        $else {
+          Int i = ilen - 2;
+          $while((i > i_C) & ok) {
+            const UInt ui = cast<luisa::uint>(i);
+            beta_C *= cache.step_C_w[ui];
+            beta_C = sanitize_radiance(beta_C);
+            $if((cache.step_C_ok[ui] == 0u) | is_black(beta_C)) { ok = false; };
+            i -= 1;
+          };
         };
       };
 
@@ -1368,7 +1284,6 @@ inline Float veach_mutate_manifold(
         $if(s_add == 1u) {
           const auto v1 = verts.read(base + 1u);
           const Float3 w_1_0 = veach_dir_between(v1, v0);
-          const Float3 w_1_2 = veach_dir_between(v1, verts.read(base + 2u));
           const Float d2 = veach_dist2_between(v1, v0);
           const auto lp = bidir_light_pdf_le(scene, light_meta, veach_to_bidir_light(v0), -w_1_0);
           Float3 Le_over_pdf = make_float3(0.0f);
@@ -1403,40 +1318,13 @@ inline Float veach_mutate_manifold(
             };
           };
           $if(l_ok) {
-            Float3 f_z_cos = make_float3(0.0f);
-            bidir_with_surface_svm_at(
-                scene, surf_ctx, params, v1.p, v1.inst_id, v1.prim_id, v1.bary, w_1_2,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
-                    Bool) noexcept {
-                  f_z_cos = bidir_bsdf_eval(surf_ctx, sd, pool, w_1_0, physical_radiance).f_cos;
-                });
-            result = sanitize_radiance(Le_over_pdf * f_z_cos * beta_C);
+            result = sanitize_radiance(Le_over_pdf * cache.f_cam_cos[1u] * beta_C);
             out_pdf_pos = !is_black(result);
           };
         }
         $elif(t_add == 1u) {
-          const auto qs = verts.read(base + len - 2u);
-          const auto cw = bidir_camera_sample_wi(cam, qs.p);
-          $if(cw.valid & (cw.dist > 1.0e-5f)) {
-            const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
-            const Float3 wi_to_cam = -cw.wi_from_cam;
-            Float3 f_y_cos = make_float3(0.0f);
-            bidir_with_surface_svm_at(
-                scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
-                    Bool) noexcept {
-                  f_y_cos = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance).f_cos;
-                });
-            const Float d2 = cw.dist * cw.dist;
-            result = sanitize_radiance(beta_L * f_y_cos * (cw.we_splat / d2));
+          $if(cache.t1_cw_ok) {
+            result = sanitize_radiance(beta_L * cache.f_y_cos_t1 * cache.t1_scale);
             out_pdf_pos = !is_black(result);
           };
         }
@@ -1447,33 +1335,7 @@ inline Float veach_mutate_manifold(
           const auto pt = verts.read(base + uC);
           const Float d2 = veach_dist2_between(qs, pt);
           $if(d2 > 1.0e-12f) {
-            const Float3 dir_L_C = veach_dir_between(qs, pt);
-            const Float3 dir_C_L = -dir_L_C;
-            const Float3 w_L_prev = veach_dir_between(qs, verts.read(base + uL - 1u));
-            const Float3 w_C_prev = veach_dir_between(pt, verts.read(base + uC + 1u));
-            Float3 f_L_cos = make_float3(0.0f);
-            Float3 f_C_cos = make_float3(0.0f);
-            bidir_with_surface_svm_at(
-                scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_L_prev,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
-                    Bool) noexcept {
-                  f_L_cos = bidir_bsdf_eval(surf_ctx, sd, pool, dir_L_C, adjoint_importance).f_cos;
-                });
-            bidir_with_surface_svm_at(
-                scene, surf_ctx, params, pt.p, pt.inst_id, pt.prim_id, pt.bary, w_C_prev,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
-                    Bool) noexcept {
-                  f_C_cos = bidir_bsdf_eval(surf_ctx, sd, pool, dir_C_L, physical_radiance).f_cos;
-                });
-            result = sanitize_radiance(beta_L * f_L_cos * f_C_cos * beta_C / d2);
+            result = sanitize_radiance(beta_L * cache.f_light_cos[uL] * cache.f_cam_cos[uC] * beta_C / d2);
             out_pdf_pos = !is_black(result);
           };
         };
@@ -1500,14 +1362,151 @@ inline Float veach_mutate_manifold(
   $if(len >= 2u) {
     const UInt num_splits = select(len, UInt{1u}, len == 2u);
     const Float p_split = 1.0f / cast<float>(num_splits);
+
+    // Precompute split-independent endpoint terms and per-vertex BSDF factors once.
+    VeachFullSplitCache cache{};
+    cache.v0_emissive = veach_has_flag(verts.read(base + 0u), kFlagEmissive);
+    const auto vcam = verts.read(base + len - 1u);
+    cache.cam_ok = bidir_camera_pdf_we_dir(cam, veach_dir_between(vcam, verts.read(base + len - 2u))) > 0.0f;
+
+    {
+      const auto v0 = verts.read(base + 0u);
+      const Float3 w0 = veach_dir_between(v0, verts.read(base + 1u));
+      cache.Le_s0 = bidir_eval_vertex_emission(
+          scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
+          veach_is_infinite(v0), veach_has_flag(v0, kFlagTwoSidedLight));
+
+      cache.beta_L_base = make_float3(1.0f);
+      cache.ok_l_base = true;
+      const auto lp = bidir_light_pdf_le(scene, light_meta, veach_to_bidir_light(v0), w0);
+      $if((lp.pdf_pos <= 1.0e-18f) | (lp.pdf_dir <= 1.0e-18f)) {
+        cache.ok_l_base = false;
+      }
+      $else {
+        $if(veach_is_infinite(v0)) {
+          const Float3 Le = bidir_eval_vertex_emission(
+              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
+              Bool{true}, Bool{false});
+          cache.beta_L_base = Le / (lp.pdf_pos * lp.pdf_dir);
+        }
+        $elif(veach_is_delta(v0)) {
+          const Float3 Le = bidir_eval_vertex_emission(
+              scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
+              Bool{false}, Bool{false});
+          cache.beta_L_base = Le / (lp.pdf_pos * lp.pdf_dir);
+        }
+        $else {
+          const Float cos0 = select(max(0.0f, dot(v0.ng, w0)), abs(dot(v0.ng, w0)),
+                                    veach_has_flag(v0, kFlagTwoSidedLight));
+          $if(cos0 <= 1.0e-8f) { cache.ok_l_base = false; }
+          $else {
+            const Float3 Le = bidir_eval_vertex_emission(
+                scene, light_meta, v0.prim_id, v0.light_dist_idx, v0.ng, w0,
+                Bool{false}, veach_has_flag(v0, kFlagTwoSidedLight));
+            cache.beta_L_base = Le * (cos0 / (lp.pdf_pos * lp.pdf_dir));
+          };
+        };
+        cache.beta_L_base = sanitize_radiance(cache.beta_L_base);
+        $if(is_black(cache.beta_L_base)) { cache.ok_l_base = false; };
+      };
+    }
+
+    // Camera-splat (t_add == 1) vertex BSDF factor: independent of the split index.
+    cache.t1_cw_ok = false;
+    cache.f_y_cos_t1 = make_float3(0.0f);
+    cache.t1_scale = 0.0f;
+    $if(len >= 3u) {
+      const auto qs = verts.read(base + len - 2u);
+      const auto cw = bidir_camera_sample_wi(cam, qs.p);
+      $if(cw.valid & (cw.dist > 1.0e-5f)) {
+        const Float3 w_light_q = veach_dir_between(qs, verts.read(base + len - 3u));
+        const Float3 wi_to_cam = -cw.wi_from_cam;
+        bidir_with_surface_svm_at(
+            scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
+            [&](cycles_svm::ShaderData &sd,
+                const cycles_svm::ClosurePool &pool,
+                const cycles_svm::TransformState &,
+                const cycles_svm::TriangleVertices &,
+                const cycles_svm::TriangleNormals &,
+                Bool) noexcept {
+              cache.f_y_cos_t1 = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance).f_cos;
+            });
+        const Float d2 = cw.dist * cw.dist;
+        cache.t1_scale = cw.we_splat / d2;
+        cache.t1_cw_ok = true;
+      };
+    };
+
+    // Interior vertices u = 1 .. len - 2: one camera-mode SVM evaluation (sd.wi = w_cam,
+    // physical_radiance) and one light-mode SVM evaluation (sd.wi = w_light, adjoint_importance).
+    // Both also provide the non-delta connection f_cos at u (f_cam_cos for u = s_add / v1,
+    // f_light_cos for u = s_add - 1), matching veach_eval_full_C_mid exactly.
+    UInt u = 1u;
+    $while(u < min(len - 1u, UInt{kVeachMaxVerts})) {
+      const auto vi = verts.read(base + u);
+      const Float3 w_cam = veach_dir_between(vi, verts.read(base + u + 1u));
+      const Float3 w_light = veach_dir_between(vi, verts.read(base + u - 1u));
+
+      cache.step_C_w[u] = make_float3(1.0f);
+      cache.step_C_ok[u] = 1u;
+      cache.f_cam_cos[u] = make_float3(0.0f);
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
+          [&](cycles_svm::ShaderData &sd,
+              const cycles_svm::ClosurePool &pool,
+              const cycles_svm::TransformState &,
+              const cycles_svm::TriangleVertices &,
+              const cycles_svm::TriangleNormals &,
+              Bool) noexcept {
+            $if(veach_is_delta(vi)) {
+              const auto sp = bidir_bsdf_eval_specular_existing(
+                  surf_ctx, sd, pool, w_light, physical_radiance);
+              $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { cache.step_C_ok[u] = 0u; }
+              $else { cache.step_C_w[u] = sp.weight; };
+            }
+            $else {
+              const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_light, physical_radiance);
+              cache.f_cam_cos[u] = ev.f_cos;
+              $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { cache.step_C_ok[u] = 0u; }
+              $else { cache.step_C_w[u] = ev.f_cos / ev.pdf_w; };
+            };
+          });
+
+      cache.step_L_w[u] = make_float3(1.0f);
+      cache.step_L_ok[u] = 1u;
+      cache.f_light_cos[u] = make_float3(0.0f);
+      bidir_with_surface_svm_at(
+          scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_light,
+          [&](cycles_svm::ShaderData &sd,
+              const cycles_svm::ClosurePool &pool,
+              const cycles_svm::TransformState &,
+              const cycles_svm::TriangleVertices &,
+              const cycles_svm::TriangleNormals &,
+              Bool) noexcept {
+            $if(veach_is_delta(vi)) {
+              const auto sp = bidir_bsdf_eval_specular_existing(
+                  surf_ctx, sd, pool, w_cam, adjoint_importance);
+              $if(!sp.valid | (sp.pdf_w <= 1.0e-12f)) { cache.step_L_ok[u] = 0u; }
+              $else { cache.step_L_w[u] = sp.weight; };
+            }
+            $else {
+              const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_cam, adjoint_importance);
+              cache.f_light_cos[u] = ev.f_cos;
+              $if((ev.pdf_w <= 1.0e-12f) | is_black(ev.f_cos)) { cache.step_L_ok[u] = 0u; }
+              $else { cache.step_L_w[u] = ev.f_cos / ev.pdf_w; };
+            };
+          });
+      u += 1u;
+    };
+
     Float inv_R_sum = 0.0f;
     UInt pos_count = 0u;
     UInt sp = 0u;
     $while(sp < len) {
       $if(veach_bidir_split_allowed_full(len, sp)) {
         Bool pdf_pos = false;
-        const Float3 C_s = veach_eval_full_C_mid(
-            scene, surf_ctx, light_meta, params, cam, verts, base, len, sp, pdf_pos);
+        const Float3 C_s = veach_eval_full_C_from_cache(
+            scene, light_meta, verts, base, len, sp, cache, pdf_pos);
         $if(pdf_pos) {
           const Float lum_s = luminance(C_s);
           $if((lum_s > 1.0e-30f) & !isnan(lum_s) & !isinf(lum_s)) {

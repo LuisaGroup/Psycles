@@ -17,13 +17,13 @@ struct RestirInitAuxKernels {
       bake_shader_em_k;
 
   std::optional<Shader1D<
-      Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
-      Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
-      Buffer<luisa::uint>, Buffer<float>, Buffer<luisa::uint>,
+        Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+        Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float2>,
+        Buffer<luisa::uint>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
       Buffer<RestirX2NeeGpu>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<float>, std::uint32_t, RenderKernelParameters, bidir::BidirCameraParams,
-      std::uint32_t, std::uint32_t>> init_cam_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> init_cam_k;
 
   std::optional<Shader1D<
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
@@ -41,7 +41,7 @@ struct RestirInitAuxKernels {
       Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<RestirGiGeomGpu>,
-      Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::float4>,
+      Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::float2>,
       Buffer<RestirRcMetaGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<float>, Buffer<RestirX2NeeGpu>,
       std::uint32_t, std::uint32_t>> init_finalize_k;
@@ -98,7 +98,7 @@ inline void restir_compile_init_aux_kernels(
                      BufferFloat4 di_fw,
                      BufferFloat4 di_em_fw,
                      BufferFloat4 gi_fw,
-                     BufferFloat4 m_pair,
+                     BufferFloat2 m_pair,
                      BufferUInt prim_fb,
                      BufferFloat gi_init_wsum,
                      BufferUInt gi_init_rng,
@@ -113,12 +113,14 @@ inline void restir_compile_init_aux_kernels(
                      Var<RenderKernelParameters> params,
                      Var<bidir::BidirCameraParams> cam,
                      UInt pixel_count,
-                     UInt pass_id) noexcept {
+                     UInt pass_id,
+                     UInt w_mul,
+                     UInt w_shift) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
-        const UInt px = pix % cam.window_w;
-        const UInt py = pix / cam.window_w;
+        const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+        const UInt px = pix - py * cam.window_w;
         const UInt seed = restir_path_seed(params.seed, pix, pass_id);
         Float2 u_sub = restir_r2_2d(params.seed, pix, pass_id, 0x13579bdfu);
         $if(has_filter != 0u) {
@@ -142,14 +144,14 @@ inline void restir_compile_init_aux_kernels(
         di_fw.write(pix, make_float4(0.0f));
         di_em_fw.write(pix, make_float4(0.0f));
         gi_fw.write(pix, make_float4(0.0f));
-        m_pair.write(pix, make_float4(0.0f));
+        m_pair.write(pix, make_float2(0.0f));
         prim_fb.write(pix, 0u);
         const UInt gi_rng = bidir::dsl_mix_seed(seed ^ 0x6a09e667u, pass_id + 13u);
         gi_init_wsum.write(pix, 0.0f);
         gi_init_rng.write(pix, gi_rng);
         rc_meta_valid.write(pix, 0u);
         Var<RestirX2NeeGpu> xn0{};
-        xn0.flags = 0u;
+        xn0.wo_flags = make_float4(0.0f);
         x2_nee.write(pix, xn0);
 
         active_out.write(pix, pix);
@@ -191,14 +193,14 @@ inline void restir_compile_init_aux_kernels(
       $while(tid < n) {
         const auto sr = rays.read(tid);
         Bool vis = true;
-        $if(sr.t_max > 0.0f) {
-          const auto ray = make_ray(sr.origin, sr.dir, 0.0f, sr.t_max);
+        $if(sr.origin_tmax.w > 0.0f) {
+          const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
           vis = restir_traverse_any_visible(
-              scene, ray, sr.skip_inst0, sr.skip_prim0, sr.skip_inst1, sr.skip_prim1);
+              scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
         };
         $if(vis) {
           const Float4 fw = fw_pl.read(tid);
-          const UInt pix = sr.pixel_idx;
+          const UInt pix = as<luisa::uint>(sr.dir_pix.w);
           $if(fw.w < 0.0f) {
             bidir::wf_atomic_add_rgb3(direct_emit, pix, fw.xyz());
           }
@@ -235,30 +237,29 @@ inline void restir_compile_init_aux_kernels(
       $while(tid < n) {
         const auto sr = rays.read(tid);
         Bool vis = true;
-        $if(sr.t_max > 0.0f) {
-          const auto ray = make_ray(sr.origin, sr.dir, 0.0f, sr.t_max);
+        $if(sr.origin_tmax.w > 0.0f) {
+          const auto ray = make_ray(sr.origin_tmax.xyz(), sr.dir_pix.xyz(), 0.0f, sr.origin_tmax.w);
           vis = restir_traverse_any_visible(
-              scene, ray, sr.skip_inst0, sr.skip_prim0, sr.skip_inst1, sr.skip_prim1);
+              scene, ray, sr.skip.x, sr.skip.y, sr.skip.z, sr.skip.w);
         };
         $if(vis) {
           const auto pl = payloads.read(tid);
-          const UInt mode = pl.mode_flags & 0xfu;
-          const UInt pix = sr.pixel_idx;
+          const UInt mode_flags = as<luisa::uint>(pl.L_tail_mode.w);
+          const UInt mode = mode_flags & 0xfu;
+          const UInt pix = as<luisa::uint>(sr.dir_pix.w);
           $if(mode == kInitNeeToGiSum) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0);
-            bidir::wf_atomic_add_rgb3(rc_sum_Ltail, pix, pl.L_tail0);
+            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0_pdf.xyz());
+            bidir::wf_atomic_add_rgb3(rc_sum_Ltail, pix, pl.L_tail_mode.xyz());
           }
           $elif(mode == kInitNeeToX2Nee) {
-            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0);
+            bidir::wf_atomic_add_rgb3(rc_sum_F, pix, pl.F0_pdf.xyz());
             Var<RestirX2NeeGpu> xn{};
-            xn.L_tail_nee = pl.L_tail0;
-            xn.pdf_nee = pl.pdf_or_w;
-            xn.wo_nee = pl.wo_or_p;
-            xn.flags = pl.mode_flags >> 4u;
+            xn.L_tail_pdf = make_float4(pl.L_tail_mode.xyz(), pl.F0_pdf.w);
+            xn.wo_flags = make_float4(pl.wo_seed.xyz(), as<float>(mode_flags >> 4u));
             x2_nee.write(pix, xn);
           }
           $elif(mode == kInitNeeToDirectEmit) {
-            bidir::wf_atomic_add_rgb3(direct_emit, pix, pl.F0);
+            bidir::wf_atomic_add_rgb3(direct_emit, pix, pl.F0_pdf.xyz());
           }
           $else {
             Float4 gfw = gi_fw.read(pix);
@@ -267,9 +268,9 @@ inline void restir_compile_init_aux_kernels(
             auto gg = gi_geom.read(pix);
             Bool won = false;
             restir_init_ris_update_soa(
-                gfw, wsum, grng, gg, pl.F0, make_float3(0.0f), make_float3(0.0f),
+                gfw, wsum, grng, gg, pl.F0_pdf.xyz(), make_float3(0.0f), make_float3(0.0f),
                 make_float3(0.0f), make_float3(0.0f), make_float2(0.0f), 0.0f,
-                kInvalidId, kInvalidId, pl.mode_flags >> 4u, pl.seed_or_meta, 0u, won);
+                kInvalidId, kInvalidId, mode_flags >> 4u, as<luisa::uint>(pl.wo_seed.w), 0u, won);
             gi_init_wsum.write(pix, wsum);
             gi_init_rng.write(pix, grng);
             $if(won) {
@@ -295,7 +296,7 @@ inline void restir_compile_init_aux_kernels(
                      BufferVar<RestirGiGeomGpu> gi_geom,
                      BufferFloat gi_init_wsum,
                      BufferUInt gi_init_rng,
-                     BufferFloat4 m_pair,
+                     BufferFloat2 m_pair,
                      BufferVar<RestirRcMetaGpu> rc_meta,
                      BufferUInt rc_meta_valid,
                      BufferFloat rc_sum_F,
@@ -342,26 +343,20 @@ inline void restir_compile_init_aux_kernels(
               const auto rm = rc_meta.read(pix);
               gfw = make_float4(sF, 0.0f);
               Var<RestirGiGeomGpu> gg{};
-              gg.rc_p = rm.rc_p;
-              gg.rc_pdf_pos = 0.0f;
-              gg.rc_ng = rm.rc_ng;
-              gg.rc_inst = rm.rc_inst;
-              gg.rc_wo = rm.rc_wo;
-              gg.rc_prim = rm.rc_prim;
-              gg.L_tail = sL;
-              gg.packed_meta = rm.packed_meta;
-              gg.rc_bary = rm.rc_bary;
-              gg.rc_flags = rm.rc_flags;
-              gg.replay_seed = rm.valid_seed;
+              gg.rc_p_pdf = make_float4(rm.rc_p_inst.xyz(), 0.0f);
+              gg.rc_ng_inst = make_float4(rm.rc_ng_prim.xyz(), rm.rc_p_inst.w);
+              gg.rc_wo_prim = make_float4(rm.rc_wo_meta.xyz(), rm.rc_ng_prim.w);
+              gg.L_tail_meta = make_float4(sL, rm.rc_wo_meta.w);
+              gg.bary_flags_seed = rm.bary_flags_seed;
               gi_geom.write(pix, gg);
             };
           };
         };
         $if(!rc_sum_won) {
           const auto xn = x2_nee.read(pix);
-          $if(xn.flags != 0u) {
+          $if(as<luisa::uint>(xn.wo_flags.w) != 0u) {
             Var<RestirX2NeeGpu> xn0{};
-            xn0.flags = 0u;
+            xn0.wo_flags = make_float4(0.0f);
             x2_nee.write(pix, xn0);
           };
         };

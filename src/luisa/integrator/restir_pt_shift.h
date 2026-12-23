@@ -205,22 +205,26 @@ inline void restir_eval_di_prefix_factor(
   ray_d = make_float3(0.0f, 0.0f, 1.0f);
   ray_tmax = 0.0f;
 
-  const Bool is_nee = (src_di.rc_flags & kRcFlagIsNee) != 0u;
-  const Bool is_inf = (src_di.rc_flags & kRcFlagIsInfinite) != 0u;
-  const Bool is_delta_l = (src_di.rc_flags & kRcFlagIsDeltaLight) != 0u;
-  const Bool two_sided = (src_di.rc_flags & kRcFlagTwoSided) != 0u;
+  const UInt rc_flags = src_di.flags_pad.x;
+  const Float3 rc_p = src_di.rc_p_pdf.xyz();
+  const Float rc_pdf_pos = src_di.rc_p_pdf.w;
+  const Float3 rc_ng = src_di.rc_ng_inst.xyz();
+  const Bool is_nee = (rc_flags & kRcFlagIsNee) != 0u;
+  const Bool is_inf = (rc_flags & kRcFlagIsInfinite) != 0u;
+  const Bool is_delta_l = (rc_flags & kRcFlagIsDeltaLight) != 0u;
+  const Bool two_sided = (rc_flags & kRcFlagTwoSided) != 0u;
   const Float3 pf = prim_beta_dst * f_rough;
 
   $if(!bidir::is_black(pf) & bidir::is_finite3(pf) & (pdf_rough > 0.0f)) {
     $if(is_inf) {
-      const Float3 dir_y = bidir::safe_normalize(src_di.rc_p);
+      const Float3 dir_y = bidir::safe_normalize(rc_p);
       Float mis_w = 1.0f;
       $if(!is_delta_l) {
         $if(is_nee) {
-          mis_w = src_di.rc_pdf_pos / max(src_di.rc_pdf_pos + pdf_rough, 1.0e-20f);
+          mis_w = rc_pdf_pos / max(rc_pdf_pos + pdf_rough, 1.0e-20f);
         }
-        $elif(src_di.rc_pdf_pos > 0.0f) {
-          mis_w = pdf_rough / max(pdf_rough + src_di.rc_pdf_pos, 1.0e-20f);
+        $elif(rc_pdf_pos > 0.0f) {
+          mis_w = pdf_rough / max(pdf_rough + rc_pdf_pos, 1.0e-20f);
         };
       };
       const Float3 av = bidir::sanitize_radiance(pf * mis_w);
@@ -233,7 +237,7 @@ inline void restir_eval_di_prefix_factor(
       };
     }
     $else {
-      const Float3 d_vec = src_di.rc_p - y_p;
+      const Float3 d_vec = rc_p - y_p;
       const Float d2 = dot(d_vec, d_vec);
       $if(d2 > 1.0e-8f) {
         const Float dist = sqrt(d2);
@@ -244,15 +248,15 @@ inline void restir_eval_di_prefix_factor(
             valid = true;
             A_val = av;
             restir_make_segment_ray(
-                y_p, y_ng, src_di.rc_p, make_float3(0.0f), Bool{false},
+                y_p, y_ng, rc_p, make_float3(0.0f), Bool{false},
                 ray_o, ray_d, ray_tmax);
           };
         }
         $else {
-          const Float raw_cos = dot(src_di.rc_ng, -dir_y);
+          const Float raw_cos = dot(rc_ng, -dir_y);
           const Float cos_ly = select(max(raw_cos, 0.0f), abs(raw_cos), two_sided);
           $if(cos_ly > kRestirCosMin) {
-            const Float lp_w = src_di.rc_pdf_pos * d2 / cos_ly;
+            const Float lp_w = rc_pdf_pos * d2 / cos_ly;
             Float mis_w = 1.0f;
             $if(is_nee) {
               mis_w = lp_w / max(lp_w + pdf_rough, 1.0e-20f);
@@ -265,7 +269,7 @@ inline void restir_eval_di_prefix_factor(
               valid = true;
               A_val = av;
               restir_make_segment_ray(
-                  y_p, y_ng, src_di.rc_p, src_di.rc_ng, Bool{true},
+                  y_p, y_ng, rc_p, rc_ng, Bool{true},
                   ray_o, ray_d, ray_tmax);
             };
           };
@@ -278,9 +282,10 @@ inline void restir_eval_di_prefix_factor(
 [[nodiscard]] inline Float3 restir_di_target_dir(
     Float3 y_p,
     const Var<RestirDiGeomGpu> &src_di) noexcept {
-  const Bool is_inf = (src_di.rc_flags & kRcFlagIsInfinite) != 0u;
-  return select(bidir::safe_normalize(src_di.rc_p - y_p),
-                bidir::safe_normalize(src_di.rc_p),
+  const Bool is_inf = (src_di.flags_pad.x & kRcFlagIsInfinite) != 0u;
+  const Float3 rc_p = src_di.rc_p_pdf.xyz();
+  return select(bidir::safe_normalize(rc_p - y_p),
+                bidir::safe_normalize(rc_p),
                 is_inf);
 }
 
@@ -304,20 +309,24 @@ inline void restir_eval_rc_prefix_factor(
   ray_d = make_float3(0.0f, 0.0f, 1.0f);
   ray_tmax = 0.0f;
 
-  const UInt rc_type = restir_meta_type(src_res.packed_meta);
+  const UInt rc_type = restir_meta_type(as<luisa::uint>(src_res.L_tail_meta.w));
+  const UInt rc_flags = as<luisa::uint>(src_res.bary_flags_seed.z);
+  const Float3 rc_p = src_res.rc_p_pdf.xyz();
+  const Float rc_pdf_pos = src_res.rc_p_pdf.w;
+  const Float3 rc_ng = src_res.rc_ng_inst.xyz();
   const Bool is_light = (rc_type == kRcDirectLight) | (rc_type == kRcDelayedLight);
-  const Bool is_inf = (src_res.rc_flags & kRcFlagIsInfinite) != 0u;
-  const Bool is_delta_l = (src_res.rc_flags & kRcFlagIsDeltaLight) != 0u;
-  const Bool is_nee = (src_res.rc_flags & kRcFlagIsNee) != 0u;
-  const Bool two_sided = (src_res.rc_flags & kRcFlagTwoSided) != 0u;
+  const Bool is_inf = (rc_flags & kRcFlagIsInfinite) != 0u;
+  const Bool is_delta_l = (rc_flags & kRcFlagIsDeltaLight) != 0u;
+  const Bool is_nee = (rc_flags & kRcFlagIsNee) != 0u;
+  const Bool two_sided = (rc_flags & kRcFlagTwoSided) != 0u;
   const Float3 pf = prim_beta_dst * f_rough;
 
   $if(!bidir::is_black(pf) & bidir::is_finite3(pf) & (pdf_rough > 0.0f)) {
     $if(is_light & is_inf) {
-      const Float3 dir_y = bidir::safe_normalize(src_res.rc_p);
+      const Float3 dir_y = bidir::safe_normalize(rc_p);
       Float mis_w = 1.0f;
       $if(!is_delta_l) {
-        const Float lp = src_res.rc_pdf_pos;
+        const Float lp = rc_pdf_pos;
         $if(is_nee) {
           mis_w = lp / max(lp + pdf_rough, 1.0e-20f);
         }
@@ -335,7 +344,7 @@ inline void restir_eval_rc_prefix_factor(
       };
     }
     $else {
-      const Float3 d_vec = src_res.rc_p - y_p;
+      const Float3 d_vec = rc_p - y_p;
       const Float d2 = dot(d_vec, d_vec);
       $if(d2 >= d_min * d_min) {
         const Float dist = sqrt(max(d2, 1.0e-20f));
@@ -347,15 +356,15 @@ inline void restir_eval_rc_prefix_factor(
               valid = true;
               A_val = av;
               restir_make_segment_ray(
-                  y_p, y_ng, src_res.rc_p, make_float3(0.0f), Bool{false},
+                  y_p, y_ng, rc_p, make_float3(0.0f), Bool{false},
                   ray_o, ray_d, ray_tmax);
             };
           }
           $else {
-            const Float raw_cos = dot(src_res.rc_ng, -dir_y);
+            const Float raw_cos = dot(rc_ng, -dir_y);
             const Float cos_ly = select(max(raw_cos, 0.0f), abs(raw_cos), two_sided);
             $if(cos_ly > kRestirCosMin) {
-              const Float lp_w = src_res.rc_pdf_pos * d2 / cos_ly;
+              const Float lp_w = rc_pdf_pos * d2 / cos_ly;
               Float mis_w = 1.0f;
               $if(is_nee) {
                 mis_w = lp_w / max(lp_w + pdf_rough, 1.0e-20f);
@@ -368,15 +377,15 @@ inline void restir_eval_rc_prefix_factor(
                 valid = true;
                 A_val = av;
                 restir_make_segment_ray(
-                    y_p, y_ng, src_res.rc_p, src_res.rc_ng, Bool{true},
+                    y_p, y_ng, rc_p, rc_ng, Bool{true},
                     ray_o, ray_d, ray_tmax);
               };
             };
           };
         }
         $else {
-          const Bool is_lamb = (src_res.rc_flags & kRcFlagX2Lambert) != 0u;
-          const Float raw_cos = dot(src_res.rc_ng, -dir_y);
+          const Bool is_lamb = (rc_flags & kRcFlagX2Lambert) != 0u;
+          const Float raw_cos = dot(rc_ng, -dir_y);
           const Float cos_ky = select(abs(raw_cos), max(raw_cos, 0.0f), is_lamb);
           $if(cos_ky > kRestirCosMin) {
             const Float3 av = bidir::sanitize_radiance(pf * (cos_ky / d2));
@@ -384,7 +393,7 @@ inline void restir_eval_rc_prefix_factor(
               valid = true;
               A_val = av;
               restir_make_segment_ray(
-                  y_p, y_ng, src_res.rc_p, src_res.rc_ng, Bool{true},
+                  y_p, y_ng, rc_p, rc_ng, Bool{true},
                   ray_o, ray_d, ray_tmax);
             };
           };
@@ -397,11 +406,12 @@ inline void restir_eval_rc_prefix_factor(
 [[nodiscard]] inline Float3 restir_rc_target_dir(
     Float3 y_p,
     const Var<RestirGiGeomGpu> &src_res) noexcept {
-  const UInt rc_type = restir_meta_type(src_res.packed_meta);
+  const UInt rc_type = restir_meta_type(as<luisa::uint>(src_res.L_tail_meta.w));
   const Bool is_light = (rc_type == kRcDirectLight) | (rc_type == kRcDelayedLight);
-  const Bool is_inf = (src_res.rc_flags & kRcFlagIsInfinite) != 0u;
-  return select(bidir::safe_normalize(src_res.rc_p - y_p),
-                bidir::safe_normalize(src_res.rc_p),
+  const Bool is_inf = (as<luisa::uint>(src_res.bary_flags_seed.z) & kRcFlagIsInfinite) != 0u;
+  const Float3 rc_p = src_res.rc_p_pdf.xyz();
+  return select(bidir::safe_normalize(rc_p - y_p),
+                bidir::safe_normalize(rc_p),
                 is_light & is_inf);
 }
 
@@ -432,17 +442,11 @@ inline void restir_init_ris_update_soa(
     $if(u * w_sum < w) {
       won = true;
       gi_fw = make_float4(clean_F, gi_fw.w);
-      geom.L_tail = bidir::sanitize_radiance(cand_L_tail);
-      geom.rc_p = cand_rc_p;
-      geom.rc_ng = cand_rc_ng;
-      geom.rc_wo = cand_rc_wo;
-      geom.rc_bary = cand_rc_bary;
-      geom.rc_pdf_pos = cand_rc_pdf_pos;
-      geom.rc_inst = cand_rc_inst;
-      geom.rc_prim = cand_rc_prim;
-      geom.rc_flags = cand_rc_flags;
-      geom.packed_meta = cand_packed_meta;
-      geom.replay_seed = replay_seed;
+      geom.L_tail_meta = make_float4(bidir::sanitize_radiance(cand_L_tail), as<float>(cand_packed_meta));
+      geom.rc_p_pdf = make_float4(cand_rc_p, cand_rc_pdf_pos);
+      geom.rc_ng_inst = make_float4(cand_rc_ng, as<float>(cand_rc_inst));
+      geom.rc_wo_prim = make_float4(cand_rc_wo, as<float>(cand_rc_prim));
+      geom.bary_flags_seed = make_float4(cand_rc_bary, as<float>(cand_rc_flags), as<float>(replay_seed));
     };
   };
 }

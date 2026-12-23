@@ -59,6 +59,30 @@ namespace {
     return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
 }
 
+[[nodiscard]] const std::array<float, 65536u> &srgb_16_lut() noexcept {
+    static const auto lut = [] {
+        std::array<float, 65536u> values{};
+        for (std::size_t i = 0u; i != values.size(); ++i) {
+            values[i] = decode_srgb_texel(static_cast<float>(i) / 65535.f);
+        }
+        return values;
+    }();
+    return lut;
+}
+
+// Exact LUT fast path for values originating from 16-bit UNORM texels. The
+// equality guard keeps arbitrary HDR/float sRGB values completely unquantized.
+[[nodiscard]] float decode_srgb_16_or_float(
+    float v, const std::array<float, 65536u> &lut) noexcept {
+    if (v >= 0.f && v <= 1.f) {
+        const auto k = static_cast<std::uint32_t>(v * 65535.f + 0.5f);
+        if (k < 65536u && v == static_cast<float>(k) / 65535.f) {
+            return lut[k];
+        }
+    }
+    return decode_srgb_texel(v);
+}
+
 template<typename Pixel, typename Accum, typename ReduceFn, typename LoadFn = std::nullptr_t>
 void downscale_rgba_box(
     const Pixel *src,
@@ -729,9 +753,15 @@ void apply_scene_image_alpha(
         // Only byte textures use an sRGB sampling view. Keep higher bit
         // depths in float and linearize once before generating any mips.
         if (color_space == contract::ImageColorSpace::srgb_linear_filter) {
-            for (std::size_t c = 0; c != 3u; ++c) {
-                auto &v = image.float_pixels[offset + c];
-                v = decode_srgb_texel(v);
+            const auto &lut = srgb_16_lut();
+            auto *rgb = image.float_pixels.data() + offset;
+            if (rgb[0] == rgb[1] && rgb[0] == rgb[2]) {
+                const auto decoded = decode_srgb_16_or_float(rgb[0], lut);
+                rgb[0] = rgb[1] = rgb[2] = decoded;
+            } else {
+                rgb[0] = decode_srgb_16_or_float(rgb[0], lut);
+                rgb[1] = decode_srgb_16_or_float(rgb[1], lut);
+                rgb[2] = decode_srgb_16_or_float(rgb[2], lut);
             }
         }
         // AP1 / D60 to linear Rec.709 / D65, Bradford adapted. Do this

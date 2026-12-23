@@ -76,9 +76,10 @@ template<class Ops>
             const F ax=px*scale,ay=py*scale,az=pz*scale;
             const F center=noise(ops,ax,ay,az);
             constexpr float delta=.01f;
-            const F gx=(noise(ops,ax+delta,ay,az)-center)/delta;
-            const F gy=(noise(ops,ax,ay+delta,az)-center)/delta;
-            const F gz=(noise(ops,ax,ay,az+delta)-center)/delta;
+            constexpr float inv_delta=1.f/delta;
+            const F gx=(noise(ops,ax+delta,ay,az)-center)*inv_delta;
+            const F gy=(noise(ops,ax,ay+delta,az)-center)*inv_delta;
+            const F gz=(noise(ops,ax,ay,az+delta)-center)*inv_delta;
             px+=gain*gx;
             py+=gain*gy;
             pz+=gain*gz;

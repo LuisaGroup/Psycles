@@ -26,7 +26,9 @@ struct RestirReuseKernels {
       std::uint32_t,         // h
       RestirSpatialOffsetsGpu,
       float,
-      float>> spatial_prep_nonlamb_k;
+      float,
+      std::uint32_t,         // w_mul
+      std::uint32_t>> spatial_prep_nonlamb_k;
 
   // Ultra-fast coalesced SoA float4 Pairwise MIS resample for BOTH DI and GI!
   std::optional<Shader1D<
@@ -36,7 +38,7 @@ struct RestirReuseKernels {
       Buffer<luisa::float4>, // gi_fw_in
       Buffer<RestirGiGeomGpu>,
       Buffer<RestirX2NeeGpu>,
-      Buffer<luisa::float4>, // m_pair_in
+      Buffer<luisa::float2>, // m_pair_in
       Buffer<luisa::uint>,   // prim_fb
       Buffer<luisa::float4>, // shift_di
       Buffer<luisa::float4>, // shift_gi
@@ -45,12 +47,14 @@ struct RestirReuseKernels {
       Buffer<luisa::float4>, // gi_fw_out
       Buffer<RestirGiGeomGpu>,
       Buffer<RestirX2NeeGpu>,
-      Buffer<luisa::float4>, // m_pair_out
+      Buffer<luisa::float2>, // m_pair_out
       std::uint32_t,
       std::uint32_t,
       RestirSpatialOffsetsGpu,
       float,
       std::uint32_t,
+      std::uint32_t,
+      std::uint32_t,         // w_mul
       std::uint32_t>> spatial_resample_k;
 
   std::optional<Shader1D<
@@ -92,8 +96,8 @@ struct RestirReuseKernels {
       Buffer<RestirGiGeomGpu>,
       Buffer<RestirX2NeeGpu>,
       Buffer<RestirX2NeeGpu>,
-      Buffer<luisa::float4>, // m_pair_cur
-      Buffer<luisa::float4>, // m_pair_prev
+      Buffer<luisa::float2>, // m_pair_cur
+      Buffer<luisa::float2>, // m_pair_prev
       Buffer<luisa::uint>,   // prim_fb_cur
       Buffer<luisa::uint>,   // prim_fb_prev
       Buffer<luisa::float4>, // shift_di
@@ -103,7 +107,7 @@ struct RestirReuseKernels {
       Buffer<luisa::float4>, // gi_fw_out
       Buffer<RestirGiGeomGpu>,
       Buffer<RestirX2NeeGpu>,
-      Buffer<luisa::float4>, // m_pair_out
+      Buffer<luisa::float2>, // m_pair_out
       std::uint32_t,
       float,
       std::uint32_t>> temporal_merge_k;
@@ -151,17 +155,13 @@ inline void restir_compile_reuse_kernels(
         const UInt vslot = counters.atomic(0u).fetch_add(1u);
         $if(vslot < vis_cap) {
           Var<RestirRcVisItemGpu> vi{};
-          vi.origin = ro;
-          vi.t_max = rtmax;
-          vi.dir = rd;
-          vi.skip_inst0 = y_inst;
-          vi.skip_prim0 = y_prim;
-          vi.skip_inst1 = sdi.rc_inst;
-          vi.skip_prim1 = sdi.rc_prim;
-          vi.A_val = A_val;
-          vi.dst_slot = dst_slot;
-          vi.src_pix = src_pix;
-          vi.needs_x2_svm = kVisModeDiDirect;
+          vi.origin_tmax = make_float4(ro, rtmax);
+          vi.dir_skip_inst0 = make_float4(rd, as<float>(y_inst));
+          vi.A_val_skip_prim0 = make_float4(A_val, as<float>(y_prim));
+          vi.meta = make_uint4(as<luisa::uint>(sdi.rc_ng_inst.w),
+                               as<luisa::uint>(sdi.L_tail_prim.w),
+                               dst_slot,
+                               restir_vis_pack_src_mode(src_pix, kVisModeDiDirect));
           rc_vis_items.write(vslot, vi);
         };
       };
@@ -169,7 +169,7 @@ inline void restir_compile_reuse_kernels(
 
     $if(restir_target_pdf(sgi_fw.xyz()) > 0.0f) {
       const auto sgi = gi_geom.read(src_pix);
-      const UInt rc_type = restir_meta_type(sgi.packed_meta);
+      const UInt rc_type = restir_meta_type(as<luisa::uint>(sgi.L_tail_meta.w));
       const Bool is_direct_rc = (rc_type == kRcDirectLight) | (rc_type == kRcDirectSurface);
       $if(is_direct_rc) {
         const Float3 dir_y = restir_rc_target_dir(y_p, sgi);
@@ -186,19 +186,16 @@ inline void restir_compile_reuse_kernels(
           const UInt vslot = counters.atomic(0u).fetch_add(1u);
           $if(vslot < vis_cap) {
             Var<RestirRcVisItemGpu> vi{};
-            vi.origin = ro;
-            vi.t_max = rtmax;
-            vi.dir = rd;
-            vi.skip_inst0 = y_inst;
-            vi.skip_prim0 = y_prim;
-            vi.skip_inst1 = sgi.rc_inst;
-            vi.skip_prim1 = sgi.rc_prim;
-            vi.A_val = A_val;
-            vi.dst_slot = dst_slot;
-            vi.src_pix = src_pix;
-            const Bool is_lamb_x2 = (sgi.rc_flags & kRcFlagX2Lambert) != 0u;
-            vi.needs_x2_svm = select(kVisModeGiDirect, kVisModeGiX2Svm,
-                                     (rc_type == kRcDirectSurface) & !is_lamb_x2);
+            vi.origin_tmax = make_float4(ro, rtmax);
+            vi.dir_skip_inst0 = make_float4(rd, as<float>(y_inst));
+            vi.A_val_skip_prim0 = make_float4(A_val, as<float>(y_prim));
+            const Bool is_lamb_x2 = (as<luisa::uint>(sgi.bary_flags_seed.z) & kRcFlagX2Lambert) != 0u;
+            const UInt vis_mode = select(kVisModeGiDirect, kVisModeGiX2Svm,
+                                         (rc_type == kRcDirectSurface) & !is_lamb_x2);
+            vi.meta = make_uint4(as<luisa::uint>(sgi.rc_ng_inst.w),
+                                 as<luisa::uint>(sgi.rc_wo_prim.w),
+                                 dst_slot,
+                                 restir_vis_pack_src_mode(src_pix, vis_mode));
             rc_vis_items.write(vslot, vi);
           };
         };
@@ -228,15 +225,17 @@ inline void restir_compile_reuse_kernels(
                      UInt h,
                      Var<RestirSpatialOffsetsGpu> off,
                      Float tau_r,
-                     Float d_min) noexcept {
+                     Float d_min,
+                     UInt w_mul,
+                     UInt w_shift) noexcept {
       set_block_size(block_sz);
       const UInt pixel_count = w * h;
       const UInt n = min(counters.read(2u), pixel_count);
       UInt tid = dispatch_x();
       $while(tid < n) {
         const UInt pix = nonlamb_queue.read(tid);
-        const UInt px = pix % w;
-        const UInt py = pix / w;
+        const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+        const UInt px = pix - py * w;
         const Float4 ng_d_dst = prim_ng_depth.read(pix);
         const UInt fb_dst = prim_fb.read(pix);
 
@@ -311,7 +310,7 @@ inline void restir_compile_reuse_kernels(
                      BufferFloat4 gi_fw_in,
                      BufferVar<RestirGiGeomGpu> gi_geom_in,
                      BufferVar<RestirX2NeeGpu> x2_nee_in,
-                     BufferFloat4 m_pair_in,
+                     BufferFloat2 m_pair_in,
                      BufferUInt prim_fb,
                      BufferFloat4 shift_di,
                      BufferFloat4 shift_gi,
@@ -320,18 +319,20 @@ inline void restir_compile_reuse_kernels(
                      BufferFloat4 gi_fw_out,
                      BufferVar<RestirGiGeomGpu> gi_geom_out,
                      BufferVar<RestirX2NeeGpu> x2_nee_out,
-                     BufferFloat4 m_pair_out,
+                     BufferFloat2 m_pair_out,
                      UInt w,
                      UInt h,
                      Var<RestirSpatialOffsetsGpu> off,
                      Float m_cap,
                      UInt round_seed,
-                     UInt copy_geom) noexcept {
+                     UInt copy_geom,
+                     UInt w_mul,
+                     UInt w_shift) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       const UInt pixel_count = w * h;
       $if(pix < pixel_count) {
-        const Float4 mp_q = m_pair_in.read(pix);
+        const Float2 mp_q = m_pair_in.read(pix);
         const UInt fb_q = prim_fb.read(pix);
         const UInt fl_q = restir_prim_flags(fb_q);
         const Float4 di_q = di_fw_in.read(pix);
@@ -343,8 +344,8 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, mp_q);
         }
         $else {
-          const UInt px = pix % w;
-          const UInt py = pix / w;
+          const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+          const UInt px = pix - py * w;
           const Float4 ng_d_q = prim_ng_depth.read(pix);
           UInt rng = bidir::dsl_mix_seed(round_seed ^ (pix * 0x9e3779b9u + 7u), 19u);
 
@@ -360,7 +361,7 @@ inline void restir_compile_reuse_kernels(
             $if(in_b) {
               const UInt fb_i = prim_fb.read(nbr);
               $if(restir_primary_similar_soa(ng_d_q, fb_q, prim_ng_depth.read(nbr), fb_i)) {
-                const Float4 mp_i = m_pair_in.read(nbr);
+                const Float2 mp_i = m_pair_in.read(nbr);
                 sim_mask |= (1u << ki);
                 c_nbr_di += max(mp_i.x, 0.0f);
                 c_nbr_gi += max(mp_i.y, 0.0f);
@@ -405,7 +406,7 @@ inline void restir_compile_reuse_kernels(
                 Bool in_b = false;
                 UInt nbr = 0u;
                 restir_xor_pair_pixel(px, py, w, h, off, ki, in_b, nbr);
-                const Float4 mp_i = m_pair_in.read(nbr);
+                const Float2 mp_i = m_pair_in.read(nbr);
 
                 $if(do_di & (mp_i.x > 0.0f)) {
                   const Float beta_i = mp_i.x * inv_di;
@@ -499,7 +500,7 @@ inline void restir_compile_reuse_kernels(
 
           di_fw_out.write(pix, out_di_fw);
           gi_fw_out.write(pix, out_gi_fw);
-          m_pair_out.write(pix, make_float4(out_di_m, out_gi_m, mp_q.z, 0.0f));
+          m_pair_out.write(pix, make_float2(out_di_m, out_gi_m));
           // Copy cold geometry ONLY when another spatial/temporal round follows!
           $if(copy_geom != 0u) {
             $if(restir_target_pdf(out_di_fw.xyz()) > 0.0f) {
@@ -621,8 +622,8 @@ inline void restir_compile_reuse_kernels(
                      BufferVar<RestirGiGeomGpu> gi_geom_prev,
                      BufferVar<RestirX2NeeGpu> x2_cur,
                      BufferVar<RestirX2NeeGpu> x2_prev,
-                     BufferFloat4 m_pair_cur,
-                     BufferFloat4 m_pair_prev,
+                     BufferFloat2 m_pair_cur,
+                     BufferFloat2 m_pair_prev,
                      BufferUInt prim_fb_cur,
                      BufferUInt prim_fb_prev,
                      BufferFloat4 shift_di,
@@ -632,29 +633,28 @@ inline void restir_compile_reuse_kernels(
                      BufferFloat4 gi_fw_out,
                      BufferVar<RestirGiGeomGpu> gi_geom_out,
                      BufferVar<RestirX2NeeGpu> x2_out,
-                     BufferFloat4 m_pair_out,
+                     BufferFloat2 m_pair_out,
                      UInt pixel_count,
                      Float temp_m_cap,
                      UInt t_seed) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
-        const Float4 mp_q = m_pair_cur.read(pix);
-        const Float4 mp_p = m_pair_prev.read(pix);
+        const Float2 mp_q = m_pair_cur.read(pix);
+        const Float2 mp_p = m_pair_prev.read(pix);
         const UInt fb_q = prim_fb_cur.read(pix);
         const UInt fb_p = prim_fb_prev.read(pix);
         const Bool sim = restir_primary_similar_soa(
             prim_ng_depth_cur.read(pix), fb_q, prim_ng_depth_prev.read(pix), fb_p);
         const Float4 dq = di_fw_cur.read(pix);
-        const Float4 dp = di_fw_prev.read(pix);
         const Float4 gq = gi_fw_cur.read(pix);
-        const Float4 gp = gi_fw_prev.read(pix);
         UInt rng = bidir::dsl_mix_seed(t_seed ^ (pix * 0x9e3779b9u + 3u), 29u);
 
         Float out_di_m = mp_q.x;
         Float4 out_di_fw = dq;
         Bool di_picked_prev = false;
         $if(sim & (mp_p.x > 0.0f) & ((restir_prim_flags(fb_q) & kPrimHasRough) != 0u)) {
+          const Float4 dp = di_fw_prev.read(pix);
           const Float c_q = max(mp_q.x, 1.0f);
           const Float c_p = min(mp_p.x, temp_m_cap);
           const Float lam = c_p / c_q;
@@ -686,6 +686,7 @@ inline void restir_compile_reuse_kernels(
         Float4 out_gi_fw = gq;
         Bool gi_picked_prev = false;
         $if(sim & (mp_p.y > 0.0f)) {
+          const Float4 gp = gi_fw_prev.read(pix);
           const Float c_q = max(mp_q.y, 1.0f);
           const Float c_p = min(mp_p.y, temp_m_cap);
           const Float lam = c_p / c_q;
@@ -715,7 +716,7 @@ inline void restir_compile_reuse_kernels(
 
         di_fw_out.write(pix, out_di_fw);
         gi_fw_out.write(pix, out_gi_fw);
-        m_pair_out.write(pix, make_float4(out_di_m, out_gi_m, mp_q.z, 0.0f));
+        m_pair_out.write(pix, make_float2(out_di_m, out_gi_m));
         $if(di_picked_prev) {
           di_geom_out.write(pix, di_geom_prev.read(pix));
         }
