@@ -833,6 +833,47 @@ void measured() {
     expect(rejected,"truncated measured BRDF must fail");
 }
 
+// A window turns constant optical radiance into one environment texel.
+// Check the actual lowered background and mask inputs, before transport.
+void portal_photometry() {
+    Scratch tmp;
+    const auto luminance = [&](const std::string &parameters, bool portal) {
+        const auto file=tmp.write("emitter.pbrt",std::string{"WorldBegin\nLightSource \"infinite\" "}+
+            parameters+(portal?" \"point3 portal\" [-5 -5 0 -5 5 0 5 5 0 5 -5 0]":"")+
+            "\nShape \"trianglemesh\" \"point3 P\" [3 5 2 4 5 2 4 6 2] \"integer indices\" [0 1 2]\n");
+        PbrtSceneSession session;
+        expect_success(session.load_pbrt_file(file));
+        const auto &s=session.snapshot();
+        expect(s.world_shader.has_value(),"missing environment");
+        std::optional<Vec3f> color;
+        std::optional<float> strength;
+        for (const auto &node:s.materials.at(*s.world_shader).shader.nodes()) {
+            if (portal && node.type=="psycles.color.mix") {
+                color=std::get<Vec3f>(node.inputs.at("A").value.value().value);
+            }
+            if (node.type=="psycles.closure.background") {
+                strength=std::get<float>(node.inputs.at("Strength").value.value().value);
+                if (!portal) { color=std::get<Vec3f>(node.inputs.at("Color").value.value().value); }
+            }
+        }
+        expect(color && strength,"missing portal input or light strength");
+        return *strength*(.2126736939f*color->x+.7151507735f*color->y+.0721748322f*color->z);
+    };
+    // PBRT-v4 b606ad99, central rays at 512 spp. The blackbody values
+    // also follow from the 1 nm CIE integral of peak-normalized Planck radiance.
+    const std::string day=R"("blackbody L" 6500 "float scale" 7.5)";
+    expect(std::abs(luminance(day,false)-7.5f)<.004f,"uniform light normalized by photometric power");
+    expect(std::abs(luminance(day,true)-6.6442f)<.003f,"portal must preserve blackbody radiance");
+    expect(std::abs(luminance(R"("blackbody L" 3000)",true)-.41602f)<.0005f,"warm portal radiance");
+    const std::string spd=R"("spectrum L" [360 .25 830 .25])";
+    expect(std::abs(luminance(spd,true)-.25f)<.0001f &&
+           std::abs(luminance(spd,false)-1.f)<.001f,"sampled power is independent of chromaticity");
+    expect(std::abs(luminance(R"("rgb L" [.4 .4 .4])",true)-.4f)<.0001f,"preserve neutral RGB power");
+    const std::string lux=R"("blackbody L" 6500 "float illuminance" 25)";
+    expect(std::abs(luminance(lux,true)-3.97887f)<.001f &&
+           std::abs(luminance(lux,false)-7.95775f)<.004f,"single-texel hemisphere quadrature");
+}
+
 void portals(const fs::path &entry) {
     using psycles::sampling::environment_portal_visible;
     const Vec3f o{.1f,.2f,-2.f};
@@ -885,6 +926,7 @@ int main(int argc,char **argv) try {
     reflectance();
     measured();
     portals(fs::absolute(argv[1]).parent_path().parent_path()/"portals.pbrt");
+    portal_photometry();
     direction();
     std::cout<<"native PBRT-v4 contract checks passed\n";
     return 0;

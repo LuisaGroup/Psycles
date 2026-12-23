@@ -53,7 +53,9 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
     const auto lux=p.number("illuminance",-1.f);
     if (!file.empty() && L) { job.fail("an infinite light may not have both L and filename"); }
     auto &g=graph.g;
-    Signal radiance = L ? job.color(*L,true) : gray(1.f);
+    const auto *portal=p.get("portal");
+    const Vec3f constant = !L ? gray(1.f) : (portal ? job.portal_texel(*L) : job.color(*L,true));
+    Signal radiance = constant;
     std::optional<io::LinearLightSpace> source_space;
     if (!file.empty()) {
         const auto image=job.image(file,ImageColorSpace::linear);
@@ -77,8 +79,17 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
         radiance={env,"Color"};
         job.scene.world_sample_map_resolution = desc.width;
         job.scene.world_equal_area_frame = e.transform.start;
+    } else if (portal) {
+        if (lux>0.f) {
+            // The same upper-hemisphere quadrature as map_illuminance.
+            // A 1x1 equal-area image has its sole sample at the pole.
+            const auto y=dot(constant,Vec3f{.2126736939f,.7151507735f,.07217483222f});
+            if (!(y>0.f)) { job.fail("portal illuminance normalization divides by zero"); }
+            scale*=lux/(2.f*pi*y);
+        }
+        radiance=Vec3f{std::max(0.f,constant.x),std::max(0.f,constant.y),std::max(0.f,constant.z)};
     } else if (lux>0.f) { scale*=lux/pi; }
-    if (const auto *portal=p.get("portal")) {
+    if (portal) {
         if (portal->nums.size()!=12u) { job.fail("expected four vertices for a light portal"); }
         const auto v=[&](unsigned i) {
             return Vec3f{portal->nums[i*3],portal->nums[i*3+1],portal->nums[i*3+2]};

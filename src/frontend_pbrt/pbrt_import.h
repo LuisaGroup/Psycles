@@ -212,6 +212,7 @@ struct Import {
     std::set<std::string, std::less<>> emissive_media;
     [[nodiscard]] float dispersion(const Value &v);
     [[nodiscard]] Vec3f color(const Value &v, bool illuminant = false);
+    [[nodiscard]] Vec3f portal_texel(const Value &v);
     [[nodiscard]] Vec3f rgb(Vec3f c, std::string_view space);
     [[nodiscard]] ImageId image(const std::string &file, ImageColorSpace encoding);
 };

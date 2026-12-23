@@ -105,6 +105,57 @@ float Import::dispersion(const Value &v) {
     return spread > 0.f && nd>1.f ? (nd-1.f)/spread : 0.f;
 }
 
+// An infinite light with a portal uses an image even when L is constant.
+// Convert its original spectrum to a single texel. Normalizing to unit Y
+// here would discard the spectrum's power before image-light scaling.
+Vec3f Import::portal_texel(const Value &v) {
+    const auto integrate=[](const auto &sample) {
+        static_assert(std::size(spectrum_rgb_weights)==471);
+        double r=0.,g=0.,b=0.;
+        for (int nm=360;nm<=830;++nm) {
+            const auto w=spectrum_rgb_weights[nm-360];
+            const double power=sample(nm);
+            r+=w.x*power; g+=w.y*power; b+=w.z*power;
+        }
+        return Vec3f{float(r),float(g),float(b)};
+    };
+    if (v.type=="blackbody") {
+        const double kelvin=v.scalar();
+        if (!(kelvin>0.)) { return {}; }
+        // PBRT peak-normalizes Planck radiance at Wien's wavelength,
+        // which can lie outside the visible interval.
+        constexpr double c2=6.62606957e-34*299792458.*1.e9/1.3806488e-23;
+        constexpr double wien_nm_k=2.8977721e6;
+        const double peak=wien_nm_k/kelvin;
+        return integrate([&](int nm) {
+            const auto exponent=c2/(nm*kelvin);
+            if (exponent>700.) { return 0.; }
+            return std::pow(peak/nm,5.)*std::expm1(c2/wien_nm_k)/std::expm1(exponent);
+        });
+    }
+    if (v.type=="spectrum") {
+        if (!v.strings.empty()) {
+            for (const auto &s:named_spectra) {
+                if (s.name==v.text()) {
+                    if (!s.name.starts_with("stdillum-")) {
+                        approximate("named optical spectrum used as a portal light uses RGB samples");
+                    }
+                    return s.value;
+                }
+            }
+        }
+        const auto samples=spectrum_data(*this,v);
+        return integrate([&](int nm) {
+            // Files have finite support. Inline pairs extend their endpoints.
+            if (!v.strings.empty() && (nm<samples.front() || nm>samples[samples.size()-2])) {
+                return 0.f;
+            }
+            return interpolate(samples,float(nm));
+        });
+    }
+    return color(v,true);
+}
+
 Vec3f Import::color(const Value &v, bool illuminant) {
     if (v.type == "rgb") {
         if (illuminant && v.space=="aces2065-1") {

@@ -46,7 +46,7 @@ def generate(root):
         return "{" + ", ".join(f"{v:.8e}f" for v in t) + "}"
 
     yield f"// Derived estimates from mmp/pbrt-v4 {PIN}."
-    yield "// Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt.md."
+    yield "// Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt-v4.md."
     yield "// Metal samples at 610, 550 and 460 nm. Glass fields are nd and Vd."
     yield "constexpr NamedSpectrum named_spectra[] = {"
     for metal in ("Ag", "Al", "Au", "Cu", "CuZn", "MgO", "TiO2"):
@@ -62,6 +62,15 @@ def generate(root):
         table = read("CIE_Illum_" + (name+"00" if name.startswith("D") else name))
         x, y, z = (sum(interp(table, i+360)*w for i, w in enumerate(row)) for row in xyz)
         yield f'    {{"stdillum-{name}", {triple(rgb_from_xyz(x/y, 1., z/y))}}},'
+    yield "};"
+    yield ""
+    yield "// CIE 1931 observer preintegrated with the XYZ to linear sRGB matrix."
+    yield "// Derived from pbrt-v4 util/spectrum.cpp, Apache-2.0."
+    yield "// Copyright (c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys."
+    yield "// One RGB weight per nm from 360 through 830. Preserve signed lobes."
+    yield "constexpr Vec3f spectrum_rgb_weights[] = {"
+    for cmf in zip(*xyz, strict=True):
+        yield "    " + triple(v / 106.856895 for v in rgb_from_xyz(*cmf)) + ","
     yield "};"
 
 
