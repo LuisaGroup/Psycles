@@ -18,6 +18,18 @@
 
 namespace psycles::examples::pbrt_audit {
 
+inline std::string_view image_space_name(contract::ImageColorSpace space) {
+    using contract::ImageColorSpace;
+    switch (space) {
+        case ImageColorSpace::data: return "data";
+        case ImageColorSpace::linear: return "linear";
+        case ImageColorSpace::srgb: return "srgb";
+        case ImageColorSpace::acescg: return "acescg";
+        case ImageColorSpace::srgb_linear_filter: return "srgb_linear_filter";
+    }
+    throw std::runtime_error("unknown image color space in PBRT binding report");
+}
+
 template<class Quote>
 void bindings(const std::filesystem::path &path, const contract::SceneSnapshot &scene, Quote quote) {
     using namespace contract;
@@ -83,10 +95,9 @@ void bindings(const std::filesystem::path &path, const contract::SceneSnapshot &
         out << "}\n";
     }
     for (const auto &[key,image]:scene.images) {
-        constexpr const char *spaces[]{"data","linear","srgb","acescg"};
         out << "{\"kind\":\"image\",\"id\":" << key.value
             << ",\"source\":" << quote(image.source_path)
-            << ",\"name\":" << quote(image.name) << ",\"space\":" << quote(spaces[unsigned(image.color_space)])
+            << ",\"name\":" << quote(image.name) << ",\"space\":" << quote(image_space_name(image.color_space))
             << ",\"alpha\":" << unsigned(image.alpha_type)
             << ",\"row0_v0\":" << image.first_row_at_v_zero << ",\"missing\":" << image.load_failed
             << ",\"size\":[" << image.width << ',' << image.height << "]}\n";

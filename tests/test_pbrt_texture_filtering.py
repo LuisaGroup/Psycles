@@ -121,7 +121,7 @@ def run(args, folder):
                "--device-index", str(args.device), "--scheduler", "wavefront-staged",
                "--spectrum", "xyz3", "--seed", "17", "--spp", "128", "--gbuffer",
                "--vt-mib", "256" if vt else "0", "--exr", "linear.exr",
-               "--report", "report.json"]
+               "--report", "report.json", "--bindings", "bindings.jsonl"]
         log = out / "run.log"
         with log.open("wb") as f:
             subprocess.run(cmd, cwd=out, env=env, stdout=f, stderr=subprocess.STDOUT,
@@ -129,6 +129,14 @@ def run(args, folder):
         stats = json.loads((out / "report.json").read_text())
         assert stats["complete"] and stats["finite"] and stats["spectrum"] == "xyz3"
         assert stats["min_spp"] == stats["max_spp"] == 128
+        # Different transfer modes of a single source are distinct views.
+        records = [json.loads(line) for line in
+                   (out / "bindings.jsonl").read_text(encoding="utf-8").splitlines()]
+        views = [(item["name"], item["space"]) for item in records if item["kind"] == "image"]
+        assert sorted(views) == sorted([
+            (name + ".png", "srgb_linear_filter")
+            for name in ("rgb8", "rgb16", "rgba8", "rgba16", "ya8")
+        ] + [(name + ".png", "linear") for name in ("rgb8", "rgba8", "ya8")]), views
         marker = "PSYCLES_VT_CACHE_STATS_JSON="
         reports = [json.loads(line.split(marker)[1]) for line in
                    log.read_text(errors="replace").splitlines() if marker in line]
