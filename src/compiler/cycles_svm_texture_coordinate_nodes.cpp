@@ -282,7 +282,9 @@ public:
     const auto from_dupli = boolean_property(this, "FromDupli");
     const auto attribute = string_property(this, "Attribute");
     if (context.has_surface && from_dupli && !*from_dupli && attribute &&
-        output_is_live(this, "UV")) {
+        (output_is_live(this, "UV") || output_is_live(this, "Footprint") ||
+         output_is_live(this, "dPdu") || output_is_live(this, "dPdv") ||
+         output_is_live(this, "dNdu") || output_is_live(this, "dNdv"))) {
       if (attribute->empty()) {
         requests.add(ATTR_STD_UV);
       } else {
@@ -300,6 +302,31 @@ public:
       return;
     }
 
+    const auto emit_partial = [&](const char *socket, NodeBumpOffset mode) {
+      if (!output_is_live(this, socket)) {
+        return;
+      }
+      if (*from_dupli) {
+        compiler.fail("UV derivatives require a mesh UV layer");
+        return;
+      }
+      const auto attr = attribute->empty() ? compiler.attribute(ATTR_STD_UV)
+                                           : compiler.attribute(*attribute);
+      compiler.add_node(
+          this, NODE_ATTR,
+          SVMNodeAttr{.attr = static_cast<std::int32_t>(attr),
+                      .out_offset = compiler.output(socket),
+                      .output_type = NODE_ATTR_OUTPUT_FLOAT3,
+                      .bump_offset = mode,
+                      .store_derivatives = static_cast<std::uint8_t>(need_derivatives),
+                      .bump_filter_width = 1.f},
+          true);
+    };
+    emit_partial("Footprint", NODE_BUMP_OFFSET_FOOTPRINT);
+    emit_partial("dPdu", NODE_BUMP_OFFSET_DPDU);
+    emit_partial("dPdv", NODE_BUMP_OFFSET_DPDV);
+    emit_partial("dNdu", NODE_BUMP_OFFSET_DNDU);
+    emit_partial("dNdv", NODE_BUMP_OFFSET_DNDV);
     auto *out = output("UV");
     if (out == nullptr || out->links.empty()) {
       return;

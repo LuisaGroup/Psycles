@@ -181,6 +181,8 @@ class PathCyclesSvmKernelGlobals final
     [[nodiscard]] Float3 film_rgb_to_y() const noexcept override;
     [[nodiscard]] Float3 primitive_tangent(
         const cycles_svm::ShaderData &shader_data) const noexcept override;
+    void project_surface_footprint(
+        cycles_svm::ShaderData &sd) const noexcept override;
     [[nodiscard]] cycles_svm::Dual3 primitive_tangent_derivative(
         const cycles_svm::ShaderData &shader_data) const noexcept override;
     [[nodiscard]] UInt object_attribute_map_offset(

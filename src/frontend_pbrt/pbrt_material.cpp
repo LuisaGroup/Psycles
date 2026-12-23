@@ -6,7 +6,10 @@
 namespace psycles::frontend_pbrt::detail {
 namespace {
 
+enum class Frame { other, flat, smooth, authored };
+
 class MaterialBuilder final : public Textures {
+    Frame surface_frame{Frame::other};
     MaterialDesc &material;
     optics::TableCache &tables;
     bool exterior{};
@@ -266,17 +269,75 @@ class MaterialBuilder final : public Textures {
         const auto n=vector_op("NORMALIZE",vector_op("ADD",vector_op("ADD",tx,ty),tz));
         return cast(nt::vector_to_normal,"Vector",n,"Normal");
     }
+    Signal bump_normal(const Params &p) {
+        const auto geom=g.add_node(nt::geometry),layer=g.add_node(nt::uv_map);
+        const auto components=g.add_node(nt::separate_xyz);
+        input(components,"Vector",cast(nt::vector_to_color,"Vector",{layer,"Footprint"},"Color"));
+        const auto scale=std::max(.125f,1.f/std::sqrt(static_cast<float>(std::max(
+            1u,job.options.bump_samples ? job.options.bump_samples:job.result.settings.samples))));
+        const auto step=[&](const char *axis) {
+            auto d=math("MULTIPLY",{components,axis},scale);
+            auto zero=math("SUBTRACT",1.f,math("GREATER_THAN",d,0.f));
+            return math("ADD",d,math("MULTIPLY",.0005f,zero));
+        };
+        const auto normal=cast(nt::normal_to_vector,"Normal",{geom,"Normal"},"Vector");
+        const auto ng=cast(nt::normal_to_vector,"Normal",{geom,"GeometricNormal"},"Vector");
+        const auto flip=[&](Signal mask) {
+            return math("SUBTRACT",1.f,math("MULTIPLY",2.f,mask));
+        };
+        const auto times=[&](Signal a,Signal f) { return vector_op("SCALE",a,f); };
+        const auto plus=[&](Signal a,Signal b) { return vector_op("ADD",a,b); };
+        const auto cross=[&](Signal a,Signal b) { return vector_op("CROSS_PRODUCT",a,b); };
+        const auto dp=[&](Signal a,Signal b) {
+            const auto id=g.add_node(nt::vector_math);
+            property(id,"Operation",Literal::string("DOT_PRODUCT"));
+            input(id,"A",a); input(id,"B",b);
+            return Signal(id,"Value");
+        };
+        // Work in the authored frame. Back hits are face-forwarded once,
+        // after both displacements, including their normal derivatives.
+        const auto ns=times(normal,flip({geom,"Backfacing"}));
+        Signal u{layer,"dPdu"},v{layer,"dPdv"};
+        if (surface_frame!=Frame::flat) {
+            // PBRT does not normalize S or the shading dpdu/dpdv pair.
+            // Their lengths set the conversion from height to slope.
+            v=cross(ns,surface_frame==Frame::authored ? parameter_tangent():u);
+            u=cross(v,ns);
+        }
+        const auto height=scalar(p,"displacement");
+        const auto offset=[&](const char *axis,Signal delta,Signal deriv,const char *dn) {
+            Textures shifted{job,g};
+            const auto uv_step=g.add_node(nt::combine_xyz);
+            input(uv_step,axis,delta);
+            shifted.uv=plus(mapped_uv(),{uv_step,"Vector"});
+            shifted.position_override=plus(world_position(),times(deriv,delta));
+            const auto h=shifted.scalar(p,"displacement");
+            const auto slope=math("DIVIDE",math("SUBTRACT",h,height),delta);
+            auto d=plus(deriv,times(ns,slope));
+            if (surface_frame!=Frame::flat) { d=plus(d,times({layer,dn},height)); }
+            return d;
+        };
+        const auto du=offset("X",step("X"),u,"dNdu");
+        const auto dv=offset("Y",step("Y"),v,"dNdv");
+        const auto raw=cross(du,dv);
+        const auto degenerate=math("SUBTRACT",1.f,math("GREATER_THAN",dp(raw,raw),0.f));
+        const auto bumped=vector_op("NORMALIZE",plus(raw,times(normal,degenerate)));
+        const auto face=times(bumped,flip(math("LESS_THAN",dp(bumped,ng),0.f)));
+        return cast(nt::vector_to_normal,"Vector",face,"Normal");
+    }
     void normals(const Params &p,NodeId id) {
         if (auto *file=p.get("normalmap");file && !file->text().empty()) {
             input(id,"Normal",shading_normal(file->text()));
             if (p.get("displacement")) { job.approximate("normal map takes priority over material displacement"); }
+        } else if (p.get("displacement") && surface_frame!=Frame::other) {
+            input(id,"Normal",bump_normal(p));
         } else if (p.get("displacement")) {
             const auto n=g.add_node(nt::bump);
             input(n,"Height",scalar(p,"displacement"));
             input(n,"Distance",1.f);
             input(n,"Strength",1.f);
             input(id,"Normal",{n,"Normal"});
-            job.approximate("PBRT material displacement uses the shared differential bump filter");
+            job.approximate("mixed-frame or curve displacement uses the shared differential bump filter");
         }
     }
     Signal choose(const std::vector<std::string> &pair,Signal amount) {
@@ -438,8 +499,9 @@ class MaterialBuilder final : public Textures {
         job.location=std::move(prev);
     }
 public:
-    MaterialBuilder(Import &job,MaterialDesc &m,optics::TableCache &cache,bool fallback)
-        :Textures(job,m.shader),material(m),tables(cache),fallback_tangent(fallback) {}
+    MaterialBuilder(Import &job,MaterialDesc &m,optics::TableCache &cache,bool fallback,
+                    Frame frame=Frame::other)
+        :Textures(job,m.shader),surface_frame(frame),material(m),tables(cache),fallback_tangent(fallback) {}
     void build_camera_medium(const std::string &name) {
         if (job.media.at(name).type!="homogeneous") {
             job.fail("camera medium requires a homogeneous world volume");
@@ -559,7 +621,19 @@ void Import::build_materials() {
     std::set<MaterialId> oriented,with_fallback,sampled_only;
     std::set<MaterialId> interfaces,receivers;
     std::set<GeometryId> fallback_meshes;
+    std::map<MaterialId,Frame> frames;
+    const auto classify=[&](const auto &slots,Frame frame) {
+        for (auto slot:slots) {
+            auto [it,fresh]=frames.emplace(slot,frame);
+            if (!fresh && it->second!=frame) { it->second=Frame::other; }
+        }
+    };
+    for (const auto &[id,curve]:scene.curve_geometries) {
+        classify(curve.material_slots,Frame::other);
+    }
     for (const auto &[id,mesh]:scene.geometries) {
+        classify(mesh.material_slots,!mesh.uv_tangents.values.empty() ? Frame::authored:
+                 mesh.normals.values.empty() ? Frame::flat:Frame::smooth);
         if (needs_tangent_fallback(mesh)) {
             fallback_meshes.insert(id);
             with_fallback.insert(mesh.material_slots.begin(),mesh.material_slots.end());
@@ -579,7 +653,7 @@ void Import::build_materials() {
     optics::TableCache cache;
     for (const auto &[binding,id] : bindings) {
         MaterialDesc m;
-        MaterialBuilder builder(*this,m,cache,with_fallback.contains(id));
+        MaterialBuilder builder(*this,m,cache,with_fallback.contains(id),frames[id]);
         const bool only=builder.sampled_only(binding);
         builder.build(binding,only);
         if (only) { sampled_only.insert(id); }

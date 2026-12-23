@@ -792,6 +792,7 @@ int main(int argc,char **argv) try {
     std::cout << "PBRT_MULTI_GGX=" << (o.load.multi_ggx ? 1 : 0) << '\n';
     PbrtSceneSession frontend;
     Measurements m;
+    o.load.bump_samples=o.samples.value_or(0u);
     auto result=frontend.load_pbrt_file(o.input,o.load);
     m.load=elapsed(start);
     for (const auto &msg:result.diagnostics) { std::cerr << msg << '\n'; }

@@ -94,7 +94,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         const auto map=p.text("mapping","uv");
         if (map=="uv") { return mapped_uv(p); }
         if (e.transform.animated()) { job.fail("animated texture mapping"); }
-        auto pos=cast(nt::point_to_vector,"Point",{g.add_node(nt::geometry),"Position"},"Vector");
+        auto pos=world_position();
         pos=transformed(pos,inverse(e.transform.start));
         if (map=="planar") {
             const auto u=p.vec("v1",{1,0,0}),v=p.vec("v2",{0,1,0});
@@ -122,7 +122,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         return {v,"Vector"};
     };
     if (!spectral && (e.type=="windy" || e.type=="wrinkled" || e.type=="fbm")) {
-        auto world=cast(nt::point_to_vector,"Point",{g.add_node(nt::geometry),"Position"},"Vector");
+        auto world=world_position();
         auto position=transformed(world,inverse(e.transform.start));
         auto series=[&](float frequency,float amplitude,int count,bool turbulence) {
             if (count<1 || count>32) { job.fail("invalid procedural octave count"); }
@@ -171,8 +171,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         if (dim!=2 && dim!=3) { job.fail("invalid checkerboard dimension"); }
         auto coords=[&](){
             if (dim==2) { return coordinates(); }
-            const auto geo=g.add_node(nt::geometry);
-            return transformed(cast(nt::point_to_vector,"Point",{geo,"Position"},"Vector"),inverse(e.transform.start));
+            return transformed(world_position(),inverse(e.transform.start));
         }();
         const auto xyz=g.add_node(nt::separate_xyz);
         input(xyz,"Vector",cast(nt::vector_to_color,"Vector",coords,"Color"));

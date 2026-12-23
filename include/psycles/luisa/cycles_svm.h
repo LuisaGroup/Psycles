@@ -652,6 +652,9 @@ public:
   film_rgb_to_y() const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::Float3
   primitive_tangent(const ShaderData &shader_data) const noexcept = 0;
+  // Explicit footprint queries use the camera projection when available.
+  // Standalone SVM evaluations keep their supplied barycentric derivatives.
+  virtual void project_surface_footprint(ShaderData &) const noexcept {}
   [[nodiscard]] virtual Dual3 primitive_tangent_derivative(
       const ShaderData &shader_data) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::UInt object_attribute_map_offset(

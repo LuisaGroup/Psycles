@@ -851,6 +851,46 @@ void displacement() {
            "displacement, UV interpolation and normal reconstruction");
 }
 
+void bump_parameterization() {
+    Scratch tmp;
+    const auto entry=tmp.write("bump.pbrt",R"(Sampler "halton" "integer pixelsamples" 16
+        WorldBegin
+        Texture "h" "float" "checkerboard" "integer dimension" 2
+        Material "diffuse" "texture displacement" "h"
+        Shape "trianglemesh" "point3 P" [0 0 0  2 0 0  1 1 0]
+            "point2 uv" [0 0  0 1  1 0] "normal N" [0 0 1  0 0 1  0 .6 .8]
+    )");
+    const auto check=[&](std::uint32_t spp,float step) {
+        PbrtSceneSession session;
+        expect_success(session.load_pbrt_file(entry,{.bump_samples=spp}));
+        const auto &s=session.snapshot();
+        const auto id=s.geometries.begin()->second.material_slots.front();
+        const auto &graph=s.materials.at(id).shader;
+        std::set<std::string> used;
+        int scales=0;
+        for (const auto &node:graph.nodes()) {
+            expect(node.type!="psycles.bump","smooth triangles need the UV stencil");
+            for (const auto &[name,input]:node.inputs) {
+                if (input.source) { used.insert(input.source->socket); }
+            }
+            if (node.type=="psycles.math.cycles" &&
+                std::get<std::string>(node.properties.at("Operation").value)=="MULTIPLY") {
+                const auto &a=node.inputs.at("A").source;
+                const auto &v=node.inputs.at("B").value;
+                if (a && (a->socket=="X" || a->socket=="Y") && v &&
+                    std::get<float>(v->value)==step) { ++scales; }
+            }
+        }
+        for (auto name:{"Footprint","dPdu","dNdu","dNdv"}) {
+            expect(used.contains(name),std::string("missing bump input ")+name);
+        }
+        expect(scales==2,"effective sample count should scale both bump directions");
+    };
+    check(0u,.25f);
+    check(4u,.5f);
+    check(1024u,.125f);
+}
+
 void reflectance() {
     Scratch tmp;
     auto entry=tmp.write("shape.pbrt",R"(WorldBegin
@@ -1030,6 +1070,7 @@ int main(int argc,char **argv) try {
     reconstruction();
     subdivision();
     displacement();
+    bump_parameterization();
     reflectance();
     measured();
     portals(fs::absolute(argv[1]).parent_path().parent_path()/"portals.pbrt");

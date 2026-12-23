@@ -7,7 +7,11 @@ namespace psycles::frontend_pbrt::detail {
 struct Textures : Graph {
     std::map<std::string,Signal,std::less<>> values;
     std::set<std::string,std::less<>> stack;
-    std::optional<Signal> uv;
+    std::optional<Signal> uv,position_override;
+    Signal world_position() {
+        if (position_override) { return *position_override; }
+        return cast(nt::point_to_vector,"Point",{g.add_node(nt::geometry),"Position"},"Vector");
+    }
 
     Textures(Import &job,ShaderGraph &graph) : Graph{job,graph} {}
 

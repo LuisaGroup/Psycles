@@ -34,6 +34,9 @@ struct PbrtLoadOptions {
     bool mark_caustics{};
     // Optional sensor-space override for controlled film comparisons.
     std::optional<float> max_component_value;
+    // Zero uses the file sampler count. Only affects displacement differences,
+    // never camera rays, lens samples or ray differentials.
+    std::uint32_t bump_samples{};
 };
 
 struct PbrtFilmSettings {

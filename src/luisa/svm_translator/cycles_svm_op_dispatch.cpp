@@ -224,7 +224,8 @@ void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept {
       return;
     case NODE_ATTR_DERIVATIVE:
       if (!is_volume_mask) {
-        node_attr_derivative(cursor, stack, kernel_globals, shader_data);
+        node_attr_derivative(cursor, stack, kernel_globals, shader_data,
+                             transform_state, object_motion);
       }
       return;
     case NODE_VERTEX_COLOR:

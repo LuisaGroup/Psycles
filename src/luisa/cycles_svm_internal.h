@@ -464,9 +464,14 @@ void node_float_curve(Cursor &cursor, Stack &stack) noexcept;
 void node_attr_surface(Cursor &cursor, Stack &stack,
                        const KernelGlobals &kernel_globals,
                        const ShaderData &shader_data) noexcept;
+[[nodiscard]] Dual2 triangle_parameter_uv(const KernelGlobals &kg,
+                                          const ShaderData &sd,
+                                          const AttributeDescriptor &attr) noexcept;
 void node_attr_derivative(Cursor &cursor, Stack &stack,
                           const KernelGlobals &kernel_globals,
-                          const ShaderData &shader_data) noexcept;
+                          const ShaderData &shader_data,
+                          const TransformState &transforms,
+                          bool object_motion_enabled) noexcept;
 void node_attr_volume(Cursor &cursor, Stack &stack,
                       const KernelGlobals &kernel_globals,
                       ShaderData &shader_data) noexcept;
@@ -612,6 +617,9 @@ protected:
   const KernelGlobals &_inner;
 
 public:
+  void project_surface_footprint(ShaderData &sd) const noexcept override {
+    _inner.project_surface_footprint(sd);
+  }
   explicit DelegatingKernelGlobals(const KernelGlobals &inner) noexcept
       : _inner{inner} {}
 

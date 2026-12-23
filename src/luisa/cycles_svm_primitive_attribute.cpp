@@ -1059,6 +1059,21 @@ template <typename T, bool derivatives>
 
 namespace detail {
 
+[[nodiscard]] Dual2 triangle_parameter_uv(const KernelGlobals &kg,
+                                          const ShaderData &sd,
+                                          const AttributeDescriptor &attr) noexcept {
+  // Unit barycentric directions give the two UV edges, even when no ray
+  // differential is available. Reuse the vertex/corner address decoding.
+  auto spec = make_surface_attr_spec<luisa::float2>(
+      kg.surface_attribute_summary(), true);
+  KernelGlobalsFetchers<luisa::float2> fetchers{kg, spec};
+  const auto val = emit_triangle_attribute<luisa::float2, true>(
+      fetchers, spec, sd.prim, sd.u, sd.v,
+      Differential{.dx = 1.f, .dy = 0.f},
+      Differential{.dx = 0.f, .dy = 1.f}, attr.element, attr.offset);
+  return {.val = val.val, .dx = val.dx, .dy = val.dy};
+}
+
 AttributeDescriptor find_attribute_from_base_offset(
     const KernelGlobals &kernel_globals, const ShaderData &shader_data,
     Expr<std::uint32_t> base_attr_offset, Expr<luisa::ulong> id) noexcept {

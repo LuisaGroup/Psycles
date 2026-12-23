@@ -137,7 +137,12 @@ NodeRegistry make_core_node_registry() {
   static_cast<void>(registry.register_schema(NodeSchema{
       .type = node_type::uv_map,
       .inputs = {},
-      .outputs = {output("UV", SocketType::point)},
+      .outputs = {output("UV", SocketType::point),
+                  output("Footprint", SocketType::vector),
+                  output("dPdu", SocketType::vector),
+                  output("dPdv", SocketType::vector),
+                  output("dNdu", SocketType::vector),
+                  output("dNdv", SocketType::vector)},
       .properties = {property("FromDupli", SocketType::boolean,
                               SocketValue::boolean(false)),
                      property("Attribute", SocketType::string,

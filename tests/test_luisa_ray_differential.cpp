@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
-    auto output = device.create_buffer<luisa::float4>(3u);
+    auto output = device.create_buffer<luisa::float4>(4u);
     Kernel1D kernel = [&](BufferFloat4 result) noexcept {
         const auto diffuse = after_surface_bounce(
             0.125f, 0.25f, 0.5f, 1.0f, false);
@@ -44,6 +44,13 @@ int main(int argc, char **argv) {
             0.125f, 0.25f, 0.5f, 0.36f, false);
         const auto transparent = after_surface_bounce(
             0.125f, 0.25f, 0.5f, 1.0f, true);
+        using psycles::luisa_backend::cycles_ray_differential::
+            perspective_footprint_scale;
+        const auto pixel = [](Float plane) {
+            return .025f * plane * perspective_footprint_scale(plane, 3.f);
+        };
+        result.write(3u, make_float4(pixel(.1f), pixel(1.e-6f),
+                                     pixel(1.e-8f), pixel(0.f)));
         const auto shadow = for_surface_shadow(
             0.25f, 0.5f, 0.36f);
         result.write(0u,
@@ -66,7 +73,7 @@ int main(int argc, char **argv) {
                 0.0f));
     };
     auto compiled = device.compile(kernel);
-    std::array<luisa::float4, 3u> actual{};
+    std::array<luisa::float4, 4u> actual{};
     stream << compiled(output).dispatch(1u)
            << output.copy_to(luisa::span{actual})
            << synchronize();
@@ -74,7 +81,8 @@ int main(int argc, char **argv) {
     constexpr std::array expected{
         luisa::float4{0.5f, 1.0f, 0.5f, 0.25f},
         luisa::float4{0.5f, 0.6f, 0.125f, 0.25f},
-        luisa::float4{0.5f, 0.6f, 0.0f, 0.0f}};
+        luisa::float4{0.5f, 0.6f, 0.0f, 0.0f},
+        luisa::float4{.075f, .075f, .075f, 0.f}};
     for (std::size_t record = 0u;
          record < actual.size();
          ++record) {

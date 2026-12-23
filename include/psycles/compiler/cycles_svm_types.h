@@ -799,6 +799,14 @@ enum NodeBumpOffset : uint8_t {
   NODE_BUMP_OFFSET_CENTER,
   NODE_BUMP_OFFSET_DX,
   NODE_BUMP_OFFSET_DY,
+  // A half-filter step in each parameter. This mode uses the derivative
+  // attribute opcode without displacing the original sample coordinates.
+  NODE_BUMP_OFFSET_FOOTPRINT,
+  // Optional UV layer derivatives, emitted only when the outputs are used.
+  NODE_BUMP_OFFSET_DPDU,
+  NODE_BUMP_OFFSET_DPDV,
+  NODE_BUMP_OFFSET_DNDU,
+  NODE_BUMP_OFFSET_DNDV,
 };
 
 enum NodeAO {

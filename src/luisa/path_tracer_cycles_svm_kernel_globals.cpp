@@ -10,6 +10,7 @@
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
+#include <psycles/luisa/cycles_ray_differential.h>
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_transform.h>
 #include <psycles/sampling/tabulated_sobol.h>
@@ -1328,6 +1329,94 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
   return result;
 }
 
+void PathCyclesSvmKernelGlobals::project_surface_footprint(
+    svm::ShaderData &sd) const noexcept {
+  // Surface-projected ray differentials onto the hit tangent plane
+  // (preserving primary perspective/orthographic pixel footprints and
+  // secondary/DOF elliptical ray-cone projections) instead of compact
+  // isotropic sphere-radius tangent derivatives.
+  const Float3 D = svm_detail::safe_normalize_cycles(-sd.wi);
+  const Float cos_theta = dot(D, sd.Ng);
+  const Float safe_cos = select(
+      select(-1.0f / 32.0f, 1.0f / 32.0f, cos_theta >= 0.0f),
+      cos_theta,
+      abs(cos_theta) >= (1.0f / 32.0f));
+
+  const bool rectilinear_proj =
+      (_camera_projection == CameraProjection::perspective) ||
+      (_camera_projection == CameraProjection::orthographic);
+  const Bool has_dof =
+      (_parameters.camera_aperture_radius > 0.0f) &
+      (_parameters.camera_focal_distance > 0.0f);
+  const Bool can_pinhole_proj =
+      rectilinear_proj
+        ? (_is_primary_camera_ray & !has_dof & (_parameters.camera_film.x == 0.0f))
+          : Bool(false);
+  const Float3 P_cam = cycles_transform::point(_world_to_camera, sd.P);
+  const Float3 plane_cam = cycles_transform::perspective(
+      _parameters.camera_raster_to_camera, make_float3(0.0f, 0.0f, 0.0f));
+  // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
+  // uses Cycles +Z (`near_clip`).
+  const Float z_cycles = -P_cam.z;
+  const Float persp_ratio = cycles_ray_differential::perspective_footprint_scale(
+      plane_cam.z, z_cycles);
+  const Bool pinhole_valid =
+      (_camera_projection == CameraProjection::perspective)
+          ? (can_pinhole_proj & (persp_ratio > 0.0f))
+          : can_pinhole_proj;
+  const Float pinhole_scale =
+      (_camera_projection == CameraProjection::perspective)
+          ? max(persp_ratio, 0.0f)
+          : Float(1.0f);
+  const Float3 pinhole_dP_dx =
+      pinhole_scale *
+      (_parameters.camera_dx -
+       (dot(_parameters.camera_dx, sd.Ng) / safe_cos) * D);
+  const Float3 pinhole_dP_dy =
+      pinhole_scale *
+      (_parameters.camera_dy -
+       (dot(_parameters.camera_dy, sd.Ng) / safe_cos) * D);
+
+  const Float3 n_cross_d = cross(D, sd.Ng);
+  const Float n_cross_d_len2 = dot(n_cross_d, n_cross_d);
+  const Bool has_inc_plane = n_cross_d_len2 > 1.0e-12f;
+  const Float3 ortho_ref = select(
+      make_float3(1.0f, 0.0f, 0.0f),
+      make_float3(0.0f, 1.0f, 0.0f),
+      abs(D.x) > 0.9f);
+  const Float3 fallback_b1 =
+      svm_detail::safe_normalize_cycles(cross(ortho_ref, D));
+  const Float3 inc_b1 =
+      n_cross_d * rsqrt(max(n_cross_d_len2, 1.0e-12f));
+  const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);
+  const Float3 b2 = cross(D, b1);
+  const Float3 cone_dP_dx =
+      sd.dP * (b1 - (dot(b1, sd.Ng) / safe_cos) * D);
+  const Float3 cone_dP_dy =
+      sd.dP * (b2 - (dot(b2, sd.Ng) / safe_cos) * D);
+
+  const Float3 dP_dx = select(cone_dP_dx, pinhole_dP_dx, pinhole_valid);
+  const Float3 dP_dy = select(cone_dP_dy, pinhole_dP_dy, pinhole_valid);
+
+  const Float len_u = length(sd.dPdu);
+  const Float len_v = length(sd.dPdv);
+  const Float max_len = max(len_u, len_v);
+  const Float inv_max_len = 1.0f / max(max_len, 1.0e-12f);
+  const Float3 u_n = sd.dPdu * inv_max_len;
+  const Float3 v_n = sd.dPdv * inv_max_len;
+  const Float3 cross_n = cross(u_n, v_n);
+  const Float area2_n = dot(cross_n, cross_n);
+  const Bool is_tri =
+      (sd.type & static_cast<std::uint32_t>(abi::PRIMITIVE_TRIANGLE)) != 0u;
+  $if(is_tri & (max_len > 1.0e-12f) & (area2_n > 1.0e-12f)) {
+    const Float inv_denom = inv_max_len / max(area2_n, 1.0e-12f);
+    sd.du.dx = dot(cross(dP_dx, v_n), cross_n) * inv_denom;
+    sd.du.dy = dot(cross(dP_dy, v_n), cross_n) * inv_denom;
+    sd.dv.dx = dot(cross(u_n, dP_dx), cross_n) * inv_denom;
+    sd.dv.dy = dot(cross(u_n, dP_dy), cross_n) * inv_denom;
+  };
+}
+
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const svm::Dual2 &uv) const noexcept {
@@ -1365,91 +1454,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     const bool use_projected_derivatives =
         !(_scene && _scene->ptex_legacy_compact_derivatives);
     if (use_projected_derivatives) {
-      // Surface-projected ray differentials onto the hit tangent plane
-      // (preserving primary perspective/orthographic pixel footprints and
-      // secondary/DOF elliptical ray-cone projections) instead of compact
-      // isotropic sphere-radius tangent derivatives.
-      const Float3 D = svm_detail::safe_normalize_cycles(-sd.wi);
-      const Float cos_theta = dot(D, sd.Ng);
-      const Float safe_cos = select(
-          select(-1.0f / 32.0f, 1.0f / 32.0f, cos_theta >= 0.0f),
-          cos_theta,
-          abs(cos_theta) >= (1.0f / 32.0f));
-
-      const bool rectilinear_proj =
-          (_camera_projection == CameraProjection::perspective) ||
-          (_camera_projection == CameraProjection::orthographic);
-      const Bool has_dof =
-          (_parameters.camera_aperture_radius > 0.0f) &
-          (_parameters.camera_focal_distance > 0.0f);
-      const Bool can_pinhole_proj =
-          rectilinear_proj
-            ? (_is_primary_camera_ray & !has_dof & (_parameters.camera_film.x == 0.0f))
-              : Bool(false);
-      const Float3 P_cam = cycles_transform::point(_world_to_camera, sd.P);
-      const Float3 plane_cam = cycles_transform::perspective(
-          _parameters.camera_raster_to_camera, make_float3(0.0f, 0.0f, 0.0f));
-      const Float z_plane = select(
-          1.0f, plane_cam.z, abs(plane_cam.z) > 1.0e-6f);
-      // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
-      // uses Cycles +Z (`near_clip`).
-      const Float z_cycles = -P_cam.z;
-      const Float persp_ratio = z_cycles / z_plane;
-      const Bool pinhole_valid =
-          (_camera_projection == CameraProjection::perspective)
-              ? (can_pinhole_proj & (persp_ratio > 0.0f))
-              : can_pinhole_proj;
-      const Float pinhole_scale =
-          (_camera_projection == CameraProjection::perspective)
-              ? max(persp_ratio, 0.0f)
-              : Float(1.0f);
-      const Float3 pinhole_dP_dx =
-          pinhole_scale *
-          (_parameters.camera_dx -
-           (dot(_parameters.camera_dx, sd.Ng) / safe_cos) * D);
-      const Float3 pinhole_dP_dy =
-          pinhole_scale *
-          (_parameters.camera_dy -
-           (dot(_parameters.camera_dy, sd.Ng) / safe_cos) * D);
-
-      const Float3 n_cross_d = cross(D, sd.Ng);
-      const Float n_cross_d_len2 = dot(n_cross_d, n_cross_d);
-      const Bool has_inc_plane = n_cross_d_len2 > 1.0e-12f;
-      const Float3 ortho_ref = select(
-          make_float3(1.0f, 0.0f, 0.0f),
-          make_float3(0.0f, 1.0f, 0.0f),
-          abs(D.x) > 0.9f);
-      const Float3 fallback_b1 =
-          svm_detail::safe_normalize_cycles(cross(ortho_ref, D));
-      const Float3 inc_b1 =
-          n_cross_d * rsqrt(max(n_cross_d_len2, 1.0e-12f));
-      const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);
-      const Float3 b2 = cross(D, b1);
-      const Float3 cone_dP_dx =
-          sd.dP * (b1 - (dot(b1, sd.Ng) / safe_cos) * D);
-      const Float3 cone_dP_dy =
-          sd.dP * (b2 - (dot(b2, sd.Ng) / safe_cos) * D);
-
-      const Float3 dP_dx = select(cone_dP_dx, pinhole_dP_dx, pinhole_valid);
-      const Float3 dP_dy = select(cone_dP_dy, pinhole_dP_dy, pinhole_valid);
-
-      const Float len_u = length(sd.dPdu);
-      const Float len_v = length(sd.dPdv);
-      const Float max_len = max(len_u, len_v);
-      const Float inv_max_len = 1.0f / max(max_len, 1.0e-12f);
-      const Float3 u_n = sd.dPdu * inv_max_len;
-      const Float3 v_n = sd.dPdv * inv_max_len;
-      const Float3 cross_n = cross(u_n, v_n);
-      const Float area2_n = dot(cross_n, cross_n);
-      const Bool is_tri =
-          (sd.type & static_cast<std::uint32_t>(abi::PRIMITIVE_TRIANGLE)) != 0u;
-      $if(is_tri & (max_len > 1.0e-12f) & (area2_n > 1.0e-12f)) {
-        const Float inv_denom = inv_max_len / max(area2_n, 1.0e-12f);
-        ptex_sd.du.dx = dot(cross(dP_dx, v_n), cross_n) * inv_denom;
-        ptex_sd.du.dy = dot(cross(dP_dy, v_n), cross_n) * inv_denom;
-        ptex_sd.dv.dx = dot(cross(u_n, dP_dx), cross_n) * inv_denom;
-        ptex_sd.dv.dy = dot(cross(u_n, dP_dy), cross_n) * inv_denom;
-      };
+      project_surface_footprint(ptex_sd);
     }
     const Bool has_uv = attribute_found(uv_desc);
     UInt face_id = 0u;

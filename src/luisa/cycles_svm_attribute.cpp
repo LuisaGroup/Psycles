@@ -5,6 +5,7 @@
 #include "cycles_svm_internal.h"
 
 #include <bit>
+#include <psycles/luisa/cycles_transform.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -743,12 +744,112 @@ void node_attr_surface(Cursor &cursor, Stack &stack,
   node_attr_store(node.output_type, stack, node.out_offset, data);
 }
 
+namespace {
+
+// The UV Jacobian belongs to the original object parameterization. Undo
+// Cycles' ray-dependent edge reversal before returning world derivatives.
+[[nodiscard]] Float3 parameter_fallback(Float3 n, Bool is_v) noexcept {
+  // Stable orientation at either pole, including a collapsed UV chart.
+  const auto s = select(1.f, -1.f, n.z < 0.f);
+  const auto k = -1.f / (s + n.z);
+  const auto xy = n.x * n.y * k;
+  const auto u = make_float3(1.f + s * n.x * n.x * k, s * xy, -s * n.x);
+  const auto v = make_float3(xy, s + n.y * n.y * k, -n.y);
+  return select(u, v, is_v);
+}
+
+[[nodiscard]] Float3 parameter_partial(
+    const KernelGlobals &kg, const ShaderData &sd, const TransformState &transforms,
+    const AttributeNode &node, bool motion) noexcept {
+  Float3 result = make_float3(0.f);
+  const auto which = node.bump_offset;
+  const auto is_v = (which == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDV)) |
+                    (which == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DNDV));
+  const auto desc = node_attr_init(kg, sd, node);
+  $if (((sd.type & primitive_triangle) != 0u) & is_attribute_found(desc) &
+       (desc.type == static_cast<std::uint32_t>(NODE_ATTR_FLOAT2))) {
+    const auto uv = triangle_parameter_uv(kg, sd, desc);
+    const auto det = uv.dx.x * uv.dy.y - uv.dx.y * uv.dy.x;
+    $if (abs(det) >= 1.e-9f) {
+      const auto x = select(uv.dy.y, -uv.dy.x, is_v) / det;
+      const auto y = select(-uv.dx.y, uv.dx.x, is_v) / det;
+      $if (which < static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DNDU)) {
+        const auto front = select(1.f, -1.f, (sd.flag & shader_data_backfacing) != 0u);
+        result = front * (x * sd.dPdu + y * sd.dPdv);
+      }
+      $elif ((sd.shader & shader_smooth_normal) != 0u) {
+        const auto ns = triangle_normals(kg, sd);
+        result = x * (ns.n1 - ns.n0) + y * (ns.n2 - ns.n0);
+        // A normal derivative has a magnitude. Transform with the inverse
+        // transpose, without normalizing that derivative to unit length.
+        $if ((sd.object_flag & shader_data_object_transform_applied) == 0u) {
+          if (motion) {
+            $if ((sd.object_flag & shader_data_object_motion) != 0u) {
+              result = cycles_transform::direction_transposed(sd.ob_itfm_motion, result);
+            }
+            $else {
+              result = cycles_transform::direction_transposed(
+                  transforms.fetch_world_to_object(), result);
+            };
+          } else {
+            result = cycles_transform::direction_transposed(
+                transforms.fetch_world_to_object(), result);
+          }
+        };
+      };
+    }
+    $elif (which < static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DNDU)) {
+      const auto n = cross(sd.dPdv, sd.dPdu);
+      $if (dot(n,n) > 0.f) {
+        result = parameter_fallback(normalize(n), is_v);
+      };
+    }
+    $elif ((sd.shader & shader_smooth_normal) != 0u) {
+      const auto ns = triangle_normals(kg, sd);
+      const auto n = cross(ns.n2 - ns.n0, ns.n1 - ns.n0);
+      $if (dot(n,n) > 0.f) {
+        result = parameter_fallback(normalize(n), is_v);
+      };
+    };
+  };
+  return result;
+}
+
+} // namespace
+
 void node_attr_derivative(Cursor &cursor, Stack &stack,
                           const KernelGlobals &kernel_globals,
-                          const ShaderData &shader_data) noexcept {
+                          const ShaderData &shader_data,
+                          const TransformState &transforms,
+                          bool object_motion_enabled) noexcept {
   const auto node = read_attribute_node(cursor);
   const auto cbo = try_const_uint(node.bump_offset);
   const auto csd = try_const_uint(node.store_derivatives);
+  const auto partial = [&] {
+    return parameter_partial(kernel_globals, shader_data, transforms, node,
+                             object_motion_enabled);
+  };
+  const auto footprint = [&] {
+    // Evaluate dUV with the two projected pixel axes, keeping the original
+    // Cycles derivatives and its attribute cache untouched. The UV stencil
+    // uses this constant step at each of its three displaced positions.
+    ShaderData projected = shader_data;
+    kernel_globals.project_surface_footprint(projected);
+    const auto desc = node_attr_init(kernel_globals, projected, node);
+    const auto uv = node_attr_derivative_eval(kernel_globals, projected, node, desc);
+    return .5f * (abs(uv.dx) + abs(uv.dy));
+  };
+  if (cbo && *cbo >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT) && csd) {
+    const auto v = *cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)
+                       ? footprint() : partial();
+    if (*csd) {
+      node_attr_store(node.output_type, stack, node.out_offset,
+                      Dual3{.val = v, .dx = make_float3(0.f), .dy = make_float3(0.f)});
+    } else {
+      node_attr_store(node.output_type, stack, node.out_offset, v);
+    }
+    return;
+  }
   const auto ca = try_const_int(node.attr);
   const auto cot = try_const_uint(node.output_type);
   const bool cacheable =
@@ -815,7 +916,15 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
     return eval_with_kg(kernel_globals, false);
   }();
   if (cbo) {
-    if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
+    if (*cbo >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU)) {
+      data.val = partial();
+      data.dx = make_float3(0.f);
+      data.dy = make_float3(0.f);
+    } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)) {
+      data.val = footprint();
+      data.dx = make_float3(0.f);
+      data.dy = make_float3(0.f);
+    } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
       data.val += data.dx * node.bump_filter_width;
     } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
       data.val += data.dy * node.bump_filter_width;
@@ -828,6 +937,17 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
     $elif(node.bump_offset ==
           static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
       data.val += data.dy * node.bump_filter_width;
+    }
+    $elif(node.bump_offset ==
+          static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)) {
+      data.val = footprint();
+      data.dx = make_float3(0.f);
+      data.dy = make_float3(0.f);
+    }
+    $elif(node.bump_offset >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU)) {
+      data.val = partial();
+      data.dx = make_float3(0.f);
+      data.dy = make_float3(0.f);
     };
   }
   if (csd) {
