@@ -84,6 +84,9 @@ void load_settings(Import &job) {
         s.samples = std::uint32_t(n);
     }
     s.max_depth = count(job.integrator.params,"maxdepth",5u,true);
+    if (s.integrator=="path" || s.integrator=="volpath") {
+        job.regularize=job.integrator.params.flag("regularize",false);
+    }
     if (s.filter != "gaussian" && s.filter != "box") {
         job.fail("unsupported PBRT pixel filter " + s.filter);
     }
@@ -306,6 +309,9 @@ PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &pat
     try {
         if (options.radial_segments < 3u || options.radial_segments > 4096u) {
             job.fail("invalid radial segment count");
+        }
+        if (options.spatial_mesh_blocks && !options.mesh_block_triangles) {
+            job.fail("spatial mesh blocks require a nonzero triangle limit");
         }
         const auto entry = std::filesystem::absolute(path).lexically_normal();
         job.directory = entry.parent_path();

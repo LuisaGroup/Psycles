@@ -98,7 +98,8 @@ class VolumeShadowComponentImpl final
         Var<luisa::compute::Ray> shadow_ray,
         UInt light_instance,
         UInt light_primitive,
-        const SurfaceGeometryContext *source = nullptr) const noexcept {
+        const SurfaceGeometryContext *source = nullptr,
+        VolumeStack *end_stack = nullptr) const noexcept {
         using ColorT = std::conditional_t<Spectral, Float4, Float3>;
         const auto make_color = [](float s) noexcept -> ColorT {
             if constexpr (Spectral) {
@@ -364,6 +365,7 @@ class VolumeShadowComponentImpl final
                 }
             }
         };
+        if (end_stack) { end_stack->copy_from(shadow_stack); }
         return transmittance;
     }
 
@@ -423,7 +425,7 @@ SampledSpectrum photon_volume_transmittance(
     const PathKernelConfig &config, const Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, Var<luisa::compute::Ray> ray,
     UInt source_instance, UInt source_primitive, UInt segment,
-    UInt2 *origin_medium) noexcept {
+    UInt2 *medium, VolumeStack *forward_stack) noexcept {
     struct Invocation {
         const PathKernelConfig &config;
         const Var<RenderKernelParameters> &parameters;
@@ -449,17 +451,26 @@ SampledSpectrum photon_volume_transmittance(
                           task.rng_hash, segment, 0x809140c7u),
                       task.rng_offset, task.sample_index, task.u_lambda, task.path_flags};
     const VolumeShadowComponentImpl traversal{config};
-    VolumeStack stack{std::max<std::size_t>(1u, config.volume_stack_size)};
-    const auto initial = make_camera_volume_stack_component();
-    (void)initial->initialize(config.scene, ray->origin(), shadow_visibility, stack);
-    if (origin_medium) { *origin_medium = photon_medium_key(*config.scene, stack); }
-    if (config.is_spectral()) {
-        return reconstruct_caustic_canon_from_task4(
-            config.spectrum->dimension(), traversal._emit_impl<true>(
-                input, stack, std::move(ray), source_instance, source_primitive));
+    std::optional<VolumeStack> enclosure;
+    if (!forward_stack) {
+        enclosure.emplace(std::max<std::size_t>(1u, config.volume_stack_size));
+        const auto initial = make_camera_volume_stack_component();
+        (void)initial->initialize(config.scene, ray->origin(), shadow_visibility, *enclosure);
     }
-    return SampledSpectrum::from_vec3(traversal._emit_impl<false>(
-        input, stack, std::move(ray), source_instance, source_primitive));
+    auto &stack = forward_stack ? *forward_stack : *enclosure;
+    auto transfer = [&]() noexcept {
+        if (config.is_spectral()) {
+            return reconstruct_caustic_canon_from_task4(
+                config.spectrum->dimension(), traversal._emit_impl<true>(
+                    input, stack, std::move(ray), source_instance, source_primitive,
+                    nullptr, forward_stack));
+        }
+        return SampledSpectrum::from_vec3(traversal._emit_impl<false>(
+            input, stack, std::move(ray), source_instance, source_primitive,
+            nullptr, forward_stack));
+    }();
+    if (medium) { *medium = photon_medium_key(*config.scene, stack); }
+    return transfer;
 }
 
 SampledSpectrum surface_volume_transmittance(

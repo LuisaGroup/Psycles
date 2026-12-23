@@ -23,7 +23,7 @@ import subprocess
 import time
 
 from pbrt_corpus import CORPUS, ORACLE, available_mib, child_mib, git, save
-from pbrt_preflight import device_samples, estimate, load_reports, stage_counts
+from pbrt_preflight import device_samples, estimate, load_reports, stage_counts, mesh_block_fingerprint
 from pbrt_cpu_reference import classify, reference
 
 
@@ -131,7 +131,7 @@ def live_renders():
             if len(item) > 1 and item[0].lower().startswith(names)]
 
 
-def ready(opts, video, label, row=None, probe=None):
+def ready(opts, video, label, row=None, probe=None, accepted=None):
     # Bound the wait inside the queue. A busy card postpones the group, never
     # authorizes competing work or termination of any other program.
     for retry in range(opts.preflight_attempts):
@@ -153,6 +153,8 @@ def ready(opts, video, label, row=None, probe=None):
               free_commit_mib=commit, whole_card_mib=used, free_disk_mib=disk, plan=plan)
         if not active and used is not None and used <= board_limit and min(
                 ram, commit) >= required_host and disk >= opts.disk_mib:
+            if plan is not None and accepted is not None:
+                accepted.update(plan)
             return True
         if plan and not plan["ready"] and plan.get("allowance_mib", 0) + used < plan.get("required_mib", 1e10):
             # Even a completely idle adapter cannot pass this planning gate.
@@ -271,6 +273,10 @@ def frames(opts):
                  if opts.partition_report else None)
         for row in rows:
             row["inventory"] = stage_counts(source, row, split, opts.mesh_block_triangles)
+            if opts.mesh_block_triangles and row["inventory"]:
+                compact = row["inventory"]["stats"].get("spatial_mesh_blocks", False)
+                if compact != opts.spatial_mesh_blocks:
+                    raise ValueError("spatial settings differ from post-partition evidence")
     return rows
 
 
@@ -386,7 +392,7 @@ def monitor(opts, out, row, command, video, env):
     return dict(exit=p.returncode, stop=reason, process_s=time.monotonic()-start, peaks=peaks, lows=lows)
 
 
-def render(opts, row, device, video):
+def render(opts, row, device, video, plan=None):
     out = opts.output / row["label"]
     out.mkdir(parents=True)
     env, settings = environment(out, opts.vt_host_mib)
@@ -407,7 +413,7 @@ def render(opts, row, device, video):
                "--scheduler", "wavefront-staged", "--spectrum", opts.spectrum,
                "--width", str(row["width"]), "--height", str(row["height"]),
                "--spp", str(row["spp"]), "--seed", str(opts.seed),
-               "--vt-mib", str(opts.vt_mib), "--ooc-mib", str(opts.ooc_mib),
+               "--vt-mib", str(plan["vt_mib"] if plan else opts.vt_mib), "--ooc-mib", str(opts.ooc_mib),
                "--exr", str(out / "linear.exr"), "--png", str(out / "preview.png"),
                "--report", str(out / "report.json")]
     # Request the complete film for visual validation, including sources
@@ -416,6 +422,8 @@ def render(opts, row, device, video):
     command.extend(["--pixelbounds", ",".join(map(str, box))])
     if opts.mesh_block_triangles:
         command.extend(["--mesh-block-triangles", str(opts.mesh_block_triangles)])
+        if opts.spatial_mesh_blocks:
+            command.append("--spatial-mesh-blocks")
     if row.get("diagnostic_depth"):
         command.extend(["--max-depth", str(row["depth"])])
     if opts.frame_capacity:
@@ -485,10 +493,14 @@ def render(opts, row, device, video):
             raise ValueError("missing multi-GGX audit")
         if opts.mesh_block_triangles:
             stats = report["stats"]
-            if stats.get("mesh_block_triangles") != opts.mesh_block_triangles:
+            if (stats.get("mesh_block_triangles") != opts.mesh_block_triangles or
+                    stats.get("spatial_mesh_blocks", False) != opts.spatial_mesh_blocks):
                 raise ValueError("requested mesh partition not confirmed")
             if not row["startup"]:
                 expected = row["inventory"]["stats"]
+                if (mesh_block_fingerprint(report["mesh_blocks"]) !=
+                        row["inventory"]["partition"]["block_sha256"]):
+                    raise ValueError("changed source primitive map")
                 for key in ("source_vertices", "shapes", "mesh_block_triangles", "split_shapes",
                             "triangles", "vertices", "largest_mesh_triangles", "placements",
                             "materials", "images", "media", "spans", "area_shapes"):
@@ -532,6 +544,8 @@ def main():
                    help="A successful --inspect --mesh-block-triangles report of the same world")
     p.add_argument("--persistent-mesh-mib", type=int, default=0,
                    help="require a measured cap for retained triangle sources and local SVM tables")
+    p.add_argument("--spatial-mesh-blocks", action="store_true",
+                   help="Use spatial grouping with verified source primitive IDs")
     p.add_argument("--mesh-block-triangles", type=int, default=0,
                    help="Subdivide large post-displacement meshes into bounded triangle buffers")
     p.add_argument("--frame-capacity", type=int, default=0)
@@ -545,6 +559,8 @@ def main():
                    help="opt in to profiled curve uploads up to this many total spans "
                         "after adapter-specific capacity review (one batch maximum)")
     p.add_argument("--vt-mib", type=int, default=1024)
+    p.add_argument("--vt-max-mib", type=int, default=0,
+                   help="allow per-frame VT growth up to this ceiling in measured mode")
     p.add_argument("--vt-host-mib", type=int, default=2048, help="Uncompressed source decode cache")
     p.add_argument("--ooc-mib", type=int, default=4096)
     p.add_argument("--spectrum", choices=["rgb", "xyz3", "hero4"], default="xyz3")
@@ -572,12 +588,16 @@ def main():
     if min(opts.spp, opts.long_edge, opts.vt_mib, opts.ooc_mib, opts.timeout,
            opts.start_vram_mib, opts.max_vram_mib, opts.start_host_mib, opts.reserve_mib) <= 0:
         p.error("positive sample, image and budget settings required")
+    if opts.vt_max_mib and (not opts.planning_evidence or opts.vt_max_mib < opts.vt_mib):
+        p.error("--vt-max-mib requires measured mode and must be at least --vt-mib")
     if min(opts.local_geometry_mib, opts.frame_capacity) < 0:
         p.error("negative resource limit")
     if not 0 <= opts.curve_span_limit <= 4_000_000 or (opts.curve_span_limit and not opts.planning_evidence):
         p.error("--curve-span-limit requires measured mode and at most 4M spans")
     if opts.diagnostic_max_depth is not None and not 0 <= opts.diagnostic_max_depth <= 1024:
         p.error("expected a diagnostic depth from 0 through 1024")
+    if opts.spatial_mesh_blocks and not opts.mesh_block_triangles:
+        p.error("spatial blocks require a nonzero triangle limit")
     if not 0 <= opts.mesh_block_triangles <= 8_000_000:
         p.error("mesh blocks require at most 8M triangles")
     if bool(opts.mesh_block_triangles) != bool(opts.partition_report):
@@ -624,13 +644,14 @@ def main():
             if (opts.output / "yield.request").is_file():
                 event(opts.output, "yielded", next_label=row["label"])
                 return 4
-            if not ready(opts, video, row["label"], row, probe):
+            plan = {}
+            if not ready(opts, video, row["label"], row, probe, plan):
                 event(opts.output, "deferred", label=row["label"], reason="unsafe preflight")
                 if row["startup"] or not opts.planning_evidence:
                     return 2
                 failures += 1
                 continue
-            data = render(opts, row, device, video)
+            data = render(opts, row, device, video, plan)
             if data["status"] != "finite":
                 failures += 1
             if row["startup"]:

@@ -6,7 +6,8 @@ import unittest
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from pbrt_preflight import estimate, world_key, mesh_bound, partition_evidence
+from pbrt_preflight import (estimate, world_key, mesh_bound, partition_evidence,
+                            mesh_block_counts, mesh_block_fingerprint)
 from pbrt_visual import counters
 
 
@@ -25,6 +26,39 @@ class Admission(unittest.TestCase):
 
     def plan(self, used=4000):
         return estimate(self.row, self.startup, used, self.opts)
+
+    def test_texture_growth_is_opt_in_and_bounded(self):
+        base = self.plan()
+        self.assertEqual(base["vt_mib"], 1024)
+        self.assertEqual(base["vt_growth_mib"], 0)
+        self.opts.vt_max_mib = 4096
+        full = self.plan()
+        self.assertEqual(full["vt_mib"], 4096)
+        for key in ("required_mib", "tracing_mib", "upload_mib", "textures_mib"):
+            self.assertEqual(full[key] - base[key], 3072)
+        self.stats["images"] = 0
+        empty = self.plan()
+        self.assertEqual(empty["textures_mib"], 0)
+        self.assertEqual(empty["vt_growth_mib"], 0)
+
+    def test_texture_growth_leaves_blas_overcommit_and_transients(self):
+        self.opts.vt_max_mib = 16384
+        self.opts.ooc_mib = 512
+        self.stats.update(vertices=4_000_000, triangles=8_000_000, largest_mesh_triangles=100_000)
+        p = self.plan()
+        self.assertTrue(p["ready"])
+        self.assertEqual((p["bvh_mib"], p["bvh_peak_mib"]), (512, 1024))
+        self.assertGreater(p["vt_growth_mib"], 0)
+        self.assertLess(p["tracing_mib"] + 512, p["allowance_mib"])
+        # Only enough for base residency. Decline growth, even if the
+        # soft budget alone would have left space for more texture tiles.
+        used = int(4000 + p["allowance_mib"] - p["tracing_mib"] + p["vt_growth_mib"] - 256)
+        small = self.plan(used)
+        self.assertTrue(small["ready"])
+        self.assertEqual(small["vt_growth_mib"], 0)
+        failed = self.plan(used + 1024)
+        self.assertFalse(failed["ready"])
+        self.assertEqual(failed["vt_growth_mib"], 0)
 
     def test_persistent_sources(self):
         self.opts.spectrum = "xyz3"
@@ -75,6 +109,21 @@ class Admission(unittest.TestCase):
             other.write_text(world + 'Shape "sphere"\n')
             with self.assertRaises(ValueError):
                 partition_evidence(report, split, 16)
+
+    def test_spatial_block_coverage(self):
+        blocks = [dict(source_shape=3, geometry=1, first_triangle=0, triangles=4,
+                       source_runs=[[0, 0], [2, 4]]),
+                  dict(source_shape=3, geometry=2, first_triangle=2, triangles=4,
+                       source_runs=[[0, 2], [2, 6]])]
+        self.assertEqual(mesh_block_counts(blocks, 4, True), ({3: 8}, 2))
+        with self.assertRaises(ValueError):
+            mesh_block_counts(blocks, 4, False)
+        original = mesh_block_fingerprint(blocks)
+        for bad in ([2, 5], [1, 6], [4, 6], [2, 1], [2, 6.5]):
+            blocks[1]["source_runs"][1] = bad
+            with self.assertRaises(ValueError):
+                mesh_block_counts(blocks, 4, True)
+            self.assertNotEqual(mesh_block_fingerprint(blocks), original)
 
     def test_curves(self):
         no_curves = self.plan()

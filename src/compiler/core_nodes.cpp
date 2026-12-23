@@ -1367,7 +1367,8 @@ NodeRegistry make_core_node_registry() {
                             input("Normal", SocketType::normal,
                                   SocketValue::normal({0.0f, 0.0f, 0.0f}))},
                  .outputs = {output("Closure", SocketType::closure)},
-                 .properties = {},
+                 .properties = {property("ShadingFrame", SocketType::boolean,
+                                         SocketValue::boolean(false))},
                  .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(
@@ -1587,6 +1588,7 @@ NodeRegistry make_core_node_registry() {
                                 property("DiffusionTable", SocketType::unsigned_integer, SocketValue::unsigned_integer(0u)),
                                 property("FromReflectance", SocketType::boolean, SocketValue::boolean(false)),
                                 property("MultiGGX", SocketType::boolean, SocketValue::boolean(false)),
+                                property("Regularize", SocketType::boolean, SocketValue::boolean(false)),
                                 property("MaxDepth", SocketType::unsigned_integer, SocketValue::unsigned_integer(10u)),
                                 property("Samples", SocketType::unsigned_integer, SocketValue::unsigned_integer(1u))},
                  .required_features = feature_bit(ShaderFeature::surface)}));

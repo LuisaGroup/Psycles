@@ -23,6 +23,10 @@ constexpr std::array radii{1.0e-7f,
 constexpr std::array triangle_random{luisa::float2{0.1f, 0.8f},
                                      luisa::float2{0.75f, 0.2f},
                                      luisa::float2{0.25f, 0.75f},
+                                     luisa::float2{0.8f, 0.3f},
+                                     luisa::float2{0.1f, 0.8f},
+                                     luisa::float2{0.75f, 0.2f},
+                                     luisa::float2{0.25f, 0.75f},
                                      luisa::float2{0.8f, 0.3f}};
 
 [[nodiscard]] bool approximately_equal(float actual,
@@ -91,12 +95,16 @@ int main(int argc, char **argv) {
                                   BufferFloat4 sample_c,
                                   BufferFloat4 sample_d) noexcept {
         const auto index = dispatch_x();
-        const auto is_near = index < 2u;
+        // Repeat both distances in different length units. Shrink the
+        // near pair, enlarge the far pair, and keep random numbers fixed.
+        const auto is_near = (index % 4u) < 2u;
+        const auto scale = select(1.0f, select(128.0f, 1.0f / 128.0f, is_near),
+                                  index >= 4u);
         const auto z = select(100.0f, 1.0f, is_near);
         const auto reference = make_float3(0.0f, 0.0f, 0.0f);
-        const auto p0 = make_float3(-2.0f, -2.0f, z);
-        const auto p1 = make_float3(2.0f, -2.0f, z);
-        const auto p2 = make_float3(0.0f, 2.0f, z);
+        const auto p0 = scale * make_float3(-2.0f, -2.0f, z);
+        const auto p1 = scale * make_float3(2.0f, -2.0f, z);
+        const auto p2 = scale * make_float3(0.0f, 2.0f, z);
         const auto result = spherical_geometry::sample_triangle(
             reference, p0, p1, p2, randoms.read(index), warp_uniform_branch);
         const auto forward = spherical_geometry::triangle_directional_pdf(
@@ -137,7 +145,9 @@ int main(int argc, char **argv) {
            << sample_d_buffer.copy_to(luisa::span{sample_d}) << synchronize();
 
     for (std::size_t i = 0u; i < triangle_random.size(); ++i) {
-        const auto expected_solid_angle_branch = i < 2u;
+        const auto expected_solid_angle_branch = i % 4u < 2u;
+        const auto scale = i < 4u ? 1.0f :
+            (expected_solid_angle_branch ? 1.0f / 128.0f : 128.0f);
         const auto &a = sample_a[i];
         const auto &b = sample_b[i];
         const auto &c = sample_c[i];
@@ -145,15 +155,26 @@ int main(int argc, char **argv) {
         const auto reconstructed =
             luisa::float3{(1.0f - a.x - a.y) * -2.0f + a.x * 2.0f,
                           (1.0f - a.x - a.y) * -2.0f + a.x * -2.0f + a.y * 2.0f,
-                          i < 2u ? 1.0f : 100.0f};
+                          expected_solid_angle_branch ? 1.0f : 100.0f};
         const auto direction_length =
             std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
-        const auto position_error = std::max({std::abs(reconstructed.x - b.x),
-                                              std::abs(reconstructed.y - b.y),
-                                              std::abs(reconstructed.z - b.z)});
-        const auto branch = c.w > 0.5f && d.y > 0.5f;
+        const auto position_error = std::max({std::abs(reconstructed.x - b.x / scale),
+                                              std::abs(reconstructed.y - b.y / scale),
+                                              std::abs(reconstructed.z - b.z / scale)});
+        if (i >= 4u) {
+            const auto &base = sample_a[i - 4u];
+            if (!approximately_equal(a.w, base.w, 3.0e-5) ||
+                !approximately_equal(a.z / scale, base.z, 3.0e-5) ||
+                std::abs(a.x - base.x) > 2.0e-5f ||
+                std::abs(a.y - base.y) > 2.0e-5f) {
+                std::cerr << "triangle sampling depends on length units at " << i << '\n';
+                return EXIT_FAILURE;
+            }
+        }
+        const auto branch = c.w > 0.5f;
         const auto valid = b.w > 0.5f && d.z > 0.5f;
-        if (!valid || branch != expected_solid_angle_branch || a.x < -1.0e-4f ||
+        if (!valid || branch != expected_solid_angle_branch ||
+            (d.y > 0.5f) != expected_solid_angle_branch || a.x < -1.0e-4f ||
             a.y < -1.0e-4f || a.x + a.y > 1.0f + 1.0e-4f ||
             std::abs(direction_length - 1.0f) > 2.0e-5f ||
             position_error > 2.0e-4f ||

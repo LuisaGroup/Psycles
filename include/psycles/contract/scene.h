@@ -519,6 +519,20 @@ inline constexpr auto all_ray_visibility =
     visibility_bit(RayVisibility::shadow) |
     visibility_bit(RayVisibility::volume_scatter);
 
+// An exclusive value of a triangle instance's visibility_mask. Register
+// its emissive triangles for lighting, but let every ray pass through.
+// This is not an additional ray type. Existing all-rays masks (including
+// 0xff and ~0u) retain their usual intersection and sampling behavior.
+inline constexpr std::uint32_t sampled_emission_only_visibility = 1u << 6u;
+static_assert((sampled_emission_only_visibility & all_ray_visibility) == 0u);
+[[nodiscard]] constexpr bool sampled_emission_only(std::uint32_t visibility) noexcept {
+    return visibility == sampled_emission_only_visibility;
+}
+[[nodiscard]] constexpr std::uint32_t instance_ray_visibility(std::uint32_t visibility) noexcept {
+    return sampled_emission_only(visibility) ? 0u :
+           visibility == ~std::uint32_t{0u} ? all_ray_visibility : visibility;
+}
+
 // Illumination and shadow membership are independent of camera visibility.
 // Share the (usually empty) exclusions across placements with the same links.
 struct InstanceLightLinks {

@@ -24,10 +24,23 @@ std::shared_ptr<SppmPass> make_sppm_pass(
     const bool volume = path.sppm.volume;
     if (!path.scene || !path.scene->has_caustics_casters ||
         (!path.scene->has_caustics_receivers && !volume) ||
-        (!path.scene->has_caustics_lights && !path.scene->photon_only_light_count) ||
+        (!path.sppm.environment_only && !path.scene->has_caustics_lights &&
+         !path.scene->photon_only_light_count) ||
         !path.scene->caustics_caster_triangles) {
         throw std::invalid_argument(
-            "SPPM requires marked triangle casters, receivers and analytic lights");
+            "SPPM requires marked triangle casters, receivers or volume, and an enabled source");
+    }
+    if (path.sppm.environment_only) {
+        if (!path.background_sampling || !path.scene->environment_in_light_distribution ||
+            !path.scene->background_equal_area_frame || !path.next_event_estimation) {
+            throw std::invalid_argument(
+                "Environment SPPM requires NEE and a sampled, equal-area world map");
+        }
+        if (path.scene->has_caustics_lights || path.scene->photon_only_light_count ||
+            path.sppm.guiding || path.sppm.ris_candidates != 1u) {
+            throw std::invalid_argument(
+                "Environment SPPM requires exclusive world selection without analytic RIS or guiding");
+        }
     }
     if (record_volume && !volume) {
         throw std::invalid_argument("The volume photon pass requires volume caustics");
@@ -79,7 +92,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
       _retry_a{_scene->device.create_buffer<luisa::uint>(_photons)},
       _retry_b{_scene->device.create_buffer<luisa::uint>(_photons)},
       _lights{_scene->device.create_buffer<luisa::uint>(
-          _scene->light_count + _scene->photon_only_light_count)},
+          std::max<std::size_t>(1u, _scene->light_count + _scene->photon_only_light_count))},
       _light_meta{_scene->device.create_buffer<luisa::float2>(
           std::max<std::size_t>(1u, _scene->light_count + _scene->photon_only_light_count))} {
     const auto pixels = options.render_pixel_count;
@@ -324,6 +337,16 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
 }
 
 void CausticPhotonMap::select_emitters(Stream &stream) {
+    if (_settings.environment_only) {
+        // The world is not an analytic light. The dedicated emitter kernel
+        // uses the world CDF and never dereferences an analytic light slot.
+        _light_indices.assign(1u, ~0u);
+        _ris_candidates = 1u;
+        LUISA_INFO("SPPM source=world photons={} radius={} caster_triangles={} objects={} volume={}",
+                   _photons, _settings.initial_radius, _scene->caustics_caster_triangle_count,
+                   _scene->caustics_caster_object_count, _settings.volume);
+        return;
+    }
     // Light indices are stable during a render. Re-evaluate the flags when
     // starting a new film so a lighting-only scene update is respected.
     const auto suffix = _scene->light_count + _scene->portal_count;

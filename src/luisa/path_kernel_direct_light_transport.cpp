@@ -517,9 +517,13 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     task, invocation.parameters.wavefront_frame_capacity,
                     spectral_ptr);
             } else {
-                const bool is_coro =
-                    defer_until_after_surface_scatter(cut_policy);
-                if (is_coro || spectral_ptr != nullptr || _evaluator.photon_scene) {
+                // Ordering a traced contribution before surface scatter
+                // does not prohibit suspending the same path. Keep the
+                // existing light and shadow continuations around VT waits.
+                const bool deferred = defer_until_after_surface_scatter(cut_policy);
+                if (deferred || spectral_ptr != nullptr || _evaluator.photon_scene) {
+                    const bool is_coro =
+                        cut_policy == PathCoroutineCutPolicy::cycles_wavefront;
                     Bool active = true;
                     Bool visible = false;
                     run_shade_light_nee(active, is_coro);
@@ -551,17 +555,20 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                 invocation.stage_profile->enter(
                                     MegakernelStageProfileState::stage_shadow_trace);
                             }
+                            // Keeping a traced contribution in order disables
+                            // deferred shading, but a cold shadow proxy still
+                            // needs the same residency wait as a deferred ray.
                             _evaluator.trace_shadow_loop(
                                 task, invocation.parameters, active, visible,
-                                false, sample.vt_wait_resident, spectral_ptr, {},
-                                sample.part_wait_resident);
+                                false, sample.vt_wait_resident, spectral_ptr,
+                                sample.ooc_wait_resident, sample.part_wait_resident);
                         };
                     }
 
                     $if(visible) {
                         const auto unclamped_contribution =
                             task.shadow_throughput;
-                        if (is_coro) {
+                        if (deferred) {
                             _trace->record_contribution(
                                 bounce, unclamped_contribution);
                         }
@@ -575,7 +582,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                                     invocation.parameters);
                             };
                         }
-                        if (!is_coro) {
+                        if (!deferred) {
                             _trace->record_contribution(bounce, contribution);
                         }
                         const LocalRegisterFilmAccumulator film_acc{sample};

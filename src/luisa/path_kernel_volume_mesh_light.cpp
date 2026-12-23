@@ -1,6 +1,7 @@
 #include "path_kernel_volume_mesh_light.h"
 
 #include "path_kernel_emissive_triangle.h"
+#include "cycles_shader_identity.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <psycles/luisa/volume_light_interval.h>
@@ -135,7 +136,9 @@ class MeshVolumeLightProvider final
                     light.geometry
                         .emitter
                         .primitive_index;
-                _result.use_mis = true;
+                _result.use_mis =
+                    (light.geometry.emitter.cycles_shader_flags &
+                     cycles_shader_identity::use_mis) != 0u;
                 _result.emission_is_constant = _emission_is_constant;
                 _result.valid = true;
             };

@@ -154,10 +154,10 @@ template<typename T>
   return {lhs.x * rhs.x, lhs.y * rhs.y, lhs.z * rhs.z};
 }
 
-// Isomorphic host projection of Cycles 5.2.1 output_estimate_emission. The
-// recursion intentionally follows closure edges independently, including
-// shared subgraphs: this is an importance estimate, not common-subexpression
-// evaluation or rendered radiance.
+// Based on Cycles 5.2.1 output_estimate_emission. Retain known strength
+// factors on masked lights. Follow closure edges independently, including
+// shared subgraphs, to estimate sampling importance. Emitted radiance is
+// still evaluated by the shader.
 [[nodiscard]] Vec3f output_estimate_emission(GraphOutput *output,
                                              bool &is_constant) noexcept {
   auto *node = output != nullptr ? output->parent : nullptr;
@@ -192,6 +192,31 @@ template<typename T>
       estimate = multiply(estimate, *value);
     }
     return estimate;
+  }
+
+  // A mask (for example 1 - Backfacing) varies across evaluations, but
+  // multiplying it by a known strength still changes how often this light
+  // should be sampled. Never turn a linked input into constant emission.
+  if (node->type == node_type::math && output->type == GraphSocketType::floating) {
+    const auto op = node->properties.find("Operation");
+    const auto *name = op != node->properties.end()
+                           ? std::get_if<std::string>(&op->second.value)
+                           : nullptr;
+    if (name && *name == "MULTIPLY") {
+      is_constant = false;
+      const auto *a = node->input("Value1");
+      const auto *b = node->input("Value2");
+      if (a && a->link) { std::swap(a, b); }
+      const auto scale = literal<float>(a, contract::SocketType::floating);
+      if (scale && std::isfinite(*scale) && *scale > 0.0f && b && b->link) {
+        const auto estimate = output_estimate_emission(b->link, is_constant);
+        const auto scaled = multiply(estimate, *scale);
+        if (std::isfinite(scaled.x) && std::isfinite(scaled.y) &&
+            std::isfinite(scaled.z) && (scaled.x || scaled.y || scaled.z)) {
+          return scaled;
+        }
+      }
+    }
   }
 
   if (node->type == node_type::light_falloff ||

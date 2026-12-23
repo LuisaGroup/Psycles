@@ -167,10 +167,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             std::max(instance.ambient_occlusion_distance, 0.0f);
         state.has_ambient_occlusion_object_distance |=
             instance.ambient_occlusion_distance > 0.0f;
-        const auto normalized_visibility =
-            instance.visibility_mask == ~std::uint32_t{0u}
-                ? contract::all_ray_visibility
-                : instance.visibility_mask;
+        const bool sampled_only = contract::sampled_emission_only(instance.visibility_mask);
+        const auto normalized_visibility = contract::instance_ray_visibility(instance.visibility_mask);
         state.instances.emplace_back(InstanceGpu{
             .geometry_index = geometry_iter->second,
             .override_offset = override_offset,
@@ -243,9 +241,12 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             geometry_iter->second,
             cycles_object_index);
 
+        // A sampling-only emitter has no camera or continuation hits, yet
+        // diffuse, glossy, transmission and volume paths can sample it.
+        const auto light_visibility =
+            sampled_only ? contract::all_ray_visibility : normalized_visibility;
         const auto light_visible =
-            instance.visibility_mask == ~std::uint32_t{0u} ||
-            (instance.visibility_mask & mesh_light_sampling_visibility) != 0u;
+            (light_visibility & mesh_light_sampling_visibility) != 0u;
         const auto emission_start = profile && light_visible
                                         ? Clock::now() : Clock::time_point{};
         const bool skip_emission = light_visible && fast_preload &&
@@ -323,13 +324,15 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     cycles_shader_identity::emissive_triangle(
                         base_shader_index,
                         smooth,
-                        normalized_visibility,
-                        instance.is_shadow_catcher);
+                        light_visibility,
+                        instance.is_shadow_catcher,
+                        !sampled_only);
                 const auto tri_cycles_shader_flags =
                     cycles_shader_identity::emissive_triangle_flags(
                         smooth,
-                        normalized_visibility,
-                        instance.is_shadow_catcher);
+                        light_visibility,
+                        instance.is_shadow_catcher,
+                        !sampled_only);
                 state.emissive_triangles.emplace_back(EmissiveTriangleGpu{
                     .instance_index = instance_index,
                     .geometry_index = geometry_iter->second,
@@ -339,7 +342,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .parameter_block = tag_iter->second.parameter_block,
                     .emission_sampling = tri_emission_sampling,
                     .emission_is_constant = tri_emission_is_constant,
-                    .visibility_mask = normalized_visibility,
+                    .visibility_mask = light_visibility,
                     .cycles_primitive_index = tri_cycles_primitive_index,
                     .cycles_object_index = cycles_object_index,
                     .cycles_shader_id = tri_cycles_shader_id,

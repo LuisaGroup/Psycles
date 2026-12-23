@@ -55,6 +55,13 @@ class MaterialBuilder final : public Textures {
     NodeId physical(const char *model,const Params *layer=nullptr) {
         const auto id=g.add_node(nt::scattering_bsdf);
         property(id,"Model",Literal::string(model));
+        // These material interfaces contain Trowbridge-Reitz distributions.
+        // The per-hit test is deferred until the path history is available.
+        const auto kind=std::string_view(model);
+        if (job.regularize && (kind=="DIELECTRIC" || kind=="CONDUCTOR" ||
+            kind=="COATED_DIFFUSE" || kind=="COATED_CONDUCTOR" || kind=="SUBSURFACE")) {
+            property(id,"Regularize",Literal::boolean(true));
+        }
         // Compensation is a renderer option. Coatings already run an
         // interface/substrate walk and subsurface has its own exit model.
         if (job.options.multi_ggx &&
@@ -323,7 +330,11 @@ class MaterialBuilder final : public Textures {
             }
             if (boundary_type(e.type)) { return simple(nt::transparent_bsdf,gray(1)); }
             if (e.type=="diffuse") {
-                return simple(nt::diffuse_bsdf,albedo(spectrum(p,"reflectance",gray(.5f))));
+                // A PBRT Lambertian is supported on the hemisphere of Ns
+                // containing the incident direction. Ng determines ray offsets.
+                const auto result=simple(nt::diffuse_bsdf,albedo(spectrum(p,"reflectance",gray(.5f))));
+                property(result.node,"ShadingFrame",Literal::boolean(true));
+                return result;
             }
             if (e.type=="diffusetransmission") {
                 const auto id=physical("DIFFUSE_TRANSMISSION");
@@ -436,7 +447,17 @@ public:
         volume(name);
     }
 
-    void build(const Binding &b) {
+    // PBRT-v4 DiffuseAreaLight treats a FloatConstantTexture of exactly
+    // zero as a sampling-only emitter. Test the authored texture class:
+    // an image or a procedural graph that evaluates to zero is a cutout.
+    bool sampled_only(const Binding &b) {
+        if (!b.emitter) { return false; }
+        if (b.alpha.empty()) { return b.opacity==0.f; }
+        const auto t=job.textures.find("float:"+b.alpha);
+        return t!=job.textures.end() && t->second.type=="constant" &&
+               lookup(b.alpha,false).number()==0.f;
+    }
+    void build(const Binding &b,bool sampled_only_emission) {
         const auto &e=job.materials.at(b.material);
         material.name=b.material.empty() || b.material.front()=='\1' ? e.type:b.material;
         if (material.name.empty()) { material.name="interface"; }
@@ -449,7 +470,7 @@ public:
         if (!boundary || !boundary_type(e.type) || b.emitter || !b.alpha.empty() || b.opacity<1.f) {
             auto s=surface(b.material);
             if (b.emitter) { s=add(s,emission(job.emitters.at(b.emitter))); }
-            if (b.opacity<1.f || !b.alpha.empty()) {
+            if (!sampled_only_emission && (b.opacity<1.f || !b.alpha.empty())) {
                 s=mix(simple(nt::transparent_bsdf,gray(1)),s,b.alpha.empty() ? Signal(b.opacity):lookup(b.alpha,false));
             }
             g.set_root(ShaderDomain::surface,s);
@@ -535,7 +556,8 @@ void parameter_derivatives(TriangleMeshDesc &mesh,bool fallback) {
 } // namespace
 
 void Import::build_materials() {
-    std::set<MaterialId> oriented,with_fallback;
+    std::set<MaterialId> oriented,with_fallback,sampled_only;
+    std::set<MaterialId> interfaces,receivers;
     std::set<GeometryId> fallback_meshes;
     for (const auto &[id,mesh]:scene.geometries) {
         if (needs_tangent_fallback(mesh)) {
@@ -543,19 +565,76 @@ void Import::build_materials() {
             with_fallback.insert(mesh.material_slots.begin(),mesh.material_slots.end());
         }
     }
+    // A potentially zero interpolated S requests the derivative fallback
+    // for the entire authored mesh. Partitioning must not change its layout.
+    if (options.spatial_mesh_blocks && !fallback_meshes.empty()) {
+        std::set<std::uint64_t> shapes;
+        for (const auto &part:result.mesh_blocks) {
+            if (fallback_meshes.contains(GeometryId{part.geometry})) { shapes.insert(part.shape); }
+        }
+        for (const auto &part:result.mesh_blocks) {
+            if (shapes.contains(part.shape)) { fallback_meshes.insert(GeometryId{part.geometry}); }
+        }
+    }
     optics::TableCache cache;
     for (const auto &[binding,id] : bindings) {
         MaterialDesc m;
         MaterialBuilder builder(*this,m,cache,with_fallback.contains(id));
-        builder.build(binding);
+        const bool only=builder.sampled_only(binding);
+        builder.build(binding,only);
+        if (only) { sampled_only.insert(id); }
+        if (options.mark_caustics) {
+            const auto &type=materials.at(binding.material).type;
+            if (type=="dielectric" || type=="thindielectric" || type=="conductor") {
+                interfaces.insert(id);
+            } else if (type=="diffuse" || type=="coateddiffuse" ||
+                       type=="coatedconductor" || type=="diffusetransmission") {
+                receivers.insert(id);
+            }
+        }
         if (builder.has_surface_frame()) { oriented.insert(id); }
         scene.materials.emplace(id,std::move(m));
+    }
+    // Imported triangle shapes have a single effective binding per mesh
+    // block. Resolve it after instantiation, including every placement of
+    // an object definition. A BSDF may be shared with visible objects.
+    if (!sampled_only.empty()) {
+        for (auto &[id,instance]:scene.instances) {
+            const auto found=scene.geometries.find(instance.geometry);
+            const bool curve=found==scene.geometries.end();
+            const auto &slots=curve ? scene.curve_geometries.at(instance.geometry).material_slots:
+                                      found->second.material_slots;
+            const auto is_hidden=[&](MaterialId m) { return sampled_only.contains(m); };
+            if (std::none_of(slots.begin(),slots.end(),is_hidden)) { continue; }
+            if (curve || !instance.material_overrides.empty() ||
+                !std::all_of(slots.begin(),slots.end(),is_hidden)) {
+                fail("sampling-only area lights require a homogeneous triangle-mesh binding");
+            }
+            instance.visibility_mask=sampled_emission_only_visibility;
+        }
     }
     if (!camera_medium.empty()) {
         if (!scene.world_shader) { scene.world_shader=MaterialId{bindings.size()+1u}; }
         auto &world=scene.materials[*scene.world_shader];
         if (world.name.empty()) { world.name="world"; }
         MaterialBuilder(*this,world,cache,false).build_camera_medium(camera_medium);
+    }
+    if (options.mark_caustics) {
+        std::size_t caster_count=0,receiver_count=0;
+        for (auto &[id,instance]:scene.instances) {
+            const auto mesh=scene.geometries.find(instance.geometry);
+            if (mesh==scene.geometries.end()) { continue; }
+            const auto &slots=mesh->second.material_slots;
+            // The frontend assigns one material per shape. Do not mark a
+            // mixed interface as wholly specular.
+            if (slots.size()!=1u || !instance.material_overrides.empty()) { continue; }
+            instance.is_caustics_caster=interfaces.contains(slots.front());
+            instance.is_caustics_receiver=receivers.contains(slots.front());
+            caster_count+=instance.is_caustics_caster;
+            receiver_count+=instance.is_caustics_receiver;
+        }
+        result.diagnostics.emplace_back("SPPM triangle placements: interfaces="+
+            std::to_string(caster_count)+" receivers="+std::to_string(receiver_count));
     }
     if (oriented.empty()) { return; }
     for (auto &[id,mesh]:scene.geometries) {

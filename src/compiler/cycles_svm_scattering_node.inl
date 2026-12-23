@@ -64,6 +64,14 @@ public:
     const auto mode = properties.find("MultiGGX");
     const auto *active = mode == properties.end() ? nullptr : std::get_if<bool>(&mode->second.value);
     const bool compensate = active && *active;
+    const auto option = properties.find("Regularize");
+    const auto *blur = option == properties.end() ? nullptr : std::get_if<bool>(&option->second.value);
+    const bool regularize = blur && *blur;
+    if (regularize && (fiber || type == CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID ||
+                       type == CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID)) {
+      compiler.fail("Regularization requires a GGX interface");
+      return;
+    }
     if (compensate && type != CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID &&
         type != CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID) {
       compiler.fail("MultiGGX is available only on bare dielectric and conductor interfaces");
@@ -87,6 +95,7 @@ public:
         .optical_table = handle ? static_cast<uint>(*handle) : 0u,
         .normal_offset = compiler.input_link("Normal"),
         .tangent_offset = compiler.input_link("Tangent"),
-        .from_reflectance = static_cast<uint8_t>((metal || fiber) && reflectance), ._pad = 0u});
+        .from_reflectance = static_cast<uint8_t>((metal || fiber) && reflectance),
+        .regularize = static_cast<uint8_t>(regularize)});
   }
 };

@@ -1533,6 +1533,29 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                                                              shader_data.N);
 
       const auto weight = closure_weight * mix_weight;
+      const auto lambertian = [&]() noexcept {
+        static_assert(CLOSURE_BSDF_FRAME_DIFFUSE_ID == cycles_closure::type_frame_diffuse);
+        if (!(usage.surface_closure_mask & ClosureUsage::bit(CLOSURE_BSDF_FRAME_DIFFUSE_ID))) {
+          diffuse_setup(shader_data, normal, weight);
+          return;
+        }
+        // Retain the policy on each closure. A mixture can contain both
+        // hemispheres. An unconnected normal still uses the smooth normal.
+        const Bool frame = cursor.byte(normal_packed, 1u) != 0u;
+        const Float mu = dot(normal, shader_data.wi);
+        const Float3 n = select(normal, -normal, frame & (mu < 0.0f));
+        const UInt type = select(unsigned(CLOSURE_BSDF_DIFFUSE_ID),
+                                 unsigned(CLOSURE_BSDF_FRAME_DIFFUSE_ID), frame);
+        const auto allocated = bsdf_allocate_typed(
+            shader_data, select(weight, make_float3(0.f), frame & (mu == 0.f)), type, n);
+        $if(allocated.valid) {
+          shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+          // The light tree (and MIS replay) must also consider lights on the
+          // far side of the smooth normal. This is a support flag only.
+          shader_data.flag |= select(0u, unsigned(shader_data_bsdf_has_transmission),
+                                     frame & !all(n == shader_data.N));
+        };
+      };
       const bool may_lambertian =
           (usage.diffuse_node_mask & ClosureUsage::diffuse_lambertian) != 0u;
       const bool may_oren_nayar =
@@ -1542,7 +1565,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         static_cast<void>(color_y);
         static_cast<void>(color_z);
         static_cast<void>(roughness_input);
-        diffuse_setup(shader_data, normal, weight);
+        lambertian();
       } else {
         const auto roughness = stack_load_input_float(stack, roughness_input);
         if (!may_lambertian && may_oren_nayar) {
@@ -1552,7 +1575,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
           oren_nayar_setup(shader_data, normal, weight, roughness, color);
         } else {
           $if(roughness < 1.0e-5f) {
-            diffuse_setup(shader_data, normal, weight);
+            lambertian();
           }
           $else {
             const auto color = clamp(
@@ -1606,7 +1629,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
   };
 
   const auto emit_scattering = [&](Expr<std::uint32_t> type) noexcept {
-    node_scattering(cursor, stack, type, closure_weight, mix_weight, shader_data);
+    node_scattering(cursor, stack, type, closure_weight, mix_weight, shader_data, path_state.flag);
   };
 
   const auto emit_static_bsdf = [&](std::uint32_t ct) noexcept {

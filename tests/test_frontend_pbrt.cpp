@@ -4,6 +4,7 @@
 #include <psycles/sampling/gradient_cloud.h>
 #include <psycles/sampling/compound_lens_setup.h>
 #include "../src/frontend_pbrt/pbrt_import.h"
+#include "../src/frontend_pbrt/pbrt_mesh_blocks.h"
 
 #include "../src/frontend_pbrt/pbrt_measured.h"
 #include "reference/pbrt_measured_cpu.h"
@@ -123,6 +124,265 @@ struct Scratch {
         fs::remove(path,ec);
     }
 };
+
+// Check source IDs independently of the BLAS-local indices. In particular
+// these tests do not use the floating point pbrt:faceIndices as a map.
+using Mesh=TriangleMeshDesc;
+namespace blocks=psycles::frontend_pbrt::detail::mesh_blocks;
+struct BlockHit {
+    std::uint64_t face=~std::uint64_t{};
+    double t=1e30,u{},v{};
+    bool operator==(const BlockHit &) const = default;
+};
+
+struct BlockCheck {
+    const Mesh &source;
+    std::vector<std::uint8_t> seen;
+    std::vector<std::array<double,3>> origins;
+    std::vector<BlockHit> hits;
+    double cost{};
+    std::uint64_t runs{};
+    explicit BlockCheck(const Mesh &mesh):source(mesh),seen(mesh.triangles.size()) {
+        // Axis-aligned probes through the interiors of selected triangles
+        // as well as the rest of the mesh. Both faces are hittable.
+        for (unsigned i=0;i<24;++i) {
+            const auto &f=mesh.triangles[(2u*i+1u)*mesh.triangles.size()/48u];
+            const auto &a=mesh.positions[f[0]],&b=mesh.positions[f[1]],&c=mesh.positions[f[2]];
+            origins.push_back({a.x*.27+b.x*.31+c.x*.42,
+                               a.y*.27+b.y*.31+c.y*.42,
+                               a.z*.27+b.z*.31+c.z*.42});
+        }
+        origins.push_back({1e20,1e20,1e20});
+        hits.resize(origins.size());
+    }
+
+    void intersect(const Mesh &m,const PbrtMeshBlock &part,const blocks::spatial::Bounds &box) {
+        for (std::size_t k=0;k<hits.size();++k) {
+            const auto axis=k%3u,x=(axis+1u)%3u,y=(axis+2u)%3u;
+            const auto px=origins[k][x],py=origins[k][y];
+            if (px<box.lo[x] || px>box.hi[x] || py<box.lo[y] || py>box.hi[y]) { continue; }
+            const auto project=[&](std::uint32_t j) {
+                const auto &p=m.positions[j];
+                const double a[3]={p.x,p.y,p.z};
+                return std::array{a[x],a[y],a[axis]};
+            };
+            for (std::size_t j=0;j<m.triangles.size();++j) {
+                const auto &f=m.triangles[j];
+                const auto a=project(f[0]),b=project(f[1]),c=project(f[2]);
+                const auto ex=b[0]-a[0],ey=b[1]-a[1],fx=c[0]-a[0],fy=c[1]-a[1];
+                const auto det=ex*fy-ey*fx;
+                if (det==0) { continue; }
+                const auto u=((px-a[0])*fy-(py-a[1])*fx)/det;
+                if (u<0 || u>1) { continue; }
+                const auto v=(ex*(py-a[1])-ey*(px-a[0]))/det;
+                if (v<0 || u+v>1) { continue; }
+                const double t=(a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]))*((k%2u) ? -1.:1.);
+                auto &h=hits[k];
+                const auto id=part.source_triangle(j);
+                if (t<h.t || (t==h.t && id<h.face)) { h={id,t,u,v}; }
+            }
+        }
+    }
+
+    void add(const Mesh &m,const PbrtMeshBlock &part) {
+        const auto &s=source;
+        expect(part.triangles==m.triangles.size() && s.material_slots==m.material_slots &&
+               s.default_uv_available==m.default_uv_available && s.generated_transform==m.generated_transform &&
+               s.default_color_attribute==m.default_color_attribute &&
+               s.authoritative_vertex_normals==m.authoritative_vertex_normals,"split mesh metadata");
+        std::vector<std::size_t> ids;
+        ids.reserve(m.triangles.size());
+        runs+=std::max<std::size_t>(part.source_runs.size(),1u);
+        for (std::size_t j=0;j<m.triangles.size();++j) {
+            const auto i=part.source_triangle(j);
+            if (i>=seen.size() || seen[i]++) { throw std::runtime_error("duplicate or invalid source face"); }
+            ids.push_back(i);
+            for (int c=0;c<3;++c) {
+                if (m.positions.at(m.triangles[j][c])!=s.positions.at(s.triangles[i][c])) {
+                    throw std::runtime_error("changed position or winding");
+                }
+            }
+        }
+        auto faces=[&](const auto &a,const auto &b) {
+            if (a.empty() && b.empty()) { return; }
+            expect(b.size()==ids.size(),"lost face values");
+            for (std::size_t j=0;j<ids.size();++j) {
+                if (a.at(ids[j])!=b[j]) { throw std::runtime_error("face index mismatch"); }
+            }
+        };
+        faces(s.triangle_material_slots,m.triangle_material_slots);
+        faces(s.triangle_smooth,m.triangle_smooth);
+        faces(s.triangle_ptex_face_id,m.triangle_ptex_face_id);
+        faces(s.triangle_ptex_face_data,m.triangle_ptex_face_data);
+        faces(s.triangle_random_per_island,m.triangle_random_per_island);
+        const auto attr=[&](const auto &a,const auto &b) {
+            expect(a.domain==b.domain,"changed attribute domain");
+            if (a.values.empty() && b.values.empty()) { return; }
+            if (a.domain==MeshAttributeDomain::face) { faces(a.values,b.values); return; }
+            const bool point=a.domain==MeshAttributeDomain::point;
+            for (std::size_t j=0;j<ids.size();++j) {
+                for (std::size_t c=0;c<3;++c) {
+                    const auto i=ids[j];
+                    if (a.values.at(point ? s.triangles[i][c]:3u*i+c)!=
+                        b.values.at(point ? m.triangles[j][c]:3u*j+c)) {
+                        throw std::runtime_error("changed point or corner value");
+                    }
+                }
+            }
+        };
+        const auto attrs=[&](const auto &a,const auto &b) {
+            expect(a.size()==b.size(),"changed attribute names");
+            for (const auto &[k,v]:a) { attr(v,b.at(k)); }
+        };
+        attr(s.normals,m.normals); attr(s.uv,m.uv); attr(s.uv_tangents,m.uv_tangents);
+        attr(s.generated,m.generated); attr(s.ptex_uv,m.ptex_uv);
+        attrs(s.uv_layers,m.uv_layers); attrs(s.uv_tangent_layers,m.uv_tangent_layers);
+        attrs(s.color_attributes,m.color_attributes); attrs(s.float_attributes,m.float_attributes);
+        attrs(s.float2_attributes,m.float2_attributes); attrs(s.float3_attributes,m.float3_attributes);
+        blocks::spatial::Bounds bounds;
+        for (auto p:m.positions) { bounds.include(p); }
+        cost+=part.triangles*bounds.half_area();
+        intersect(m,part,bounds);
+    }
+    void finish() const {
+        expect(std::ranges::all_of(seen,[](auto n) { return n==1; }),"missing face");
+        expect(hits.back().face==~std::uint64_t{},"unexpected outside hit");
+        expect(std::ranges::any_of(hits,[](const auto &h) { return h.face!=~std::uint64_t{}; }),
+               "no geometric control hits");
+    }
+};
+
+// Optional one-shape PBRT fixture for comparing a real displaced asset.
+void check_asset(const fs::path &entry,std::uint32_t limit) {
+    PbrtSceneSession base;
+    const auto r=base.load_pbrt_file(entry);
+    expect_success(r);
+    const auto &scene=base.snapshot();
+    expect(scene.geometries.size()==1 && scene.instances.size()==1,"requires one placed mesh");
+    const auto &ref=scene.geometries.begin()->second;
+    const auto &instance=scene.instances.begin()->second;
+    BlockCheck whole(ref);
+    whole.add(ref,PbrtMeshBlock{.triangles=ref.triangles.size()});
+    whole.finish();
+    for (bool spatial:{false,true}) {
+        PbrtSceneSession candidate;
+        const auto b=candidate.load_pbrt_file(entry,{.mesh_block_triangles=limit,.spatial_mesh_blocks=spatial});
+        expect_success(b);
+        const auto &s=candidate.snapshot();
+        BlockCheck check(ref);
+        for (const auto &block:b.mesh_blocks) {
+            expect(block.triangles<=limit && block.shape==1u,"oversized block or wrong source");
+            check.add(s.geometries.at(GeometryId{block.geometry}),block);
+        }
+        for (const auto &[id,object]:s.instances) {
+            expect(object.transform==instance.transform && object.visibility_mask==instance.visibility_mask &&
+                   object.material_overrides==instance.material_overrides,"changed placement");
+        }
+        check.finish();
+        expect(whole.hits==check.hits,"ray-hit mismatch");
+        std::cout<<"spatial="<<spatial<<" triangles="<<ref.triangles.size()<<" blocks="<<b.mesh_blocks.size()
+                 <<" runs="<<check.runs<<" cost="<<check.cost/whole.cost<<" vertices="<<b.stats.vertices
+                 <<" hits="<<std::ranges::count_if(check.hits,[](const auto &h){return h.face!=~std::uint64_t{};})
+                 <<"/"<<check.hits.size()<<"\n";
+    }
+}
+
+void spatial_frame() {
+    Scratch tmp;
+    const auto entry=tmp.write("frame.pbrt",R"(WorldBegin
+        ObjectBegin "panel"
+            Material "dielectric" "float uroughness" .02 "float vroughness" .1
+            Shape "trianglemesh"
+                "point3 P" [0 0 0  1 0 0  1 1 0  0 1 0  51 0 0  52 0 0  52 1 0  51 1 0]
+                "normal N" [0 0 1  0 1 2  0 0 1  0 0 1  1 0 2  0 0 1  0 0 1  0 0 1]
+                "vector3 S" [0 0 0  2 0 0  3 0 0  4 0 0  5 0 0  6 0 0  7 0 0  8 0 0]
+                "point2 uv" [0 0  1 0  1 1  0 1  1 0  0 0  0 1  1 1]
+                "integer indices" [0 1 2 4 5 6 0 2 3 4 6 7]
+                "integer faceIndices" [151 718 921 473]
+        ObjectEnd
+        ObjectInstance "panel"
+        Translate 0 0 4
+        ObjectInstance "panel"
+    )");
+    PbrtSceneSession full,spatial;
+    const auto a=full.load_pbrt_file(entry);
+    const auto b=spatial.load_pbrt_file(entry,{.mesh_block_triangles=2u,.spatial_mesh_blocks=true});
+    expect_success(a); expect_success(b);
+    const auto &source=full.snapshot().geometries.at(GeometryId{1u});
+    expect(source.float3_attributes.contains("surface_dpdu_fallback") &&
+           b.mesh_blocks.size()==2 && b.stats.placements==4,"spatial frame fixture");
+    BlockCheck baseline(source),check(source);
+    baseline.add(source,PbrtMeshBlock{.triangles=4});
+    baseline.finish();
+    for (const auto &part:b.mesh_blocks) {
+        expect(!part.source_runs.empty(),"frame fixture did not reorder triangles");
+        check.add(spatial.snapshot().geometries.at(GeometryId{part.geometry}),part);
+    }
+    check.finish();
+    expect(check.hits==baseline.hits,"frame fixture primitive IDs and barycentrics");
+    for (std::uint64_t i=0;i<2;++i) {
+        const auto &original=full.snapshot().instances.at(InstanceId{i+1u});
+        for (std::uint64_t j=0;j<2;++j) {
+            const auto &placement=spatial.snapshot().instances.at(InstanceId{i*2u+j+1u});
+            expect(placement.geometry.value==b.mesh_blocks[j].geometry &&
+                   placement.transform==original.transform,"spatial instance transform");
+        }
+    }
+}
+
+void spatial_blocks() {
+    Mesh src;
+    src.default_uv_available=true;
+    src.authoritative_vertex_normals=true;
+    src.default_color_attribute="color";
+    src.material_slots={MaterialId{1u},MaterialId{2u}};
+    src.uv.domain=MeshAttributeDomain::corner;
+    src.ptex_uv.domain=MeshAttributeDomain::corner;
+    src.uv_tangents.domain=MeshAttributeDomain::corner;
+    src.float_attributes["face"].domain=MeshAttributeDomain::face;
+    src.color_attributes["color"].domain=MeshAttributeDomain::corner;
+    for (unsigned x=0;x<12u;++x) {
+        const auto first=std::uint32_t(src.positions.size());
+        const float p=float(x/2u)+(x%2 ? 50.f:0.f);
+        src.triangles.push_back({first,first+1u,first+2u});
+        src.triangle_material_slots.push_back(x%2u);
+        src.triangle_smooth.push_back(x%3u==0u);
+        src.triangle_ptex_face_data.push_back((x<<1u)|(x%2u));
+        src.triangle_ptex_face_id.push_back(0x02000000u+x);
+        src.triangle_random_per_island.push_back(float(x)/12);
+        src.float_attributes.at("face").values.push_back(float(x));
+        for (int i=0;i<3;++i) {
+            const float v=float(first+i);
+            src.positions.push_back({p+(i==1?.7f:0.f),i==2?.5f:0.f,float(x%3u)});
+            src.normals.values.push_back({v,1,2});
+            src.uv.values.push_back({v,2*v});
+            src.ptex_uv.values.push_back({1.f-v,v});
+            src.uv_tangents.values.push_back({1,0,v,i ? 1.f:-1.f});
+            src.color_attributes.at("color").values.push_back({v,1,0,1});
+        }
+    }
+    src.generated=src.normals;
+    src.uv_layers["UV2"]=src.uv;
+    src.uv_tangent_layers["UV2"]=src.uv_tangents;
+    src.float2_attributes["pair"]=src.uv;
+    src.float3_attributes["surface_dpdu"]=src.normals;
+    BlockCheck ref(src);
+    ref.add(src,PbrtMeshBlock{.triangles=src.triangles.size()});
+    ref.finish();
+    double cost[2]{};
+    for (bool spatial:{false,true}) {
+        BlockCheck compare(src);
+        blocks::split(Mesh(src),6u,spatial,[&](Mesh &&piece,PbrtMeshBlock part) {
+            compare.add(piece,part);
+        });
+        compare.finish();
+        expect(compare.hits==ref.hits,"spatial primitive IDs and barycentrics");
+        cost[spatial]=compare.cost;
+    }
+    expect(cost[1]<cost[0]*.25,"spatial split did not separate distant islands");
+    const PbrtMeshBlock large{1,1,4,3,{{0,4},{1,0x02000001}}};
+    expect(large.source_triangle(2)==0x02000002,"large source index precision");
+}
 
 void split_blocks() {
     Scratch tmp;
@@ -604,12 +864,18 @@ void direction() {
 } // namespace
 
 int main(int argc,char **argv) try {
+    if (argc==4 && std::string_view(argv[1])=="--check-blocks") {
+        check_asset(fs::absolute(argv[2]),std::uint32_t(std::stoul(argv[3])));
+        return 0;
+    }
     expect(argc==2,"usage: psycles_frontend_pbrt_tests <entry.pbrt>");
     nested(fs::absolute(argv[1]));
     compound_lens(fs::absolute(argv[1]).parent_path().parent_path()/"realistic.pbrt");
     geometry();
     shading_orientation();
     split_blocks();
+    spatial_blocks();
+    spatial_frame();
     volume();
     procedural_field();
     errors();

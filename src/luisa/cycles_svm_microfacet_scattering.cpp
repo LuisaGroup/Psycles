@@ -8,6 +8,7 @@
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/luisa/microfacet_math.h>
 #include <psycles/luisa/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
@@ -61,9 +62,9 @@ template<MicrofacetDistribution Distribution>
     // At grazing incidence tan^2 can overflow. Bound only the rsqrt
     // argument so its result stays positive. The product still tends to
     // infinity (zero masking), and finite inputs keep the native path.
-    const auto one_plus = 1.0f + squared_alpha_tangent;
-    const auto inverse_root = rsqrt(min(one_plus, std::numeric_limits<float>::max()));
-    return 0.5f * (one_plus * inverse_root - 1.0f);
+    return Microfacet::ggx_lambda(squared_alpha_tangent, [](Expr<float> x) {
+      return x * rsqrt(min(x, std::numeric_limits<float>::max()));
+    });
   } else {
     Float result;
     $if(squared_alpha_tangent < 0.39f) { result = 0.0f; }
@@ -88,9 +89,7 @@ template<MicrofacetDistribution Distribution>
     Expr<float> alpha_x, Expr<float> alpha_y,
     Expr<luisa::float3> direction) noexcept {
   const auto squared_alpha_tangent =
-      (square(alpha_x * direction.x) +
-       square(alpha_y * direction.y)) /
-      square(direction.z);
+      Microfacet::slope_squared(alpha_x, alpha_y, direction) / square(direction.z);
   return lambda_from_squared_alpha_tangent<Distribution>(
       squared_alpha_tangent);
 }
@@ -127,10 +126,8 @@ template<MicrofacetDistribution Distribution, typename Closure>
             sample_mapping::pi * alpha_squared *
             square(cosine_half_squared));
   } else {
-    return alpha_squared /
-           (sample_mapping::pi *
-            square(sine_half_squared +
-                   alpha_squared * cosine_half_squared));
+    return Microfacet::ggx_isotropic(alpha_squared, cosine_half_squared,
+                                    sine_half_squared);
   }
 }
 
@@ -138,19 +135,18 @@ template<MicrofacetDistribution Distribution>
 [[nodiscard]] Float microfacet_anisotropic_distribution(
     Expr<float> alpha_x, Expr<float> alpha_y,
     Expr<luisa::float3> half_vector) noexcept {
-  const auto stretched = make_float3(half_vector.x / alpha_x,
-                                     half_vector.y / alpha_y,
-                                     half_vector.z);
-  const auto cosine_half_squared = square(half_vector.z);
-  const auto alpha_squared = alpha_x * alpha_y;
   if constexpr (Distribution == MicrofacetDistribution::beckmann) {
+    const auto stretched = make_float3(half_vector.x / alpha_x,
+                                       half_vector.y / alpha_y,
+                                       half_vector.z);
+    const auto cosine_half_squared = square(half_vector.z);
+    const auto alpha_squared = alpha_x * alpha_y;
     return exp(-(square(stretched.x) + square(stretched.y)) /
                cosine_half_squared) /
            (sample_mapping::pi * alpha_squared *
             square(cosine_half_squared));
   } else {
-    return sample_mapping::inverse_pi /
-           (alpha_squared * square(dot(stretched, stretched)));
+    return Microfacet::ggx_anisotropic(alpha_x, alpha_y, half_vector);
   }
 }
 
@@ -234,9 +230,10 @@ template<MicrofacetDistribution Distribution, typename Closure>
                 microfacet.alpha_x, microfacet.alpha_y, local_outgoing);
           };
         }
-        const auto common = 0.25f * distribution / cosine_incoming;
-        result.pdf = common / (1.0f + lambda_incoming);
-        result.value = fresnel.reflectance * common / (1.0f + lambda_outgoing + lambda_incoming);
+        const auto common = Microfacet::reflection_jacobian * distribution / cosine_incoming;
+        result.pdf = Microfacet::mask_visible(common, lambda_incoming);
+        result.value = Microfacet::mask_correlated(
+            fresnel.reflectance * common, lambda_outgoing, lambda_incoming);
       };
     };
     return result;
@@ -314,10 +311,10 @@ template<MicrofacetDistribution Distribution, typename Closure>
         };
       }
 
-      Float jacobian = 0.25f;
+      Float jacobian = Microfacet::reflection_jacobian;
       $if(is_transmission) {
-        jacobian = square(microfacet.ior * inverse_half_length) *
-                   abs(cosine_half_incoming * dot(half_vector, wo));
+        jacobian = Microfacet::refraction_jacobian_from_length(
+            cosine_half_incoming, dot(half_vector, wo), microfacet.ior * inverse_half_length);
       };
       const auto common =
           distribution / cosine_incoming * jacobian;
@@ -327,13 +324,11 @@ template<MicrofacetDistribution Distribution, typename Closure>
       const auto lobe_probability =
           select(reflection_probability, 1.0f - reflection_probability,
                  is_transmission);
-      result.pdf = common * lobe_probability /
-                   (1.0f + lambda_incoming);
+      result.pdf = Microfacet::mask_visible(common * lobe_probability, lambda_incoming);
       result.value =
-          select(fresnel.reflectance, fresnel.transmittance,
-                 is_transmission) *
-          common /
-          (1.0f + lambda_outgoing + lambda_incoming);
+          Microfacet::mask_correlated(
+              select(fresnel.reflectance, fresnel.transmittance, is_transmission) * common,
+              lambda_outgoing, lambda_incoming);
     };
   };
   return result;
@@ -415,7 +410,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
 
     if (!may_transmit) {
       $if(!all(fresnel.reflectance == make_float3(0.0f))) {
-        const Float3 wo = 2.0f * cosine_half_incoming * half_vector - wi;
+        const Float3 wo = Microfacet::reflect(wi, half_vector, cosine_half_incoming);
         const auto cosine_outgoing = dot(normal, wo);
         const auto cosine_geometric_outgoing = dot(geometric_normal, wo);
         $if((cosine_geometric_outgoing >= 0.0f) & (cosine_outgoing >= 0.0f)) {
@@ -448,7 +443,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
               }
               $else {
                 const auto local_outgoing =
-                    2.0f * cosine_half_incoming * local_half - local_incoming;
+                    Microfacet::reflect(local_incoming, local_half, cosine_half_incoming);
                 distribution =
                     microfacet_anisotropic_distribution<Distribution>(
                         microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -458,9 +453,9 @@ template<MicrofacetDistribution Distribution, typename Closure>
                     microfacet.alpha_x, microfacet.alpha_y, local_incoming);
               };
             }
-            const auto common = 0.25f * distribution / cosine_incoming;
-            pdf = common / (1.0f + lambda_incoming);
-            value *= common / (1.0f + lambda_incoming + lambda_outgoing);
+            const auto common = Microfacet::reflection_jacobian * distribution / cosine_incoming;
+            pdf = Microfacet::mask_visible(common, lambda_incoming);
+            value *= Microfacet::mask_correlated(common, lambda_incoming, lambda_outgoing);
           };
           result.wo = wo;
           result.pdf = pdf;
@@ -487,11 +482,9 @@ template<MicrofacetDistribution Distribution, typename Closure>
           average(fresnel.reflectance + fresnel.transmittance);
       const auto refract = random.z >= reflection_probability;
       const Float3 wo = select(
-          2.0f * cosine_half_incoming * half_vector - wi,
-          (inverse_eta * cosine_half_incoming +
-           fresnel.cosine_transmitted) *
-                  half_vector -
-              inverse_eta * wi,
+          Microfacet::reflect(wi, half_vector, cosine_half_incoming),
+          Microfacet::refract_scaled(inverse_eta * wi, half_vector,
+                                     inverse_eta * cosine_half_incoming, fresnel.cosine_transmitted),
           refract);
       const auto cosine_outgoing = dot(normal, wo);
       const auto cosine_geometric_outgoing = dot(geometric_normal, wo);
@@ -533,9 +526,9 @@ template<MicrofacetDistribution Distribution, typename Closure>
             }
             $else {
               const auto local_outgoing = select(
-                  2.0f * cosine_half_incoming * local_half - local_incoming,
-                  (inverse_eta * cosine_half_incoming + fresnel.cosine_transmitted) * local_half -
-                      inverse_eta * local_incoming, refract);
+                  Microfacet::reflect(local_incoming, local_half, cosine_half_incoming),
+                  Microfacet::refract_scaled(inverse_eta * local_incoming, local_half,
+                                             inverse_eta * cosine_half_incoming, fresnel.cosine_transmitted), refract);
               distribution =
                   microfacet_anisotropic_distribution<Distribution>(
                       microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -545,17 +538,15 @@ template<MicrofacetDistribution Distribution, typename Closure>
                   microfacet.alpha_x, microfacet.alpha_y, local_incoming);
             };
           }
-          Float jacobian = 0.25f;
+          Float jacobian = Microfacet::reflection_jacobian;
           $if(refract) {
-            jacobian =
-                abs(cosine_half_incoming * fresnel.cosine_transmitted) /
-                square(fresnel.cosine_transmitted +
-                       cosine_half_incoming * inverse_eta);
+            jacobian = Microfacet::refraction_jacobian(
+                cosine_half_incoming, fresnel.cosine_transmitted, cosine_half_incoming * inverse_eta);
           };
           const auto common =
               distribution / cosine_incoming * jacobian;
-          pdf *= common / (1.0f + lambda_incoming);
-          value *= common / (1.0f + lambda_incoming + lambda_outgoing);
+          pdf *= Microfacet::mask_visible(common, lambda_incoming);
+          value *= Microfacet::mask_correlated(common, lambda_incoming, lambda_outgoing);
         };
 
         result.wo = wo;
@@ -690,10 +681,10 @@ template<MicrofacetDistribution Distribution>
                               spectrum.constant(eta_k), spectrum, swl,
                               Bool{true}, true)
                               .transmittance.hero();
-        const Float j_k = d_k / cosine_incoming *
-                          square(eta_k * inv_k) * abs(chi * cho);
-        f_out = t_k * j_k / (1.0f + lambda_incoming + lambda_outgoing);
-        p_out = j_k * (1.0f - refl_prob) / (1.0f + lambda_incoming);
+        const Float j_k = Microfacet::refraction_jacobian_from_length(
+            chi, cho, eta_k * inv_k, d_k / cosine_incoming);
+        f_out = Microfacet::mask_correlated(t_k * j_k, lambda_incoming, lambda_outgoing);
+        p_out = Microfacet::mask_visible(j_k * (1.0f - refl_prob), lambda_incoming);
       };
     };
   };
@@ -822,12 +813,13 @@ template<MicrofacetDistribution Distribution>
                 microfacet.alpha_x, microfacet.alpha_y, local_outgoing);
           };
         }
-        const auto common = 0.25f * distribution / cosine_incoming;
-        result.pdf = common / (1.0f + lambda_incoming);
+        const auto common = Microfacet::reflection_jacobian * distribution / cosine_incoming;
+        result.pdf = Microfacet::mask_visible(common, lambda_incoming);
         if (result.lane_pdf.has_value()) {
           *result.lane_pdf = spectrum.constant(result.pdf);
         }
-        result.value = fresnel.reflectance * common / (1.0f + lambda_outgoing + lambda_incoming);
+        result.value = Microfacet::mask_correlated(
+            fresnel.reflectance * common, lambda_outgoing, lambda_incoming);
       };
     };
     return result;
@@ -944,15 +936,16 @@ template<MicrofacetDistribution Distribution>
                 };
               }
               const auto common = distribution / cosine_incoming *
-                  select(0.25f,
-                         square(eta_hero * inverse_half_length) *
-                             abs(cosine_half_incoming * dot(half_vector, wo)),
+                  select(Microfacet::reflection_jacobian,
+                         Microfacet::refraction_jacobian_from_length(
+                             cosine_half_incoming, dot(half_vector, wo), eta_hero * inverse_half_length),
                          is_transmission);
               const auto lobe_probability =
                   select(refl_prob, 1.0f - refl_prob, is_transmission);
-              result.pdf = common * lobe_probability / (1.0f + lambda_incoming);
+              result.pdf = Microfacet::mask_visible(common * lobe_probability, lambda_incoming);
               *result.lane_pdf = spectrum.constant(result.pdf);
-              result.value = active_lobe * common / (1.0f + lambda_outgoing + lambda_incoming);
+              result.value = Microfacet::mask_correlated(
+                  active_lobe * common, lambda_outgoing, lambda_incoming);
             };
           };
         };
@@ -1040,10 +1033,10 @@ template<MicrofacetDistribution Distribution>
         };
       }
 
-      Float jacobian = 0.25f;
+      Float jacobian = Microfacet::reflection_jacobian;
       $if(is_transmission) {
-        jacobian = square(eta_hero * inverse_half_length) *
-                   abs(cosine_half_incoming * dot(half_vector, wo));
+        jacobian = Microfacet::refraction_jacobian_from_length(
+            cosine_half_incoming, dot(half_vector, wo), eta_hero * inverse_half_length);
       };
       const auto common = distribution / cosine_incoming * jacobian;
       const auto refl_mass =
@@ -1056,8 +1049,8 @@ template<MicrofacetDistribution Distribution>
       const auto lobe_probability =
           select(reflection_probability, 1.0f - reflection_probability,
                  is_transmission);
-      result.pdf = common * lobe_probability / (1.0f + lambda_incoming);
-      const auto factor = common / (1.0f + lambda_outgoing + lambda_incoming);
+      result.pdf = Microfacet::mask_visible(common * lobe_probability, lambda_incoming);
+      const auto factor = Microfacet::mask_correlated(common, lambda_outgoing, lambda_incoming);
       auto lobe_f = spec_select(fresnel.reflectance, fresnel.transmittance,
                                 is_transmission) *
                     factor;
@@ -1159,7 +1152,7 @@ template<MicrofacetDistribution Distribution>
           kernel_globals, closure, cosine_half_incoming,
           spectrum.constant(microfacet.ior), spectrum, swl, false, false);
       $if(any_nonzero(fresnel.reflectance)) {
-        result.wo = 2.0f * cosine_half_incoming * half_vector - wi;
+        result.wo = Microfacet::reflect(wi, half_vector, cosine_half_incoming);
         const auto cosine_outgoing = dot(normal, result.wo);
         const auto cosine_geometric_outgoing =
             dot(geometric_normal, result.wo);
@@ -1193,7 +1186,7 @@ template<MicrofacetDistribution Distribution>
               }
               $else {
                 const auto local_outgoing =
-                    2.0f * cosine_half_incoming * local_half - local_incoming;
+                    Microfacet::reflect(local_incoming, local_half, cosine_half_incoming);
                 distribution =
                     microfacet_anisotropic_distribution<Distribution>(
                         microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -1203,9 +1196,9 @@ template<MicrofacetDistribution Distribution>
                     microfacet.alpha_x, microfacet.alpha_y, local_incoming);
               };
             }
-            const auto common = 0.25f * distribution / cosine_incoming;
-            result.pdf = common / (1.0f + lambda_incoming);
-            result.value *= common / (1.0f + lambda_incoming + lambda_outgoing);
+            const auto common = Microfacet::reflection_jacobian * distribution / cosine_incoming;
+            result.pdf = Microfacet::mask_visible(common, lambda_incoming);
+            result.value *= Microfacet::mask_correlated(common, lambda_incoming, lambda_outgoing);
           };
           if (result.lane_pdf.has_value()) {
             *result.lane_pdf = spectrum.constant(result.pdf);
@@ -1247,11 +1240,11 @@ template<MicrofacetDistribution Distribution>
           const Float cos_t = fresnel.cosine_transmitted.hero();
           $if(refract) {
             result.wo =
-                (inverse_eta * cosine_half_incoming + cos_t) * half_vector -
-                inverse_eta * wi;
+                Microfacet::refract_scaled(inverse_eta * wi, half_vector,
+                                           inverse_eta * cosine_half_incoming, cos_t);
           }
           $else {
-            result.wo = 2.0f * cosine_half_incoming * half_vector - wi;
+            result.wo = Microfacet::reflect(wi, half_vector, cosine_half_incoming);
           };
           const auto cosine_outgoing = dot(normal, result.wo);
           const auto cosine_geometric_outgoing =
@@ -1300,9 +1293,9 @@ template<MicrofacetDistribution Distribution>
                 }
                 $else {
                   const auto local_outgoing = select(
-                      2.0f * cosine_half_incoming * local_half - local_incoming,
-                      (inverse_eta * cosine_half_incoming + cos_t) * local_half -
-                          inverse_eta * local_incoming, refract);
+                      Microfacet::reflect(local_incoming, local_half, cosine_half_incoming),
+                      Microfacet::refract_scaled(inverse_eta * local_incoming, local_half,
+                                                 inverse_eta * cosine_half_incoming, cos_t), refract);
                   distribution =
                       microfacet_anisotropic_distribution<Distribution>(
                           microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -1334,17 +1327,16 @@ template<MicrofacetDistribution Distribution>
                     refract);
                 const auto lobe_fresnel = spec_select(
                     fresnel.reflectance, fresnel.transmittance, refract);
-                Float jacobian = 0.25f;
+                Float jacobian = Microfacet::reflection_jacobian;
                 $if(refract) {
-                  jacobian =
-                      abs(cosine_half_incoming * cos_t) /
-                      square(cos_t + cosine_half_incoming * inverse_eta);
+                  jacobian = Microfacet::refraction_jacobian(
+                      cosine_half_incoming, cos_t, cosine_half_incoming * inverse_eta);
                 };
                 const auto common = distribution / cosine_incoming * jacobian;
-                result.pdf = common * lobe_prob / (1.0f + lambda_incoming);
+                result.pdf = Microfacet::mask_visible(common * lobe_prob, lambda_incoming);
                 *result.lane_pdf = spectrum.constant(result.pdf);
-                result.value = lobe_fresnel * common /
-                               (1.0f + lambda_incoming + lambda_outgoing);
+                result.value = Microfacet::mask_correlated(
+                    lobe_fresnel * common, lambda_incoming, lambda_outgoing);
               };
             };
             result.sampled_roughness =
@@ -1389,11 +1381,11 @@ template<MicrofacetDistribution Distribution>
         const Float cos_t = fresnel.cosine_transmitted.hero();
         $if(refract) {
           result.wo =
-              (inverse_eta * dot(half_vector, wi) + cos_t) * half_vector -
-              inverse_eta * wi;
+              Microfacet::refract_scaled(inverse_eta * wi, half_vector,
+                                         inverse_eta * dot(half_vector, wi), cos_t);
         }
         $else {
-          result.wo = 2.0f * cosine_half_incoming * half_vector - wi;
+          result.wo = Microfacet::reflect(wi, half_vector, cosine_half_incoming);
         };
 
         const auto cosine_outgoing = dot(normal, result.wo);
@@ -1440,9 +1432,9 @@ template<MicrofacetDistribution Distribution>
               }
               $else {
                 const auto local_outgoing = select(
-                    2.0f * cosine_half_incoming * local_half - local_incoming,
-                    (inverse_eta * cosine_half_incoming + cos_t) * local_half -
-                        inverse_eta * local_incoming, refract);
+                    Microfacet::reflect(local_incoming, local_half, cosine_half_incoming),
+                    Microfacet::refract_scaled(inverse_eta * local_incoming, local_half,
+                                               inverse_eta * cosine_half_incoming, cos_t), refract);
                 distribution =
                     microfacet_anisotropic_distribution<Distribution>(
                         microfacet.alpha_x, microfacet.alpha_y, local_half);
@@ -1452,14 +1444,14 @@ template<MicrofacetDistribution Distribution>
                     microfacet.alpha_x, microfacet.alpha_y, local_incoming);
               };
             }
-            Float jacobian = 0.25f;
+            Float jacobian = Microfacet::reflection_jacobian;
             $if(refract) {
-              jacobian = abs(cosine_half_incoming * cos_t) /
-                         square(cos_t + cosine_half_incoming * inverse_eta);
+              jacobian = Microfacet::refraction_jacobian(
+                  cosine_half_incoming, cos_t, cosine_half_incoming * inverse_eta);
             };
             const auto common = distribution / cosine_incoming * jacobian;
-            result.pdf *= common / (1.0f + lambda_incoming);
-            result.value *= common / (1.0f + lambda_incoming + lambda_outgoing);
+            result.pdf *= Microfacet::mask_visible(common, lambda_incoming);
+            result.value *= Microfacet::mask_correlated(common, lambda_incoming, lambda_outgoing);
           };
 
           if (has_disp) {

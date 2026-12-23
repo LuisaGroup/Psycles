@@ -293,13 +293,20 @@ void Import::shape(const std::string &type, const Params &p) {
     const bool persistent=b.emitter || b.inside!=b.outside ||
                           declared==materials.end() || declared->second.type=="subsurface" ||
                           declared->second.type=="mix";
-    mesh_blocks::split(std::move(m),limit,[&](TriangleMeshDesc &&part,std::size_t first) {
+    // Preserve contiguous source order for area lights, medium boundaries
+    // and materials that can use object-local subsurface lookup.
+    const bool compact=options.spatial_mesh_blocks && !persistent;
+    mesh_blocks::split(std::move(m),limit,compact,[&](TriangleMeshDesc &&part,PbrtMeshBlock range) {
         const GeometryId id{next_geometry++};
         if (persistent) {
             s.persistent_vertices+=part.positions.size();
             s.persistent_triangles+=part.triangles.size();
         }
-        if (divided) { result.mesh_blocks.push_back({s.shapes,id.value,first,part.triangles.size()}); }
+        if (divided) {
+            range.shape=s.shapes;
+            range.geometry=id.value;
+            result.mesh_blocks.push_back(std::move(range));
+        }
         scene.geometries.emplace(id,std::move(part));
         place(id);
     });

@@ -76,6 +76,7 @@ inline constexpr std::uint32_t type_scattering_fiber = 51u;
 inline constexpr std::uint32_t type_scattering_diffuse_transmission = 52u;
 inline constexpr std::uint32_t type_scattering_subsurface = 53u;
 inline constexpr std::uint32_t type_scattering_fresnel_exit = 54u;
+inline constexpr std::uint32_t type_frame_diffuse = 55u;
 
 inline constexpr std::uint64_t scattering_mask =
     (std::uint64_t{1u} << (type_scattering_fresnel_exit+1u)) -
@@ -127,12 +128,13 @@ inline constexpr auto microfacet_singular_alpha_product = 2.0e-10f;
 // classification from an authoring node tag.
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf(luisa::compute::UInt type) noexcept {
-  return ((type != type_none) & (type <= type_transparent)) | (type == type_measured) | is_scattering(type);
+  return ((type != type_none) & (type <= type_transparent)) | (type == type_measured) |
+         (type == type_frame_diffuse) | is_scattering(type);
 }
 
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf_diffuse(luisa::compute::UInt type) noexcept {
-  return ((type >= type_diffuse) & (type <= type_translucent)) |
+  return ((type >= type_diffuse) & (type <= type_translucent)) | (type == type_frame_diffuse) |
          (type == type_scattering_diffuse_transmission) | (type == type_scattering_fresnel_exit);
 }
 
@@ -158,12 +160,13 @@ is_glass(luisa::compute::UInt type) noexcept {
 
 [[nodiscard]] inline luisa::compute::Bool
 is_bsdf_or_bssrdf(luisa::compute::UInt type) noexcept {
-  return ((type != type_none) & (type <= type_bssrdf_random_walk_skin)) | (type == type_measured) | is_scattering(type);
+  return ((type != type_none) & (type <= type_bssrdf_random_walk_skin)) | (type == type_measured) |
+         (type == type_frame_diffuse) | is_scattering(type);
 }
 
 [[nodiscard]] inline luisa::compute::Bool
 is_diffuse_or_oren_nayar(luisa::compute::UInt type) noexcept {
-  return (type >= type_diffuse) & (type <= type_oren_nayar);
+  return ((type >= type_diffuse) & (type <= type_oren_nayar)) | (type == type_frame_diffuse);
 }
 
 [[nodiscard]] inline luisa::compute::Bool

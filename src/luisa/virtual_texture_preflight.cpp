@@ -192,6 +192,7 @@ inline constexpr std::uint32_t preflight_has_surface_vt_bit = 1u << 4u;
 
   const std::uint64_t diffuse_mask =
       CU::bit(abi::CLOSURE_BSDF_DIFFUSE_ID) |
+      CU::bit(abi::CLOSURE_BSDF_FRAME_DIFFUSE_ID) |
       CU::bit(abi::CLOSURE_BSDF_OREN_NAYAR_ID) |
       CU::bit(abi::CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID) |
       CU::bit(abi::CLOSURE_BSDF_BURLEY_ID) |

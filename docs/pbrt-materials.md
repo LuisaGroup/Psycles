@@ -33,7 +33,7 @@ film. Agreement at any one of those stages leaves the other stages to test.
 | Family | Parsed and compiled input | Model and scope | Numerical control | Render chart |
 |---|---|---|---|---|
 | Interface, none, empty | Boundary, media, alpha | A transparent crossing or pure volume boundary. Two distinct non-vacuum media on one surface produce a diagnostic. | Interface transmission and absence of a surface lobe | diffusion |
-| Diffuse | Bounded reflectance, texture, normal | Existing Lambertian for the unbumped case. Bump filtering uses the shared differential path. | Matched cosine sample and density | uniform, normalmaps |
+| Diffuse | Bounded reflectance, texture, normal | Cosine-weighted reflection in the shading frame, including bumped surfaces. The geometric normal still determines ray offsets. | Matched cosine sample and density | uniform, normalmaps |
 | Diffuse transmission | R, T, scale | Two hemispheres, selection by packet maximum, bounded channels | Both hemispheres, both modes, black inputs | uniform |
 | Dielectric | Scalar, named glass, inline or SPD, independent axes | Visible-normal GGX, smooth and eta-one events, wavelength-dependent Snell and Fresnel | TIR, both sides, Jacobian, delta mass, eta squared, 7 glass curves | uniform, spectra |
 | Thin dielectric | Scalar or wavelength-dependent eta | Incoherent parallel interfaces, straight-through transmission, no bulk refraction | Reflection mass `2F/(1+F)`, complementary transmission | uniform, spectra |
@@ -44,6 +44,24 @@ film. Agreement at any one of those stages leaves the other stages to test.
 | Subsurface | Named, sigma pair or reflectance/mfp | Dielectric interface plus tabulated beam diffusion. Exit search uses scene material identity. | Table and inverse, radial PDF and exit response | diffusion |
 | Measured | RGL files, relative or directional phi, wavelength grid | Visible-normal and luminance inverse warps. Reduced symmetries unsupported by PBRT are rejected. | Ten corpus files, angular and near-pole probes | measured, angular |
 | Mix | Named pair, nested mixtures, texture amount | Whole-material selection. The hash uses stable material names in place of process-local pointers. | Unit dome covers probabilities, endpoints and nested decisions | uniform, mixture |
+
+For a PBRT diffuse material, both incident and outgoing directions must
+lie in the same shading hemisphere. Strongly tilted vertex or bump normals
+can put a valid light direction below the geometric tangent plane. The
+PBRT closure uses the same test in sampling, evaluation and the PDF.
+See `tests/reference/check_pbrt_diffuse_frames.py`.
+
+The `path` and `volpath` integrators honor the authored `regularize`
+parameter. After a non-specular scattering event, each eligible GGX
+roughness axis below 0.3 becomes `clamp(2 * alpha, 0.1, 0.3)`. This acts
+on alpha after any roughness remap. It also applies to the substrate of a
+coated conductor. The independent `--multi-ggx` flag controls energy
+compensation.
+
+An area light with a constant zero alpha texture remains available for
+light sampling even though it has no intersectable surface. A varying
+alpha texture still controls cutout visibility, including where its value
+is zero. See `tests/reference/check_pbrt_hidden_area.py`.
 
 ### Conventions and limits
 

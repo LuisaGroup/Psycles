@@ -51,14 +51,19 @@ public:
     const auto reflective_caustics = config.reflective_caustics;
     const auto refractive_caustics = config.refractive_caustics;
 
-    if (config.project_secondary_footprint) {
-    // A delta chain still transports the camera footprint. Once scattering
-    // breaks that mapping use an isotropic tangent-plane footprint at this
-    // hit. Angular lobe width describes sampling directions, and can cover
-    // unrelated UV islands when used as a texture filter.
-    namespace path = cycles_path_state;
+  namespace path = cycles_path_state;
+  // A chain of delta interactions still transports the camera footprint.
+  // Projected filtering and optional BSDF regularization both need the
+  // persistent "any non-specular bounce" history. Track it independently of
+  // the selected footprint, including a preceding volume scatter.
+  const bool has_scattering = scene->cycles_svm &&
+      (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
+       cycles_closure::scattering_mask) != 0ull;
+  if (config.project_secondary_footprint || has_scattering) {
     const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path::flag_singular) == 0u);
     sample.path_flags |= select(0u, path::flag_uncorrelated_footprint, scattered);
+  }
+  if (config.project_secondary_footprint) {
     $if ((sample.path_flags & path::flag_uncorrelated_footprint) != 0u) {
       const auto &p = kernel_parameters;
       const Float scale = config.camera_model == contract::CameraModelKind::standard

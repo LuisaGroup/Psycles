@@ -2,6 +2,8 @@
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
 #include "cycles_svm_bsdf.h"
 #include "cycles_svm_scattering.h"
+#include "cycles_svm_surface_shader.h"
+#include <psycles/luisa/cycles_path_state.h>
 #include <psycles/compiler/cycles_svm_node_types.h>
 #include <bit>
 #include <fstream>
@@ -351,6 +353,208 @@ bool run(Device &device,bool radiance,bool xyz) {
     }
     return ok;
 }
+// Unclipped shading-frame Lambertian, including directions below Ng.
+// Check the active SVM transport modes and the complete mixture PDFs.
+bool frame_diffuse_check(Device &device) {
+    constexpr unsigned size=4096,rows=6;
+    constexpr auto model=tag::type_frame_diffuse;
+    constexpr auto cmask=(1ull<<model)|(1ull<<tag::type_diffuse);
+    auto stream=device.create_stream();
+    backend::SpectrumTableCache cache(device,stream);
+    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    Kernel1D kernel=[&](BufferFloat lut,BufferFloat4 variates,BufferFloat4 out) {
+        const auto i=dispatch_x();
+        Globals kg(lut,*spec);
+        const auto w=spec->sample_wavelengths(.31f);
+        const auto ng=make_float3(0.f,0.f,1.f);
+        const auto t=make_float3(1.f,0.f,0.f);
+        const auto b=make_float3(0.f,1.f,0.f);
+        const auto I=make_float4x4(1.f);
+        const auto q=variates.read(i);
+        const Float z=q.w;
+        const Float3 frame=make_float3(sqrt(1.f-z*z),0.f,z);
+        svm::ClosurePool f{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        svm::ClosurePool r{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        const auto add_pair=[&](svm::ClosurePool &pool,Float3 n) {
+            auto add=[&](unsigned type,Float3 normal,float weight) {
+                const auto a=pool.allocate(type,make_float3(weight));
+                pool.set_normal(a.index,normal);
+                pool.set_sample_weight(a.index,weight);
+            };
+            add(model,frame,.25f);
+            add(tag::type_diffuse,n,.75f);
+        };
+        add_pair(f,ng);
+        svm::ShaderData sd{make_float3(0.f),ng,ng,ng,svm::primitive_triangle,
+            0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&f};
+        sd.spectrum=&*spec;
+        sd.wavelengths.emplace(w);
+        const auto s=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,backend::physical_radiance);
+        const auto wo=s.wo;
+        const auto revng=select(ng,-ng,wo.z<0.f);
+        add_pair(r,revng);
+        svm::ShaderData reverse{make_float3(0.f),revng,revng,wo,svm::primitive_triangle,
+            0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&r};
+        reverse.spectrum=&*spec;
+        reverse.wavelengths.emplace(w);
+        const auto sample_again=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,backend::adjoint_importance);
+        const auto eval=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,backend::physical_radiance);
+        const auto rev=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,backend::adjoint_importance);
+        const auto fwd=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,backend::adjoint_importance);
+        const auto back=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,backend::physical_radiance);
+        const auto invalid=shader::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,backend::physical_radiance);
+        const auto legacy=shader::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,backend::cycles_radiance);
+        const auto pp=shader::surface_shader_bsdf_pdf_pair(kg,sd,reverse,cmask);
+        UInt sides=0u;
+        const auto nee=shader::surface_shader_bsdf_eval(kg,sd,wo,svm::shader_use_mis,
+                                                       cmask,backend::physical_radiance,&sides);
+        const auto expected_label=tag::label_reflect|tag::label_diffuse;
+        out.write(i*rows,make_float4(wo,s.pdf));
+        out.write(i*rows+1u,make_float4(s.value.hero(),eval.value.hero(),eval.pdf,sample_again.pdf));
+        out.write(i*rows+2u,make_float4(rev.value.hero(),fwd.value.hero(),back.value.hero(),sample_again.value.hero()));
+        out.write(i*rows+3u,make_float4(pp.forward,pp.reverse,nee.pdf,legacy.pdf));
+        out.write(i*rows+4u,make_float4(invalid.pdf,invalid.value.hero(),legacy.value.hero(),rev.pdf));
+        out.write(i*rows+5u,make_float4(select(0.f,1.f,sides==tag::label_reflect),
+            select(0.f,1.f,(s.label==expected_label)&(sample_again.label==expected_label)),
+            length(wo-sample_again.wo),(*nee.spectral_sum).hero()));
+    };
+    auto program=device.compile(kernel,ShaderOption{.enable_cache=false,.enable_fast_math=true});
+    std::vector<luisa::float4> result(size*rows),variates(size);
+    std::mt19937 gen(124101u);
+    const auto u=[&] { return (float(gen()>>9u)+.5f)*(1.f/8388608.f); };
+    constexpr float cosine[]{1.f,.8f,.5f,.26f,.09f};
+    for (unsigned i=0;i<size;++i) variates[i]={u(),u(),u(),cosine[i%std::size(cosine)]};
+    auto lut=device.create_buffer<float>(1);
+    auto in=device.create_buffer<luisa::float4>(size);
+    auto output=device.create_buffer<luisa::float4>(result.size());
+    stream<<in.copy_from(variates.data())<<program(lut,in,output).dispatch(size)
+          <<output.copy_to(result.data())<<synchronize();
+    unsigned below=0;
+    double worst=0.;
+    for (unsigned i=0;i<size;++i) {
+        const auto *v=result.data()+i*rows;
+        const auto omega=v[0];
+        constexpr double invpi=.31830988618379067;
+        const double wi_n=variates[i].w,wi_g=1.;
+        const double wo_n=omega.x*std::sqrt(1.-wi_n*wi_n)+omega.z*wi_n,wo_g=std::abs(omega.z);
+        const bool cross=omega.z<0.f;
+        if (cross) ++below;
+        const auto check=[&](double x,double y,const char *name) {
+            const double relative=std::abs(x-y)/std::max(.1,std::abs(y));
+            worst=std::max(worst,relative);
+            if (!(relative<4.e-5))
+                throw std::runtime_error(std::string(name)+" sample "+std::to_string(i)+" expected "+
+                                         std::to_string(y)+" actual "+std::to_string(x));
+        };
+        if (!(wo_n>0. && wo_g>0.)) throw std::runtime_error("unsupported direction in shading-frame sample");
+        for (double x:{omega.w,v[1].x,v[1].y,v[1].z,v[1].w}) check(x,invpi*wo_n,"forward value/PDF");
+        check(v[2].x,invpi*wo_n*wi_g/wo_g,"reverse importance");
+        check(v[2].y,invpi*wi_n*wo_g/wi_g,"forward importance");
+        check(v[2].z,invpi*wi_n,"reverse radiance");
+        check(v[2].w,v[2].y,"importance sample/eval");
+        const auto f=invpi*(.25*wo_n+.75*(cross ? 0.:wo_g));
+        const auto r=invpi*(.25*wi_n+.75*(cross ? 0.:wi_g));
+        check(v[3].x,f,"forward mixture PDF");check(v[3].y,r,"reverse mixture PDF");
+        check(v[3].z,f,"NEE mixture PDF");check(v[3].w,invpi*(cross ? 0.:wo_g),"legacy PDF");
+        check(v[4].x,0.,"opposite PDF");check(v[4].y,0.,"opposite value");
+        check(v[4].z,v[3].w,"legacy diffuse value");check(v[4].w,invpi*wi_n,"reverse PDF");
+        check(v[5].x,1.,"NEE reflection side");check(v[5].y,1.,"sample labels");
+        check(v[5].z,0.,"importance sample direction");check(v[5].w,f,"NEE mixture value");
+    }
+    if (below<600) throw std::runtime_error("insufficient support below Ng");
+    std::cout<<"XYZ3 frame diffuse passed "<<size<<" samples, below Ng="<<below
+             <<", maximum scaled residual="<<worst<<'\n';
+    return true;
+}
+
+// Exercise the actual SVM scattering packet with literal GGX axes. The
+// instruction receives the persistent path bit after a non-delta bounce.
+bool regularized_packet(Device &device) {
+    namespace path=backend::cycles_path_state;
+    constexpr auto history=path::flag_uncorrelated_footprint;
+    struct Check {
+        unsigned type,flags,enable;
+        luisa::float4 input,expected;
+        bool has_eval;
+    };
+    const Check tests[]{
+        {glass,0u,1u,{0,0,0,0},{0,0,0,0},false},
+        {glass,path::flag_singular,1u,{0,0,0,0},{0,0,0,0},false},
+        {glass,history,0u,{0,0,0,0},{0,0,0,0},false},
+        {glass,history,1u,{0,0,0,0},{.1f,.1f,0,0},true},
+        {glass,history|path::flag_singular,1u,{.08f,.27f,0,0},{.16f,.3f,0,0},true},
+        {metal,history|path::flag_transparent,1u,{.06f,.71f,0,0},{.12f,.71f,0,0},true},
+        {metal,history,1u,{.2999f,.3001f,0,0},{.3f,.3001f,0,0},true},
+        {painted,history,1u,{.01f,.91f,0,0},{.1f,.91f,0,0},true},
+        {plated,history,1u,{.05f,.11f,.149f,.15f},{.1f,.22f,.298f,.3f},true},
+        {plated,history,0u,{.05f,.11f,.149f,.15f},{.05f,.11f,.149f,.15f},true},
+    };
+    constexpr unsigned size=std::size(tests), words=23u;
+    std::array<unsigned,size*words> code{};
+    for (unsigned i=0;i<size;++i) {
+        auto &t=tests[i];
+        auto *p=code.data()+words*i;
+        p[0]=t.type; p[1]=t.flags;
+        for (unsigned j=0;j<3u;++j) { p[2+j]=std::bit_cast<unsigned>(.8f); p[5+j]=std::bit_cast<unsigned>(2.f); }
+        for (unsigned j=0;j<4u;++j) p[11+j]=std::bit_cast<unsigned>(t.input[j]);
+        p[15]=std::bit_cast<unsigned>(1.5f);
+        p[16]=std::bit_cast<unsigned>(.01f);
+        p[19]=8u; p[20]=1u;
+        p[22]=0xffffu|(t.enable<<24u);
+    }
+    auto stream=device.create_stream();
+    backend::SpectrumTableCache cache(device,stream);
+    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    Kernel1D kernel=[&](BufferUInt source,BufferFloat lut,BufferFloat4 out) {
+        const UInt i=dispatch_x();
+        UInt offset=i*words+2u;
+        const auto type=source.read(i*words),flags=source.read(i*words+1u);
+        const auto normal=make_float3(0.f,0.f,1.f),tangent=make_float3(1.f,0.f,0.f);
+        const auto identity=make_float4x4(1.f);
+        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        svm::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
+            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+            0.f,0.f,0.f,0.f,tangent,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
+        shader::Cursor reader{source,offset};
+        shader::Stack stack{SVM_STACK_SIZE,3u};
+        shader::node_scattering(reader,stack,type,make_float3(1.f),1.f,sd,flags);
+        const auto p=pool.scattering(0u);
+        out.write(i*2u,make_float4(p.alpha_u,p.alpha_v,p.base_u,p.base_v));
+        const Bool eval=(sd.flag&svm::shader_data_bsdf_has_eval)!=0u;
+        Float sample_pdf=0.f,eval_pdf=0.f;
+        $if(eval & ((type==glass)|(type==metal))) {
+            constexpr auto models=(1ull<<glass)|(1ull<<metal);
+            Globals kg(lut,*spec);
+            const auto w=spec->sample_wavelengths(.14f);
+            const auto s=shader::bsdf_sample_spectral(kg,sd,0u,make_float3(.31f,.23f,.80f),*spec,w,models,backend::physical_radiance);
+            sample_pdf=s.pdf;
+            eval_pdf=shader::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,w,models,backend::physical_radiance).pdf;
+        };
+        out.write(i*2u+1u,make_float4(select(0.f,1.f,eval),sample_pdf,eval_pdf,0.f));
+    };
+    auto program=device.compile(kernel,ShaderOption{.enable_cache=false,.enable_fast_math=true});
+    std::array<luisa::float4,size*2u> result{};
+    auto source=device.create_buffer<unsigned>(code.size());
+    auto lut=device.create_buffer<float>(1);
+    auto output=device.create_buffer<luisa::float4>(result.size());
+    stream<<source.copy_from(code.data())<<program(source,lut,output).dispatch(size)
+          <<output.copy_to(result.data())<<synchronize();
+    for (unsigned i=0;i<size;++i) {
+        auto &t=tests[i];
+        const auto q=result[2u*i],v=result[2u*i+1u];
+        for (unsigned j=0;j<4u;++j) {
+            if (!(std::abs(q[j]-t.expected[j])<1.e-6f)) throw std::runtime_error("regularized axis "+std::to_string(i));
+        }
+        if ((v.x!=0.f)!=t.has_eval) throw std::runtime_error("regularized delta classification");
+        if (t.has_eval && (t.type==glass || t.type==metal) &&
+            !(v.y>0.f && std::abs(v.y-v.z)<2.e-4f*v.y)) {
+            throw std::runtime_error("inconsistent PDF after regularization "+std::to_string(i));
+        }
+    }
+    std::cout<<"XYZ3 scattering regularization passed "<<size<<" cases\n";
+    return true;
+}
+
 #include "reference/pbrt_multi_ggx.inl"
 #include "reference/pbrt_layer_packet.inl"
 } // namespace
@@ -366,6 +570,12 @@ int main(int argc,char **argv) try {
     }
     if (argc>=4 && std::string_view{argv[2]}=="--xyz3-layer") {
         return layer_packet::run(device,argv[3],argc>4 ? std::stof(argv[4]):-1.f) ? 0:1;
+    }
+    if (argc>2 && std::string_view{argv[2]}=="--xyz3-frame-diffuse") {
+        return frame_diffuse_check(device) ? 0:1;
+    }
+    if (argc>2 && std::string_view{argv[2]}=="--xyz3-regularize") {
+        return regularized_packet(device) ? 0:1;
     }
     if (argc>2 && std::string_view{argv[2]}=="--xyz3-multi") {
         return energy_check::run(device) ? 0:1;

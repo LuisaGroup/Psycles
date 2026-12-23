@@ -34,6 +34,48 @@ build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/killeroos/killeroo-simple.pbrt
 
 The raster dimensions, pixel window and sample count are explicit here. Film dimensions default to the source when unspecified. Supplying only width or height retains the original aspect ratio within rounding. Bounds are `x0,x1,y0,y1`, with exclusive upper endpoints. The image report includes actual sample bounds, timings, emitted warnings and measured resource statistics. Texture and BLAS cache budgets cannot constrain instance tables, acceleration scratch, the driver or frame buffers. Check their counters in the render log.
 
+## Experimental environment caustics
+
+The PBRT frontend can opt into Psycles' stochastic progressive photon mapping
+with a single static image-based infinite light. The example uses scene-space
+radii and emits a separate batch for each enabled estimator on every iteration.
+
+```sh
+build-pbrt/bin/psycles_render_pbrt_scene "$SCENES/dambreak/dambreak0.pbrt" \
+    --backend vk --scheduler wavefront-staged --spectrum xyz3 --multi-ggx \
+    --width 2048 --spp 64 --seed 17 --no-sample-limit \
+    --sppm-world --sppm-radius 1.2 --sppm-photons 1048576 \
+    --sppm-volume --sppm-volume-radius 2 --sppm-stats \
+    --exr caustics.exr --report caustics.json
+```
+
+For an unclamped PT comparison omit all `--sppm-*` arguments and keep
+`--no-sample-limit`. A progressive estimate cannot obey a per-camera-sample
+Film `maxcomponentvalue` bound. The CLI requires explicit permission to
+disable that bound. The default PT path still honors the film setting.
+
+* Combined includes the caustics estimates. Inspect the linear SPPM and
+  SPPMVolume passes separately. Do not add them to Combined again.
+* The surface radius is required. The volume radius defaults to the surface
+  radius. The default photon count is the number of pixels in the render window.
+  Like other density estimates these passes have finite-radius bias.
+* The light proposal uses the equal-area image distribution with a uniform
+  component. It requires NEE. Constant, portal-restricted and multi-environment
+  worlds are unsupported. Analytic lamps remain in ordinary path tracing.
+  Analytic photon guiding and photon RIS are disabled in this mode.
+* The importer marks single-material triangle placements using dielectric,
+  thin dielectric or conductor as interfaces. Diffuse, diffuse transmission,
+  coated diffuse and coated conductor placements support reflection gathering.
+  Other shapes and shaders continue to use normal path tracing. They are not
+  approximated by a substitute photon shader.
+* Volume gathering requires a participating medium. Infinite-light photons
+  begin in vacuum and carry the medium selected by each crossed interface.
+  Only a specular chain ending at a gathered scattering event contributes to
+  this estimate. Other paths, including subsequent scattering, use PT.
+* Run `python tests/test_pbrt_sppm.py build-pbrt/bin/psycles_render_pbrt_scene`
+  to test a glass slab, an oriented medium, an opaque blocker and matched PT.
+  The test requires NumPy and the Python bindings for OpenImageIO.
+
 ## Supported paths and limits
 
 - `Include` and `Import` resolve filenames relative to the initial scene directory. Scopes, named definitions, object instances, coordinate systems, face winding and material/medium bindings survive construction. The foreign-directory test follows a nested Include, Import, Include and PLY chain. No visibility culling or population cap is applied.
@@ -46,12 +88,37 @@ The raster dimensions, pixel window and sample count are explicit here. Film dim
 - `--spectrum xyz3` selects three spectral samples. The stock PBRT renderer uses a different wavelength estimator. Texture emitters preserve native color initially and use the registered illuminant tables where supported. Raw color parameters, procedural textures and non-emission colors can still use different reconstruction or filtering than PBRT. The report lists approximations for the active scene.
 - The film detector supports CIE and tabulated camera sensitivities with the authored white balance and ISO. A finite `maxcomponentvalue` acts on each camera sample in sensor space before film accumulation. This differs from clamping a finished pixel. The detector tests check sensor-space saturation, multiple camera profiles and accumulated sample weights.
 - `--multi-ggx` selects the optional rough dielectric and conductor energy compensation in [PBRT material controls](pbrt-materials.md). Leave it off for direct comparison with PBRT's single-scattering microfacet model. The option leaves delta events, thin sheets and explicit layered walks alone. The compensated case is a camera-path comparison and has known importance-mode energy limitations.
+- The authored `maxdepth` or a CLI `--max-depth` counts scattering events starting with direct illumination. Transparent boundary crossings have their own limit. The JSON report records `depth_includes_direct` so older results can be distinguished.
 - The rendering CLI uses Psycles path transport. PBRT integrator names, depths and sampler requests are preserved for the audit. BDPT, SPPM and other independent PBRT transport estimators are not reproduced by this frontend.
 - `--gbuffer` emits world-space `ViewLayer.P.X/Y/Z` accumulated over camera samples and `ViewLayer.P.A` for accepted surface coverage, geometric `N`, shading `Ns`, and albedo. Divide the position by coverage on visible pixels. The comparison tool uses the recorded camera transform to enter the reference coordinate system. Opaque first hits are the primary control. Mixed surfaces and transparency may have different visibility semantics. UV, depth gradients and variance are not provided by this mode.
 
+## Check surface and volume depth
+
+For a matched CPU check, point `PBRT` at an installed pbrt-v4 executable.
+These tests read scene-linear EXRs using NumPy and OpenImageIO. They use
+the fallback device unless a different backend is specified.
+
+```sh
+APP=build-pbrt/bin/psycles_render_pbrt_scene
+python tests/test_pbrt_path_depth.py "$APP" --reference "$PBRT" --spp 256
+python tests/test_pbrt_shadow_paging.py "$APP"
+```
+
+The first test counts scattering events using a diffuse enclosure and a
+scattering sphere with a null boundary. At zero depth the camera can
+still see emitters and attenuated background light. The second test
+checks a ray passing through a gap in a cold mesh, including when only
+one path is traced for inspection.
+
 ## Geometry and queue admission
 
-`--mesh-block-triangles N` can divide large triangle meshes into contiguous ranges after displacement. The report records the source topology, ranges, additional shared-boundary vertices and resulting placement counts. Each range retains the original corner attributes, primitive order and bindings. Leave the option unset for ordinary imports. To request a persistent mesh cap in the Windows validation queue, supply the same partition size, a matching inspected-world `--partition-report` and `--persistent-mesh-mib`. Insufficient resident capacity fails the run instead of discarding geometry. Frame, BVH, texture, transient and host allocations require separate headroom.
+Ordinary imports leave mesh partitioning off. `--mesh-block-triangles N` splits finalized triangle meshes into contiguous ranges of at most N triangles. Adding `--spatial-mesh-blocks` lets the importer group nearby triangles in object space after displacement and normal generation. Both modes keep all triangles, corner data, isolated points and material bindings. Shared vertices may appear in multiple blocks. The importer keeps area emitters, medium boundaries, mixed materials, subsurface materials and unresolved material declarations in contiguous order.
+
+The optional planner bins triangle centroids on a grid with at most 64 cells per axis. It recursively divides occupied cells by bounding box surface area times triangle count. It keeps the original ranges if the estimate fails to improve or if more than `max(65536, triangle_count / 8)` source runs would be needed. This estimate only addresses overlap. Actual GPU residency also depends on active rays, shadow paths and queue size.
+
+To match source triangles, use `PbrtMeshBlock::source_triangle(local)` with the block's source shape. In a JSON report, each entry of `mesh_blocks` with an empty or absent `source_runs` array maps local index i to `first_triangle + i`. Otherwise select the last pair `[local, source]` where `local <= i` and return `source + i - local`. This indexes the finalized mesh before partitioning. The accelerator's geometry and primitive IDs can change. A ray hitting a shared edge at an equal floating-point distance can select either adjacent triangle when the build order changes.
+
+For a Windows validation run, first produce a CPU `--inspect --report` with the chosen partition options. Pass the same options, that report as `--partition-report` and matching `--planning-evidence` to `tools/pbrt_visual.py`. The queue checks coverage, world identity and the primitive map fingerprint. To cap persistent mesh data, specify both `--persistent-mesh-mib` and `--local-geometry-mib`. Insufficient resident capacity fails the run. Frame state, acceleration structures, textures, transient buffers and host allocations need separate headroom.
 
 The Windows queue uses `Local\Psycles.SerialGpuQueue` for the complete selected batch, including its device and startup checks. By default a live renderer blocks admission. The optional `--cpu-reference PATH` only recognizes the pinned PBRT CPU executable at the specified path under its restricted small-window argument contract. It does not override memory limits or allow other rendering processes. Set `--curve-span-limit` only after checking curve memory against the device. `--binding-audit` records the runtime material bindings for `tools/pbrt_material_audit.py`. Diagnostic windows and depth overrides belong in distinct output roots.
 
@@ -70,6 +137,18 @@ python tools/pbrt_report.py audit evidence
 ```
 
 The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
+
+The visual queue keeps `--vt-mib` fixed by default. In measured mode
+(`--planning-evidence` with `--startup`), set an optional `--vt-max-mib`
+to let each frame use idle memory for textures. For example,
+`--vt-mib 1024 --vt-max-mib 6144` starts from a 1 GiB budget and allows
+growth to at most 6 GiB. The startup probe always uses the base budget.
+The estimate reserves geometry, queue, film and possible BLAS cache
+expansion before offering up to three quarters of the remaining headroom
+to VT. The renderer allocates atlas space only for the requested pages.
+The accepted plan in `events.jsonl` records the allowance and the actual
+command in `settings.json` records the chosen budget. Existing memory
+guards still apply. Estimates cannot guarantee peak residency.
 
 A CPU-only reference command for the center of Watercolor is
 

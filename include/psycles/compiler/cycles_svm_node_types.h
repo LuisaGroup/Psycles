@@ -1030,7 +1030,8 @@ struct SVMNodeDiffuseBsdfData {
   SVMInputFloat3 color;
   SVMInputFloat roughness;
   SVMStackOffset normal_offset;
-  uint8_t _pad[3];
+  uint8_t shading_frame;
+  uint8_t _pad[2];
 };
 static_assert(alignof(SVMNodeDiffuseBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeDiffuseBsdfData) % sizeof(uint) == 0);
@@ -1042,7 +1043,7 @@ struct SVMNodeScatteringBsdfData {
   SVMInputFloat alpha_u, alpha_v, base_u, base_v, ior, thickness, phase_g, tilt;
   uint max_depth, samples, optical_table;
   SVMStackOffset normal_offset, tangent_offset;
-  uint8_t from_reflectance, _pad;
+  uint8_t from_reflectance, regularize; // Former padding, zero in earlier word images.
 };
 static_assert(sizeof(SVMNodeScatteringBsdfData) == 21u * sizeof(uint));
 

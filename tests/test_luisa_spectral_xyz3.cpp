@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -344,7 +345,7 @@ struct Stats {
 }
 
 // 1. Host LUT & quadrature verification
-[[nodiscard]] bool test_xyz3_luts_and_quadrature() {
+[[nodiscard]] bool test_xyz3_luts_and_quadrature(bool dump = false) {
   const c::ShaderColorSpace cs{};
   const auto tables = spec::build_spectral_tables_host(cs);
   if (tables.xyz3_cdfinv.size() != spec::xyz3_cdfinv_lut_count ||
@@ -353,6 +354,10 @@ struct Stats {
     return false;
   }
 
+  if (dump) {
+    const auto nm = spec::sample_xyz3_lambdas_host(tables, 0.43f);
+    std::cout << std::setprecision(9) << "xyz3_nm," << nm.x << ',' << nm.y << ',' << nm.z << '\n';
+  }
   auto prev = tables.xyz3_cdfinv.front();
   for (std::size_t i = 0u; i < tables.xyz3_cdfinv.size(); ++i) {
     const auto v = tables.xyz3_cdfinv[i];
@@ -454,7 +459,7 @@ struct Stats {
 // 2. Sampled vs Eval lane_pdf consistency on rough dispersive GGX glass
 [[nodiscard]] bool test_xyz3_lane_pdf_consistency(Device &device, Stream &stream,
                                                   std::string_view backend,
-                                                  bool sheet = false) {
+                                                  bool sheet = false, bool dump = false) {
   const c::ShaderColorSpace cs{};
   b::SpectrumTableCache spec_cache{device, stream, cs};
   const auto xyz3_spec = b::SpectrumRegistry::instance().create(
@@ -543,6 +548,14 @@ struct Stats {
 
   std::uint32_t checked = 0u;
   for (std::uint32_t i = 0u; i < kN; ++i) {
+    if (dump) {
+      // Stable, round-trippable values for same-device pre/post comparisons.
+      std::cout << "xyz3_packet," << (sheet ? "sheet" : "glass") << ',' << i;
+      for (const auto &p : {sv[i], ev[i], sl[i], el[i], meta[i]}) {
+        std::cout << ',' << p.x << ',' << p.y << ',' << p.z;
+      }
+      std::cout << '\n';
+    }
     if (meta[i].x <= 0.0f) {
       continue;
     }
@@ -1210,11 +1223,18 @@ int main(int argc, char **argv) {
     if (argc > 2 && std::string_view{argv[2]} == "--detectors-only") {
       return test_xyz3_detectors(device, stream) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    if (!test_xyz3_luts_and_quadrature() ||
-        !test_xyz3_lane_pdf_consistency(device, stream, backend) ||
-        !test_xyz3_lane_pdf_consistency(device, stream, backend, true) ||
-        !test_xyz3_white_furnace(device, backend) ||
-        !test_xyz3_rough_dispersive_glass_parity(device, backend) ||
+    const bool focused = argc > 2 && std::string_view{argv[2]} == "--xyz3-microfacet";
+    if (!test_xyz3_luts_and_quadrature(focused) ||
+        !test_xyz3_lane_pdf_consistency(device, stream, backend, false, focused) ||
+        !test_xyz3_lane_pdf_consistency(device, stream, backend, true, focused) ||
+        !test_xyz3_white_furnace(device, backend)) {
+      return EXIT_FAILURE;
+    }
+    if (focused) {
+      std::cout << "XYZ3 microfacet tests PASSED on " << backend << '\n';
+      return EXIT_SUCCESS;
+    }
+    if (!test_xyz3_rough_dispersive_glass_parity(device, backend) ||
         !test_xyz3_delayed_collapse_reflection(device, backend) ||
         !test_xyz3_nested_dispersive_media(device, backend) ||
         !test_xyz3_caustics_and_neg_rgb(device, backend)) {
