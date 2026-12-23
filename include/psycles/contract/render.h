@@ -176,6 +176,7 @@ enum class IntegratorKind : std::uint8_t {
     veach_mlt = 8u,
     gdpt = 9u,
     restir_pt = 10u,
+    nrc = 11u,
     custom = 255u
 };
 
@@ -215,6 +216,17 @@ struct IntegratorConfig {
     bool restir_temporal_reuse{false};
     float restir_roughness_threshold{0.2f};
     float restir_min_distance{0.1f};
+    float nrc_learning_rate{1.0e-2f};
+    float nrc_ema_decay{0.99f};
+    float nrc_area_spread_threshold{0.01f};
+    std::uint32_t nrc_train_batch_size{4096u};
+    std::uint32_t nrc_train_steps_per_pass{4u};
+    std::uint32_t nrc_warmup_steps{16u};
+    std::uint32_t nrc_hash_table_log2{15u};
+    std::uint32_t nrc_train_suffix_bounces{4u};
+    bool nrc_self_training{true};
+    bool nrc_persist_weights{true};
+    std::uint32_t nrc_mode{0u}; // 0=standard NRC, 1=cache_vis (primary hit), 2=path_only
 
     [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
 };

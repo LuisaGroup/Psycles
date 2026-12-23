@@ -2643,6 +2643,27 @@ if(PSYCLES_ENABLE_LUISA)
                         PROPERTIES TIMEOUT 300)
                 endif()
             endforeach()
+
+            psycles_add_luisa_backend_test(
+                TARGET
+                    psycles_luisa_nrc_tests
+                SOURCE
+                    tests/test_luisa_nrc.cpp
+                TEST_STEM
+                    luisa_nrc
+                LIBRARIES Psycles::luisa_runtime)
+            target_include_directories(
+                psycles_luisa_nrc_tests
+                PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                if(TEST psycles.luisa_nrc_${_backend})
+                    set_tests_properties(
+                        psycles.luisa_nrc_${_backend}
+                        PROPERTIES TIMEOUT 300)
+                endif()
+            endforeach()
             foreach(_slow IN ITEMS dx simd)
                 if(TEST psycles.luisa_integrator_plugins_${_slow})
                     set_tests_properties(

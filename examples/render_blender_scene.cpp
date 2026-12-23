@@ -951,6 +951,8 @@ int main(int argc, char **argv) {
                 cfg.kind = psycles::contract::IntegratorKind::gdpt;
             } else if (model == "restir_pt" || model == "restir") {
                 cfg.kind = psycles::contract::IntegratorKind::restir_pt;
+            } else if (model == "nrc" || model == "neural_radiance_cache") {
+                cfg.kind = psycles::contract::IntegratorKind::nrc;
             } else if (!model.empty()) {
                 cfg.kind = psycles::contract::IntegratorKind::custom;
                 cfg.plugin_name = std::string{model};
@@ -2093,6 +2095,8 @@ int main(int argc, char **argv) {
             return "gdpt";
         case psycles::contract::IntegratorKind::restir_pt:
             return "restir_pt";
+        case psycles::contract::IntegratorKind::nrc:
+            return "nrc";
         case psycles::contract::IntegratorKind::custom:
             return imported.integrator.integrator_config.plugin_name.empty()
                        ? "custom"

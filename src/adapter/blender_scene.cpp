@@ -926,6 +926,9 @@ void read_placement_chunks(
                 } else if (model == "restir_pt" || model == "restir") {
                     cfg.kind = contract::IntegratorKind::restir_pt;
                     cfg.plugin_name.clear();
+                } else if (model == "nrc" || model == "neural_radiance_cache") {
+                    cfg.kind = contract::IntegratorKind::nrc;
+                    cfg.plugin_name.clear();
                 } else if (!raw_int.empty()) {
                     cfg.kind = contract::IntegratorKind::custom;
                     cfg.plugin_name = raw_int;

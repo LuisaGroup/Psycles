@@ -1244,9 +1244,73 @@ void print_usage(const char *argv0) {
                 cfg.kind = IntegratorKind::gdpt;
             } else if (*v == "restir_pt" || *v == "restir") {
                 cfg.kind = IntegratorKind::restir_pt;
+            } else if (*v == "nrc" || *v == "neural_radiance_cache") {
+                cfg.kind = IntegratorKind::nrc;
             } else {
                 cfg.kind = IntegratorKind::custom;
                 cfg.plugin_name = std::string{*v};
+            }
+        } else if (a == "--nrc-lr") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.nrc_learning_rate = std::max(1.0e-5f, std::stof(std::string{*v}));
+        } else if (a == "--nrc-ema") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.nrc_ema_decay = std::clamp(std::stof(std::string{*v}), 0.0f, 0.9999f);
+        } else if (a == "--nrc-area-spread") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.nrc_area_spread_threshold = std::max(0.0f, std::stof(std::string{*v}));
+        } else if (a == "--nrc-batch-size") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.nrc_train_batch_size;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || dst == 0u) return false;
+        } else if (a == "--nrc-train-steps") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.nrc_train_steps_per_pass;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        } else if (a == "--nrc-warmup-steps") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.nrc_warmup_steps;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        } else if (a == "--nrc-hash-log2") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            auto &dst = args.integrator_config.nrc_hash_table_log2;
+            const auto end = v->data() + v->size();
+            const auto parsed = std::from_chars(v->data(), end, dst);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+            dst = std::clamp(dst, 10u, 18u);
+        } else if (a == "--nrc-self-training") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.nrc_self_training = (*v == "1" || *v == "true" || *v == "on");
+        } else if (a == "--nrc-persist") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.integrator_config.nrc_persist_weights = (*v == "1" || *v == "true" || *v == "on");
+        } else if (a == "--nrc-mode") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "nrc" || *v == "standard") {
+                args.integrator_config.nrc_mode = 0u;
+            } else if (*v == "cache" || *v == "cache_vis") {
+                args.integrator_config.nrc_mode = 1u;
+            } else if (*v == "path" || *v == "path_only") {
+                args.integrator_config.nrc_mode = 2u;
+            } else {
+                std::cerr << "Invalid --nrc-mode (expected nrc|cache_vis|path_only): " << *v << '\n';
+                return false;
             }
         } else if (a == "--restir-spatial-rounds") {
             const auto v = next_val(a);
