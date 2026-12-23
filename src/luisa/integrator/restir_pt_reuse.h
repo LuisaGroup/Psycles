@@ -417,7 +417,7 @@ inline void restir_compile_reuse_kernels(
                     const Float m_i = beta_i * (lam_di * phat_i) /
                                       max(phat_fwd + lam_di * phat_i, 1.0e-20f);
                     const Float w_i = m_i * phat_fwd * di_i.w;
-                    $if((w_i > 0.0f) & !isnan(w_i) & !isinf(w_i)) {
+                    $if((w_i > 0.0f) & !luisa::compute::dsl::isnan(w_i) & !luisa::compute::dsl::isinf(w_i)) {
                       wsum_di += w_i;
                       $if(restir_next_u(rng) * wsum_di < w_i) {
                         win_di = nbr;
@@ -442,7 +442,7 @@ inline void restir_compile_reuse_kernels(
                     const Float m_i = beta_i * (lam_gi * phat_i) /
                                       max(phat_fwd + lam_gi * phat_i, 1.0e-20f);
                     const Float w_i = m_i * phat_fwd * gi_i.w;
-                    $if((w_i > 0.0f) & !isnan(w_i) & !isinf(w_i)) {
+                    $if((w_i > 0.0f) & !luisa::compute::dsl::isnan(w_i) & !luisa::compute::dsl::isinf(w_i)) {
                       wsum_gi += w_i;
                       $if(restir_next_u(rng) * wsum_gi < w_i) {
                         win_gi = nbr;
@@ -463,7 +463,7 @@ inline void restir_compile_reuse_kernels(
             $if(do_di) {
               $if((phat_q_di > 0.0f) & (di_q.w > 0.0f) & (m0_di > 0.0f)) {
                 const Float w_0 = m0_di * phat_q_di * di_q.w;
-                $if((w_0 > 0.0f) & !isnan(w_0) & !isinf(w_0)) {
+                $if((w_0 > 0.0f) & !luisa::compute::dsl::isnan(w_0) & !luisa::compute::dsl::isinf(w_0)) {
                   wsum_di += w_0;
                   $if(restir_next_u(rng) * wsum_di < w_0) {
                     win_di = pix;
@@ -481,7 +481,7 @@ inline void restir_compile_reuse_kernels(
             $if(do_gi) {
               $if((phat_q_gi > 0.0f) & (gi_q.w > 0.0f) & (m0_gi > 0.0f)) {
                 const Float w_0 = m0_gi * phat_q_gi * gi_q.w;
-                $if((w_0 > 0.0f) & !isnan(w_0) & !isinf(w_0)) {
+                $if((w_0 > 0.0f) & !luisa::compute::dsl::isnan(w_0) & !luisa::compute::dsl::isinf(w_0)) {
                   wsum_gi += w_0;
                   $if(restir_next_u(rng) * wsum_gi < w_0) {
                     win_gi = pix;

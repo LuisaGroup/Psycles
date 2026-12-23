@@ -259,7 +259,7 @@ namespace psycles::luisa_backend::detail::restir_pt {
 
 [[nodiscard]] inline Float restir_target_pdf(Float3 F) noexcept {
   const Float l = bidir::luminance(max(F, make_float3(0.0f)));
-  return select(0.0f, l, !isnan(l) & !isinf(l) & (l > 0.0f));
+  return select(0.0f, l, !luisa::compute::dsl::isnan(l) & !luisa::compute::dsl::isinf(l) & (l > 0.0f));
 }
 
 [[nodiscard]] inline UInt restir_hash32(UInt x) noexcept {
