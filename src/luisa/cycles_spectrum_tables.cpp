@@ -778,11 +778,10 @@ void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept {
   fill_xyz3_tables(tables);
 }
 
-SpectralTablesHost build_xyz3_detector_host(
+SpectralTablesHost build_detector_response_host(
     const SpectralTablesHost &base, const contract::SpectralDetector &detector) {
-  // This small set of channel functions feeds only the three proposal CDFs,
-  // collapse weights and radiance transform. Never upload it as the base
-  // illuminant, blackbody normalization or RGB-to-spectrum reconstruction.
+  // Film-only data. Source illuminants, blackbody normalization and RGB
+  // reconstruction continue to use the scene's standard observer.
   SpectralTablesHost variant;
   variant.cie_illuminant = base.cie_illuminant;
   const bool measured = !detector.sensitivity.empty();
@@ -816,7 +815,13 @@ SpectralTablesHost build_xyz3_detector_host(
   variant.spec_xyz_to_g = row(detector.to_rgb[1]);
   variant.spec_xyz_to_b = row(detector.to_rgb[2]);
   variant.rgb_to_y = base.rgb_to_y;
-  fill_xyz3_tables(variant, measured);
+  return variant;
+}
+
+SpectralTablesHost build_xyz3_detector_host(
+    const SpectralTablesHost &base, const contract::SpectralDetector &detector) {
+  auto variant = build_detector_response_host(base, detector);
+  fill_xyz3_tables(variant, !detector.sensitivity.empty());
   return variant;
 }
 

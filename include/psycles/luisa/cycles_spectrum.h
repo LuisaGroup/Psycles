@@ -94,6 +94,10 @@ struct SpectralTablesGpu {
 
 void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept;
 
+// Sensitivity and calibration only. Does not generate a sampling distribution.
+[[nodiscard]] SpectralTablesHost build_detector_response_host(
+    const SpectralTablesHost &base, const contract::SpectralDetector &detector);
+
 // Only the sampling PDFs, collapse weights and detector-to-working-space
 // matrix vary. The RGB reconstruction table and physical illuminant stay fixed.
 [[nodiscard]] SpectralTablesHost build_xyz3_detector_host(

@@ -487,8 +487,8 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     else if (o.spectrum=="hero4") { it.spectrum.kind=SpectrumKind::hero_4; }
     else if (o.spectrum!="rgb") { throw std::runtime_error("invalid spectrum"); }
     if (f.detector) {
-        if (it.spectrum.kind!=SpectrumKind::xyz3) {
-            throw std::runtime_error("a spectral film detector requires --spectrum xyz3");
+        if (it.spectrum.kind!=SpectrumKind::xyz3 && it.spectrum.kind!=SpectrumKind::hero_4) {
+            throw std::runtime_error("a spectral film detector requires --spectrum xyz3 or hero4");
         }
         it.spectrum.detector=f.detector;
         std::cout<<"PBRT detector="<<f.sensor<<" whitebalance="<<f.white_balance

@@ -331,6 +331,10 @@ public:
 
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_base_tables(
       luisa::compute::Stream *upload_stream = nullptr);
+  // The cached spectrum instance owns this film-only lookup. Do not change
+  // the shared transport or source tables when switching camera response.
+  [[nodiscard]] std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
+  make_hero_response(const contract::SpectralDetector &detector);
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_xyz3_tables(
       luisa::compute::Stream *upload_stream = nullptr,
       const std::shared_ptr<const contract::SpectralDetector> &detector = {});

@@ -61,6 +61,32 @@ SpectrumTableCache::ensure_base_tables(luisa::compute::Stream *upload_stream) {
   return *_gpu_tables;
 }
 
+std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
+SpectrumTableCache::make_hero_response(const contract::SpectralDetector &detector) {
+  std::lock_guard lock{_mutex};
+  if (!_host_tables) {
+    _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
+  }
+  const auto response =
+      cycles_spectrum::build_detector_response_host(*_host_tables, detector);
+  auto sensor = std::make_unique<cycles_spectrum::SpectralTablesGpu>();
+  sensor->spec_xyz_to_r = response.spec_xyz_to_r;
+  sensor->spec_xyz_to_g = response.spec_xyz_to_g;
+  sensor->spec_xyz_to_b = response.spec_xyz_to_b;
+  sensor->cie_illuminant_buffer =
+      _device.create_buffer<luisa::float4>(response.cie_illuminant.size());
+  auto *stream = _override_stream ? _override_stream : _default_stream;
+  std::optional<luisa::compute::Stream> local;
+  if (!stream) {
+    local.emplace(_device.create_stream());
+    stream = &*local;
+  }
+  *stream << sensor->cie_illuminant_buffer.copy_from(
+                 luisa::span<const luisa::float4>{response.cie_illuminant})
+          << luisa::compute::synchronize();
+  return sensor;
+}
+
 const cycles_spectrum::SpectralTablesGpu &
 SpectrumTableCache::ensure_xyz3_tables(
     luisa::compute::Stream *upload_stream,

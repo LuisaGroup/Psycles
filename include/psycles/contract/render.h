@@ -130,7 +130,7 @@ enum class SpectrumKind : std::uint8_t {
     custom
 };
 
-// An immutable spectral detector for three-channel importance sampling.
+// An immutable film response, independent of the wavelength sampling strategy.
 // Each nonempty entry contains the channel responses at 1 nm intervals
 // from 360 through 830 nm, normalized to the incident radiance units. An
 // empty vector selects CIE 1931 sensitivities with a calibrated transform.

@@ -396,6 +396,7 @@ class HeroSpectrumInstance final : public SpectrumInstance {
 private:
   contract::SpectrumConfig _config;
   const cycles_spectrum::SpectralTablesGpu *_tables;
+  std::unique_ptr<const cycles_spectrum::SpectralTablesGpu> _response;
 
   template <typename Fn>
   [[nodiscard]] SampledSpectrum eval_chunked_1arg(
@@ -411,8 +412,9 @@ private:
 public:
   HeroSpectrumInstance(
       contract::SpectrumConfig config,
-      const cycles_spectrum::SpectralTablesGpu *tables) noexcept
-      : _config{std::move(config)}, _tables{tables} {}
+      const cycles_spectrum::SpectralTablesGpu *tables,
+      std::unique_ptr<const cycles_spectrum::SpectralTablesGpu> response) noexcept
+      : _config{std::move(config)}, _tables{tables}, _response{std::move(response)} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return N == 4u ? "hero_4" : "hero_8";
@@ -610,11 +612,14 @@ public:
   [[nodiscard]] Float3 to_rgb(
       const SampledSpectrum &radiance,
       const SampledWavelengths &swl) const noexcept override {
+    // Select once while recording the kernel. The sampled wavelengths,
+    // PDFs, reflectance AOV and transport luminance still use the base observer.
+    const auto &sensor = _response ? *_response : *_tables;
     if constexpr (N == 4u) {
       const cycles_spectrum::SampledWavelengths swl4{
           .lambdas = swl.lambdas.vec4(), .pdfs = swl.pdfs.vec4()};
       return cycles_spectrum::spectrum_to_rgb(
-          *_tables, radiance.vec4(), swl4, swl.secondary_terminated);
+          sensor, radiance.vec4(), swl4, swl.secondary_terminated);
     } else {
       const auto &rv = radiance.vec8();
       const auto &lv = swl.lambdas.vec8();
@@ -622,12 +627,12 @@ public:
       const cycles_spectrum::SampledWavelengths swl0{.lambdas = lv[0u],
                                                      .pdfs = pv[0u]};
       Float3 out = cycles_spectrum::spectrum_to_rgb(
-          *_tables, rv[0u], swl0, swl.secondary_terminated);
+          sensor, rv[0u], swl0, swl.secondary_terminated);
       $if(!swl.secondary_terminated) {
         const cycles_spectrum::SampledWavelengths swl1{.lambdas = lv[1u],
                                                        .pdfs = pv[1u]};
         const Float3 c1 =
-            cycles_spectrum::spectrum_to_rgb(*_tables, rv[1u], swl1, Bool{false});
+            cycles_spectrum::spectrum_to_rgb(sensor, rv[1u], swl1, Bool{false});
         out = 0.5f * (out + c1);
       };
       return out;
@@ -962,7 +967,9 @@ public:
       SpectrumTableCache &table_cache,
       const contract::SpectrumConfig &config) const override {
     const auto &tables = table_cache.ensure_base_tables();
-    return std::make_shared<HeroSpectrumInstance<N>>(config, &tables);
+    return std::make_shared<HeroSpectrumInstance<N>>(
+        config, &tables, config.detector ? table_cache.make_hero_response(*config.detector)
+                                         : nullptr);
   }
 };
 

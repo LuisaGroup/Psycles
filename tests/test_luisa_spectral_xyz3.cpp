@@ -1180,6 +1180,84 @@ struct Stats {
       return false;
     } catch (const std::invalid_argument &) {}
   }
+  // A linear detector ramp has an analytic value at any sub-nanometer
+  // wavelength. Setting L = PDF cancels the proposal in each lane.
+  {
+    b::SpectrumTableCache hero_cache{device, stream};
+    auto ramp = std::make_shared<c::SpectralDetector>(*a);
+    for (size_t i = 0; i < ramp->sensitivity.size(); ++i) {
+      ramp->sensitivity[i].y = (1.f + float(i) / 470.f) / 470.f;
+    }
+    ramp->to_rgb[2] = {-.5f, 0.f, .5f};
+    auto wb = std::make_shared<c::SpectralDetector>();
+    wb->to_rgb = a->to_rgb;
+    wb->to_rgb[0].x = 2.f;
+    const c::SpectrumConfig film{.kind = c::SpectrumKind::hero_4, .detector = ramp};
+    const auto on = hero_cache.get_or_create(film, &stream);
+    const auto off = hero_cache.get_or_create({.kind = c::SpectrumKind::hero_4}, &stream);
+    const auto balanced = hero_cache.get_or_create(
+        {.kind = c::SpectrumKind::hero_4, .detector = wb}, &stream);
+    if (!on || !off || !balanced || on == off || on == balanced ||
+        on->tables() != off->tables() || hero_cache.has_xyz3_gpu_tables() ||
+        hero_cache.get_or_create(film, &stream) != on) {
+      std::cerr << "Hero sensor contaminated the shared transport cache\n";
+      return false;
+    }
+    constexpr uint32_t n = 32u;
+    auto buf = device.create_buffer<luisa::float4>(n * 6u);
+    Kernel1D kernel = [&](BufferFloat4 out) noexcept {
+      const UInt i = dispatch_x();
+      const Float u = (i.cast<float>() + 0.5f) / float(n);
+      auto w = on->sample_wavelengths(u);
+      const auto plain = off->sample_wavelengths(u);
+      const Float4 lambda = w.lambdas.vec4();
+      out.write(i, lambda);
+      out.write(n + i, make_float4(on->to_rgb(w.pdfs, w), 0.f));
+      const auto diff = abs(lambda - plain.lambdas.vec4()) +
+                        abs(w.pdfs.vec4() - plain.pdfs.vec4());
+      out.write(2u * n + i, diff);
+      out.write(3u * n + i, make_float4(
+          on->reflectance_to_rgb(w.pdfs, w) - off->reflectance_to_rgb(w.pdfs, w), 0.f));
+      w.secondary_terminated = true;
+      out.write(4u * n + i, make_float4(on->to_rgb(w.pdfs, w), 0.f));
+      out.write(5u * n + i, make_float4(balanced->to_rgb(w.pdfs, w), 0.f));
+    };
+    auto shader = device.compile(
+        kernel, ShaderOption{.enable_cache = false, .enable_fast_math = false});
+    std::array<luisa::float4, 6u * n> values{};
+    stream << shader(buf).dispatch(n) << buf.copy_to(values.data()) << synchronize();
+    for (uint32_t i = 0u; i < n; ++i) {
+      const auto lambda = values[i];
+      const auto four = values[n + i], hero = values[4u * n + i];
+      const auto neutral = values[5u * n + i];
+      const auto valid = [](luisa::float4 rgb, float mean) {
+        return std::abs(rgb.x * 470.f - 1.f) < 2.e-5f &&
+               std::abs(rgb.y * 470.f - (1.f + (mean - 360.f) / 470.f)) < 2.e-5f &&
+               std::abs(rgb.z * 470.f - 1.f) < 2.e-5f;
+      };
+      const float x = std::clamp(lambda.x - 360.f, 0.f, 470.f);
+      const auto j = std::min(size_t(x), size_t{469});
+      if (!valid(four, .25f * (lambda.x + lambda.y + lambda.z + lambda.w)) ||
+          !valid(hero, lambda.x)) {
+        std::cerr << "Hero sensitivity, PDF or single-lane normalization mismatch\n";
+        return false;
+      }
+      for (uint32_t k = 0; k < 4; ++k) {
+        if (values[2u * n + i][k] != 0.f || values[3u * n + i][k] != 0.f) {
+          std::cerr << "Hero detector perturbed wavelengths or reflectance\n";
+          return false;
+        }
+        if (k == 3) { continue; }
+        const float expected = (k ? 1.f : 2.f) * std::lerp(
+            base.cie_illuminant[j][k], base.cie_illuminant[j + 1][k], x - float(j));
+        if (!(std::abs(neutral[k] - expected) < 1.e-6f)) {
+          std::cerr << "Calibrated CIE detector mismatch\n";
+          return false;
+        }
+      }
+    }
+    std::cout << "Hero detector response, PDF, source isolation and white balance passed\n";
+  }
   b::SpectrumTableCache cache{device, stream};
   const c::SpectrumConfig standard{.kind = c::SpectrumKind::xyz3};
   const c::SpectrumConfig custom{.kind = c::SpectrumKind::xyz3, .detector = a};
