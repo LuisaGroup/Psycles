@@ -138,6 +138,18 @@ python tools/pbrt_report.py audit evidence
 
 The smoke example intentionally selects one group. Omit `--entry` to request every entry. Use `--launch-mib`, `--reserve-mib` and `--timeout` to bound large scenes on Windows. `--resume` skips recorded attempts. Use another output root for retries and pass all roots to the report from oldest to newest. A 48-pixel smoke only checks loading, sample completion and image finiteness. A separate Windows queue, `tools/pbrt_visual.py`, verifies a frozen runtime and runs full images under a serial GPU mutex. It records settings, sample audits, timings and memory telemetry. `tools/pbrt_visual_report.py` cross-checks finished EXRs against independently generated upstream windows and retains each attempt.
 
+The visual queue keeps `--vt-mib` fixed by default. In measured mode
+(`--planning-evidence` with `--startup`), set an optional `--vt-max-mib`
+to let each frame use idle memory for textures. For example,
+`--vt-mib 1024 --vt-max-mib 6144` starts from a 1 GiB budget and allows
+growth to at most 6 GiB. The startup probe always uses the base budget.
+The estimate reserves geometry, queue, film and possible BLAS cache
+expansion before offering up to three quarters of the remaining headroom
+to VT. The renderer allocates atlas space only for the requested pages.
+The accepted plan in `events.jsonl` records the allowance and the actual
+command in `settings.json` records the chosen budget. Existing memory
+guards still apply. Estimates cannot guarantee peak residency.
+
 A CPU-only reference command for the center of Watercolor is
 
 ```sh

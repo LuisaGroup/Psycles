@@ -253,7 +253,11 @@ def estimate(row, startup, active, opts):
     largest = stats.get("largest_mesh_triangles") or bound.get("largest_mesh_triangles") or tri
     pair = min(tri, largest + stats.get("second_mesh_triangles", largest))
     batch = max(largest, min(4_000_000, pair))
-    bvh = min(opts.ooc_mib, (n * 65536 + tri * 160) / MIB)
+    all_blas = (n * 65536 + tri * 160) / MIB
+    bvh = min(opts.ooc_mib, all_blas)
+    # Mirror the OOC cache's temporary co-residency ceiling. Growth is
+    # opportunistic. Never spend the space pinned BLAS can borrow.
+    peak_blas = min(all_blas, max(2 * opts.ooc_mib, opts.ooc_mib + 512))
     temporary = max(96., batch * 240 / MIB)
     # Bound the source vertices/indices/shading flags at full local size,
     # even for bindless auxiliary meshes. Build scratch and temporary BLAS
@@ -322,6 +326,18 @@ def estimate(row, startup, active, opts):
     required = max(upload, tracing)
     allowance = min(opts.max_vram_mib-active, budget-active-512.,
                     budget-measured["device_start_mib"]-768.)
+    # An explicit ceiling opts into elastic VT. Keep a quarter of the
+    # remaining slack for unmodelled transient allocations. VT's pool
+    # planner still caps each format at its actual virtual page demand.
+    ceiling = getattr(opts, "vt_max_mib", 0)
+    growth = 0
+    if textures and ceiling > textures:
+        peak = max(upload, tracing + peak_blas - bvh)
+        growth = min(ceiling - textures, max(0, int((allowance - peak) * 0.75)))
+        textures += growth
+        upload += growth
+        tracing += growth
+        required = max(upload, tracing)
     # Process budget and whole-card PDH have distinct accounting. Requiring
     # both headroom tests is intentionally conservative.
     return dict(ready=allowance >= required,
@@ -333,7 +349,9 @@ def estimate(row, startup, active, opts):
                 source_mib=source, full_source_mib=full_source, persistent_mesh_mib=limit,
                 post_hit_mib=post_hit, mapped=bool(opts.local_geometry_mib and supports_map),
                 largest_mesh_triangles=largest, largest_build_batch_triangles=batch,
-                bvh_mib=bvh, textures_mib=textures, volume_mib=volume, volume_payload_mib=dense_bytes/MIB,
+                bvh_mib=bvh, bvh_peak_mib=peak_blas, textures_mib=textures,
+                vt_mib=opts.vt_mib + growth, vt_growth_mib=growth,
+                volume_mib=volume, volume_payload_mib=dense_bytes/MIB,
                 frame_bytes=frame_bytes, reserved_frame_mib=frame_mib, film_mib=film,
                 largest_mesh_known=bool(stats.get("largest_mesh_triangles")), equivalent_world=bound or None,
                 mesh_count=n, vertices=v, triangles=tri, placements=instances,

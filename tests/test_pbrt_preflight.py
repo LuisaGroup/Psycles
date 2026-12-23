@@ -27,6 +27,39 @@ class Admission(unittest.TestCase):
     def plan(self, used=4000):
         return estimate(self.row, self.startup, used, self.opts)
 
+    def test_texture_growth_is_opt_in_and_bounded(self):
+        base = self.plan()
+        self.assertEqual(base["vt_mib"], 1024)
+        self.assertEqual(base["vt_growth_mib"], 0)
+        self.opts.vt_max_mib = 4096
+        full = self.plan()
+        self.assertEqual(full["vt_mib"], 4096)
+        for key in ("required_mib", "tracing_mib", "upload_mib", "textures_mib"):
+            self.assertEqual(full[key] - base[key], 3072)
+        self.stats["images"] = 0
+        empty = self.plan()
+        self.assertEqual(empty["textures_mib"], 0)
+        self.assertEqual(empty["vt_growth_mib"], 0)
+
+    def test_texture_growth_leaves_blas_overcommit_and_transients(self):
+        self.opts.vt_max_mib = 16384
+        self.opts.ooc_mib = 512
+        self.stats.update(vertices=4_000_000, triangles=8_000_000, largest_mesh_triangles=100_000)
+        p = self.plan()
+        self.assertTrue(p["ready"])
+        self.assertEqual((p["bvh_mib"], p["bvh_peak_mib"]), (512, 1024))
+        self.assertGreater(p["vt_growth_mib"], 0)
+        self.assertLess(p["tracing_mib"] + 512, p["allowance_mib"])
+        # Only enough for base residency. Decline growth, even if the
+        # soft budget alone would have left space for more texture tiles.
+        used = int(4000 + p["allowance_mib"] - p["tracing_mib"] + p["vt_growth_mib"] - 256)
+        small = self.plan(used)
+        self.assertTrue(small["ready"])
+        self.assertEqual(small["vt_growth_mib"], 0)
+        failed = self.plan(used + 1024)
+        self.assertFalse(failed["ready"])
+        self.assertEqual(failed["vt_growth_mib"], 0)
+
     def test_persistent_sources(self):
         self.opts.spectrum = "xyz3"
         self.stats.update(vertices=225_000_000, triangles=288_000_000,
