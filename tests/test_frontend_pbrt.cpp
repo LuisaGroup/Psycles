@@ -978,6 +978,37 @@ void measured() {
     expect(rejected,"truncated measured BRDF must fail");
 }
 
+void emitter_color_spaces() {
+    using Space=psycles::io::LinearLightSpace;
+    Scratch tmp;
+    const auto check=[&](const std::string &name,Space expected) {
+        const auto file=tmp.write("rgb-source.pbrt",
+            "WorldBegin\nColorSpace \""+name+"\"\n"
+            "LightSource \"infinite\" \"rgb L\" [3 .18 .7]\n"
+            "AreaLightSource \"diffuse\" \"rgb L\" [3 .18 .7]\n"
+            "Shape \"trianglemesh\" \"point3 P\" [3 5 2 4 5 2 4 6 2] \"integer indices\" [0 1 2]\n");
+        PbrtSceneSession session;
+        expect_success(session.load_pbrt_file(file));
+        const auto &s=session.snapshot();
+        unsigned worlds=0, emitters=0;
+        for (const auto &[id,m]:s.materials) {
+            for (const auto &node:m.shader.nodes()) {
+                if (node.type!="psycles.color.source_illuminant") { continue; }
+                const auto profile=std::get<std::uint64_t>(node.properties.at("Space").value);
+                const auto rgb=std::get<Vec3f>(node.inputs.at("Color").value.value().value);
+                expect(profile==static_cast<std::uint64_t>(expected),"wrong source spectrum table");
+                expect(rgb.x==3.f && rgb.y==.18f && rgb.z==.7f,"lost native HDR emitter colour");
+                if (id==s.world_shader) { ++worlds; } else { ++emitters; }
+            }
+        }
+        expect(worlds==1 && emitters==1,"both uniform and area lights require a native illuminant");
+    };
+    check("srgb",Space::rec709);
+    check("rec2020",Space::rec2020);
+    check("dci-p3",Space::display_p3);
+    check("aces2065-1",Space::aces2065_1);
+}
+
 // A window turns constant optical radiance into one environment texel.
 // Check the actual lowered background and mask inputs, before transport.
 void portal_photometry() {
@@ -1074,6 +1105,7 @@ int main(int argc,char **argv) try {
     reflectance();
     measured();
     portals(fs::absolute(argv[1]).parent_path().parent_path()/"portals.pbrt");
+    emitter_color_spaces();
     portal_photometry();
     direction();
     std::cout<<"native PBRT-v4 contract checks passed\n";

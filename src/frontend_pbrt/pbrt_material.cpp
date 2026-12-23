@@ -443,7 +443,7 @@ class MaterialBuilder final : public Textures {
         const auto *l=p.get("L");
         const auto *filename=p.get("filename");
         if (filename && l) { job.fail("area source cannot combine filename and L"); }
-        Signal radiance=l ? job.color(*l,true):gray(1);
+        Signal radiance=l ? emission_color(*l):Signal{gray(1)};
         if (filename) { radiance=image(filename->text(),mapped_uv(),ImageColorSpace::linear,true,"repeat","bilinear",true); }
         input(id,"Color",radiance);
         const auto scale=p.number("scale",1);
