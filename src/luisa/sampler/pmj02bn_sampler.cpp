@@ -354,8 +354,16 @@ public:
 
   [[nodiscard]] UInt pixel_hash(Expr<std::uint32_t> x, Expr<std::uint32_t> y,
                                 Expr<std::uint32_t> seed) const noexcept override {
-    const UInt h = cycles_sampler::pixel_hash(x, y, seed);
-    return (x & 63u) | ((y & 63u) << 6u) | ((h & 0xfffffu) << 12u);
+    // The first 256 samples only use the low 12 bits. Rotate the entire
+    // periodic blue-noise tile by a seed-dependent translation so its
+    // spatial structure and the PMJ order survive. Keep seed zero identical
+    // and carry the other 20 bits into the later cycle rotations.
+    const UInt phase = cycles_sampler::hash_hp_uint(seed) ^
+                       cycles_sampler::hash_hp_uint(0u);
+    const UInt px = (x + (phase & 63u)) & 63u;
+    const UInt py = (y + ((phase >> 6u) & 63u)) & 63u;
+    const UInt h = cycles_sampler::pixel_hash(x, y, phase >> 12u);
+    return px | (py << 6u) | ((h & 0xfffffu) << 12u);
   }
 
   [[nodiscard]] Float sample_1d(Expr<std::uint32_t> sample,

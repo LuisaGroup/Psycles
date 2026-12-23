@@ -2,6 +2,7 @@
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
+#include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/path_tracer.h>
 #include <psycles/luisa/sampler.h>
 
@@ -108,6 +109,50 @@ public:
   }
 };
 
+[[nodiscard]] bool test_pmj_seed(Device &device, Stream &stream,
+                                 const b::SamplerInstance &pmj) {
+  constexpr auto n = 4096u;
+  auto buf = device.create_buffer<luisa::uint4>(n);
+  auto shader = device.compile<1u>([&](BufferVar<luisa::uint4> out, UInt seed) noexcept {
+    const UInt i = dispatch_id().x;
+    const UInt x = i & 63u;
+    const UInt y = i >> 6u;
+    const UInt h = pmj.pixel_hash(x, y, seed);
+    const UInt old = x | (y << 6u) | (b::cycles_sampler::pixel_hash(x, y, 0u) << 12u);
+    const Float2 v = pmj.sample_2d(i & 255u, h, 5u);
+    out.write(i, make_uint4(h, old, v.x.as<luisa::uint>(), v.y.as<luisa::uint>()));
+  });
+  const auto draw = [&](std::uint32_t seed) {
+    std::vector<luisa::uint4> result(n);
+    stream << shader(buf, seed).dispatch(n) << buf.copy_to(result.data())
+           << synchronize();
+    return result;
+  };
+  const auto zero = draw(0u);
+  const auto a = draw(17u);
+  const auto other = draw(81u);
+  const auto repeat = draw(17u);
+  std::uint32_t changed = 0u;
+  for (auto i = 0u; i < n; ++i) {
+    const auto dx = ((a[i].x & 63u) - (i & 63u)) & 63u;
+    const auto dy = (((a[i].x >> 6u) & 63u) - (i >> 6u)) & 63u;
+    if (zero[i].x != zero[i].y || a[i].x != repeat[i].x ||
+        a[i].z != repeat[i].z || a[i].w != repeat[i].w ||
+        (dx | (dy << 6u)) != (a[0].x & 4095u)) {
+      std::cerr << "PMJ seed-zero mapping, determinism or tile rotation failed\n";
+      return false;
+    }
+    changed += (a[i].z != other[i].z || a[i].w != other[i].w) ? 1u : 0u;
+  }
+  if (changed < n * 9u / 10u) {
+    std::cerr << "PMJ first cycle ignored the render seed\n";
+    return false;
+  }
+  std::cout << "  [PASS] PMJ first cycle seed changed " << changed << "/" << n
+            << " sample pairs with the blue-noise tile preserved\n";
+  return true;
+}
+
 [[nodiscard]] bool test_registry_and_ranges(Device &device, Stream &stream,
                                             std::string_view backend) {
   auto &reg = b::SamplerRegistry::instance();
@@ -142,6 +187,9 @@ public:
 
   for (const auto &cfg : configs) {
     auto sampler = reg.create(device, stream, cfg);
+    if (cfg.kind == c::SamplerKind::pmj02bn && !test_pmj_seed(device, stream, *sampler)) {
+      return false;
+    }
     static_cast<void>(sampler->prepare_for_total_samples(device, stream, 64u));
     auto shader = device.compile<1u>([&](BufferVar<float> out) noexcept {
       const UInt i = dispatch_id().x;
