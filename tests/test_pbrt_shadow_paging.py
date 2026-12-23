@@ -42,17 +42,27 @@ def render(args, scene, name, trace, warm):
         "--ooc-mib", "128", "--frame-capacity", "4096",
         "--exr", str(d / "film.exr"), "--report", str(d / "report.json"),
     ]
+    if args.vt:
+        command.extend(["--vt-mib", "32"])
     if trace:
         command.extend(["--trace", "12", "3", "0", str(d / "trace.json")])
     env = dict(os.environ, PSYCLES_OOC_ACCEL="1", PSYCLES_OOC_ACCEL_STATS="1",
                PSYCLES_OOC_ACCEL_STORAGE="disk", PSYCLES_OOC_ACCEL_DIR=str(d / "archive"),
                PSYCLES_OOC_ACCEL_INITIAL_RESIDENT="2" if warm else "0",
                PSYCLES_SAMPLE_AUDIT="1")
+    if args.vt:
+        env.update(PSYCLES_VT_CACHE="1", PSYCLES_VT_STATS="1",
+                   PSYCLES_VT_COMPRESSION="off",
+                   PSYCLES_VT_PREPACK_DIR=str(d / "vt"))
     log = d / "render.log"
     with log.open("wb") as f:
         subprocess.run(command, env=env, stdout=f, stderr=subprocess.STDOUT, check=True)
     stats = json.loads(log.read_text(errors="replace").split(
         "PSYCLES_OOC_ACCEL_STATS_JSON=")[-1].splitlines()[0])
+    if args.vt:
+        vt = json.loads(log.read_text(errors="replace").split(
+            "PSYCLES_VT_CACHE_STATS_JSON=")[-1].splitlines()[0])
+        assert vt["virtual_images"] == 1 and vt["tiles_loaded"] > 0, vt
     report = json.loads((d / "report.json").read_text())
     assert report["min_spp"] == report["max_spp"] == 4
     assert stats["total_geometries"] == 2
@@ -73,7 +83,24 @@ def render(args, scene, name, trace, warm):
 
 def check(args, folder):
     scene = folder / "gap.pbrt"
-    scene.write_text(SCENE)
+    source = SCENE
+    if args.vt:
+        # Exercise VT replay and the shadow continuation in the same path.
+        # A nonconstant image prevents folding into a constant material.
+        ramp = np.linspace(.25, .75, 512, dtype=np.float32)
+        image = np.broadcast_to(ramp[None, :, None], (512, 512, 3)).copy()
+        path = str(folder / "albedo.exr")
+        writer = oiio.ImageOutput.create(path)
+        assert writer and writer.open(path, oiio.ImageSpec(512, 512, 3, oiio.FLOAT))
+        try:
+            assert writer.write_image(image)
+        finally:
+            writer.close()
+        source = source.replace(
+            'Material "diffuse" "rgb reflectance" [.7 .7 .7]',
+            'Texture "map" "spectrum" "imagemap" "string filename" "albedo.exr"\n'
+            'Material "diffuse" "texture reflectance" "map"')
+    scene.write_text(source)
     ref, _ = render(args, scene, "warm", True, True)
     cold, plain = render(args, scene, "cold", False, False)
     traced, traced_stats = render(args, scene, "traced", True, False)
@@ -90,6 +117,8 @@ if __name__ == "__main__":
     p.add_argument("renderer", type=Path)
     p.add_argument("--backend", default="fallback")
     p.add_argument("--device", type=int, default=0)
+    p.add_argument("--vt", action="store_true",
+                   help="Include virtual texture suspension in the traced shader")
     p.add_argument("--output", type=Path)
     a = p.parse_args()
     a.renderer = a.renderer.resolve(strict=True)

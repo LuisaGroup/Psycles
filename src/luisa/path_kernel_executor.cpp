@@ -407,7 +407,7 @@ void validate_cycles_stage_partition_abi(
       validate_cycles_stage_partition_abi(
           coroutine, stage_plan, surface_buckets, path.volume_state != nullptr,
           path.has_subsurface,
-          !path.path_trace_enabled &&
+          (!path.path_trace_enabled || path.is_spectral() || path.photon_map) &&
               path.direct_light_task_sink == nullptr &&
               stage_plan.direct_lighting.transport_stage_count() != 0u,
           path.scene->ooc_instance_partition_cache &&
