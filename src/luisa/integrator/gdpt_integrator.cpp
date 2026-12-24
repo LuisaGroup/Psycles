@@ -1,3 +1,4 @@
+#include "../scheduler/wavefront_step.h"
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_wavefront.h"
 #include "gdpt_bsdf.h"
@@ -205,14 +206,9 @@ public:
                       .dispatch(num_base);
 
         for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-          const bool flip = (d & 1u) != 0u;
-          auto &in_idx = flip ? _active_b : _active_a;
-          auto &out_idx = flip ? _active_a : _active_b;
-          const std::uint32_t in_cnt_off = flip ? 1u : 0u;
-          const std::uint32_t out_cnt_off = flip ? 0u : 1u;
-
-          _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_base);
-          _tracer.clear_u32(stream, _counters.view(out_cnt_off, 1u), 1u);
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
+              scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
+                                              _trace_rays, _trace_hits, _counters, num_base);
           _tracer.clear_u32(stream, _counters.view(2u, 2u), 2u);
           stream << (*_base_bounce_k)(_base_walks, _base_recs, _rc_recs,
                                       _rc_L_deeper, _rc_base_C_deeper, _accum_primal,
@@ -246,14 +242,9 @@ public:
                       .dispatch(num_shift);
 
         for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-          const bool flip = (d & 1u) != 0u;
-          auto &in_idx = flip ? _active_b : _active_a;
-          auto &out_idx = flip ? _active_a : _active_b;
-          const std::uint32_t in_cnt_off = flip ? 1u : 0u;
-          const std::uint32_t out_cnt_off = flip ? 0u : 1u;
-
-          _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_shift);
-          _tracer.clear_u32(stream, _counters.view(out_cnt_off, 1u), 1u);
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
+              scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
+                                              _trace_rays, _trace_hits, _counters, num_shift);
           _tracer.clear_u32(stream, _counters.view(2u, 3u), 3u);
           stream << (*_shift_bounce_k)(_shift_walks, _base_recs, _base_nee_replay_rgb,
                                        _base_sss_nee_rgb,

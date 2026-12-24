@@ -1,3 +1,4 @@
+#include "../scheduler/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 
 #include "../path_kernel_builder.h"
@@ -202,11 +203,8 @@ public:
         }
 
         for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
-          const bool flip = (bounce & 1u) == 0u;
-          auto &in_idx = flip ? _active_b : _active_a;
-          auto &out_idx = flip ? _active_a : _active_b;
-          const std::uint32_t in_cnt_off = flip ? 1u : 0u;
-          const std::uint32_t out_cnt_off = flip ? 0u : 1u;
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
+              scheduler::wavefront_step(_active_a, _active_b, bounce - 1u);
 
           // Submit trace_closest first so GPU order is trace_closest -> clear -> walk.
           _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
@@ -237,11 +235,8 @@ public:
         }
 
         for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
-          const bool flip = (bounce & 1u) == 0u;
-          auto &in_idx = flip ? _active_b : _active_a;
-          auto &out_idx = flip ? _active_a : _active_b;
-          const std::uint32_t in_cnt_off = flip ? 1u : 0u;
-          const std::uint32_t out_cnt_off = flip ? 0u : 1u;
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
+              scheduler::wavefront_step(_active_a, _active_b, bounce - 1u);
 
           _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
           luisa::compute::CommandList cmd;

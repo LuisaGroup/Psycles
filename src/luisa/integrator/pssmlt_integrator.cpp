@@ -1,3 +1,4 @@
+#include "../scheduler/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 #include "mlt_sampler_dsl.h"
 
@@ -116,14 +117,9 @@ public:
     auto run_pt_wave = [&](std::uint32_t lanes, std::uint32_t mode,
                            std::uint32_t boot_off, bool is_replay, bool write_pss) {
       for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-        const bool flip = (d & 1u) != 0u;
-        auto &in_idx = flip ? _active_b : _active_a;
-        auto &out_idx = flip ? _active_a : _active_b;
-        const std::uint32_t in_off = flip ? 1u : 0u;
-        const std::uint32_t out_off = flip ? 0u : 1u;
-
-        _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_off, lanes);
-        _tracer.clear_u32(stream, _counters.view(out_off, 1u), 1u);
+        auto [in_idx, out_idx, in_off, out_off] =
+            scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
+                                            _trace_rays, _trace_hits, _counters, lanes);
         _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
         stream << (*_bounce_k)(_pss_buffer, _chain_states, _walk_states, _prop_L,
                                in_idx, _trace_hits, out_idx, _trace_rays,

@@ -1,3 +1,4 @@
+#include "../scheduler/wavefront_step.h"
 #include "restir_pt_init_aux.h"
 #include "restir_pt_replay.h"
 #include "restir_pt_reuse.h"
@@ -309,11 +310,8 @@ public:
 
       // d = 2 .. max_depth + 1: indirect GI bounces + primary specular chain (MistBox/Water/Glass!)
       for (std::uint32_t d = 2u; d <= max_depth + 1u; ++d) {
-        const bool flip = ((d - 1u) & 1u) != 0u;
-        auto &in_act = flip ? _active_b : _active_a;
-        auto &out_act = flip ? _active_a : _active_b;
-        const std::uint32_t in_off = flip ? 1u : 0u;
-        const std::uint32_t out_off = flip ? 0u : 1u;
+        auto [in_act, out_act, in_off, out_off] =
+            scheduler::wavefront_step(_active_a, _active_b, d - 1u);
 
         const double td0 = _profile ? prof_stamp() : 0.0;
         batch.push((*_shift_kernels.trace_closest_gs_k)(
