@@ -42,7 +42,6 @@ struct LensSample {
     bool depth_of_field;
     std::uint32_t aperture_blades;
     float aperture_rotation;
-    const luisa::compute::Callable<luisa::float3(luisa::float3, luisa::float3)> &safe_normalize;
     // Address extra optical choices without advancing the transport sampler.
     const luisa::compute::UInt &rng_hash, &sample_index;
     // Null for a reference-wavelength probe or an achromatic model.

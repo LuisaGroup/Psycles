@@ -526,7 +526,6 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     const auto &config = invocation.config;
     const auto camera_depth_of_field = config.camera.depth_of_field;
     const auto path_trace_enabled = config.path_trace_enabled;
-    const auto &safe_normalize = config.light_transport.safe_normalize;
     UInt sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
         config.camera, config.sampler.get(), kernel_parameters, full_x, full_y, sample_index);
@@ -562,7 +561,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
         invocation, sample_index, rng_hash, throughput, spectrum_state, path_flags);
     auto camera_ray = construct_camera_ray(
         config.camera, filter_table, kernel_parameters, full_x, full_y, camera_dimensions,
-        sample_index, safe_normalize, optical_wavelength ? &*optical_wavelength : nullptr);
+        sample_index, optical_wavelength ? &*optical_wavelength : nullptr);
     Var<luisa::compute::Ray> ray = std::move(camera_ray.ray);
     Float ray_dP = camera_ray.differential_position;
     Float ray_dD = camera_ray.differential_direction;
@@ -725,7 +724,6 @@ void reset_path_sample(PathSampleContext &sample,
     const auto &config = invocation.config;
     const auto camera_depth_of_field = config.camera.depth_of_field;
     const auto path_trace_enabled = config.path_trace_enabled;
-    const auto &safe_normalize = config.light_transport.safe_normalize;
 
     sample.sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
@@ -749,7 +747,7 @@ void reset_path_sample(PathSampleContext &sample,
         invocation, sample.sample_index, sample.rng_hash, sample.throughput, sample.spectrum_state, sample.path_flags);
     auto camera_ray = construct_camera_ray(
         config.camera, filter_table, kernel_parameters, full_x, full_y, camera_dimensions,
-        sample.sample_index, safe_normalize, optical_wavelength ? &*optical_wavelength : nullptr);
+        sample.sample_index, optical_wavelength ? &*optical_wavelength : nullptr);
     sample.ray = std::move(camera_ray.ray);
     sample.ray_dP = camera_ray.differential_position;
     sample.ray_dD = camera_ray.differential_direction;

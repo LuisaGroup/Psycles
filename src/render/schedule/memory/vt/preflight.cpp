@@ -1,3 +1,4 @@
+#include <psycles/platform/vector_math.h>
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
@@ -427,7 +428,6 @@ struct VtPreflightCacheEntry {
     const std::shared_ptr<LuisaSceneData> &scene,
     const PreflightSvmBytecode &preflight_svm,
     const VtPreflightCacheKey &key,
-    const SafeNormalizeCallable &safe_normalize,
     const luisa::compute::ShaderOption &shader_option) {
   using namespace luisa::compute;
   const auto traversal_plan = make_scene_traversal_stage_plan(
@@ -495,7 +495,7 @@ struct VtPreflightCacheEntry {
         key.camera, nullptr, parameters, full_x, full_y, sample_index);
     const auto &rng_hash = cam_dim.rng_hash;
     const CameraRaySample cam_ray = construct_camera_ray(
-        key.camera, filter_table, parameters, full_x, full_y, cam_dim, sample_index, safe_normalize);
+        key.camera, filter_table, parameters, full_x, full_y, cam_dim, sample_index);
 
     auto ray = cam_ray.ray;
     Float ray_dP = cam_ray.differential_position;
@@ -649,7 +649,7 @@ struct VtPreflightCacheEntry {
                  ((h1 & 3u) == 0u));
             const auto rd = ray->direction();
             const auto ndotr = dot(rd, face_Ng);
-            const auto refl_dir = safe_normalize(
+            const auto refl_dir = platform::vector_math::normalize_or_z(
                 rd - (2.0f * ndotr) * face_Ng, face_Ng);
             const auto u1 = platform::lookup3::uint_to_float_inclusive(h0);
             const auto u2 = platform::lookup3::uint_to_float_inclusive(h1);
@@ -662,10 +662,10 @@ struct VtPreflightCacheEntry {
                 make_float3(1.0f, 0.0f, 0.0f),
                 make_float3(0.0f, 1.0f, 0.0f),
                 abs(face_Ng.x) > 0.9f);
-            const auto t_u = safe_normalize(
+            const auto t_u = platform::vector_math::normalize_or_z(
                 cross(ref, face_Ng), make_float3(1.0f, 0.0f, 0.0f));
             const auto t_v = cross(face_Ng, t_u);
-            const auto diff_dir = safe_normalize(
+            const auto diff_dir = platform::vector_math::normalize_or_z(
                 t_u * lx + t_v * ly + face_Ng * lz, face_Ng);
             const auto next_dir = select(diff_dir, refl_dir, do_reflect);
             const auto next_org = offset_ray_origin(sd.P, face_Ng);
@@ -755,7 +755,6 @@ PreflightOverlapHandle start_vt_preflight(
     const SessionKernelSignature &signature,
     const luisa::compute::Buffer<float> &filter_table,
     const RenderKernelParameters &parameters,
-    const SafeNormalizeCallable &safe_normalize,
     const VtPreflightConfig &config) noexcept {
   PreflightOverlapHandle handle;
   if (!scene || !scene->virtual_texture_cache ||
@@ -829,7 +828,7 @@ PreflightOverlapHandle start_vt_preflight(
       VtPreflightCacheEntry entry;
       entry.key = key;
       entry.shader = compile_vt_preflight_shader(
-          scene, cache.bytecode, key, safe_normalize, pf_shader_option);
+          scene, cache.bytecode, key, pf_shader_option);
       cache.entries.push_back(std::move(entry));
       shader_ptr = &cache.entries.back().shader;
     }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../lights/lighting.h"
+#include <psycles/render/dsl/types.h>
 
 #include <memory>
 
@@ -72,8 +72,7 @@ public:
   virtual ~CyclesTriangleSurfaceComponent() noexcept = default;
 
   [[nodiscard]] virtual CyclesTriangleSurface
-  resolve(const CyclesTriangleSurfaceInput &input,
-          const SafeNormalizeCallable &safe_normalize) const noexcept = 0;
+  resolve(const CyclesTriangleSurfaceInput &input) const noexcept = 0;
 };
 
 [[nodiscard]] std::shared_ptr<const CyclesTriangleSurfaceComponent>

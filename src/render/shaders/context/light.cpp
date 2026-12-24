@@ -1,5 +1,5 @@
 #include "../../lights/cylinder_light.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include "light.h"
 #include "../../schedule/svm_compilation_policy.h"
 #include "background.h"

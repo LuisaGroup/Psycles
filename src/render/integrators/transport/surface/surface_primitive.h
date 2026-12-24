@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../traversal/plan.h"
-#include "../../../lights/lighting.h"
+#include "../../../world/scene_data.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <memory>
@@ -44,7 +44,6 @@ public:
        const Var<luisa::compute::Ray> &ray, Expr<float> ray_dP,
        Expr<float> ray_dD, Expr<float> ray_time,
        const Var<RenderKernelParameters> &parameters,
-       const SafeNormalizeCallable &safe_normalize,
        const PartitionHitPayload *partition_hit = nullptr) const noexcept = 0;
 };
 

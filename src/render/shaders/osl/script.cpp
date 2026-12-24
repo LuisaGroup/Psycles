@@ -12,7 +12,7 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <algorithm>
 #include <bit>

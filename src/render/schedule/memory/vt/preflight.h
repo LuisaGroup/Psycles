@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../../../lights/lighting.h"
-
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -13,6 +11,7 @@
 namespace psycles::render::detail {
 
 struct LuisaSceneData;
+struct RenderKernelParameters;
 struct SessionKernelSignature;
 struct VtPreflightShaderCache;
 
@@ -47,7 +46,6 @@ private:
       const SessionKernelSignature &signature,
       const luisa::compute::Buffer<float> &filter_table,
       const RenderKernelParameters &parameters,
-      const SafeNormalizeCallable &safe_normalize,
       const VtPreflightConfig &config) noexcept;
 
   std::shared_ptr<State> _state;
@@ -58,7 +56,6 @@ private:
     const SessionKernelSignature &signature,
     const luisa::compute::Buffer<float> &filter_table,
     const RenderKernelParameters &parameters,
-    const SafeNormalizeCallable &safe_normalize,
     const VtPreflightConfig &config) noexcept;
 
 } // namespace psycles::render::detail

@@ -1,4 +1,5 @@
 #include "projection.h"
+#include <psycles/platform/vector_math.h>
 #include <psycles/core/constants.h>
 
 #include <psycles/render/lenses/aperture.h>
@@ -61,7 +62,6 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
     const auto depth_of_field = sample.depth_of_field;
     const auto aperture_blades = sample.aperture_blades;
     const auto aperture_rotation = sample.aperture_rotation;
-    const auto &safe_normalize = sample.safe_normalize;
     Float3 origin = make_float3(0.0f);
     Float3 direction = make_float3(0.0f, 0.0f, 1.0f);
     Float dP = 0.0f, dD = 0.0f;
@@ -166,7 +166,7 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         dD = 0.5f * (length(dx - local) + length(dy - local));
         const auto ray = camera_sampling::camera_to_world_ray(
             parameters.camera_transform, make_float3(0.0f), local);
-        direction = safe_normalize(ray.direction, make_float3(0.0f, 0.0f, -1.0f));
+        direction = platform::vector_math::normalize_or_z(ray.direction, make_float3(0.0f, 0.0f, -1.0f));
         origin = ray.origin + parameters.camera_near * direction;
         dP = parameters.camera_near * dD;
     }

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair_huang.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include "microfacet_fresnel.h"
 #include "principled_hair_math.h"

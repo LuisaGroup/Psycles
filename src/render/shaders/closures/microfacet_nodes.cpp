@@ -10,7 +10,7 @@
 #include "../../surfaces/microfacet_fresnel.h"
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 #include <cstddef>

@@ -1,5 +1,5 @@
 #include "shader_data.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include "evaluation.h"
 

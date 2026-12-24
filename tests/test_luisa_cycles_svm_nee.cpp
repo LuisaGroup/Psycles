@@ -102,8 +102,7 @@ bool run(const char *program, const char *backend) {
 
   PathKernelConfig config{
       .scene = scene,
-      .light_transport = {unbound<SafeNormalizeCallable>(),
-                          unbound<ForwardLightWeightCallable>(),
+      .light_transport = {unbound<ForwardLightWeightCallable>(),
                           unbound<NeeLightWeightCallable>(),
                           unbound<ClampLightContributionCallable>(),
                           LightSampleRouletteCallable{

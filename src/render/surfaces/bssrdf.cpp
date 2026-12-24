@@ -7,7 +7,7 @@
 #include "microfacet_closure.h"
 #include "simple_closure.h"
 
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

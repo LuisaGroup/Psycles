@@ -94,9 +94,7 @@ bool run(const char *program, const char *backend) {
   // main surface setup must use precomputed KernelObject transforms and the
   // same packed Cycles attributes as shadow setup, not the legacy resolver.
   const auto geometry = make_surface_primitive_geometry_component({true, false});
-  const SafeNormalizeCallable unused{
-      luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>{}};
-  Kernel1D kernel = [scene, geometry, unused](BufferFloat4 input,
+  Kernel1D kernel = [scene, geometry](BufferFloat4 input,
                                               BufferFloat4 output,
                                               BufferUInt4 metadata) {
     const auto i = dispatch_x();
@@ -111,7 +109,7 @@ bool run(const char *program, const char *backend) {
     hit.committed_ray_t = d.w;
     Var<RenderKernelParameters> params;
     params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
-    const auto surface = geometry->emit(scene, hit, ray, uv.x, uv.y, p.w, params, unused);
+    const auto surface = geometry->emit(scene, hit, ray, uv.x, uv.y, p.w, params);
     const auto &point = surface.point;
     output.write(i * 7u, make_float4(point.position, point.time));
     output.write(i * 7u + 1u, make_float4(point.shading_normal, point.ray_length));

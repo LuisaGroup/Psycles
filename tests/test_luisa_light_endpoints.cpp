@@ -29,8 +29,7 @@ PathKernelConfig make_config(
     std::shared_ptr<const psycles::render::SamplerInstance> sampler) {
   return {.scene = std::move(scene),
           .sampler = std::move(sampler),
-          .light_transport = {unbound<SafeNormalizeCallable>(),
-                              unbound<ForwardLightWeightCallable>(),
+          .light_transport = {unbound<ForwardLightWeightCallable>(),
                               unbound<NeeLightWeightCallable>(),
                               unbound<ClampLightContributionCallable>(),
                               unbound<LightSampleRouletteCallable>(),

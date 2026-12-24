@@ -1039,13 +1039,6 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   SessionKernelSignature signature{};
   signature.camera.projection = CameraProjection::orthographic;
   signature.valid = true;
-  SafeNormalizeCallable safe_normalize =
-      [](Float3 value, Float3 fallback) noexcept -> Float3 {
-    const auto valid = dot(value, value) > 1.0e-20f;
-    const auto selected = select(fallback, value, valid);
-    return normalize(select(make_float3(0.0f, 0.0f, 1.0f), selected,
-                            dot(selected, selected) > 1.0e-20f));
-  };
   VtPreflightConfig cfg{
       .overlap_pso = false,
       .stride = stride,
@@ -1056,8 +1049,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
           psycles::platform::make_cost_model_option(device, "vt_preflight")};
 
   auto dispatch_once = [&]() noexcept {
-    auto handle = start_vt_preflight(scene_data, signature, filter_table, params,
-                                     safe_normalize, cfg);
+    auto handle = start_vt_preflight(scene_data, signature, filter_table, params, cfg);
     handle.join();
   };
 

@@ -1,5 +1,5 @@
 #include "surface.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"

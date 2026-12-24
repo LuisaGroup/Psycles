@@ -5,4 +5,5 @@ psycles_device_component(platform
     dstorage_support.cpp
     expression.cpp
     recording.cpp
-    transform.cpp)
+    transform.cpp
+    vector_math.cpp)

@@ -12,7 +12,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/platform/directions.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <bit>
 #include <cmath>

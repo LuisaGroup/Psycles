@@ -1050,7 +1050,7 @@ void CausticPhotonMap::compile_emitter(
     // shadow callables later and their queue storage cannot be shared here.
     auto shadow = make_direct_light_task_evaluator(path, false);
     auto local = make_shadow_trace_callables(
-        _scene, path.light_transport.safe_normalize, {},
+        _scene, {},
         path.enable_virtual_texture_cache && _scene->virtual_texture_cache &&
             _scene->virtual_texture_cache->has_virtual_images(),
         _scene->ooc_accel_cache && _scene->ooc_accel_cache->has_ooc_geometries());

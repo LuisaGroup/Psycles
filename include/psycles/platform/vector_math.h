@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/native_vector_math.h> through the Psycles::luisa target."
+#error "Include <psycles/platform/vector_math.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>
@@ -131,5 +131,11 @@ namespace detail {
       value, fallback, length_squared,
       length_squared > minimum_length_squared);
 }
+
+// Reject a vanishing direction, normalize the selected fallback as well,
+// and use +Z when neither has squared length above 1e-20.
+[[nodiscard]] luisa::compute::Float3 normalize_or_z(
+    luisa::compute::Expr<luisa::float3> value,
+    luisa::compute::Expr<luisa::float3> fallback) noexcept;
 
 } // namespace psycles::platform::vector_math

@@ -267,7 +267,7 @@ make_shadow_intersection_component(
 }
 
 ShadowTraceCallables make_shadow_trace_callables(
-    const std::shared_ptr<LuisaSceneData> &scene, const SafeNormalizeCallable &,
+    const std::shared_ptr<LuisaSceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
     bool enable_vt,
     bool enable_ooc_accel_cache) noexcept {

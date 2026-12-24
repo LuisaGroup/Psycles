@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include "principled_hair_chiang.h"
 
 #include "principled_hair_math.h"

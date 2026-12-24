@@ -7,7 +7,7 @@
 #include <psycles/core/constants.h>
 #include <psycles/platform/directions.h>
 #include <psycles/render/lights/analytic_light_parameters.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

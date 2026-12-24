@@ -102,8 +102,7 @@ bool run(const char *program, const char *backend) {
   bool passed = true;
   for (const auto main_surface : {false, true}) {
     const auto geometry = make_surface_primitive_geometry_component({false, true});
-    const SafeNormalizeCallable unused{luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>{}};
-    Kernel1D kernel = [scene, geometry, unused, main_surface](BufferFloat4 input, BufferFloat4 output, BufferUInt4 meta) {
+    Kernel1D kernel = [scene, geometry, main_surface](BufferFloat4 input, BufferFloat4 output, BufferUInt4 meta) {
       const auto i = dispatch_x();
       const auto P = input.read(i * 3u), D = input.read(i * 3u + 1u), diff = input.read(i * 3u + 2u);
       const auto ray = make_ray(P.xyz(), D.xyz(), 0.0f, 100.0f);
@@ -112,7 +111,7 @@ bool run(const char *program, const char *backend) {
       if (main_surface) {
         Var<CommittedHit> hit;
         hit.inst = i; hit.prim = 0u; hit.hit_type = 2u; hit.committed_ray_t = D.w;
-        const auto surface = geometry->emit(scene, hit, ray, diff.x, diff.y, P.w, params, unused);
+        const auto surface = geometry->emit(scene, hit, ray, diff.x, diff.y, P.w, params);
         const auto &p = surface.point;
         output.write(i * 7u, make_float4(p.position, p.time));
         output.write(i * 7u + 1u, make_float4(p.shading_normal, p.ray_length));

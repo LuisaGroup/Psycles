@@ -114,7 +114,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/recording.h
         include/psycles/platform/frame.h
         include/psycles/platform/lookup3.h
-        include/psycles/platform/native_vector_math.h
+        include/psycles/platform/vector_math.h
         include/psycles/platform/transform.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/integrators/transport/ray_differential.h

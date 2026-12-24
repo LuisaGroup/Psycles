@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/simple_closure.h"

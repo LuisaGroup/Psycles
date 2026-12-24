@@ -23,7 +23,6 @@ public:
       const Var<luisa::compute::Ray> &ray, Expr<float> ray_dP,
       Expr<float> ray_dD, Expr<float> ray_time,
       const Var<RenderKernelParameters> &parameters,
-      const SafeNormalizeCallable &,
       const PartitionHitPayload *partition_hit) const noexcept override {
     LUISA_ASSERT(scene->shader_runtime,
                  "Surface geometry requires the native Cycles image.");

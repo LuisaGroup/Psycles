@@ -45,7 +45,7 @@ Psycles/
 ### 2. Structural-Parity Performance Policy & Pluggable Core Hygiene
 
 - Keep native fast math enabled (`enable_fast_math = true`); never trade runtime performance for non-structural 1-ULP bit matching.
-- Never replace native hardware math or texture filtering (`nearest`, linear bilinear `1x`, Cycles bicubic `4x`) with software loops or scalar `sqrt`/division normalization where `native_vector_math.h` `rsqrt` applies.
+- Never replace native hardware math or texture filtering (`nearest`, linear bilinear `1x`, Cycles bicubic `4x`) with software loops or scalar `sqrt`/division normalization where `vector_math.h` `rsqrt` applies.
 - Dispatch pluggable `Spectrum`, `Sampler`, `Integrator`, and `Caustics` extensions strictly on the **host** during Luisa DSL AST recording — never emit device virtual calls or runtime mode branches for inactive features. Keep `SampledSpectrum` register-backed (`Float`, `Float3`, `Float4`, `std::array<Float4, 2>`, never GPU `Local<float>`), and guard warp-wide intrinsics (e.g. `warp_active_any` in `spherical_geometry.h`) on `compute_warp_size() > 1u` so scalar `fallback` stays valid.
 - Express per-shader/per-bucket specialization and surface sorting cleanly in Psycles host builders or generic Luisa `Coro` scheduler facilities; never add renderer-specific branches inside `third_party/LuisaCompute` compiler passes or runtime allocators.
 - Keep `include/` and `src/render/` free of scattered `std::getenv` calls — parse env overrides centrally in `src/render/schedule/env_config.cpp` into `RenderTuningConfig` so multiple render sessions coexist safely in one DCC process.

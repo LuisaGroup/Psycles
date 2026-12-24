@@ -1,5 +1,7 @@
 #include "../src/render/world/geometry/triangle_surface_component.h"
 
+#include <psycles/platform/vector_math.h>
+
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -27,18 +29,20 @@ int main(int argc, char **argv) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   auto output_bits = device.create_buffer<luisa::uint4>(3u);
-  auto output_values = device.create_buffer<luisa::float4>(7u);
+  auto output_values = device.create_buffer<luisa::float4>(10u);
 
   const auto component = make_cycles_triangle_surface_component();
   Kernel1D evaluate = [component](BufferUInt4 bits,
                                   BufferFloat4 values) noexcept {
-    SafeNormalizeCallable safe_normalize = [](Float3 value,
-                                              Float3 fallback) noexcept {
-      const auto valid = dot(value, value) > 1.0e-20f;
-      const auto selected = select(fallback, value, valid);
-      return normalize(select(make_float3(0.0f, 0.0f, 1.0f), selected,
-                              dot(selected, selected) > 1.0e-20f));
-    };
+    using psycles::platform::vector_math::normalize_or_z;
+    const auto zero = make_float3(0.0f);
+    const auto fallback = make_float3(0.0f, -2.0f, 0.0f);
+    // In FP32 this dot product rounds to 1e-20 with or without contraction.
+    const auto boundary = make_float3(6.0e-11f, 8.0e-11f, 0.0f);
+    values.write(7u, make_float4(normalize_or_z(boundary, fallback), 0.0f));
+    values.write(8u, make_float4(normalize_or_z(zero, boundary), 0.0f));
+    values.write(9u, make_float4(
+        normalize_or_z(make_float3(2.0f, 0.0f, 0.0f), fallback), 0.0f));
 
     // Barbershop object 114, primitive 1146566 at sample zero of film pixel
     // (626, 217). Cycles CPU reports SD_OBJECT_TRANSFORM_APPLIED and these
@@ -81,7 +85,7 @@ int main(int argc, char **argv) {
         .n0 = object_ng,
         .n1 = object_ng,
         .n2 = object_ng};
-    const auto applied = component->resolve(input, safe_normalize);
+    const auto applied = component->resolve(input);
     const auto applied_derivatives =
         cycles_triangle_surface_derivatives(applied);
     bits.write(0u, make_uint4(as<uint>(applied.position.x),
@@ -95,7 +99,7 @@ int main(int argc, char **argv) {
 
     auto back_input = input;
     back_input.ray_direction = -input.ray_direction;
-    const auto back = component->resolve(back_input, safe_normalize);
+    const auto back = component->resolve(back_input);
     const auto back_derivatives =
         cycles_triangle_surface_derivatives(back);
     values.write(5u, make_float4(back_derivatives.dpdu, 0.0f));
@@ -103,7 +107,7 @@ int main(int argc, char **argv) {
 
     auto ordinary_input = input;
     ordinary_input.transform_applied = false;
-    const auto ordinary = component->resolve(ordinary_input, safe_normalize);
+    const auto ordinary = component->resolve(ordinary_input);
     bits.write(1u, make_uint4(as<uint>(ordinary.position.x),
                               as<uint>(ordinary.position.y),
                               as<uint>(ordinary.position.z),
@@ -149,8 +153,7 @@ int main(int argc, char **argv) {
          .final_p2 = cupboard_p2,
          .n0 = cupboard_ng,
          .n1 = cupboard_ng,
-         .n2 = cupboard_ng},
-        safe_normalize);
+         .n2 = cupboard_ng});
     bits.write(2u, make_uint4(as<uint>(cupboard.position.x),
                               as<uint>(cupboard.world_p0.x),
                               as<uint>(cupboard.world_p1.x),
@@ -160,7 +163,7 @@ int main(int argc, char **argv) {
   auto shader = device.compile(evaluate);
 
   std::array<luisa::uint4, 3u> actual_bits{};
-  std::array<luisa::float4, 7u> actual_values{};
+  std::array<luisa::float4, 10u> actual_values{};
   stream << shader(output_bits, output_values).dispatch(1u)
          << output_bits.copy_to(luisa::span{actual_bits})
          << output_values.copy_to(luisa::span{actual_values}) << synchronize();
@@ -203,6 +206,12 @@ int main(int argc, char **argv) {
            is_near(actual.y, expected.y, 1.0e-7f) &&
            is_near(actual.z, expected.z, 1.0e-7f) && actual.w == 0.0f;
   };
+  if (!near_vector(actual_values[7u], luisa::float3{0.0f, -1.0f, 0.0f}) ||
+      !near_vector(actual_values[8u], luisa::float3{0.0f, 0.0f, 1.0f}) ||
+      !near_vector(actual_values[9u], luisa::float3{1.0f, 0.0f, 0.0f})) {
+    std::cerr << "Direction fallback or normalization changed on " << backend << "\n";
+    return EXIT_FAILURE;
+  }
   if (!near_vector(actual_values[3u], expected_dpdu) ||
       !near_vector(actual_values[4u], expected_dpdv) ||
       !near_vector(actual_values[5u], -expected_dpdu) ||

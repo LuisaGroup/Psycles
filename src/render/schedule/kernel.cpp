@@ -599,7 +599,7 @@ void LuisaRenderSession::initialize_executor(
         luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>;
     auto shadow_trace_callables =
         needs_initial_shadow_trace
-            ? make_shadow_trace_callables(_scene, light_transport.safe_normalize)
+            ? make_shadow_trace_callables(_scene)
             : ShadowTraceCallables{
                   .intersect = nullptr,
                   .shade_surface = EvaluateShadowSurfaceCallable{NullFnBuilder{}},
@@ -739,7 +739,6 @@ void LuisaRenderSession::initialize_executor(
         }
         preflight_handle = start_vt_preflight(
             _scene, signature, _pixel_filter_table, _kernel_parameters,
-            kernel_config.light_transport.safe_normalize,
             VtPreflightConfig{
                 .overlap_pso = _options.virtual_texture_cache.preflight_overlap_pso,
                 .stride = _options.virtual_texture_cache.preflight_stride,

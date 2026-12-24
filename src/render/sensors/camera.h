@@ -1,7 +1,6 @@
 #pragma once
 
 #include "program.h"
-#include "../../platform/normalize.h"
 #include "../world/types.h"
 
 namespace psycles::render::detail {
@@ -25,7 +24,6 @@ using ::psycles::render::CameraRaySample;
     const CameraProgram &camera, const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters, const UInt &full_x, const UInt &full_y,
     const CameraDimensionSample &sample, const UInt &sample_index,
-    const SafeNormalizeCallable &safe_normalize,
     const SampledSpectrum *wavelengths_nm = nullptr) noexcept;
 
 void apply_camera_transmission(SampledSpectrum &throughput,

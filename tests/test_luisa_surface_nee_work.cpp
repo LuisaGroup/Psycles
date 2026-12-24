@@ -45,8 +45,7 @@ bool run(const char *program, const char *backend) {
     PathKernelConfig config{
         .use_light_tree = use_light_tree,
         .sampler = sampler,
-        .light_transport = {unbound<SafeNormalizeCallable>(),
-                            unbound<ForwardLightWeightCallable>(),
+        .light_transport = {unbound<ForwardLightWeightCallable>(),
                             unbound<NeeLightWeightCallable>(),
                             unbound<ClampLightContributionCallable>(),
                             unbound<LightSampleRouletteCallable>(),

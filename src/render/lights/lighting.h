@@ -1,10 +1,12 @@
 #pragma once
 
-#include "../world/scene_data.h"
-#include "../../platform/normalize.h"
+#include <psycles/scene/render.h>
+
+#include <luisa/dsl/syntax.h>
 
 namespace psycles::render::detail {
 
+using luisa::compute::Callable;
 using ForwardLightWeightCallable = Callable<float(float, float, bool, bool)>;
 using NeeLightWeightCallable = Callable<float(float, float)>;
 using ClampLightContributionCallable =
@@ -14,7 +16,6 @@ using LightSampleRouletteCallable =
 using LightComponentRatioCallable =
     Callable<luisa::float3(luisa::float3, luisa::float3)>;
 struct LightTransportCallables {
-    SafeNormalizeCallable safe_normalize;
     ForwardLightWeightCallable forward_light_weight;
     NeeLightWeightCallable nee_light_weight;
     ClampLightContributionCallable clamp_light_contribution;
@@ -25,4 +26,4 @@ struct LightTransportCallables {
 [[nodiscard]] LightTransportCallables
 make_light_transport_callables(scene::DirectLightSampling mode) noexcept;
 
-}// namespace psycles::render::detail
+} // namespace psycles::render::detail

@@ -1,5 +1,5 @@
 #include "thin_film_fresnel.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/platform/fast_math.h>

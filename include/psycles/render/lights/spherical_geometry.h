@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 namespace psycles::render::spherical_geometry {
 

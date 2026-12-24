@@ -85,7 +85,7 @@ void log_coroutine_frame_if_requested(
     // The traversal returns a complete bounded batch. Coro lowering owns its
     // cross-stage lifetime; no second invocation-indexed hit buffer is needed.
     auto shadow = make_shadow_trace_callables(
-        scheduled_path.scene, scheduled_path.light_transport.safe_normalize, {},
+        scheduled_path.scene, {},
         enable_vt, enable_ooc);
     scheduled_path.intersect_shadow = std::move(shadow.intersect);
     scheduled_path.shade_shadow_surface = std::move(shadow.shade_surface);

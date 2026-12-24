@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include <psycles/render/surfaces/microfacet.h>
 
 namespace psycles::render {

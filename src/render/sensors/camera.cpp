@@ -37,7 +37,7 @@ CameraRaySample construct_camera_ray(
     const CameraProgram &camera, const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &p, const UInt &full_x, const UInt &full_y,
     const CameraDimensionSample &sample, const UInt &sample_index,
-    const SafeNormalizeCallable &safe_normalize, const SampledSpectrum *wavelengths_nm) noexcept {
+    const SampledSpectrum *wavelengths_nm) noexcept {
     const auto jitter = camera.sensor->filter(filter_table, sample.filter_sample, camera.piecewise_filter);
     // Row and subpixel orientation must agree. Keep the full-frame address
     // for a crop and select the convention on the host before JIT recording.
@@ -54,7 +54,7 @@ CameraRaySample construct_camera_ray(
         {filter_table, sensors::pixel_filter_table_size}, parameters,
         raster, sample.lens_time_sample,
         camera.projection, camera.depth_of_field, camera.aperture_blades, camera.aperture_rotation,
-        safe_normalize, sample.rng_hash, sample_index, wavelengths_nm});
+        sample.rng_hash, sample_index, wavelengths_nm});
 }
 
 void apply_camera_transmission(SampledSpectrum &throughput,

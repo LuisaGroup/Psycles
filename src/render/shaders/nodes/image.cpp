@@ -4,7 +4,7 @@
 
 #include <psycles/platform/recording.h>
 #include "../context/evaluation.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include "surface_image_sampling.h"
 

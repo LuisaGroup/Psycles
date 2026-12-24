@@ -47,7 +47,6 @@ public:
     auto &minimum_bsdf_pdf = sample.minimum_bsdf_pdf;
     const auto &surface_query = invocation.surface_query;
     const auto &kernel_parameters = invocation.parameters;
-    const auto &safe_normalize = config.light_transport.safe_normalize;
     const auto reflective_caustics = config.reflective_caustics;
     const auto refractive_caustics = config.refractive_caustics;
 
@@ -79,7 +78,7 @@ public:
     // currently admitted non-motion production path.
     auto primitive =
         _geometry->emit(scene, hit, ray, ray_dP, ray_dD, 0.5f,
-                        kernel_parameters, safe_normalize,
+                        kernel_parameters,
                         bounce.partition_hit ? &*bounce.partition_hit
                                              : nullptr);
     auto point = std::move(primitive.point);

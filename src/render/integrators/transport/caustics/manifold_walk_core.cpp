@@ -1,6 +1,6 @@
 #include <psycles/platform/recording.h>
 #include "manifold_walk_core.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"

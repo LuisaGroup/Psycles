@@ -11,7 +11,7 @@
 #include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/surfaces/microfacet_math.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

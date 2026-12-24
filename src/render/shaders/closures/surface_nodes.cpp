@@ -10,7 +10,7 @@
 #include "../../surfaces/toon.h"
 
 #include <psycles/platform/directions.h>
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/shaders/closures/closure.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../lights/lighting.h"
+#include "../../../world/scene_data.h"
 
 #include <variant>
 #include <optional>
@@ -176,7 +176,6 @@ make_shadow_intersection_component(
 
 [[nodiscard]] ShadowTraceCallables make_shadow_trace_callables(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const SafeNormalizeCallable &safe_normalize,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     bool enable_vt = false,
     bool enable_ooc_accel_cache = false) noexcept;

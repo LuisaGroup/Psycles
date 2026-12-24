@@ -1,6 +1,6 @@
 #include <psycles/platform/recording.h>
 #include "../../world/geometry/indexed_quad_access.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"

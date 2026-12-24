@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/native_vector_math.h>
+#include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

@@ -60,7 +60,7 @@ public:
   }
 };
 
-bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCallable &safe,
+bool check_camera_plugins(Device &device, Stream &stream,
                           const Buffer<float> &table) {
   using backend::SampledSpectrum;
   auto &lenses = backend::LensRegistry::instance();
@@ -88,14 +88,14 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
   if (camera.optics.top_left_raster || !panorama.optics.top_left_raster) return false;
 
   Kernel1D<RenderKernelParameters, Buffer<float>, Buffer<luisa::float4>> kernel =
-      [camera, panorama, safe](Var<RenderKernelParameters> p, BufferFloat data, BufferFloat4 dst) {
+      [camera, panorama](Var<RenderKernelParameters> p, BufferFloat data, BufferFloat4 dst) {
     const UInt index = 117u + dispatch_id().x;
     const UInt x = p.window_x + dispatch_id().x;
     const UInt y = p.window_y;
     const auto draw = sample_camera_dimensions(camera, nullptr, p, x, y, index);
     const auto nm = SampledSpectrum::from_vec4(make_float4(400.f, 500.f, 600.f, 700.f));
-    auto coated = construct_camera_ray(camera, data, p, x, y, draw, index, safe, &nm);
-    auto reference = construct_camera_ray(panorama, data, p, x, y, draw, index, safe);
+    auto coated = construct_camera_ray(camera, data, p, x, y, draw, index, &nm);
+    auto reference = construct_camera_ray(panorama, data, p, x, y, draw, index);
     auto beta = SampledSpectrum::constant(4u, 2.f);
     apply_camera_transmission(beta, reference.transmission);
     apply_camera_transmission(beta, coated.transmission);
@@ -144,12 +144,7 @@ bool run(const char *program, const char *backend_name) {
   }
   auto filter_buffer = device.create_buffer<float>(filter.size());
   stream << filter_buffer.copy_from(filter.data()) << synchronize();
-  const SafeNormalizeCallable safe = [](Float3 v, Float3 fallback) {
-    Float3 result = fallback;
-    $if(dot(v, v) > 1.0e-20f) { result = normalize(v); };
-    return result;
-  };
-  if (!check_camera_plugins(device, stream, safe, filter_buffer)) return false;
+  if (!check_camera_plugins(device, stream, filter_buffer)) return false;
   std::ifstream oracle{PSYCLES_CAMERA_RAY_ORACLE};
   if (!oracle) { return false; }
   bool passed = true;
@@ -170,7 +165,7 @@ bool run(const char *program, const char *backend_name) {
     p.camera_inverse_transform = to_luisa(
         psycles::core::inverse_affine_transform(c.transform));
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
-        kernel = [c, safe, scene](Var<RenderKernelParameters> parameters, Float2 raster,
+        kernel = [c, scene](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat filter_table, BufferFloat4 out) {
       const UInt x = cast<unsigned>(floor(raster.x));
       const UInt y = cast<unsigned>(floor(raster.y));
@@ -184,7 +179,7 @@ bool run(const char *program, const char *backend_name) {
       camera.aperture_rotation = c.rotation;
       const auto ray = construct_camera_ray(
           camera, filter_table, parameters, x, parameters.full_height - 1u - y,
-          sample, UInt{0u}, safe);
+          sample, UInt{0u});
       out.write(0u, make_float4(ray.ray->origin(), ray.differential_position));
       out.write(1u, make_float4(ray.ray->direction(), ray.differential_direction));
       out.write(2u, make_float4(ray.ray->t_min(), ray.ray->t_max(), 0.5f, 0.0f));
@@ -271,7 +266,7 @@ bool run(const char *program, const char *backend_name) {
   for (const auto dof : {false, true}) {
     p.camera_aperture_radius = dof ? 0.05f : 0.f;
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
-        kernel = [dof, safe](Var<RenderKernelParameters> parameters, Float2 raster,
+        kernel = [dof](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat table, BufferFloat4 out) {
       const UInt i = dispatch_id().x;
       const UInt x = cast<unsigned>(floor(raster.x)) + select(0u, 1u, i == 1u);
@@ -287,7 +282,7 @@ bool run(const char *program, const char *backend_name) {
       desc.aperture_rotation = .12f;
       const auto ray = construct_camera_ray(
           bind_camera(desc, false), table, parameters, x, parameters.full_height - 1u - y,
-          draw, UInt{0u}, safe);
+          draw, UInt{0u});
       out.write(2u * i, make_float4(ray.ray->origin(), ray.differential_position));
       out.write(2u * i + 1u, make_float4(ray.ray->direction(), ray.differential_direction));
     };
