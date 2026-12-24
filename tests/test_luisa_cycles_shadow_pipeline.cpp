@@ -1,5 +1,5 @@
 #include "cycles_shadow_queue_fixture.h"
-#include "path_kernel_direct_light_queue.h"
+#include "../src/render/schedule/queues/direct_light_queue.h"
 #include "path_kernel_transitions.h"
 
 #include <luisa/coro/schedulers/wavefront.h>

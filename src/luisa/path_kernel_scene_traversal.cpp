@@ -7,7 +7,7 @@
 #include "detail/triangle_self_map.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "path_kernel_curve_primitive.h"
-#include "path_kernel_shadow_storage.h"
+#include "../render/schedule/queues/shadow_storage.h"
 #include "path_kernel_transitions.h"
 
 #include <psycles/luisa/surface_ray.h>

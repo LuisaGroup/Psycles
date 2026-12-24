@@ -3,18 +3,18 @@
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_features.h>
-#include "path_kernel_direct_light_queue.h"
+#include "direct_light_queue.h"
 
-#include "../render/schedule/wavefront_policy.h"
-#include "../render/film/film.h"
-#include "../render/film/film_accumulator.h"
-#include "path_kernel_shadow_storage.h"
-#include "path_kernel_shadow_spatial_sort.h"
-#include "path_kernel_surface_buckets.h"
-#include "path_kernel_transitions.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../wavefront_policy.h"
+#include "../../film/film.h"
+#include "../../film/film_accumulator.h"
+#include "shadow_storage.h"
+#include "shadow_spatial_sort.h"
+#include "surface_buckets.h"
+#include "../../../luisa/path_kernel_transitions.h"
+#include "../memory/ooc/accel_cache.h"
+#include "../memory/ooc/instance_partition_cache.h"
+#include "../memory/vt/cache.h"
 #include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>

@@ -233,12 +233,12 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/passes/sppm/pass.cpp
     src/render/passes/sppm/emit.cpp
     src/render/passes/sppm/volume.cpp
-    src/luisa/path_kernel_caustics_queue.cpp
+    src/render/schedule/queues/caustics_queue.cpp
     src/luisa/path_kernel_closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp
     src/luisa/path_kernel_curve_primitive.cpp
     src/luisa/path_kernel_direct_light_consumer.cpp
-    src/luisa/path_kernel_direct_light_queue.cpp
+    src/render/schedule/queues/direct_light_queue.cpp
     src/luisa/path_kernel_direct_light_trace.cpp
     src/luisa/path_kernel_direct_light_task.cpp
     src/luisa/path_kernel_direct_light_transport.cpp
@@ -254,13 +254,13 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_pipeline.cpp
     src/luisa/path_kernel_primitive_material.cpp
     src/luisa/path_kernel_scene_traversal.cpp
-    src/luisa/path_kernel_shadow_storage.cpp
+    src/render/schedule/queues/shadow_storage.cpp
     src/luisa/path_kernel_setup.cpp
     src/luisa/path_kernel_surface_geometry.cpp
     src/luisa/path_kernel_cycles_svm_surface_geometry.cpp
     src/luisa/path_tracer_cycles_svm_curve.cpp
-    src/luisa/path_kernel_surface_queue.cpp
-    src/luisa/path_kernel_surface_buckets.cpp
+    src/render/schedule/queues/surface_queue.cpp
+    src/render/schedule/queues/surface_buckets.cpp
     src/luisa/path_kernel_cycles_svm_surface_scatter.cpp
     src/luisa/path_kernel_surface_shading.cpp
     src/luisa/path_kernel_surface_emission.cpp

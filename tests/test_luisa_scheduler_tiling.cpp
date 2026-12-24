@@ -1,5 +1,5 @@
 #include "../src/render/schedule/scheduler_tiling.h"
-#include "../src/luisa/ray_spatial_order.h"
+#include "../src/render/schedule/queues/ray_spatial_order.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/render.h>

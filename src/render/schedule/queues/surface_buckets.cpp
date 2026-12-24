@@ -1,10 +1,10 @@
 #include <psycles/luisa/device_execution.h>
-#include "path_kernel_surface_buckets.h"
+#include "surface_buckets.h"
 
-#include "path_kernel_surface_queue.h"
-#include "path_kernel_transitions.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "surface_queue.h"
+#include "../../../luisa/path_kernel_transitions.h"
+#include "../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_svm_ir.h>
 #include <psycles/luisa/cycles_closure.h>

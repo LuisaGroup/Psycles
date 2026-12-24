@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_builder.h"
+#include "../../../luisa/path_kernel_builder.h"
 
 #include <psycles/compiler/cycles_svm_compiler.h>
 

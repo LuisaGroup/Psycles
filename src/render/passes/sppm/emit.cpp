@@ -1,5 +1,5 @@
 #include "internal.h"
-#include "../../../luisa/warp_append_task_queue.h"
+#include "../../schedule/queues/warp_append_task_queue.h"
 #include "../../transport/caustics/manifold_walk_core.h"
 #include "../../shaders/closures/surface_shader.h"
 

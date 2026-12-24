@@ -1,13 +1,13 @@
 #include "executor.h"
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_caustics_queue.h"
-#include "../../luisa/path_kernel_direct_light_queue.h"
+#include "queues/caustics_queue.h"
+#include "queues/direct_light_queue.h"
 #include "../film/film.h"
-#include "../../luisa/path_kernel_surface_buckets.h"
-#include "../../luisa/path_kernel_surface_queue.h"
+#include "queues/surface_buckets.h"
+#include "queues/surface_queue.h"
 #include "../../luisa/path_kernel_transitions.h"
-#include "../../luisa/cycles_surface_sort.h"
+#include "queues/surface_sort.h"
 #include "backend_policy.h"
 #include "../math/fast_u32_div.h"
 #include <psycles/luisa/device_execution.h>

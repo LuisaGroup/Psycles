@@ -1,4 +1,4 @@
-#include "path_kernel_direct_light_queue_impl.h"
+#include "../render/schedule/queues/direct_light_queue_impl.h"
 
 namespace psycles::luisa_backend::detail::direct_light_queue {
 

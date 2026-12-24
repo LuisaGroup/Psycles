@@ -1,5 +1,5 @@
 #include "path_kernel_builder.h"
-#include "path_kernel_direct_light_queue.h"
+#include "../src/render/schedule/queues/direct_light_queue.h"
 
 #include <algorithm>
 #include <array>

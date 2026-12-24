@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../render/transport/caustics/manifold.h"
-#include "path_kernel_direct_light_queue.h"
+#include "../../transport/caustics/manifold.h"
+#include "direct_light_queue.h"
 
 #include <memory>
 

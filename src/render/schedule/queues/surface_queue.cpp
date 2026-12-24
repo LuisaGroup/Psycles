@@ -1,9 +1,9 @@
-#include "detail/indexed_quad_access.h"
-#include "path_kernel_surface_queue.h"
+#include "../../../luisa/detail/indexed_quad_access.h"
+#include "surface_queue.h"
 
-#include "../render/shaders/context/shader_identity.h"
-#include "cycles_surface_sort.h"
-#include "path_kernel_primitive_material.h"
+#include "../../shaders/context/shader_identity.h"
+#include "surface_sort.h"
+#include "../../../luisa/path_kernel_primitive_material.h"
 #include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>

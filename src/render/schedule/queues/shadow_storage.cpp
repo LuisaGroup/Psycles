@@ -1,4 +1,4 @@
-#include "path_kernel_shadow_storage.h"
+#include "shadow_storage.h"
 
 #include <psycles/luisa/surface_ray.h>
 

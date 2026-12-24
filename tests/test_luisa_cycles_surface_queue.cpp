@@ -1,7 +1,7 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "cycles_surface_sort.h"
-#include "path_kernel_surface_buckets.h"
-#include "path_kernel_surface_queue.h"
+#include "../src/render/schedule/queues/surface_sort.h"
+#include "../src/render/schedule/queues/surface_buckets.h"
+#include "../src/render/schedule/queues/surface_queue.h"
 #include "path_kernel_transitions.h"
 #include "psycles_kernel_bench_support.h"
 

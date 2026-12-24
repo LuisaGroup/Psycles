@@ -1,13 +1,13 @@
-#include "path_kernel_caustics_queue.h"
+#include "caustics_queue.h"
 
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_features.h>
 
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "path_kernel_builder.h"
-#include "path_kernel_surface_buckets.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../memory/ooc/accel_cache.h"
+#include "../memory/ooc/instance_partition_cache.h"
+#include "../../../luisa/path_kernel_builder.h"
+#include "surface_buckets.h"
+#include "../memory/vt/cache.h"
 #include "warp_append_task_queue.h"
 
 #include <luisa/core/logging.h>

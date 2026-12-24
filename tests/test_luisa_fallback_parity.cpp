@@ -35,7 +35,7 @@
 
 #include "../src/render/lights/environment.h"
 #include "path_tracer_internal.h"
-#include "warp_append_task_queue.h"
+#include "../src/render/schedule/queues/warp_append_task_queue.h"
 
 #include <luisa/luisa-compute.h>
 #include <luisa/runtime/command_list.h>

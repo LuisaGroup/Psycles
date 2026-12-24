@@ -7,7 +7,7 @@
 #include "path_kernel_curve_geometry.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_scene_traversal.h"
-#include "path_kernel_shadow_storage.h"
+#include "../src/render/schedule/queues/shadow_storage.h"
 #include "path_kernel_subsurface_intersection.h"
 #include "path_tracer_curve_scene.h"
 #include "path_tracer_geometry.h"

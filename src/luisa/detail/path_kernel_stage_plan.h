@@ -13,7 +13,7 @@
 #include "../../render/lights/light_tree.h"
 #include "../../render/lights/lighting.h"
 #include "../path_tracer_surfaces.h"
-#include "../ray_spatial_order.h"
+#include "../../render/schedule/queues/ray_spatial_order.h"
 
 #include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>

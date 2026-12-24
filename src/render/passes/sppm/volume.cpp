@@ -1,6 +1,6 @@
 #include "internal.h"
 
-#include "../../../luisa/warp_append_task_queue.h"
+#include "../../schedule/queues/warp_append_task_queue.h"
 
 #include "../../../luisa/path_kernel_direct_light_task.h"
 #include "../../../luisa/path_kernel_volume_shadow.h"
