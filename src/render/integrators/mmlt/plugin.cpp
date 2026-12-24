@@ -1,4 +1,5 @@
 #include "../../schedule/coro/wavefront_step.h"
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
 #include "../transport/mlt/metropolis.h"
@@ -69,7 +70,7 @@ public:
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const std::uint32_t batch_seed =
-        host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x85ebca6bu + 31u));
+        samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0x85ebca6bu + 31u));
 
     const scheduler::ImmediateWavefront traversal{
         stream, _tracer, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
@@ -171,7 +172,7 @@ public:
     std::vector<luisa::uint> init_depths(num_chains, last_nonzero_d);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
       const double u_d =
-          (static_cast<double>(c) + static_cast<double>(host_hash_float(batch_seed ^ 0x13198a2eu, c))) /
+          (static_cast<double>(c) + static_cast<double>(samplers::pcg::sample(batch_seed ^ 0x13198a2eu, c))) /
           static_cast<double>(num_chains);
       std::uint32_t depth = last_nonzero_d;
       for (std::uint32_t d = 0u; d < num_depths; ++d) {
@@ -180,9 +181,9 @@ public:
           break;
         }
       }
-      const std::uint32_t pick = alias_by_depth[depth].sample_host(host_hash_float(batch_seed ^ 0x03707344u, c));
+      const std::uint32_t pick = alias_by_depth[depth].sample_host(samplers::pcg::sample(batch_seed ^ 0x03707344u, c));
       init_depths[c] = depth;
-      init_seeds[c] = host_mlt_boot_seed(batch_seed, seed_idx_by_depth[depth][pick]);
+      init_seeds[c] = mlt_boot_seed(batch_seed, seed_idx_by_depth[depth][pick]);
     }
 
     // 2. Initialize chains via replay
@@ -367,7 +368,7 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < boot_cnt) {
-          const UInt rseed = dsl_mlt_boot_seed(batch_seed, boot_off + lane);
+          const UInt rseed = mlt_boot_seed(batch_seed, boot_off + lane);
           MltReplayStreamAdapter s0{rseed, 0u, kMMLTStreams, 0u};
           (void)s0.next_float();
           (void)s0.next_float();
@@ -416,7 +417,7 @@ private:
           const UInt s = ch.strat_s;
           const UInt t = ch.strat_t;
           $if((t <= cam_counts.read(c)) & (s <= light_counts.read(c))) {
-            PcgRngDsl rng{};
+            samplers::pcg::Stream rng{};
             rng.state = ch.rng_state;
             rng.inc = ((c + 1u) << 1u) | 1u;
             PssSamplerDsl sampler{pss, c, num_chains, ch.current_iter, ch.last_large_iter,

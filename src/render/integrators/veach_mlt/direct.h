@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
 #include "../../schedule/coro/subpath_walk.h"
@@ -19,7 +20,7 @@ inline Float3 veach_trace_direct_sample(
     UInt py,
     UInt max_depth,
     bool may_have_emissive_mesh,
-    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
+    samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 L = make_float3(0.0f);
   const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
   $if(cam_ray.valid) {
@@ -181,7 +182,7 @@ inline void veach_direct_pixel(
   UInt s_i = 0u;
   $while(s_i < total_samples) {
     const UInt sample_id = sample_first + s_i;
-    PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
+    samplers::pcg::Stream rng{samplers::pcg::mix(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
     acc += veach_trace_direct_sample(
         scene, surf_ctx, light_meta, params, cam, px, py,
         max_depth, may_have_emissive_mesh, rng, cuts);

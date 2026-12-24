@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/walk.h"
 #include "manifold.h"
@@ -9,7 +10,7 @@ namespace psycles::render::detail::bidir {
 inline void veach_perturb_pixel_offset(
     const Var<BidirCameraParams> &cam,
     const scene::IntegratorConfig &cfg,
-    PcgRngDsl &rng,
+    samplers::pcg::Stream &rng,
     Float &out_dx,
     Float &out_dy) noexcept {
   const Float r1 = std::max(cfg.veach_lens_r1, 1.0e-3f);
@@ -27,7 +28,7 @@ inline Float3 veach_perturb_direction(
     Float3 dir,
     const Var<BidirCameraParams> &cam,
     const scene::IntegratorConfig &cfg,
-    PcgRngDsl &rng,
+    samplers::pcg::Stream &rng,
     Float r1_cfg,
     Float r2_cfg) noexcept {
   const Float h = max(cast<float>(cam.window_h), 1.0f);
@@ -436,7 +437,7 @@ inline Float veach_mutate_lens(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int a,
-    PcgRngDsl &rng) noexcept {
+    samplers::pcg::Stream &rng) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   Float dx = 0.0f, dy = 0.0f;
@@ -527,7 +528,7 @@ inline Float veach_mutate_caustic(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int a,
-    PcgRngDsl &rng) noexcept {
+    samplers::pcg::Stream &rng) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   veach_copy_path(prop_verts, prop_base, cur_verts, cur_base, len);
@@ -801,7 +802,7 @@ inline Float veach_mutate_multichain(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Int b,
-    PcgRngDsl &rng) noexcept {
+    samplers::pcg::Stream &rng) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   $if((b >= 0) & (b <= cast<int>(len) - 3)) {
@@ -1019,7 +1020,7 @@ inline Float veach_mutate_manifold(
     UInt work_base,
     Int c,
     Int b,
-    PcgRngDsl &rng) noexcept {
+    samplers::pcg::Stream &rng) noexcept {
   Float acc = 0.0f;
   const UInt len = cur_hdr.len;
   const Int m_spec = b - c - 1;
@@ -1551,7 +1552,7 @@ inline Float veach_mutate_bidir_full(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Float &out_norm_est,
-    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
+    samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   out_norm_est = 0.0f;
   prop_hdr.len = 0u;

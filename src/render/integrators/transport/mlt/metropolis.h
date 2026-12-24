@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "sampler.h"
 
 namespace psycles::render::detail::bidir {
@@ -34,7 +35,7 @@ template<typename Chain, typename Weight>
         atomic_splat_rgb(splat_rgb, ch.cur_px, ch.cur_py, cam.window_w, cam.window_h, ch.cur_L * wc);
       };
 
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       rng.state = ch.rng_state;
       rng.inc = ((c + 1u) << 1u) | 1u;
       PssSamplerDsl sampler{pss, c, cnt, ch.current_iter, ch.last_large_iter,

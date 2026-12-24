@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "mis.h"
 #include "connection_surface.h"
 #include "endpoints.h"
@@ -87,7 +88,7 @@ struct ConnectionRecorder {
 
   template<typename Emit>
   void light(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
-             const Float3 &dir_to_ptm, const UInt &t, PcgRngDsl &rng, Emit emit) const noexcept {
+             const Float3 &dir_to_ptm, const UInt &t, samplers::pcg::Stream &rng, Emit emit) const noexcept {
     const Float u_light = rng.next_float();
     const Float2 u_2d = rng.next_float2();
     const auto li = bidir_light_sample_li(scene, light_meta, pt.p, u_light, u_2d);

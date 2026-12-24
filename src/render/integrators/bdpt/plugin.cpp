@@ -1,4 +1,5 @@
 #include "../transport/bidir/connections.h"
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/walk.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
@@ -357,7 +358,7 @@ private:
           const UInt n_light = light_counts.read(lane);
           const UInt pix = p_off + (lane % p_cnt);
           auto ws = walk_states.read(lane);
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = ws.rng_state;
           rng.inc = ws.rng_inc;
           BidirSurfaceContext surf_ctx{scene, params, proj};

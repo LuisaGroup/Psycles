@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "endpoints.h"
 #include "step.h"
 #include "vertices.h"
@@ -26,7 +27,7 @@ struct SubpathRecorder {
 
   template<typename Vertices>
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
-                            const UInt &max_verts, PcgRngDsl &rng) const noexcept {
+                            const UInt &max_verts, samplers::pcg::Stream &rng) const noexcept {
     UInt cam_cnt = 0u;
     $if(cam_ray.valid & (max_verts > 0u)) {
       const auto v0 = camera_endpoint(cam, cam_ray);
@@ -101,7 +102,7 @@ struct SubpathRecorder {
 
   template<typename Vertices>
   [[nodiscard]] UInt light(Vertices &light_verts, const UInt &max_verts,
-                           PcgRngDsl &rng) const noexcept {
+                           samplers::pcg::Stream &rng) const noexcept {
     UInt light_cnt = 0u;
     $if((max_verts > 0u) & (light_meta.light_dist_count > 0u)) {
       const Float u_l = rng.next_float();

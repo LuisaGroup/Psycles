@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "shift.h"
 #include "../../sensors/raster_layout.h"
 
@@ -348,7 +349,7 @@ inline void restir_compile_reuse_kernels(
           const UInt px = pix - py * w;
           const UInt raster = sensors::full_raster_pixel(layout, px, py);
           const Float4 ng_d_q = prim_ng_depth.read(pix);
-          UInt rng = bidir::dsl_mix_seed(round_seed ^ (raster * 0x9e3779b9u + 7u), 19u);
+          UInt rng = samplers::pcg::mix(round_seed ^ (raster * 0x9e3779b9u + 7u), 19u);
 
           // Single pass over K neighbors to build similarity bitmask + c_nbr_di + c_nbr_gi!
           UInt sim_mask = 0u;
@@ -651,7 +652,7 @@ inline void restir_compile_reuse_kernels(
         const Float4 dq = di_fw_cur.read(pix);
         const Float4 gq = gi_fw_cur.read(pix);
         const UInt raster = sensors::full_raster_pixel(layout, pix);
-        UInt rng = bidir::dsl_mix_seed(t_seed ^ (raster * 0x9e3779b9u + 3u), 29u);
+        UInt rng = samplers::pcg::mix(t_seed ^ (raster * 0x9e3779b9u + 3u), 29u);
 
         Float out_di_m = mp_q.x;
         Float4 out_di_fw = dq;

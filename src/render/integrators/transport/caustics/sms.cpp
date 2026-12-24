@@ -2,6 +2,7 @@
 #include "../../../shaders/context/transform.h"
 
 #include "../../../samplers/dimensions.h"
+#include "../../../samplers/pcg.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 
 #include <psycles/platform/lookup3.h>
@@ -52,10 +53,8 @@ public:
           task.rng_offset ^ (task.path_depth * 0x85ebca6bu),
           task.sample_index ^ 0x27d4eb2fu) | 1u;
       const auto next_float = [&]() noexcept -> Float {
-        rng_state = rng_state * 747796405u + 2891336453u;
-        const auto word =
-            ((rng_state >> ((rng_state >> 28u) + 4u)) ^ rng_state) * 277803737u;
-        const auto bits = (word >> 22u) ^ word;
+        rng_state = samplers::pcg::advance(rng_state);
+        const auto bits = samplers::pcg::permute(rng_state);
         return min(bits.cast<float>() * (1.0f / 4294967296.0f), 0.99999994f);
       };
 

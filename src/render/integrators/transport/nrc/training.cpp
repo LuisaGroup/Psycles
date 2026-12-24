@@ -1,4 +1,5 @@
 #include "training.h"
+#include "../../../samplers/pcg.h"
 #include "walk.h"
 
 namespace psycles::render::detail::nrc {
@@ -30,7 +31,7 @@ TraceTrainShader compile_training(
     const UInt pixel_count = width * height;
 
     // Stratified pixel assignment across the image.
-    NrcStream rng{pcg_hash32(tid ^ pass_seed ^ 0x6a09e667u)};
+    NrcStream rng{samplers::pcg::hash(tid ^ pass_seed ^ 0x6a09e667u)};
 
     UInt pix = 0u;
     $if(pixel_count <= num_train_rays) {
@@ -39,7 +40,7 @@ TraceTrainShader compile_training(
     $else {
       // Evenly strided jittered sampling over all pixels.
       const UInt span = (pixel_count + num_train_rays - 1u) / num_train_rays;
-      const UInt jitter = pcg_hash32(tid ^ (pass_seed * 0x27d4eb2du)) % span;
+      const UInt jitter = samplers::pcg::hash(tid ^ (pass_seed * 0x27d4eb2du)) % span;
       pix = min(tid * span + jitter, pixel_count - 1u);
     };
 

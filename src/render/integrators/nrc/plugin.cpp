@@ -1,4 +1,5 @@
 #include "../transport/bidir/traversal.h"
+#include "../../samplers/pcg.h"
 #include "../transport/nrc/online.h"
 #include "../transport/nrc/budget.h"
 #include "../transport/nrc/prefix.h"
@@ -95,7 +96,7 @@ public:
     for (std::uint32_t s = 0u; s < total_samples; ++s) {
       const std::uint32_t pass_id = dispatch.sample_first + s;
       const std::uint32_t pass_seed =
-          host_pcg_hash32(dispatch.parameters.seed ^
+          samplers::pcg::hash(dispatch.parameters.seed ^
                           (_frame_counter * 0x9e3779b9u) ^
                           (pass_id * 0x85ebca6bu));
 
@@ -191,7 +192,7 @@ private:
         const UInt py = pid / width;
 
         const auto key = nrc_raster_key(cam, px, py);
-        NrcStream rng{pcg_hash32(key.path_input(pass_seed))};
+        NrcStream rng{samplers::pcg::hash(key.path_input(pass_seed))};
 
         const Float2 u_aa = nrc_r2_2d(key.filter_input(params.seed), pass_id);
         const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, u_aa);

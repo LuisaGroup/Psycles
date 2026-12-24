@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/common.h"
 
 namespace psycles::render::detail::gdpt {
@@ -247,56 +248,56 @@ namespace psycles::render::detail::gdpt {
 
 // Stateless deterministic hash-based primary sample stream for exact replay across neighbor shifts.
 [[nodiscard]] inline UInt gdpt_path_seed(UInt params_seed, UInt pix, UInt sample_id) noexcept {
-  return bidir::dsl_mix_seed(params_seed ^ (pix * 0x9e3779b9u + 0x7f4a7c15u), sample_id + 1u);
+  return samplers::pcg::mix(params_seed ^ (pix * 0x9e3779b9u + 0x7f4a7c15u), sample_id + 1u);
 }
 
 [[nodiscard]] inline Float2 gdpt_rand_subpixel(UInt seed) noexcept {
-  return make_float2(bidir::dsl_hash_float(seed, 0u), bidir::dsl_hash_float(seed, 1u));
+  return make_float2(samplers::pcg::sample(seed, 0u), samplers::pcg::sample(seed, 1u));
 }
 
 [[nodiscard]] inline Float gdpt_rand_nee_light(UInt seed, UInt depth) noexcept {
-  return bidir::dsl_hash_float(seed, 2u + depth * 8u + 0u);
+  return samplers::pcg::sample(seed, 2u + depth * 8u + 0u);
 }
 
 [[nodiscard]] inline Float2 gdpt_rand_nee_2d(UInt seed, UInt depth) noexcept {
   const UInt base = 2u + depth * 8u;
-  return make_float2(bidir::dsl_hash_float(seed, base + 1u),
-                     bidir::dsl_hash_float(seed, base + 2u));
+  return make_float2(samplers::pcg::sample(seed, base + 1u),
+                     samplers::pcg::sample(seed, base + 2u));
 }
 
 [[nodiscard]] inline Float3 gdpt_rand_bsdf(UInt seed, UInt depth) noexcept {
   const UInt base = 2u + depth * 8u;
-  return make_float3(bidir::dsl_hash_float(seed, base + 3u),
-                     bidir::dsl_hash_float(seed, base + 4u),
-                     bidir::dsl_hash_float(seed, base + 5u));
+  return make_float3(samplers::pcg::sample(seed, base + 3u),
+                     samplers::pcg::sample(seed, base + 4u),
+                     samplers::pcg::sample(seed, base + 5u));
 }
 
 // Stateless deterministic SSS random stream for exact replay across neighbor shifts.
 [[nodiscard]] inline UInt gdpt_sss_seed(UInt path_seed, UInt depth) noexcept {
-  return bidir::dsl_mix_seed(path_seed, 0x517cc1b7u + depth * 131u);
+  return samplers::pcg::mix(path_seed, 0x517cc1b7u + depth * 131u);
 }
 
 [[nodiscard]] inline Float2 gdpt_rand_sss_entry(UInt sss_seed) noexcept {
-  return make_float2(bidir::dsl_hash_float(sss_seed, 0u),
-                     bidir::dsl_hash_float(sss_seed, 1u));
+  return make_float2(samplers::pcg::sample(sss_seed, 0u),
+                     samplers::pcg::sample(sss_seed, 1u));
 }
 
 [[nodiscard]] inline Float gdpt_rand_sss_nee_light(UInt sss_seed) noexcept {
-  return bidir::dsl_hash_float(sss_seed, 2u);
+  return samplers::pcg::sample(sss_seed, 2u);
 }
 
 [[nodiscard]] inline Float2 gdpt_rand_sss_nee_2d(UInt sss_seed) noexcept {
-  return make_float2(bidir::dsl_hash_float(sss_seed, 3u),
-                     bidir::dsl_hash_float(sss_seed, 4u));
+  return make_float2(samplers::pcg::sample(sss_seed, 3u),
+                     samplers::pcg::sample(sss_seed, 4u));
 }
 
 [[nodiscard]] inline Float2 gdpt_rand_sss_exit_bsdf(UInt sss_seed) noexcept {
-  return make_float2(bidir::dsl_hash_float(sss_seed, 5u),
-                     bidir::dsl_hash_float(sss_seed, 6u));
+  return make_float2(samplers::pcg::sample(sss_seed, 5u),
+                     samplers::pcg::sample(sss_seed, 6u));
 }
 
 [[nodiscard]] inline UInt gdpt_sss_step_seed(UInt sss_seed, UInt step) noexcept {
-  return bidir::dsl_mix_seed(sss_seed, 16u + step);
+  return samplers::pcg::mix(sss_seed, 16u + step);
 }
 
 [[nodiscard]] inline Float3 gdpt_read_rgb3(const BufferVar<float> &buf, UInt idx) noexcept {

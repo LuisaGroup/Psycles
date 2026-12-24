@@ -2,6 +2,7 @@
 
 #include "../bidir/traversal.h"
 #include "../../../samplers/dimensions.h"
+#include "../../../samplers/pcg.h"
 #include "types.h"
 
 #include <psycles/render/sensors/filter_sampling.h>
@@ -14,7 +15,7 @@ struct NrcStream {
   UInt state;
 
   [[nodiscard]] Float operator()() noexcept {
-    state = pcg_hash32(state + 0x9e3779b9u);
+    state = samplers::pcg::hash(state + 0x9e3779b9u);
     return cast<float>(state & 0x00ffffffu) * (1.0f / 16777216.0f);
   }
 
@@ -25,8 +26,8 @@ struct NrcStream {
 // Cranley-Patterson rotated R2 low-discrepancy 2D sequence (Roberts 2018)
 // for stratified subpixel anti-aliasing across progressive passes.
 [[nodiscard]] inline Float2 nrc_r2_2d(UInt filter_input, UInt pass_id) noexcept {
-  const UInt h0 = pcg_hash32(filter_input);
-  const UInt h1 = pcg_hash32(h0 + 0x7f4a7c15u);
+  const UInt h0 = samplers::pcg::hash(filter_input);
+  const UInt h1 = samplers::pcg::hash(h0 + 0x7f4a7c15u);
   const Float ox = cast<float>(h0 & 0x00ffffffu) * (1.0f / 16777216.0f);
   const Float oy = cast<float>(h1 & 0x00ffffffu) * (1.0f / 16777216.0f);
   const Float n = cast<float>(pass_id + 1u);

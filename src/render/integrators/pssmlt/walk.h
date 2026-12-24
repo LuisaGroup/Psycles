@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../samplers/dimensions.h"
+#include "../../samplers/pcg.h"
 #include "state.h"
 #include "../transport/bidir/pdf.h"
 
@@ -29,14 +31,14 @@ struct Walk {
     Float uy = 0.0f;
     UInt rseed = 0u;
     $if(mode == 0u) {
-      rseed = dsl_mlt_boot_seed(batch_seed, boot_off + lane);
+      rseed = mlt_boot_seed(batch_seed, boot_off + lane);
       MltReplayStreamAdapter s0{rseed, 0u, kPSSMLTStreams, 0u};
       ux = s0.next_float();
       uy = s0.next_float();
     }
     $elif(mode == 1u) {
       rseed = chain_seeds.read(lane);
-      PcgRngDsl rng{dsl_mix_seed(batch_seed, lane + 0x517cc1b7u), lane + 1u};
+      samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, lane + 0x517cc1b7u), lane + 1u};
       Var<PssmltChainStateGpu> ch{};
       ch.rng_state = rng.state;
       ch.replay_seed = rseed;
@@ -55,7 +57,7 @@ struct Walk {
     }
     $else {
       auto ch = chains.read(lane);
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       rng.state = ch.rng_state;
       rng.inc = ((lane + 1u) << 1u) | 1u;
       const Bool is_large = rng.next_float() < large_prob;
@@ -137,7 +139,7 @@ struct Walk {
       }
     }
     $else {
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       UInt cur_iter = 0u, last_large = 0u, max_dim = 0u;
       Bool is_large = false;
       $if(write_pss) {

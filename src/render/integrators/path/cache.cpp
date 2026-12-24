@@ -1,4 +1,5 @@
 #include "cache.h"
+#include "../../samplers/pcg.h"
 
 #include "../../schedule/executor.h"
 #include "../../schedule/stage_plan.h"
@@ -77,7 +78,7 @@ public:
       auto launch = dispatch;
       launch.samples = 1u;
       launch.sample_first += s;
-      const auto seed = bidir::host_pcg_hash32(
+      const auto seed = samplers::pcg::hash(
           dispatch.parameters.seed ^ (_frame * 0x9e3779b9u) ^ (launch.sample_first * 0x85ebca6bu));
       _cache.train(stream, training, seed);
       const auto prefix = _cache.prefix();

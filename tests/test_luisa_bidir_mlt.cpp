@@ -6,6 +6,8 @@
 #include "../src/render/integrators/mmlt/state.h"
 #include "../src/render/integrators/pssmlt/state.h"
 #include "../src/render/integrators/veach_mlt/buffers.h"
+#include "../src/render/samplers/dimensions.h"
+#include "../src/render/samplers/pcg.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
 #include <psycles/compiler/graph/core_nodes.h>
@@ -63,9 +65,9 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
       0xe62a4902u, 0xab07593bu, 0x43b30396u, 0x00bb4710u, 0xe79ea89eu};
   static_assert(expected.size() == seeds.size() * 5u);
   for (unsigned i = 0u; i < seeds.size(); ++i) {
-    if (host_pcg_hash32(seeds[i]) != expected[5u * i] ||
-        host_hash_float(seeds[i], i) != static_cast<float>(expected[5u * i + 3u]) * 0x1.0p-24f ||
-        host_mlt_boot_seed(seeds[i], i) != expected[5u * i + 4u]) {
+    if (b::samplers::pcg::hash(seeds[i]) != expected[5u * i] ||
+        b::samplers::pcg::sample(seeds[i], i) != static_cast<float>(expected[5u * i + 3u]) * 0x1.0p-24f ||
+        mlt_boot_seed(seeds[i], i) != expected[5u * i + 4u]) {
       std::cerr << "[FAIL] Host stream values at lane " << i << '\n';
       return false;
     }
@@ -73,14 +75,14 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   Kernel1D sample = [](BufferUInt inputs, BufferUInt outputs) {
     const UInt lane = dispatch_x();
     const UInt seed = inputs.read(lane);
-    PcgRngDsl rng{seed, lane};
+    b::samplers::pcg::Stream rng{seed, lane};
     const UInt first = rng.next_uint();
     const UInt second = rng.next_uint();
-    outputs.write(5u * lane, pcg_hash32(seed));
+    outputs.write(5u * lane, b::samplers::pcg::hash(seed));
     outputs.write(5u * lane + 1u, first);
     outputs.write(5u * lane + 2u, second);
-    outputs.write(5u * lane + 3u, cast<luisa::uint>(dsl_hash_float(seed, lane) * 0x1.0p+24f));
-    outputs.write(5u * lane + 4u, dsl_mlt_boot_seed(seed, lane));
+    outputs.write(5u * lane + 3u, cast<luisa::uint>(b::samplers::pcg::sample(seed, lane) * 0x1.0p+24f));
+    outputs.write(5u * lane + 4u, mlt_boot_seed(seed, lane));
   };
   auto shader = device.compile(sample, ShaderOption{.enable_cache = false, .enable_fast_math = true});
   auto input = device.create_buffer<luisa::uint>(seeds.size());
@@ -117,7 +119,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
       const UInt lane = dispatch_x();
       const Bool store = (lane & 1u) != 0u;
       const UInt seed = 42u + (lane / 2u) * 71u;
-      PcgRngDsl rng{};
+      b::samplers::pcg::Stream rng{};
       PssSamplerDsl sampler{state, lane, lanes, 7u, 1u, 0u, false, true, seed, &rng};
       UInt cursor = first;
       const MltWalkStream next{sampler, store, cursor, id, count};
@@ -149,7 +151,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
       for (unsigned dim = 0u; dim < kMaxPSSDims; ++dim) {
         const auto &slot = state[dim * lanes + lane];
         const bool read = dim % count == id && dim / count >= first && dim <= last;
-        const auto expected = host_hash_float(seed, dim);
+        const auto expected = b::samplers::pcg::sample(seed, dim);
         if (read && result[offset + dim / count - first] != expected) { return false; }
         const auto value = read && store ? expected : 0.f;
         const auto iter = read && store ? 7u : 0u;

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../../../samplers/dimensions.h"
-
 #include "../../../world/scene_data.h"
 #include "normalize.h"
 #include "../../../sensors/bidirectional.h"
@@ -86,74 +84,6 @@ namespace psycles::render::detail::bidir {
                                    std::uint32_t flag) noexcept {
   return (unpack_flags(v.packed_type_flags) & flag) != 0u;
 }
-[[nodiscard]] inline void set_flag(Var<BidirVertexGpu> &v,
-                                   std::uint32_t flag,
-                                   Expr<bool> enabled) noexcept {
-  const auto f = unpack_flags(v.packed_type_flags);
-  const auto t = unpack_type(v.packed_type_flags);
-  const auto nf = select(f & ~flag, f | flag, enabled);
-  v.packed_type_flags = pack_type_flags(t, nf);
-}
-
-// Pure 32-bit PCG hash RNG (zero shaderInt64 dependency across CUDA/VK/LLVM).
-[[nodiscard]] inline UInt pcg_hash32(UInt v) noexcept {
-  UInt state = v * 747796405u + 2891336453u;
-  UInt word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-  return (word >> 22u) ^ word;
-}
-
-[[nodiscard]] inline std::uint32_t host_pcg_hash32(std::uint32_t v) noexcept {
-  std::uint32_t state = v * 747796405u + 2891336453u;
-  std::uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-  return (word >> 22u) ^ word;
-}
-
-[[nodiscard]] inline float host_hash_float(std::uint32_t seed,
-                                           std::uint32_t dim) noexcept {
-  const std::uint32_t h = host_pcg_hash32(seed ^ (dim * 0x9e3779b9u + 0x85ebca6bu));
-  const float v = static_cast<float>(h >> 8u) * 0x1.0p-24f;
-  return v < 0.99999994f ? v : 0.99999994f;
-}
-
-[[nodiscard]] inline UInt dsl_mix_seed(UInt a, UInt b) noexcept {
-  return pcg_hash32(a ^ pcg_hash32(b + 0x9e3779b9u));
-}
-
-[[nodiscard]] inline Float dsl_hash_float(UInt seed, UInt dim) noexcept {
-  const UInt h = pcg_hash32(seed ^ (dim * 0x9e3779b9u + 0x85ebca6bu));
-  const Float v = cast<float>(h >> 8u) * 0x1.0p-24f;
-  return min(v, 0.99999994f);
-}
-
-struct PcgRngDsl {
-  UInt state{0u};
-  UInt inc{0u};
-
-  explicit PcgRngDsl(UInt seed = 1u, UInt stream_id = 0u) noexcept {
-    inc = (stream_id << 1u) | 1u;
-    state = pcg_hash32(seed + inc);
-    state = pcg_hash32(state ^ 0x85ebca6bu);
-  }
-
-  [[nodiscard]] UInt next_uint() noexcept {
-    state = state * 747796405u + inc;
-    const UInt word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-  }
-
-  [[nodiscard]] Float next_float() noexcept {
-    const Float v = cast<float>(next_uint() >> 8u) * 0x1.0p-24f;
-    return min(v, 0.99999994f);
-  }
-
-  [[nodiscard]] Float2 next_float2() noexcept {
-    return samplers::draw_2d([&] { return next_float(); });
-  }
-
-  [[nodiscard]] Float3 next_float3() noexcept {
-    return samplers::draw_3d([&] { return next_float(); });
-  }
-};
 
 // Math & sampling helpers in Luisa DSL.
 [[nodiscard]] inline Float luminance(Float3 c) noexcept {

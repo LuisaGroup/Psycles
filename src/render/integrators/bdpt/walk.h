@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/endpoints.h"
 #include "state.h"
 #include "sampling.h"
@@ -63,7 +64,7 @@ struct Walk {
   template<typename Emit>
   void step_camera(UInt cur_idx, const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {
     auto ws = walk_states.read(lane);
-    PcgRngDsl rng{};
+    samplers::pcg::Stream rng{};
     rng.state = ws.rng_state;
     rng.inc = ws.rng_inc;
     const Float3 ray_o = ws.ray_o;
@@ -161,7 +162,7 @@ struct Walk {
   void step_light(UInt cur_idx, const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {
     $if(hit.hit != 0u) {
       auto ws = walk_states.read(lane);
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       rng.state = ws.rng_state;
       rng.inc = ws.rng_inc;
       const auto ray = make_ray(ws.ray_o, ws.ray_d, 0.0f, kInfDist);

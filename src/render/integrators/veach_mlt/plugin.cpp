@@ -1,4 +1,5 @@
 #include "program.h"
+#include "../../samplers/pcg.h"
 #include "proposal.h"
 
 #include "../../schedule/builder.h"
@@ -99,7 +100,7 @@ public:
     ensure_mlt_kernels(max_depth, max_verts, is_cpu);
 
     const std::uint32_t batch_seed =
-        host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0xbf58476du + 53u));
+        samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0xbf58476du + 53u));
 
     // 2a. Bootstrap all eligible path lengths before chain selection.
     std::vector<float> host_weights(n_boot, 0.0f);
@@ -136,7 +137,7 @@ public:
     const double inv_chains = 1.0 / static_cast<double>(num_chains);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
       const double u_strat = (static_cast<double>(c) +
-                              static_cast<double>(host_hash_float(batch_seed ^ 0xa4093822u, c))) *
+                              static_cast<double>(samplers::pcg::sample(batch_seed ^ 0xa4093822u, c))) *
                              inv_chains;
       boot_picks[c] = alias.sample_host(static_cast<float>(std::clamp(u_strat, 0.0, 0.99999994)));
     }
@@ -328,7 +329,7 @@ private:
           cur_hdrs.write(c, h);
           veach_copy_path(chain_verts, c * kVeachMaxVerts,
                           boot_verts, bi * kVeachMaxVerts, h.len);
-          PcgRngDsl rng{dsl_mix_seed(batch_seed, c + 0x7f4a7c15u), c + 1u};
+          samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, c + 0x7f4a7c15u), c + 1u};
           rng_state.write(c, rng.state);
           norm_sum.write(c, make_float2(0.0f));
           norm_cnt.write(c, 0u);
@@ -361,7 +362,7 @@ private:
             Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
             $if(cur_hdr.len >= kVeachIndirectMinLen) {
               BidirSurfaceContext surf_ctx{scene, params, proj};
-              PcgRngDsl rng{};
+              samplers::pcg::Stream rng{};
               rng.state = rng_state.read(c);
               rng.inc = ((c + 1u) << 1u) | 1u;
 
@@ -501,7 +502,7 @@ private:
           Int arg1 = -1;
           const auto cur_hdr = cur_hdrs.read(c);
           $if(cur_hdr.len >= kVeachIndirectMinLen) {
-            PcgRngDsl rng{};
+            samplers::pcg::Stream rng{};
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
             const UInt cur_base = c * kVeachMaxVerts;
@@ -604,7 +605,7 @@ private:
           const UInt c = mut_queues.read(chains + tid);
           const auto info = mut_info.read(c);
           BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = rng_state.read(c);
           rng.inc = ((c + 1u) << 1u) | 1u;
           const UInt cur_base = c * kVeachMaxVerts;
@@ -644,7 +645,7 @@ private:
           const UInt c = mut_queues.read(chains * 2u + tid);
           const auto info = mut_info.read(c);
           BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = rng_state.read(c);
           rng.inc = ((c + 1u) << 1u) | 1u;
           const UInt cur_base = c * kVeachMaxVerts;
@@ -684,7 +685,7 @@ private:
           const UInt c = mut_queues.read(chains * 3u + tid);
           const auto info = mut_info.read(c);
           BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = rng_state.read(c);
           rng.inc = ((c + 1u) << 1u) | 1u;
           const UInt cur_base = c * kVeachMaxVerts;
@@ -725,7 +726,7 @@ private:
           const UInt c = mut_queues.read(chains * 4u + tid);
           const auto info = mut_info.read(c);
           BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = rng_state.read(c);
           rng.inc = ((c + 1u) << 1u) | 1u;
           const UInt cur_base = c * kVeachMaxVerts;
@@ -778,7 +779,7 @@ private:
                                cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum));
             };
 
-            PcgRngDsl rng{};
+            samplers::pcg::Stream rng{};
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
             const Bool accepted = rng.next_float() < acc;

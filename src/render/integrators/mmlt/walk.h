@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../samplers/dimensions.h"
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/endpoints.h"
 #include "state.h"
 #include "../transport/bidir/step.h"
@@ -30,7 +32,7 @@ struct Walk {
     UInt rseed = 0u, target_d = 0u, s = 0u, t = 0u, max_cam = max_verts, s1_cur = 0u;
 
     $if(mode == 0u) {
-      rseed = dsl_mlt_boot_seed(batch_seed, boot_off + lane);
+      rseed = mlt_boot_seed(batch_seed, boot_off + lane);
       MltReplayStreamAdapter s0{rseed, 0u, kMMLTStreams, 0u};
       ux = s0.next_float();
       uy = s0.next_float();
@@ -39,7 +41,7 @@ struct Walk {
     $elif(mode == 1u) {
       rseed = chain_seeds.read(lane);
       target_d = chain_depths.read(lane);
-      PcgRngDsl rng{dsl_mix_seed(batch_seed, lane + 0x243f6a88u), lane + 3u};
+      samplers::pcg::Stream rng{samplers::pcg::mix(batch_seed, lane + 0x243f6a88u), lane + 3u};
       Var<MmltChainStateGpu> ch{};
       ch.rng_state = rng.state;
       ch.replay_seed = rseed;
@@ -63,7 +65,7 @@ struct Walk {
     }
     $else {
       auto ch = chains.read(lane);
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       rng.state = ch.rng_state;
       rng.inc = ((lane + 1u) << 1u) | 1u;
       const Bool is_large = rng.next_float() < large_prob;
@@ -134,7 +136,7 @@ struct Walk {
       Float u_l = 0.0f;
       Float2 u_p = make_float2(0.0f), u_d = make_float2(0.0f);
       $if(mode == 0u) {
-        rseed = dsl_mlt_boot_seed(batch_seed, boot_off + lane);
+        rseed = mlt_boot_seed(batch_seed, boot_off + lane);
         MltReplayStreamAdapter s2{rseed, 2u, kMMLTStreams, 0u};
         u_l = s2.next_float();
         u_p = s2.next_float2();
@@ -146,7 +148,7 @@ struct Walk {
         max_l = ch.strat_s;
         rseed = select(ch.replay_seed, chain_seeds.read(lane), mode == 1u);
         $if(max_l > 0u) {
-          PcgRngDsl rng{};
+          samplers::pcg::Stream rng{};
           rng.state = ch.rng_state;
           rng.inc = ((lane + 1u) << 1u) | 1u;
           PssSamplerDsl sampler{pss, lane, num_lanes, ch.current_iter, ch.last_large_iter,
@@ -198,7 +200,7 @@ struct Walk {
     auto ws = walks.read(lane);
     $if(cur_idx < ws.max_verts) {
       const std::uint32_t stream_id = is_cam ? 1u : 2u;
-      PcgRngDsl rng{};
+      samplers::pcg::Stream rng{};
       UInt cur_iter = 0u, last_large = 0u, max_dim = 0u;
       Bool is_large = false;
       $if(write_pss) {

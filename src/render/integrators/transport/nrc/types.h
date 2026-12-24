@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "../bidir/common.h"
 #include "../bidir/light.h"
 #include "../bidir/surface.h"
@@ -276,7 +277,7 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
 
   std::uint32_t state = seed ^ 0x51a7b3c9u;
   auto next_unif = [&]() noexcept -> float {
-    state = host_pcg_hash32(state + 0x9e3779b9u);
+    state = samplers::pcg::hash(state + 0x9e3779b9u);
     return (static_cast<float>(state & 0x00ffffffu) * (1.0f / 16777216.0f)) * 2.0f - 1.0f;
   };
 

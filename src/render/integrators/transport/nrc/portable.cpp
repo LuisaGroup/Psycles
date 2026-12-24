@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "kernels.h"
+#include "../../../samplers/pcg.h"
 #include "film.h"
 #include "hash_grid.h"
 #include "optimizer.h"
@@ -322,7 +323,7 @@ void compile_nrc_network_kernels(
       std::array<Float4, kHiddenDim4> h2;
 
       $if(active) {
-        const UInt idx = pcg_hash32(s ^ (batch_seed * 2654435761u)) % avail;
+        const UInt idx = samplers::pcg::hash(s ^ (batch_seed * 2654435761u)) % avail;
         sample = samples.read(idx);
         nrc_encode_features_reg4(hash_weights, grid, sample.pos, sample.wo, sample.normal,
                                  sample.roughness, sample.diffuse_albedo, sample.specular_albedo,

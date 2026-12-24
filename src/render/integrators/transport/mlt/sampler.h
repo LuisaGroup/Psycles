@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../samplers/dimensions.h"
+#include "../../../samplers/pcg.h"
 
 #include "../bidir/common.h"
 
@@ -24,18 +25,11 @@ LUISA_STRUCT(psycles::render::detail::bidir::PrimarySampleGpu,
 
 namespace psycles::render::detail::bidir {
 
-[[nodiscard]] inline std::uint32_t host_mlt_boot_seed(std::uint32_t base_seed,
-                                                      std::uint32_t idx) noexcept {
-  return host_pcg_hash32(host_pcg_hash32(base_seed + 0x9e3779b9u) ^ (idx * 0xbf58476du + 1u));
-}
-
-[[nodiscard]] inline std::uint32_t host_mlt_chain_seed(std::uint32_t base_seed,
-                                                       std::uint32_t chain_idx) noexcept {
-  return host_pcg_hash32(host_pcg_hash32(base_seed + 0x517cc1b7u) ^ (chain_idx * 0x94d049bbu + 1u));
-}
-
-[[nodiscard]] inline UInt dsl_mlt_boot_seed(UInt base_seed, UInt idx) noexcept {
-  return pcg_hash32(pcg_hash32(base_seed + 0x9e3779b9u) ^ (idx * 0xbf58476du + 1u));
+// Host chain selection and device bootstrap must address the same candidate.
+template<typename Seed, typename Index>
+[[nodiscard]] inline auto mlt_boot_seed(const Seed &seed, const Index &index) noexcept {
+  const auto base = samplers::pcg::hash(seed + 0x9e3779b9u);
+  return samplers::pcg::hash(base ^ (index * 0xbf58476du + 1u));
 }
 
 [[nodiscard]] inline UInt mlt_mmlt_num_strategies(UInt d) noexcept {
@@ -68,7 +62,7 @@ struct PssSamplerDsl {
   Bool large_step{false};
   Bool is_replay{false};
   UInt replay_seed{0u};
-  PcgRngDsl *step_rng{nullptr};
+  samplers::pcg::Stream *step_rng{nullptr};
   Float sigma{0.01f};
 
   [[nodiscard]] UInt slot(UInt dim) const noexcept {
@@ -109,7 +103,7 @@ struct PssSamplerDsl {
   [[nodiscard]] Float get_1d(UInt dim) noexcept {
     Float result = 0.0f;
     $if(is_replay) {
-      const Float u = dsl_hash_float(replay_seed, dim);
+      const Float u = samplers::pcg::sample(replay_seed, dim);
       $if((num_chains > 0u) & (dim < kMaxPSSDims)) {
         Var<PrimarySampleGpu> xi{};
         xi.value = u;
@@ -197,7 +191,7 @@ struct MltWalkStream {
     const UInt dim = next_mlt_dimension(cursor, stream_id, num_streams);
     Float u = 0.0f;
     $if(write_pss) { u = sampler.get_1d(dim); }
-    $else { u = dsl_hash_float(sampler.replay_seed, dim); };
+    $else { u = samplers::pcg::sample(sampler.replay_seed, dim); };
     return u;
   }
 };
@@ -227,7 +221,7 @@ struct MltReplayStreamAdapter {
 
   [[nodiscard]] Float next_float() noexcept {
     const UInt dim = next_mlt_dimension(cursor, stream_id, num_streams);
-    return dsl_hash_float(replay_seed, dim);
+    return samplers::pcg::sample(replay_seed, dim);
   }
 
   [[nodiscard]] Float2 next_float2() noexcept {

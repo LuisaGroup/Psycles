@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../samplers/pcg.h"
 #include "buffers.h"
 #include "kernels.h"
 
@@ -104,7 +105,7 @@ public:
                   double &prof_train_hash_adam_ms) {
     const auto next_step = _train_step + 1u;
     const std::uint32_t batch_seed =
-        host_pcg_hash32(round_seed ^ static_cast<std::uint32_t>(next_step * 0x27d4eb2du));
+        samplers::pcg::hash(round_seed ^ static_cast<std::uint32_t>(next_step * 0x27d4eb2du));
 
     const double ts0 = enable_profile ? stamp() : 0.0;
     if (_use_coop_vec) {

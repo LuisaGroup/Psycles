@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "buffers.h"
 #include "mutations.h"
 
@@ -32,7 +33,7 @@ inline void propose_bidir(
   $if(tid < active_n) {
     const UInt c = mut_queues.read(tid);
     BidirSurfaceContext surf_ctx{scene, params, proj};
-    PcgRngDsl rng{};
+    samplers::pcg::Stream rng{};
     rng.state = rng_state.read(c);
     rng.inc = ((c + 1u) << 1u) | 1u;
     const UInt cur_base = c * kVeachMaxVerts;

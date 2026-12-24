@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
 #include "../transport/bidir/wavefront.h"
@@ -310,8 +311,8 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
       };
 
       const UInt step_seed = gdpt_sss_step_seed(sss_seed, step);
-      const Float ch_u = bidir::dsl_hash_float(step_seed, 0u);
-      const Float dist_u = bidir::dsl_hash_float(step_seed, 1u);
+      const Float ch_u = samplers::pcg::sample(step_seed, 0u);
+      const Float dist_u = samplers::pcg::sample(step_seed, 1u);
       UInt sel_ch = 0u;
       Float3 ch_pdf = make_float3(1.0f / 3.0f);
       detail_sss::sample_sss_channel(mapped.alpha, walk_thr, ch_u, sel_ch, ch_pdf);
@@ -324,18 +325,18 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
       Float bwd_stretch = 1.0f;
 
       $if(!is_first) {
-        const Float strat_u = bidir::dsl_hash_float(step_seed, 2u);
+        const Float strat_u = samplers::pcg::sample(step_seed, 2u);
         const Bool guided = strat_u < guided_fraction;
         Bool guide_bwd = false;
         $if(have_opp) {
           const Float prog = clamp(dot(walk_pos - start_pos, -guide_normal), 0.0f, opp_dist);
           backward_frac = 1.0f / (1.0f + exp(clamp((opp_dist - 2.0f * prog) / guide_len, -40.0f, 40.0f)));
-          const Float dir_u = bidir::dsl_hash_float(step_seed, 3u);
+          const Float dir_u = samplers::pcg::sample(step_seed, 3u);
           guide_bwd = dir_u < backward_frac;
         };
         const Float2 sc_u = make_float2(
-            bidir::dsl_hash_float(step_seed, 4u),
-            bidir::dsl_hash_float(step_seed, 5u));
+            samplers::pcg::sample(step_seed, 4u),
+            samplers::pcg::sample(step_seed, 5u));
         const Float hg_cos = volumes::phase::sample_henyey_greenstein_cosine(
             anisotropy, sc_u.x);
         const Float3 hg_dir = volumes::phase::sample_direction(

@@ -1,4 +1,5 @@
 #include "../../schedule/coro/wavefront_step.h"
+#include "../../samplers/pcg.h"
 #include "program.h"
 #include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
@@ -62,7 +63,7 @@ public:
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const std::uint32_t batch_seed =
-        host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x9e3779b9u + 17u));
+        samplers::pcg::hash(dispatch.parameters.seed ^ (dispatch.sample_first * 0x9e3779b9u + 17u));
 
     // Bootstrap, replay and mutation share the same walk. The following
     // command on the stream observes the completed direct-light work.
@@ -123,8 +124,8 @@ public:
     alias.build(host_weights);
     std::vector<luisa::uint> init_seeds(num_chains, 0u);
     for (std::uint32_t c = 0u; c < num_chains; ++c) {
-      const std::uint32_t bi = alias.sample_host(host_hash_float(batch_seed ^ 0x243f6a88u, c));
-      init_seeds[c] = host_mlt_boot_seed(batch_seed, bi);
+      const std::uint32_t bi = alias.sample_host(samplers::pcg::sample(batch_seed ^ 0x243f6a88u, c));
+      init_seeds[c] = mlt_boot_seed(batch_seed, bi);
     }
 
     // 2. Initialize chains via replay

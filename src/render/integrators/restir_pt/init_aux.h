@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/wavefront.h"
 #include "shift.h"
 #include "../../sensors/raster_layout.h"
@@ -148,7 +149,7 @@ inline void restir_compile_init_aux_kernels(
         gi_fw.write(pix, make_float4(0.0f));
         m_pair.write(pix, make_float2(0.0f));
         prim_fb.write(pix, 0u);
-        const UInt gi_rng = bidir::dsl_mix_seed(seed ^ 0x6a09e667u, pass_id + 13u);
+        const UInt gi_rng = samplers::pcg::mix(seed ^ 0x6a09e667u, pass_id + 13u);
         gi_init_wsum.write(pix, 0.0f);
         gi_init_rng.write(pix, gi_rng);
         rc_meta_valid.write(pix, 0u);
@@ -317,7 +318,7 @@ inline void restir_compile_init_aux_kernels(
           const Float w_nee = p_nee * cur_di.w;
           const Float w_tot = w_nee + p_em;
           const UInt raster = sensors::full_raster_pixel(layout, pix);
-          UInt drng = bidir::dsl_mix_seed(raster ^ (pass_id * 0x9e3779b9u + 97u), 11u);
+          UInt drng = samplers::pcg::mix(raster ^ (pass_id * 0x9e3779b9u + 97u), 11u);
           $if(restir_next_u(drng) * w_tot < p_em) {
             di_fw.write(pix, make_float4(em_fw.xyz(), w_tot / max(p_em, 1.0e-20f)));
             di_geom.write(pix, di_em_geom.read(pix));

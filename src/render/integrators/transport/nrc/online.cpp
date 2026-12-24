@@ -1,4 +1,5 @@
 #include "online.h"
+#include "../../../samplers/pcg.h"
 #include "pass.h"
 #include "training.h"
 
@@ -104,7 +105,7 @@ void OnlineCache::train(Stream &stream, const TrainingInputs &input, std::uint32
   // round may observe the EMA only after both optimizers have been queued.
   const auto schedule = nrc_training_schedule(model.ready(), state.warmup, state.steps);
   schedule.record([&](std::uint32_t round) {
-    const auto seed = host_pcg_hash32(pass_seed ^ (round * 0x517cc1b7u));
+    const auto seed = samplers::pcg::hash(pass_seed ^ (round * 0x517cc1b7u));
     const double begin = profile ? stamp() : 0.;
     auto &records = model.records;
     stream << state.trace(records.train_chains, records.chain_metas,

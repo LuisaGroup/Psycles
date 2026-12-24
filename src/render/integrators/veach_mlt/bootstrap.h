@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../samplers/pcg.h"
 #include "../transport/bidir/connections.h"
 #include "../transport/bidir/walk.h"
 #include "path.h"
@@ -26,7 +27,7 @@ inline void veach_sample_bdpt_path(
     UInt out_base,
     Var<VeachPathHeaderGpu> &out_hdr,
     Float &out_total_w,
-    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
+    samplers::pcg::Stream &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_total_w = 0.0f;
   out_hdr.len = 0u;
   out_hdr.lum = 0.0f;
@@ -158,7 +159,7 @@ inline void veach_bootstrap_sample(
     const Var<BidirCameraParams> &cam, UInt i, UInt batch_seed, UInt max_depth, UInt max_verts,
     PathCoroutineCutPolicy cuts) noexcept {
   BidirSurfaceContext surf_ctx{scene, params, proj};
-  PcgRngDsl rng{dsl_mlt_boot_seed(batch_seed, i), i + 1u};
+  samplers::pcg::Stream rng{mlt_boot_seed(batch_seed, i), i + 1u};
   Var<VeachPathHeaderGpu> hdr{};
   Float total_w = 0.0f;
   veach_sample_bdpt_path(

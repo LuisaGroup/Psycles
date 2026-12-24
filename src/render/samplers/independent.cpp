@@ -1,4 +1,5 @@
 #include <psycles/render/samplers/sampler.h>
+#include "pcg.h"
 
 #include <psycles/render/samplers/address.h>
 
@@ -18,7 +19,7 @@ namespace {
                            Expr<std::uint32_t> rng_hash,
                            Expr<std::uint32_t> dimension,
                            std::uint32_t component) noexcept {
-  UInt v = sample * 747796405u + 2891336453u;
+  UInt v = samplers::pcg::advance(sample);
   v ^= rng_hash * 0x9e3779b1u;
   v = samplers::hash_hp_seeded_uint(
       v, (dimension * 4u + component) ^ 0x85ebca6bu);

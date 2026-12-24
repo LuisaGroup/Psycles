@@ -1,4 +1,5 @@
 #include "../../schedule/coro/wavefront_step.h"
+#include "../../samplers/pcg.h"
 #include "../../schedule/queues/command_batch.h"
 #include "buffers.h"
 #include "../../sensors/raster_layout.h"
@@ -604,7 +605,7 @@ private:
                                       UInt cnt_idx,
                                       UInt di_cap) noexcept {
       const Bool pure_diff_surface = is_rough_diff & is_pure_rough;
-      UInt di_rng = dsl_mix_seed(path_seed ^ 0x3c6ef372u, pass_id + 3u);
+      UInt di_rng = samplers::pcg::mix(path_seed ^ 0x3c6ef372u, pass_id + 3u);
       Float di_wsum = 0.0f;
       Float best_q = 0.0f;
       Float best_unif_pdf_s = 0.0f;
@@ -1222,7 +1223,7 @@ private:
                         const Bool use_multi_nee =
                             (m_gi_cands > 1u) & ((rc_bounce > 0u) | trigger_surf_rc);
                         const UInt n_cands = select(1u, m_gi_cands, use_multi_nee);
-                        UInt nee_rng = dsl_mix_seed(path_seed ^ (depth * 0x9e3779b9u), 71u);
+                        UInt nee_rng = samplers::pcg::mix(path_seed ^ (depth * 0x9e3779b9u), 71u);
                         Float nee_wsum = 0.0f;
                         Float best_q = 0.0f;
                         Float best_unif_pdf_s = 0.0f;
