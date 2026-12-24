@@ -1,6 +1,7 @@
 #include "../schedule/sample_waves.h"
 #include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
+#include "bdpt/walk.h"
 
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
@@ -16,30 +17,7 @@ namespace {
 
 using namespace bidir;
 
-struct BdptWalkStateGpu {
-  luisa::float3 ray_o{};
-  float pdf_fwd{};
-  luisa::float3 ray_d{0.0f, 0.0f, 1.0f};
-  luisa::uint skip_inst{kInvalidId};
-  luisa::float3 beta{};
-  luisa::uint skip_prim{kInvalidId};
-  luisa::uint rng_state{};
-  luisa::uint rng_inc{};
-  luisa::uint prev_is_inf{};
-  luisa::uint pad0{};
-};
-
-} // namespace
-} // namespace psycles::luisa_backend::detail
-
-LUISA_STRUCT(psycles::luisa_backend::detail::BdptWalkStateGpu,
-             ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
-             rng_state, rng_inc, prev_is_inf, pad0){};
-
-namespace psycles::luisa_backend::detail {
-namespace {
-
-using namespace bidir;
+using bdpt::BdptWalkStateGpu;
 
 // Stack-local zero-SVM balance-heuristic MIS weight for CPU megakernel BDPT.
 [[nodiscard]] Float bdpt_mis_weight_local(
@@ -330,7 +308,7 @@ private:
     const ShaderOption opt{.enable_cache = _enable_cache};
 
     {
-      Kernel1D k = [scene, block_sz](
+      Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> cam_verts,
                        BufferUInt cam_counts,
                        BufferVar<BdptWalkStateGpu> walk_states,
@@ -347,55 +325,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
-          const UInt pix = p_off + (lane % p_cnt);
-          const UInt sample_id = sample_first + (lane / p_cnt);
-          const UInt px = pix % cam.window_w;
-          const UInt py = pix / cam.window_w;
-          PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 1u), sample_id + 1u), lane + 1u};
-          const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
-          $if(!cam_ray.valid | (max_v == 0u)) {
-            cam_counts.write(lane, 0u);
-          }
-          $else {
-            Var<BidirVertexGpu> v0{};
-            v0.p = cam_ray.origin;
-            v0.ng = cam.cam_forward;
-            v0.ns = cam.cam_forward;
-            v0.wo = make_float3(0.0f);
-            v0.beta = make_float3(1.0f);
-            v0.pdf_fwd = 1.0f;
-            v0.pdf_rev = 0.0f;
-            v0.spec_eta = 1.0f;
-            v0.inst_id = kInvalidId;
-            v0.prim_id = kInvalidId;
-            v0.light_dist_idx = kInvalidId;
-            v0.packed_type_flags = pack_type_flags(kVertCamera, 0u);
-            cam_verts.write(lane, v0);
-            cam_counts.write(lane, 1u);
-
-            Var<BdptWalkStateGpu> ws{};
-            ws.ray_o = cam_ray.origin;
-            ws.ray_d = cam_ray.dir;
-            ws.beta = make_float3(1.0f);
-            ws.pdf_fwd = cam_ray.pdf_we_dir;
-            ws.skip_inst = kInvalidId;
-            ws.skip_prim = kInvalidId;
-            ws.rng_state = rng.state;
-            ws.rng_inc = rng.inc;
-            walk_states.write(lane, ws);
-
-            $if(max_v > 1u) {
-              const UInt slot = counters.atomic(0u).fetch_add(1u);
-              active_out.write(slot, lane);
-              Var<WfTraceRayGpu> tr{};
-              tr.origin = cam_ray.origin;
-              tr.dir = cam_ray.dir;
-              tr.t_max = kInfDist;
-              tr.skip_inst = kInvalidId;
-              tr.skip_prim = kInvalidId;
-              trace_rays.write(slot, tr);
-            };
-          };
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, walk_states,
+                                params, cam, lane, num_lanes, max_v};
+          path.start_camera(p_off, p_cnt, sample_first, [&](const Var<WfTraceRayGpu> &ray) noexcept {
+            const UInt slot = counters.atomic(0u).fetch_add(1u);
+            active_out.write(slot, lane);
+            trace_rays.write(slot, ray);
+          });
         };
       };
       k.function()->set_name("bdpt_wf_init_cam");
@@ -425,175 +361,13 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          auto ws = walk_states.read(lane);
-          PcgRngDsl rng{};
-          rng.state = ws.rng_state;
-          rng.inc = ws.rng_inc;
-          const Float3 ray_o = ws.ray_o;
-          const Float3 ray_d = ws.ray_d;
-          const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
-          const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, ray_o, ray_d, tri_t);
-          Var<BidirVertexGpu> prev = cam_verts.read((cur_idx - 1u) * num_lanes + lane);
-
-          $if(al_hit.valid) {
-            Var<BidirVertexGpu> vl{};
-            vl.p = al_hit.hit_p;
-            vl.ng = al_hit.ng;
-            vl.ns = al_hit.ng;
-            vl.wo = -ray_d;
-            vl.beta = ws.beta;
-            const Float3 d_prev = vl.p - prev.p;
-            const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-            const Float cos_here = abs(dot(al_hit.ng, -ray_d));
-            vl.pdf_fwd = select(
-                select(0.0f, ws.pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-                select(ws.pdf_fwd * cos_here / d2, ws.pdf_fwd, cam.is_ortho != 0u),
-                cur_idx == 1u);
-            vl.spec_eta = 1.0f;
-            vl.inst_id = kInvalidId;
-            vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
-            vl.light_dist_idx = al_hit.shader_id;
-            vl.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
-            cam_verts.write(cur_idx * num_lanes + lane, vl);
-            cam_counts.write(lane, cur_idx + 1u);
-          }
-          $elif(hit.hit == 0u) {
-            if (light_meta.has_background) {
-              Var<BidirVertexGpu> venv{};
-              venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
-              venv.ng = -ray_d;
-              venv.ns = -ray_d;
-              venv.wo = -ray_d;
-              venv.beta = ws.beta;
-              venv.pdf_fwd = ws.pdf_fwd;
-              venv.spec_eta = 1.0f;
-              venv.inst_id = kInvalidId;
-              venv.prim_id = kInvalidId;
-              venv.light_dist_idx = 0u;
-              venv.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
-              cam_verts.write(cur_idx * num_lanes + lane, venv);
-              cam_counts.write(lane, cur_idx + 1u);
-            }
-          }
-          $else {
-            const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-            const Float3 hit_p = ray_o + ray_d * hit.t;
-            const Float3 wi_to_prev = -ray_d;
-            Var<BidirVertexGpu> v{};
-            v.p = hit_p;
-            v.wo = wi_to_prev;
-            v.beta = ws.beta;
-            v.inst_id = hit.inst;
-            v.prim_id = hit.prim;
-            v.bary = hit.bary;
-            v.light_dist_idx = kInvalidId;
-            v.spec_eta = 1.0f;
-
-            Float3 next_o = make_float3(0.0f);
-            Float3 next_d = make_float3(0.0f);
-            Float3 next_beta = make_float3(0.0f);
-            Float next_pdf = 0.0f;
-            Bool keep_going = false;
-
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            bidir_with_ray_hit_svm(
-                scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
-                    Bool backfacing) noexcept {
-                  const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-                  v.ng = dg.ng;
-                  v.ns = dg.ns;
-                  UInt flags = 0u;
-                  $if(backfacing) { flags |= kFlagBackfacing; };
-                  $if(dg.smooth) { flags |= kFlagSmooth; };
-                  const Float3 em = bidir_shader_emission_radiance(sd);
-                  $if(!is_black(em)) {
-                    flags |= kFlagEmissive | kFlagTwoSidedLight;
-                    v.light_dist_idx = sd.shader;
-                  };
-                  const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
-                  $if(!connectable & is_black(em)) { flags |= kFlagDelta; };
-                  v.packed_type_flags = pack_type_flags(kVertSurface, flags);
-
-                  const Float3 d_prev = v.p - prev.p;
-                  const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-                  const Float cos_here = abs(dot(v.ng, wi_to_prev));
-                  v.pdf_fwd = select(
-                      select(0.0f, ws.pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-                      select(ws.pdf_fwd * cos_here / d2, ws.pdf_fwd, cam.is_ortho != 0u),
-                      cur_idx == 1u);
-
-                  $if(cur_idx + 1u < max_v) {
-                    const auto bs = bidir_bsdf_sample(
-                        surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
-                    $if(bs.valid & (bs.pdf_w > 0.0f)) {
-                      const Float3 cb = ws.beta * bs.weight;
-                      $if(is_finite3(cb) & !is_black(cb)) {
-                        next_d = bs.wo;
-                        next_o = offset_ray_origin_dir(v.p, v.ng, next_d);
-                        next_beta = cb;
-                        next_pdf = bs.pdf_w;
-                        v.spec_eta = bs.eta;
-                        $if(bs.is_delta) {
-                          const UInt df = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
-                          v.packed_type_flags = pack_type_flags(kVertSurface, flags | df);
-                          next_pdf = 0.0f;
-                        }
-                        $else {
-                          $if(cur_idx >= 2u) {
-                            const auto saved_wi = sd.wi;
-                            sd.wi = next_d;
-                            const auto rev_ev = bidir_bsdf_eval(
-                                surf_ctx, sd, pool, wi_to_prev, physical_radiance);
-                            sd.wi = saved_wi;
-                            prev.pdf_rev = bidir_convert_pdf(rev_ev.pdf_w, v, prev);
-                          };
-                        };
-                        keep_going = true;
-                      };
-                    };
-                  };
-                });
-
-            $if(cur_idx >= 2u) {
-              cam_verts.write((cur_idx - 1u) * num_lanes + lane, prev);
-            };
-            cam_verts.write(cur_idx * num_lanes + lane, v);
-            cam_counts.write(lane, cur_idx + 1u);
-
-            $if(keep_going) {
-              Bool alive = true;
-              $if(cur_idx >= 3u) {
-                const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(ws.beta), 1.0e-6f)));
-                $if(rng.next_float() > q) { alive = false; }
-                $else { next_beta /= q; };
-              };
-              $if(alive) {
-                ws.ray_o = next_o;
-                ws.ray_d = next_d;
-                ws.beta = next_beta;
-                ws.pdf_fwd = next_pdf;
-                ws.skip_inst = hit.inst;
-                ws.skip_prim = hit.prim;
-                const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-                active_out.write(slot, lane);
-                Var<WfTraceRayGpu> tr{};
-                tr.origin = next_o;
-                tr.dir = next_d;
-                tr.t_max = kInfDist;
-                tr.skip_inst = hit.inst;
-                tr.skip_prim = hit.prim;
-                out_rays.write(slot, tr);
-              };
-            };
-          };
-          ws.rng_state = rng.state;
-          walk_states.write(lane, ws);
+          const bdpt::Walk path{scene, proj, light_meta, cam_verts, cam_counts, walk_states,
+                                params, cam, lane, num_lanes, max_v};
+          path.step_camera(cur_idx, hit, [&](const Var<WfTraceRayGpu> &ray) noexcept {
+            const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
+            active_out.write(slot, lane);
+            out_rays.write(slot, ray);
+          });
         };
       };
       k.function()->set_name("bdpt_wf_walk_cam");
@@ -601,7 +375,7 @@ private:
     }
 
     {
-      Kernel1D k = [scene, light_meta, block_sz](
+      Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> light_verts,
                        BufferUInt light_counts,
                        BufferVar<BdptWalkStateGpu> walk_states,
@@ -609,7 +383,7 @@ private:
                        BufferVar<WfTraceRayGpu> trace_rays,
                        BufferUInt counters,
                        Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams>,
+                       Var<BidirCameraParams> cam,
                        UInt p_off,
                        UInt p_cnt,
                        UInt sample_first,
@@ -618,68 +392,13 @@ private:
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < num_lanes) {
-          const UInt pix = p_off + (lane % p_cnt);
-          const UInt sample_id = sample_first + (lane / p_cnt);
-          PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x85ebca6bu + 71u), sample_id + 101u), lane + 17u};
-          light_counts.write(lane, 0u);
-          $if((max_v > 0u) & (light_meta.light_dist_count > 0u)) {
-            const Float u_l = rng.next_float();
-            const Float2 u_p = rng.next_float2();
-            const Float2 u_d = rng.next_float2();
-            const auto le = bidir_light_sample_le(scene, light_meta, u_l, u_p, u_d);
-            $if(le.valid & (le.pdf_pos > 0.0f) & (le.pdf_dir > 0.0f)) {
-              const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
-                                         abs(dot(le.ng, le.dir)), le.two_sided);
-              const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
-              const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
-              $if(is_finite3(beta0) & !is_black(beta0)) {
-                UInt flags0 = kFlagEmissive;
-                $if(le.is_delta) { flags0 |= kFlagDelta; };
-                $if(le.is_infinite) { flags0 |= kFlagInfiniteLight; };
-                $if(le.two_sided) { flags0 |= kFlagTwoSidedLight; };
-                Var<BidirVertexGpu> v0{};
-                v0.p = le.origin;
-                v0.ng = le.ng;
-                v0.ns = le.ng;
-                v0.wo = le.dir;
-                v0.beta = beta0;
-                v0.pdf_fwd = select(le.pdf_pos, le.pdf_dir, le.is_infinite);
-                v0.spec_eta = 1.0f;
-                v0.inst_id = kInvalidId;
-                v0.prim_id = le.light_prim;
-                v0.light_dist_idx = le.shader_id;
-                v0.packed_type_flags = pack_type_flags(kVertLight, flags0);
-                light_verts.write(lane, v0);
-                light_counts.write(lane, 1u);
-
-                $if(max_v > 1u) {
-                  const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
-                                              le.origin, le.is_infinite);
-                  Var<BdptWalkStateGpu> ws{};
-                  ws.ray_o = ray_o;
-                  ws.ray_d = le.dir;
-                  ws.beta = beta0;
-                  ws.pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
-                  ws.skip_inst = kInvalidId;
-                  ws.skip_prim = kInvalidId;
-                  ws.prev_is_inf = select(0u, 1u, le.is_infinite);
-                  ws.rng_state = rng.state;
-                  ws.rng_inc = rng.inc;
-                  walk_states.write(lane, ws);
-
-                  const UInt slot = counters.atomic(0u).fetch_add(1u);
-                  active_out.write(slot, lane);
-                  Var<WfTraceRayGpu> tr{};
-                  tr.origin = ray_o;
-                  tr.dir = le.dir;
-                  tr.t_max = kInfDist;
-                  tr.skip_inst = kInvalidId;
-                  tr.skip_prim = kInvalidId;
-                  trace_rays.write(slot, tr);
-                };
-              };
-            };
-          };
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, walk_states,
+                                params, cam, lane, num_lanes, max_v};
+          path.start_light(p_off, p_cnt, sample_first, [&](const Var<WfTraceRayGpu> &ray) noexcept {
+            const UInt slot = counters.atomic(0u).fetch_add(1u);
+            active_out.write(slot, lane);
+            trace_rays.write(slot, ray);
+          });
         };
       };
       k.function()->set_name("bdpt_wf_init_light");
@@ -687,7 +406,7 @@ private:
     }
 
     {
-      Kernel1D k = [scene, proj, block_sz](
+      Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> light_verts,
                        BufferUInt light_counts,
                        BufferVar<BdptWalkStateGpu> walk_states,
@@ -699,7 +418,7 @@ private:
                        UInt in_cnt_off,
                        UInt out_cnt_off,
                        Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams>,
+                       Var<BidirCameraParams> cam,
                        UInt num_lanes,
                        UInt cur_idx,
                        UInt max_v) noexcept {
@@ -709,121 +428,13 @@ private:
         $if(tid < active_n) {
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
-          $if(hit.hit != 0u) {
-            auto ws = walk_states.read(lane);
-            PcgRngDsl rng{};
-            rng.state = ws.rng_state;
-            rng.inc = ws.rng_inc;
-            const auto ray = make_ray(ws.ray_o, ws.ray_d, 0.0f, kInfDist);
-            const Float3 hit_p = ws.ray_o + ws.ray_d * hit.t;
-            const Float3 wi_to_prev = -ws.ray_d;
-            Var<BidirVertexGpu> prev = light_verts.read((cur_idx - 1u) * num_lanes + lane);
-            Var<BidirVertexGpu> v{};
-            v.p = hit_p;
-            v.wo = wi_to_prev;
-            v.beta = ws.beta;
-            v.inst_id = hit.inst;
-            v.prim_id = hit.prim;
-            v.bary = hit.bary;
-            v.light_dist_idx = kInvalidId;
-            v.spec_eta = 1.0f;
-
-            Float3 next_o = make_float3(0.0f);
-            Float3 next_d = make_float3(0.0f);
-            Float3 next_beta = make_float3(0.0f);
-            Float next_pdf = 0.0f;
-            Bool keep_going = false;
-
-            BidirSurfaceContext surf_ctx{scene, params, proj};
-            bidir_with_ray_hit_svm(
-                scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
-                    Bool backfacing) noexcept {
-                  const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-                  v.ng = dg.ng;
-                  v.ns = dg.ns;
-                  UInt flags = 0u;
-                  $if(backfacing) { flags |= kFlagBackfacing; };
-                  $if(dg.smooth) { flags |= kFlagSmooth; };
-                  const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
-                  $if(!connectable) { flags |= kFlagDelta; };
-                  v.packed_type_flags = pack_type_flags(kVertSurface, flags);
-
-                  const Float3 d_prev = v.p - prev.p;
-                  const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-                  const Float cos_here = abs(dot(v.ng, wi_to_prev));
-                  v.pdf_fwd = select(
-                      select(0.0f, ws.pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-                      select(ws.pdf_fwd * cos_here / d2, ws.pdf_fwd * cos_here, ws.prev_is_inf != 0u),
-                      cur_idx == 1u);
-
-                  $if(cur_idx + 1u < max_v) {
-                    const auto bs = bidir_bsdf_sample(
-                        surf_ctx, sd, pool, rng.next_float3(), adjoint_importance);
-                    $if(bs.valid & (bs.pdf_w > 0.0f)) {
-                      const Float3 cb = ws.beta * bs.weight;
-                      $if(is_finite3(cb) & !is_black(cb)) {
-                        next_d = bs.wo;
-                        next_o = offset_ray_origin_dir(v.p, v.ng, next_d);
-                        next_beta = cb;
-                        next_pdf = bs.pdf_w;
-                        v.spec_eta = bs.eta;
-                        $if(bs.is_delta) {
-                          const UInt df = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
-                          v.packed_type_flags = pack_type_flags(kVertSurface, flags | df);
-                          next_pdf = 0.0f;
-                        }
-                        $else {
-                          const auto saved_wi = sd.wi;
-                          sd.wi = next_d;
-                          const auto rev_ev = bidir_bsdf_eval(
-                              surf_ctx, sd, pool, wi_to_prev, adjoint_importance);
-                          sd.wi = saved_wi;
-                          prev.pdf_rev = bidir_convert_pdf(rev_ev.pdf_w, v, prev);
-                        };
-                        keep_going = true;
-                      };
-                    };
-                  };
-                });
-
-            light_verts.write((cur_idx - 1u) * num_lanes + lane, prev);
-            light_verts.write(cur_idx * num_lanes + lane, v);
-            light_counts.write(lane, cur_idx + 1u);
-
-            $if(keep_going) {
-              Bool alive = true;
-              $if(cur_idx >= 3u) {
-                const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(ws.beta), 1.0e-6f)));
-                $if(rng.next_float() > q) { alive = false; }
-                $else { next_beta /= q; };
-              };
-              $if(alive) {
-                ws.ray_o = next_o;
-                ws.ray_d = next_d;
-                ws.beta = next_beta;
-                ws.pdf_fwd = next_pdf;
-                ws.skip_inst = hit.inst;
-                ws.skip_prim = hit.prim;
-                ws.prev_is_inf = 0u;
-                const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
-                active_out.write(slot, lane);
-                Var<WfTraceRayGpu> tr{};
-                tr.origin = next_o;
-                tr.dir = next_d;
-                tr.t_max = kInfDist;
-                tr.skip_inst = hit.inst;
-                tr.skip_prim = hit.prim;
-                out_rays.write(slot, tr);
-              };
-            };
-            ws.rng_state = rng.state;
-            walk_states.write(lane, ws);
-          };
+          const bdpt::Walk path{scene, proj, light_meta, light_verts, light_counts, walk_states,
+                                params, cam, lane, num_lanes, max_v};
+          path.step_light(cur_idx, hit, [&](const Var<WfTraceRayGpu> &ray) noexcept {
+            const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
+            active_out.write(slot, lane);
+            out_rays.write(slot, ray);
+          });
         };
       };
       k.function()->set_name("bdpt_wf_walk_light");
