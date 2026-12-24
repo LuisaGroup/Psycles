@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../transport/bidir_wavefront.h"
-#include "restir_pt_shift.h"
+#include "../../transport/bidir_wavefront.h"
+#include "shift.h"
 
-#include "../shaders/context/emission.h"
+#include "../../shaders/context/emission.h"
 
 #include <psycles/render/sensors/filter_sampling.h>
 

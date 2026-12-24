@@ -1,13 +1,13 @@
 #include <psycles/render/integrators/integrator.h>
 
-#include "../schedule/builder.h"
-#include "../transport/caustics/manifold.h"
-#include "../schedule/coro/coro_transitions.h"
-#include "../transport/direct/task.h"
-#include "../transport/direct/trace.h"
-#include "../schedule/transitions.h"
-#include "../shaders/context/surface.h"
-#include "../transport/primary_closest.h"
+#include "../../schedule/builder.h"
+#include "../../transport/caustics/manifold.h"
+#include "../../schedule/coro/coro_transitions.h"
+#include "../../transport/direct/task.h"
+#include "../../transport/direct/trace.h"
+#include "../../schedule/transitions.h"
+#include "../../shaders/context/surface.h"
+#include "../../transport/primary_closest.h"
 
 #include <psycles/render/lights/distribution.h>
 

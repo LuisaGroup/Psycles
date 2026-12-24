@@ -2,9 +2,9 @@
 
 #include "batch.h"
 #include "sampler.h"
-#include "../../schedule/memory/buffer_plan.h"
-#include "../../schedule/queues/subpath.h"
-#include "../../transport/bidir_wavefront.h"
+#include "../../../schedule/memory/buffer_plan.h"
+#include "../../../schedule/queues/subpath.h"
+#include "../../../transport/bidir_wavefront.h"
 
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/memory/render_memory.h>

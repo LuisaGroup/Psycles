@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../transport/bidir_wavefront.h"
-#include "restir_pt_shift.h"
+#include "../../transport/bidir_wavefront.h"
+#include "shift.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {
 

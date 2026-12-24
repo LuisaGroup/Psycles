@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../mlt/buffers.h"
+#include "../shared/mlt/buffers.h"
 
 namespace psycles::luisa_backend::detail::pssmlt {
 

@@ -1,7 +1,7 @@
-#include "../schedule/coro/wavefront_step.h"
-#include "pssmlt/program.h"
-#include "../schedule/builder.h"
-#include "../schedule/executor.h"
+#include "../../schedule/coro/wavefront_step.h"
+#include "program.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/executor.h"
 
 #include <psycles/render/integrators/integrator.h>
 

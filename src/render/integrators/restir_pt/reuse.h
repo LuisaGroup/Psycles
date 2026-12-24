@@ -1,6 +1,6 @@
 #pragma once
 
-#include "restir_pt_shift.h"
+#include "shift.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {
 

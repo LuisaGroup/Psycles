@@ -1,9 +1,9 @@
-#include "veach_mlt/program.h"
-#include "veach_mlt/mutations.h"
+#include "program.h"
+#include "mutations.h"
 
-#include "../schedule/builder.h"
-#include "../schedule/executor.h"
-#include "../schedule/host_profiler_hook.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/executor.h"
+#include "../../schedule/host_profiler_hook.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>

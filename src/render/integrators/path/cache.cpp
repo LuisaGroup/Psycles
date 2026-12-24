@@ -1,11 +1,11 @@
-#include "path_cache.h"
+#include "cache.h"
 
-#include "../schedule/executor.h"
-#include "../schedule/stage_plan.h"
-#include "../schedule/memory/buffer_plan.h"
-#include "../transport/nrc/budget.h"
-#include "../transport/nrc/online.h"
-#include "../transport/nrc/surface.h"
+#include "../../schedule/executor.h"
+#include "../../schedule/stage_plan.h"
+#include "../../schedule/memory/buffer_plan.h"
+#include "../../transport/nrc/budget.h"
+#include "../../transport/nrc/online.h"
+#include "../../transport/nrc/surface.h"
 
 #include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/core/logging.h>

@@ -150,6 +150,20 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertEqual({relative(p).split("/")[1] for p in self.files if
                           p.is_relative_to(SOURCE / "render")}, RENDER_OWNERS)
 
+    def test_integrator_families(self):
+        root = SOURCE / "render/integrators"
+        for path in sources(root):
+            family, *parts = path.relative_to(root).parts
+            if not parts:
+                self.assertIn(family, {"registry.cpp", "registry.h"})
+                continue
+            if family != "shared":
+                self.assertTrue((root / family / "plugin.cpp").is_file(), path)
+            for dep in self.graph[path]:
+                if dep.is_relative_to(root) and dep.parent != root:
+                    self.assertIn(dep.relative_to(root).parts[0], {family, "shared"},
+                                  f"{relative(path)} -> {relative(dep)}")
+
     def test_header_sets(self):
         # CMake's standalone compile target must cover every public header
         # exactly once. A host header must work with the renderer disabled.

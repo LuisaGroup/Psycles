@@ -1,8 +1,8 @@
 #include <psycles/render/integrators/integrator.h>
 
-#include "path_cache.h"
-#include "../schedule/builder.h"
-#include "../schedule/scheduler_tiling.h"
+#include "cache.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/scheduler_tiling.h"
 
 #include <utility>
 

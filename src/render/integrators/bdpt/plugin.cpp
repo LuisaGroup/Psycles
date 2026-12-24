@@ -1,12 +1,12 @@
-#include "../schedule/sample_waves.h"
-#include "../schedule/coro/wavefront_step.h"
-#include "../transport/bidir_wavefront_connect.h"
-#include "bdpt/program.h"
-#include "bdpt/buffers.h"
+#include "../../schedule/sample_waves.h"
+#include "../../schedule/coro/wavefront_step.h"
+#include "../../transport/bidir_wavefront_connect.h"
+#include "program.h"
+#include "buffers.h"
 
-#include "../schedule/builder.h"
-#include "../schedule/executor.h"
-#include "../schedule/host_profiler_hook.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/executor.h"
+#include "../../schedule/host_profiler_hook.h"
 
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/integrators/integrator.h>

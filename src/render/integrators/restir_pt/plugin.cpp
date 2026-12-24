@@ -1,12 +1,12 @@
-#include "../schedule/coro/wavefront_step.h"
-#include "restir_pt_init_aux.h"
-#include "restir_pt_replay.h"
-#include "restir_pt_reuse.h"
+#include "../../schedule/coro/wavefront_step.h"
+#include "init_aux.h"
+#include "replay.h"
+#include "reuse.h"
 
-#include "../schedule/builder.h"
-#include "../schedule/executor.h"
-#include "../schedule/host_profiler_hook.h"
-#include "../lights/light_tree.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/executor.h"
+#include "../../schedule/host_profiler_hook.h"
+#include "../../lights/light_tree.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/types.h>

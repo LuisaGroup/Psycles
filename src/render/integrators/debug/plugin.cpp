@@ -1,12 +1,12 @@
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/transport/dimensions.h>
 
-#include "../schedule/builder.h"
-#include "../schedule/coro/coro_transitions.h"
-#include "../transport/scene_traversal.h"
-#include "../schedule/transitions.h"
-#include "../shaders/context/surface.h"
-#include "../transport/primary_closest.h"
+#include "../../schedule/builder.h"
+#include "../../schedule/coro/coro_transitions.h"
+#include "../../transport/scene_traversal.h"
+#include "../../schedule/transitions.h"
+#include "../../shaders/context/surface.h"
+#include "../../transport/primary_closest.h"
 
 #include <psycles/render/math/directions.h>
 #include <psycles/render/samplers/address.h>

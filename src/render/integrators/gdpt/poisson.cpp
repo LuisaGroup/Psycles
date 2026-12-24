@@ -1,4 +1,4 @@
-#include "gdpt_poisson.h"
+#include "poisson.h"
 
 #include <algorithm>
 #include <cmath>

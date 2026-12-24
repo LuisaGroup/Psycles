@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../transport/bidir_light.h"
-#include "../transport/bidir_surface.h"
-#include "../transport/surface/partitioned_bsdf.h"
-#include "restir_pt_types.h"
+#include "../../transport/bidir_light.h"
+#include "../../transport/bidir_surface.h"
+#include "../../transport/surface/partitioned_bsdf.h"
+#include "types.h"
 
-#include "../world/geometry/curve_ribbon_component.h"
+#include "../../world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {
 

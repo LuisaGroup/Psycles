@@ -1,7 +1,7 @@
 #pragma once
 
 #include "path.h"
-#include "../mlt/sampler.h"
+#include "../shared/mlt/sampler.h"
 #include "buffers.h"
 #include "../../schedule/coro/subpath_walk.h"
 

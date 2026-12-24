@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gdpt_types.h"
+#include "types.h"
 
 #include <psycles/scene/render.h>
 

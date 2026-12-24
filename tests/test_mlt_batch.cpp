@@ -1,4 +1,4 @@
-#include "../src/render/integrators/mlt/batch.h"
+#include "../src/render/integrators/shared/mlt/batch.h"
 
 #include <cstdint>
 #include <iostream>

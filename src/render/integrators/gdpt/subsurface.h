@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../transport/bidir_light.h"
-#include "../transport/bidir_surface.h"
-#include "../transport/bidir_wavefront.h"
-#include "gdpt_types.h"
+#include "../../transport/bidir_light.h"
+#include "../../transport/bidir_surface.h"
+#include "../../transport/bidir_wavefront.h"
+#include "types.h"
 
-#include "../transport/surface/subsurface_intersection.h"
-#include "../shaders/context/shadow.h"
-#include "../transport/surface/subsurface_random_walk_component.h"
+#include "../../transport/surface/subsurface_intersection.h"
+#include "../../shaders/context/shadow.h"
+#include "../../transport/surface/subsurface_random_walk_component.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
