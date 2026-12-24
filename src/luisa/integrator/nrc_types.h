@@ -39,9 +39,50 @@ inline constexpr std::uint32_t kAuxDim = 24u;
 inline constexpr std::uint32_t kInputDim = kHashOutDim + kAuxDim;       // 48
 inline constexpr std::uint32_t kHiddenDim = 64u;
 inline constexpr std::uint32_t kOutputDim = 3u;
+inline constexpr std::uint32_t kInputDim4 = kInputDim / 4u;           // 12
+inline constexpr std::uint32_t kHiddenDim4 = kHiddenDim / 4u;         // 16
 
 inline constexpr float kHashMinRes = 16.0f;
 inline constexpr float kHashMaxRes = 2048.0f;
+
+// Split-K factor for parallel MLP weight gradient reduction (saturates all GPU SMs).
+inline constexpr std::uint32_t kMlpGradSplitK = 16u;
+
+// Cooperative Vector (VK_NV_cooperative_vector FP16 Tensor Core) padded output & layout.
+// Output layer is padded from 3 to 16 (multiple of 16 required by hardware Tensor Core ops);
+// channels 3..15 remain identically zero.
+inline constexpr std::uint32_t kOutputDimPad = 16u;
+inline constexpr float kCoopLossScale = 64.0f;
+inline constexpr float kCoopInvLossScale = 1.0f / kCoopLossScale;
+
+// Byte offsets inside packed FP16 forward weight+bias ByteBuffers (all 32-byte aligned).
+inline constexpr std::uint32_t kCoopF16OffW0 = 0u;
+inline constexpr std::uint32_t kCoopF16OffB0 = kCoopF16OffW0 + kHiddenDim * kInputDim * 2u;    // 6144
+inline constexpr std::uint32_t kCoopF16OffW1 = kCoopF16OffB0 + kHiddenDim * 2u;                // 6272
+inline constexpr std::uint32_t kCoopF16OffB1 = kCoopF16OffW1 + kHiddenDim * kHiddenDim * 2u;   // 14464
+inline constexpr std::uint32_t kCoopF16OffW2 = kCoopF16OffB1 + kHiddenDim * 2u;                // 14592
+inline constexpr std::uint32_t kCoopF16OffB2 = kCoopF16OffW2 + kHiddenDim * kHiddenDim * 2u;   // 22784
+inline constexpr std::uint32_t kCoopF16OffW3 = kCoopF16OffB2 + kHiddenDim * 2u;                // 22912
+inline constexpr std::uint32_t kCoopF16OffB3 = kCoopF16OffW3 + kOutputDimPad * kHiddenDim * 2u;// 24960
+inline constexpr std::uint32_t kCoopF16TotalBytes = kCoopF16OffB3 + kOutputDimPad * 2u;        // 24992
+
+// Byte offsets inside pre-transposed FP16 backward weight ByteBuffer (all 256-byte aligned).
+inline constexpr std::uint32_t kCoopF16TOffW0 = 0u;
+inline constexpr std::uint32_t kCoopF16TOffW1 = kCoopF16TOffW0 + kInputDim * kHiddenDim * 2u;     // 6144
+inline constexpr std::uint32_t kCoopF16TOffW2 = kCoopF16TOffW1 + kHiddenDim * kHiddenDim * 2u;    // 14336
+inline constexpr std::uint32_t kCoopF16TOffW3 = kCoopF16TOffW2 + kHiddenDim * kHiddenDim * 2u;    // 22528
+inline constexpr std::uint32_t kCoopF16TTotalBytes = kCoopF16TOffW3 + kHiddenDim * kOutputDimPad * 2u; // 24576
+
+// Byte offsets inside FP32 gradient accumulator ByteBuffer (all 64-byte aligned).
+inline constexpr std::uint32_t kCoopGradOffW0 = 0u;
+inline constexpr std::uint32_t kCoopGradOffB0 = kCoopGradOffW0 + kHiddenDim * kInputDim * 4u;     // 12288
+inline constexpr std::uint32_t kCoopGradOffW1 = kCoopGradOffB0 + kHiddenDim * 4u;                 // 12544
+inline constexpr std::uint32_t kCoopGradOffB1 = kCoopGradOffW1 + kHiddenDim * kHiddenDim * 4u;    // 28928
+inline constexpr std::uint32_t kCoopGradOffW2 = kCoopGradOffB1 + kHiddenDim * 4u;                 // 29184
+inline constexpr std::uint32_t kCoopGradOffB2 = kCoopGradOffW2 + kHiddenDim * kHiddenDim * 4u;    // 45568
+inline constexpr std::uint32_t kCoopGradOffW3 = kCoopGradOffB2 + kHiddenDim * 4u;                 // 45824
+inline constexpr std::uint32_t kCoopGradOffB3 = kCoopGradOffW3 + kOutputDimPad * kHiddenDim * 4u; // 49920
+inline constexpr std::uint32_t kCoopGradTotalBytes = kCoopGradOffB3 + kOutputDimPad * 4u;         // 49984
 
 // Exact flat offsets inside the MLP parameter buffer (row-major W[out * in_dim + in]).
 inline constexpr std::uint32_t kW0Size = kHiddenDim * kInputDim;  // 3072
@@ -85,20 +126,24 @@ struct NrcGridParamsGpu {
   luisa::uint hash_table_mask{32767u};
 };
 
-// Render-path cache query record (one slot per pixel).
+// Compact 48-byte render-path cache query record (halves DRAM/L2 traffic vs 96B unpacked).
+// Layout:
+//   p_r   : (pos.x, pos.y, pos.z, roughness)
+//   wo_n  : packed half2 octahedral (wo) + packed half2 octahedral (normal) + packed half2 (rho_d.xy) + packed half2 (rho_d.z, rho_s.x)
+//   thp_s : (throughput.x, throughput.y, throughput.z, packed half2(rho_s.y, rho_s.z) | valid in sign/separate bit)
+// Actually keep exact valid flag cleanly in 48 bytes using uint4 + two float4s:
+//   p_r   (16B): float4(pos.xyz, roughness)
+//   pack  (16B): uint4(pack_h2(oct_wo), pack_h2(oct_n), pack_h2(rho_d.xy), pack_h2(rho_d.z, valid ? 1 : -1))
+//   thp_s (16B): float4(throughput.xyz, 0) -- wait: we also need rho_s.xyz (3 halfs = 6 bytes).
+// Pack into 64 bytes? Even better: pack rho_d + rho_s + oct_wo + oct_n + roughness + valid into 2x uint4 (32B) + float4(pos, thp_scale)...
+// Keep full FP32 pos (12B) + full FP32 throughput (12B) + 24B packed halfs = EXACTLY 48 BYTES:
+//   p_wo  (16B): float4(pos.x, pos.y, pos.z, as<float>(pack_h2(oct_wo)))
+//   thp_n (16B): float4(thp.x, thp.y, thp.z, as<float>(pack_h2(oct_n)))
+//   mat   (16B): uint4(pack_h2(rho_d.xy), pack_h2(rho_d.z, roughness), pack_h2(rho_s.xy), pack_h2(rho_s.z, valid_f))
 struct NrcQueryRecordGpu {
-  luisa::float3 pos{};
-  float roughness{1.0f};
-  luisa::float3 wo{};
-  luisa::uint valid{0u};
-  luisa::float3 normal{};
-  float pad0{0.0f};
-  luisa::float3 diffuse_albedo{};
-  float pad1{0.0f};
-  luisa::float3 specular_albedo{};
-  float pad2{0.0f};
-  luisa::float3 throughput{};
-  float pad3{0.0f};
+  luisa::float4 p_wo{};
+  luisa::float4 thp_n{};
+  luisa::uint4 mat{};
 };
 
 // Per-vertex record stored along a training path for backward suffix accumulation.
@@ -170,9 +215,7 @@ LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcGridParamsGpu,
              bbox_min, hash_table_size, inv_bbox_extent, hash_table_mask){};
 
 LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcQueryRecordGpu,
-             pos, roughness, wo, valid, normal, pad0,
-             diffuse_albedo, pad1, specular_albedo, pad2,
-             throughput, pad3){};
+             p_wo, thp_n, mat){};
 
 LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcTrainVertexGpu,
              pos, roughness, wo, valid, normal, pad0,
@@ -350,6 +393,86 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
   out.roughness = select(0.0f, clamp(rough_num / max(rough_den, 1.0e-6f), 0.0f, 1.0f), rough_den > 0.0f);
   out.is_delta_only = !has_rough_lobe;
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Compact 48-Byte Query Packing Helpers (Octahedral Unit Vectors + Half2)
+// ---------------------------------------------------------------------------
+
+[[nodiscard]] inline Float2 nrc_oct_encode(Float3 n) noexcept {
+  const Float inv_l1 = 1.0f / max(abs(n.x) + abs(n.y) + abs(n.z), 1.0e-8f);
+  Float2 p = n.xy() * inv_l1;
+  $if(n.z < 0.0f) {
+    const Float2 s = make_float2(select(-1.0f, 1.0f, p.x >= 0.0f),
+                                 select(-1.0f, 1.0f, p.y >= 0.0f));
+    p = (make_float2(1.0f) - abs(p.yx())) * s;
+  };
+  return p;
+}
+
+[[nodiscard]] inline Float3 nrc_oct_decode(Float2 e) noexcept {
+  Float3 v = make_float3(e.x, e.y, 1.0f - abs(e.x) - abs(e.y));
+  $if(v.z < 0.0f) {
+    const Float2 s = make_float2(select(-1.0f, 1.0f, v.x >= 0.0f),
+                                 select(-1.0f, 1.0f, v.y >= 0.0f));
+    const Float2 f = (make_float2(1.0f) - abs(v.yx())) * s;
+    v = make_float3(f.x, f.y, v.z);
+  };
+  return normalize(v);
+}
+
+[[nodiscard]] inline UInt nrc_pack_h2(Float a, Float b) noexcept {
+  return as<luisa::uint>(make_half2(cast<luisa::half>(a), cast<luisa::half>(b)));
+}
+
+[[nodiscard]] inline Float2 nrc_unpack_h2(UInt packed) noexcept {
+  const auto h = as<luisa::half2>(packed);
+  return make_float2(cast<float>(h.x), cast<float>(h.y));
+}
+
+[[nodiscard]] inline Var<NrcQueryRecordGpu> nrc_make_empty_query() noexcept {
+  Var<NrcQueryRecordGpu> q{};
+  q.p_wo = make_float4(0.0f);
+  q.thp_n = make_float4(0.0f);
+  q.mat = make_uint4(0u);
+  return q;
+}
+
+[[nodiscard]] inline Var<NrcQueryRecordGpu> nrc_pack_query(
+    Float3 pos, Float3 wo, Float3 normal, Float roughness,
+    Float3 diff_alb, Float3 spec_alb, Float3 throughput) noexcept {
+  Var<NrcQueryRecordGpu> q{};
+  const Float2 o_wo = nrc_oct_encode(wo);
+  const Float2 o_n = nrc_oct_encode(normal);
+  q.p_wo = make_float4(pos, as<float>(nrc_pack_h2(o_wo.x, o_wo.y)));
+  q.thp_n = make_float4(throughput, as<float>(nrc_pack_h2(o_n.x, o_n.y)));
+  q.mat = make_uint4(
+      nrc_pack_h2(diff_alb.x, diff_alb.y),
+      nrc_pack_h2(diff_alb.z, roughness),
+      nrc_pack_h2(spec_alb.x, spec_alb.y),
+      nrc_pack_h2(spec_alb.z, 1.0f)); // 1.0f = valid query
+  return q;
+}
+
+[[nodiscard]] inline Bool nrc_query_is_valid(const Var<NrcQueryRecordGpu> &q) noexcept {
+  return q.mat.w != 0u;
+}
+
+inline void nrc_unpack_query(
+    const Var<NrcQueryRecordGpu> &q,
+    Float3 &pos, Float3 &wo, Float3 &normal, Float &roughness,
+    Float3 &diff_alb, Float3 &spec_alb, Float3 &throughput) noexcept {
+  pos = q.p_wo.xyz();
+  wo = nrc_oct_decode(nrc_unpack_h2(as<luisa::uint>(q.p_wo.w)));
+  throughput = q.thp_n.xyz();
+  normal = nrc_oct_decode(nrc_unpack_h2(as<luisa::uint>(q.thp_n.w)));
+  const Float2 d_xy = nrc_unpack_h2(q.mat.x);
+  const Float2 d_zr = nrc_unpack_h2(q.mat.y);
+  const Float2 s_xy = nrc_unpack_h2(q.mat.z);
+  const Float2 s_zv = nrc_unpack_h2(q.mat.w);
+  diff_alb = make_float3(d_xy.x, d_xy.y, d_zr.x);
+  roughness = d_zr.y;
+  spec_alb = make_float3(s_xy.x, s_xy.y, s_zv.x);
 }
 
 } // namespace psycles::luisa_backend::detail::nrc

@@ -8,6 +8,10 @@
 
 namespace psycles::luisa_backend::detail::nrc {
 
+// Padded per-slice stride (multiple of 128) for warp-aligned Split-K MLP gradient reduction.
+inline constexpr std::uint32_t kMlpParamStride =
+    ((kMlpParamCount + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
+
 // ---------------------------------------------------------------------------
 // Multi-Resolution Hash Grid Encoding + Auxiliary Shading Features (48-D)
 // ---------------------------------------------------------------------------
@@ -21,28 +25,102 @@ compute_hash_level_resolutions() noexcept {
                             static_cast<double>(kHashLevels - 1u));
   for (std::uint32_t l = 0u; l < kHashLevels; ++l) {
     res[l] = std::max<std::uint32_t>(
-        2u, static_cast<std::uint32_t>(std::floor(static_cast<double>(kHashMinRes) * std::pow(b, static_cast<double>(l)))));
+        2u, static_cast<std::uint32_t>(std::floor(
+                static_cast<double>(kHashMinRes) * std::pow(b, static_cast<double>(l)))));
   }
   return res;
 }
 
-// Instant-NGP spatial hash function (Muller et al. 2022, Eq. 1).
-// Uses collision-free dense indexing when (res + 1)^3 <= hash_table_size.
-[[nodiscard]] inline UInt nrc_hash_grid_index(
-    UInt gx, UInt gy, UInt gz,
-    UInt res_p1,
-    UInt table_size,
-    UInt table_mask) noexcept {
-  // Check (res + 1)^3 <= table_size safely in 32-bit unsigned arithmetic.
-  const Bool is_dense = (res_p1 <= 64u) & (res_p1 * res_p1 * res_p1 <= table_size);
-  const UInt dense_idx = gx + res_p1 * (gy + res_p1 * gz);
-  const UInt hashed_idx = (gx ^ (gy * 2654435761u) ^ (gz * 805459861u)) & table_mask;
-  return select(hashed_idx, dense_idx, is_dense);
+// Load a 2-channel feature vector from either Buffer<float2> (train) or Buffer<half2> (EMA infer).
+template<typename HashElem>
+[[nodiscard]] inline Float2 nrc_read_hash_entry(
+    const BufferVar<HashElem> &hash_table, UInt entry_idx) noexcept {
+  if constexpr (std::is_same_v<HashElem, luisa::half2>) {
+    const auto h = hash_table.read(entry_idx);
+    return make_float2(cast<float>(h.x), cast<float>(h.y));
+  } else {
+    return hash_table.read(entry_idx);
+  }
 }
 
-// Encode world-space shading query into a 48-D feature vector in registers.
-inline void nrc_encode_features(
-    const BufferVar<float> &hash_weights,
+// Factored 8-corner trilinear lookup into a single HashGrid level (zero loop/select overhead).
+template<typename HashElem>
+[[nodiscard]] inline Float2 nrc_sample_hash_level(
+    const BufferVar<HashElem> &hash_table,
+    Float3 p_norm,
+    std::uint32_t level_idx,
+    std::uint32_t res_u,
+    UInt table_size,
+    UInt table_mask) noexcept {
+  const float res_f = static_cast<float>(res_u);
+  const std::uint32_t res_p1_u = res_u + 1u;
+  const UInt level_base = level_idx * table_size;
+
+  const Float3 scaled = p_norm * res_f;
+  const Float3 fl = floor(scaled);
+  const UInt x0 = cast<std::uint32_t>(fl.x);
+  const UInt y0 = cast<std::uint32_t>(fl.y);
+  const UInt z0 = cast<std::uint32_t>(fl.z);
+  const UInt x1 = x0 + 1u;
+  const UInt y1 = y0 + 1u;
+  const UInt z1 = z0 + 1u;
+  const Float3 f = scaled - fl;
+
+  // Coarse levels with (res + 1)^3 <= table_size use collision-free dense indexing.
+  const Bool is_dense =
+      (res_p1_u <= 64u) ? (UInt{res_p1_u * res_p1_u * res_p1_u} <= table_size) : Bool{false};
+
+  Float2 v000, v100, v010, v110, v001, v101, v011, v111;
+  $if(is_dense) {
+    const UInt dy0 = y0 * res_p1_u;
+    const UInt dy1 = y1 * res_p1_u;
+    const UInt dz0 = z0 * (res_p1_u * res_p1_u);
+    const UInt dz1 = z1 * (res_p1_u * res_p1_u);
+    const UInt b00 = level_base + dy0 + dz0;
+    const UInt b10 = level_base + dy1 + dz0;
+    const UInt b01 = level_base + dy0 + dz1;
+    const UInt b11 = level_base + dy1 + dz1;
+    v000 = nrc_read_hash_entry(hash_table, b00 + x0);
+    v100 = nrc_read_hash_entry(hash_table, b00 + x1);
+    v010 = nrc_read_hash_entry(hash_table, b10 + x0);
+    v110 = nrc_read_hash_entry(hash_table, b10 + x1);
+    v001 = nrc_read_hash_entry(hash_table, b01 + x0);
+    v101 = nrc_read_hash_entry(hash_table, b01 + x1);
+    v011 = nrc_read_hash_entry(hash_table, b11 + x0);
+    v111 = nrc_read_hash_entry(hash_table, b11 + x1);
+  }
+  $else {
+    const UInt hy0 = y0 * 2654435761u;
+    const UInt hy1 = y1 * 2654435761u;
+    const UInt hz0 = z0 * 805459861u;
+    const UInt hz1 = z1 * 805459861u;
+    const UInt yz00 = hy0 ^ hz0;
+    const UInt yz10 = hy1 ^ hz0;
+    const UInt yz01 = hy0 ^ hz1;
+    const UInt yz11 = hy1 ^ hz1;
+    v000 = nrc_read_hash_entry(hash_table, level_base + ((x0 ^ yz00) & table_mask));
+    v100 = nrc_read_hash_entry(hash_table, level_base + ((x1 ^ yz00) & table_mask));
+    v010 = nrc_read_hash_entry(hash_table, level_base + ((x0 ^ yz10) & table_mask));
+    v110 = nrc_read_hash_entry(hash_table, level_base + ((x1 ^ yz10) & table_mask));
+    v001 = nrc_read_hash_entry(hash_table, level_base + ((x0 ^ yz01) & table_mask));
+    v101 = nrc_read_hash_entry(hash_table, level_base + ((x1 ^ yz01) & table_mask));
+    v011 = nrc_read_hash_entry(hash_table, level_base + ((x0 ^ yz11) & table_mask));
+    v111 = nrc_read_hash_entry(hash_table, level_base + ((x1 ^ yz11) & table_mask));
+  };
+
+  const Float2 c00 = lerp(v000, v100, f.x);
+  const Float2 c10 = lerp(v010, v110, f.x);
+  const Float2 c01 = lerp(v001, v101, f.x);
+  const Float2 c11 = lerp(v011, v111, f.x);
+  const Float2 c0 = lerp(c00, c10, f.y);
+  const Float2 c1 = lerp(c01, c11, f.y);
+  return lerp(c0, c1, f.z);
+}
+
+// Encode world-space shading query into the first 12 slots of a Float4 register array (48-D).
+template<typename HashElem, std::size_t ArrayN>
+inline void nrc_encode_features_reg4(
+    const BufferVar<HashElem> &hash_table,
     const Var<NrcGridParamsGpu> &grid,
     Float3 pos,
     Float3 wo,
@@ -51,213 +129,267 @@ inline void nrc_encode_features(
     Float3 diffuse_albedo,
     Float3 specular_albedo,
     const std::array<std::uint32_t, kHashLevels> &level_res,
-    ArrayFloat<kInputDim> &out_x) noexcept {
-  // Normalize world position to [0, 1)^3.
+    std::array<Float4, ArrayN> &out_x) noexcept {
+  static_assert(ArrayN >= kInputDim4);
   const Float3 p_norm = clamp((pos - grid.bbox_min) * grid.inv_bbox_extent,
                               make_float3(0.0f), make_float3(0.999999f));
 
-  // 1) Multi-Resolution Hash Grid (24 dims: 12 levels x 2 features, trilinear interp).
-  for (std::uint32_t l = 0u; l < kHashLevels; ++l) {
-    const float res_f = static_cast<float>(level_res[l]);
-    const UInt res_p1 = level_res[l] + 1u;
-    const UInt level_base = l * grid.hash_table_size * kHashFeatures;
-
-    const Float3 scaled = p_norm * res_f;
-    const UInt3 c0 = make_uint3(cast<std::uint32_t>(floor(scaled.x)),
-                                cast<std::uint32_t>(floor(scaled.y)),
-                                cast<std::uint32_t>(floor(scaled.z)));
-    const UInt3 c1 = c0 + make_uint3(1u);
-    const Float3 f = scaled - make_float3(cast<float>(c0.x),
-                                          cast<float>(c0.y),
-                                          cast<float>(c0.z));
-    const Float3 omf = make_float3(1.0f) - f;
-
-    Float feat0 = 0.0f;
-    Float feat1 = 0.0f;
-
-    // Loop over 8 cube corners (tiny runtime loop keeps AST compact).
-    UInt corner = 0u;
-    $while(corner < 8u) {
-      const UInt bx = corner & 1u;
-      const UInt by = (corner >> 1u) & 1u;
-      const UInt bz = (corner >> 2u) & 1u;
-      const UInt gx = select(c0.x, c1.x, bx != 0u);
-      const UInt gy = select(c0.y, c1.y, by != 0u);
-      const UInt gz = select(c0.z, c1.z, bz != 0u);
-      const Float w = select(omf.x, f.x, bx != 0u) *
-                      select(omf.y, f.y, by != 0u) *
-                      select(omf.z, f.z, bz != 0u);
-      const UInt bucket = nrc_hash_grid_index(gx, gy, gz, res_p1,
-                                              grid.hash_table_size, grid.hash_table_mask);
-      const UInt addr = level_base + bucket * kHashFeatures;
-      feat0 += w * hash_weights.read(addr);
-      feat1 += w * hash_weights.read(addr + 1u);
-      corner += 1u;
-    };
-
-    out_x[l * kHashFeatures + 0u] = feat0;
-    out_x[l * kHashFeatures + 1u] = feat1;
+  // 1) Multi-Resolution Hash Grid: 12 levels x 2 features = 6 Float4 registers (0..5).
+  for (std::uint32_t pair = 0u; pair < kHashLevels / 2u; ++pair) {
+    const std::uint32_t l0 = pair * 2u;
+    const std::uint32_t l1 = l0 + 1u;
+    const Float2 f0 = nrc_sample_hash_level(
+        hash_table, p_norm, l0, level_res[l0], grid.hash_table_size, grid.hash_table_mask);
+    const Float2 f1 = nrc_sample_hash_level(
+        hash_table, p_norm, l1, level_res[l1], grid.hash_table_size, grid.hash_table_mask);
+    out_x[pair] = make_float4(f0.x, f0.y, f1.x, f1.y);
   }
 
-  // 2) Degree 1 + Degree 2 Spherical Harmonics of outgoing direction wo (8 dims).
+  // 2) Degree 1 + Degree 2 Spherical Harmonics of wo (8 dims -> Float4[6..7]).
   const Float3 d = wo;
-  out_x[24u] = d.x;
-  out_x[25u] = d.y;
-  out_x[26u] = d.z;
-  out_x[27u] = d.x * d.y;
-  out_x[28u] = d.y * d.z;
-  out_x[29u] = d.z * d.x;
-  out_x[30u] = d.x * d.x - d.y * d.y;
-  out_x[31u] = 0.5f * (3.0f * d.z * d.z - 1.0f);
+  out_x[6u] = make_float4(d.x, d.y, d.z, d.x * d.y);
+  out_x[7u] = make_float4(d.y * d.z, d.z * d.x, d.x * d.x - d.y * d.y, 0.5f * (3.0f * d.z * d.z - 1.0f));
 
-  // 3) Shading normal (3 dims).
-  out_x[32u] = normal.x;
-  out_x[33u] = normal.y;
-  out_x[34u] = normal.z;
-
-  // 4) 4-bin Gaussian OneBlob of 1 - exp(-roughness) (4 dims).
+  // 3) Shading normal (3) + first OneBlob bin (1) -> Float4[8].
   const Float r_mapped = clamp(1.0f - exp(-max(roughness, 0.0f)), 0.0f, 1.0f);
-  constexpr float kSigma = 0.25f;
-  constexpr float kInv2Sigma2 = 1.0f / (2.0f * kSigma * kSigma);
-  for (std::uint32_t b = 0u; b < 4u; ++b) {
-    const float center = (static_cast<float>(b) + 0.5f) * 0.25f;
-    const Float diff = r_mapped - center;
-    out_x[35u + b] = exp(-diff * diff * kInv2Sigma2);
-  }
+  constexpr float kInv2Sigma2 = 1.0f / (2.0f * 0.25f * 0.25f);
+  const Float b0 = exp(-(r_mapped - 0.125f) * (r_mapped - 0.125f) * kInv2Sigma2);
+  const Float b1 = exp(-(r_mapped - 0.375f) * (r_mapped - 0.375f) * kInv2Sigma2);
+  const Float b2 = exp(-(r_mapped - 0.625f) * (r_mapped - 0.625f) * kInv2Sigma2);
+  const Float b3 = exp(-(r_mapped - 0.875f) * (r_mapped - 0.875f) * kInv2Sigma2);
+  out_x[8u] = make_float4(normal.x, normal.y, normal.z, b0);
 
-  // 5) Diffuse & specular reflectance (6 dims).
-  out_x[39u] = diffuse_albedo.x;
-  out_x[40u] = diffuse_albedo.y;
-  out_x[41u] = diffuse_albedo.z;
-  out_x[42u] = specular_albedo.x;
-  out_x[43u] = specular_albedo.y;
-  out_x[44u] = specular_albedo.z;
+  // 4) Remaining OneBlob bins (3) + diffuse_albedo.x (1) -> Float4[9].
+  out_x[9u] = make_float4(b1, b2, b3, diffuse_albedo.x);
 
-  // 6) Raw normalized position in [-1, 1]^3 (3 dims).
-  out_x[45u] = 2.0f * p_norm.x - 1.0f;
-  out_x[46u] = 2.0f * p_norm.y - 1.0f;
-  out_x[47u] = 2.0f * p_norm.z - 1.0f;
+  // 5) diffuse_albedo.yz (2) + specular_albedo.xy (2) -> Float4[10].
+  out_x[10u] = make_float4(diffuse_albedo.y, diffuse_albedo.z, specular_albedo.x, specular_albedo.y);
+
+  // 6) specular_albedo.z (1) + normalized position 2*p - 1 (3) -> Float4[11].
+  out_x[11u] = make_float4(specular_albedo.z,
+                           2.0f * p_norm.x - 1.0f,
+                           2.0f * p_norm.y - 1.0f,
+                           2.0f * p_norm.z - 1.0f);
 }
 
-// Scatter backward gradients from the 24-D HashGrid output into hash_grad via atomic float add.
-inline void nrc_hash_grid_backward(
+// Factored 8-corner atomic scatter backward for 12 HashGrid levels (from 6 Float4 gradients).
+inline void nrc_hash_grid_backward_reg4(
     const BufferVar<float> &hash_grad,
     const Var<NrcGridParamsGpu> &grid,
     Float3 pos,
-    const ArrayFloat<kHashOutDim> &d_hash,
+    const std::array<Float4, kHashLevels / 2u> &d_hash4,
     const std::array<std::uint32_t, kHashLevels> &level_res) noexcept {
   const Float3 p_norm = clamp((pos - grid.bbox_min) * grid.inv_bbox_extent,
                               make_float3(0.0f), make_float3(0.999999f));
 
-  for (std::uint32_t l = 0u; l < kHashLevels; ++l) {
-    const Float g0 = d_hash[l * kHashFeatures + 0u];
-    const Float g1 = d_hash[l * kHashFeatures + 1u];
-    $if((g0 != 0.0f) | (g1 != 0.0f)) {
-      const float res_f = static_cast<float>(level_res[l]);
-      const UInt res_p1 = level_res[l] + 1u;
-      const UInt level_base = l * grid.hash_table_size * kHashFeatures;
+  auto scatter_level = [&](std::uint32_t l, Float2 g) noexcept {
+    $if((g.x != 0.0f) | (g.y != 0.0f)) {
+      const std::uint32_t res_u = level_res[l];
+      const std::uint32_t res_p1_u = res_u + 1u;
+      const UInt level_base = l * grid.hash_table_size;
 
-      const Float3 scaled = p_norm * res_f;
-      const UInt3 c0 = make_uint3(cast<std::uint32_t>(floor(scaled.x)),
-                                  cast<std::uint32_t>(floor(scaled.y)),
-                                  cast<std::uint32_t>(floor(scaled.z)));
-      const UInt3 c1 = c0 + make_uint3(1u);
-      const Float3 f = scaled - make_float3(cast<float>(c0.x),
-                                            cast<float>(c0.y),
-                                            cast<float>(c0.z));
+      const Float3 scaled = p_norm * static_cast<float>(res_u);
+      const Float3 fl = floor(scaled);
+      const UInt x0 = cast<std::uint32_t>(fl.x);
+      const UInt y0 = cast<std::uint32_t>(fl.y);
+      const UInt z0 = cast<std::uint32_t>(fl.z);
+      const UInt x1 = x0 + 1u;
+      const UInt y1 = y0 + 1u;
+      const UInt z1 = z0 + 1u;
+      const Float3 f = scaled - fl;
       const Float3 omf = make_float3(1.0f) - f;
 
-      UInt corner = 0u;
-      $while(corner < 8u) {
-        const UInt bx = corner & 1u;
-        const UInt by = (corner >> 1u) & 1u;
-        const UInt bz = (corner >> 2u) & 1u;
-        const UInt gx = select(c0.x, c1.x, bx != 0u);
-        const UInt gy = select(c0.y, c1.y, by != 0u);
-        const UInt gz = select(c0.z, c1.z, bz != 0u);
-        const Float w = select(omf.x, f.x, bx != 0u) *
-                        select(omf.y, f.y, by != 0u) *
-                        select(omf.z, f.z, bz != 0u);
-        const UInt bucket = nrc_hash_grid_index(gx, gy, gz, res_p1,
-                                                grid.hash_table_size, grid.hash_table_mask);
-        const UInt addr = level_base + bucket * kHashFeatures;
-        hash_grad.atomic(addr).fetch_add(w * g0);
-        hash_grad.atomic(addr + 1u).fetch_add(w * g1);
-        corner += 1u;
+      const Float w00 = omf.y * omf.z;
+      const Float w10 = f.y * omf.z;
+      const Float w01 = omf.y * f.z;
+      const Float w11 = f.y * f.z;
+
+      auto add_pair = [&](UInt idx0, UInt idx1, Float wyz) noexcept {
+        const Float wa = omf.x * wyz;
+        const Float wb = f.x * wyz;
+        const UInt a0 = idx0 * 2u;
+        const UInt a1 = idx1 * 2u;
+        hash_grad.atomic(a0).fetch_add(wa * g.x);
+        hash_grad.atomic(a0 + 1u).fetch_add(wa * g.y);
+        hash_grad.atomic(a1).fetch_add(wb * g.x);
+        hash_grad.atomic(a1 + 1u).fetch_add(wb * g.y);
+      };
+
+      const Bool is_dense =
+          (res_p1_u <= 64u) ? (UInt{res_p1_u * res_p1_u * res_p1_u} <= grid.hash_table_size) : Bool{false};
+      $if(is_dense) {
+        const UInt dy0 = y0 * res_p1_u;
+        const UInt dy1 = y1 * res_p1_u;
+        const UInt dz0 = z0 * (res_p1_u * res_p1_u);
+        const UInt dz1 = z1 * (res_p1_u * res_p1_u);
+        const UInt b00 = level_base + dy0 + dz0;
+        const UInt b10 = level_base + dy1 + dz0;
+        const UInt b01 = level_base + dy0 + dz1;
+        const UInt b11 = level_base + dy1 + dz1;
+        add_pair(b00 + x0, b00 + x1, w00);
+        add_pair(b10 + x0, b10 + x1, w10);
+        add_pair(b01 + x0, b01 + x1, w01);
+        add_pair(b11 + x0, b11 + x1, w11);
+      }
+      $else {
+        const UInt hy0 = y0 * 2654435761u;
+        const UInt hy1 = y1 * 2654435761u;
+        const UInt hz0 = z0 * 805459861u;
+        const UInt hz1 = z1 * 805459861u;
+        const UInt yz00 = hy0 ^ hz0;
+        const UInt yz10 = hy1 ^ hz0;
+        const UInt yz01 = hy0 ^ hz1;
+        const UInt yz11 = hy1 ^ hz1;
+        add_pair(level_base + ((x0 ^ yz00) & grid.hash_table_mask),
+                 level_base + ((x1 ^ yz00) & grid.hash_table_mask), w00);
+        add_pair(level_base + ((x0 ^ yz10) & grid.hash_table_mask),
+                 level_base + ((x1 ^ yz10) & grid.hash_table_mask), w10);
+        add_pair(level_base + ((x0 ^ yz01) & grid.hash_table_mask),
+                 level_base + ((x1 ^ yz01) & grid.hash_table_mask), w01);
+        add_pair(level_base + ((x0 ^ yz11) & grid.hash_table_mask),
+                 level_base + ((x1 ^ yz11) & grid.hash_table_mask), w11);
       };
     };
+  };
+
+  for (std::uint32_t pair = 0u; pair < kHashLevels / 2u; ++pair) {
+    scatter_level(pair * 2u + 0u, d_hash4[pair].xy());
+    scatter_level(pair * 2u + 1u, d_hash4[pair].zw());
   }
 }
 
 // ---------------------------------------------------------------------------
-// Workgroup-Cooperative Shared-Memory MLP Layer Helpers
+// Register-Resident, 4x4-Blocked Shared-Memory Float4 MLP Helpers
 // ---------------------------------------------------------------------------
-// All threads in a kNrcBlockSize workgroup cooperatively load one layer's weights
-// and biases into Shared<float> sh_layer, synchronize, and then active threads evaluate
-// the matrix-vector multiply with zero global memory traffic.
+// Every weight row is staged in Shared<float4> (128-bit LDS broadcasts across the warp).
+// All activation/delta arrays use compile-time indexed std::array<Float4, N> so the
+// compiler keeps them 100% in SSA registers with zero local memory spill.
 
-inline void nrc_load_layer_shared(
+inline void nrc_load_layer_shared4(
     const BufferVar<float> &mlp_weights,
-    Shared<float> &sh_layer,
-    std::uint32_t base_offset,
-    std::uint32_t count) noexcept {
+    Shared<luisa::float4> &sh_w,
+    Shared<float> &sh_b,
+    std::uint32_t w_offset,
+    std::uint32_t w_count_floats,
+    std::uint32_t b_offset,
+    std::uint32_t b_count_floats) noexcept {
+  const std::uint32_t w_count4 = w_count_floats / 4u;
   UInt idx = thread_x();
-  $while(idx < count) {
-    sh_layer[idx] = mlp_weights.read(base_offset + idx);
+  $while(idx < w_count4) {
+    const UInt base = w_offset + idx * 4u;
+    sh_w[idx] = make_float4(mlp_weights.read(base + 0u),
+                            mlp_weights.read(base + 1u),
+                            mlp_weights.read(base + 2u),
+                            mlp_weights.read(base + 3u));
     idx += kNrcBlockSize;
+  };
+  $if(b_count_floats > 0u) {
+    UInt bi = thread_x();
+    $if(bi < b_count_floats) {
+      sh_b[bi] = mlp_weights.read(b_offset + bi);
+    };
   };
   sync_block();
 }
 
-template<std::uint32_t InDim, std::uint32_t OutDim, bool ApplyRelu>
-inline void nrc_linear_fwd_shared(
-    const Shared<float> &sh_layer,
-    const ArrayFloat<InDim> &in_vec,
-    ArrayFloat<OutDim> &out_vec) noexcept {
-  constexpr std::uint32_t kWeightCount = InDim * OutDim;
-  UInt o = 0u;
-  $while(o < OutDim) {
-    Float acc = sh_layer[kWeightCount + o];
-    const UInt row = o * InDim;
-    UInt j = 0u;
-    $while(j < InDim) {
-      acc += sh_layer[row + j] * in_vec[j];
-      acc += sh_layer[row + j + 1u] * in_vec[j + 1u];
-      acc += sh_layer[row + j + 2u] * in_vec[j + 2u];
-      acc += sh_layer[row + j + 3u] * in_vec[j + 3u];
-      j += 4u;
-    };
-    if constexpr (ApplyRelu) {
-      out_vec[o] = max(acc, 0.0f);
-    } else {
-      out_vec[o] = acc;
+// Forward pass for a hidden layer: OutDim4 * 4 outputs from first InDim4 * 4 inputs.
+// Processes 4 outputs per inner loop so each input Float4 is reused 4x in registers.
+template<std::uint32_t InDim4, std::uint32_t OutDim4, bool ApplyRelu, std::size_t InArrN>
+inline void nrc_linear_fwd_reg4(
+    const Shared<luisa::float4> &sh_w,
+    const Shared<float> &sh_b,
+    const std::array<Float4, InArrN> &in_v,
+    std::array<Float4, OutDim4> &out_v) noexcept {
+  static_assert(InArrN >= InDim4);
+  for (std::uint32_t o4 = 0u; o4 < OutDim4; ++o4) {
+    const std::uint32_t o = o4 * 4u;
+    Float a0 = sh_b[o + 0u];
+    Float a1 = sh_b[o + 1u];
+    Float a2 = sh_b[o + 2u];
+    Float a3 = sh_b[o + 3u];
+    for (std::uint32_t j4 = 0u; j4 < InDim4; ++j4) {
+      const Float4 x = in_v[j4];
+      a0 += dot(sh_w[(o + 0u) * InDim4 + j4], x);
+      a1 += dot(sh_w[(o + 1u) * InDim4 + j4], x);
+      a2 += dot(sh_w[(o + 2u) * InDim4 + j4], x);
+      a3 += dot(sh_w[(o + 3u) * InDim4 + j4], x);
     }
-    o += 1u;
-  };
+    Float4 r = make_float4(a0, a1, a2, a3);
+    if constexpr (ApplyRelu) {
+      r = max(r, make_float4(0.0f));
+    }
+    out_v[o4] = r;
+  }
 }
 
-// Backward pass through one linear layer: d_in = W^T * d_out (optionally masked by prev_act > 0).
-template<std::uint32_t InDim, std::uint32_t OutDim, bool MaskRelu>
-inline void nrc_linear_bwd_shared(
-    const Shared<float> &sh_layer,
-    const ArrayFloat<OutDim> &d_out,
-    const ArrayFloat<InDim> &prev_act,
-    ArrayFloat<InDim> &d_in) noexcept {
-  UInt j = 0u;
-  $while(j < InDim) {
-    Float acc = 0.0f;
-    UInt o = 0u;
-    $while(o < OutDim) {
-      acc += sh_layer[o * InDim + j] * d_out[o];
-      o += 1u;
-    };
-    if constexpr (MaskRelu) {
-      d_in[j] = select(0.0f, acc, prev_act[j] > 0.0f);
-    } else {
-      d_in[j] = acc;
+// Forward pass for the 3-channel RGB output layer (64 -> 3, linear).
+inline Float3 nrc_linear_out3_reg4(
+    const Shared<luisa::float4> &sh_w,
+    const Shared<float> &sh_b,
+    const std::array<Float4, kHiddenDim4> &in_v) noexcept {
+  Float a0 = sh_b[0u];
+  Float a1 = sh_b[1u];
+  Float a2 = sh_b[2u];
+  for (std::uint32_t j4 = 0u; j4 < kHiddenDim4; ++j4) {
+    const Float4 x = in_v[j4];
+    a0 += dot(sh_w[0u * kHiddenDim4 + j4], x);
+    a1 += dot(sh_w[1u * kHiddenDim4 + j4], x);
+    a2 += dot(sh_w[2u * kHiddenDim4 + j4], x);
+  }
+  return make_float3(a0, a1, a2);
+}
+
+// Backward pass for the 3-channel output layer: d_in = W3^T * d3 (masked by h2 > 0).
+inline void nrc_linear_bwd_out3_reg4(
+    const Shared<luisa::float4> &sh_w,
+    Float3 d3,
+    const std::array<Float4, kHiddenDim4> &h2,
+    std::array<Float4, kHiddenDim4> &d2) noexcept {
+  for (std::uint32_t j4 = 0u; j4 < kHiddenDim4; ++j4) {
+    const Float4 acc = sh_w[0u * kHiddenDim4 + j4] * d3.x +
+                       sh_w[1u * kHiddenDim4 + j4] * d3.y +
+                       sh_w[2u * kHiddenDim4 + j4] * d3.z;
+    d2[j4] = select(make_float4(0.0f), acc, h2[j4] > make_float4(0.0f));
+  }
+}
+
+// Transpose-free 4-wide vectorized backward pass: d_in[0..OutInDim4-1] = W^T * d_out.
+template<std::uint32_t InDim4, std::uint32_t OutDim4, std::uint32_t KeepInDim4, bool MaskRelu>
+inline void nrc_linear_bwd_reg4(
+    const Shared<luisa::float4> &sh_w,
+    const std::array<Float4, OutDim4> &d_out,
+    const std::array<Float4, KeepInDim4> &prev_act,
+    std::array<Float4, KeepInDim4> &d_in) noexcept {
+  for (std::uint32_t j4 = 0u; j4 < KeepInDim4; ++j4) {
+    Float4 acc = make_float4(0.0f);
+    for (std::uint32_t o4 = 0u; o4 < OutDim4; ++o4) {
+      const std::uint32_t o = o4 * 4u;
+      const Float4 d4 = d_out[o4];
+      acc += sh_w[(o + 0u) * InDim4 + j4] * d4.x;
+      acc += sh_w[(o + 1u) * InDim4 + j4] * d4.y;
+      acc += sh_w[(o + 2u) * InDim4 + j4] * d4.z;
+      acc += sh_w[(o + 3u) * InDim4 + j4] * d4.w;
     }
-    j += 1u;
-  };
+    if constexpr (MaskRelu) {
+      d_in[j4] = select(make_float4(0.0f), acc, prev_act[j4] > make_float4(0.0f));
+    } else {
+      d_in[j4] = acc;
+    }
+  }
+}
+
+// Write a compile-time register array of Float4s to flat Buffer<float> (sample s).
+template<std::uint32_t N4>
+inline void nrc_store_act_f4(
+    const BufferVar<float> &buf, UInt s, const std::array<Float4, N4> &v) noexcept {
+  const UInt base = s * (N4 * 4u);
+  for (std::uint32_t i = 0u; i < N4; ++i) {
+    const Float4 c = v[i];
+    buf.write(base + i * 4u + 0u, c.x);
+    buf.write(base + i * 4u + 1u, c.y);
+    buf.write(base + i * 4u + 2u, c.z);
+    buf.write(base + i * 4u + 3u, c.w);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -265,97 +397,174 @@ inline void nrc_linear_bwd_shared(
 // ---------------------------------------------------------------------------
 
 struct NrcNetworkKernels {
-  // 1) Finalize training chains: evaluate EMA cache on tail queries (self-training),
-  //    backpropagate radiance along chain, append to train_samples.
+  // 1) Finalize training chains: EMA half2 HashGrid + register-blocked MLP tail eval + backprop.
   using FinalizeTrainShader = Shader1D<
-      Buffer<NrcTrainVertexGpu>,    // train_chains (num_rays * kMaxChainVerts)
-      Buffer<NrcTrainChainMetaGpu>, // chain_meta (num_rays)
-      Buffer<NrcQueryRecordGpu>,    // tail_queries (num_rays)
-      Buffer<NrcTrainSampleGpu>,    // train_samples (kMaxTrainSamples)
-      Buffer<luisa::uint>,          // sample_counter (1)
-      Buffer<float>,                // hash_weights_ema
+      Buffer<NrcTrainVertexGpu>,
+      Buffer<NrcTrainChainMetaGpu>,
+      Buffer<NrcQueryRecordGpu>,
+      Buffer<NrcTrainSampleGpu>,
+      Buffer<luisa::uint>,
+      Buffer<luisa::half2>,         // hash_weights_ema (half2)
       Buffer<float>,                // mlp_weights_ema
       NrcGridParamsGpu,
-      luisa::uint,                  // num_rays
-      luisa::uint,                  // max_samples
-      luisa::uint>;                 // enable_self_training
+      luisa::uint,
+      luisa::uint,
+      luisa::uint>;
 
-  // 2) Training forward + backward pass for a mini-batch of B samples.
+  // 2) Training forward + backward pass for mini-batch of B samples.
   using TrainFwdBwdShader = Shader1D<
-      Buffer<NrcTrainSampleGpu>, // train_samples
-      Buffer<luisa::uint>,       // sample_counter
-      Buffer<float>,             // hash_weights
-      Buffer<float>,             // mlp_weights
-      Buffer<float>,             // hash_grad (atomic)
-      Buffer<float>,             // act_x  (B * 48)
-      Buffer<float>,             // act_h0 (B * 64)
-      Buffer<float>,             // act_h1 (B * 64)
-      Buffer<float>,             // act_h2 (B * 64)
-      Buffer<float>,             // del_0  (B * 64)
-      Buffer<float>,             // del_1  (B * 64)
-      Buffer<float>,             // del_2  (B * 64)
-      Buffer<float>,             // del_3  (B * 3)
+      Buffer<NrcTrainSampleGpu>,
+      Buffer<luisa::uint>,
+      Buffer<luisa::float2>,        // hash_weights (float2)
+      Buffer<float>,                // mlp_weights
+      Buffer<float>,                // hash_grad (atomic)
+      Buffer<float>,                // act_x  (B * 48)
+      Buffer<float>,                // act_h0 (B * 64)
+      Buffer<float>,                // act_h1 (B * 64)
+      Buffer<float>,                // act_h2 (B * 64)
+      Buffer<float>,                // del_0  (B * 64)
+      Buffer<float>,                // del_1  (B * 64)
+      Buffer<float>,                // del_2  (B * 64)
+      Buffer<float>,                // del_3  (B * 3)
       NrcGridParamsGpu,
-      luisa::uint,               // batch_size
-      luisa::uint>;              // batch_seed
+      luisa::uint,
+      luisa::uint>;
 
-  // 3) Zero-atomic MLP weight gradient reduction + Adam + EMA update (1 thread per weight).
-  using TrainMlpAdamShader = Shader1D<
-      Buffer<float>, // mlp_weights
-      Buffer<float>, // mlp_weights_ema
-      Buffer<float>, // mlp_m
-      Buffer<float>, // mlp_v
-      Buffer<float>, // act_x
-      Buffer<float>, // act_h0
-      Buffer<float>, // act_h1
-      Buffer<float>, // act_h2
-      Buffer<float>, // del_0
-      Buffer<float>, // del_1
-      Buffer<float>, // del_2
-      Buffer<float>, // del_3
-      Buffer<luisa::uint>, // sample_counter
+  // 3a) Split-K parallel MLP weight gradient reduction (16x SM occupancy + 4-way unroll).
+  using TrainMlpGradSplitKShader = Shader1D<
+      Buffer<float>,                // mlp_grad_partial (kMlpGradSplitK * kMlpParamCount)
+      Buffer<float>,                // act_x
+      Buffer<float>,                // act_h0
+      Buffer<float>,                // act_h1
+      Buffer<float>,                // act_h2
+      Buffer<float>,                // del_0
+      Buffer<float>,                // del_1
+      Buffer<float>,                // del_2
+      Buffer<float>,                // del_3
+      Buffer<luisa::uint>,          // sample_counter
+      luisa::uint>;                 // batch_size
+
+  // 3b) Finalize Split-K sum + Adam + EMA update for MLP parameters.
+  using TrainMlpAdamReduceShader = Shader1D<
+      Buffer<float>,                // mlp_weights
+      Buffer<float>,                // mlp_weights_ema
+      Buffer<float>,                // mlp_m
+      Buffer<float>,                // mlp_v
+      Buffer<float>,                // mlp_grad_partial
+      Buffer<luisa::uint>,          // sample_counter
       NrcAdamParamsGpu,
-      luisa::uint>;  // batch_size
+      luisa::uint>;                 // batch_size
 
-  // 4) HashGrid Adam + EMA update + gradient buffer clear (1 thread per hash weight).
+  // 4) Vectorized float2 HashGrid Adam + half2 EMA update + sparse-skip clear.
   using TrainHashAdamShader = Shader1D<
-      Buffer<float>, // hash_weights
-      Buffer<float>, // hash_weights_ema
-      Buffer<float>, // hash_m
-      Buffer<float>, // hash_v
-      Buffer<float>, // hash_grad (read & reset to 0)
-      Buffer<luisa::uint>, // sample_counter
+      Buffer<luisa::float2>,        // hash_weights (float2)
+      Buffer<luisa::half2>,         // hash_weights_ema (half2)
+      Buffer<luisa::float2>,        // hash_m (float2)
+      Buffer<luisa::float2>,        // hash_v (float2)
+      Buffer<float>,                // hash_grad (2*entries)
+      Buffer<luisa::uint>,          // sample_counter
       NrcAdamParamsGpu,
-      luisa::uint,   // hash_param_count
-      luisa::uint>;  // batch_size
+      luisa::uint,                  // hash_entry_count (L * T)
+      luisa::uint>;                 // batch_size
 
-  // 5) Render-path cache query inference (EMA weights) + film accumulation.
+  // 5) Render-path cache query inference (half2 HashGrid + register-blocked MLP) + film accum.
   using EvalQueriesShader = Shader1D<
-      Buffer<NrcQueryRecordGpu>, // queries (pixel_count)
-      Buffer<luisa::float4>,     // pass_rad (pixel_count, prefix radiance + alpha)
-      Buffer<luisa::float4>,     // pass_normal (pixel_count)
-      Buffer<luisa::float4>,     // pass_albedo (pixel_count)
-      Buffer<float>,             // hash_weights_ema
-      Buffer<float>,             // mlp_weights_ema
-      Buffer<luisa::float4>,     // film_combined
-      Buffer<luisa::float4>,     // film_normal
-      Buffer<luisa::float4>,     // film_albedo
-      Buffer<luisa::uint>,       // film_sample_count
+      Buffer<NrcQueryRecordGpu>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::half2>,         // hash_weights_ema (half2)
+      Buffer<float>,                // mlp_weights_ema
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::float4>,
+      Buffer<luisa::uint>,
       NrcGridParamsGpu,
-      luisa::uint,               // pixel_count
-      luisa::uint>;              // write_aux
+      luisa::uint,
+      luisa::uint>;
 
   std::unique_ptr<FinalizeTrainShader> finalize_train_k;
   std::unique_ptr<TrainFwdBwdShader> train_fwd_bwd_k;
-  std::unique_ptr<TrainMlpAdamShader> train_mlp_adam_k;
+  std::unique_ptr<TrainMlpGradSplitKShader> train_mlp_grad_splitk_k;
+  std::unique_ptr<TrainMlpAdamReduceShader> train_mlp_adam_reduce_k;
   std::unique_ptr<TrainHashAdamShader> train_hash_adam_k;
   std::unique_ptr<EvalQueriesShader> eval_queries_k;
 };
+
+inline void compile_nrc_hash_adam_kernel(
+    Device &device,
+    bool enable_cache,
+    std::unique_ptr<NrcNetworkKernels::TrainHashAdamShader> &out_k) {
+  ShaderOption opt{};
+  opt.enable_fast_math = true;
+  opt.enable_cache = enable_cache;
+  opt.name = "nrc_train_hash_adam";
+
+  Kernel1D k = [](
+      BufferVar<luisa::float2> hash_weights,
+      BufferVar<luisa::half2> hash_ema,
+      BufferVar<luisa::float2> hash_m,
+      BufferVar<luisa::float2> hash_v,
+      BufferVar<float> hash_grad,
+      BufferVar<luisa::uint> sample_counter,
+      Var<NrcAdamParamsGpu> adam,
+      UInt hash_entry_count,
+      UInt batch_size) noexcept {
+    set_block_size(kNrcBlockSize);
+    const UInt p = dispatch_id().x;
+    $if(p >= hash_entry_count) { $return(); };
+
+    const UInt g_addr = p * 2u;
+    const Float gx_acc = hash_grad.read(g_addr);
+    const Float gy_acc = hash_grad.read(g_addr + 1u);
+    $if(gx_acc != 0.0f) { hash_grad.write(g_addr, 0.0f); };
+    $if(gy_acc != 0.0f) { hash_grad.write(g_addr + 1u, 0.0f); };
+
+    $if((sample_counter.read(0u) == 0u) | (batch_size == 0u)) { $return(); };
+
+    const Float2 m_prev = hash_m.read(p);
+    const Float2 v_prev = hash_v.read(p);
+    // Skip untouched zero buckets completely (saves 4 global writes per bucket).
+    $if((gx_acc == 0.0f) & (gy_acc == 0.0f) &
+        (m_prev.x == 0.0f) & (m_prev.y == 0.0f) &
+        (v_prev.x == 0.0f) & (v_prev.y == 0.0f)) {
+      $return();
+    };
+
+    const Float inv_b = 1.0f / cast<float>(batch_size);
+    const Float2 g_raw = make_float2(gx_acc * inv_b, gy_acc * inv_b);
+    const Float2 g = make_float2(
+        select(0.0f, clamp(g_raw.x, -100.0f, 100.0f), !isnan(g_raw.x) & !isinf(g_raw.x)),
+        select(0.0f, clamp(g_raw.y, -100.0f, 100.0f), !isnan(g_raw.y) & !isinf(g_raw.y)));
+
+    Float2 w = hash_weights.read(p);
+    const Float2 m = adam.beta1 * m_prev + (1.0f - adam.beta1) * g;
+    const Float2 v = adam.beta2 * v_prev + (1.0f - adam.beta2) * g * g;
+    const Float2 m_hat = m * adam.inv_one_minus_beta1_t;
+    const Float2 v_hat = max(v * adam.inv_one_minus_beta2_t, make_float2(0.0f));
+    const Float2 step_d = adam.lr * (m_hat / (sqrt(v_hat) + make_float2(adam.eps)));
+    w = make_float2(
+        select(w.x, w.x - step_d.x, !isnan(step_d.x) & !isinf(step_d.x)),
+        select(w.y, w.y - step_d.y, !isnan(step_d.y) & !isinf(step_d.y)));
+
+    hash_m.write(p, m);
+    hash_v.write(p, v);
+    hash_weights.write(p, w);
+
+    const auto old_h = hash_ema.read(p);
+    const Float2 old_e = make_float2(cast<float>(old_h.x), cast<float>(old_h.y));
+    const Float2 new_e = adam.ema_alpha * old_e + (1.0f - adam.ema_alpha) * w;
+    hash_ema.write(p, make_half2(cast<luisa::half>(new_e.x), cast<luisa::half>(new_e.y)));
+  };
+  k.function()->set_name("nrc_train_hash_adam");
+  out_k = std::make_unique<NrcNetworkKernels::TrainHashAdamShader>(device.compile(k, opt));
+}
 
 inline void compile_nrc_network_kernels(
     Device &device,
     bool enable_cache,
     NrcNetworkKernels &out) {
+  compile_nrc_hash_adam_kernel(device, enable_cache, out.train_hash_adam_k);
   const auto level_res = compute_hash_level_resolutions();
   const auto make_opt = [&](const char *name) {
     ShaderOption opt{};
@@ -366,7 +575,7 @@ inline void compile_nrc_network_kernels(
   };
 
   // -------------------------------------------------------------------------
-  // Kernel 1: nrc_finalize_train_samples (Self-training tail eval + suffix backprop)
+  // Kernel 1: nrc_finalize_train_samples
   // -------------------------------------------------------------------------
   {
     Kernel1D k = [level_res](
@@ -375,67 +584,66 @@ inline void compile_nrc_network_kernels(
         BufferVar<NrcQueryRecordGpu> tail_queries,
         BufferVar<NrcTrainSampleGpu> samples,
         BufferVar<luisa::uint> sample_counter,
-        BufferVar<float> hash_ema,
+        BufferVar<luisa::half2> hash_ema,
         BufferVar<float> mlp_ema,
         Var<NrcGridParamsGpu> grid,
         UInt num_rays,
         UInt max_samples,
         UInt enable_self_training) noexcept {
       set_block_size(kNrcBlockSize);
-      Shared<float> sh_layer{kSharedLayerFloats};
+      Shared<luisa::float4> sh_w{kW1Size / 4u};
+      Shared<float> sh_b{kHiddenDim};
 
       const UInt tid = dispatch_id().x;
       const Bool active = tid < num_rays;
       Var<NrcTrainChainMetaGpu> meta{};
-      Var<NrcQueryRecordGpu> tq{};
       Bool need_tail = false;
+      Float3 tail_fac = make_float3(0.0f);
+      // Ping-pong only TWO 16xFloat4 arrays (reuse h_b[0..11] for encoded input -> saves 48 regs!).
+      std::array<Float4, kHiddenDim4> h_a;
+      std::array<Float4, kHiddenDim4> h_b;
+      Float3 y_out = make_float3(0.0f);
+
       $if(active) {
         meta = metas.read(tid);
         $if((enable_self_training != 0u) & (meta.has_tail_query != 0u)) {
-          tq = tail_queries.read(tid);
-          need_tail = (tq.valid != 0u);
+          const auto tq = tail_queries.read(tid);
+          need_tail = nrc_query_is_valid(tq);
+          $if(need_tail) {
+            Float3 pos, wo, norm, diff_a, spec_a, thp;
+            Float rough = 1.0f;
+            nrc_unpack_query(tq, pos, wo, norm, rough, diff_a, spec_a, thp);
+            tail_fac = max(diff_a + spec_a, make_float3(0.0f));
+            nrc_encode_features_reg4(hash_ema, grid, pos, wo, norm,
+                                     rough, diff_a, spec_a, level_res, h_b);
+          };
         };
       };
 
-      ArrayFloat<kInputDim> x;
-      ArrayFloat<kHiddenDim> h0;
-      ArrayFloat<kHiddenDim> h1;
-      ArrayFloat<kHiddenDim> h2;
-      ArrayFloat<kOutputDim> y_out;
-
-      $if(need_tail) {
-        nrc_encode_features(hash_ema, grid, tq.pos, tq.wo, tq.normal,
-                            tq.roughness, tq.diffuse_albedo, tq.specular_albedo,
-                            level_res, x);
-      };
-
-      // Cooperative layer-by-layer MLP evaluation (all lanes reach sync_block).
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW0, kW0Size + kB0Size);
-      $if(need_tail) { nrc_linear_fwd_shared<kInputDim, kHiddenDim, true>(sh_layer, x, h0); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW0, kW0Size, kOffB0, kB0Size);
+      $if(need_tail) { nrc_linear_fwd_reg4<kInputDim4, kHiddenDim4, true>(sh_w, sh_b, h_b, h_a); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW1, kW1Size + kB1Size);
-      $if(need_tail) { nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h0, h1); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW1, kW1Size, kOffB1, kB1Size);
+      $if(need_tail) { nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h_a, h_b); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW2, kW2Size + kB2Size);
-      $if(need_tail) { nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h1, h2); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW2, kW2Size, kOffB2, kB2Size);
+      $if(need_tail) { nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h_b, h_a); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW3, kW3Size + kB3Size);
-      $if(need_tail) { nrc_linear_fwd_shared<kHiddenDim, kOutputDim, false>(sh_layer, h2, y_out); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW3, kW3Size, kOffB3, kB3Size);
+      $if(need_tail) { y_out = nrc_linear_out3_reg4(sh_w, sh_b, h_a); };
       sync_block();
 
       $if(active & (meta.vert_count > 0u)) {
         Float3 L_next = make_float3(0.0f);
         $if(need_tail) {
-          const Float3 raw_pred = max(make_float3(y_out[0u], y_out[1u], y_out[2u]), make_float3(0.0f));
-          const Float3 fac = tq.diffuse_albedo + tq.specular_albedo;
-          const Float3 cached = fac * raw_pred;
+          const Float3 raw_pred = max(y_out, make_float3(0.0f));
+          const Float3 cached = tail_fac * raw_pred;
           L_next = select(make_float3(0.0f), min(cached, make_float3(1.0e4f)), is_finite3(cached));
         };
 
-        // Walk backward along training suffix chain from leaf to root.
         const UInt base = tid * kMaxChainVerts;
         UInt rem = min(meta.vert_count, kMaxChainVerts);
         $while(rem > 0u) {
@@ -448,7 +656,6 @@ inline void compile_nrc_network_kernels(
               is_finite3(L_scattered));
           L_next = L_clean;
 
-          // Emit training sample for this vertex.
           $if(v.valid != 0u) {
             const UInt slot = sample_counter.atomic(0u).fetch_add(1u);
             $if(slot < max_samples) {
@@ -472,13 +679,13 @@ inline void compile_nrc_network_kernels(
   }
 
   // -------------------------------------------------------------------------
-  // Kernel 2: nrc_train_fwd_bwd (Mini-batch forward + Relative L2 backward + HashGrid scatter)
+  // Kernel 2: nrc_train_fwd_bwd (Register-resident Float4 MLP + Factored HashGrid)
   // -------------------------------------------------------------------------
   {
     Kernel1D k = [level_res](
         BufferVar<NrcTrainSampleGpu> samples,
         BufferVar<luisa::uint> sample_counter,
-        BufferVar<float> hash_weights,
+        BufferVar<luisa::float2> hash_weights,
         BufferVar<float> mlp_weights,
         BufferVar<float> hash_grad,
         BufferVar<float> act_x,
@@ -493,140 +700,109 @@ inline void compile_nrc_network_kernels(
         UInt batch_size,
         UInt batch_seed) noexcept {
       set_block_size(kNrcBlockSize);
-      Shared<float> sh_layer{kSharedLayerFloats};
+      Shared<luisa::float4> sh_w{kW1Size / 4u};
+      Shared<float> sh_b{kHiddenDim};
 
       const UInt s = dispatch_id().x;
       const UInt avail = min(sample_counter.read(0u), kMaxTrainSamples);
       const Bool active = (s < batch_size) & (avail > 0u);
 
       Var<NrcTrainSampleGpu> sample{};
-      ArrayFloat<kInputDim> x;
-      ArrayFloat<kHiddenDim> h0;
-      ArrayFloat<kHiddenDim> h1;
-      ArrayFloat<kHiddenDim> h2;
-      ArrayFloat<kOutputDim> y_out;
+      std::array<Float4, kInputDim4> x;
+      std::array<Float4, kHiddenDim4> h0;
+      std::array<Float4, kHiddenDim4> h1;
+      std::array<Float4, kHiddenDim4> h2;
 
       $if(active) {
-        // Pseudo-random stratified sampling from the available training pool.
         const UInt idx = pcg_hash32(s ^ (batch_seed * 2654435761u)) % avail;
         sample = samples.read(idx);
-        nrc_encode_features(hash_weights, grid, sample.pos, sample.wo, sample.normal,
-                            sample.roughness, sample.diffuse_albedo, sample.specular_albedo,
-                            level_res, x);
-        // Save encoded input x for W0 weight gradient accumulation.
-        const UInt bx = s * kInputDim;
-        UInt j = 0u;
-        $while(j < kInputDim) {
-          act_x.write(bx + j, x[j]);
-          j += 1u;
-        };
+        nrc_encode_features_reg4(hash_weights, grid, sample.pos, sample.wo, sample.normal,
+                                 sample.roughness, sample.diffuse_albedo, sample.specular_albedo,
+                                 level_res, x);
+        nrc_store_act_f4<kInputDim4>(act_x, s, x);
       };
 
-      // --- Forward pass (shared-memory weight reuse) ---
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW0, kW0Size + kB0Size);
+      // Forward Layers 0, 1, 2
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW0, kW0Size, kOffB0, kB0Size);
       $if(active) {
-        nrc_linear_fwd_shared<kInputDim, kHiddenDim, true>(sh_layer, x, h0);
-        const UInt b0 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { act_h0.write(b0 + j, h0[j]); j += 1u; };
+        nrc_linear_fwd_reg4<kInputDim4, kHiddenDim4, true>(sh_w, sh_b, x, h0);
+        nrc_store_act_f4<kHiddenDim4>(act_h0, s, h0);
       };
       sync_block();
 
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW1, kW1Size + kB1Size);
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW1, kW1Size, kOffB1, kB1Size);
       $if(active) {
-        nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h0, h1);
-        const UInt b1 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { act_h1.write(b1 + j, h1[j]); j += 1u; };
+        nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h0, h1);
+        nrc_store_act_f4<kHiddenDim4>(act_h1, s, h1);
       };
       sync_block();
 
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW2, kW2Size + kB2Size);
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW2, kW2Size, kOffB2, kB2Size);
       $if(active) {
-        nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h1, h2);
-        const UInt b2 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { act_h2.write(b2 + j, h2[j]); j += 1u; };
+        nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h1, h2);
+        nrc_store_act_f4<kHiddenDim4>(act_h2, s, h2);
       };
       sync_block();
 
-      // Layer 3 forward (also kept in sh_layer for Layer 3 backward immediately!).
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW3, kW3Size + kB3Size);
-      ArrayFloat<kOutputDim> d3;
-      ArrayFloat<kHiddenDim> d2;
-      ArrayFloat<kHiddenDim> d1;
-      ArrayFloat<kHiddenDim> d0;
-      ArrayFloat<kInputDim> dx;
+      // Layer 3 forward + Relative L2 loss + Layer 3 backward (reuse sh_w!)
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW3, kW3Size, kOffB3, kB3Size);
+      std::array<Float4, kHiddenDim4> d_cur;
+      std::array<Float4, kHiddenDim4> d_nxt;
 
       $if(active) {
-        nrc_linear_fwd_shared<kHiddenDim, kOutputDim, false>(sh_layer, h2, y_out);
-
-        // Relative L2 loss with reflectance factorization (Muller et al. 2021, Eq. 2):
-        //   L_hat = fac * y_out,  denom = (sg(max(L_hat, 0)))^2 + eps
-        //   dL / dy = (2/3) * (L_hat - L_target) / denom * fac
-        const Float3 y3 = make_float3(y_out[0u], y_out[1u], y_out[2u]);
+        const Float3 y3 = nrc_linear_out3_reg4(sh_w, sh_b, h2);
         const Float3 fac = max(sample.diffuse_albedo + sample.specular_albedo, make_float3(0.0f));
         const Float3 L_hat = fac * y3;
         const Float3 L_pos = max(L_hat, make_float3(0.0f));
         const Float3 denom = L_pos * L_pos + make_float3(0.01f);
         const Float3 g_raw = (2.0f / 3.0f) * (L_hat - sample.target_rad) / denom * fac;
-        const Float3 g_out = select(
+        const Float3 d3 = select(
             make_float3(0.0f),
             clamp(g_raw, make_float3(-100.0f), make_float3(100.0f)),
             is_finite3(g_raw));
 
-        d3[0u] = g_out.x;
-        d3[1u] = g_out.y;
-        d3[2u] = g_out.z;
         const UInt b3 = s * kOutputDim;
-        del_3.write(b3 + 0u, d3[0u]);
-        del_3.write(b3 + 1u, d3[1u]);
-        del_3.write(b3 + 2u, d3[2u]);
+        del_3.write(b3 + 0u, d3.x);
+        del_3.write(b3 + 1u, d3.y);
+        del_3.write(b3 + 2u, d3.z);
 
-        // Layer 3 backward (sh_layer already holds W3!).
-        nrc_linear_bwd_shared<kHiddenDim, kOutputDim, true>(sh_layer, d3, h2, d2);
-        const UInt b2 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { del_2.write(b2 + j, d2[j]); j += 1u; };
+        nrc_linear_bwd_out3_reg4(sh_w, d3, h2, d_cur);
+        nrc_store_act_f4<kHiddenDim4>(del_2, s, d_cur);
       };
       sync_block();
 
-      // Layer 2 backward.
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW2, kW2Size);
+      // Layer 2 backward
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW2, kW2Size, 0u, 0u);
       $if(active) {
-        nrc_linear_bwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, d2, h1, d1);
-        const UInt b1 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { del_1.write(b1 + j, d1[j]); j += 1u; };
+        nrc_linear_bwd_reg4<kHiddenDim4, kHiddenDim4, kHiddenDim4, true>(sh_w, d_cur, h1, d_nxt);
+        nrc_store_act_f4<kHiddenDim4>(del_1, s, d_nxt);
       };
       sync_block();
 
-      // Layer 1 backward.
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW1, kW1Size);
+      // Layer 1 backward
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW1, kW1Size, 0u, 0u);
       $if(active) {
-        nrc_linear_bwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, d1, h0, d0);
-        const UInt b0 = s * kHiddenDim;
-        UInt j = 0u;
-        $while(j < kHiddenDim) { del_0.write(b0 + j, d0[j]); j += 1u; };
+        nrc_linear_bwd_reg4<kHiddenDim4, kHiddenDim4, kHiddenDim4, true>(sh_w, d_nxt, h0, d_cur);
+        nrc_store_act_f4<kHiddenDim4>(del_0, s, d_cur);
       };
       sync_block();
 
-      // Layer 0 backward -> only need the first kHashOutDim (24) input gradients!
-      nrc_load_layer_shared(mlp_weights, sh_layer, kOffW0, kW0Size);
+      // Layer 0 backward -> only first 6 Float4s (24 HashGrid features) needed!
+      nrc_load_layer_shared4(mlp_weights, sh_w, sh_b, kOffW0, kW0Size, 0u, 0u);
       $if(active) {
-        ArrayFloat<kHashOutDim> d_hash;
-        UInt j = 0u;
-        $while(j < kHashOutDim) {
-          Float acc = 0.0f;
-          UInt o = 0u;
-          $while(o < kHiddenDim) {
-            acc += sh_layer[o * kInputDim + j] * d0[o];
-            o += 1u;
-          };
-          d_hash[j] = select(0.0f, acc, !isnan(acc) & !isinf(acc));
-          j += 1u;
-        };
-        nrc_hash_grid_backward(hash_grad, grid, sample.pos, d_hash, level_res);
+        std::array<Float4, kHashLevels / 2u> dummy_act;
+        std::array<Float4, kHashLevels / 2u> d_hash4;
+        nrc_linear_bwd_reg4<kInputDim4, kHiddenDim4, kHashLevels / 2u, false>(
+            sh_w, d_cur, dummy_act, d_hash4);
+        for (std::uint32_t i = 0u; i < kHashLevels / 2u; ++i) {
+          const Float4 v = d_hash4[i];
+          d_hash4[i] = select(make_float4(0.0f), v,
+                              make_bool4(!isnan(v.x) & !isinf(v.x),
+                                         !isnan(v.y) & !isinf(v.y),
+                                         !isnan(v.z) & !isinf(v.z),
+                                         !isnan(v.w) & !isinf(v.w)));
+        }
+        nrc_hash_grid_backward_reg4(hash_grad, grid, sample.pos, d_hash4, level_res);
       };
       sync_block();
     };
@@ -636,14 +812,11 @@ inline void compile_nrc_network_kernels(
   }
 
   // -------------------------------------------------------------------------
-  // Kernel 3: nrc_train_mlp_grad_adam (Zero-atomic MLP gradient sum + Adam + EMA)
+  // Kernel 3a: nrc_train_mlp_grad_splitk (16x Split-K SM saturation + 4-way unroll)
   // -------------------------------------------------------------------------
   {
     Kernel1D k = [](
-        BufferVar<float> mlp_weights,
-        BufferVar<float> mlp_ema,
-        BufferVar<float> mlp_m,
-        BufferVar<float> mlp_v,
+        BufferVar<float> mlp_grad_partial,
         BufferVar<float> act_x,
         BufferVar<float> act_h0,
         BufferVar<float> act_h1,
@@ -652,6 +825,112 @@ inline void compile_nrc_network_kernels(
         BufferVar<float> del_1,
         BufferVar<float> del_2,
         BufferVar<float> del_3,
+        BufferVar<luisa::uint> sample_counter,
+        UInt batch_size) noexcept {
+      set_block_size(kNrcBlockSize);
+      const UInt tid = dispatch_id().x;
+      const UInt k_slice = tid / kMlpParamStride;
+      const UInt p = tid - k_slice * kMlpParamStride;
+      $if((k_slice >= kMlpGradSplitK) | (p >= kMlpParamCount)) { $return(); };
+      $if((sample_counter.read(0u) == 0u) | (batch_size == 0u)) {
+        mlp_grad_partial.write(k_slice * kMlpParamCount + p, 0.0f);
+        $return();
+      };
+
+      const UInt s_begin = (k_slice * batch_size) / kMlpGradSplitK;
+      const UInt s_end = ((k_slice + 1u) * batch_size) / kMlpGradSplitK;
+
+      auto reduce_weight = [&](const BufferVar<float> &del, UInt d_stride, UInt o,
+                               const BufferVar<float> &act, UInt a_stride, UInt j) noexcept -> Float {
+        Float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        UInt s = s_begin;
+        $while(s + 3u < s_end) {
+          a0 += del.read((s + 0u) * d_stride + o) * act.read((s + 0u) * a_stride + j);
+          a1 += del.read((s + 1u) * d_stride + o) * act.read((s + 1u) * a_stride + j);
+          a2 += del.read((s + 2u) * d_stride + o) * act.read((s + 2u) * a_stride + j);
+          a3 += del.read((s + 3u) * d_stride + o) * act.read((s + 3u) * a_stride + j);
+          s += 4u;
+        };
+        Float sum = (a0 + a1) + (a2 + a3);
+        $while(s < s_end) {
+          sum += del.read(s * d_stride + o) * act.read(s * a_stride + j);
+          s += 1u;
+        };
+        return sum;
+      };
+
+      auto reduce_bias = [&](const BufferVar<float> &del, UInt d_stride, UInt o) noexcept -> Float {
+        Float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        UInt s = s_begin;
+        $while(s + 3u < s_end) {
+          a0 += del.read((s + 0u) * d_stride + o);
+          a1 += del.read((s + 1u) * d_stride + o);
+          a2 += del.read((s + 2u) * d_stride + o);
+          a3 += del.read((s + 3u) * d_stride + o);
+          s += 4u;
+        };
+        Float sum = (a0 + a1) + (a2 + a3);
+        $while(s < s_end) {
+          sum += del.read(s * d_stride + o);
+          s += 1u;
+        };
+        return sum;
+      };
+
+      Float partial = 0.0f;
+      $if(p < kOffB0) {
+        const UInt o = p / kInputDim;
+        const UInt j = p - o * kInputDim;
+        partial = reduce_weight(del_0, kHiddenDim, o, act_x, kInputDim, j);
+      }
+      $elif(p < kOffW1) {
+        partial = reduce_bias(del_0, kHiddenDim, p - kOffB0);
+      }
+      $elif(p < kOffB1) {
+        const UInt loc = p - kOffW1;
+        const UInt o = loc / kHiddenDim;
+        const UInt j = loc - o * kHiddenDim;
+        partial = reduce_weight(del_1, kHiddenDim, o, act_h0, kHiddenDim, j);
+      }
+      $elif(p < kOffW2) {
+        partial = reduce_bias(del_1, kHiddenDim, p - kOffB1);
+      }
+      $elif(p < kOffB2) {
+        const UInt loc = p - kOffW2;
+        const UInt o = loc / kHiddenDim;
+        const UInt j = loc - o * kHiddenDim;
+        partial = reduce_weight(del_2, kHiddenDim, o, act_h1, kHiddenDim, j);
+      }
+      $elif(p < kOffW3) {
+        partial = reduce_bias(del_2, kHiddenDim, p - kOffB2);
+      }
+      $elif(p < kOffB3) {
+        const UInt loc = p - kOffW3;
+        const UInt o = loc / kHiddenDim;
+        const UInt j = loc - o * kHiddenDim;
+        partial = reduce_weight(del_3, kOutputDim, o, act_h2, kHiddenDim, j);
+      }
+      $else {
+        partial = reduce_bias(del_3, kOutputDim, p - kOffB3);
+      };
+
+      mlp_grad_partial.write(k_slice * kMlpParamCount + p, partial);
+    };
+    k.function()->set_name("nrc_train_mlp_grad_splitk");
+    out.train_mlp_grad_splitk_k = std::make_unique<NrcNetworkKernels::TrainMlpGradSplitKShader>(
+        device.compile(k, make_opt("nrc_train_mlp_grad_splitk")));
+  }
+
+  // -------------------------------------------------------------------------
+  // Kernel 3b: nrc_train_mlp_adam_reduce (Reduce 16 Split-K partials + Adam + EMA)
+  // -------------------------------------------------------------------------
+  {
+    Kernel1D k = [](
+        BufferVar<float> mlp_weights,
+        BufferVar<float> mlp_ema,
+        BufferVar<float> mlp_m,
+        BufferVar<float> mlp_v,
+        BufferVar<float> mlp_grad_partial,
         BufferVar<luisa::uint> sample_counter,
         Var<NrcAdamParamsGpu> adam,
         UInt batch_size) noexcept {
@@ -662,91 +941,15 @@ inline void compile_nrc_network_kernels(
       };
 
       Float grad_sum = 0.0f;
-      Bool is_weight = true;
+      for (std::uint32_t s = 0u; s < kMlpGradSplitK; ++s) {
+        grad_sum += mlp_grad_partial.read(s * kMlpParamCount + p);
+      }
 
-      $if(p < kOffB0) {
-        // W0[o, j]
-        const UInt o = p / kInputDim;
-        const UInt j = p - o * kInputDim;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_0.read(s * kHiddenDim + o) * act_x.read(s * kInputDim + j);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffW1) {
-        // b0[o]
-        is_weight = false;
-        const UInt o = p - kOffB0;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_0.read(s * kHiddenDim + o);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffB1) {
-        // W1[o, j]
-        const UInt loc = p - kOffW1;
-        const UInt o = loc / kHiddenDim;
-        const UInt j = loc - o * kHiddenDim;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_1.read(s * kHiddenDim + o) * act_h0.read(s * kHiddenDim + j);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffW2) {
-        // b1[o]
-        is_weight = false;
-        const UInt o = p - kOffB1;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_1.read(s * kHiddenDim + o);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffB2) {
-        // W2[o, j]
-        const UInt loc = p - kOffW2;
-        const UInt o = loc / kHiddenDim;
-        const UInt j = loc - o * kHiddenDim;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_2.read(s * kHiddenDim + o) * act_h1.read(s * kHiddenDim + j);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffW3) {
-        // b2[o]
-        is_weight = false;
-        const UInt o = p - kOffB2;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_2.read(s * kHiddenDim + o);
-          s += 1u;
-        };
-      }
-      $elif(p < kOffB3) {
-        // W3[o, j]
-        const UInt loc = p - kOffW3;
-        const UInt o = loc / kHiddenDim;
-        const UInt j = loc - o * kHiddenDim;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_3.read(s * kOutputDim + o) * act_h2.read(s * kHiddenDim + j);
-          s += 1u;
-        };
-      }
-      $else {
-        // b3[o]
-        is_weight = false;
-        const UInt o = p - kOffB3;
-        UInt s = 0u;
-        $while(s < batch_size) {
-          grad_sum += del_3.read(s * kOutputDim + o);
-          s += 1u;
-        };
-      };
+      const Bool is_weight =
+          (p < kOffB0) |
+          ((p >= kOffW1) & (p < kOffB1)) |
+          ((p >= kOffW2) & (p < kOffB2)) |
+          ((p >= kOffW3) & (p < kOffB3));
 
       const Float g_raw = grad_sum / cast<float>(batch_size);
       const Float g = select(0.0f, clamp(g_raw, -100.0f, 100.0f), !isnan(g_raw) & !isinf(g_raw));
@@ -767,59 +970,15 @@ inline void compile_nrc_network_kernels(
       const Float w_ema = adam.ema_alpha * mlp_ema.read(p) + (1.0f - adam.ema_alpha) * w;
       mlp_ema.write(p, w_ema);
     };
-    k.function()->set_name("nrc_train_mlp_grad_adam");
-    out.train_mlp_adam_k = std::make_unique<NrcNetworkKernels::TrainMlpAdamShader>(
-        device.compile(k, make_opt("nrc_train_mlp_grad_adam")));
+    k.function()->set_name("nrc_train_mlp_adam_reduce");
+    out.train_mlp_adam_reduce_k = std::make_unique<NrcNetworkKernels::TrainMlpAdamReduceShader>(
+        device.compile(k, make_opt("nrc_train_mlp_adam_reduce")));
   }
 
-  // -------------------------------------------------------------------------
-  // Kernel 4: nrc_train_hash_adam (HashGrid Adam + EMA + clear hash_grad)
-  // -------------------------------------------------------------------------
-  {
-    Kernel1D k = [](
-        BufferVar<float> hash_weights,
-        BufferVar<float> hash_ema,
-        BufferVar<float> hash_m,
-        BufferVar<float> hash_v,
-        BufferVar<float> hash_grad,
-        BufferVar<luisa::uint> sample_counter,
-        Var<NrcAdamParamsGpu> adam,
-        UInt hash_param_count,
-        UInt batch_size) noexcept {
-      set_block_size(kNrcBlockSize);
-      const UInt p = dispatch_id().x;
-      $if(p >= hash_param_count) { $return(); };
-
-      const Float g_accum = hash_grad.read(p);
-      hash_grad.write(p, 0.0f); // Clear gradient for next step
-
-      $if((sample_counter.read(0u) == 0u) | (batch_size == 0u)) { $return(); };
-
-      const Float g_raw = g_accum / cast<float>(batch_size);
-      const Float g = select(0.0f, clamp(g_raw, -100.0f, 100.0f), !isnan(g_raw) & !isinf(g_raw));
-
-      Float w = hash_weights.read(p);
-      Float m = adam.beta1 * hash_m.read(p) + (1.0f - adam.beta1) * g;
-      Float v = adam.beta2 * hash_v.read(p) + (1.0f - adam.beta2) * g * g;
-      const Float m_hat = m * adam.inv_one_minus_beta1_t;
-      const Float v_hat = max(v * adam.inv_one_minus_beta2_t, 0.0f);
-      const Float step_delta = adam.lr * (m_hat / (sqrt(v_hat) + adam.eps));
-      w = select(w, w - step_delta, !isnan(step_delta) & !isinf(step_delta));
-
-      hash_m.write(p, m);
-      hash_v.write(p, v);
-      hash_weights.write(p, w);
-
-      const Float w_ema = adam.ema_alpha * hash_ema.read(p) + (1.0f - adam.ema_alpha) * w;
-      hash_ema.write(p, w_ema);
-    };
-    k.function()->set_name("nrc_train_hash_adam");
-    out.train_hash_adam_k = std::make_unique<NrcNetworkKernels::TrainHashAdamShader>(
-        device.compile(k, make_opt("nrc_train_hash_adam")));
-  }
+  // Kernel 4 (nrc_train_hash_adam) already compiled above via compile_nrc_hash_adam_kernel.
 
   // -------------------------------------------------------------------------
-  // Kernel 5: nrc_eval_queries_and_accum (EMA inference + film accumulation)
+  // Kernel 5: nrc_eval_queries_and_accum (half2 HashGrid + Register-Blocked Float4 MLP)
   // -------------------------------------------------------------------------
   {
     Kernel1D k = [level_res](
@@ -827,7 +986,7 @@ inline void compile_nrc_network_kernels(
         BufferVar<luisa::float4> pass_rad,
         BufferVar<luisa::float4> pass_normal,
         BufferVar<luisa::float4> pass_albedo,
-        BufferVar<float> hash_ema,
+        BufferVar<luisa::half2> hash_ema,
         BufferVar<float> mlp_ema,
         BufferVar<luisa::float4> film_combined,
         BufferVar<luisa::float4> film_normal,
@@ -837,55 +996,57 @@ inline void compile_nrc_network_kernels(
         UInt pixel_count,
         UInt write_aux) noexcept {
       set_block_size(kNrcBlockSize);
-      Shared<float> sh_layer{kSharedLayerFloats};
+      Shared<luisa::float4> sh_w{kW1Size / 4u};
+      Shared<float> sh_b{kHiddenDim};
 
       const UInt pid = dispatch_id().x;
       const Bool in_bounds = pid < pixel_count;
-      Var<NrcQueryRecordGpu> q{};
       Bool need_eval = false;
+      Float3 thp_fac = make_float3(0.0f);
+      // Reuse h_b[0..11] for encoded input & precompute thp*(rho_d+rho_s) -> cuts ~70 regs/thread!
+      std::array<Float4, kHiddenDim4> h_a;
+      std::array<Float4, kHiddenDim4> h_b;
+      Float3 y_out = make_float3(0.0f);
+
       $if(in_bounds) {
-        q = queries.read(pid);
-        need_eval = (q.valid != 0u);
+        const auto q = queries.read(pid);
+        need_eval = nrc_query_is_valid(q);
+        $if(need_eval) {
+          Float3 pos, wo, norm, diff_a, spec_a, thp;
+          Float rough = 1.0f;
+          nrc_unpack_query(q, pos, wo, norm, rough, diff_a, spec_a, thp);
+          thp_fac = thp * max(diff_a + spec_a, make_float3(0.0f));
+          nrc_encode_features_reg4(hash_ema, grid, pos, wo, norm,
+                                   rough, diff_a, spec_a, level_res, h_b);
+        };
       };
 
-      ArrayFloat<kInputDim> x;
-      ArrayFloat<kHiddenDim> h0;
-      ArrayFloat<kHiddenDim> h1;
-      ArrayFloat<kHiddenDim> h2;
-      ArrayFloat<kOutputDim> y_out;
-
-      $if(need_eval) {
-        nrc_encode_features(hash_ema, grid, q.pos, q.wo, q.normal,
-                            q.roughness, q.diffuse_albedo, q.specular_albedo,
-                            level_res, x);
-      };
-
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW0, kW0Size + kB0Size);
-      $if(need_eval) { nrc_linear_fwd_shared<kInputDim, kHiddenDim, true>(sh_layer, x, h0); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW0, kW0Size, kOffB0, kB0Size);
+      $if(need_eval) { nrc_linear_fwd_reg4<kInputDim4, kHiddenDim4, true>(sh_w, sh_b, h_b, h_a); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW1, kW1Size + kB1Size);
-      $if(need_eval) { nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h0, h1); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW1, kW1Size, kOffB1, kB1Size);
+      $if(need_eval) { nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h_a, h_b); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW2, kW2Size + kB2Size);
-      $if(need_eval) { nrc_linear_fwd_shared<kHiddenDim, kHiddenDim, true>(sh_layer, h1, h2); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW2, kW2Size, kOffB2, kB2Size);
+      $if(need_eval) { nrc_linear_fwd_reg4<kHiddenDim4, kHiddenDim4, true>(sh_w, sh_b, h_b, h_a); };
       sync_block();
 
-      nrc_load_layer_shared(mlp_ema, sh_layer, kOffW3, kW3Size + kB3Size);
-      $if(need_eval) { nrc_linear_fwd_shared<kHiddenDim, kOutputDim, false>(sh_layer, h2, y_out); };
+      nrc_load_layer_shared4(mlp_ema, sh_w, sh_b, kOffW3, kW3Size, kOffB3, kB3Size);
+      $if(need_eval) { y_out = nrc_linear_out3_reg4(sh_w, sh_b, h_a); };
       sync_block();
 
       $if(in_bounds) {
         Float4 rad = pass_rad.read(pid);
         $if(need_eval) {
-          const Float3 raw_pred = max(make_float3(y_out[0u], y_out[1u], y_out[2u]), make_float3(0.0f));
-          const Float3 fac = max(q.diffuse_albedo + q.specular_albedo, make_float3(0.0f));
-          const Float3 cached = q.throughput * fac * raw_pred;
+          const Float3 raw_pred = max(y_out, make_float3(0.0f));
+          const Float3 cached = thp_fac * raw_pred;
           const Float3 safe_cached = select(make_float3(0.0f), cached, is_finite3(cached));
           rad = make_float4(rad.xyz() + safe_cached, rad.w);
         };
-        const Float3 safe_rgb = select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
+        const Float3 safe_rgb =
+            select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
         const Float4 prev_c = film_combined.read(pid);
         film_combined.write(pid, prev_c + make_float4(safe_rgb, rad.w));
         film_sample_count.write(pid, film_sample_count.read(pid) + 1u);
