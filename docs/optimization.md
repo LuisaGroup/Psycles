@@ -32,7 +32,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
    - `closest_event` caches `surface_shader_id` across the traversal-to-surface boundary for non-volume/non-VT kernels so `emit_surface_shader_id()` avoids redundant hit shader lookups (`path_kernel_closest_event.cpp`, `path_kernel_pipeline.cpp`).
 5. **Pre-Packed Light Tables & Constant Background Inlining (M3M):**
    - `scene_instances_upload.cpp` packs 64 B `EmissiveTriangleGeometryGpu` records (world-space vertices, area, geometric normal, packed shader/emission metadata); `path_tracer_scene_upload.cpp` emits compact `LightDistributionPayloadGpu` records and adaptive CDF guide bins (`8192` / `32768` / `65536`).
-   - `PathKernelConfig::inline_constant_background()` inlines constant-emission backgrounds directly inside closest-hit resolution (eliminating the `shade_background` subroutine on constant-sky scenes such as `bmw27`: `4 -> 3` subroutines), configurable via `RenderTuningConfig::inline_constant_background` (`PSYCLES_INLINE_CONSTANT_BACKGROUND` in `src/luisa/path_tracer_env_config.cpp`).
+   - `PathKernelConfig::inline_constant_background()` inlines constant-emission backgrounds directly inside closest-hit resolution (eliminating the `shade_background` subroutine on constant-sky scenes such as `bmw27`: `4 -> 3` subroutines), configurable via `RenderTuningConfig::inline_constant_background` (`PSYCLES_INLINE_CONSTANT_BACKGROUND` in `src/render/schedule/env_config.cpp`).
 6. **Safe Native Fast Math:**
    - Production kernels compile with `enable_fast_math = true` (using `rsqrt` normalizations enforced by `tests/test_luisa_shader_performance_policy.py`), while CPU LLVM backends omit `nnan`/`ninf` poison flags to keep Cycles IEEE edge predicates exact.
    - Spherical triangle NEE (`include/psycles/render/math/spherical_geometry.h`) uses `warp_active_any(uses_solid_angle)` when `compute_warp_size() > 1u` (`simd`, `hip`, `dx`, `vk`) and plain scalar branching when `compute_warp_size() == 1u` (`fallback`).
@@ -41,7 +41,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
 
 ## 3. Wavefront Coroutine Scheduling, Surface Sorting & Shadow Queue
 
-When running with `wavefront-staged` on GPU (`src/render/schedule/executor.cpp`, `src/luisa/path_kernel_pipeline.cpp`):
+When running with `wavefront-staged` on GPU (`src/render/schedule/executor.cpp`, `src/render/schedule/pipeline.cpp`):
 
 - **Unified `is_coro` Staged Path Coroutine:** Persistent per-path state lives in pool-managed coroutine frames (`AtomicBufferFilmAccumulator`), while `megakernel` records the same pipeline without `$suspend` cuts (`LocalRegisterFilmAccumulator`).
 - **Session-Cached Surface Sorting:** `make_surface_sort_handler_factory()` shares a `SurfaceSortShaderCache` across compatible bucket boundaries, avoiding duplicate radix-sort kernel compilation.

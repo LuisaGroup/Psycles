@@ -1,6 +1,6 @@
 #include "cycles_svm_light_emission_fixture.h"
 #include "cycles_svm_stack_extent_test_support.h"
-#include "path_kernel_builder.h"
+#include "../src/render/schedule/builder.h"
 #include "path_kernel_direct_light_task.h"
 #include "../src/render/world/bsdf_tables.h"
 

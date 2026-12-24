@@ -1,6 +1,6 @@
 #include "../render/lights/light_visibility.h"
 #include "../render/lights/light_links.h"
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/surface_ray.h>

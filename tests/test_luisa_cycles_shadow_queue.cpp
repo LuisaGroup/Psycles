@@ -2,8 +2,8 @@
 #include "../src/render/schedule/queues/direct_light_queue.h"
 #include "path_kernel_direct_light_task.h"
 #include "../src/render/schedule/queues/shadow_spatial_sort.h"
-#include "path_kernel_transitions.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/transitions.h"
+#include "../src/render/schedule/session_internal.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/luisa/volume_guiding.h>

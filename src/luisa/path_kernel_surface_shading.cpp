@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "path_kernel_emissive_triangle.h"
 #include "path_kernel_surface_emission.h"
 #include "../render/shaders/closures/surface_shader.h"

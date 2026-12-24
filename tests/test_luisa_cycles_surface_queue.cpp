@@ -2,7 +2,7 @@
 #include "../src/render/schedule/queues/surface_sort.h"
 #include "../src/render/schedule/queues/surface_buckets.h"
 #include "../src/render/schedule/queues/surface_queue.h"
-#include "path_kernel_transitions.h"
+#include "../src/render/schedule/transitions.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/luisa/cycles_svm_translator.h>

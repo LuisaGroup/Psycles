@@ -1,6 +1,6 @@
 #include "../render/lights/cylinder_light.h"
 #include "path_tracer_cycles_svm_light.h"
-#include "detail/svm_compilation_policy.h"
+#include "../render/schedule/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_background.h"
 #include "path_tracer_cycles_svm_shader_data.h"
 #include "../render/schedule/memory/vt/cache.h"

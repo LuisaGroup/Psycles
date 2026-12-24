@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include <psycles/luisa/device_execution.h>
 #include "../render/passes/sppm/pass.h"
 #include "path_kernel_heterogeneous_volume.h"

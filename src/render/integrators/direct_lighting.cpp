@@ -1,11 +1,11 @@
 #include <psycles/luisa/integrator.h>
 
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../transport/caustics/manifold.h"
 #include "../schedule/coro/coro_transitions.h"
 #include "../../luisa/path_kernel_direct_light_task.h"
 #include "../../luisa/path_kernel_direct_light_trace.h"
-#include "../../luisa/path_kernel_transitions.h"
+#include "../schedule/transitions.h"
 #include "../../luisa/path_tracer_cycles_svm_surface.h"
 #include "../transport/primary_closest.h"
 

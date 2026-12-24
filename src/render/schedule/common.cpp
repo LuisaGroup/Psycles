@@ -1,4 +1,4 @@
-#include "path_tracer_internal.h"
+#include "session_internal.h"
 
 #include <bit>
 

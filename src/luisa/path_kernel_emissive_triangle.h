@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "path_kernel_triangle_geometry.h"
 
 #include <psycles/luisa/triangle_light_sampling.h>

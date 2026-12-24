@@ -1,7 +1,7 @@
 #pragma once
 
 #include "displacement_plan.h"
-#include "../../luisa/path_tracer_internal.h"
+#include "../schedule/session_internal.h"
 #include "geometry.h"
 
 #include <map>

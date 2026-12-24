@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../luisa/path_kernel_builder.h"
+#include "../builder.h"
 #include "../../../luisa/path_kernel_direct_light_task.h"
 
 #include <array>

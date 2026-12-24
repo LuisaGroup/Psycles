@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/path_tracer_internal.h"
+#include "../schedule/session_internal.h"
 
 #include <psycles/luisa/area_light_sampling.h>
 

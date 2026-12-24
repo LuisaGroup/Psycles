@@ -1,7 +1,7 @@
 #include "cycles_film_routing_test_support.h"
 #include "film_atomic_order_diagnostic.h"
 #include "../src/render/film/optional_light_passes.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <psycles/luisa/volume_guiding.h>
 

@@ -1,5 +1,5 @@
 #include "../src/render/schedule/memory/attribute_residency.h"
-#include "../src/luisa/path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "../src/render/world/tangent_space.h"
 
 #include <cmath>

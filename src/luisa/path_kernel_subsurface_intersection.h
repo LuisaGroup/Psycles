@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_internal.h"
+#include "../render/schedule/session_internal.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -17,7 +17,7 @@
 #include "partition_page_lifetimes.h"
 #include "partition_sample_milestones.h"
 
-#include "../../../../luisa/path_tracer_internal.h"
+#include "../../session_internal.h"
 
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/surface_ray.h>

@@ -11,7 +11,7 @@
 #include "shadow_storage.h"
 #include "shadow_spatial_sort.h"
 #include "surface_buckets.h"
-#include "../../../luisa/path_kernel_transitions.h"
+#include "../transitions.h"
 #include "../memory/ooc/accel_cache.h"
 #include "../memory/ooc/instance_partition_cache.h"
 #include "../memory/vt/cache.h"

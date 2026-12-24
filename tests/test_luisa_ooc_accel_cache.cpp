@@ -15,7 +15,7 @@
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
 #include "../src/render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../src/render/schedule/memory/ooc/partition_proxy_bvh.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <luisa/coro/coro_frame_storage.h>

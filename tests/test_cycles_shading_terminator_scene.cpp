@@ -1,7 +1,7 @@
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_object.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <array>
 #include <iostream>

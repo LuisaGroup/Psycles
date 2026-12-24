@@ -5,7 +5,7 @@
 #include <psycles/luisa/surface_ray.h>
 #include <psycles/luisa/volume_shadow_interval.h>
 
-#include "../src/luisa/path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <array>
 #include <cmath>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_internal.h"
+#include "../render/schedule/session_internal.h"
 
 #include <psycles/luisa/volume_stack.h>
 

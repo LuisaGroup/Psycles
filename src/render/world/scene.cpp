@@ -13,7 +13,7 @@
 #include "../schedule/memory/ooc/instance_partition_cache.h"
 #include "bsdf_tables.h"
 #include "shader_scene.h"
-#include "../../luisa/path_tracer_internal.h"
+#include "../schedule/session_internal.h"
 #include "../schedule/memory/render_memory.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"

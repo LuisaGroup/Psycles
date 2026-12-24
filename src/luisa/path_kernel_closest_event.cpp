@@ -1,6 +1,6 @@
 #include "../render/world/geometry/indexed_quad_access.h"
 #include "../render/lights/cylinder_light.h"
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include <psycles/luisa/device_execution.h>
 #include "../render/shaders/context/shader_identity.h"
 #include "path_kernel_curve_primitive.h"

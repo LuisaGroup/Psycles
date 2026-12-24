@@ -3,7 +3,7 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <algorithm>
 #include <array>

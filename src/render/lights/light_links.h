@@ -1,5 +1,5 @@
 #pragma once
-#include "../../luisa/path_tracer_internal.h"
+#include "../schedule/session_internal.h"
 #include <psycles/luisa/cycles_path_state.h>
 
 namespace psycles::luisa_backend::detail {

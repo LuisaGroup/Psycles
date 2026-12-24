@@ -1,7 +1,7 @@
 #include "../src/render/shaders/context/scene_image.h"
 #include "cycles_texture_sampling.h"
 #include "../src/render/world/image_decode.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/core_nodes.h>

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "path_tracer_cycles_svm_background.h"
-#include "detail/svm_compilation_policy.h"
+#include "../render/schedule/svm_compilation_policy.h"
 
 #include "../render/shaders/context/evaluation.h"
 #include "path_tracer_cycles_svm_emission.h"

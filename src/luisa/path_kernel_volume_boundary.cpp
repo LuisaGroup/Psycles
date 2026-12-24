@@ -1,7 +1,7 @@
 #include "path_kernel_volume_boundary.h"
 
 #include "../render/shaders/context/shader_identity.h"
-#include "detail/path_kernel_contexts.h"
+#include "../render/schedule/contexts.h"
 
 #include <psycles/luisa/surface_ray.h>
 

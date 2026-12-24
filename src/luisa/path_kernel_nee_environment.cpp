@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "path_kernel_direct_light_trace.h"
 #include "path_kernel_environment_light.h"
 

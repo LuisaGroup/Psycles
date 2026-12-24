@@ -14,7 +14,7 @@
 #include "../src/render/schedule/memory/vt/native_pages.h"
 #endif
 
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "../src/render/schedule/memory/vt/budget.h"
 #include "../src/render/schedule/memory/vt/source_blocks.h"
 #include "../src/render/schedule/memory/vt/cache.h"

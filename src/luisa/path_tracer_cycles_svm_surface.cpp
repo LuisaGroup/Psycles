@@ -1,5 +1,5 @@
 #include "path_tracer_cycles_svm_surface.h"
-#include "detail/svm_compilation_policy.h"
+#include "../render/schedule/svm_compilation_policy.h"
 
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "../render/transport/caustics/manifold.h"

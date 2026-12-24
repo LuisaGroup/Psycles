@@ -9,7 +9,7 @@
 #include "gdpt_types.h"
 
 #include "../world/geometry/curve_ribbon_component.h"
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../schedule/executor.h"
 #include "../schedule/host_profiler_hook.h"
 

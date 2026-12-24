@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../src/render/schedule/builder.h"
 #include "../src/render/schedule/queues/direct_light_queue.h"
 
 #include <algorithm>

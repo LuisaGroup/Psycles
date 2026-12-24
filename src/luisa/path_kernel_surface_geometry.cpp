@@ -1,5 +1,5 @@
 #include "../render/world/geometry/indexed_quad_access.h"
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "../render/sensors/footprint.h"
 #include "path_kernel_surface_primitive.h"
 #include "../render/shaders/context/evaluation.h"

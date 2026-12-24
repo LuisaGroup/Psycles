@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../src/render/schedule/builder.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/sampler.h>

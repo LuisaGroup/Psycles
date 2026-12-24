@@ -2,7 +2,7 @@
 #include "../transport/bidir_wavefront_connect.h"
 #include "mlt_sampler_dsl.h"
 
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../schedule/executor.h"
 
 #include <psycles/luisa/integrator.h>

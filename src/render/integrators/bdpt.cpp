@@ -2,7 +2,7 @@
 #include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../schedule/executor.h"
 #include "../schedule/host_profiler_hook.h"
 

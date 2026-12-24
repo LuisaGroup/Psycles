@@ -12,18 +12,18 @@
 #include <psycles/luisa/spectrum.h>
 #include <psycles/luisa/volume_majorant_hierarchy.h>
 
-#include "../render/schedule/executor.h"
-#include "../render/shaders/context/scene_image.h"
-#include "../render/schedule/memory/vt/udim_image.h"
-#include "../render/schedule/memory/geometry_residency_plan.h"
-#include "../render/schedule/memory/vram_residency_planner.h"
-#include "../render/film/film_grid.h"
-#include "../render/world/types.h"
-#include "../render/world/accel.h"
-#include "../render/world/volume_metadata.h"
-#include "../render/math/math_constants.h"
-#include "../render/volumes/volume_guiding_filter.h"
-#include "../render/lights/nee_ris_tile_table.h"
+#include "executor.h"
+#include "../shaders/context/scene_image.h"
+#include "memory/vt/udim_image.h"
+#include "memory/geometry_residency_plan.h"
+#include "memory/vram_residency_planner.h"
+#include "../film/film_grid.h"
+#include "../world/types.h"
+#include "../world/accel.h"
+#include "../world/volume_metadata.h"
+#include "../math/math_constants.h"
+#include "../volumes/volume_guiding_filter.h"
+#include "../lights/nee_ris_tile_table.h"
 
 #include <algorithm>
 #include <array>

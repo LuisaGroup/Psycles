@@ -8,7 +8,7 @@
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "path_kernel_curve_primitive.h"
 #include "../render/schedule/queues/shadow_storage.h"
-#include "path_kernel_transitions.h"
+#include "../render/schedule/transitions.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <luisa/dsl/coro_func.h>

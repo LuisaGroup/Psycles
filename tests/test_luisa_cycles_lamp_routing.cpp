@@ -1,6 +1,6 @@
 #include "cycles_lamp_routing_fixture.h"
-#include "path_kernel_builder.h"
-#include "path_kernel_transitions.h"
+#include "../src/render/schedule/builder.h"
+#include "../src/render/schedule/transitions.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/path_tracer.h>

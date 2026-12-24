@@ -1,6 +1,6 @@
 #include "../render/world/geometry/indexed_quad_access.h"
 #include "path_tracer_cycles_svm_shadow.h"
-#include "detail/svm_compilation_policy.h"
+#include "../render/schedule/svm_compilation_policy.h"
 
 #include "../render/shaders/context/evaluation.h"
 #include "path_tracer_cycles_svm_curve.h"

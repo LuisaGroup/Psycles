@@ -18,7 +18,7 @@
 #include "../src/render/schedule/memory/vt/residency.h"
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
 #include "../src/render/schedule/memory/geometry_replay.h"
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <luisa/luisa-compute.h>
 

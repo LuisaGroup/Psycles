@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_contexts.h"
+#include "contexts.h"
 
 namespace psycles::luisa_backend::detail {
 

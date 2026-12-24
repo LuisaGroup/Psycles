@@ -3,7 +3,7 @@
 
 #include "../../../../luisa/cycles_texture_sampling.h"
 #include "../../../world/image_decode.h"
-#include "../../../../luisa/path_tracer_internal.h"
+#include "../../session_internal.h"
 #include "cache_mipmap.h"
 #include <luisa/core/logging.h>
 

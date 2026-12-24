@@ -1,5 +1,5 @@
 #include "displacement.h"
-#include "../../luisa/detail/svm_compilation_policy.h"
+#include "../schedule/svm_compilation_policy.h"
 
 #include "../shaders/context/evaluation.h"
 #include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"

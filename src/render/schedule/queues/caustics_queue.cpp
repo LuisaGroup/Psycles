@@ -5,7 +5,7 @@
 
 #include "../memory/ooc/accel_cache.h"
 #include "../memory/ooc/instance_partition_cache.h"
-#include "../../../luisa/path_kernel_builder.h"
+#include "../builder.h"
 #include "surface_buckets.h"
 #include "../memory/vt/cache.h"
 #include "warp_append_task_queue.h"

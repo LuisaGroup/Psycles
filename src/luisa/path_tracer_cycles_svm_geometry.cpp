@@ -1,6 +1,6 @@
 #include "path_tracer_cycles_svm_geometry.h"
 
-#include "path_tracer_internal.h"
+#include "../render/schedule/session_internal.h"
 #include "../render/world/geometry.h"
 
 #include "../render/shaders/context/shader_identity.h"

@@ -1,4 +1,4 @@
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
 

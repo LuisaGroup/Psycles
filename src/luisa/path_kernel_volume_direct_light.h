@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 
 #include <psycles/luisa/homogeneous_volume_segment.h>
 

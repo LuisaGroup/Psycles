@@ -1,4 +1,4 @@
-#include "path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "psycles_kernel_bench_support.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 #include "../src/render/schedule/memory/vt/preflight.h"

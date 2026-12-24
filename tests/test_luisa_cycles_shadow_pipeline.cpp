@@ -1,6 +1,6 @@
 #include "cycles_shadow_queue_fixture.h"
 #include "../src/render/schedule/queues/direct_light_queue.h"
-#include "path_kernel_transitions.h"
+#include "../src/render/schedule/transitions.h"
 
 #include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>

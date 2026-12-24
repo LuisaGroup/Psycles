@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../transport/caustics/manifold.h"
 #include "../schedule/coro/coro_transitions.h"
 #include "../../luisa/path_kernel_direct_light_task.h"

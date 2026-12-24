@@ -1,11 +1,11 @@
 #include "manifold_walk_core.h"
-#include "../../../luisa/detail/svm_compilation_policy.h"
+#include "../../schedule/svm_compilation_policy.h"
 
 #include "../../surfaces/microfacet_fresnel.h"
 #include "../../shaders/closures/surface_shader.h"
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../lights/area_light.h"
-#include "../../../luisa/path_kernel_builder.h"
+#include "../../schedule/builder.h"
 #include "../../../luisa/path_tracer_cycles_svm_light.h"
 #include "../../../luisa/path_tracer_cycles_svm_shadow.h"
 

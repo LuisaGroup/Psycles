@@ -1,4 +1,4 @@
-#include "../src/luisa/detail/svm_compilation_policy.h"
+#include "../src/render/schedule/svm_compilation_policy.h"
 #include "../src/luisa/path_tracer_cycles_svm_kernel_globals.h"
 #include "../src/render/world/shader_scene.h"
 #include "../src/luisa/path_tracer_cycles_svm_shader_data.h"

@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "../render/lights/light_links.h"
 #include "path_kernel_environment_light.h"
 #include "../render/schedule/memory/vt/cache.h"

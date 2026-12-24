@@ -6,7 +6,7 @@
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "../schedule/executor.h"
 #include "../lights/light_tree.h"
 

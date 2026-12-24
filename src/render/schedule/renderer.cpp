@@ -1,5 +1,5 @@
-#include "path_tracer_internal.h"
-#include "../render/schedule/tiled_frame_session.h"
+#include "session_internal.h"
+#include "tiled_frame_session.h"
 
 namespace psycles::luisa_backend {
 

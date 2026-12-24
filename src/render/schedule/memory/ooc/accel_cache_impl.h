@@ -10,7 +10,7 @@
 #include "../vram_residency_planner.h"
 #include "../vt/clear_dispatch.h"
 
-#include "../../../../luisa/path_tracer_internal.h"
+#include "../../session_internal.h"
 
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>

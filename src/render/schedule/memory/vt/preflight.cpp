@@ -7,7 +7,7 @@
 #include "../../../../luisa/path_tracer_cycles_svm_background.h"
 #include "../../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
 #include "../../../../luisa/path_tracer_cycles_svm_shadow.h"
-#include "../../../../luisa/path_tracer_internal.h"
+#include "../../session_internal.h"
 #include "cache.h"
 #include "cache_detail.h"
 #include "cache_profile.h"

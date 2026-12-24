@@ -1,5 +1,5 @@
 #include "../../luisa/path_kernel_direct_light_task.h"
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 #include "film.h"
 
 namespace psycles::luisa_backend::detail {

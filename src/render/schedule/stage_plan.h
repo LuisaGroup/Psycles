@@ -1,19 +1,19 @@
 #pragma once
 
 #include <psycles/luisa/device_execution.h>
-#include "../path_kernel_direct_light_task.h"
-#include "../../render/lights/nee_ris_tile_table.h"
-#include "../path_kernel_scene_geometry_plan.h"
-#include "../../render/schedule/stage_policy.h"
-#include "../path_kernel_volume_state.h"
-#include "../../render/sensors/camera.h"
-#include "../../render/lights/environment.h"
-#include "../path_tracer_geometry.h"
-#include "../../render/lights/light_distribution.h"
-#include "../../render/lights/light_tree.h"
-#include "../../render/lights/lighting.h"
-#include "../path_tracer_surfaces.h"
-#include "../../render/schedule/queues/ray_spatial_order.h"
+#include "../../luisa/path_kernel_direct_light_task.h"
+#include "../lights/nee_ris_tile_table.h"
+#include "../../luisa/path_kernel_scene_geometry_plan.h"
+#include "stage_policy.h"
+#include "../../luisa/path_kernel_volume_state.h"
+#include "../sensors/camera.h"
+#include "../lights/environment.h"
+#include "../../luisa/path_tracer_geometry.h"
+#include "../lights/light_distribution.h"
+#include "../lights/light_tree.h"
+#include "../lights/lighting.h"
+#include "../../luisa/path_tracer_surfaces.h"
+#include "queues/ray_spatial_order.h"
 
 #include <psycles/luisa/integrator.h>
 #include <psycles/luisa/sampler.h>

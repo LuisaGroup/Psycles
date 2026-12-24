@@ -1,7 +1,7 @@
 #pragma once
 
 #include "pass.h"
-#include "../../../luisa/path_kernel_builder.h"
+#include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
 #include <array>

@@ -3,7 +3,7 @@
 #include "../render/lights/light_visibility.h"
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 #include "path_kernel_volume_boundary.h"
 #include "../render/passes/sppm/pass.h"
 #include "../render/transport/caustics/manifold.h"
@@ -15,7 +15,7 @@
 #include "path_kernel_scene_traversal.h"
 #include "../render/schedule/queues/surface_buckets.h"
 #include "../render/schedule/queues/surface_queue.h"
-#include "path_kernel_transitions.h"
+#include "../render/schedule/transitions.h"
 #include "path_tracer_cycles_svm_surface.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"

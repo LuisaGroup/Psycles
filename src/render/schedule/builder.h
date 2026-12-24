@@ -1,9 +1,9 @@
 #pragma once
 
-#include "detail/path_kernel_stage_plan.h"
-#include "detail/path_kernel_contexts.h"
-#include "detail/path_kernel_stages.h"
-#include "../render/schedule/scheduler_tiling.h"
+#include "stage_plan.h"
+#include "contexts.h"
+#include "stages.h"
+#include "scheduler_tiling.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -1,7 +1,7 @@
 #include "path_trace_comparison_test_support.h"
 #include "psycles_kernel_bench_support.h"
 
-#include "../src/luisa/path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/scene.h>

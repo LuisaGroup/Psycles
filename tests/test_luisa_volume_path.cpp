@@ -1,7 +1,7 @@
 #include "volume_path_fixture.h"
 
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
-#include "../src/luisa/path_tracer_internal.h"
+#include "../src/render/schedule/session_internal.h"
 #include "../src/render/world/volume_majorant.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 

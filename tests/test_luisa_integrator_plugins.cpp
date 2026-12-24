@@ -1,4 +1,4 @@
-#include "path_kernel_builder.h"
+#include "../src/render/schedule/builder.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/render.h>

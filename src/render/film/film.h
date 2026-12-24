@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/path_kernel_builder.h"
+#include "../schedule/builder.h"
 
 namespace psycles::luisa_backend::detail {
 

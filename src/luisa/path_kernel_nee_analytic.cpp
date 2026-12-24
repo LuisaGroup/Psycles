@@ -1,5 +1,5 @@
 #include "../render/lights/cylinder_light.h"
-#include "path_kernel_builder.h"
+#include "../render/schedule/builder.h"
 
 #include "../render/lights/area_light.h"
 #include "path_kernel_direct_light_trace.h"
