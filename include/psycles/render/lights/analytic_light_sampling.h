@@ -293,9 +293,7 @@ sphere_light_pdf(
             cosine_hemisphere_pdf(
                 shading_normal,
                 direction),
-        0.5f *
-            cycles_sample_mapping::
-                inverse_two_pi,
+        0.5f * core::inverse_two_pi,
         had_transmission);
     return select(
         inside_pdf,
@@ -387,8 +385,7 @@ point_light_uv(
         0.0f,
         0.5f -
             atan2(local.x, local.y) *
-                cycles_sample_mapping::
-                    inverse_two_pi,
+                core::inverse_two_pi,
         has_azimuth);
     const auto v = select(
         0.0f,
@@ -476,9 +473,7 @@ sample_sphere_geometry(
                 cycles_sample_mapping::
                     sample_uniform_sphere(random);
             conditional_pdf =
-                0.5f *
-                cycles_sample_mapping::
-                    inverse_two_pi;
+                0.5f * core::inverse_two_pi;
         }
         $else {
             const auto hemisphere =
