@@ -151,6 +151,9 @@ set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/luisa/spectrum/xyz3_spectrum.cpp
     src/luisa/spectrum/hero_spectrum.cpp)
 
+set(PSYCLES_ENGINE_SENSOR_SOURCES
+    src/luisa/sensor/bidir_camera.cpp)
+
 set(PSYCLES_ENGINE_SAMPLER_SOURCES
     src/luisa/sampler/sampler_registry.cpp
     src/luisa/sampler/tabulated_sobol_sampler.cpp
