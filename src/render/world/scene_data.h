@@ -10,7 +10,8 @@
 #include "../shaders/context/program_data.h"
 #include "../volumes/majorant_resources.h"
 
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/engine_config.h>
+#include <luisa/runtime/device.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 

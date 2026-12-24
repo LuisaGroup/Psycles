@@ -1,3 +1,4 @@
+#include <psycles/render/schedule/renderer.h>
 #include "geometry_upload.h"
 #include "light_links.h"
 #include "images_upload.h"

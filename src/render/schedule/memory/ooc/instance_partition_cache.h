@@ -4,7 +4,7 @@
 #include "../../queues/ray_spatial_order.h"
 
 #include <psycles/scene/scene.h>
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/memory/options.h>
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 #include <luisa/dsl/sugar.h>

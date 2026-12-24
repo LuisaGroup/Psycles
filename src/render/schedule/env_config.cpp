@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/engine_config.h>
 #include <psycles/platform/cost_model.h>
 
 #include <algorithm>

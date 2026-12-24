@@ -2,7 +2,7 @@
 
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/memory/options.h>
 
 #include <cstdint>
 #include <span>

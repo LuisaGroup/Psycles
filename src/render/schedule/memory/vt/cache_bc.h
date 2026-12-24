@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/memory/options.h>
 
 #include <cstdint>
 #include <span>

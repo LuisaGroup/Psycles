@@ -1,3 +1,4 @@
+#include <psycles/render/schedule/renderer.h>
 #include "session.h"
 #include "../integrators/transport/nrc/support.h"
 #include "../integrators/transport/caustics/plugin.h"

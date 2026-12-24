@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/platform/device_execution.h>
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/path_scheduler.h>
 
 namespace psycles::render::detail::scheduler {
 

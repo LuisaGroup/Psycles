@@ -4,7 +4,8 @@
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/schedule/memory/options.h>
+#include <psycles/render/schedule/tuning.h>
 
 #include "../../../shaders/context/scene_image.h"
 

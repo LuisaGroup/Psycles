@@ -66,6 +66,9 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lights/portal.h
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
+    include/psycles/render/schedule/diagnostics.h
+    include/psycles/render/schedule/path_scheduler.h
+    include/psycles/render/schedule/memory/options.h
     include/psycles/render/schedule/memory/render_memory.h
     include/psycles/render/sensors/dimensions.h
     include/psycles/render/sensors/pixel_filter.h
@@ -138,6 +141,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/samplers/tabulated_sobol.h
         include/psycles/render/schedule/engine_config.h
         include/psycles/render/schedule/renderer.h
+        include/psycles/render/schedule/tuning.h
         include/psycles/render/sensors/film/light.h
         include/psycles/render/sensors/film/raster.h
         include/psycles/render/sensors/filter_sampling.h

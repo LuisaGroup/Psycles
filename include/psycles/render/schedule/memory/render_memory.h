@@ -2,13 +2,12 @@
 #pragma once
 
 #include <psycles/core/render_memory.h>
+#include <psycles/render/schedule/path_scheduler.h>
 
 namespace luisa::compute { class Device; }
 namespace psycles::scene { struct IntegratorConfig; }
 
 namespace psycles::render {
-
-enum class LuisaPathScheduler : std::uint8_t;
 
 struct RenderMemoryRequest {
   luisa::compute::Device &device;
