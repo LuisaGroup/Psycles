@@ -4,7 +4,7 @@
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../render/lights/area_light.h"
 #include "../render/lights/cylinder_light.h"
-#include "path_kernel_direct_light_task.h"
+#include "../render/transport/direct/task.h"
 #include "path_kernel_volume_environment_light.h"
 #include "path_kernel_volume_mesh_light.h"
 #include "path_kernel_volume_shadow.h"

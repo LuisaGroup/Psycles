@@ -1,6 +1,6 @@
 #include "cycles_svm_native_shadow_fixture.h"
 #include "cycles_svm_stack_extent_test_support.h"
-#include "path_kernel_direct_light_task.h"
+#include "../src/render/transport/direct/task.h"
 #include "../src/render/world/bsdf_tables.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/shadow.h"

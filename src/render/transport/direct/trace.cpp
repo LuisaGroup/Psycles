@@ -1,4 +1,4 @@
-#include "path_kernel_direct_light_trace.h"
+#include "trace.h"
 
 namespace psycles::luisa_backend::detail {
 namespace {

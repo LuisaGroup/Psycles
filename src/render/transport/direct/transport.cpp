@@ -1,12 +1,12 @@
-#include "../render/schedule/builder.h"
+#include "../../schedule/builder.h"
 
-#include "../render/shaders/context/shader_identity.h"
-#include "path_kernel_direct_light_task.h"
-#include "path_kernel_direct_light_trace.h"
-#include "../render/film/film_accumulator.h"
-#include "../render/schedule/memory/vt/cache.h"
-#include "../render/schedule/transitions.h"
-#include "path_kernel_volume_shadow.h"
+#include "../../shaders/context/shader_identity.h"
+#include "task.h"
+#include "trace.h"
+#include "../../film/film_accumulator.h"
+#include "../../schedule/memory/vt/cache.h"
+#include "../../schedule/transitions.h"
+#include "../../../luisa/path_kernel_volume_shadow.h"
 
 #include <psycles/luisa/cycles_ray_differential.h>
 #include <psycles/luisa/surface_ray.h>

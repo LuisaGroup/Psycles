@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/luisa/device_execution.h>
-#include "../../luisa/path_kernel_direct_light_task.h"
+#include "../transport/direct/task.h"
 #include "../lights/nee_ris_tile_table.h"
 #include "../transport/scene_geometry_plan.h"
 #include "stage_policy.h"

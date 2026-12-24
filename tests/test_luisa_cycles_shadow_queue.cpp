@@ -1,6 +1,6 @@
 #include "cycles_shadow_queue_fixture.h"
 #include "../src/render/schedule/queues/direct_light_queue.h"
-#include "path_kernel_direct_light_task.h"
+#include "../src/render/transport/direct/task.h"
 #include "../src/render/schedule/queues/shadow_spatial_sort.h"
 #include "../src/render/schedule/transitions.h"
 #include "../src/render/schedule/session_internal.h"

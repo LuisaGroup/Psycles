@@ -237,20 +237,20 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/transport/closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp
     src/luisa/path_kernel_curve_primitive.cpp
-    src/luisa/path_kernel_direct_light_consumer.cpp
+    src/render/transport/direct/consumer.cpp
     src/render/schedule/queues/direct_light_queue.cpp
-    src/luisa/path_kernel_direct_light_trace.cpp
-    src/luisa/path_kernel_direct_light_task.cpp
-    src/luisa/path_kernel_direct_light_transport.cpp
+    src/render/transport/direct/trace.cpp
+    src/render/transport/direct/task.cpp
+    src/render/transport/direct/transport.cpp
     src/render/transport/emissive_triangle.cpp
     src/render/transport/environment_light.cpp
     src/render/film/film.cpp
     src/render/transport/forward_light.cpp
     src/luisa/path_kernel_heterogeneous_volume.cpp
-    src/luisa/path_kernel_nee_analytic.cpp
-    src/luisa/path_kernel_nee_emissive_mesh.cpp
-    src/luisa/path_kernel_nee_environment.cpp
-    src/luisa/path_kernel_direct_light_nee.cpp
+    src/render/transport/direct/nee_analytic.cpp
+    src/render/transport/direct/nee_emissive_mesh.cpp
+    src/render/transport/direct/nee_environment.cpp
+    src/render/transport/direct/nee.cpp
     src/render/schedule/pipeline.cpp
     src/luisa/path_kernel_primitive_material.cpp
     src/render/transport/scene_traversal.cpp

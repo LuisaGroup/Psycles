@@ -1,13 +1,13 @@
-#include "path_kernel_direct_light_task.h"
-#include "../render/lights/light_links.h"
-#include "../render/schedule/builder.h"
-#include "../render/film/film.h"
-#include "../render/film/film_accumulator.h"
-#include "../render/schedule/transitions.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../render/schedule/memory/vt/cache.h"
-#include "../render/shaders/context/light.h"
+#include "task.h"
+#include "../../lights/light_links.h"
+#include "../../schedule/builder.h"
+#include "../../film/film.h"
+#include "../../film/film_accumulator.h"
+#include "../../schedule/transitions.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
+#include "../../schedule/memory/vt/cache.h"
+#include "../../shaders/context/light.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <luisa/dsl/coro_func.h>

@@ -1,8 +1,8 @@
-#include "../render/lights/cylinder_light.h"
-#include "../render/schedule/builder.h"
+#include "../../lights/cylinder_light.h"
+#include "../../schedule/builder.h"
 
-#include "../render/lights/area_light.h"
-#include "path_kernel_direct_light_trace.h"
+#include "../../lights/area_light.h"
+#include "trace.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/cycles_closure.h>

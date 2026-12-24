@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../../luisa/path_tracer_geometry.h"
-#include "../../../luisa/path_kernel_direct_light_task.h"
+#include "../direct/task.h"
 
 #include <psycles/luisa/spectrum.h>
 

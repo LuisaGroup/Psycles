@@ -5,7 +5,7 @@
 #include <psycles/luisa/path_tracer.h>
 #include <psycles/luisa/spectrum.h>
 
-#include "path_kernel_direct_light_task.h"
+#include "../src/render/transport/direct/task.h"
 
 #include <array>
 #include <cmath>
