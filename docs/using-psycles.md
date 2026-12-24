@@ -30,7 +30,7 @@ The example writes a 96 × 64 PNG, a linear EXR with extra surface data and a JS
 
 | Input | Entry point | Scope |
 | --- | --- | --- |
-| Blender | [Extension](../blender_addon/psycles/) or `psycles_render_blender_scene` | F12 and viewport integration. The standalone CLI consumes an exported scene package. [Cycles compatibility](cycles-compatibility.md) tracks tested shader nodes, passes and gaps. |
+| Blender | [Extension](../src/bridge/blender/addon/psycles/) or `psycles_render_blender_scene` | F12 and viewport integration. The standalone CLI consumes an exported scene package. [Cycles compatibility](cycles-compatibility.md) tracks tested shader nodes, passes and gaps. |
 | OpenUSD | `psycles_render_usd_scene` | Composed stages, instances, curves, volumes, UDIMs and Ptex. Material translation includes UsdPreviewSurface and subsets of [OpenPBR via MaterialX](usd_openpbr.md), [PxrSurface](usd_pxr_surface.md) and MDL. Check importer diagnostics, particularly for layered materials and proprietary nodes. |
 | [PBRT-v4](pbrt-v4.md) | `psycles_pbrt_inspect`, `psycles_render_pbrt_scene` | Native parsing, includes, spectra, participating media and [PBRT material models](pbrt-materials.md). The CLI runs Psycles transport. It records the requested PBRT integrator and sampler and reports substitutions. Some analytic shapes are tessellated. |
 | [Smaray SMS v3](sms.md) | `psycles_render_sms_scene` | Native binary input, authored subdivision with OpenSubdiv, static grooms and separate reflection and transmission limits. Some absorption and scattering inputs remain unsupported. |

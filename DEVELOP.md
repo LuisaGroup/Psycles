@@ -10,19 +10,19 @@ See [ownership and transport migration](docs/render-architecture.md) for depende
 
 ```text
 Psycles/
-  include/psycles/
-    adapter/        Blender scene importer public API
-    blender_bridge/ Native C ABI v2 declarations for the Blender extension
-    capi/           Blender-free C ABI (psycles_capi) for standalone/DCC hosts
-    compiler/       Core node registry, direct material builder, Cycles SVM IR & compiler
-    contract/       Immutable SceneDatabase, ShaderGraph, pass, plugin & transport contracts
-    core/           Core utility headers (thread pool, parallel helpers)
-    frontend_usd/   Blender-free USD/USDA loader and optional Hydra render delegate
-    io/             Multilayer OpenEXR & PFM image I/O, progressive pixel probe
-    luisa/          Luisa backend API, plugin interfaces (Spectrum/Sampler/Integrator), DirectJit
-    sampling/       Tabulated Sobol, Sobol-Burley, PMJ02BN, LightTree, filter builders
-  src/              Implementations matching each include module above
-  blender_addon/    Official Blender 4.2+ / 5.x Render Engine extension (`psycles/`)
+  include/psycles/   Public declarations by module
+    core/            Header-only utilities
+  src/               Matching modules and private implementations
+    scene/           Host scene descriptions, graph, snapshots and deltas
+    compiler/        Graph, direct and SVM lowering, OSL
+    io/              Image, optical prescription and color IO
+    platform/        Device and operating system services
+    render/          World, transport, scheduling, integrators and render plugins
+    bridge/          C API, Cycles, PBRT, SMS, USD and Blender adapters
+      blender/
+        import/      Standalone scene bundle reader
+        plugin/      Native Blender bridge
+        addon/psycles/  Python extension and scene synchronization
   python/           Zero-Blender `psycles_core.py` ctypes wrapper over `psycles_capi`
   examples/         CLI executables (render_core_minimal, render_demo, render_blender_scene, probe_nishita)
   tools/            Blender packaging, Cycles benchmark runner, path-trace oracle, policy scripts

@@ -136,7 +136,7 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 - `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/bridge/usd/hydra/render_delegate.cpp` when `pxr` is available).
 - `psycles_luisa` groups device translators (`src/compiler/`), shader nodes and surface, light and volume functions. `psycles_engine` assembles the recorded path, estimator plugins, scheduler and world. `Psycles::luisa_runtime` remains the application link target. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
 - `psycles_capi` (`Psycles::capi`) & `python/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
-- `psycles_blender` (`src/bridge/blender/plugin/`) & `blender_addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
+- `psycles_blender` (`src/bridge/blender/plugin/`) & `src/bridge/blender/addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
 - Examples (`examples/`):
   - `psycles_render_core_minimal`: minimal Blender-free standalone core + `DirectMaterialBuilder` renderer
   - `psycles_luisa_render_demo`: self-contained demo scene renderer
@@ -198,7 +198,7 @@ for each package. Missing imports or conflicting providers fail the install.
    cmake --build build --config Release --target psycles_blender_bundle
    ```
 
-2. Validate and package `blender_addon/psycles/` + native runtime libraries into a `.zip` archive (pass `--install` to install into Blender's `user_default` extension repository and enable it automatically):
+2. Validate and package `src/bridge/blender/addon/psycles/` + native runtime libraries into a `.zip` archive (pass `--install` to install into Blender's `user_default` extension repository and enable it automatically):
 
    ```bash
    python tools/package_blender_addon.py \

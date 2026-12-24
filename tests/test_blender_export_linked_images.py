@@ -113,7 +113,7 @@ def _main() -> None:
             (output / "scene.json").read_text(encoding="utf-8")
         )
         linked_name = "Library Relative Image [library.blend]"
-        sys.path.insert(0, str(exporter.parents[1] / "blender_addon"))
+        sys.path.insert(0, str(exporter.parents[1] / "src/bridge/blender/addon"))
         from psycles.scene_sync import export_depsgraph_memory
 
         payload, _, _ = export_depsgraph_memory(

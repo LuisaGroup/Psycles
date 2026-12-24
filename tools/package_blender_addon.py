@@ -17,7 +17,7 @@ import zipfile
 
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-_ADDON_SOURCE = _REPO_ROOT / "blender_addon" / "psycles"
+_ADDON_SOURCE = _REPO_ROOT / "src/bridge/blender/addon" / "psycles"
 
 _EXCLUDE_DIR_NAMES = {"__pycache__", ".git", ".cache", ".data", "tests"}
 _EXCLUDE_FILE_SUFFIXES = {".pyc", ".pyo", ".pdb", ".lib", ".exp", ".ilk", ".exe", ".a"}

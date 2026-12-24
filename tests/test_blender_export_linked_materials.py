@@ -48,7 +48,7 @@ def _test(exporter: Path, root: Path) -> None:
     scene = json.loads((output / "scene.json").read_text(encoding="utf-8"))
     _check(scene, expected)
 
-    sys.path.insert(0, str(exporter.parents[1] / "blender_addon"))
+    sys.path.insert(0, str(exporter.parents[1] / "src/bridge/blender/addon"))
     from psycles.scene_sync import export_depsgraph_memory
 
     payload, _, _ = export_depsgraph_memory(

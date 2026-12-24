@@ -31,7 +31,7 @@ libraries build independently of Blender, USD and LuisaCompute.
 - **Contracts (`include/psycles/scene/`):**
   - Immutable `SceneSnapshot` produced from atomic `SceneDelta` updates with stable resource IDs (never raw Luisa handles or GPU pointers).
   - Typed `ShaderGraph` (`surface`, `volume`, `displacement` roots plus bump projection), domain-aware mesh attributes (`point`, `corner`, `face`), ribbon and round curves, and `RenderSettings` (`PixelWindow` region render, plugin configs, caustics settings).
-- **Blender Adapter & C API v2 (`src/bridge/blender/import/`, `src/bridge/blender/plugin/`, `blender_addon/psycles/`):**
+- **Blender Adapter & C API v2 (`src/bridge/blender/import/`, `src/bridge/blender/plugin/`, `src/bridge/blender/addon/psycles/`):**
   - Preserves Blender node sockets, defaults, node-group recursion, mapping transforms, and light/world trees. Explicit diagnostics report unsupported nodes/sockets cleanly.
   - `PsyclesRenderParams` exposes `spectrum_model`, `sampler_model`, `caustics_method`, `sms_unbiased`, and `sms_max_trials`. `psycles_session_update_camera` enables fast camera-only viewport re-renders.
 - **Standalone C API & USD Frontend (`src/bridge/capi/`, `src/bridge/usd/import/`):**
