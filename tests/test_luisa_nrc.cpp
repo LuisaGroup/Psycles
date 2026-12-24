@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -288,6 +289,211 @@ using namespace luisa::compute;
   return std::abs(a - ref) / std::max(std::abs(ref), 1.0e-6);
 }
 
+namespace transport {
+
+using Output = psycles::io::MemoryOutputSink;
+using Scheduler = b::LuisaPathScheduler;
+
+constexpr c::PixelWindow full{0u, 0u, 31u, 23u};
+constexpr std::array crops{c::PixelWindow{2u, 1u, 13u, 19u},
+                           c::PixelWindow{15u, 1u, 14u, 19u}};
+constexpr unsigned capacity = 128u;
+constexpr unsigned spp = 3u;
+static_assert(crops[0].width * crops[0].height > capacity &&
+              crops[1].width * crops[1].height > capacity);
+
+struct Pass {
+  c::PassKind kind;
+  const char *label;
+  unsigned channels;
+};
+constexpr std::array passes{Pass{c::PassKind::combined, "Combined", 4u},
+                            Pass{c::PassKind::normal, "Normal", 3u},
+                            Pass{c::PassKind::albedo, "Albedo", 3u},
+                            Pass{c::PassKind::sample_count, "SampleCount", 1u}};
+
+bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
+          unsigned seed, c::PixelWindow window, Output &output) {
+  std::cout << "NRC transport scheduler=" << b::luisa_path_scheduler_name(scheduler)
+            << " seed=" << seed << " window=(" << window.x << ',' << window.y
+            << ") " << window.width << 'x' << window.height << " spp=" << spp
+            << " capacity=" << capacity << std::endl;
+  // Fresh sessions keep the frame number identical across cropped calls.
+  b::LuisaPathTracerBackend renderer{
+      Device{device.impl_shared()},
+      {.next_event_estimation = true,
+       .scheduler = scheduler,
+       .wavefront_frame_capacity = capacity,
+       .wavefront_tail_megakernel_threshold = 0u}};
+  c::RenderSettings settings{.full_extent = {full.width, full.height},
+                             .window = window,
+                             .seed = seed,
+                             .pixel_filter = c::PixelFilter::box,
+                             .filter_width = 1.0f};
+  auto &integrator = settings.integrator;
+  integrator.integrator_config.kind = c::IntegratorKind::nrc;
+  integrator.integrator_config.nrc_mode = 2u; // Freeze transport without online updates.
+  integrator.caustics_method = c::CausticsMethod::none;
+  integrator.max_bounces = 6u;
+  integrator.diffuse_bounces = 6u;
+  integrator.glossy_bounces = 6u;
+  integrator.transmission_bounces = 6u;
+  integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
+  for (const auto &pass : passes) {
+    settings.passes.push_back({.kind = pass.kind, .channels = pass.channels});
+  }
+  auto session = renderer.create_session(scene, settings);
+  if (!session || !session->render_samples(
+          {.first = 0u, .count = spp, .offset = 0u, .total = spp}, output) ||
+      output.cancelled()) {
+    std::cerr << "NRC transport session creation or render failed\n";
+    return false;
+  }
+
+  // MemoryOutputSink expands a cropped tile into a zero-filled full raster.
+  for (const auto &pass : passes) {
+    const auto *image = output.find(pass.kind);
+    if (!image || image->extent.width != full.width || image->extent.height != full.height ||
+        image->channels != pass.channels ||
+        image->pixels.size() != full.width * full.height * pass.channels) {
+      std::cerr << "Missing or malformed " << pass.label << " pass\n";
+      return false;
+    }
+    unsigned covered = 0u;
+    for (unsigned y = 0u; y < full.height; ++y) {
+      for (unsigned x = 0u; x < full.width; ++x) {
+        const bool inside = x >= window.x && x < window.x + window.width &&
+                            y >= window.y && y < window.y + window.height;
+        bool signal = false;
+        for (unsigned ch = 0u; ch < pass.channels; ++ch) {
+          const float v = image->pixels[(y * full.width + x) * pass.channels + ch];
+          if (!std::isfinite(v) || (!inside && v != 0.0f) ||
+              (inside && pass.kind == c::PassKind::sample_count && v != float(spp))) {
+            std::cerr << "Invalid " << pass.label << " at (" << x << ',' << y
+                      << ") channel=" << ch << " value=" << v << " inside=" << inside << '\n';
+            return false;
+          }
+          if (ch < 3u && std::abs(v) > 1.0e-4f) { signal = true; }
+        }
+        if (signal) { ++covered; }
+      }
+    }
+    if (covered * 10u < window.width * window.height) {
+      std::cerr << "Insufficient " << pass.label << " coverage, pixels=" << covered << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
+bool compare(const Output &reference, const Output &candidate, c::PixelWindow window,
+             const char *comparison) {
+  constexpr float abs_tol = 1.0e-5f;
+  constexpr float rel_tol = 2.0e-5f;
+  for (const auto &pass : passes) {
+    const auto &a = reference.find(pass.kind)->pixels;
+    const auto &b = candidate.find(pass.kind)->pixels;
+    float max_abs = 0.0f;
+    float max_rel = 0.0f;
+    unsigned bad = 0u;
+    for (unsigned y = window.y; y < window.y + window.height; ++y) {
+      for (unsigned x = window.x; x < window.x + window.width; ++x) {
+        for (unsigned ch = 0u; ch < pass.channels; ++ch) {
+          const auto i = (y * full.width + x) * pass.channels + ch;
+          const float delta = std::abs(a[i] - b[i]);
+          const float scale = std::max(std::abs(a[i]), std::abs(b[i]));
+          max_abs = std::max(max_abs, delta);
+          if (scale > 0.0f) { max_rel = std::max(max_rel, delta / scale); }
+          if (delta > abs_tol + rel_tol * scale && ++bad == 1u) {
+            std::cerr << comparison << ' ' << pass.label << " mismatch at (" << x << ','
+                      << y << ") channel=" << ch << " reference=" << a[i]
+                      << " candidate=" << b[i] << " delta=" << delta
+                      << " bound=" << (abs_tol + rel_tol * scale) << '\n';
+          }
+        }
+      }
+    }
+    std::cout << comparison << ' ' << pass.label << " max_abs=" << max_abs
+              << " max_rel=" << max_rel << " failed_channels=" << bad << '\n';
+    if (bad != 0u) { return false; }
+  }
+  return true;
+}
+
+// Raw native float32 vectors in seed, window, scheduler, pass order. Every
+// window uses the complete 31x23 raster, including zero borders. Pass order is
+// Combined RGBA, Normal RGB, Albedo RGB, SampleCount (one float).
+bool dump_pair(std::ofstream &dump, const Output &serial, const Output &staged) {
+  if (!dump.is_open()) { return true; }
+  for (const auto *output : {&serial, &staged}) {
+    for (const auto &pass : passes) {
+      const auto &values = output->find(pass.kind)->pixels;
+      dump.write(reinterpret_cast<const char *>(values.data()),
+                 static_cast<std::streamsize>(values.size() * sizeof(float)));
+    }
+  }
+  if (!dump) { std::cerr << "Failed to write NRC transport dump\n"; }
+  return static_cast<bool>(dump);
+}
+
+int run(Device &device, const char *dump_path) {
+  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  const auto cornell = make_cornell_box(false, true);
+  const auto compiled = compiler.compile_scene(cornell);
+  if (!compiled.ok()) {
+    std::cerr << "NRC transport Cornell compilation failed\n";
+    for (const auto &diagnostic : compiled.diagnostics) {
+      std::cerr << diagnostic.message << '\n';
+    }
+    return 1;
+  }
+  std::ofstream dump;
+  if (dump_path) {
+    dump.open(dump_path, std::ios::binary | std::ios::trunc);
+    if (!dump) {
+      std::cerr << "Cannot open NRC transport dump " << dump_path << '\n';
+      return 1;
+    }
+  }
+  // Preserve later diagnostic images even if an earlier comparison failed.
+  bool passed = true;
+  std::vector<float> previous;
+  for (unsigned seed : {42u, 113u}) {
+    Output serial, staged;
+    if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, full, serial) ||
+        !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, full, staged) ||
+        !dump_pair(dump, serial, staged)) { return 1; }
+    passed &= compare(serial, staged, full, "full serial/staged");
+    const auto &pixels = serial.find(c::PassKind::combined)->pixels;
+    if (previous == pixels) {
+      std::cerr << "Different seeds produced identical Cornell images\n";
+      passed = false;
+    }
+    previous = pixels;
+    for (const auto &window : crops) {
+      Output serial_crop, staged_crop;
+      if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, window, serial_crop) ||
+          !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, window, staged_crop) ||
+          !dump_pair(dump, serial_crop, staged_crop)) { return 1; }
+      passed &= compare(serial, serial_crop, window, "serial full/crop");
+      passed &= compare(staged, staged_crop, window, "staged full/crop");
+      passed &= compare(serial_crop, staged_crop, window, "crop serial/staged");
+    }
+  }
+  if (dump.is_open()) {
+    dump.close();
+    if (!dump) {
+      std::cerr << "Failed to close NRC transport dump " << dump_path << '\n';
+      return 1;
+    }
+  }
+  if (!passed) { return 1; }
+  std::cout << "[PASS] NRC path-only transport parity\n";
+  return 0;
+}
+
+} // namespace transport
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -301,6 +507,10 @@ int main(int argc, char **argv) {
   if (!device) {
     std::cerr << "Failed to create device for backend " << backend << "\n";
     return 1;
+  }
+
+  if (argc > 2 && std::string{argv[2]} == "--transport") {
+    return transport::run(device, argc > 3 ? argv[3] : nullptr);
   }
 
   // Test 1: Registry includes nrc
