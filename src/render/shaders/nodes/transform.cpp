@@ -12,21 +12,8 @@ namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 
 Float4x4 packed_transform(Cursor &cursor) noexcept {
-  // Cursor reads are state transitions. C++ does not specify argument
-  // evaluation order, so every bytecode word is consumed in its own
-  // full-expression.
-  const auto x0 = cursor.floating();
-  const auto x1 = cursor.floating();
-  const auto x2 = cursor.floating();
-  const auto x3 = cursor.floating();
-  const auto y0 = cursor.floating();
-  const auto y1 = cursor.floating();
-  const auto y2 = cursor.floating();
-  const auto y3 = cursor.floating();
-  const auto z0 = cursor.floating();
-  const auto z1 = cursor.floating();
-  const auto z2 = cursor.floating();
-  const auto z3 = cursor.floating();
+  const auto [x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3] =
+      cursor.affine_rows();
   const auto x = make_float4(x0, x1, x2, x3);
   const auto y = make_float4(y0, y1, y2, y3);
   const auto z = make_float4(z0, z1, z2, z3);

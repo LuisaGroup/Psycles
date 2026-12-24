@@ -30,8 +30,8 @@ Dual3 shading_position_dual(const ShaderData &shader_data) noexcept {
 }
 
 TriangleNormals triangle_normals(
-    const KernelGlobals &kernel_globals,
-    const ShaderData &shader_data) noexcept {
+    const KernelGlobals &kernel_globals, const ShaderData &shader_data,
+    const Int *motion_offset) noexcept {
   UInt i0;
   UInt i1;
   UInt i2;
@@ -48,7 +48,7 @@ TriangleNormals triangle_normals(
     i1 = indices.y;
     i2 = indices.z;
   };
-  const auto offset =
+  const auto offset = motion_offset ? *motion_offset :
       kernel_globals.object_normal_offset(shader_data.object);
   TriangleNormals n{
       .n0 = decode_packed_normal(
@@ -57,6 +57,9 @@ TriangleNormals triangle_normals(
           kernel_globals.attribute_normal(offset + normal_index(i1))),
       .n2 = decode_packed_normal(
           kernel_globals.attribute_normal(offset + normal_index(i2)))};
+  // A motion sample has its own packed normal stream. The optional vector
+  // lengths describe the base mesh only.
+  if (motion_offset) { return n; }
   if (const auto code = kernel_globals.normal_vector_code(shader_data.object)) {
     $if(*code >= 2u) {
       const auto weight = [&](UInt index) {

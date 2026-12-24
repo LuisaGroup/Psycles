@@ -315,18 +315,8 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
       $if (slot != 0u) { evaluate(slot); };
     }
   };
-  const auto x0 = cursor.floating();
-  const auto x1 = cursor.floating();
-  const auto x2 = cursor.floating();
-  const auto x3 = cursor.floating();
-  const auto y0 = cursor.floating();
-  const auto y1 = cursor.floating();
-  const auto y2 = cursor.floating();
-  const auto y3 = cursor.floating();
-  const auto z0 = cursor.floating();
-  const auto z1 = cursor.floating();
-  const auto z2 = cursor.floating();
-  const auto z3 = cursor.floating();
+  const auto [x0, x1, x2, x3, y0, y1, y2, y3, z0, z1, z2, z3] =
+      cursor.affine_rows();
 
   const auto cx0 = platform::try_const_float(x0);
   const auto cx1 = platform::try_const_float(x1);

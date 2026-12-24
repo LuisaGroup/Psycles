@@ -191,6 +191,7 @@ public:
   [[nodiscard]] luisa::compute::Expr<std::uint32_t>
   word_at(luisa::compute::Expr<std::uint32_t> relative_word) const noexcept;
   [[nodiscard]] luisa::compute::Expr<float> floating() noexcept;
+  [[nodiscard]] std::array<luisa::compute::Expr<float>, 12u> affine_rows() noexcept;
   [[nodiscard]] luisa::compute::Expr<float>
   floating_at(luisa::compute::Expr<std::uint32_t> relative_word) const noexcept;
   void advance(luisa::compute::Expr<std::uint32_t> word_count) noexcept;
@@ -303,8 +304,8 @@ void stack_store_int(Stack &stack, luisa::compute::Expr<std::uint32_t> offset,
 [[nodiscard]] Dual3
 shading_position_dual(const ShaderData &shader_data) noexcept;
 [[nodiscard]] TriangleNormals
-triangle_normals(const KernelGlobals &kernel_globals,
-                 const ShaderData &shader_data) noexcept;
+triangle_normals(const KernelGlobals &kernel_globals, const ShaderData &shader_data,
+                 const luisa::compute::Int *motion_offset = nullptr) noexcept;
 [[nodiscard]] luisa::compute::Float3
 triangle_smooth_normal_unnormalized_object_space(
     const KernelGlobals &kernel_globals, const TransformState &transform_state,

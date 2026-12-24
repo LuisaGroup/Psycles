@@ -376,6 +376,14 @@ luisa::compute::Expr<std::uint32_t> Cursor::word_at(
       _words.read(*_offset + relative_word)};
 }
 
+std::array<luisa::compute::Expr<float>, 12u> Cursor::affine_rows() noexcept {
+  // Braced initializers sequence the bytecode reads from left to right.
+  // Keep each scalar expression intact for static mapping specialization.
+  return {floating(), floating(), floating(), floating(),
+          floating(), floating(), floating(), floating(),
+          floating(), floating(), floating(), floating()};
+}
+
 luisa::compute::Expr<float> Cursor::floating() noexcept {
   if (_static_words != nullptr) {
     LUISA_ASSERT(_static_index < _static_count,

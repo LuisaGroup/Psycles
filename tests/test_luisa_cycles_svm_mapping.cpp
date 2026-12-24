@@ -2,6 +2,7 @@
 #include <psycles/compiler/svm/bytecode.h>
 
 #include "../src/render/shaders/context/evaluation.h"
+#include "../src/render/shaders/context/transform.h"
 
 #include <array>
 #include <bit>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -218,6 +220,70 @@ void append_payload(std::vector<std::uint32_t> &words,
   return true;
 }
 
+// All components differ, including the translation. The mixed cursor must
+// fetch only the three dynamic words and start after the sentinel.
+[[nodiscard]] bool test_affine_layout(Device &device, Stream &stream,
+                                      std::string_view backend) {
+  static constexpr PackedTransform packed{
+      {1.f, 2.f, 3.f, 4.f}, {5.f, 6.f, 7.f, 8.f}, {9.f, 10.f, 11.f, 12.f}};
+  static constexpr auto rows =
+      std::bit_cast<std::array<std::uint32_t, 12u>>(packed);
+  static constexpr auto mask = (1ull << 1u) | (1ull << 6u) | (1ull << 11u);
+  std::array<std::uint32_t, 13u> payload{0xffffffffu};
+  for (auto i = 1u; i < payload.size(); ++i) {
+    payload[i] = std::bit_cast<std::uint32_t>(100.f + static_cast<float>(i));
+  }
+  const auto kernel =
+      Kernel1D<Buffer<PackedTransform>, Buffer<std::uint32_t>, Buffer<luisa::float4>>{
+          [](BufferVar<PackedTransform> objects, BufferUInt words, BufferFloat4 out) noexcept {
+            const auto emit = [&](unsigned base, Expr<luisa::float4x4> m) noexcept {
+              for (auto column = 0u; column < 4u; ++column) {
+                out.write(base + column, m[column]);
+              }
+            };
+            UInt offset = 1u;
+            shader_detail::Cursor fixed{words, rows, 1u};
+            shader_detail::Cursor dynamic{words, offset};
+            shader_detail::Cursor mixed{words, rows, 1u, nullptr, nullptr, nullptr,
+                                        std::nullopt, mask};
+            emit(0u, shader_detail::unpack_transform(objects.read(0u)));
+            emit(4u, shader_detail::packed_transform(fixed));
+            emit(8u, shader_detail::packed_transform(dynamic));
+            emit(12u, shader_detail::packed_transform(mixed));
+            out.write(16u, make_float4(fixed.current_word_offset().cast<float>(),
+                                       dynamic.current_word_offset().cast<float>(),
+                                       mixed.current_word_offset().cast<float>(), 0.f));
+          }};
+  auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
+  auto objects = device.create_buffer<PackedTransform>(1u);
+  auto words = device.create_buffer<std::uint32_t>(payload.size());
+  auto out = device.create_buffer<luisa::float4>(17u);
+  std::array<luisa::float4, 17u> actual{};
+  stream << objects.copy_from(&packed) << words.copy_from(luisa::span{payload})
+         << shader(objects, words, out).dispatch(1u)
+         << out.copy_to(luisa::span{actual}) << synchronize();
+  for (auto variant = 0u; variant < 4u; ++variant) {
+    for (auto column = 0u; column < 4u; ++column) {
+      for (auto row = 0u; row < 4u; ++row) {
+        const auto index = 4u * row + column;
+        const auto dynamic = variant == 2u || (variant == 3u && (mask & (1ull << index)));
+        const float expected = row == 3u ? static_cast<float>(column == 3u) :
+            static_cast<float>(index + 1u) + (dynamic ? 100.f : 0.f);
+        if (actual[variant * 4u + column][row] != expected) {
+          std::cerr << "Affine variant " << variant << " row " << row << " column "
+                    << column << " decoded incorrectly on " << backend << '\n';
+          return false;
+        }
+      }
+    }
+  }
+  if (actual[16].x != 13.f || actual[16].y != 13.f || actual[16].z != 13.f) {
+    std::cerr << "Affine cursor did not consume exactly twelve words on " << backend << '\n';
+    return false;
+  }
+  return true;
+}
+
 [[nodiscard]] bool test_texture_mapping(Device &device, Stream &stream,
                                         std::string_view backend) {
   std::vector<std::uint32_t> words;
@@ -308,7 +374,8 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  return test_mapping(device, stream, backend) &&
+  return test_affine_layout(device, stream, backend) &&
+                 test_mapping(device, stream, backend) &&
                  test_texture_mapping(device, stream, backend)
              ? EXIT_SUCCESS
              : EXIT_FAILURE;

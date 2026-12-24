@@ -117,31 +117,9 @@ using platform::vector_math::is_zero;
     const ShaderData &shader_data,
     Expr<std::int32_t> step,
     Expr<std::int32_t> num_steps) noexcept {
-  UInt i0;
-  UInt i1;
-  UInt i2;
-  $if((shader_data.object_flag &
-       shader_data_object_has_corner_normals) != 0u) {
-    i0 = shader_data.prim * 3u;
-    i1 = i0 + 1u;
-    i2 = i0 + 2u;
-  }
-  $else {
-    const auto indices =
-        kernel_globals.triangle_vertex_indices(shader_data.prim);
-    i0 = indices.x;
-    i1 = indices.y;
-    i2 = indices.z;
-  };
   const auto offset = motion_normal_step_offset(
       kernel_globals, shader_data, step, num_steps);
-  return {
-      .n0 = decode_packed_normal(
-          kernel_globals.attribute_normal(offset + i0.cast<std::int32_t>())),
-      .n1 = decode_packed_normal(
-          kernel_globals.attribute_normal(offset + i1.cast<std::int32_t>())),
-      .n2 = decode_packed_normal(
-          kernel_globals.attribute_normal(offset + i2.cast<std::int32_t>()))};
+  return triangle_normals(kernel_globals, shader_data, &offset);
 }
 
 [[nodiscard]] TriangleNormals motion_triangle_normals(
