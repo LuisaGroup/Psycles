@@ -52,6 +52,7 @@ class RenderLayers(unittest.TestCase):
         # categories whose ownership has already been separated.
         allowed = {
             "scheduler": set(),
+            "execution": {"scheduler", "film"},
             "volume": set(),
             "light": set(),
             "sensor": set(),

@@ -55,7 +55,7 @@ def check(build, config, engine, headless):
         dsl = shared | device | {"psycles_luisa"}
         verify("psycles_luisa", device, dsl, True)
         categories = {f"psycles_{kind}_objects"
-                      for kind in ("spectrum", "sampler", "sensor", "integrator", "transport")}
+                      for kind in ("spectrum", "sampler", "sensor", "integrator", "transport", "execution")}
         for name in sorted(categories):
             verify(name, {"psycles_luisa"}, dsl, True)
         runtime = dsl | categories

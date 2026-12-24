@@ -181,6 +181,10 @@ set(PSYCLES_ENGINE_TRANSPORT_SOURCES
     src/luisa/transport/bidir_surface.cpp
     src/luisa/transport/bidir_wavefront.cpp)
 
+set(PSYCLES_ENGINE_EXECUTION_SOURCES
+    src/luisa/execution/path_program.cpp
+    src/luisa/path_kernel_executor.cpp)
+
 set(PSYCLES_ENGINE_SOURCES
     src/luisa/volume_majorant_prepass.cpp
     src/luisa/path_tracer.cpp
@@ -215,7 +219,6 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_direct_light_transport.cpp
     src/luisa/path_kernel_emissive_triangle.cpp
     src/luisa/path_kernel_environment_light.cpp
-    src/luisa/path_kernel_executor.cpp
     src/luisa/film/path_kernel_film.cpp
     src/luisa/path_kernel_forward_light.cpp
     src/luisa/path_kernel_heterogeneous_volume.cpp

@@ -65,7 +65,7 @@ target_include_directories(psycles_engine SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mikktspace)
 target_link_libraries(psycles_engine PUBLIC Psycles::luisa)
 psycles_render_warnings(psycles_engine)
-foreach(category IN ITEMS spectrum sampler sensor integrator transport)
+foreach(category IN ITEMS spectrum sampler sensor integrator transport execution)
     string(TOUPPER "${category}" key)
     set(component psycles_${category}_objects)
     add_library(${component} OBJECT ${PSYCLES_ENGINE_${key}_SOURCES})
