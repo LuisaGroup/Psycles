@@ -1,6 +1,6 @@
-#include "path_kernel_primitive_material.h"
+#include "primitive_material.h"
 
-#include "../render/shaders/context/shader_identity.h"
+#include "../../shaders/context/shader_identity.h"
 
 #include <utility>
 

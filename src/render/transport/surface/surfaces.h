@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../render/schedule/session_internal.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../render/transport/scene_traversal.h"
-#include "../render/surfaces/bsdf.h"
+#include "../../schedule/session_internal.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
+#include "../scene_traversal.h"
+#include "../../surfaces/bsdf.h"
 
 #include <psycles/luisa/sampler.h>
 

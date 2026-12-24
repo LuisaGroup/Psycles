@@ -1,4 +1,4 @@
-#include "subsurface_random_walk_component.h"
+#include "../src/render/transport/surface/subsurface_random_walk_component.h"
 
 #include <psycles/luisa/cycles_sample_mapping.h>
 

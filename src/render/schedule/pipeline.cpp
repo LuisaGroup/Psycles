@@ -8,7 +8,7 @@
 #include "../passes/sppm/pass.h"
 #include "../transport/caustics/manifold.h"
 #include "coro/coro_transitions.h"
-#include "../../luisa/path_kernel_cycles_svm_surface_scatter.h"
+#include "../transport/surface/shader_scatter.h"
 #include "../transport/direct/task.h"
 #include "../transport/direct/trace.h"
 #include "../film/film_accumulator.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../render/lights/lighting.h"
+#include "../../lights/lighting.h"
 
 #include <variant>
 #include <optional>

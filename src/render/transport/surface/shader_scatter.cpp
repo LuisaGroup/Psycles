@@ -1,13 +1,13 @@
 /* SPDX-FileCopyrightText: 2011-2023 Blender Authors
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "path_kernel_cycles_svm_surface_scatter.h"
+#include "shader_scatter.h"
 #include <psycles/luisa/device_execution.h>
-#include "../render/transport/caustics/manifold.h"
-#include "../render/transport/volume/boundary.h"
-#include "../render/shaders/closures/surface_integrator.h"
-#include "../render/shaders/closures/surface_shader.h"
-#include "../render/surfaces/scattering.h"
+#include "../caustics/manifold.h"
+#include "../volume/boundary.h"
+#include "../../shaders/closures/surface_integrator.h"
+#include "../../shaders/closures/surface_shader.h"
+#include "../../surfaces/scattering.h"
 
 #include <cstdlib>
 #include <string_view>

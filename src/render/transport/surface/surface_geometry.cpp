@@ -1,8 +1,8 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "../render/schedule/builder.h"
-#include "../render/sensors/footprint.h"
-#include "path_kernel_surface_primitive.h"
-#include "../render/shaders/context/evaluation.h"
+#include "../../world/geometry/indexed_quad_access.h"
+#include "../../schedule/builder.h"
+#include "../../sensors/footprint.h"
+#include "surface_primitive.h"
+#include "../../shaders/context/evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

@@ -1,11 +1,11 @@
-#include "path_tracer_geometry.h"
+#include "geometry.h"
 
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/lights/light_links.h"
-#include "../render/transport/scene_traversal.h"
-#include "../render/schedule/queues/shadow_storage.h"
-#include "../render/shaders/context/shadow.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
+#include "../../lights/light_links.h"
+#include "../scene_traversal.h"
+#include "../../schedule/queues/shadow_storage.h"
+#include "../../shaders/context/shadow.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/surface_ray.h>
 

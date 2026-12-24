@@ -5,7 +5,7 @@
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../world/geometry/indexed_quad_access.h"
 #include "../schedule/svm_compilation_policy.h"
-#include "../../luisa/path_kernel_curve_primitive.h"
+#include "surface/curve_primitive.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_noise.h>

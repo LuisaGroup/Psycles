@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../luisa/path_tracer_surfaces.h"
+#include "../../transport/surface/surfaces.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <psycles/compiler/cycles_svm_compiler.h>

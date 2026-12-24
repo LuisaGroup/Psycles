@@ -1,5 +1,5 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "path_kernel_triangle_geometry.h"
+#include "../../world/geometry/indexed_quad_access.h"
+#include "triangle_geometry.h"
 
 #include <utility>
 

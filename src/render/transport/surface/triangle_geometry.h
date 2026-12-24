@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_triangle_primitive.h"
+#include "triangle_primitive.h"
 
 #include <memory>
 

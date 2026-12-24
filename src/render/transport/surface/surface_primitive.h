@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../render/transport/scene_geometry_plan.h"
-#include "../render/lights/lighting.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
+#include "../scene_geometry_plan.h"
+#include "../../lights/lighting.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <memory>
 #include <optional>

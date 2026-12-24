@@ -1,6 +1,6 @@
 #include "../src/render/world/geometry/triangle_self_map.h"
 #include "../src/render/world/shader_scene.h"
-#include "path_tracer_surfaces.h"
+#include "../src/render/transport/surface/surfaces.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/path_tracer.h>

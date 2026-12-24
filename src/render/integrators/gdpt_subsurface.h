@@ -5,9 +5,9 @@
 #include "../transport/bidir_wavefront.h"
 #include "gdpt_types.h"
 
-#include "../../luisa/path_kernel_subsurface_intersection.h"
+#include "../transport/surface/subsurface_intersection.h"
 #include "../shaders/context/shadow.h"
-#include "../../luisa/subsurface_random_walk_component.h"
+#include "../transport/surface/subsurface_random_walk_component.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>
 #include <psycles/luisa/cycles_closure.h>

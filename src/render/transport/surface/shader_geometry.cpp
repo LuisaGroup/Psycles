@@ -1,9 +1,9 @@
-#include "path_kernel_surface_primitive.h"
+#include "surface_primitive.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "path_kernel_primitive_material.h"
-#include "../render/shaders/context/kernel_globals.h"
-#include "../render/shaders/context/shadow.h"
+#include "../../shaders/context/evaluation.h"
+#include "primitive_material.h"
+#include "../../shaders/context/kernel_globals.h"
+#include "../../shaders/context/shadow.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

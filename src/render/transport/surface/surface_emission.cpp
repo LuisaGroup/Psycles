@@ -1,4 +1,4 @@
-#include "path_kernel_surface_emission.h"
+#include "surface_emission.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../schedule/builder.h"
-#include "../../luisa/path_kernel_triangle_geometry.h"
+#include "surface/triangle_geometry.h"
 
 #include <psycles/luisa/triangle_light_sampling.h>
 

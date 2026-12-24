@@ -1,7 +1,7 @@
-#include "../render/world/geometry/indexed_quad_subsurface.h"
-#include "../render/schedule/builder.h"
-#include "path_kernel_subsurface_intersection.h"
-#include "path_kernel_triangle_geometry.h"
+#include "../../world/geometry/indexed_quad_subsurface.h"
+#include "../../schedule/builder.h"
+#include "subsurface_intersection.h"
+#include "triangle_geometry.h"
 #include "subsurface_random_walk_component.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>

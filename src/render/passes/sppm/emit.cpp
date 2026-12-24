@@ -13,7 +13,7 @@
 #include "../../transport/volume/boundary.h"
 #include "../../transport/volume/shadow.h"
 #include "../../lights/light_links.h"
-#include "../../../luisa/path_tracer_geometry.h"
+#include "../../transport/surface/geometry.h"
 #include "../../shaders/context/emission.h"
 #include "../../schedule/memory/vt/cache.h"
 

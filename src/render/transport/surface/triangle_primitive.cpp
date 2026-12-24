@@ -1,8 +1,8 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "path_kernel_triangle_primitive.h"
+#include "../../world/geometry/indexed_quad_access.h"
+#include "triangle_primitive.h"
 
-#include "../render/shaders/context/shader_identity.h"
-#include "path_kernel_primitive_material.h"
+#include "../../shaders/context/shader_identity.h"
+#include "primitive_material.h"
 
 #include <utility>
 

@@ -1,9 +1,9 @@
-#include "../render/schedule/builder.h"
-#include "../render/transport/emissive_triangle.h"
-#include "path_kernel_surface_emission.h"
-#include "../render/shaders/closures/surface_shader.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../../schedule/builder.h"
+#include "../emissive_triangle.h"
+#include "surface_emission.h"
+#include "../../shaders/closures/surface_shader.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_transform.h>

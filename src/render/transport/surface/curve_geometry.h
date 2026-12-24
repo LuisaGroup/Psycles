@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_curve_primitive.h"
+#include "curve_primitive.h"
 
 #include <memory>
 

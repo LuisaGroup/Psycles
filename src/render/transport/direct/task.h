@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../luisa/path_tracer_geometry.h"
+#include "../surface/geometry.h"
 #include "../../lights/nee_ris_tile_table.h"
 
 #include <psycles/luisa/spectrum.h>

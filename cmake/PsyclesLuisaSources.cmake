@@ -221,7 +221,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/world/curve.cpp
     src/render/lights/environment.cpp
     src/render/world/generated_coordinates.cpp
-    src/luisa/path_tracer_geometry.cpp
+    src/render/transport/surface/geometry.cpp
     src/render/transport/background_event.cpp
     src/render/transport/background_portal.cpp
     src/render/transport/bounce_random.cpp
@@ -235,8 +235,8 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/passes/sppm/volume.cpp
     src/render/schedule/queues/caustics_queue.cpp
     src/render/transport/closest_event.cpp
-    src/luisa/path_kernel_curve_geometry.cpp
-    src/luisa/path_kernel_curve_primitive.cpp
+    src/render/transport/surface/curve_geometry.cpp
+    src/render/transport/surface/curve_primitive.cpp
     src/render/transport/direct/consumer.cpp
     src/render/schedule/queues/direct_light_queue.cpp
     src/render/transport/direct/trace.cpp
@@ -252,26 +252,26 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/transport/direct/nee_environment.cpp
     src/render/transport/direct/nee.cpp
     src/render/schedule/pipeline.cpp
-    src/luisa/path_kernel_primitive_material.cpp
+    src/render/transport/surface/primitive_material.cpp
     src/render/transport/scene_traversal.cpp
     src/render/schedule/queues/shadow_storage.cpp
     src/render/schedule/setup.cpp
-    src/luisa/path_kernel_surface_geometry.cpp
-    src/luisa/path_kernel_cycles_svm_surface_geometry.cpp
+    src/render/transport/surface/surface_geometry.cpp
+    src/render/transport/surface/shader_geometry.cpp
     src/render/shaders/context/curve.cpp
     src/render/schedule/queues/surface_queue.cpp
     src/render/schedule/queues/surface_buckets.cpp
-    src/luisa/path_kernel_cycles_svm_surface_scatter.cpp
-    src/luisa/path_kernel_surface_shading.cpp
-    src/luisa/path_kernel_surface_emission.cpp
+    src/render/transport/surface/shader_scatter.cpp
+    src/render/transport/surface/surface_shading.cpp
+    src/render/transport/surface/surface_emission.cpp
     src/render/film/shadow_film.cpp
     src/render/film/film_routing.cpp
-    src/luisa/path_kernel_subsurface.cpp
-    src/luisa/path_kernel_subsurface_intersection.cpp
-    src/luisa/path_kernel_subsurface_state.cpp
-    src/luisa/subsurface_random_walk_component.cpp
-    src/luisa/path_kernel_triangle_geometry.cpp
-    src/luisa/path_kernel_triangle_primitive.cpp
+    src/render/transport/surface/subsurface.cpp
+    src/render/transport/surface/subsurface_intersection.cpp
+    src/render/transport/surface/subsurface_state.cpp
+    src/render/transport/surface/subsurface_random_walk_component.cpp
+    src/render/transport/surface/triangle_geometry.cpp
+    src/render/transport/surface/triangle_primitive.cpp
     src/render/transport/volume/boundary.cpp
     src/render/transport/volume/direct_light.cpp
     src/render/transport/volume/environment_light.cpp

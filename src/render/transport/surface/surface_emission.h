@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../render/transport/emissive_triangle.h"
+#include "../emissive_triangle.h"
 
 namespace psycles::luisa_backend::detail {
 

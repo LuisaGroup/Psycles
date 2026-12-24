@@ -4,7 +4,7 @@
 #include "curve.h"
 
 #include "../../world/geometry/curve_intersection.h"
-#include "../../../luisa/path_kernel_curve_primitive.h"
+#include "../../transport/surface/curve_primitive.h"
 #include "evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>

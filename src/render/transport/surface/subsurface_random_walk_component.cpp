@@ -1,6 +1,6 @@
-#include "../render/world/geometry/indexed_quad_subsurface.h"
+#include "../../world/geometry/indexed_quad_subsurface.h"
 #include "subsurface_random_walk_component.h"
-#include "path_kernel_subsurface_intersection.h"
+#include "subsurface_intersection.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>
 #include <psycles/luisa/cycles_closure.h>

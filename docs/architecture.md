@@ -48,7 +48,7 @@ All material evaluation consumers — **surface, background, light emission (inc
 - **Volume Execution (`src/luisa/path_tracer_volume_*.cpp`, `src/luisa/volume_*.cpp`):**
   - Ordered volume stack tracking up to 8 active phases sharing a unified closure allocator.
   - Camera-dependent majorant hierarchy (`volume_majorant_hierarchy.cpp`) and native SVM density/absorption/scattering/emission evaluation for both main and shadow rays.
-- **Subsurface Scattering (`src/luisa/subsurface_random_walk_component.cpp`, `src/luisa/path_kernel_subsurface*.cpp`):**
+- **Subsurface Scattering (`src/render/transport/surface/subsurface_random_walk_component.cpp`, `src/luisa/path_kernel_subsurface*.cpp`):**
   - Random-walk and Burley BSSRDF continuation integrated with the staged coroutine path without repeating primary ray traversal after a subsurface exit hit.
 
 ---

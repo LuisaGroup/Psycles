@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_surface_emission.h"
+#include "../src/render/transport/surface/surface_emission.h"
 
 namespace psycles::test_support::surface_emission {
 using namespace luisa::compute;

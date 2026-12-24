@@ -3,8 +3,8 @@
 #include "../schedule/builder.h"
 #include <psycles/luisa/device_execution.h>
 #include "../shaders/context/shader_identity.h"
-#include "../../luisa/path_kernel_curve_primitive.h"
-#include "../../luisa/path_kernel_triangle_primitive.h"
+#include "surface/curve_primitive.h"
+#include "surface/triangle_primitive.h"
 #include "../world/upload.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>

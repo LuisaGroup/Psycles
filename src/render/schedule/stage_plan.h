@@ -8,11 +8,11 @@
 #include "../transport/volume/state.h"
 #include "../sensors/camera.h"
 #include "../lights/environment.h"
-#include "../../luisa/path_tracer_geometry.h"
+#include "../transport/surface/geometry.h"
 #include "../lights/light_distribution.h"
 #include "../lights/light_tree.h"
 #include "../lights/lighting.h"
-#include "../../luisa/path_tracer_surfaces.h"
+#include "../transport/surface/surfaces.h"
 #include "queues/ray_spatial_order.h"
 
 #include <psycles/luisa/integrator.h>

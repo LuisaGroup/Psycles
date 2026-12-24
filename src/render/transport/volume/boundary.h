@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../luisa/path_kernel_triangle_primitive.h"
+#include "../surface/triangle_primitive.h"
 
 #include <memory>
 

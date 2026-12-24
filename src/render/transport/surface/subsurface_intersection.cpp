@@ -1,4 +1,4 @@
-#include "path_kernel_subsurface_intersection.h"
+#include "subsurface_intersection.h"
 
 namespace psycles::luisa_backend::detail {
 
