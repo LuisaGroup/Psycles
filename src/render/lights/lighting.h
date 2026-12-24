@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../world/scene_data.h"
-#include "../math/normalize.h"
+#include "../../platform/normalize.h"
 
 namespace psycles::luisa_backend::detail {
 

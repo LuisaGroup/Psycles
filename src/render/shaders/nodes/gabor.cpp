@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/nodes/gabor.h>
 
 #include <psycles/compiler/svm/types.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/nodes/noise.h>
 
 #include <luisa/dsl/func.h>

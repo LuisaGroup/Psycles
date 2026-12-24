@@ -5,7 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 #include <psycles/render/lenses/compound.h>
 #include <psycles/render/lenses/table.h>
 

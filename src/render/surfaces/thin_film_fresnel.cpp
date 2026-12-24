@@ -1,7 +1,7 @@
 #include "thin_film_fresnel.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::luisa_backend::detail {

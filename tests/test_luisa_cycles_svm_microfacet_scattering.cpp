@@ -1,5 +1,6 @@
+#include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/microfacet_closure.h"
@@ -298,7 +299,7 @@ public:
               kernel_globals, layered, incoming, sample.wo);
           const auto peak = detail::bsdf_thin_glass_transmission_eval(
               kernel_globals, thin_rough, incoming, sample.wo);
-          const auto cosine = dot(-normal, sample.wo) * mapping::inverse_pi;
+          const auto cosine = dot(-normal, sample.wo) * psycles::core::inverse_pi;
           const auto expected_dir = i == 0u
               ? mapping::sample_cosine_hemisphere(-normal, random.xy()).direction
               : thin_rough_sample.wo;

@@ -1,6 +1,6 @@
 #include "../src/render/transport/surface/subsurface_random_walk_component.h"
 
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <algorithm>

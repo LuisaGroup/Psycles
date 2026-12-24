@@ -1,5 +1,5 @@
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/hair.h"

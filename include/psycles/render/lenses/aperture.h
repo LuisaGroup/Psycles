@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/math/disk.h>
+#include <psycles/platform/disk.h>
 
 #include <cmath>
 #include <cstdint>

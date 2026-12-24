@@ -6,7 +6,7 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 
 #include <luisa/dsl/sugar.h>
 

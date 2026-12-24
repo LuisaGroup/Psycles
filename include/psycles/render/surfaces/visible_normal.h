@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/render/math/disk.h>
-#include <psycles/render/math/frame.h>
+#include <psycles/platform/disk.h>
+#include <psycles/platform/frame.h>
 #include <psycles/render/surfaces/microfacet_math.h>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {

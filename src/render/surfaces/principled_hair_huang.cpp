@@ -9,8 +9,8 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/fast_math.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/fast_math.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <luisa/dsl/sugar.h>

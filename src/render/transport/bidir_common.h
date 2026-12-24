@@ -1,10 +1,10 @@
 #pragma once
 
 #include "../world/scene_data.h"
-#include "../math/bidir_normalize.h"
+#include "bidir_normalize.h"
 #include "../sensors/bidirectional.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 #include <cstdint>
 #include <vector>

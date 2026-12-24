@@ -14,7 +14,7 @@
 
 #include <psycles/render/lights/background_sampling.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/nodes/nishita.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/lights/background_distribution.h>

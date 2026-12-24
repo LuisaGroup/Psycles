@@ -113,7 +113,7 @@ def main() -> int:
                 )
 
     native_normalize_path = (
-        root / "include" / "psycles" / "render" / "math" / "native_vector_math.h"
+        root / "include" / "psycles" / "platform" / "native_vector_math.h"
     )
     native_normalize_source = native_normalize_path.read_text(encoding="utf-8")
     for function, required_operation in NATIVE_NORMALIZE_CONTRACT.items():
@@ -122,7 +122,7 @@ def main() -> int:
             or required_operation not in native_normalize_source
         ):
             violations.append(
-                "include/psycles/render/math/native_vector_math.h: missing native "
+                "include/psycles/platform/native_vector_math.h: missing native "
                 f"normalization contract {function!r} -> {required_operation!r}"
             )
 

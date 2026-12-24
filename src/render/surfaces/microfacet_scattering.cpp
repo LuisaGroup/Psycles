@@ -2,15 +2,16 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/core/constants.h>
 #include "microfacet_scattering.h"
 
 #include "microfacet_fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/surfaces/microfacet_math.h>
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -124,7 +125,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
     return 1.0f /
            (exp(sine_half_squared /
                 (cosine_half_squared * alpha_squared)) *
-            sample_mapping::pi * alpha_squared *
+            psycles::core::pi * alpha_squared *
             square(cosine_half_squared));
   } else {
     return Microfacet::ggx_isotropic(alpha_squared, cosine_half_squared,
@@ -144,7 +145,7 @@ template<MicrofacetDistribution Distribution>
     const auto alpha_squared = alpha_x * alpha_y;
     return exp(-(square(stretched.x) + square(stretched.y)) /
                cosine_half_squared) /
-           (sample_mapping::pi * alpha_squared *
+           (psycles::core::pi * alpha_squared *
             square(cosine_half_squared));
   } else {
     return Microfacet::ggx_anisotropic(alpha_x, alpha_y, half_vector);
@@ -1584,7 +1585,7 @@ namespace {
 template<typename Result>
 void combine_sheet_scatter(Result &result, Expr<float> scatter,
                            Expr<float> cosine) noexcept {
-  const auto broad = scatter * max(0.0f, cosine) * sample_mapping::inverse_pi;
+  const auto broad = scatter * max(0.0f, cosine) * psycles::core::inverse_pi;
   result.value += make_float3(broad);
   result.pdf = (result.pdf + broad) / (1.0f + scatter);
 }

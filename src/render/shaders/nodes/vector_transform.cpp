@@ -4,8 +4,8 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/render/math/transform.h>
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/transform.h>
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

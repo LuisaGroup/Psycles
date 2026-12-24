@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 
 #include <initializer_list>
 #include <utility>

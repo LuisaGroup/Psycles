@@ -16,7 +16,7 @@
 #include "../../surfaces/simple_closure.h"
 #include "../../surfaces/toon.h"
 
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/native_vector_math.h>
 
 #include <algorithm>
 #include <cstddef>

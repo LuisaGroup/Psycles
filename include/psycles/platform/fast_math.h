@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/math/fast_math.h> through the Psycles::luisa target."
+#error "Include <psycles/platform/fast_math.h> through the Psycles::luisa target."
 #endif
 
 #include <cstdlib>

@@ -6,7 +6,7 @@
 
 #include "surface_image_sampling.h"
 
-#include <psycles/render/math/equal_area.h>
+#include <psycles/render/lights/equal_area.h>
 
 #include <luisa/dsl/sugar.h>
 

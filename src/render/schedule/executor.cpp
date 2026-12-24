@@ -22,7 +22,7 @@
 #include "memory/vt/cache_profile.h"
 #include "memory/vt/cache_profile.h"
 
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 
 #include <algorithm>
 #include <array>

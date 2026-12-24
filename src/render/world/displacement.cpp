@@ -12,7 +12,7 @@
 #include <psycles/render/sensors/projection.h>
 #include <psycles/core/transform.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>

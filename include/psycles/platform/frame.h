@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/native_vector_math.h>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {
 

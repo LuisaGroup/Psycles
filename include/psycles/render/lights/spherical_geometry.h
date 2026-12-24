@@ -1,14 +1,14 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/math/spherical_geometry.h> through the Psycles::luisa target."
+#error "Include <psycles/render/lights/spherical_geometry.h> through the Psycles::luisa target."
 #endif
 
 #include <cmath>
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/native_vector_math.h>
 
 namespace psycles::luisa_backend::spherical_geometry {
 

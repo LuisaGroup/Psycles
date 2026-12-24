@@ -4,8 +4,8 @@
 #error "Include <psycles/render/volumes/volume_phase.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/math/fast_math.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/fast_math.h>
+#include <psycles/platform/directions.h>
 #include <psycles/compiler/svm/types.h>
 
 #include <luisa/dsl/sugar.h>

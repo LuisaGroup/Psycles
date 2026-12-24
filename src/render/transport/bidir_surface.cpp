@@ -10,7 +10,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/compiler/lowering/translator.h>
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 #include <algorithm>
 

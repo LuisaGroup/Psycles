@@ -1,8 +1,8 @@
 #pragma once
 
 #include <psycles/core/constants.h>
-#include <psycles/render/math/disk.h>
-#include <psycles/render/math/frame.h>
+#include <psycles/platform/disk.h>
+#include <psycles/platform/frame.h>
 #include <cmath>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {

@@ -7,7 +7,7 @@
 #include "../../transport/surface/curve_primitive.h"
 #include "evaluation.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 namespace psycles::luisa_backend::detail {
 namespace svm = cycles_svm;

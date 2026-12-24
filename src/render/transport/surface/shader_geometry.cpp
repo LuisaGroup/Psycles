@@ -5,7 +5,7 @@
 #include "../../shaders/context/kernel_globals.h"
 #include "../../shaders/context/shadow.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 namespace psycles::luisa_backend::detail {
 namespace {

@@ -2,11 +2,12 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/core/constants.h>
 #include "ashikhmin_shirley.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/directions.h>
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/platform/directions.h>
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -37,7 +38,7 @@ struct FirstQuadrantSample {
     Expr<luisa::float2> random) noexcept {
   const auto azimuth = atan(
       sqrt((exponent_x + 1.0f) / (exponent_y + 1.0f)) *
-      tan(0.5f * sample_mapping::pi * random.x));
+      tan(0.5f * psycles::core::pi * random.x));
   const auto cosine_azimuth = cos(azimuth);
   const auto sine_azimuth = sin(azimuth);
   const auto cosine = pow(
@@ -82,7 +83,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
     $if(exponent_x == exponent_y) {
       lobe = pow(cosine_half_normal, exponent_x);
       normalization =
-          (exponent_x + 1.0f) / (8.0f * sample_mapping::pi);
+          (exponent_x + 1.0f) / (8.0f * psycles::core::pi);
     }
     $else {
       const auto basis = sample_mapping::make_orthonormals_tangent(
@@ -99,7 +100,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
       $else { lobe = 1.0f; };
       normalization =
           sqrt((exponent_x + 1.0f) * (exponent_y + 1.0f)) /
-          (8.0f * sample_mapping::pi);
+          (8.0f * psycles::core::pi);
     };
     const auto response =
         cosine_outgoing * normalization * lobe * pump;
@@ -145,7 +146,7 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
     Float azimuth;
     Float cosine_half;
     $if(exponent_x == exponent_y) {
-      azimuth = 2.0f * sample_mapping::pi * random.x;
+      azimuth = 2.0f * psycles::core::pi * random.x;
       cosine_half = pow(random.y, 1.0f / (exponent_x + 1.0f));
     }
     $else {
@@ -160,21 +161,21 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
         random.x = 4.0f * (0.5f - random.x);
         const auto sampled =
             sample_first_quadrant(exponent_x, exponent_y, random);
-        azimuth = sample_mapping::pi - sampled.azimuth;
+        azimuth = psycles::core::pi - sampled.azimuth;
         cosine_half = sampled.cosine;
       }
       $elif(random.x < 0.75f) {
         random.x = 4.0f * (random.x - 0.5f);
         const auto sampled =
             sample_first_quadrant(exponent_x, exponent_y, random);
-        azimuth = sample_mapping::pi + sampled.azimuth;
+        azimuth = psycles::core::pi + sampled.azimuth;
         cosine_half = sampled.cosine;
       }
       $else {
         random.x = 4.0f * (1.0f - random.x);
         const auto sampled =
             sample_first_quadrant(exponent_x, exponent_y, random);
-        azimuth = 2.0f * sample_mapping::pi - sampled.azimuth;
+        azimuth = 2.0f * psycles::core::pi - sampled.azimuth;
         cosine_half = sampled.cosine;
       };
     };

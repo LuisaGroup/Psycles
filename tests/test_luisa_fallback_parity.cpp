@@ -27,7 +27,7 @@
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/scene.h>
 #include <psycles/render/lights/background_sampling.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/nodes/gabor.h>
 #include <psycles/platform/device_feature_dsl.h>
 #include <psycles/platform/device_features.h>

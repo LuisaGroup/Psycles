@@ -24,7 +24,7 @@
 
 #include <psycles/core/transform.h>
 #include <psycles/render/sensors/projection.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/sensors/filter_sampling.h>
 #include <psycles/render/lights/distribution.h>

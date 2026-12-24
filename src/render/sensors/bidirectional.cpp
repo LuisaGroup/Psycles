@@ -1,9 +1,9 @@
 #include "bidirectional.h"
 
-#include "../math/bidir_normalize.h"
+#include "../transport/bidir_normalize.h"
 #include "../world/types.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 #include <luisa/core/mathematics.h>
 #include <algorithm>
 #include <cmath>

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/core/constants.h>
 #include "principled_hair_chiang.h"
 
 #include "../shaders/context/evaluation.h"
@@ -9,7 +10,7 @@
 #include "surface_fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -72,14 +73,14 @@ inline constexpr std::uint32_t alpha_angle_count = 6u;
 [[nodiscard]] Float delta_phi(Expr<std::uint32_t> p, Expr<float> gamma_o,
                               Expr<float> gamma_t) noexcept {
   const auto order = p.cast<float>();
-  return 2.0f * order * gamma_t - 2.0f * gamma_o + order * sample_mapping::pi;
+  return 2.0f * order * gamma_t - 2.0f * gamma_o + order * psycles::core::pi;
 }
 
 [[nodiscard]] Float wrap_angle(Expr<float> angle) noexcept {
-  constexpr auto two_pi = 2.0f * sample_mapping::pi;
-  return (angle + sample_mapping::pi) -
-         two_pi * floor((angle + sample_mapping::pi) / two_pi) -
-         sample_mapping::pi;
+  constexpr auto two_pi = 2.0f * psycles::core::pi;
+  return (angle + psycles::core::pi) -
+         two_pi * floor((angle + psycles::core::pi) / two_pi) -
+         psycles::core::pi;
 }
 
 [[nodiscard]] Float logistic(Expr<float> x, Expr<float> scale) noexcept {
@@ -98,17 +99,17 @@ inline constexpr std::uint32_t alpha_angle_count = 6u;
 [[nodiscard]] Float trimmed_logistic(Expr<float> x,
                                      Expr<float> scale) noexcept {
   const auto normalization =
-      1.0f - 2.0f * logistic_cdf(-sample_mapping::pi, scale);
+      1.0f - 2.0f * logistic_cdf(-psycles::core::pi, scale);
   return safe_divide(logistic(x, scale), normalization);
 }
 
 [[nodiscard]] Float sample_trimmed_logistic(Expr<float> random,
                                             Expr<float> scale) noexcept {
-  const auto cdf_minus_pi = logistic_cdf(-sample_mapping::pi, scale);
+  const auto cdf_minus_pi = logistic_cdf(-psycles::core::pi, scale);
   const auto x =
       -scale *
       log(1.0f / (random * (1.0f - 2.0f * cdf_minus_pi) + cdf_minus_pi) - 1.0f);
-  return clamp(x, -sample_mapping::pi, sample_mapping::pi);
+  return clamp(x, -psycles::core::pi, psycles::core::pi);
 }
 
 [[nodiscard]] Float azimuthal_scattering(Expr<float> phi, Expr<std::uint32_t> p,
@@ -266,7 +267,7 @@ void evaluate_scattering(const ChiangHairClosure &closure,
   const auto longitudinal = hair_math::longitudinal_scattering(
       sin_theta_i, cos_theta_i, geometry.sin_theta_o, geometry.cos_theta_o,
       4.0f * closure.param.v);
-  const auto density = longitudinal * sample_mapping::inverse_two_pi;
+  const auto density = longitudinal * psycles::core::inverse_two_pi;
   value += attenuation[residual_lobe] * density;
   pdf += energy[residual_lobe] * density;
 }
@@ -346,7 +347,7 @@ BsdfSample bsdf_hair_chiang_sample(const KernelGlobals &kernel_globals,
                                                         exp(-2.0f / variance));
   const auto sin_theta_i = -fac * sin_theta_o_tilted +
                            sin_from_cos(fac) *
-                               cos(2.0f * sample_mapping::pi * random.y) *
+                               cos(2.0f * psycles::core::pi * random.y) *
                                cos_theta_o_tilted;
   const auto cos_theta_i = cos_from_sin(sin_theta_i);
 
@@ -355,7 +356,7 @@ BsdfSample bsdf_hair_chiang_sample(const KernelGlobals &kernel_globals,
     phi = delta_phi(sampled_lobe, geometry.gamma_o, geometry.gamma_t) +
           sample_trimmed_logistic(random.x, closure.param.s);
   }
-  $else { phi = 2.0f * sample_mapping::pi * random.x; };
+  $else { phi = 2.0f * psycles::core::pi * random.x; };
   const auto phi_i = geometry.phi_o + phi;
 
   evaluate_scattering(closure, geometry, attenuation, energy, angles,

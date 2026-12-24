@@ -12,7 +12,7 @@
 
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/transport/ray_differential.h>
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 #include <algorithm>
 #include <atomic>

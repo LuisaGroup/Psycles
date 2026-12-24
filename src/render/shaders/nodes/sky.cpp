@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/render/math/spherical_geometry.h>
+#include <psycles/render/lights/spherical_geometry.h>
 
 #include <array>
 #include <bit>

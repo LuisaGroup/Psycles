@@ -9,7 +9,7 @@
 
 #include <psycles/compiler/svm/hair.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 
 #include <luisa/dsl/sugar.h>
 

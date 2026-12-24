@@ -7,7 +7,7 @@
 
 #include "../../math/vector_mapping.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 #include <bit>
 #include <luisa/dsl/sugar.h>

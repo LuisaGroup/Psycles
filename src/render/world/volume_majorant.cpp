@@ -10,7 +10,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>

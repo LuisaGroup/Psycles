@@ -10,7 +10,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/render/math/directions.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/surfaces/beam_diffusion.h>

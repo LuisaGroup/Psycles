@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/render/math/transform.h>
+#include <psycles/platform/transform.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

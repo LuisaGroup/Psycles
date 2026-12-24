@@ -104,8 +104,14 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/device_execution.h
         include/psycles/platform/device_feature_dsl.h
         include/psycles/platform/device_features.h
+        include/psycles/platform/directions.h
+        include/psycles/platform/disk.h
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_div.h
+        include/psycles/platform/fast_math.h
+        include/psycles/platform/frame.h
+        include/psycles/platform/native_vector_math.h
+        include/psycles/platform/transform.h
         include/psycles/render/film/film_light.h
         include/psycles/render/film/raster.h
         include/psycles/render/integrators/integrator.h
@@ -117,16 +123,10 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/lights/analytic_light_sampling.h
         include/psycles/render/lights/area_light_sampling.h
         include/psycles/render/lights/background_sampling.h
+        include/psycles/render/lights/equal_area.h
         include/psycles/render/lights/light.h
+        include/psycles/render/lights/spherical_geometry.h
         include/psycles/render/lights/triangle_light_sampling.h
-        include/psycles/render/math/directions.h
-        include/psycles/render/math/disk.h
-        include/psycles/render/math/equal_area.h
-        include/psycles/render/math/fast_math.h
-        include/psycles/render/math/frame.h
-        include/psycles/render/math/native_vector_math.h
-        include/psycles/render/math/spherical_geometry.h
-        include/psycles/render/math/transform.h
         include/psycles/render/samplers/address.h
         include/psycles/render/samplers/owen.h
         include/psycles/render/samplers/sampler.h
@@ -152,9 +152,9 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/spectra/spectrum.h
         include/psycles/render/surfaces/bsdf_tables.h
         include/psycles/render/surfaces/microfacet_math.h
-        include/psycles/render/surfaces/visible_normal.h
         include/psycles/render/surfaces/surface.h
         include/psycles/render/surfaces/surface_ray.h
+        include/psycles/render/surfaces/visible_normal.h
         include/psycles/render/transport/path_state.h
         include/psycles/render/transport/ray_differential.h
         include/psycles/render/volumes/heterogeneous_volume_candidate.h

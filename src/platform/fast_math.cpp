@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/fast_math.h>
 
 namespace psycles::luisa_backend::cycles_fast_math::detail {
 

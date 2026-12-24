@@ -1,4 +1,5 @@
-#include <psycles/render/math/directions.h>
+#include <psycles/core/constants.h>
+#include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <algorithm>
@@ -37,7 +38,7 @@ constexpr std::array sample_cases{// Exact first-bounce diffuse sample
     SampleCase{{0.0f, 0.0f, 1.0f},
         {0.5f, 0.5f},
         {0.0f, 0.0f, 1.0f},
-        sample_mapping::inverse_pi},
+        psycles::core::inverse_pi},
     SampleCase{{0.0f, 1.0f, 0.0f},
         {0.75f, 0.5f},
         {-0.353553391f, 0.866025404f, 0.353553391f},
@@ -46,7 +47,7 @@ constexpr std::array sample_cases{// Exact first-bounce diffuse sample
         {inverse_sqrt_three, inverse_sqrt_three, inverse_sqrt_three},
         {0.5f, 0.5f},
         {inverse_sqrt_three, inverse_sqrt_three, inverse_sqrt_three},
-        sample_mapping::inverse_pi}};
+        psycles::core::inverse_pi}};
 
 [[nodiscard]] bool approximately_equal(
     float actual, float expected, float tolerance = 2.5e-6f) noexcept {
