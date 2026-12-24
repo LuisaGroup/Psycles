@@ -26,9 +26,9 @@ import bpy
 _TOOLS = pathlib.Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 
-import cycles_hash  # noqa: E402
-import blender_build_identity  # noqa: E402
+from psycles._export import build_identity, cycles_hash  # noqa: E402
 import render_pass_contract  # noqa: E402
 
 
@@ -356,7 +356,7 @@ def _main() -> None:
         "source": bpy.data.filepath,
         "output": str(output),
         "blender": bpy.app.version_string,
-        "blender_build": blender_build_identity.current(bpy.app),
+        "blender_build": build_identity.current(bpy.app),
         "cycles_device": scene.cycles.device,
         "cycles_compute_device_type": (
             arguments.cycles_device.strip().upper()

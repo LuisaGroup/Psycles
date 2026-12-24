@@ -559,23 +559,38 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         exporter = self.runner.exporter_identity
         script = pathlib.Path(exporter.__file__).with_name("export_psycles_scene.py")
         sources = exporter.current(script)["sources"]
+        package = "src/bridge/blender/addon/psycles"
         required = {
-            "export_psycles_scene.py", "exporter_identity.py", "cycles_hash.py",
-            "blender_build_identity.py", "blender_image_export.py",
-            "blender_scene_manifest.py", "blender_instance_stream.py",
-            "blender_cycles_object.py", "blender_mesh_attributes.py",
-            "blender_particle_hair.py", "blender_shader_export.py",
+            "tools/export_psycles_scene.py", "tools/exporter_identity.py",
+            "tools/blender_image_export.py", "tools/blender_scene_manifest.py",
+            "tools/blender_instance_stream.py", "tools/blender_mesh_attributes.py",
+            "tools/blender_shader_export.py", f"{package}/__init__.py",
+            f"{package}/_export/__init__.py", f"{package}/_export/build_identity.py",
+            f"{package}/_export/cycles_hash.py", f"{package}/_export/objects.py",
+            f"{package}/_export/particle_hair.py",
         }
         self.assertFalse(required.difference(sources))
         for name in sources:
-            (root / name).write_text(name, encoding="utf-8")
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+
+    def test_export_identity_is_relocatable(self) -> None:
+        exporter = self.runner.exporter_identity
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = (pathlib.Path(directory) / s for s in ("A", "B"))
+            for root in (a, b):
+                self._write_exporter_fixture(root)
+            self.assertEqual(
+                exporter.current(a / "tools/export_psycles_scene.py"),
+                exporter.current(b / "tools/export_psycles_scene.py"),
+            )
 
     def test_resume_export_rejects_changed_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             tools = root / "tools"
-            tools.mkdir()
-            self._write_exporter_fixture(tools)
+            self._write_exporter_fixture(root)
             export_script = tools / "export_psycles_scene.py"
             bundle = root / "bundle"
             bundle.mkdir()
@@ -634,7 +649,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             self._write_exporter_fixture(root)
-            export_script = root / "export_psycles_scene.py"
+            export_script = root / "tools/export_psycles_scene.py"
             document = {
                 "exporter": self.runner.exporter_identity.current(
                     export_script

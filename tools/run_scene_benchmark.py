@@ -35,8 +35,9 @@ from typing import Any
 _TOOLS = pathlib.Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 
-import blender_build_identity  # noqa: E402
+from psycles._export import build_identity  # noqa: E402
 import exporter_identity  # noqa: E402
 import render_pass_contract  # noqa: E402
 
@@ -766,7 +767,7 @@ def _blender_build_identity(
     document: dict[str, Any],
     source: pathlib.Path,
 ) -> dict[str, Any]:
-    return blender_build_identity.from_document(document, source)
+    return build_identity.from_document(document, source)
 
 
 def _require_same_blender_build(
@@ -776,7 +777,7 @@ def _require_same_blender_build(
     reference_source: pathlib.Path,
     candidate_source: pathlib.Path,
 ) -> None:
-    blender_build_identity.require_same(
+    build_identity.require_same(
         reference,
         candidate,
         reference_source=reference_source,

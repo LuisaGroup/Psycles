@@ -25,8 +25,9 @@ import bpy
 _TOOLS = pathlib.Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 
-import cycles_hash  # noqa: E402
+from psycles._export import cycles_hash  # noqa: E402
 from render_cycles_golden import _configure_sampler  # noqa: E402
 from cycles_path_trace_schema import (  # noqa: E402
     AOV_COUNT,

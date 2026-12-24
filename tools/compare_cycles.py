@@ -31,8 +31,9 @@ from PIL import Image, ImageDraw, ImageFont
 _TOOLS = pathlib.Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 
-import blender_build_identity  # noqa: E402
+from psycles._export import build_identity  # noqa: E402
 import render_pass_contract  # noqa: E402
 
 
@@ -107,7 +108,7 @@ def _read_build_identity(path: pathlib.Path) -> dict[str, Any]:
         ) from error
     if not isinstance(document, dict):
         raise RuntimeError(f"renderer metadata root is not an object: {path}")
-    return blender_build_identity.from_document(document, path)
+    return build_identity.from_document(document, path)
 
 
 def _validate_build_metadata(
@@ -129,7 +130,7 @@ def _validate_build_metadata(
         assert actual_metadata is not None
         reference_build = _read_build_identity(reference_metadata)
         actual_build = _read_build_identity(actual_metadata)
-        blender_build_identity.require_same(
+        build_identity.require_same(
             reference_build,
             actual_build,
             reference_source=reference_metadata,
@@ -504,7 +505,7 @@ def _main() -> None:
     if not bindings:
         raise ValueError("at least one pass binding is required")
 
-    build_identity = _validate_build_metadata(
+    verified_build = _validate_build_metadata(
         reference_metadata,
         actual_metadata,
         allow_unverified=allow_unverified_build_identity,
@@ -560,8 +561,8 @@ def _main() -> None:
         "reference_label": reference_label,
         "actual_label": actual_label,
         "build_identity": {
-            "verified": build_identity is not None,
-            "blender_build": build_identity,
+            "verified": verified_build is not None,
+            "blender_build": verified_build,
             "reference_metadata": (
                 str(reference_metadata)
                 if reference_metadata is not None

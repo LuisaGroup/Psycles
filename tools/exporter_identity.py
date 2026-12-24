@@ -1,9 +1,8 @@
 """Content identity for the Blender-to-Psycles scene contract.
 
-The exported JSON is not solely a function of ``export_psycles_scene.py``:
-the exporter delegates graph serialization, Blender build identity, and Cycles
-hashing to sibling modules.  Reusing a bundle is sound only when all of these
-semantic inputs are byte-identical to the implementation that produced it.
+The CLI and the Blender extension share exporter modules. Hash the complete
+offline exporter and its shared dependencies by repository-relative path,
+so a checkout can move without losing valid cache entries.
 """
 
 from __future__ import annotations
@@ -14,18 +13,21 @@ from typing import Any
 
 
 _SCHEMA = "psycles.exporter-identity.v1"
+_ADDON = "src/bridge/blender/addon/psycles"
 _SEMANTIC_SOURCES = (
-    "export_psycles_scene.py",
-    "blender_scene_manifest.py",
-    "blender_build_identity.py",
-    "blender_particle_hair.py",
-    "blender_image_export.py",
-    "blender_instance_stream.py",
-    "blender_cycles_object.py",
-    "blender_mesh_attributes.py",
-    "blender_shader_export.py",
-    "cycles_hash.py",
-    "exporter_identity.py",
+    "tools/export_psycles_scene.py",
+    "tools/blender_scene_manifest.py",
+    "tools/blender_image_export.py",
+    "tools/blender_instance_stream.py",
+    "tools/blender_mesh_attributes.py",
+    "tools/blender_shader_export.py",
+    "tools/exporter_identity.py",
+    f"{_ADDON}/__init__.py",
+    f"{_ADDON}/_export/__init__.py",
+    f"{_ADDON}/_export/build_identity.py",
+    f"{_ADDON}/_export/cycles_hash.py",
+    f"{_ADDON}/_export/objects.py",
+    f"{_ADDON}/_export/particle_hair.py",
 )
 
 
@@ -33,13 +35,13 @@ def current(export_script: pathlib.Path) -> dict[str, Any]:
     """Return a deterministic identity for every local semantic source."""
 
     export_script = export_script.resolve()
-    source_root = export_script.parent
+    source_root = export_script.parent.parent
     sources: dict[str, str] = {}
     aggregate = hashlib.sha256()
     for name in _SEMANTIC_SOURCES:
         path = (
             export_script
-            if name == "export_psycles_scene.py"
+            if name == "tools/export_psycles_scene.py"
             else source_root / name
         )
         payload = path.read_bytes()

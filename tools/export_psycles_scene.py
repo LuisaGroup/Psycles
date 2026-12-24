@@ -28,9 +28,11 @@ from typing import Any
 import bpy
 import numpy as np
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+_TOOLS = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 import blender_scene_manifest as manifest  # noqa: E402
-import blender_build_identity  # noqa: E402
+from psycles._export import build_identity  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
 from blender_mesh_attributes import (  # noqa: E402
@@ -39,7 +41,7 @@ from blender_mesh_attributes import (  # noqa: E402
     extract_generic_mesh_attributes as _extract_generic_mesh_attributes,
     resolved_material_slots as _resolved_material_slots,
 )
-from blender_cycles_object import (  # noqa: E402
+from psycles._export.objects import (  # noqa: E402
     ParticleSourceRegistry as _ParticleSourceRegistry,
     light_group as _cycles_light_group,
     object_ao_distance as _cycles_object_ao_distance,
@@ -49,7 +51,7 @@ from blender_cycles_object import (  # noqa: E402
     shadow_catcher as _cycles_shadow_catcher,
     uses_light_linking as _cycles_object_uses_light_linking,
 )
-from blender_particle_hair import (  # noqa: E402
+from psycles._export.particle_hair import (  # noqa: E402
     cycles_particle_hair_color as _cycles_particle_hair_color,
     cycles_particle_hair_color_value as _cycles_particle_hair_color_value,
     cycles_particle_hair_positions as _cycles_particle_hair_positions,
@@ -58,7 +60,7 @@ from blender_particle_hair import (  # noqa: E402
     material_named_color_attributes as _material_named_color_attributes,
     particle_hair_systems as _particle_hair_systems,
 )
-import cycles_hash  # noqa: E402
+from psycles._export import cycles_hash  # noqa: E402
 from blender_shader_export import (  # noqa: E402
     cycles_shader_color_space as _cycles_shader_color_space,
     cycles_color_attribute_value as _cycles_color_attribute_value,
@@ -1689,7 +1691,7 @@ def _export_scene(
         },
         "source": bpy.data.filepath,
         "blender": bpy.app.version_string,
-        "blender_build": blender_build_identity.current(bpy.app),
+        "blender_build": build_identity.current(bpy.app),
         "exporter": _EXPORTER_IDENTITY,
         "frame": scene.frame_current,
         "camera": camera_data,

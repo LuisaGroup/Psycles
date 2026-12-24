@@ -18,9 +18,9 @@ from mathutils import Matrix
 import numpy as np
 
 from . import bridge
-from ._export import blender_build_identity
+from ._export import build_identity
 from ._export import blender_scene_manifest as manifest
-from ._export.blender_cycles_object import (
+from ._export.objects import (
     ParticleSourceRegistry as _ParticleSourceRegistry,
     light_group as _cycles_light_group,
     uses_light_linking as _cycles_object_uses_light_linking,
@@ -788,7 +788,7 @@ def export_depsgraph_with_hash(
         },
         "source": bpy.data.filepath,
         "blender": bpy.app.version_string,
-        "blender_build": blender_build_identity.current(bpy.app),
+        "blender_build": build_identity.current(bpy.app),
         "frame": scene.frame_current,
         "camera": camera_data,
         "render": {

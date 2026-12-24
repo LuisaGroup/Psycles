@@ -13,7 +13,7 @@ import numpy as np
 
 from . import cycles_hash
 from .blender_scene_manifest import MaterialNames
-from .blender_cycles_object import (
+from .objects import (
     light_group as _cycles_light_group,
     object_ao_distance as _cycles_object_ao_distance,
     object_properties as _cycles_object_properties,
@@ -21,7 +21,7 @@ from .blender_cycles_object import (
     particle_parent_index as _cycles_particle_index,
     shadow_catcher as _cycles_shadow_catcher,
 )
-from .blender_particle_hair import (
+from .particle_hair import (
     cycles_particle_hair_color as _cycles_particle_hair_color,
     cycles_particle_hair_color_value as _cycles_particle_hair_color_value,
     cycles_particle_hair_positions as _cycles_particle_hair_positions,

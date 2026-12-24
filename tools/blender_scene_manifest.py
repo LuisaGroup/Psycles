@@ -18,8 +18,10 @@ from typing import Any
 
 import bpy
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import cycles_hash  # noqa: E402
+_TOOLS = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_TOOLS))
+sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
+from psycles._export import cycles_hash  # noqa: E402
 from blender_image_export import image_export_name  # noqa: E402
 
 

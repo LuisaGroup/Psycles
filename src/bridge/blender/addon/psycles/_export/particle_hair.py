@@ -1,8 +1,7 @@
 """Cycles-compatible Blender particle-hair extraction primitives.
 
-These helpers model Blender/Cycles host-side contracts. Geometry serialization
-stays in ``export_psycles_scene.py`` so this module has no knowledge of the
-Psycles scene format.
+Both the in-memory and offline exporters consume these functions. Each
+caller owns its geometry serialization and selects view or render visibility.
 """
 
 from __future__ import annotations
@@ -103,12 +102,16 @@ def material_named_color_attributes(material: Any) -> frozenset[str]:
     return frozen
 
 
-def particle_hair_systems(evaluated: Any) -> list[tuple[Any, Any, Any]]:
-    """Return the final-render legacy hair systems consumed by Cycles."""
+def particle_hair_systems(
+    evaluated: Any,
+    is_viewport: bool = False,
+) -> list[tuple[Any, Any, Any]]:
+    """Return the legacy hair systems consumed by Cycles."""
 
     systems: list[tuple[Any, Any, Any]] = []
     for modifier in evaluated.modifiers:
-        if modifier.type != "PARTICLE_SYSTEM" or not modifier.show_render:
+        visible = modifier.show_viewport if is_viewport else modifier.show_render
+        if modifier.type != "PARTICLE_SYSTEM" or not visible:
             continue
         particle_system = getattr(modifier, "particle_system", None)
         if particle_system is None:
