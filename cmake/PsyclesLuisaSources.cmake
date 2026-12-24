@@ -13,9 +13,25 @@ set(PSYCLES_FRONTEND_BLENDER_SOURCES
     src/adapter/blender_scene_geometry.cpp
     src/adapter/blender_scene_json.cpp)
 
+set(PSYCLES_OPENUSD_STAGE_SOURCES
+    src/frontend_usd/openusd_import_geometry.cpp
+    src/frontend_usd/openusd_import_materials.cpp
+    src/frontend_usd/openusd_import_mesh.cpp
+    src/frontend_usd/openusd_import_partitions.cpp
+    src/frontend_usd/openusd_import_point_instances.cpp
+    src/frontend_usd/openusd_import_point_prototypes.cpp
+    src/frontend_usd/openusd_import_prototypes.cpp
+    src/frontend_usd/openusd_import_traversal.cpp
+    src/frontend_usd/openusd_stage_geometry.cpp
+    src/frontend_usd/openusd_stage_images.cpp
+    src/frontend_usd/openusd_stage_inspection.cpp
+    src/frontend_usd/openusd_stage_scene.cpp
+    src/frontend_usd/openusd_stage_shaders.cpp
+    src/frontend_usd/openusd_stage_loader.cpp)
+
 set(PSYCLES_FRONTEND_USD_SOURCES
     src/frontend_usd/catmull_clark_subdiv.cpp
-    src/frontend_usd/openusd_stage_loader.cpp
+    ${PSYCLES_OPENUSD_STAGE_SOURCES}
     src/frontend_usd/openvdb_dense_reader.cpp
     src/frontend_usd/usd_scene_loader.cpp
     src/frontend_usd/usd_space.cpp

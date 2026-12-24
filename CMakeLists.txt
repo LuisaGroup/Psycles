@@ -422,7 +422,7 @@ if(PSYCLES_ENABLE_USD)
             usd usdGeom usdShade usdLux usdVol usdRender sdf gf tf vt ar plug work)
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             set_source_files_properties(
-                src/frontend_usd/openusd_stage_loader.cpp
+                ${PSYCLES_OPENUSD_STAGE_SOURCES}
                 PROPERTIES COMPILE_OPTIONS
                     "-Wno-deprecated-declarations;-Wno-unused-parameter;-Wno-conversion;-Wno-sign-conversion")
         endif()
@@ -899,6 +899,13 @@ if(PSYCLES_ENABLE_LUISA)
                     TARGET
                         psycles_luisa_frontend_usd_tests
                     SOURCE
+                        tests/test_luisa_usd_geometry.cpp
+                        tests/test_luisa_usd_animation.cpp
+                        tests/test_luisa_usd_materials.cpp
+                        tests/test_luisa_usd_curves.cpp
+                        tests/test_luisa_usd_primvars_and_instances.cpp
+                        tests/test_luisa_usd_volumes_and_lighting.cpp
+                        tests/test_luisa_usd_partition_parity.cpp
                         tests/test_luisa_frontend_usd.cpp
                     TEST_STEM
                         luisa_frontend_usd
