@@ -1,6 +1,7 @@
 #include "path_trace_comparison_test_support.h"
 #include "psycles_kernel_bench_support.h"
 
+#include "../src/render/film/layout.h"
 #include "../src/render/film/pass_accessor.h"
 #include "../src/render/film/light_pass.h"
 
