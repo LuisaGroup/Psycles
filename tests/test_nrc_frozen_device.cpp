@@ -4,7 +4,8 @@
 #include "../src/luisa/passes/nrc/nrc_pass.h"
 #include "../src/luisa/path_kernel_coro_transitions.h"
 
-#include <luisa/coro/schedulers/wavefront.h>
+#include "../src/luisa/scheduler/subpath_program.h"
+
 #include <luisa/luisa-compute.h>
 
 #include <array>
@@ -135,7 +136,7 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
   std::vector<NrcQueryRecordGpu> records(lanes);
 
   stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data());
-  stream << produce(queries, prefix, events, camera).dispatch(lanes);
+  produce.dispatch(stream, lanes, queries, prefix, events, camera);
   stream << events.copy_to(keys.data()) << queries.copy_to(records.data())
          << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
 
@@ -192,23 +193,21 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
 
 void run(Device &device) {
   auto stream = device.create_stream();
-  Kernel1D serial = record_prefix(PathCoroutineCutPolicy::none);
-  serial.function()->set_name("nrc_frozen_records");
-  auto producer = device.compile(serial);
-  using Program = Coroutine<void(Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>,
-                                 Buffer<luisa::uint4>, BidirCameraParams)>;
-  const Program program{record_prefix(PathCoroutineCutPolicy::cycles_wavefront)};
-  require(program.subroutine_count() >= 3u, "missing staged prefix cuts", 0u);
-  coro::WavefrontCoroSchedulerConfig config;
-  config.thread_count = 64u;
-  config.execution_block_size = 64u;
-  config.frame_buffer_compaction = true;
-  config.largest_continuation_first = true;
-  config.incremental_continuation_counts = true;
-  config.fused_continuation_counts = true;
-  coro::WavefrontCoroScheduler staged{device, program, config};
-  std::cout << "Frozen prefix subroutines=" << program.subroutine_count()
-            << " capacity=" << config.thread_count << std::endl;
+  using Program = transport::scheduler::SubpathProgram<
+      Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::uint4>, BidirCameraParams>;
+  Program producer, staged;
+  transport::PathKernelExecutorConfig config;
+  producer.compile(device, record_prefix, "nrc_frozen_records", config);
+  config.scheduler = psycles::luisa_backend::LuisaPathScheduler::wavefront_staged;
+  config.wavefront_frame_capacity = 64u;
+  config.wavefront_execution_block_size = 64u;
+  config.tuning.wavefront_frame_compaction = true;
+  staged.compile(device, record_prefix, "nrc_frozen_staged", config);
+  require(staged.subroutine_count() >= 3u, "missing staged prefix cuts", 0u);
+  require(staged.capacity() == 64u && staged.frame_bytes() > 0u, "staged frame layout", 0u);
+  require(producer.capacity() == 0u && producer.frame_bytes() == 0u, "serial storage", 0u);
+  std::cout << "Frozen prefix subroutines=" << staged.subroutine_count()
+            << " capacity=" << staged.capacity() << std::endl;
   const auto grid = make_grid_params(BidirLightMeta{}, 10u);
   const std::vector<luisa::half2> zeros(kHashLevels * grid.hash_table_size,
       luisa::make_half2(static_cast<luisa::half>(0.0f), static_cast<luisa::half>(0.0f)));
