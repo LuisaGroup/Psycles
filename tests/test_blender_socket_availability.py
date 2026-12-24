@@ -9,7 +9,7 @@ import bpy
 
 
 sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--") + 1]).resolve()))
-from psycles._export import manifest  # noqa: E402
+from psycles._export import manifest, shader_nodes  # noqa: E402
 
 material = bpy.data.materials.new("Socket Availability")
 material.use_nodes = True
@@ -83,3 +83,16 @@ with patch.dict(sys.modules, {"cycles": SimpleNamespace(osl=SimpleNamespace())})
     script.bytecode = ""
     assert manifest._node_special_data(script, compile_scripts=False)["osl"]["oso"] == ""
 print("Scene sync preserves OSL bytecode without invoking an offline compiler")
+
+output = tree.nodes.new("ShaderNodeOutputMaterial")
+output.target = "CYCLES"
+link = tree.links.new(emission.outputs[0], output.inputs["Surface"])
+for muted in (False, True, False):
+    link.is_muted = muted
+    for disk in (False, True):
+        data = shader_nodes.serialize_shader_tree(tree, compile_scripts=disk)
+        assert data["surface_root"] == (None if muted else {
+            "node": emission.name, "socket": emission.outputs[0].identifier,
+        })
+        assert any(e["to_node"] == output.name for e in data["links"]) == (not muted)
+print("Muted links cannot reappear as a shader root in either exporter")

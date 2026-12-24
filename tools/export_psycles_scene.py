@@ -59,19 +59,18 @@ from psycles._export.particle_hair import (  # noqa: E402
     material_named_color_attributes as _material_named_color_attributes,
     particle_hair_systems as _particle_hair_systems,
 )
-from blender_shader_export import (  # noqa: E402
-    cycles_shader_color_space as _cycles_shader_color_space,
-    cycles_color_attribute_value as _cycles_color_attribute_value,
-    cycles_corner_byte_color_value as _cycles_corner_byte_color_value,
-    material_uses_pointiness as _material_uses_pointiness,
-    shader_tree as _tree,
-    clear_pointiness_cache,
+from psycles._export.shader_nodes import (  # noqa: E402
+    CYCLES_BACKGROUND_SHADER_INDEX,
+    cycles_shader_color_space,
+    cycles_shader_indices,
+    id_key,
+    material_uses_pointiness,
+    original_id,
+    serialize_shader_tree,
 )
 import exporter_identity  # noqa: E402
 
 
-_CYCLES_DEFAULT_SHADER_COUNT = 5
-_CYCLES_BACKGROUND_SHADER_INDEX = 3
 _EXPORTER_IDENTITY = exporter_identity.current(pathlib.Path(__file__))
 
 
@@ -183,6 +182,7 @@ def _geometry(
     required_geometry_attributes: set[str],
     required_uv_map_names: set[str],
     material_name: manifest.MaterialNames,
+    pointiness_cache: dict[int, bool],
 ) -> dict[str, Any] | None:
     try:
         mesh = evaluated_obj.to_mesh(
@@ -204,7 +204,7 @@ def _geometry(
         if tri_count == 0:
             return None
         needs_pointiness = any(
-            _material_uses_pointiness(mat)
+            material_uses_pointiness(mat, pointiness_cache)
             for mat in resolved_slots
         )
         pointiness_source = None
@@ -393,7 +393,6 @@ def _geometry(
             required_geometry_attributes,
             excluded_generic,
             rec709_to_rgb,
-            _cycles_color_attribute_value,
             _write_array,
             stream,
         )
@@ -916,46 +915,6 @@ def _curves_object_geometry(
     }
 
 
-def _original_id(value: Any) -> Any:
-    original = getattr(value, "original", None)
-    return original if original is not None else value
-
-
-def _id_key(value: Any) -> int:
-    return int(_original_id(value).as_pointer())
-
-
-def _cycles_shader_indices(
-    depsgraph: Any,
-) -> tuple[dict[int, int], dict[int, int]]:
-    """Reproduce the Cycles scene shader-vector insertion order.
-
-    ShaderManager::add_default inserts five shaders. BlenderSync then reuses
-    the default background shader, inserts one shader per dependency-graph
-    Light ID, and finally one per dependency-graph Material ID. The exported
-    material array may remain name-sorted for stable JSON; source shader
-    identity must not be reconstructed from that array order.
-    """
-
-    next_index = _CYCLES_DEFAULT_SHADER_COUNT
-    light_indices: dict[int, int] = {}
-    material_indices: dict[int, int] = {}
-    for expected_type, indices in (
-        (bpy.types.Light, light_indices),
-        (bpy.types.Material, material_indices),
-    ):
-        for dependency_id in depsgraph.ids:
-            original = _original_id(dependency_id)
-            if not isinstance(original, expected_type):
-                continue
-            key = _id_key(original)
-            if key in indices:
-                continue
-            indices[key] = next_index
-            next_index += 1
-    return light_indices, material_indices
-
-
 def _cycles_object_is_geometry(object_instance: Any) -> bool:
     if not object_instance.show_self:
         return False
@@ -1005,7 +964,7 @@ def _light(
         # that ID's name for Shader::name. Keep this distinct from the object
         # name/asset identity: multiple light objects may share one datablock
         # and therefore one Cycles shader-vector entry.
-        "shader_name": _original_id(light).name,
+        "shader_name": original_id(light).name,
         "type": light.type,
         "transform": _column_major(
             obj.matrix_world if transform is None else transform
@@ -1060,7 +1019,7 @@ def _light(
         "cycles_particle_source": particle_source,
         "cycles_sync": cycles_sync,
         "node_tree": (
-            _tree(light.node_tree, light=True)
+            serialize_shader_tree(light.node_tree, light=True, compile_scripts=True)
             if light.use_nodes
             else None
         ),
@@ -1194,8 +1153,8 @@ def _export_scene(
             f"graph, received {depsgraph.mode!r}"
         )
 
-    clear_pointiness_cache()
-    shader_color_space = _cycles_shader_color_space()
+    pointiness_cache: dict[int, bool] = {}
+    shader_color_space = cycles_shader_color_space()
     rec709_to_rgb = tuple(
         tuple(float(component) for component in row)
         for row in shader_color_space["rec709_to_rgb"]
@@ -1208,7 +1167,7 @@ def _export_scene(
     lights: list[dict[str, Any]] = []
     material_name = manifest.MaterialNames(bpy.data.materials)
     light_shader_indices, material_shader_indices = (
-        _cycles_shader_indices(depsgraph)
+        cycles_shader_indices(depsgraph)
     )
     light_groups = {
         group.name: index
@@ -1264,9 +1223,9 @@ def _export_scene(
                     or source_object_index is None
                 ):
                     continue
-                light_data = _original_id(obj.data)
+                light_data = original_id(obj.data)
                 light_shader_index = light_shader_indices.get(
-                    _id_key(light_data)
+                    id_key(light_data)
                 )
                 if light_shader_index is None:
                     raise RuntimeError(
@@ -1382,6 +1341,7 @@ def _export_scene(
                         required_geometry_attributes,
                         required_uv_map_names,
                         material_name,
+                        pointiness_cache,
                     )
                     if geometry_data is not None:
                         geometry_data["cycles_sync"] = {
@@ -1572,7 +1532,7 @@ def _export_scene(
         if material_name(material) not in used_material_names:
             continue
         cycles = getattr(material, "cycles", None)
-        shader_index = material_shader_indices.get(_id_key(material))
+        shader_index = material_shader_indices.get(id_key(material))
         mat_ps = getattr(material, "psycles", None)
         materials.append(
             {
@@ -1623,7 +1583,7 @@ def _export_scene(
                     else None
                 ),
                 "node_tree": (
-                    _tree(material.node_tree)
+                    serialize_shader_tree(material.node_tree, compile_scripts=True)
                     if material.use_nodes and material.node_tree
                     else None
                 ),
@@ -1850,7 +1810,7 @@ def _export_scene(
                     ),
                 },
                 "cycles_sync": {
-                    "shader_index": _CYCLES_BACKGROUND_SHADER_INDEX,
+                    "shader_index": CYCLES_BACKGROUND_SHADER_INDEX,
                     "pass_id": 0,
                     # BlenderSync creates the background-light object after
                     # dependency-graph geometry and analytic lights.
@@ -1861,7 +1821,7 @@ def _export_scene(
                     ),
                 },
                 "node_tree": (
-                    _tree(scene.world.node_tree, world=True)
+                    serialize_shader_tree(scene.world.node_tree, world=True, compile_scripts=True)
                     if scene.world.use_nodes
                     else None
                 ),
@@ -1873,7 +1833,7 @@ def _export_scene(
         # must never call Cycles to bake a world texture.
         "world_environment": None,
         "node_groups": [
-            _tree(group)
+            serialize_shader_tree(group, compile_scripts=True)
             for group in sorted(
                 bpy.data.node_groups, key=lambda item: item.name
             )

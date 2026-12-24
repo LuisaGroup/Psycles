@@ -94,23 +94,6 @@ def cycles_shader_color_space() -> dict[str, Any]:
     }
 
 
-def _socket_links(tree: Any) -> dict[tuple[str, str], tuple[str, str]]:
-    result: dict[tuple[str, str], tuple[str, str]] = {}
-    for link in tree.links:
-        if (
-            not link.is_valid
-            or link.is_muted
-            or link.from_socket.is_unavailable
-            or link.to_socket.is_unavailable
-        ):
-            continue
-        result[(link.to_node.name, link.to_socket.identifier)] = (
-            link.from_node.name,
-            link.from_socket.identifier,
-        )
-    return result
-
-
 def _cycles_output(
     tree: Any,
     world: bool = False,
@@ -121,6 +104,8 @@ def _cycles_output(
         if light
         else ("ShaderNodeOutputWorld" if world else "ShaderNodeOutputMaterial")
     )
+    # Blender prefers the exact CYCLES target over an active ALL output.
+    # Using the globally active node would select EEVEE on some scenes.
     node = tree.get_output_node("CYCLES")
     if node is None or node.bl_idname != expected:
         return None
@@ -144,11 +129,19 @@ def serialize_shader_tree(
     tree: Any,
     world: bool = False,
     light: bool = False,
+    *,
+    compile_scripts: bool = False,
 ) -> dict[str, Any] | None:
-    data = manifest.node_tree(tree)
+    data = manifest.node_tree(tree, compile_scripts=compile_scripts)
     if data is not None:
         output = _cycles_output(tree, world, light)
-        links = _socket_links(tree)
+        # Resolve roots from the exact links serialized above. Muted,
+        # invalid or unavailable links must never reappear as a root.
+        links = {
+            (edge["to_node"], edge["to_socket"]):
+                (edge["from_node"], edge["from_socket"])
+            for edge in data["links"]
+        }
         data["surface_root"] = _output_root(output, links, "Surface")
         data["volume_root"] = None if light else _output_root(output, links, "Volume")
         data["displacement_root"] = (
@@ -211,6 +204,8 @@ def id_key(value: Any) -> int:
 def cycles_shader_indices(
     depsgraph: Any,
 ) -> tuple[dict[int, int], dict[int, int]]:
+    # Cycles inserts its five default shaders, then dependency-graph
+    # lights and materials. Do not derive IDs from sorted JSON names.
     next_index = _CYCLES_DEFAULT_SHADER_COUNT
     light_indices: dict[int, int] = {}
     material_indices: dict[int, int] = {}

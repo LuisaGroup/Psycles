@@ -168,12 +168,33 @@ _TYPE_INFO: dict[str, tuple[str, int, str, Any]] = {
 }
 
 
+def cycles_color_attribute_value(
+    attribute: Any,
+    index: int,
+    rec709_to_rgb: tuple[tuple[float, float, float], ...],
+) -> tuple[float, float, float, float]:
+    """Return the scene-linear value uploaded by Cycles for this domain."""
+
+    value = tuple(float(component) for component in attribute.data[index].color)
+    # Cycles preserves CORNER/BYTE_COLOR as ATTR_ELEMENT_CORNER_BYTE. Its
+    # device fetch decodes sRGB and then converts linear Rec.709 into the
+    # active scene-linear working space. Blender's `.color` accessor has
+    # already performed the former, so apply exactly the latter here. Other
+    # domains/types take Cycles' float-attribute upload path unchanged.
+    if attribute.data_type != "BYTE_COLOR" or attribute.domain != "CORNER":
+        return value
+    rgb = value[:3]
+    return tuple(
+        sum(row[channel] * rgb[channel] for channel in range(3))
+        for row in rec709_to_rgb
+    ) + (value[3],)
+
+
 def extract_generic_mesh_attributes(
     mesh: Any,
     required_names: set[str],
     excluded_keys: set[tuple[str, str]],
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
-    color_converter: Callable[[Any, int, Any], tuple[float, float, float, float]],
     write_array_fn: Callable[[Any, Any], dict[str, int]],
     stream: Any,
 ) -> list[dict[str, Any]]:
@@ -250,7 +271,7 @@ def extract_generic_mesh_attributes(
             else:
                 indices = (tri.polygon_index for tri in mesh.loop_triangles)
             for idx in indices:
-                out_vals.extend(color_converter(attr, idx, rec709_to_rgb))
+                out_vals.extend(cycles_color_attribute_value(attr, idx, rec709_to_rgb))
             extracted.append(
                 {
                     "name": name,

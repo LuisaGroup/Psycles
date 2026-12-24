@@ -19,7 +19,6 @@ _SEMANTIC_SOURCES = (
     "tools/blender_image_export.py",
     "tools/blender_instance_stream.py",
     "tools/blender_mesh_attributes.py",
-    "tools/blender_shader_export.py",
     "tools/exporter_identity.py",
     f"{_ADDON}/__init__.py",
     f"{_ADDON}/_export/__init__.py",
@@ -28,6 +27,7 @@ _SEMANTIC_SOURCES = (
     f"{_ADDON}/_export/manifest.py",
     f"{_ADDON}/_export/objects.py",
     f"{_ADDON}/_export/particle_hair.py",
+    f"{_ADDON}/_export/shader_nodes.py",
 )
 
 
