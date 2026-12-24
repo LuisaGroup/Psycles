@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/bidir/endpoints.h"
 #include "state.h"
 #include "../transport/bidir/step.h"
 
@@ -101,17 +102,7 @@ struct Walk {
 
     const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
     $if(cr.valid & (max_cam > 0u)) {
-      Var<BidirVertexGpu> v0{};
-      v0.p = cr.origin;
-      v0.ng = cam.cam_forward;
-      v0.ns = cam.cam_forward;
-      v0.beta = make_float3(1.0f);
-      v0.pdf_fwd = 1.0f;
-      v0.spec_eta = 1.0f;
-      v0.inst_id = kInvalidId;
-      v0.prim_id = kInvalidId;
-      v0.light_dist_idx = kInvalidId;
-      v0.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+      const auto v0 = camera_endpoint(cam, cr);
       verts.write(lane, v0);
       counts.write(lane, 1u);
 
@@ -172,52 +163,29 @@ struct Walk {
       };
 
       $if(max_l > 0u) {
-        const auto le = bidir_light_sample_le(scene, light_meta, u_l, u_p, u_d);
-        $if(le.valid & (le.pdf_pos > 0.0f) & (le.pdf_dir > 0.0f)) {
-          const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
-                                     abs(dot(le.ng, le.dir)), le.two_sided);
-          const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
-          const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
-          $if(is_finite3(beta0) & !is_black(beta0)) {
-            UInt flags0 = kFlagEmissive;
-            $if(le.is_delta) { flags0 |= kFlagDelta; };
-            $if(le.is_infinite) { flags0 |= kFlagInfiniteLight; };
-            $if(le.two_sided) { flags0 |= kFlagTwoSidedLight; };
-            Var<BidirVertexGpu> v0{};
-            v0.p = le.origin;
-            v0.ng = le.ng;
-            v0.ns = le.ng;
-            v0.wo = le.dir;
-            v0.beta = beta0;
-            v0.pdf_fwd = select(le.pdf_pos, le.pdf_dir, le.is_infinite);
-            v0.spec_eta = 1.0f;
-            v0.inst_id = kInvalidId;
-            v0.prim_id = le.light_prim;
-            v0.light_dist_idx = le.shader_id;
-            v0.packed_type_flags = pack_type_flags(kVertLight, flags0);
-            verts.write(lane, v0);
-            counts.write(lane, 1u);
+        start_emitter(scene, light_meta, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
+          verts.write(lane, v0);
+          counts.write(lane, 1u);
 
-            $if(max_l > 1u) {
-              const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
-                                          le.origin, le.is_infinite);
-              Var<MmltWalkStateGpu> ws{};
-              ws.ray_o = ray_o;
-              ws.ray_d = le.dir;
-              ws.beta = beta0;
-              ws.pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
-              ws.skip_inst = kInvalidId;
-              ws.skip_prim = kInvalidId;
-              ws.cursor = cur;
-              ws.max_verts = max_l;
-              ws.replay_seed = rseed;
-              ws.prev_is_inf = select(0u, 1u, le.is_infinite);
-              walks.write(lane, ws);
+          $if(max_l > 1u) {
+            const Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
+                                        le.origin, le.is_infinite);
+            Var<MmltWalkStateGpu> ws{};
+            ws.ray_o = ray_o;
+            ws.ray_d = le.dir;
+            ws.beta = v0.beta;
+            ws.pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
+            ws.skip_inst = kInvalidId;
+            ws.skip_prim = kInvalidId;
+            ws.cursor = cur;
+            ws.max_verts = max_l;
+            ws.replay_seed = rseed;
+            ws.prev_is_inf = select(0u, 1u, le.is_infinite);
+            walks.write(lane, ws);
 
-              emit_trace_ray(emit, ray_o, le.dir);
-            };
+            emit_trace_ray(emit, ray_o, le.dir);
           };
-        };
+        });
       };
     };
   }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "endpoints.h"
 #include "step.h"
 #include "vertices.h"
 #include "../../../schedule/coro/subpath_walk.h"
@@ -28,19 +29,7 @@ struct SubpathRecorder {
                             const UInt &max_verts, PcgRngDsl &rng) const noexcept {
     UInt cam_cnt = 0u;
     $if(cam_ray.valid & (max_verts > 0u)) {
-      Var<BidirVertexGpu> v0{};
-      v0.p = cam_ray.origin;
-      v0.ng = cam.cam_forward;
-      v0.ns = cam.cam_forward;
-      v0.wo = make_float3(0.0f);
-      v0.beta = make_float3(1.0f);
-      v0.pdf_fwd = 1.0f;
-      v0.pdf_rev = 0.0f;
-      v0.spec_eta = 1.0f;
-      v0.inst_id = kInvalidId;
-      v0.prim_id = kInvalidId;
-      v0.light_dist_idx = kInvalidId;
-      v0.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+      const auto v0 = camera_endpoint(cam, cam_ray);
       cam_verts.write(0u, v0);
       cam_cnt = 1u;
 
@@ -118,81 +107,57 @@ struct SubpathRecorder {
       const Float u_l = rng.next_float();
       const Float2 u_p = rng.next_float2();
       const Float2 u_d = rng.next_float2();
-      const auto le = bidir_light_sample_le(scene, light_meta, u_l, u_p, u_d);
-      $if(le.valid & (le.pdf_pos > 0.0f) & (le.pdf_dir > 0.0f)) {
-        const Float cos_l = select(max(0.0f, dot(le.ng, le.dir)),
-                                   abs(dot(le.ng, le.dir)), le.two_sided);
-        const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
-        const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
-        $if(is_finite3(beta0) & !is_black(beta0)) {
-          UInt flags0 = kFlagEmissive;
-          $if(le.is_delta) { flags0 |= kFlagDelta; };
-          $if(le.is_infinite) { flags0 |= kFlagInfiniteLight; };
-          $if(le.two_sided) { flags0 |= kFlagTwoSidedLight; };
-          Var<BidirVertexGpu> lv0{};
-          lv0.p = le.origin;
-          lv0.ng = le.ng;
-          lv0.ns = le.ng;
-          lv0.wo = le.dir;
-          lv0.beta = beta0;
-          lv0.pdf_fwd = select(le.pdf_pos, le.pdf_dir, le.is_infinite);
-          lv0.pdf_rev = 0.0f;
-          lv0.spec_eta = 1.0f;
-          lv0.inst_id = kInvalidId;
-          lv0.prim_id = le.light_prim;
-          lv0.light_dist_idx = le.shader_id;
-          lv0.packed_type_flags = pack_type_flags(kVertLight, flags0);
-          light_verts.write(0u, lv0);
-          light_cnt = 1u;
+      start_emitter(scene, light_meta, u_l, u_p, u_d, [&](const auto &le, const auto &v0) {
+        light_verts.write(0u, v0);
+        light_cnt = 1u;
 
-          Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
-                                le.origin, le.is_infinite);
-          Float3 ray_d = le.dir;
-          Float3 beta = beta0;
-          Float pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
-          UInt skip_inst = kInvalidId;
-          UInt skip_prim = kInvalidId;
-          Bool prev_is_inf = le.is_infinite;
+        Float3 ray_o = select(offset_ray_origin_dir(le.origin, le.ng, le.dir),
+                              le.origin, le.is_infinite);
+        Float3 ray_d = le.dir;
+        Float3 beta = v0.beta;
+        Float pdf_fwd = select(le.pdf_dir, le.pdf_pos, le.is_infinite);
+        UInt skip_inst = kInvalidId;
+        UInt skip_prim = kInvalidId;
+        Bool prev_is_inf = le.is_infinite;
 
-          UInt cur_idx = 1u;
-          $while(cur_idx < max_verts) {
-            const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-            const auto hit = scheduler::record_intersection(
-                cuts, light_queue,
-                [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
-            $if(!!hit->miss()) { $break; };
+        UInt cur_idx = 1u;
+        $while(cur_idx < max_verts) {
+          const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+          const auto hit = scheduler::record_intersection(
+              cuts, light_queue,
+              [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
+          $if(!!hit->miss()) { $break; };
 
-            const Float hit_t = hit->committed_ray_t;
-            Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
-            const SubpathEdge edge{adjoint_importance, prev_is_inf,
-                cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
-            SurfaceStep step;
-            step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
-                        [&] { return rng.next_float3(); });
+          const Float hit_t = hit->committed_ray_t;
+          Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
+          const SubpathEdge edge{adjoint_importance, prev_is_inf,
+              cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
+          SurfaceStep step;
+          step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
+                      [&] { return rng.next_float3(); });
 
-            light_verts.write(cur_idx - 1u, prev);
-            light_verts.write(cur_idx, step.vertex);
-            light_cnt = cur_idx + 1u;
+          light_verts.write(cur_idx - 1u, prev);
+          light_verts.write(cur_idx, step.vertex);
+          light_cnt = cur_idx + 1u;
 
-            $if(!step.valid) { $break; };
-            if (roulette) {
-              $if(cur_idx >= 3u) {
-                const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
-                $if(rng.next_float() > q) { $break; };
-                step.beta /= q;
-              };
-            }
-            ray_o = step.origin;
-            ray_d = step.direction;
-            beta = step.beta;
-            pdf_fwd = step.pdf;
-            skip_inst = hit.inst;
-            skip_prim = hit.prim;
-            prev_is_inf = false;
-            cur_idx += 1u;
-          };
+          $if(!step.valid) { $break; };
+          if (roulette) {
+            $if(cur_idx >= 3u) {
+              const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
+              $if(rng.next_float() > q) { $break; };
+              step.beta /= q;
+            };
+          }
+          ray_o = step.origin;
+          ray_d = step.direction;
+          beta = step.beta;
+          pdf_fwd = step.pdf;
+          skip_inst = hit.inst;
+          skip_prim = hit.prim;
+          prev_is_inf = false;
+          cur_idx += 1u;
         };
-      };
+      });
     };
     return light_cnt;
   }
