@@ -24,7 +24,7 @@ Psycles/
         plugin/      Native Blender bridge
         addon/psycles/  Python extension and scene synchronization
       capi/         Standalone C API and its psycles_core.py ctypes binding
-  examples/         CLI executables (render_core_minimal, render_demo, render_blender_scene, probe_nishita)
+  apps/             Scene inspection and rendering CLIs by input format, shared code in common/
   tools/            Blender packaging, Cycles benchmark runner, path-trace oracle, policy scripts
   tests/            C++ core/device tests, Cycles oracle fixtures, Python contract suites
   docs/             Design manuals, optimization reference, compatibility spec, Cycles probe JSONs
@@ -49,7 +49,7 @@ Psycles/
 - Dispatch pluggable `Spectrum`, `Sampler`, `Integrator`, and `Caustics` extensions strictly on the **host** during Luisa DSL AST recording — never emit device virtual calls or runtime mode branches for inactive features. Keep `SampledSpectrum` register-backed (`Float`, `Float3`, `Float4`, `std::array<Float4, 2>`, never GPU `Local<float>`), and guard warp-wide intrinsics (e.g. `warp_active_any` in `spherical_geometry.h`) on `compute_warp_size() > 1u` so scalar `fallback` stays valid.
 - Express per-shader/per-bucket specialization and surface sorting cleanly in Psycles host builders or generic Luisa `Coro` scheduler facilities; never add renderer-specific branches inside `third_party/LuisaCompute` compiler passes or runtime allocators.
 - Keep `include/` and `src/render/` free of scattered `std::getenv` calls — parse env overrides centrally in `src/render/schedule/env_config.cpp` into `RenderTuningConfig` so multiple render sessions coexist safely in one DCC process.
-- Keep `contract/`, `compiler/`, `capi/`, `frontend_usd/`, and `examples/render_core_minimal.cpp` strictly decoupled from `adapter/` and `frontend_blender`.
+- Keep the host scene, compiler, C API and USD application independent of the Blender importer.
 - Keep tiling and dispatch chunking inside schedulers (`RenderSettings::window` expresses border/region render only; progressive refresh cadence belongs to the caller).
 - Keep `auto`-inlining heuristics natural unless a controlled cross-scene measurement demonstrates an instruction/register win (never sprinkle `noinline` pragmas ad hoc).
 

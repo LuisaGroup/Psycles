@@ -9,7 +9,12 @@ if(WIN32)
 endif()
 
 option(PSYCLES_BUILD_TESTS "Build Psycles contract tests" ON)
-option(PSYCLES_BUILD_EXAMPLES "Build Psycles executable examples" ON)
+# Existing build trees may have disabled the original executable group.
+set(_psycles_apps_default ON)
+if(DEFINED PSYCLES_BUILD_EXAMPLES)
+    set(_psycles_apps_default "${PSYCLES_BUILD_EXAMPLES}")
+endif()
+option(PSYCLES_BUILD_APPS "Build the scene inspection and rendering CLIs" "${_psycles_apps_default}")
 option(PSYCLES_BUILD_BLENDER_PLUGIN
     "Build Psycles native Blender plugin bridge shared library" ON)
 option(PSYCLES_ENABLE_USD
@@ -597,196 +602,6 @@ if(PSYCLES_ENABLE_LUISA)
             include(cmake/PsyclesLuisaRenderTests.cmake)
         endif()
 
-        if(PSYCLES_BUILD_EXAMPLES)
-            add_executable(
-                psycles_luisa_render_demo
-                examples/render_luisa_demo.cpp)
-            target_link_libraries(
-                psycles_luisa_render_demo
-                PRIVATE
-                    Psycles::luisa_runtime)
-            target_compile_features(
-                psycles_luisa_render_demo
-                PRIVATE cxx_std_20)
-            set_target_properties(
-                psycles_luisa_render_demo
-                PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY
-                        "${CMAKE_BINARY_DIR}/bin")
-
-            if(TARGET psycles_frontend_blender)
-                add_executable(
-                    psycles_render_blender_scene
-                    examples/render_blender_cli.cpp
-                    examples/render_blender_scene.cpp)
-                target_link_libraries(
-                    psycles_render_blender_scene
-                    PRIVATE
-                        Psycles::engine Psycles::bridge_blender_import)
-                target_compile_features(
-                    psycles_render_blender_scene
-                    PRIVATE cxx_std_20)
-                set_target_properties(
-                    psycles_render_blender_scene
-                    PROPERTIES
-                        RUNTIME_OUTPUT_DIRECTORY
-                            "${CMAKE_BINARY_DIR}/bin")
-                if(MSVC)
-                    target_link_options(
-                        psycles_render_blender_scene
-                        PRIVATE
-                            /STACK:8388608)
-                endif()
-            endif()
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TARGET luisa-compute-backend-${_backend})
-                    add_dependencies(
-                        psycles_luisa_render_demo
-                        luisa-compute-backend-${_backend})
-                    if(TARGET psycles_render_blender_scene)
-                        add_dependencies(
-                            psycles_render_blender_scene
-                            luisa-compute-backend-${_backend})
-                    endif()
-                endif()
-            endforeach()
-
-            add_executable(psycles_render_pbrt_scene examples/render_pbrt_scene.cpp)
-            target_compile_definitions(psycles_render_pbrt_scene PRIVATE PSYCLES_PBRT_RENDER=1)
-            target_link_libraries(psycles_render_pbrt_scene PRIVATE
-                Psycles::engine Psycles::bridge_pbrt)
-            set_target_properties(psycles_render_pbrt_scene PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-            if(TARGET OpenImageIO::OpenImageIO)
-                target_link_libraries(psycles_render_pbrt_scene PRIVATE OpenImageIO::OpenImageIO)
-                if(PSYCLES_BUILD_TESTS AND TARGET luisa-compute-backend-fallback)
-                    find_package(Python3 COMPONENTS Interpreter QUIET)
-                    if(Python3_Interpreter_FOUND)
-                        add_test(NAME psycles.pbrt_material_runtime_fallback
-                            COMMAND "${Python3_EXECUTABLE}" -B
-                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/check_pbrt_material_runtime.py"
-                                "$<TARGET_FILE:psycles_render_pbrt_scene>")
-                        set_tests_properties(psycles.pbrt_material_runtime_fallback PROPERTIES
-                            ENVIRONMENT "LUISA_FALLBACK_THREADS=1")
-                    endif()
-                endif()
-            endif()
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TARGET luisa-compute-backend-${_backend})
-                    add_dependencies(psycles_render_pbrt_scene luisa-compute-backend-${_backend})
-                endif()
-            endforeach()
-
-            add_executable(psycles_render_sms_scene examples/render_sms_scene.cpp)
-            target_link_libraries(psycles_render_sms_scene PRIVATE
-                Psycles::engine Psycles::bridge_sms)
-            set_target_properties(psycles_render_sms_scene PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-            if(TARGET OpenImageIO::OpenImageIO)
-                target_link_libraries(psycles_render_sms_scene PRIVATE OpenImageIO::OpenImageIO)
-            endif()
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TARGET luisa-compute-backend-${_backend})
-                    add_dependencies(psycles_render_sms_scene luisa-compute-backend-${_backend})
-                endif()
-            endforeach()
-            if(TARGET Psycles::bridge_usd_import)
-                add_executable(
-                    psycles_render_usd_scene
-                    examples/render_usd_cli.cpp
-                    examples/render_usd_output.cpp
-                    examples/render_usd_ptex.cpp
-                    examples/render_usd_scene.cpp)
-                if(_psycles_usd_has_bfr)
-                    target_compile_definitions(psycles_render_usd_scene PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
-                endif()
-                target_link_libraries(
-                    psycles_render_usd_scene
-                    PRIVATE
-                        Psycles::luisa_runtime
-                        Psycles::bridge_usd_import)
-                if(TARGET OpenImageIO::OpenImageIO)
-                    target_compile_definitions(
-                        psycles_render_usd_scene
-                        PRIVATE PSYCLES_USD_HAS_OIIO=1)
-                    target_link_libraries(
-                        psycles_render_usd_scene
-                        PRIVATE OpenImageIO::OpenImageIO)
-                endif()
-                if(WIN32)
-                    target_link_libraries(
-                        psycles_render_usd_scene
-                        PRIVATE dxgi psapi)
-                endif()
-                target_compile_features(
-                    psycles_render_usd_scene
-                    PRIVATE cxx_std_20)
-                set_target_properties(
-                    psycles_render_usd_scene
-                    PROPERTIES
-                        RUNTIME_OUTPUT_DIRECTORY
-                            "${CMAKE_BINARY_DIR}/bin")
-                if(MSVC)
-                    target_link_options(
-                        psycles_render_usd_scene
-                        PRIVATE
-                            /STACK:8388608)
-                endif()
-                foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                    if(TARGET luisa-compute-backend-${_backend})
-                        add_dependencies(
-                            psycles_render_usd_scene
-                            luisa-compute-backend-${_backend})
-                    endif()
-                endforeach()
-            endif()
-
-            add_executable(
-                psycles_probe_nishita
-                examples/probe_nishita.cpp)
-            target_link_libraries(
-                psycles_probe_nishita
-                PRIVATE
-                    Psycles::luisa_runtime)
-            target_compile_features(
-                psycles_probe_nishita
-                PRIVATE cxx_std_20)
-            set_target_properties(
-                psycles_probe_nishita
-                PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY
-                        "${CMAKE_BINARY_DIR}/bin")
-
-            add_executable(
-                psycles_render_core_minimal
-                examples/render_core_minimal.cpp)
-            target_link_libraries(
-                psycles_render_core_minimal
-                PRIVATE
-                    Psycles::engine)
-            target_compile_features(
-                psycles_render_core_minimal
-                PRIVATE cxx_std_20)
-            set_target_properties(
-                psycles_render_core_minimal
-                PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY
-                        "${CMAKE_BINARY_DIR}/bin")
-            if(MSVC)
-                target_link_options(
-                    psycles_render_core_minimal
-                    PRIVATE
-                        /STACK:8388608)
-            endif()
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TARGET luisa-compute-backend-${_backend})
-                    add_dependencies(
-                        psycles_render_core_minimal
-                        luisa-compute-backend-${_backend})
-                endif()
-            endforeach()
-        endif()
-
         if(PSYCLES_BUILD_BLENDER_PLUGIN)
             add_library(psycles_blender SHARED
                 src/bridge/blender/plugin/api.cpp
@@ -847,6 +662,10 @@ if(PSYCLES_ENABLE_LUISA)
             "LuisaCompute target luisa::compute is unavailable; "
             "building contract core only")
     endif()
+endif()
+
+if(PSYCLES_BUILD_APPS)
+    add_subdirectory(apps)
 endif()
 
 include(cmake/PsyclesCoreTests.cmake)

@@ -96,7 +96,7 @@ class ModuleBoundaries(unittest.TestCase):
             cls.graph[path] = deps
 
     def test_explicit_source_lists(self):
-        for path in (ROOT / "CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
+        for path in (ROOT / "CMakeLists.txt", ROOT / "apps/CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
                      *(ROOT / "src").rglob("CMakeLists.txt")):
             self.assertNotRegex(path.read_text(encoding="utf-8"),
                                 r"(?i)\b(?:file\s*\(\s*glob(?:_recurse)?\b|aux_source_directory\s*\()",
@@ -132,7 +132,7 @@ class ModuleBoundaries(unittest.TestCase):
                           for p in expected.keys() | listed.keys() if expected.get(p) != listed[p]}, {})
 
     def test_bridge_and_tool_layout(self):
-        for moved in ["blender_addon", "python", "scripts"]:
+        for moved in ["blender_addon", "python", "scripts", "examples"]:
             # Ignore local bytecode caches left by a pre-migration checkout.
             old = ROOT / moved
             files = [p.relative_to(ROOT) for p in old.rglob("*")
@@ -197,8 +197,22 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertFalse(self.graph[path] & device_paths, name)
             self.assertNotRegex(self.files[path], r"#\s*include\s*<luisa/", name)
 
+    def test_application_sources(self):
+        apps = ROOT / "apps"
+        cmake = (apps / "CMakeLists.txt").read_text(encoding="utf-8")
+        listed = Counter(re.findall(r"\b[\w/]+\.cpp\b", cmake))
+        expected = Counter(p.relative_to(apps).as_posix() for p in apps.rglob("*.cpp"))
+        # The inspect-only PBRT CLI and the renderer share a parser and entry point.
+        expected["pbrt/main.cpp"] += 1
+        self.assertEqual(listed, expected)
+        for path in sources(apps):
+            for bracket, name in INCLUDE.findall(path.read_text(encoding="utf-8")):
+                if bracket == '"':
+                    dependency = (path.parent / name).resolve()
+                    self.assertTrue(dependency.is_relative_to(apps) and dependency.is_file(), dependency)
+
     def test_application_includes(self):
-        for directory in (ROOT / "examples", ROOT / "tests"):
+        for directory in (ROOT / "apps", ROOT / "tests"):
             for path in sources(directory):
                 for bracket, name in INCLUDE.findall(path.read_text(encoding="utf-8")):
                     if name.startswith("psycles/"):

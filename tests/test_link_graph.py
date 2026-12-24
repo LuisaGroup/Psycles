@@ -56,6 +56,9 @@ def check(build, config, engine, headless, osl=True):
     shared = (compiler - {"psycles_compiler", "psycles_scene", "psycles_host_core"}) | {
         "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
         "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
+    if "psycles_pbrt_inspect" in by_name:
+        verify("psycles_pbrt_inspect", {"psycles_frontend_pbrt"},
+               shared | {"psycles_frontend_pbrt"})
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
     verify("psycles_lens_calibration_tests", lenses, lenses)
     sensors = core | {"psycles_host_sensors"}
@@ -134,6 +137,15 @@ def check(build, config, engine, headless, osl=True):
         runtime = dsl | categories
         verify("psycles_engine", categories | {"psycles_contract", "psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
+        if "psycles_pbrt_inspect" in by_name:
+            app = runtime | {"psycles_engine"}
+            for name in ("pbrt", "sms"):
+                bridge = {f"psycles_frontend_{name}"}
+                verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
+                       app | bridge, True)
+            if "psycles_usd_import_objects" in by_name:
+                verify("psycles_render_usd_scene", {reader, "psycles_engine"},
+                       app | usd | {reader}, True)
         if headless:
             compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)

@@ -7,7 +7,7 @@
 Use the same generator, dependency prefix, C++20 toolchain and LuisaCompute checkout as the rest of Psycles. A minimal invocation for an installation with those dependencies on the search path is
 
 ```sh
-cmake -S . -B build-pbrt -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSYCLES_BUILD_TESTS=ON -DPSYCLES_BUILD_EXAMPLES=ON -DPSYCLES_ENABLE_OPENIMAGEIO=ON -DPSYCLES_ENABLE_OCIO=ON -DPSYCLES_ENABLE_LUISA=ON -DPSYCLES_ENABLE_LUISA_FALLBACK=ON -DPSYCLES_ENABLE_LUISA_VULKAN=ON -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF
+cmake -S . -B build-pbrt -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSYCLES_BUILD_TESTS=ON -DPSYCLES_BUILD_APPS=ON -DPSYCLES_ENABLE_OPENIMAGEIO=ON -DPSYCLES_ENABLE_OCIO=ON -DPSYCLES_ENABLE_LUISA=ON -DPSYCLES_ENABLE_LUISA_FALLBACK=ON -DPSYCLES_ENABLE_LUISA_VULKAN=ON -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF
 cmake --build build-pbrt --target psycles_pbrt_inspect psycles_frontend_pbrt_tests psycles_render_pbrt_scene
 ctest --test-dir build-pbrt -R '^frontend_pbrt$' --output-on-failure
 ```

@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-LC_PROFILING = REPO_ROOT / "LuisaCompute" / "scripts" / "profiling"
-LC_SCRIPTS = REPO_ROOT / "LuisaCompute" / "scripts"
+LC_ROOT = Path(os.environ.get("PSYCLES_LUISA_DIR", REPO_ROOT / "third_party" / "LuisaCompute"))
+LC_SCRIPTS = LC_ROOT / "scripts"
+LC_PROFILING = LC_SCRIPTS / "profiling"
 sys.path.insert(0, str(LC_PROFILING))
 
 import lc_prof_common as common  # noqa: E402
@@ -21,7 +22,7 @@ import lc_prof_common as common  # noqa: E402
 EXIT_OK, EXIT_TOOL_MISSING, EXIT_FAILED = common.EXIT_OK, common.EXIT_TOOL_MISSING, common.EXIT_CAPTURE_FAILED
 EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 
-# Plan 02 Tier-1 / Tier-2 benchmark targets + end-to-end render demo.
+# Device tests that implement the kernel benchmark protocol.
 DEFAULT_TARGETS: Tuple[str, ...] = (
     "psycles_luisa_sample_dispatch_film_tests", "psycles_luisa_cycles_surface_queue_tests",
     "psycles_luisa_cycles_shadow_queue_tests", "psycles_luisa_spectral_caustics_kitchen_sink_tests",
@@ -30,7 +31,7 @@ DEFAULT_TARGETS: Tuple[str, ...] = (
     "psycles_luisa_virtual_texture_cache_tests", "psycles_luisa_vt_preflight_tests", "psycles_luisa_volume_guiding_tests",
     "psycles_luisa_volume_majorant_scene_tests", "psycles_luisa_ooc_accel_cache_tests",
     "psycles_luisa_displacement_scene_tests", "psycles_luisa_cycles_svm_sky_tests",
-    "psycles_luisa_cycles_svm_background_tests", "psycles_luisa_render_demo")
+    "psycles_luisa_cycles_svm_background_tests")
 
 # Plan 01 canonical inventory (trailing '*' = coroutine/hash-expanded prefix).
 INVENTORY_KERNELS: Tuple[str, ...] = (
@@ -83,9 +84,7 @@ def resolve_exe(build_dir: Path, target: str) -> Path:
     raw = Path(target).expanduser()
     if raw.is_file(): return raw.resolve()
     name = raw.name[:-4] if raw.name.lower().endswith(".exe") else raw.name
-    aliases = {"render_demo": "psycles_luisa_render_demo", "render_luisa_demo": "psycles_luisa_render_demo",
-               "vt_bc_gpu": "psycles_luisa_vt_bc_tests", "luisa_vt_bc_gpu": "psycles_luisa_vt_bc_tests",
-               "probe_nishita": "psycles_probe_nishita", "nishita": "psycles_probe_nishita"}
+    aliases = {"vt_bc_gpu": "psycles_luisa_vt_bc_tests", "luisa_vt_bc_gpu": "psycles_luisa_vt_bc_tests"}
     bare = re.sub(r"_tests$", "", re.sub(r"^psycles_", "", name))
     stem, short = re.sub(r"^test_", "", bare), re.sub(r"^(test_)?luisa_", "", bare)
     candidates = [aliases.get(stem) or aliases.get(bare) or aliases.get(name) or name, name]
@@ -175,7 +174,7 @@ def cmd_probe(args: argparse.Namespace) -> int:
         return common.report_exit_code(res)
     probe, smi = common.load_json(probe_json) or {}, query_nvidia_smi()
     report = {"schema_version": 1, "generated_utc": common.utc_now_iso(), "build_dir": str(build_dir),
-              "psycles": git_info(REPO_ROOT), "luisacompute": git_info(REPO_ROOT / "LuisaCompute"),
+              "psycles": git_info(REPO_ROOT), "luisacompute": git_info(LC_ROOT),
               "cmake": check_cmake(build_dir), "primary_gpu": probe.get("primary_gpu", {}),
               "gpus": probe.get("gpus", []), "nvidia_smi": smi, "tools": probe.get("tools", {}),
               "platform": probe.get("platform", {"system": platform.system(), "machine": platform.machine()})}
@@ -280,13 +279,9 @@ def render_cost_model_md(summary: Dict[str, Any]) -> str:
         lines.append(f"- **{backend}**: " + (", ".join(f"`{m}`" for m in items) if items else "none — all emitted"))
     return "\n".join(lines) + "\n"
 
-def _bench_cmd(exe: Path, backend: str, out_dir: Path, tag: str, sched: str, iterations: int, warmup: int, demo_shape: Tuple[int, int, int]) -> Tuple[List[str], Path]:
+def _bench_cmd(exe: Path, backend: str, out_dir: Path, tag: str, iterations: int, warmup: int) -> Tuple[List[str], Path]:
     json_path = out_dir / f"{tag}.json"
-    if exe.stem == "psycles_luisa_render_demo":
-        w, h, spp = demo_shape
-        cmd = [str(exe), str(out_dir / f"{tag}.ppm"), backend, str(w), str(h), str(spp), "--scheduler", sched]
-    else:
-        cmd = [str(exe), backend]
+    cmd = [str(exe), backend]
     cmd += ["--benchmark", "--iterations", str(iterations), "--warmup", str(warmup), "--json", str(json_path)]
     return cmd, json_path
 
@@ -329,15 +324,14 @@ def cmd_cost_model(args: argparse.Namespace) -> int:
                 runs.append({"backend": backend, "target": target, "status": "missing_exe", "exe": str(exe)})
                 print(f"[{backend}] missing executable: {exe}", file=sys.stderr)
                 continue
-            for sched in (("megakernel", "wavefront-staged") if exe.stem == "psycles_luisa_render_demo" else ("",)):
-                tag = f"bench_{exe.stem}_{sched}" if sched else f"bench_{exe.stem}"
-                cmd, _ = _bench_cmd(exe, backend, work_dir, tag, sched, 1, 0, (320, 240, 16))
-                print(f"[{backend}] cost-model run: {tag}")
-                res = common.run_logged(cmd, cwd=work_dir, env=env, timeout=args.timeout, log_path=run_dir / "run.log")
-                runs.append({"backend": backend, "target": tag, "cmd": cmd, "returncode": res.returncode,
-                             "status": "ok" if res.ok else "failed", "output_tail": "" if res.ok else res.last_lines(12)})
-                if not res.ok:
-                    print(f"[{backend}] warning: {tag} exited {res.returncode} (continuing)", file=sys.stderr)
+            tag = f"bench_{exe.stem}"
+            cmd, _ = _bench_cmd(exe, backend, work_dir, tag, 1, 0)
+            print(f"[{backend}] cost-model run: {tag}")
+            res = common.run_logged(cmd, cwd=work_dir, env=env, timeout=args.timeout, log_path=run_dir / "run.log")
+            runs.append({"backend": backend, "target": tag, "cmd": cmd, "returncode": res.returncode,
+                         "status": "ok" if res.ok else "failed", "output_tail": "" if res.ok else res.last_lines(12)})
+            if not res.ok:
+                print(f"[{backend}] warning: {tag} exited {res.returncode} (continuing)", file=sys.stderr)
         copied = 0
         for fallback in (work_dir / "cost_model").rglob("*.json"):
             rel = fallback.relative_to(work_dir / "cost_model")
@@ -357,15 +351,7 @@ def cmd_cost_model(args: argparse.Namespace) -> int:
     return EXIT_FAILED if summary["kernel_count"] == 0 and not any(r.get("status") == "ok" for r in runs) else EXIT_OK
 
 # 3. bench
-def _parse_render_stdout(output: str) -> Optional[Dict[str, float]]:
-    m = re.search(r"rendered\s+(\d+)x(\d+)\s+at\s+(\d+)\s+spp\s+in\s+([0-9.eE+-]+)\s*s", output)
-    if not m: return None
-    w, h, spp, secs = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4))
-    if secs <= 0: return None
-    return {"width": w, "height": h, "samples": spp, "integration_s": secs,
-            "median_ms": secs * 1000.0, "mrays_per_s": (w * h * spp) / secs / 1e6}
-
-def _merge_benchmark_runs(backend: str, build_dir: Path, args: argparse.Namespace, samples: Dict[Tuple[str, str, str], List[Dict[str, Any]]], render_samples: Dict[str, List[Dict[str, Any]]], failures: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _merge_benchmark_runs(backend: str, build_dir: Path, args: argparse.Namespace, samples: Dict[Tuple[str, str, str], List[Dict[str, Any]]], failures: List[Dict[str, Any]]) -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     used: set = set()
     for (test_binary, kernel, shape), runs in sorted(samples.items()):
@@ -385,22 +371,10 @@ def _merge_benchmark_runs(backend: str, build_dir: Path, args: argparse.Namespac
                         "process_medians_ms": meds, "timings": {"median_ms": med, "p10_ms": p10, "p90_ms": p90, "min_ms": lo, "max_ms": hi},
                         "processes": runs})
     results.sort(key=lambda r: (r["test_binary"], r["canonical_kernel"], r["shape"]))
-    schedulers: Dict[str, Any] = {}
-    for sched, runs in sorted(render_samples.items()):
-        times = [r["integration_s"] for r in runs if r.get("integration_s") is not None]
-        rates = [r["mrays_per_s"] for r in runs if r.get("mrays_per_s") is not None]
-        med_s = statistics.median(times) if times else None
-        ok = all(r.get("verified", True) and r.get("correctness", "PASS") == "PASS" for r in runs)
-        schedulers[sched] = {"shape": "960x540x64", "unit": "integration_s", "integration_s": med_s, "median_s": med_s,
-                             "p10_s": percentile(times, 0.10), "p90_s": percentile(times, 0.90), "min_s": min(times) if times else None,
-                             "max_s": max(times) if times else None, "median_ms": med_s * 1000.0 if med_s is not None else None,
-                             "mrays_per_s": statistics.median(rates) if rates else None, "samples_s": times,
-                             "verified": ok, "correctness": "PASS" if ok else "FAIL", "processes": runs}
     compat = ("kernel", "ms_per_dispatch", "timings", "verification", "throughput", "unit", "test_binary")
     return {"schema_version": 1, "backend": backend, "build_dir": str(build_dir), "generated_utc": common.utc_now_iso(),
             "runs": args.runs, "iterations": args.iterations, "warmup": args.warmup, "results": results,
-            "kernels": [{k: r[k] for k in compat} for r in results], "failures": failures,
-            "render_demo": {"benchmark": "A2", "shape": "960x540x64", "schedulers": schedulers} if schedulers else {}}
+            "kernels": [{k: r[k] for k in compat} for r in results], "failures": failures}
 
 def _ingest_bench_json(items: List[Dict[str, Any]], exe: Path, run_idx: int, rc: int, json_tmp: Path) -> List[Dict[str, Any]]:
     entries = []
@@ -423,26 +397,22 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if backends is None: return EXIT_FAILED
     tmp_dir = common.ensure_dir(run_dir / "work" / "bench")
     samples: Dict[str, Dict[Tuple[str, str, str], List[Dict[str, Any]]]] = {b: {} for b in backends}
-    render_samples: Dict[str, Dict[str, List[Dict[str, Any]]]] = {b: {} for b in backends}
     failures: Dict[str, List[Dict[str, Any]]] = {b: [] for b in backends}
-    jobs: List[Tuple[int, str, Path, str]] = []
+    jobs: List[Tuple[int, str, Path]] = []
     for run_idx in range(args.runs):
         for backend in (list(reversed(backends)) if run_idx % 2 else backends):
             for target in select_targets(args.tests):
                 exe = resolve_exe(build_dir, target)
-                is_demo = exe.stem == "psycles_luisa_render_demo"
-                scheds = (["megakernel", "wavefront-staged"] if args.scheduler_megakernel else ["wavefront-staged", "megakernel"]) if is_demo else [""]
-                jobs += [(run_idx, backend, exe, sched) for sched in scheds]
+                jobs.append((run_idx, backend, exe))
     total_ok = 0
-    for run_idx, backend, exe, sched in jobs:
+    for run_idx, backend, exe in jobs:
         if not exe.is_file():
             if not any(f.get("exe") == str(exe) for f in failures[backend]):
                 print(f"[{backend}] missing executable: {exe}", file=sys.stderr)
             failures[backend].append({"target": exe.stem, "run": run_idx, "status": "missing_exe", "exe": str(exe)})
             continue
-        is_demo = exe.stem == "psycles_luisa_render_demo"
-        tag = f"{exe.stem}_{sched}" if sched else exe.stem
-        cmd, json_tmp = _bench_cmd(exe, backend, tmp_dir, f"{backend}_{tag}_run{run_idx}", sched, args.iterations, args.warmup, (960, 540, 64))
+        tag = exe.stem
+        cmd, json_tmp = _bench_cmd(exe, backend, tmp_dir, f"{backend}_{tag}_run{run_idx}", args.iterations, args.warmup)
         if json_tmp.is_file():
             json_tmp.unlink()
         print(f"[{backend}] run {run_idx + 1}/{args.runs}: {tag}")
@@ -452,33 +422,22 @@ def cmd_bench(args: argparse.Namespace) -> int:
         if not res.ok:
             failures[backend].append({"target": tag, "run": run_idx, "returncode": res.returncode, "tail": res.last_lines(8)})
             print(f"[{backend}] warning: {tag} exited {res.returncode}", file=sys.stderr)
-        if is_demo:
-            rec: Dict[str, Any] = dict(_parse_render_stdout(res.output) or {"returncode": res.returncode})
-            first = items[0] if items else {}
-            rec.update(median_ms=finite(first.get("median_ms")) or rec.get("median_ms"), throughput=finite(first.get("throughput")),
-                       unit=first.get("unit", ""), verified=bool(first.get("verified", res.ok)), correctness=first.get("correctness", "PASS" if res.ok else "FAIL"),
-                       run=run_idx, returncode=res.returncode, json=str(json_tmp))
-            render_samples[backend].setdefault(sched, []).append(rec)
-            total_ok += int(res.ok)
-        else:
-            if res.ok and not items:
-                failures[backend].append({"target": tag, "run": run_idx, "status": "no_benchmark_json", "tail": res.last_lines(6)})
-            for entry in _ingest_bench_json(items, exe, run_idx, res.returncode, json_tmp):
-                samples[backend].setdefault((exe.stem, entry["kernel"], entry["shape"]), []).append(entry)
-            total_ok += int(res.ok and bool(items))
+        if res.ok and not items:
+            failures[backend].append({"target": tag, "run": run_idx, "status": "no_benchmark_json", "tail": res.last_lines(6)})
+        for entry in _ingest_bench_json(items, exe, run_idx, res.returncode, json_tmp):
+            samples[backend].setdefault((exe.stem, entry["kernel"], entry["shape"]), []).append(entry)
+        total_ok += int(res.ok and bool(items))
     any_results = False
     for backend in backends:
-        merged = _merge_benchmark_runs(backend, build_dir, args, samples[backend], render_samples[backend], failures[backend])
+        merged = _merge_benchmark_runs(backend, build_dir, args, samples[backend], failures[backend])
         common.write_json(run_dir / f"benchmark_{backend}.json", merged)
-        any_results = any_results or bool(merged["results"]) or bool(merged["render_demo"])
+        any_results = any_results or bool(merged["results"])
         print(f"\n=== Backend: {backend} ({len(merged['results'])} kernel entries, {len(merged['failures'])} failures) ===")
         rows = [[r["test_binary"].replace("psycles_luisa_", "").replace("_tests", ""), f"`{r['kernel']}`", r["shape"],
                  fmt(r["median_ms"]), f"{fmt(r['p10_ms'])}-{fmt(r['p90_ms'])}", f"{fmt(r['throughput'], 2)} {r['unit']}".strip(), r["correctness"]]
                 for r in merged["results"]]
         if rows:
             print(common.markdown_table(["Test", "Kernel", "Shape", "Median ms", "P10-P90 ms", "Throughput", "Check"], rows))
-        for sched, info in merged["render_demo"].get("schedulers", {}).items():
-            print(f"render_demo A2 [{sched}]: {fmt(info['integration_s'])} s ({fmt(info['p10_s'])}-{fmt(info['p90_s'])} s), {fmt(info['mrays_per_s'], 2)} Mrays/s [{info['correctness']}]")
     return (EXIT_FAILED if any_results else EXIT_TOOL_MISSING) if total_ok == 0 else EXIT_OK
 
 # 4. capture
@@ -663,19 +622,7 @@ def compare_runs(baseline: Path, candidate: Path) -> Dict[str, Any]:
                          "cost_delta": {m: _delta(bc.get(m), cc.get(m)) for m in COST_METRICS}})
             if v["regression"]:
                 report["regressions"].append(f"{backend}:{key[1]}")
-        demo_rows: List[Dict[str, Any]] = []
-        b_sch = (b_data.get("render_demo") or {}).get("schedulers", {})
-        c_sch = (c_data.get("render_demo") or {}).get("schedulers", {})
-        for sched in sorted(set(b_sch) | set(c_sch)):
-            bs, cs = b_sch.get(sched, {}), c_sch.get(sched, {})
-            to_ms = lambda v: v * 1000.0 if v is not None else None
-            conv = lambda d: {"median_ms": to_ms(d.get("integration_s")), "p10_ms": to_ms(d.get("p10_s")), "p90_ms": to_ms(d.get("p90_s"))}
-            v = _ab_verdict(conv(bs), conv(cs), threshold_pct=3.0)
-            demo_rows.append({"scheduler": sched, "shape": "960x540x64", **v,
-                              "baseline_mrays_per_s": finite(bs.get("mrays_per_s")), "candidate_mrays_per_s": finite(cs.get("mrays_per_s"))})
-            if v["regression"]:
-                report["regressions"].append(f"{backend}:render_demo[{sched}]")
-        report["backends"][backend] = {"kernels": rows, "render_demo_a2": demo_rows}
+        report["backends"][backend] = {"kernels": rows}
     return report
 
 def _fmt_range(row: Dict[str, Any], prefix: str, scale: float = 1.0) -> str:
@@ -708,13 +655,6 @@ def render_compare_md(report: Dict[str, Any]) -> str:
                          _yes_no(r["p10_p90_overlap"]), r["status"], cd_txt("dynamic_alu_cycles"), cd_txt("peak_live_regs_32b"), cd_txt("spill_bytes")])
         lines.append(common.markdown_table(["Kernel", "Baseline ms (p10–p90)", "Candidate ms (p10–p90)", "Speedup",
                                             "Overlap", "Status", "Dyn ALU cyc", "Peak regs", "Spill B"], rows))
-        if section["render_demo_a2"]:
-            lines += [f"### `{backend}` — render_demo A2 (960x540x64)", ""]
-            lines.append(common.markdown_table(
-                ["Scheduler", "Baseline s (p10–p90)", "Candidate s (p10–p90)", "Speedup", "Base Mrays/s", "Cand Mrays/s", "Overlap", "Status"],
-                [[d["scheduler"], _fmt_range(d, "baseline", 1000.0), _fmt_range(d, "candidate", 1000.0), _fmt_speedup(d),
-                  fmt(d["baseline_mrays_per_s"], 2), fmt(d["candidate_mrays_per_s"], 2), _yes_no(d["p10_p90_overlap"]),
-                  "regression" if d["regression"] else "ok"] for d in section["render_demo_a2"]]))
     if report["regressions"]:
         lines += ["## Regressions", ""] + [f"- `{r}`" for r in report["regressions"]] + [""]
     return "\n".join(lines) + "\n"
@@ -732,7 +672,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     common.write_json(json_path, report)
     print(markdown)
     print(f"Wrote {md_path} and {json_path}")
-    return EXIT_OK if any(s["kernels"] or s["render_demo_a2"] for s in report["backends"].values()) else EXIT_FAILED
+    return EXIT_OK if any(s["kernels"] for s in report["backends"].values()) else EXIT_FAILED
 
 # CLI
 def build_parser() -> argparse.ArgumentParser:
@@ -747,7 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
         if backends:
             p.add_argument("--backends", default="dx,vk", help="comma-separated backends (default: dx,vk)")
         if tests:
-            p.add_argument("--tests", default="", help="comma-separated test target subset (default: Tier-1/2 + render_demo)")
+            p.add_argument("--tests", default="", help="comma-separated test target subset (default: all benchmark tests)")
         p.add_argument("--timeout", type=float, default=timeout, help="per-process timeout in seconds")
         p.set_defaults(func=func)
         return p
@@ -758,7 +698,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--runs", type=int, default=3, help="independent processes per target (default: 3)")
     p.add_argument("--iterations", type=int, default=15, help="timed samples per process (default: 15)")
     p.add_argument("--warmup", type=int, default=3, help="warmup dispatches (default: 3)")
-    p.add_argument("--scheduler-megakernel", action="store_true", help="include render_demo megakernel scheduler (both run)")
     p = add_cmd("capture", "capture deep profiler traces for one kernel on dx or vk", cmd_capture, "build-cost")
     p.add_argument("--backend", required=True, choices=["dx", "vk"], help="target backend")
     p.add_argument("--test", required=True, help="test target name (with or without psycles_/_tests)")

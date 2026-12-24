@@ -80,12 +80,6 @@ if(WIN32)
         WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
-if(PSYCLES_BUILD_EXAMPLES)
-    add_executable(psycles_pbrt_inspect examples/render_pbrt_scene.cpp)
-    target_link_libraries(psycles_pbrt_inspect PRIVATE Psycles::bridge_pbrt)
-    set_target_properties(psycles_pbrt_inspect PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-endif()
 
 if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_linear_light_tests tests/test_linear_light.cpp)

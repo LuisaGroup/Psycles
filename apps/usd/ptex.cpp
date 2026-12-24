@@ -1,4 +1,4 @@
-#include "render_usd_cli.h"
+#include "options.h"
 
 #ifdef PSYCLES_HAS_PTEX
 #include <Ptexture.h>

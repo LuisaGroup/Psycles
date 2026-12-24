@@ -1,4 +1,4 @@
-#include "render_usd_cli.h"
+#include "options.h"
 
 #ifdef PSYCLES_USD_HAS_OIIO
 #if defined(__clang__)

@@ -1,4 +1,4 @@
-#include "render_usd_cli.h"
+#include "options.h"
 #include <psycles/bridge/plugin_names.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -11,10 +11,10 @@
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
 #include <psycles/render/schedule/renderer.h>
-#include "batch_film.h"
+#include "../common/batch_film.h"
 
-#include "render_device_cli.h"
-#include "render_memory_telemetry.h"
+#include "../common/device.h"
+#include "../common/memory_telemetry.h"
 
 #ifdef PSYCLES_USD_HAS_OIIO
 #if defined(__clang__)

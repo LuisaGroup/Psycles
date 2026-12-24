@@ -1,10 +1,10 @@
-#include "render_device_cli.h"
-#include "render_memory_telemetry.h"
+#include "../common/device.h"
+#include "../common/memory_telemetry.h"
 
 #include <psycles/bridge/sms/scene_loader.h>
 #include <psycles/io/post_process.h>
 #include <psycles/render/schedule/renderer.h>
-#include "batch_film.h"
+#include "../common/batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
 #endif

@@ -65,7 +65,7 @@ directory shared by both trees unless the public column says otherwise.
   forwarding headers were removed. Update downstream C++ includes and
   rebuild consumers. Preserve C and C++ symbols, plugin keys, CMake aliases,
   CLI switches, Python bindings, serialized enums and scene inputs.
-* Keep CLI applications in `examples/`, platform integrations in `bridge/`,
+* Keep CLI applications in `apps/`, platform integrations in `bridge/`,
   and external dependency configuration in `cmake/`. List source files
   explicitly in their owning targets. Register a new category in its build
   list, registry, boundary tests and a test exercising its actual entry point.

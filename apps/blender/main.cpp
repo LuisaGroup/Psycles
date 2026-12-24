@@ -1,4 +1,4 @@
-#include "render_blender_cli.h"
+#include "options.h"
 #include <psycles/bridge/plugin_names.h>
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/scene/render.h>
@@ -29,8 +29,8 @@
 #include <luisa/luisa-compute.h>
 #include <yyjson.h>
 
-#include "render_device_cli.h"
-#include "render_memory_telemetry.h"
+#include "../common/device.h"
+#include "../common/memory_telemetry.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX

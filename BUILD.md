@@ -90,7 +90,7 @@ cmake -S . -B build -G Ninja
 | `PSYCLES_ENABLE_BLENDER_IMPORT` | ON with Luisa or a host yyjson package | Build the Blender JSON scene importer and allow the Blender scene CLI and extension bridge |
 | `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
-| `PSYCLES_BUILD_EXAMPLES` | `ON` | Build `psycles_luisa_render_demo`, `psycles_render_blender_scene`, `psycles_probe_nishita`, `psycles_render_core_minimal` |
+| `PSYCLES_BUILD_APPS` | `ON` | Build the host PBRT inspector and available scene renderers |
 | `PSYCLES_LUISA_DIR` | *(empty)* | Explicit path to a LuisaCompute source tree; when empty, CMake checks `third_party/LuisaCompute`, then `./LuisaCompute` |
 | `PSYCLES_FETCH_LUISA_NEXT` | `OFF` | Fetch Luisa `next` only when neither `third_party/LuisaCompute` nor `./LuisaCompute` is available |
 
@@ -137,11 +137,10 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 - `psycles_luisa` groups device translators (`src/compiler/`), shader nodes and surface, light and volume functions. `psycles_engine` assembles the recorded path, estimator plugins, scheduler and world. `Psycles::luisa_runtime` remains the application link target. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
 - `psycles_capi` (`Psycles::capi`) & `src/bridge/capi/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
 - `psycles_blender` (`src/bridge/blender/plugin/`) & `src/bridge/blender/addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
-- Examples (`examples/`):
-  - `psycles_render_core_minimal`: minimal Blender-free standalone core + `DirectMaterialBuilder` renderer
-  - `psycles_luisa_render_demo`: self-contained demo scene renderer
-  - `psycles_render_blender_scene`: exported Blender bundle renderer & diagnostic trace CLI
-  - `psycles_probe_nishita`: Nishita sky probe utility
+- Scene applications in `apps/` share argument handling, film output and memory reporting in `apps/common/`.
+  - `psycles_pbrt_inspect` reads PBRT files without loading a renderer.
+  - `psycles_render_pbrt_scene` and `psycles_render_sms_scene` render PBRT and SMS scenes.
+  - `psycles_render_blender_scene` and `psycles_render_usd_scene` are enabled by their respective import bridges.
 
 ---
 
@@ -222,19 +221,13 @@ for each package. Missing imports or conflicting providers fail the install.
 
 ## Render CLIs
 
-### Smoke Demo
-
-```bash
-./build/bin/psycles_luisa_render_demo output.ppm hip 640 400 256
-```
-
 ### Blender Export Package Renderer
 
 ```bash
 ./build/bin/psycles_render_blender_scene /path/to/export-package output.ppm vk 1920 1080 256
 ```
 
-Key positional arguments (`examples/render_blender_scene.cpp`):
+Key positional arguments (`apps/blender/main.cpp`):
 
 1. `export_dir` — Blender export directory (`scene.json` + `geometry.bin`)
 2. `output.ppm` — base output path (writes `-combined.pfm` / per-pass PFMs and `<stem>.exr` when OpenImageIO is enabled)

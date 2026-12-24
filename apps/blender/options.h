@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render_device_cli.h"
+#include "../common/device.h"
 #include <psycles/scene/render.h>
 #include <psycles/render/schedule/renderer.h>
 
