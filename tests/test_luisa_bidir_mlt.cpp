@@ -354,15 +354,13 @@ bool check_mlt_storage(Device &device, c::IntegratorKind kind) {
       first.chains != 13u || progressive.chains != 37u) { return false; }
   const auto planned = impl::plan_integrator_memory({device, cfg, 13u, Scheduler::wavefront, 0u, 4u});
   if (planned.peak() != Storage{}.plan(progressive, true).peak()) { return false; }
-  if (kind == c::IntegratorKind::pssmlt) {
-    const bool scalar = impl::execution_policy(device).is_scalar_cpu();
-    for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
-      const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
-      const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
-      if (impl::plan_integrator_memory(request).peak() != expected.peak() ||
-          impl::uses_wavefront_frames(request) != (!scalar && schedule == Scheduler::wavefront_staged)) {
-        return false;
-      }
+  const bool scalar = impl::execution_policy(device).is_scalar_cpu();
+  for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
+    const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
+    const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
+    if (impl::plan_integrator_memory(request).peak() != expected.peak() ||
+        impl::uses_wavefront_frames(request) != (!scalar && schedule == Scheduler::wavefront_staged)) {
+      return false;
     }
   }
   for (const bool queues : {true, false}) {
@@ -451,7 +449,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
                      {.kind = c::PassKind::sample_count, .channels = 1u}};
   std::vector<float> reference;
   std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
-  if (kind == c::IntegratorKind::pssmlt && !b::detail::execution_policy(device).is_scalar_cpu()) {
+  if (kind != c::IntegratorKind::bdpt && !b::detail::execution_policy(device).is_scalar_cpu()) {
     modes.push_back(Scheduler::megakernel);
   }
   for (auto schedule : modes) {
@@ -553,9 +551,10 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
-  if (test == "subpaths" || test == "pssmlt_subpaths") {
-    const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt : c::IntegratorKind::pssmlt;
-    const auto label = kind == c::IntegratorKind::bdpt ? "BDPT" : "PSSMLT";
+  if (test == "subpaths" || test == "pssmlt_subpaths" || test == "mmlt_subpaths") {
+    const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt :
+                      test == "pssmlt_subpaths" ? c::IntegratorKind::pssmlt : c::IntegratorKind::mmlt;
+    const auto label = test == "subpaths" ? "BDPT" : test == "pssmlt_subpaths" ? "PSSMLT" : "MMLT";
     if (!check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
         !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
       std::cerr << "MLT storage plan differs from actual allocations\\n";
