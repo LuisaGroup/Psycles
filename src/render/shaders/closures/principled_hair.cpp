@@ -182,9 +182,9 @@ void chiang_setup(ShaderData &shader_data,
   m0_roughness = square(0.726f * m0_roughness + 0.812f * square(m0_roughness) +
                         3.700f * pow20(m0_roughness));
 
-  const auto X = safe_normalize_cycles(shader_data.dPdu);
-  const auto Y = safe_normalize_cycles(cross(X, shader_data.wi));
-  const auto Z = safe_normalize_cycles(cross(X, Y));
+  const auto X = native_vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto Y = native_vector_math::normalize_with_length_floor(cross(X, shader_data.wi));
+  const auto Z = native_vector_math::normalize_with_length_floor(cross(X, Y));
   const auto ribbon =
       (shader_data.type & primitive_curve) == primitive_curve_ribbon;
   const auto h =
@@ -240,22 +240,22 @@ void huang_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
   const auto setup_roughness = clamp(roughness, 0.001f, 1.0f);
   Float setup_aspect_ratio = aspect_ratio;
   const auto tilt = -alpha;
-  const auto Y = safe_normalize_cycles(shader_data.dPdu);
-  const auto X = safe_normalize_cycles(cross(shader_data.dPdu, shader_data.wi));
+  const auto Y = native_vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto X = native_vector_math::normalize_with_length_floor(cross(shader_data.dPdu, shader_data.wi));
   const auto ribbon =
       (shader_data.type & primitive_curve) == primitive_curve_ribbon;
   const auto h = select(-dot(X, shader_data.N), -shader_data.v, ribbon);
 
   $if((setup_aspect_ratio != 1.0f) &
       ((shader_data.type & primitive_curve) != 0u)) {
-    N = safe_normalize_cycles(
+    N = native_vector_math::normalize_with_length_floor(
         cross(shader_data.dPdu,
-              safe_normalize_cycles(cross(N, shader_data.dPdu))));
+              native_vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu))));
     $if(setup_aspect_ratio > 1.0f) {
       setup_aspect_ratio = 1.0f / setup_aspect_ratio;
       const auto minor_axis =
-          safe_normalize_cycles(cross(shader_data.dPdu, N));
-      N = safe_normalize_cycles(cross(minor_axis, shader_data.dPdu));
+          native_vector_math::normalize_with_length_floor(cross(shader_data.dPdu, N));
+      N = native_vector_math::normalize_with_length_floor(cross(minor_axis, shader_data.dPdu));
     };
   }
   $else { N = X; };
@@ -266,7 +266,7 @@ void huang_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
     Z = basis.tangent;
     N = basis.bitangent;
   }
-  $else { Z = safe_normalize_cycles(cross(N, shader_data.dPdu)); };
+  $else { Z = native_vector_math::normalize_with_length_floor(cross(N, shader_data.dPdu)); };
 
   const auto wi = to_local(shader_data.wi, N, Y, Z);
   const auto e2 = 1.0f - square(setup_aspect_ratio);

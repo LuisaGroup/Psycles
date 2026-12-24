@@ -6,7 +6,6 @@
 #include <psycles/platform/native_vector_math.h>
 #include "principled_hair_chiang.h"
 
-#include "../shaders/context/evaluation.h"
 #include "principled_hair_math.h"
 #include "surface_fresnel.h"
 
@@ -206,8 +205,8 @@ struct HairGeometry {
 hair_geometry(const ChiangHairClosure &closure,
               const ShaderData &shader_data) noexcept {
   const auto Y = closure.common.N;
-  const auto X = safe_normalize_cycles(shader_data.dPdu);
-  const auto Z = safe_normalize_cycles(cross(X, Y));
+  const auto X = native_vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto Z = native_vector_math::normalize_with_length_floor(cross(X, Y));
   const auto local_O = to_local(shader_data.wi, X, Y, Z);
   const auto sin_theta_o = local_O.x;
   const auto cos_theta_o = cos_from_sin(sin_theta_o);
@@ -372,7 +371,7 @@ void bsdf_hair_chiang_blur(ChiangHairClosure &closure,
 Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
                                const ShaderData &shader_data) noexcept {
   const auto cos_theta_o = cos_from_sin(
-      dot(shader_data.wi, safe_normalize_cycles(shader_data.dPdu)));
+      dot(shader_data.wi, native_vector_math::normalize_with_length_floor(shader_data.dPdu)));
   const auto cos_gamma_o = cos_from_sin(closure.param.h);
   const auto fresnel = surface_detail::fresnel_dielectric_cos(
       cos_theta_o * cos_gamma_o, closure.param.eta);

@@ -1,4 +1,5 @@
 #include "../../lights/cylinder_light.h"
+#include <psycles/platform/native_vector_math.h>
 #include "light.h"
 #include "../../schedule/svm_compilation_policy.h"
 #include "background.h"
@@ -100,10 +101,10 @@ void setup_lamp(const LuisaSceneData &scene,
       $if((light.type == static_cast<unsigned>(LightType::point)) |
           (light.type == static_cast<unsigned>(LightType::spot))) {
         $if(((light.flags & light_flag_sphere) != 0u) & (light_gpu_radius(light) != 0.0f)) {
-          normal = sd_detail::normalize_cycles(sd.P - light_gpu_position(light));
+          normal = native_vector_math::normalize_unchecked(sd.P - light_gpu_position(light));
         };
         $if(light.type == static_cast<unsigned>(LightType::spot)) {
-          auto local = sd_detail::safe_normalize_cycles(
+          auto local = native_vector_math::normalize_with_length_floor(
               analytic_light_sampling::world_to_light_direction(-task.ray_direction,
                                                                 transform));
           local.z = -local.z;

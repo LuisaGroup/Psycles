@@ -26,7 +26,7 @@ using native_vector_math::is_zero;
 
 [[nodiscard]] Float3 safe_normalize_or(
     Expr<luisa::float3> value, Expr<luisa::float3> fallback) noexcept {
-  const auto normalized = safe_normalize_cycles(value);
+  const auto normalized = native_vector_math::normalize_with_length_floor(value);
   return select(normalized, fallback, is_zero(normalized));
 }
 
@@ -160,9 +160,9 @@ using native_vector_math::is_zero;
   const auto next =
       motion_normals_at_step(kernel_globals, shader_data, step + 1, num_steps);
   return {
-      .n0 = normalize_cycles((1.0f - t) * current.n0 + t * next.n0),
-      .n1 = normalize_cycles((1.0f - t) * current.n1 + t * next.n1),
-      .n2 = normalize_cycles((1.0f - t) * current.n2 + t * next.n2)};
+      .n0 = native_vector_math::normalize_unchecked((1.0f - t) * current.n0 + t * next.n0),
+      .n1 = native_vector_math::normalize_unchecked((1.0f - t) * current.n1 + t * next.n1),
+      .n2 = native_vector_math::normalize_unchecked((1.0f - t) * current.n2 + t * next.n2)};
 }
 
 [[nodiscard]] Float3 interpolate_normal(

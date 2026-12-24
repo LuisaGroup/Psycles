@@ -300,8 +300,8 @@ using native_vector_math::is_zero;
 [[nodiscard]] Dual2 direction_to_equal_area(const Dual3 &d) noexcept {
   const auto uv = direction_to_equal_area(d.val);
   return {.val = uv,
-          .dx = direction_to_equal_area(safe_normalize_cycles(d.val + d.dx)) - uv,
-          .dy = direction_to_equal_area(safe_normalize_cycles(d.val + d.dy)) - uv};
+          .dx = direction_to_equal_area(native_vector_math::normalize_with_length_floor(d.val + d.dx)) - uv,
+          .dy = direction_to_equal_area(native_vector_math::normalize_with_length_floor(d.val + d.dy)) - uv};
 }
 
 [[nodiscard]] Float2 direction_to_mirrorball(Float3 direction) noexcept {
@@ -781,7 +781,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
            : mirror_ball ? direction_to_mirrorball(direction)
                          : direction_to_equirectangular(direction);
     } else {
-      const auto direction = safe_normalize_cycles(coordinate.val);
+      const auto direction = native_vector_math::normalize_with_length_floor(coordinate.val);
       uv = {.val = equal_area ? direction_to_equal_area(direction)
                   : mirror_ball ? direction_to_mirrorball(direction)
                                 : direction_to_equirectangular(direction),
@@ -800,7 +800,7 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
       uv = direction_to_equal_area(direction);
     };
   } else {
-    const auto direction = safe_normalize_cycles(coordinate.val);
+    const auto direction = native_vector_math::normalize_with_length_floor(coordinate.val);
     uv = {.val = direction_to_equirectangular(direction),
           .dx = make_float2(0.0f),
           .dy = make_float2(0.0f)};

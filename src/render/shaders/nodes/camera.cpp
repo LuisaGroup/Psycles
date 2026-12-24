@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <psycles/platform/transform.h>
 
@@ -28,7 +29,7 @@ void node_camera(Cursor &cursor, Stack &stack,
   const Float zdepth = vector.z;
   const Float distance = length(vector);
 
-  stack_store_float3_if_valid(stack, vector_offset, normalize_cycles(vector));
+  stack_store_float3_if_valid(stack, vector_offset, native_vector_math::normalize_unchecked(vector));
   stack_store_float_if_valid(stack, zdepth_offset, zdepth);
   stack_store_float_if_valid(stack, distance_offset, distance);
 }

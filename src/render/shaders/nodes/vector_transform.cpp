@@ -14,22 +14,6 @@ namespace psycles::luisa_backend::cycles_svm::detail {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
-[[nodiscard]] Float3 normalize_cycles(Expr<luisa::float3> value) noexcept {
-  // Cycles' unchecked NORMALIZE preserves a non-finite zero-vector boundary.
-  // Use backend-native rsqrt rather than preserving a scalar sqrt/div path;
-  // Luisa's generic normalize is zero-safe on some backends.
-  return native_vector_math::normalize_unchecked(value);
-}
-
-[[nodiscard]] Float3 safe_normalize_cycles(Expr<luisa::float3> value) noexcept {
-  const Float3 v = value;
-  const Float length_squared = dot(v, v);
-  // Branchless zero-vector guard: preserves zero vectors without NaN while
-  // avoiding per-call CFG diamonds inside mega-kernels.
-  const Float inv_len = rsqrt(max(length_squared, 1.0e-38f));
-  return select(v, v * inv_len, length_squared != 0.0f);
-}
-
 [[nodiscard]] Bool object_has_motion(const ShaderData &shader_data) noexcept {
   return (shader_data.object_flag & shader_data_object_motion) != 0u;
 }
@@ -89,16 +73,16 @@ void object_normal_transform(Float3 &value,
   const Bool is_object = shader_data.object != object_none;
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = normalize_cycles(cycles_transform::direction_transposed(
+      value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
           shader_data.ob_itfm_motion, value));
     }
     $elif(is_object) {
-      value = normalize_cycles(cycles_transform::direction_transposed(
+      value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
           transform_state.fetch_world_to_object(), value));
     };
   } else {
     $if(is_object) {
-      value = normalize_cycles(cycles_transform::direction_transposed(
+      value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
           transform_state.fetch_world_to_object(), value));
     };
   }
@@ -148,7 +132,7 @@ void object_inverse_normal_transform(Float3 &value,
           const Float3 r0 = make_float3(t.x.x, t.x.y, t.x.z);
           const Float3 r1 = make_float3(t.y.x, t.y.y, t.y.z);
           const Float3 r2 = make_float3(t.z.x, t.z.y, t.z.z);
-          out = safe_normalize_cycles(r0 * n.x + r1 * n.y + r2 * n.z);
+          out = native_vector_math::normalize_with_length_floor(r0 * n.x + r1 * n.y + r2 * n.z);
         };
         return out;
       }};
@@ -163,17 +147,17 @@ void object_inverse_normal_transform(Float3 &value,
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
       $if(is_object) {
-        value = safe_normalize_cycles(cycles_transform::direction_transposed(
+        value = native_vector_math::normalize_with_length_floor(cycles_transform::direction_transposed(
             shader_data.ob_tfm_motion, value));
       };
     }
     $elif(is_object) {
-      value = safe_normalize_cycles(cycles_transform::direction_transposed(
+      value = native_vector_math::normalize_with_length_floor(cycles_transform::direction_transposed(
           transform_state.fetch_object_to_world(), value));
     };
   } else {
     $if(is_object) {
-      value = safe_normalize_cycles(cycles_transform::direction_transposed(
+      value = native_vector_math::normalize_with_length_floor(cycles_transform::direction_transposed(
           transform_state.fetch_object_to_world(), value));
     };
   }
@@ -240,7 +224,7 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
     $if (convert_to == static_cast<std::uint32_t>(
                           NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA)) {
       $if (is_normal) {
-        value = normalize_cycles(cycles_transform::direction_transposed(
+        value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
             transform_state.camera_to_world, value));
       }
       $else {
@@ -284,7 +268,7 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
         (convert_to == static_cast<std::uint32_t>(
                            NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT))) {
       $if (is_normal) {
-        value = normalize_cycles(cycles_transform::direction_transposed(
+        value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
             transform_state.world_to_camera, value));
       }
       $else {
@@ -344,7 +328,7 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
     $if (convert_to == static_cast<std::uint32_t>(
                           NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA)) {
       $if (is_normal) {
-        value = normalize_cycles(cycles_transform::direction_transposed(
+        value = native_vector_math::normalize_unchecked(cycles_transform::direction_transposed(
             transform_state.camera_to_world, value));
       }
       $else {

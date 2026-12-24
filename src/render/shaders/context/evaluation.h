@@ -306,10 +306,6 @@ void stack_store_dual3_if_valid(Stack &stack,
 void stack_store_int(Stack &stack, luisa::compute::Expr<std::uint32_t> offset,
                      luisa::compute::Expr<std::int32_t> value) noexcept;
 
-[[nodiscard]] luisa::compute::Float3
-normalize_cycles(luisa::compute::Expr<luisa::float3> value) noexcept;
-[[nodiscard]] luisa::compute::Float3
-safe_normalize_cycles(luisa::compute::Expr<luisa::float3> value) noexcept;
 [[nodiscard]] Dual3 safe_normalize_dual(const Dual3 &value) noexcept;
 [[nodiscard]] Dual3 normalize_dual_cycles(const Dual3 &value) noexcept;
 [[nodiscard]] Dual3

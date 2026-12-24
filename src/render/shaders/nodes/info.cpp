@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/nodes/noise.h>
@@ -198,7 +199,7 @@ void node_hair_info(Cursor &cursor, Stack &stack,
               -(incoming - shader_data.dPdu *
                                (dot(shader_data.dPdu, incoming) /
                                 dot(shader_data.dPdu, shader_data.dPdu)));
-          tangent_normal = normalize_cycles(tangent_normal);
+          tangent_normal = native_vector_math::normalize_unchecked(tangent_normal);
         };
         stack_store_float3(stack, output_offset, tangent_normal);
         break;
@@ -479,7 +480,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
         const auto dPdu = hit_verts.v1 - hit_verts.v0;
         const auto dPdv = hit_verts.v2 - hit_verts.v0;
         Float3 hit_P = hit_verts.v0 + hit_u * dPdu + hit_v * dPdv;
-        Float3 hit_Ng = normalize_cycles(
+        Float3 hit_Ng = native_vector_math::normalize_unchecked(
             select(cross(dPdu, dPdv), cross(dPdv, dPdu), negative_scale_applied));
 
         Float3 N = hit_Ng;
@@ -491,7 +492,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
           hit_sd.v = hit_v;
           hit_sd.shader = hit_shader;
           const auto normals = triangle_normals(kernel_globals, hit_sd);
-          const auto smooth = safe_normalize_cycles(
+          const auto smooth = native_vector_math::normalize_with_length_floor(
               (1.0f - hit_u - hit_v) * normals.n0 + hit_u * normals.n1 +
               hit_v * normals.n2);
           N = select(smooth, hit_Ng, all(smooth == 0.0f));
@@ -521,7 +522,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
       sample += 1u;
     };
 
-    const auto norm_sum = safe_normalize_cycles(sum_N);
+    const auto norm_sum = native_vector_math::normalize_with_length_floor(sum_N);
     const auto has_bevel = any(norm_sum != 0.0f);
     const auto oriented =
         select(norm_sum, -norm_sum,
@@ -534,7 +535,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
     $if(normal_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       const auto ref_N = stack_load_float3(stack, normal_offset);
       const auto shifted =
-          safe_normalize_cycles(ref_N + (bevel_N - shader_data.N));
+          native_vector_math::normalize_with_length_floor(ref_N + (bevel_N - shader_data.N));
       bevel_N = select(shifted, shader_data.N, all(shifted == 0.0f));
     };
   }

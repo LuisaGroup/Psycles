@@ -1,4 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
+#include <psycles/platform/native_vector_math.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -124,7 +125,7 @@ void PathCyclesSvmKernelGlobals::project_surface_footprint(
   // (preserving primary perspective/orthographic pixel footprints and
   // secondary/DOF elliptical ray-cone projections) instead of compact
   // isotropic sphere-radius tangent derivatives.
-  const Float3 D = svm_detail::safe_normalize_cycles(-sd.wi);
+  const Float3 D = native_vector_math::normalize_with_length_floor(-sd.wi);
   const Float cos_theta = dot(D, sd.Ng);
   const Float safe_cos = select(
       select(-1.0f / 32.0f, 1.0f / 32.0f, cos_theta >= 0.0f),
@@ -174,7 +175,7 @@ void PathCyclesSvmKernelGlobals::project_surface_footprint(
       make_float3(0.0f, 1.0f, 0.0f),
       abs(D.x) > 0.9f);
   const Float3 fallback_b1 =
-      svm_detail::safe_normalize_cycles(cross(ortho_ref, D));
+      native_vector_math::normalize_with_length_floor(cross(ortho_ref, D));
   const Float3 inc_b1 =
       n_cross_d * rsqrt(max(n_cross_d_len2, 1.0e-12f));
   const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);

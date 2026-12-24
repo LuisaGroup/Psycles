@@ -135,7 +135,7 @@ void evaluate_tangent_plain(Stack &stack,
     object_normal_transform(tangent, transform_state, shader_data,
                             object_motion_enabled);
     tangent = cross(shader_data.N,
-                    normalize_cycles(cross(tangent, shader_data.N)));
+                    native_vector_math::normalize_unchecked(cross(tangent, shader_data.N)));
   };
   stack_store_float3(stack, tangent_offset, tangent);
 }
@@ -213,11 +213,11 @@ void node_normal(Cursor &cursor, Stack &stack) noexcept {
   const auto direction_y = cursor.floating();
   const auto direction_z = cursor.floating();
   Float3 direction = make_float3(direction_x, direction_y, direction_z);
-  direction = normalize_cycles(direction);
+  direction = native_vector_math::normalize_unchecked(direction);
 
   stack_store_float3_if_valid(stack, normal_output, direction);
   stack_store_float_if_valid(stack, dot_output,
-                             dot(direction, normalize_cycles(normal)));
+                             dot(direction, native_vector_math::normalize_unchecked(normal)));
 }
 
 void node_normal_map(Cursor &cursor, Stack &stack,
@@ -322,7 +322,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
                     (color.z - 1.0f) * clamp(strength, 0.0f, 1.0f);
         };
         const auto bitangent = sign * cross(base_normal, tangent);
-        normal = safe_normalize_cycles(color.x * tangent +
+        normal = native_vector_math::normalize_with_length_floor(color.x * tangent +
                                        color.y * bitangent +
                                        color.z * base_normal);
         object_normal_transform(normal, transform_state, shader_data,
@@ -345,7 +345,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
       object_normal_transform(normal, transform_state, shader_data,
                               object_motion_enabled);
     }
-    $else { normal = safe_normalize_cycles(normal); };
+    $else { normal = native_vector_math::normalize_with_length_floor(normal); };
     $if(is_backfacing) { normal = -normal; };
   };
 
@@ -363,7 +363,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
   $if(active) {
     $if(linear_interpolate_strength & (strength != 1.0f)) {
       strength = max(strength, 0.0f);
-      normal = safe_normalize_cycles(shader_data.N +
+      normal = native_vector_math::normalize_with_length_floor(shader_data.N +
                                      (normal - shader_data.N) * strength);
     };
     $if(is_zero(normal) | !is_finite(normal)) { normal = shader_data.N; };

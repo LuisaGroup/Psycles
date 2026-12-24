@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -39,7 +40,7 @@ is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
         static_cast<std::uint32_t>(SD_OBJECT_NEGATIVE_SCALE)) != 0u) &
       ((shader_data.object_flag &
         static_cast<std::uint32_t>(SD_OBJECT_TRANSFORM_APPLIED)) != 0u);
-  return normalize_cycles(select(cross(v1 - v0, v2 - v0),
+  return native_vector_math::normalize_unchecked(select(cross(v1 - v0, v2 - v0),
                                  cross(v2 - v0, v1 - v0),
                                  negative_scale_applied));
 }
@@ -56,7 +57,7 @@ void primitive_normal_set_undisplaced(
         kernel_globals, shader_data,
         static_cast<luisa::ulong>(ATTR_STD_NORMAL_UNDISPLACED));
     $if(is_attribute_found(descriptor)) {
-      normal = safe_normalize_cycles(primitive_surface_attribute_float3(
+      normal = native_vector_math::normalize_with_length_floor(primitive_surface_attribute_float3(
           kernel_globals, shader_data, descriptor));
     }
     $else { found = false; };
@@ -157,7 +158,7 @@ void node_set_bump(Cursor &cursor, Stack &stack,
     strength = max(strength, 0.0f);
 
     const auto determinant_sign = select(1.0f, -1.0f, determinant < 0.0f);
-    Float3 normal_out = safe_normalize_cycles(
+    Float3 normal_out = native_vector_math::normalize_with_length_floor(
         bump_filter_width * absolute_determinant * normal_in -
         scale * determinant_sign * surface_gradient);
     $if((normal_out.x == 0.0f) & (normal_out.y == 0.0f) &
@@ -165,7 +166,7 @@ void node_set_bump(Cursor &cursor, Stack &stack,
       normal_out = normal_in;
     }
     $else {
-      const auto blended = safe_normalize_cycles(
+      const auto blended = native_vector_math::normalize_with_length_floor(
           strength * normal_out + (1.0f - strength) * normal_in);
       normal_out = select(blended, normal_in, all(blended == 0.0f));
     };
@@ -307,9 +308,9 @@ void node_vector_displacement(Cursor &cursor, Stack &stack,
         tangent = primitive_surface_attribute_float3(
             kernel_globals, shader_data, tangent_descriptor);
       }
-      $else { tangent = normalize_cycles(shader_data.dPdu); };
+      $else { tangent = native_vector_math::normalize_unchecked(shader_data.dPdu); };
 
-      Float3 bitangent = safe_normalize_cycles(cross(normal, tangent));
+      Float3 bitangent = native_vector_math::normalize_with_length_floor(cross(normal, tangent));
       const auto sign_descriptor = find_attribute(
           kernel_globals, shader_data, attr_sign.cast<luisa::ulong>());
       $if(is_attribute_found(sign_descriptor)) {

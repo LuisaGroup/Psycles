@@ -1,4 +1,5 @@
 #include "surface.h"
+#include <psycles/platform/native_vector_math.h>
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"
@@ -279,7 +280,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         };
         const auto normal = select(
             _shader_data->N,
-            svm_detail::safe_normalize_cycles(average_normal),
+            native_vector_math::normalize_with_length_floor(average_normal),
             nonzero(average_normal));
         result.aov.albedo = diffuse;
         result.aov.glossy_albedo = glossy;

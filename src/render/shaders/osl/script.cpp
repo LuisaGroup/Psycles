@@ -1024,7 +1024,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
 
   if (compiled.writes_N) {
     $if(mut_state.wrote_N != 0u) {
-      shader_data.N = safe_normalize_cycles(mut_state.N);
+      shader_data.N = native_vector_math::normalize_with_length_floor(mut_state.N);
     };
   }
 

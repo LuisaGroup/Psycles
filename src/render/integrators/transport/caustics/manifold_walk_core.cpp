@@ -1,4 +1,5 @@
 #include "manifold_walk_core.h"
+#include <psycles/platform/native_vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"
@@ -543,7 +544,7 @@ void build_caster_geometry_frame(
 
   const auto negative_scale_applied =
       (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
-  const auto ng_raw = svm_detail::safe_normalize_cycles(
+  const auto ng_raw = native_vector_math::normalize_with_length_floor(
       select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), negative_scale_applied));
   const auto side_sign = select(1.0f, -1.0f, backfacing);
   v.ng = side_sign * ng_raw;

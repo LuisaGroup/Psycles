@@ -1,4 +1,5 @@
 #include "shader_data.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "evaluation.h"
 
@@ -64,7 +65,7 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
       transform_applied &
       ((sd.object_flag &
         static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
-  sd.Ng = sd_detail::normalize_cycles(select(cross(sd.dPdu, sd.dPdv),
+  sd.Ng = native_vector_math::normalize_unchecked(select(cross(sd.dPdu, sd.dPdv),
                                              cross(sd.dPdv, sd.dPdu),
                                              negative_scale_applied));
   sd.N = sd.Ng;
@@ -74,7 +75,7 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
       *out_normals = normals;
     }
     const auto smooth =
-        sd_detail::safe_normalize_cycles((1.0f - sd.u - sd.v) * normals.n0 +
+        native_vector_math::normalize_with_length_floor((1.0f - sd.u - sd.v) * normals.n0 +
                                          sd.u * normals.n1 + sd.v * normals.n2);
     sd.N = select(smooth, sd.Ng, all(smooth == 0.0f));
   };

@@ -1,4 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
+#include <psycles/platform/native_vector_math.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
@@ -767,7 +768,7 @@ Float3 PathCyclesSvmKernelGlobals::film_rgb_to_y() const noexcept {
 
 Float3 PathCyclesSvmKernelGlobals::primitive_tangent(
     const svm::ShaderData &shader_data) const noexcept {
-  Float3 result = svm_detail::normalize_cycles(shader_data.dPdu);
+  Float3 result = native_vector_math::normalize_unchecked(shader_data.dPdu);
   if (attribute_summary_for_id(
           static_cast<std::uint64_t>(abi::ATTR_STD_GENERATED))
           .element_mask == 0u) {
@@ -782,18 +783,18 @@ Float3 PathCyclesSvmKernelGlobals::primitive_tangent(
         *this, shader_data, generated);
     value = make_float3(-(value.y - 0.5f), value.x - 0.5f, 0.0f);
     const auto object = object_record(*_scene, shader_data.object);
-    value = svm_detail::normalize_cycles(
+    value = native_vector_math::normalize_unchecked(
         cycles_transform::direction_transposed(
             unpack_transform(object.itfm), value));
     result = cross(shader_data.N,
-                   svm_detail::normalize_cycles(cross(value, shader_data.N)));
+                   native_vector_math::normalize_unchecked(cross(value, shader_data.N)));
   };
   return result;
 }
 
 svm::Dual3 PathCyclesSvmKernelGlobals::primitive_tangent_derivative(
     const svm::ShaderData &shader_data) const noexcept {
-  svm::Dual3 result{.val = svm_detail::normalize_cycles(shader_data.dPdu),
+  svm::Dual3 result{.val = native_vector_math::normalize_unchecked(shader_data.dPdu),
                     .dx = make_float3(0.0f),
                     .dy = make_float3(0.0f)};
   if (attribute_summary_for_id(
@@ -1072,7 +1073,7 @@ Float3 PathCyclesSvmKernelGlobals::camera_world_to_ndc(
   $if(shader_data.object == svm::object_none) {
     direction = cycles_transform::direction(_world_to_camera, position);
   };
-  direction = svm_detail::safe_normalize_cycles(direction);
+  direction = native_vector_math::normalize_with_length_floor(direction);
   const auto longitude = atan2(direction.x, -direction.z);
   const auto latitude = asin(clamp(direction.y, -1.0f, 1.0f));
   return make_float3(longitude * (0.5f / 3.14159265358979323846f) + 0.5f,

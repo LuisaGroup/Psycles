@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hair.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "microfacet_closure.h"
 
@@ -43,13 +44,13 @@ void node_hair(Cursor &cursor, Stack &stack, Expr<std::uint32_t> type,
     Float3 tangent;
 
     $if(tangent_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      tangent = normalize_cycles(stack_load_float3(stack, tangent_offset));
+      tangent = native_vector_math::normalize_unchecked(stack_load_float3(stack, tangent_offset));
     }
     $elif((shader_data.type & primitive_curve) == 0u) {
-      tangent = normalize_cycles(shader_data.dPdv);
+      tangent = native_vector_math::normalize_unchecked(shader_data.dPdv);
       offset = 0.0f;
     }
-    $else { tangent = normalize_cycles(shader_data.dPdu); };
+    $else { tangent = native_vector_math::normalize_unchecked(shader_data.dPdu); };
 
     pool.set_type(allocated.index, type);
     pool.set_normal(allocated.index, normal);
@@ -80,11 +81,11 @@ BsdfEvaluation bsdf_hair_reflection_eval(const HairClosure &closure,
     const auto roughness2 = closure.param.roughness2;
 
     const auto incoming_z = dot(tangent, wi);
-    const auto local_y = normalize_cycles(wi - tangent * incoming_z);
+    const auto local_y = native_vector_math::normalize_unchecked(wi - tangent * incoming_z);
     const auto theta_r = fast_math::half_pi - fast_math::arc_cosine(incoming_z);
 
     const auto outgoing_z = dot(tangent, wo);
-    const auto outgoing_y = normalize_cycles(wo - tangent * outgoing_z);
+    const auto outgoing_y = native_vector_math::normalize_unchecked(wo - tangent * outgoing_z);
     const auto theta_i = fast_math::half_pi - fast_math::arc_cosine(outgoing_z);
     const auto cosine_phi_i = dot(outgoing_y, local_y);
 
@@ -135,11 +136,11 @@ BsdfEvaluation bsdf_hair_transmission_eval(const HairClosure &closure,
     const auto roughness2 = closure.param.roughness2;
 
     const auto incoming_z = dot(tangent, wi);
-    const auto local_y = normalize_cycles(wi - tangent * incoming_z);
+    const auto local_y = native_vector_math::normalize_unchecked(wi - tangent * incoming_z);
     const auto theta_r = fast_math::half_pi - fast_math::arc_cosine(incoming_z);
 
     const auto outgoing_z = dot(tangent, wo);
-    const auto outgoing_y = normalize_cycles(wo - tangent * outgoing_z);
+    const auto outgoing_y = native_vector_math::normalize_unchecked(wo - tangent * outgoing_z);
     const auto theta_i = fast_math::half_pi - fast_math::arc_cosine(outgoing_z);
     const auto phi_i = fast_math::arc_cosine(dot(outgoing_y, local_y));
 
@@ -186,7 +187,7 @@ BsdfSample bsdf_hair_reflection_sample(const HairClosure &closure,
   const auto roughness1 = closure.param.roughness1;
   const auto roughness2 = closure.param.roughness2;
   const auto incoming_z = dot(tangent, wi);
-  const auto local_y = normalize_cycles(wi - tangent * incoming_z);
+  const auto local_y = native_vector_math::normalize_unchecked(wi - tangent * incoming_z);
   const auto local_x = cross(local_y, tangent);
   const auto theta_r = fast_math::half_pi - fast_math::arc_cosine(incoming_z);
   const auto roughness1_inverse = 1.0f / roughness1;
@@ -232,7 +233,7 @@ BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
   const auto roughness1 = closure.param.roughness1;
   const auto roughness2 = closure.param.roughness2;
   const auto incoming_z = dot(tangent, wi);
-  const auto local_y = normalize_cycles(wi - tangent * incoming_z);
+  const auto local_y = native_vector_math::normalize_unchecked(wi - tangent * incoming_z);
   const auto local_x = cross(local_y, tangent);
   const auto theta_r = fast_math::half_pi - fast_math::arc_cosine(incoming_z);
   const auto roughness1_inverse = 1.0f / roughness1;

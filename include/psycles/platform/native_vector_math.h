@@ -87,6 +87,17 @@ namespace detail {
   return select(make_float3(quiet_nan), normalized, nonzero);
 }
 
+// Shading graphs clamp the squared length before rsqrt. This deliberately
+// differs from exact nonzero normalization for subnormal inputs.
+[[nodiscard]] inline luisa::compute::Float3 normalize_with_length_floor(
+    luisa::compute::Expr<luisa::float3> value) noexcept {
+  using namespace luisa::compute;
+  const Float3 v = value;
+  const Float length_squared = dot(v, v);
+  const Float inv_len = rsqrt(max(length_squared, 1.0e-38f));
+  return select(v, v * inv_len, length_squared != 0.0f);
+}
+
 // Cycles safe_normalize: an exactly zero-length vector is returned unchanged.
 // NaNs remain in the normalization domain, as they do for `length != 0`.
 [[nodiscard]] inline luisa::compute::Float3 safe_normalize_nonzero(
