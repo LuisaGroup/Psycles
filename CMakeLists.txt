@@ -898,9 +898,11 @@ if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
             "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${_graph_options})
 endif()
 
-if(WIN32 AND _psycles_image_libraries)
+if(WIN32)
     include(cmake/PsyclesWindowsRuntime.cmake)
-    psycles_windows_image_runtime(${_psycles_image_libraries})
+    if(_psycles_image_libraries)
+        psycles_windows_image_runtime(${_psycles_image_libraries})
+    endif()
 endif()
 
 if(WIN32 AND PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)

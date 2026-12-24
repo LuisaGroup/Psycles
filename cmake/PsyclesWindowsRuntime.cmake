@@ -1,3 +1,8 @@
+set(PSYCLES_WINDOWS_RUNTIME_DIRS "" CACHE STRING
+    "Additional Windows SDK bin directories to resolve imports during staging and installation")
+find_program(PSYCLES_DUMPBIN NAMES dumpbin)
+mark_as_advanced(PSYCLES_DUMPBIN)
+
 # Image SDKs need their runtime dependency closure even for a program which
 # only uses non-image symbols of psycles_contract.dll.
 function(psycles_windows_image_runtime)
@@ -37,18 +42,38 @@ function(psycles_windows_image_runtime)
             string(APPEND output "/$<CONFIG>")
         endif()
         set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageImageRuntime.cmake")
-        set(stamp "${CMAKE_CURRENT_BINARY_DIR}/psycles-image-runtime-$<CONFIG>.stamp")
-        add_custom_command(OUTPUT "${stamp}"
+        set(manifest "${CMAKE_CURRENT_BINARY_DIR}/psycles-image-runtime-$<CONFIG>.txt")
+        # A stamp alone cannot detect a missing DLL. Check the payload on
+        # every dependent build while caching the expensive PE traversal.
+        add_custom_target(psycles_image_runtime
             COMMAND "${CMAKE_COMMAND}" "-DIMAGE_DLLS=${dlls}" "-DZLIB_IMPORT=${zlib_import}"
-                "-DDESTINATION=${output}" -P "${script}"
-            COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+                "-DDESTINATION=${output}" "-DMANIFEST=${manifest}"
+                "-DDUMPBIN=${PSYCLES_DUMPBIN}" "-DEXTRA_DIRS=${PSYCLES_WINDOWS_RUNTIME_DIRS}"
+                -P "${script}"
+            BYPRODUCTS "${manifest}"
             DEPENDS "${script}" ${dlls} ${zlib_import}
-            COMMENT "Staging the Windows image runtime"
+            COMMENT "Checking the Windows image runtime"
             VERBATIM)
         if(dlls)
-            target_sources(psycles_io_objects PRIVATE "${stamp}")
-        else()
-            target_sources(psycles_frontend_pbrt PRIVATE "${stamp}")
+            add_dependencies(psycles_io_objects psycles_image_runtime)
+        endif()
+        if(TARGET ZLIB::ZLIB)
+            add_dependencies(psycles_frontend_pbrt psycles_image_runtime)
+        endif()
+
+        if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
+            set(exr_test)
+            if(TARGET psycles_openexr_tests)
+                list(APPEND exr_test "--openexr=$<TARGET_FILE:psycles_openexr_tests>")
+            endif()
+            add_test(NAME psycles.windows_image_runtime
+                COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_windows_runtime.py"
+                    "--cmake=${CMAKE_COMMAND}" "--script=${script}" "--dumpbin=${PSYCLES_DUMPBIN}"
+                    "--images=${dlls}" "--zlib=${zlib_import}" "--extra=${PSYCLES_WINDOWS_RUNTIME_DIRS}"
+                    "--library=$<TARGET_FILE:psycles_contract>"
+                    "--library=$<TARGET_FILE:psycles_frontend_pbrt>"
+                    "--pbrt=$<TARGET_FILE:psycles_frontend_pbrt_tests>"
+                    "--linear=$<TARGET_FILE:psycles_linear_light_tests>" ${exr_test})
         endif()
 
         # Keep the real image tests independent of the developer's SDK PATH.

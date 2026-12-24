@@ -23,7 +23,11 @@ function(psycles_windows_package component)
     endif()
     if(TARGET psycles_engine)
         list(APPEND roots ${backends})
-        set(backend_dir "$<TARGET_FILE_DIR:psycles_engine>")
+        # Only HIP needs loose bitcode on Windows. Copying the entire
+        # runtime directory tree would bring empty caches into archives.
+        if(TARGET luisa-compute-backend-hip)
+            set(backend_dir "$<TARGET_FILE_DIR:luisa-compute-backend-hip>")
+        endif()
     endif()
     foreach(target IN LISTS roots)
         get_target_property(kind ${target} TYPE)
@@ -39,7 +43,8 @@ function(psycles_windows_package component)
     # Prefer package targets over inferred prefix paths, especially when two
     # different SDKs provide a zlib import. Never search a developer's PATH.
     foreach(target IN ITEMS OpenImageIO::OpenImageIO OpenImageIO::OpenImageIO_Util
-            OpenColorIO::OpenColorIO TBB::tbb Ptex::Ptex_dynamic ZLIB::ZLIB embree)
+            OpenColorIO::OpenColorIO TBB::tbb Ptex::Ptex_dynamic ZLIB::ZLIB embree
+            OpenSubdiv::osdCPU)
         if(TARGET ${target})
             get_target_property(kind ${target} TYPE)
             if(kind STREQUAL "SHARED_LIBRARY")
@@ -82,10 +87,6 @@ include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallWindowsRuntime.cmake]==])
     endif()
 endfunction()
 
-set(PSYCLES_WINDOWS_RUNTIME_DIRS "" CACHE STRING
-    "Additional Windows SDK bin directories to resolve imports during installation")
-find_program(PSYCLES_DUMPBIN NAMES dumpbin)
-mark_as_advanced(PSYCLES_DUMPBIN)
 psycles_windows_package(PsyclesRuntime
     psycles_capi psycles_pbrt_inspect psycles_render_pbrt_scene
     psycles_render_sms_scene psycles_render_blender_scene psycles_render_usd_scene)
