@@ -1,6 +1,8 @@
 #pragma once
 
 #include "network.h"
+#include "targets.h"
+#include "optimizer.h"
 
 #include <array>
 #include <cstdint>
@@ -290,39 +292,12 @@ inline void compile_nrc_coop_network_kernels(
           nrc_encode_features_coop(hash_ema, grid, pos, wo, norm,
                                    rough, diff_a, spec_a, level_res, x);
           const Float3 y_out = nrc_mlp_forward_coop(mlp_ema_f16, x);
-          const Float3 raw_pred = max(y_out, make_float3(0.0f));
-          const Float3 cached = tail_fac * raw_pred;
-          L_next = select(make_float3(0.0f), min(cached, make_float3(1.0e4f)), is_finite3(cached));
+          L_next = training_tail(tail_fac, y_out);
         };
       };
 
-      const UInt base = tid * kMaxChainVerts;
-      UInt rem = min(meta.vert_count, kMaxChainVerts);
-      $while(rem > 0u) {
-        rem -= 1u;
-        const auto v = chains.read(base + rem);
-        const Float3 L_scattered = v.direct_rad + v.edge_emit + v.edge_beta * L_next;
-        const Float3 L_clean = select(
-            make_float3(0.0f),
-            clamp(L_scattered, make_float3(0.0f), make_float3(1.0e4f)),
-            is_finite3(L_scattered));
-        L_next = L_clean;
-
-        $if(v.valid != 0u) {
-          const UInt slot = sample_counter.atomic(0u).fetch_add(1u);
-          $if(slot < max_samples) {
-            Var<NrcTrainSampleGpu> ts{};
-            ts.pos = v.pos;
-            ts.roughness = v.roughness;
-            ts.wo = v.wo;
-            ts.normal = v.normal;
-            ts.diffuse_albedo = v.diffuse_albedo;
-            ts.specular_albedo = v.specular_albedo;
-            ts.target_rad = L_clean;
-            samples.write(slot, ts);
-          };
-        };
-      };
+      finalize_chain(chains, samples, sample_counter, tid, meta.vert_count,
+                     max_samples, L_next);
     };
     k.function()->set_name("nrc_finalize_train_samples_coop");
     out.finalize_train_k = std::make_unique<NrcCoopNetworkKernels::FinalizeTrainCoopShader>(
@@ -599,30 +574,16 @@ inline void compile_nrc_coop_network_kernels(
       mlp_grad_bb.write(grad_off, 0.0f);
 
       const Float g_raw = grad_sum / (cast<float>(batch_size) * kCoopLossScale);
-      const Float g = select(0.0f, clamp(g_raw, -100.0f, 100.0f), !isnan(g_raw) & !isinf(g_raw));
-
-      Float w = mlp_weights.read(p);
-      const Float m = adam.beta1 * mlp_m.read(p) + (1.0f - adam.beta1) * g;
-      const Float v = adam.beta2 * mlp_v.read(p) + (1.0f - adam.beta2) * g * g;
-      const Float m_hat = m * adam.inv_one_minus_beta1_t;
-      const Float v_hat = max(v * adam.inv_one_minus_beta2_t, 0.0f);
-      const Float wd = select(0.0f, adam.weight_decay * w, is_weight);
-      const Float step_delta = adam.lr * (m_hat / (sqrt(v_hat) + adam.eps) + wd);
-      w = select(w, w - step_delta, !isnan(step_delta) & !isinf(step_delta));
-
-      mlp_m.write(p, m);
-      mlp_v.write(p, v);
-      mlp_weights.write(p, w);
-
-      const Float w_ema = adam.ema_alpha * mlp_ema.read(p) + (1.0f - adam.ema_alpha) * w;
-      mlp_ema.write(p, w_ema);
-
-      const auto w_h = cast<luisa::half>(w);
-      mlp_train_f16.write(f16_off, w_h);
-      mlp_ema_f16.write(f16_off, cast<luisa::half>(w_ema));
-      $if(is_weight) {
-        mlp_train_t_f16.write(t_off, w_h);
-      };
+      update_mlp_parameter(
+          mlp_weights, mlp_m, mlp_v, mlp_ema, adam, p, is_weight, g_raw,
+          [&](const Float &w, const Float &w_ema) {
+            const auto w_h = cast<luisa::half>(w);
+            mlp_train_f16.write(f16_off, w_h);
+            mlp_ema_f16.write(f16_off, cast<luisa::half>(w_ema));
+            $if(is_weight) {
+              mlp_train_t_f16.write(t_off, w_h);
+            };
+          });
     };
     k.function()->set_name("nrc_train_mlp_adam_coop");
     out.train_mlp_adam_k = std::make_unique<NrcCoopNetworkKernels::TrainMlpAdamCoopShader>(

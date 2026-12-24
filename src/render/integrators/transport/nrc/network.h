@@ -1,6 +1,8 @@
 #pragma once
 
 #include "film.h"
+#include "targets.h"
+#include "optimizer.h"
 
 #include <array>
 #include <cmath>
@@ -649,38 +651,11 @@ inline void compile_nrc_network_kernels(
       $if(active & (meta.vert_count > 0u)) {
         Float3 L_next = make_float3(0.0f);
         $if(need_tail) {
-          const Float3 raw_pred = max(y_out, make_float3(0.0f));
-          const Float3 cached = tail_fac * raw_pred;
-          L_next = select(make_float3(0.0f), min(cached, make_float3(1.0e4f)), is_finite3(cached));
+          L_next = training_tail(tail_fac, y_out);
         };
 
-        const UInt base = tid * kMaxChainVerts;
-        UInt rem = min(meta.vert_count, kMaxChainVerts);
-        $while(rem > 0u) {
-          rem -= 1u;
-          const auto v = chains.read(base + rem);
-          const Float3 L_scattered = v.direct_rad + v.edge_emit + v.edge_beta * L_next;
-          const Float3 L_clean = select(
-              make_float3(0.0f),
-              clamp(L_scattered, make_float3(0.0f), make_float3(1.0e4f)),
-              is_finite3(L_scattered));
-          L_next = L_clean;
-
-          $if(v.valid != 0u) {
-            const UInt slot = sample_counter.atomic(0u).fetch_add(1u);
-            $if(slot < max_samples) {
-              Var<NrcTrainSampleGpu> ts{};
-              ts.pos = v.pos;
-              ts.roughness = v.roughness;
-              ts.wo = v.wo;
-              ts.normal = v.normal;
-              ts.diffuse_albedo = v.diffuse_albedo;
-              ts.specular_albedo = v.specular_albedo;
-              ts.target_rad = L_clean;
-              samples.write(slot, ts);
-            };
-          };
-        };
+        finalize_chain(chains, samples, sample_counter, tid, meta.vert_count,
+                       max_samples, L_next);
       };
     };
     k.function()->set_name("nrc_finalize_train_samples");
@@ -962,23 +937,8 @@ inline void compile_nrc_network_kernels(
           ((p >= kOffW3) & (p < kOffB3));
 
       const Float g_raw = grad_sum / cast<float>(batch_size);
-      const Float g = select(0.0f, clamp(g_raw, -100.0f, 100.0f), !isnan(g_raw) & !isinf(g_raw));
-
-      Float w = mlp_weights.read(p);
-      Float m = adam.beta1 * mlp_m.read(p) + (1.0f - adam.beta1) * g;
-      Float v = adam.beta2 * mlp_v.read(p) + (1.0f - adam.beta2) * g * g;
-      const Float m_hat = m * adam.inv_one_minus_beta1_t;
-      const Float v_hat = max(v * adam.inv_one_minus_beta2_t, 0.0f);
-      const Float wd = select(0.0f, adam.weight_decay * w, is_weight);
-      const Float step_delta = adam.lr * (m_hat / (sqrt(v_hat) + adam.eps) + wd);
-      w = select(w, w - step_delta, !isnan(step_delta) & !isinf(step_delta));
-
-      mlp_m.write(p, m);
-      mlp_v.write(p, v);
-      mlp_weights.write(p, w);
-
-      const Float w_ema = adam.ema_alpha * mlp_ema.read(p) + (1.0f - adam.ema_alpha) * w;
-      mlp_ema.write(p, w_ema);
+      update_mlp_parameter(mlp_weights, mlp_m, mlp_v, mlp_ema, adam, p, is_weight, g_raw,
+                           [](const Float &, const Float &) {});
     };
     k.function()->set_name("nrc_train_mlp_adam_reduce");
     out.train_mlp_adam_reduce_k = std::make_unique<NrcNetworkKernels::TrainMlpAdamReduceShader>(
