@@ -4,8 +4,8 @@
 
 #pragma once
 
-#include "graph/graph.h"
-#include "cycles_svm_compiler_internal.h"
+#include "../graph/graph.h"
+#include "compiler_internal.h"
 
 #include <optional>
 #include <string_view>

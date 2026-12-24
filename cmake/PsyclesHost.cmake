@@ -25,21 +25,21 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/hash.cpp
     src/compiler/graph/ies.cpp
     src/compiler/cycles_svm_attribute_nodes.cpp
-    src/compiler/cycles_svm_attribute_request.cpp
-    src/compiler/cycles_svm_bytecode.cpp
+    src/compiler/svm/attribute_request.cpp
+    src/compiler/svm/bytecode.cpp
     src/compiler/cycles_svm_camera_nodes.cpp
-    src/compiler/cycles_svm_closure_options.cpp
+    src/compiler/svm/closure_options.cpp
     src/compiler/cycles_svm_closure_nodes.cpp
     src/compiler/cycles_svm_convert_nodes.cpp
-    src/compiler/cycles_svm_blender_values.cpp
+    src/compiler/svm/blender_values.cpp
     src/compiler/graph/constant_fold.cpp
-    src/compiler/cycles_svm_compiler.cpp
-    src/compiler/cycles_svm_ir.cpp
-    src/compiler/cycles_svm_scene.cpp
+    src/compiler/svm/compiler.cpp
+    src/compiler/svm/ir.cpp
+    src/compiler/svm/scene.cpp
     src/compiler/cycles_svm_fresnel_nodes.cpp
     src/compiler/cycles_svm_geometry_nodes.cpp
-    src/compiler/cycles_svm_geometry_scene.cpp
-    src/compiler/cycles_svm_projected_names.cpp
+    src/compiler/svm/geometry_scene.cpp
+    src/compiler/svm/projected_names.cpp
     src/compiler/graph/graph.cpp
     src/compiler/graph/graph_derivatives.cpp
     src/compiler/cycles_svm_image_nodes.cpp
@@ -50,9 +50,9 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/cycles_svm_mapping_nodes.cpp
     src/compiler/cycles_svm_noise_nodes.cpp
     src/compiler/cycles_svm_normal_nodes.cpp
-    src/compiler/cycles_svm_nodes.cpp
-    src/compiler/cycles_svm_osl_nodes.cpp
-    src/compiler/cycles_svm_object_scene.cpp
+    src/compiler/svm/nodes.cpp
+    src/compiler/osl/nodes.cpp
+    src/compiler/svm/object_scene.cpp
     src/compiler/cycles_svm_procedural_texture_nodes.cpp
     src/compiler/cycles_svm_ramp_nodes.cpp
     src/compiler/cycles_svm_sky_nodes.cpp

@@ -1,6 +1,6 @@
-#include "cycles_svm_osl_nodes.h"
+#include "nodes.h"
 
-#include "cycles_svm_compiler_internal.h"
+#include "../svm/compiler_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
 

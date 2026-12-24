@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "graph/graph.h"
+#include "../graph/graph.h"
 
 #include <psycles/compiler/cycles_svm_bytecode.h>
 #include <psycles/compiler/cycles_svm_compiler.h>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_volume_nodes.h"
-#include "cycles_svm_compiler_internal.h"
+#include "svm/compiler_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_svm_volume_emission.h>

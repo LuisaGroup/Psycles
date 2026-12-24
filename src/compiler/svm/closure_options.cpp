@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_closure_options.h"
+#include "closure_options.h"
 
 namespace psycles::compiler::cycles_svm {
 

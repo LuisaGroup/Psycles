@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "graph.h"
-#include "../cycles_svm_projected_names.h"
-#include "../cycles_svm_blender_values.h"
+#include "../svm/projected_names.h"
+#include "../svm/blender_values.h"
 #include "constant_fold.h"
-#include "../cycles_svm_closure_inputs.h"
+#include "../svm/closure_inputs.h"
 #include "../cycles_svm_mapping_nodes.h"
 
 #include <psycles/compiler/core_nodes.h>

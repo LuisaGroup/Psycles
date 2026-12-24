@@ -1,5 +1,5 @@
-#include "cycles_svm_blender_values.h"
-#include "graph/constant_fold.h"
+#include "blender_values.h"
+#include "../graph/constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>
 

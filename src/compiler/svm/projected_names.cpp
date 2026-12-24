@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_projected_names.h"
-#include "graph/graph.h"
+#include "projected_names.h"
+#include "../graph/graph.h"
 #include <psycles/compiler/core_nodes.h>
 
 #include <algorithm>

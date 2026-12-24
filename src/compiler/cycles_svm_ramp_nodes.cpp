@@ -4,7 +4,7 @@
 
 #include "cycles_svm_ramp_nodes.h"
 
-#include "cycles_svm_compiler_internal.h"
+#include "svm/compiler_internal.h"
 #include "graph/constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>

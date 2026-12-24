@@ -5,7 +5,7 @@
 #include "cycles_svm_mapping_nodes.h"
 #include <psycles/compiler/ocio_node.h>
 
-#include "cycles_svm_compiler_internal.h"
+#include "svm/compiler_internal.h"
 #include "graph/constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>

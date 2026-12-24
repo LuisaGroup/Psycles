@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_closure_nodes.h"
-#include "cycles_svm_closure_options.h"
+#include "svm/closure_options.h"
 
-#include "cycles_svm_compiler_internal.h"
+#include "svm/compiler_internal.h"
 #include "graph/constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>
