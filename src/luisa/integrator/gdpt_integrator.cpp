@@ -1,5 +1,5 @@
-#include "bidir_light.h"
-#include "bidir_wavefront.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_wavefront.h"
 #include "gdpt_bsdf.h"
 #include "gdpt_cpu_megakernel.h"
 #include "gdpt_poisson.h"

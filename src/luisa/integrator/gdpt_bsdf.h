@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bidir_surface.h"
+#include "../transport/bidir_surface.h"
 #include "gdpt_types.h"
 
 #include <psycles/luisa/cycles_closure.h>

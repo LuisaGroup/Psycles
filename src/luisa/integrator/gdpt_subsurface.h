@@ -1,8 +1,8 @@
 #pragma once
 
-#include "bidir_light.h"
-#include "bidir_surface.h"
-#include "bidir_wavefront.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_surface.h"
+#include "../transport/bidir_wavefront.h"
 #include "gdpt_types.h"
 
 #include "../path_kernel_subsurface_intersection.h"

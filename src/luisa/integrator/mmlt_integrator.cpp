@@ -1,4 +1,4 @@
-#include "bidir_wavefront_connect.h"
+#include "../transport/bidir_wavefront_connect.h"
 #include "mlt_sampler_dsl.h"
 
 #include "../path_kernel_builder.h"

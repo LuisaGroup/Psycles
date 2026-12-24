@@ -1,8 +1,8 @@
-#include "nrc_network.h"
-#include "nrc_network_coop.h"
+#include "../passes/nrc/nrc_network.h"
+#include "../passes/nrc/nrc_network_coop.h"
 
-#include "bidir_light.h"
-#include "bidir_surface.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_surface.h"
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
 #include "../path_tracer_light_tree.h"

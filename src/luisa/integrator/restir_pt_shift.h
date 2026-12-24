@@ -1,7 +1,7 @@
 #pragma once
 
-#include "bidir_light.h"
-#include "bidir_surface.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_surface.h"
 #include "gdpt_bsdf.h"
 #include "restir_pt_types.h"
 

@@ -136,6 +136,39 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/volume_shadow_interval.cpp
     src/luisa/volume_stack.cpp)
 
+set(PSYCLES_ENGINE_SPECTRUM_SOURCES
+    src/luisa/spectrum/spectrum_registry.cpp
+    src/luisa/spectrum/srgb_spectrum.cpp
+    src/luisa/spectrum/xyz3_spectrum.cpp
+    src/luisa/spectrum/hero_spectrum.cpp)
+
+set(PSYCLES_ENGINE_SAMPLER_SOURCES
+    src/luisa/sampler/sampler_registry.cpp
+    src/luisa/sampler/tabulated_sobol_sampler.cpp
+    src/luisa/sampler/sobol_burley_sampler.cpp
+    src/luisa/sampler/pmj02bn_sampler.cpp
+    src/luisa/sampler/independent_sampler.cpp)
+
+set(PSYCLES_ENGINE_INTEGRATOR_SOURCES
+    src/luisa/integrator/integrator_registry.cpp
+    src/luisa/integrator/cycles_path_integrator.cpp
+    src/luisa/integrator/direct_lighting_integrator.cpp
+    src/luisa/integrator/debug_preview_integrator.cpp
+    src/luisa/integrator/bdpt_integrator.cpp
+    src/luisa/integrator/pssmlt_integrator.cpp
+    src/luisa/integrator/mmlt_integrator.cpp
+    src/luisa/integrator/veach_mlt_integrator.cpp
+    src/luisa/integrator/gdpt_poisson.cpp
+    src/luisa/integrator/gdpt_integrator.cpp
+    src/luisa/integrator/restir_pt_integrator.cpp
+    src/luisa/integrator/nrc_integrator.cpp)
+
+set(PSYCLES_ENGINE_TRANSPORT_SOURCES
+    src/luisa/transport/bidir_common.cpp
+    src/luisa/transport/bidir_light.cpp
+    src/luisa/transport/bidir_surface.cpp
+    src/luisa/transport/bidir_wavefront.cpp)
+
 set(PSYCLES_ENGINE_SOURCES
     src/luisa/volume_majorant_prepass.cpp
     src/luisa/path_tracer.cpp
@@ -263,28 +296,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_cache_service.cpp
     src/luisa/virtual_texture_preflight.cpp
     src/luisa/volume_guiding_filter.cpp
-    src/luisa/spectrum/spectrum_registry.cpp
-    src/luisa/spectrum/srgb_spectrum.cpp
-    src/luisa/spectrum/xyz3_spectrum.cpp
-    src/luisa/spectrum/hero_spectrum.cpp
-    src/luisa/sampler/sampler_registry.cpp
-    src/luisa/sampler/tabulated_sobol_sampler.cpp
-    src/luisa/sampler/sobol_burley_sampler.cpp
-    src/luisa/sampler/pmj02bn_sampler.cpp
-    src/luisa/sampler/independent_sampler.cpp
-    src/luisa/integrator/integrator_registry.cpp
-    src/luisa/integrator/cycles_path_integrator.cpp
-    src/luisa/integrator/direct_lighting_integrator.cpp
-    src/luisa/integrator/debug_preview_integrator.cpp
-    src/luisa/integrator/bidir_common.cpp
-    src/luisa/integrator/bidir_light.cpp
-    src/luisa/integrator/bidir_surface.cpp
-    src/luisa/integrator/bidir_wavefront.cpp
-    src/luisa/integrator/bdpt_integrator.cpp
-    src/luisa/integrator/pssmlt_integrator.cpp
-    src/luisa/integrator/mmlt_integrator.cpp
-    src/luisa/integrator/veach_mlt_integrator.cpp
-    src/luisa/integrator/gdpt_poisson.cpp
-    src/luisa/integrator/gdpt_integrator.cpp
-    src/luisa/integrator/restir_pt_integrator.cpp
-    src/luisa/integrator/nrc_integrator.cpp)
+    ${PSYCLES_ENGINE_SPECTRUM_SOURCES}
+    ${PSYCLES_ENGINE_SAMPLER_SOURCES}
+    ${PSYCLES_ENGINE_INTEGRATOR_SOURCES}
+    ${PSYCLES_ENGINE_TRANSPORT_SOURCES})

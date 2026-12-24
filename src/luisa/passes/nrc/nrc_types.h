@@ -1,8 +1,8 @@
 #pragma once
 
-#include "bidir_common.h"
-#include "bidir_light.h"
-#include "bidir_surface.h"
+#include "../../transport/bidir_common.h"
+#include "../../transport/bidir_light.h"
+#include "../../transport/bidir_surface.h"
 
 #include <psycles/luisa/cycles_closure.h>
 
