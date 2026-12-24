@@ -247,7 +247,10 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("render/samplers/") and target.startswith(
                         ("render/sensors/", "render/lenses/", "render/transport/", "render/volumes/")):
                     errors.append(f"{rel} -> {target}")
-                if rel.startswith("render/sensors/") and target.endswith("/sobol_table.h"):
+                if (rel.startswith(("render/sensors/", "render/schedule/", "render/transport/")) or
+                        rel in {"render/samplers/independent.cpp", "render/samplers/pmj02bn.cpp"}) and (
+                        target.startswith("render/samplers/") and
+                        target.endswith(("/sobol_table.h", "/tabulated_sobol.h", "/sobol_burley.h"))):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/lenses/") and target.startswith(
                         ("render/sensors/", "render/schedule/", "render/lights/")):

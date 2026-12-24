@@ -1,6 +1,6 @@
 #include <psycles/render/samplers/sampler.h>
 
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 
 #include <algorithm>
 #include <array>

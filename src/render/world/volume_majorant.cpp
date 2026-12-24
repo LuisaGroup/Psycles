@@ -12,7 +12,7 @@
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/volumes/volume_majorant_prepass.h>

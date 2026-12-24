@@ -6,7 +6,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 
 #include <utility>
 

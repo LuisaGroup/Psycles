@@ -7,7 +7,7 @@
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/math/transform.h>
 #include <psycles/render/shaders/context/shader.h>
 

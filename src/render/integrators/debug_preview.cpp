@@ -9,7 +9,7 @@
 #include "../transport/primary_closest.h"
 
 #include <psycles/render/samplers/sample_mapping.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 
 #include <luisa/dsl/func.h>
 

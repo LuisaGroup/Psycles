@@ -1,7 +1,7 @@
 #include "random.h"
 #include <psycles/render/transport/dimensions.h>
 
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 
 #include <utility>
 

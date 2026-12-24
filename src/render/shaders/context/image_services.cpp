@@ -11,9 +11,7 @@
 
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/transport/ray_differential.h>
-#include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/render/math/transform.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <atomic>

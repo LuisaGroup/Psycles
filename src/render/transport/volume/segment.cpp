@@ -10,7 +10,7 @@
 #include <psycles/render/shaders/nodes/noise.h>
 
 #include <psycles/render/transport/path_state.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/homogeneous_volume_segment.h>
 #include <psycles/render/surfaces/surface_ray.h>

@@ -1,4 +1,4 @@
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/volumes/heterogeneous_volume_segment.h>
 

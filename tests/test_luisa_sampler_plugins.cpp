@@ -2,7 +2,7 @@
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/samplers/sampler.h>
 

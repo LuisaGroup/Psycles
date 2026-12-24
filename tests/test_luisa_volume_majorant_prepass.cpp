@@ -1,7 +1,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/scene.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/sobol_burley.h>
 #include "cycles_svm_volume_scene_fixture.h"
 #include <psycles/render/volumes/volume_majorant_prepass.h>
 

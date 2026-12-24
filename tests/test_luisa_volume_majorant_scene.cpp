@@ -9,6 +9,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/samplers/sampler.h>
 
 #include <algorithm>

@@ -3,7 +3,7 @@
 #include "majorant_provider.h"
 #include "random.h"
 
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/volume_majorant_overlap.h>
 
 #include <utility>

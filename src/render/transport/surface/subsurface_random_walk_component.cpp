@@ -7,7 +7,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/transport/path_state.h>
 #include <psycles/render/samplers/sample_mapping.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/surfaces/surface_ray.h>

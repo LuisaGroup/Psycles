@@ -3,7 +3,7 @@
 #include "../shaders/context/volume.h"
 
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/sobol_burley.h>
 #include <limits>
 
 namespace psycles::luisa_backend::detail {

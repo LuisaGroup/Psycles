@@ -1,6 +1,6 @@
 #include <psycles/render/samplers/sampler.h>
 
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/tabulated_sobol.h>
 #include <psycles/render/samplers/sobol_table.h>
 
 #include <utility>
