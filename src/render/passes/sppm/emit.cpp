@@ -10,8 +10,8 @@
 #include "../../lights/area_light.h"
 #include "../../lights/environment.h"
 #include <psycles/luisa/background_sampling.h>
-#include "../../../luisa/path_kernel_volume_boundary.h"
-#include "../../../luisa/path_kernel_volume_shadow.h"
+#include "../../transport/volume/boundary.h"
+#include "../../transport/volume/shadow.h"
 #include "../../lights/light_links.h"
 #include "../../../luisa/path_tracer_geometry.h"
 #include "../../shaders/context/emission.h"

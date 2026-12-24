@@ -1,6 +1,6 @@
-#include "path_kernel_volume_environment_light.h"
+#include "environment_light.h"
 
-#include "../render/transport/environment_light.h"
+#include "../environment_light.h"
 
 #include <psycles/luisa/cycles_light.h>
 

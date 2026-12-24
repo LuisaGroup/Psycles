@@ -6,7 +6,7 @@
 #include "../../film/film_accumulator.h"
 #include "../../schedule/memory/vt/cache.h"
 #include "../../schedule/transitions.h"
-#include "../../../luisa/path_kernel_volume_shadow.h"
+#include "../volume/shadow.h"
 
 #include <psycles/luisa/cycles_ray_differential.h>
 #include <psycles/luisa/surface_ray.h>

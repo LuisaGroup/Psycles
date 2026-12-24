@@ -3,7 +3,7 @@
 #include "../../schedule/queues/warp_append_task_queue.h"
 
 #include "../../transport/direct/task.h"
-#include "../../../luisa/path_kernel_volume_shadow.h"
+#include "../../transport/volume/shadow.h"
 
 #include <psycles/luisa/volume_phase_set.h>
 

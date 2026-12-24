@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_volume_direct_light.h"
+#include "direct_light.h"
 
 namespace psycles::luisa_backend::detail {
 

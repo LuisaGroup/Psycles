@@ -1,4 +1,4 @@
-#include "path_kernel_volume_state.h"
+#include "state.h"
 
 #include <psycles/luisa/cycles_closure.h>
 

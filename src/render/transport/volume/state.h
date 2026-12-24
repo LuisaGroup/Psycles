@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_volume_boundary.h"
+#include "boundary.h"
 
 #include <cstddef>
 #include <memory>

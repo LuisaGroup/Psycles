@@ -1,9 +1,9 @@
-#include "../render/schedule/builder.h"
+#include "../../schedule/builder.h"
 #include <psycles/luisa/device_execution.h>
-#include "../render/passes/sppm/pass.h"
-#include "path_kernel_heterogeneous_volume.h"
-#include "path_kernel_volume_direct_light.h"
-#include "../render/shaders/context/volume.h"
+#include "../../passes/sppm/pass.h"
+#include "heterogeneous_volume.h"
+#include "direct_light.h"
+#include "../../shaders/context/volume.h"
 
 #include <psycles/luisa/cycles_noise.h>
 

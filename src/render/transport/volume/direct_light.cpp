@@ -1,15 +1,15 @@
-#include "path_kernel_volume_direct_light.h"
-#include "../render/lights/light_links.h"
+#include "direct_light.h"
+#include "../../lights/light_links.h"
 
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../render/lights/area_light.h"
-#include "../render/lights/cylinder_light.h"
-#include "../render/transport/direct/task.h"
-#include "path_kernel_volume_environment_light.h"
-#include "path_kernel_volume_mesh_light.h"
-#include "path_kernel_volume_shadow.h"
-#include "../render/shaders/context/light.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
+#include "../../lights/area_light.h"
+#include "../../lights/cylinder_light.h"
+#include "../direct/task.h"
+#include "environment_light.h"
+#include "mesh_light.h"
+#include "shadow.h"
+#include "../../shaders/context/light.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_light.h>
 

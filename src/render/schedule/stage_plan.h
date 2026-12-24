@@ -5,7 +5,7 @@
 #include "../lights/nee_ris_tile_table.h"
 #include "../transport/scene_geometry_plan.h"
 #include "stage_policy.h"
-#include "../../luisa/path_kernel_volume_state.h"
+#include "../transport/volume/state.h"
 #include "../sensors/camera.h"
 #include "../lights/environment.h"
 #include "../../luisa/path_tracer_geometry.h"

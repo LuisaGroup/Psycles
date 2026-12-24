@@ -246,7 +246,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/transport/environment_light.cpp
     src/render/film/film.cpp
     src/render/transport/forward_light.cpp
-    src/luisa/path_kernel_heterogeneous_volume.cpp
+    src/render/transport/volume/heterogeneous_volume.cpp
     src/render/transport/direct/nee_analytic.cpp
     src/render/transport/direct/nee_emissive_mesh.cpp
     src/render/transport/direct/nee_environment.cpp
@@ -272,15 +272,15 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/subsurface_random_walk_component.cpp
     src/luisa/path_kernel_triangle_geometry.cpp
     src/luisa/path_kernel_triangle_primitive.cpp
-    src/luisa/path_kernel_volume_boundary.cpp
-    src/luisa/path_kernel_volume_direct_light.cpp
-    src/luisa/path_kernel_volume_environment_light.cpp
-    src/luisa/path_kernel_volume_majorant_provider.cpp
-    src/luisa/path_kernel_volume_mesh_light.cpp
-    src/luisa/path_kernel_volume_random.cpp
-    src/luisa/path_kernel_volume_segment.cpp
-    src/luisa/path_kernel_volume_shadow.cpp
-    src/luisa/path_kernel_volume_state.cpp
+    src/render/transport/volume/boundary.cpp
+    src/render/transport/volume/direct_light.cpp
+    src/render/transport/volume/environment_light.cpp
+    src/render/transport/volume/majorant_provider.cpp
+    src/render/transport/volume/mesh_light.cpp
+    src/render/transport/volume/random.cpp
+    src/render/transport/volume/segment.cpp
+    src/render/transport/volume/shadow.cpp
+    src/render/transport/volume/state.cpp
     src/render/schedule/kernel.cpp
     src/render/world/bsdf_tables.cpp
     src/render/world/image_decode.cpp

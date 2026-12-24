@@ -4,7 +4,7 @@
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include "builder.h"
-#include "../../luisa/path_kernel_volume_boundary.h"
+#include "../transport/volume/boundary.h"
 #include "../passes/sppm/pass.h"
 #include "../transport/caustics/manifold.h"
 #include "coro/coro_transitions.h"

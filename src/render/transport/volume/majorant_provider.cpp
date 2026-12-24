@@ -1,4 +1,4 @@
-#include "path_kernel_volume_majorant_provider.h"
+#include "majorant_provider.h"
 
 #include <limits>
 

@@ -4,7 +4,7 @@
 #include "path_kernel_cycles_svm_surface_scatter.h"
 #include <psycles/luisa/device_execution.h>
 #include "../render/transport/caustics/manifold.h"
-#include "path_kernel_volume_boundary.h"
+#include "../render/transport/volume/boundary.h"
 #include "../render/shaders/closures/surface_integrator.h"
 #include "../render/shaders/closures/surface_shader.h"
 #include "../render/surfaces/scattering.h"

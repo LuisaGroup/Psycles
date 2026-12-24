@@ -1,4 +1,4 @@
-#include "path_kernel_volume_random.h"
+#include "random.h"
 
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/sampling/tabulated_sobol.h>

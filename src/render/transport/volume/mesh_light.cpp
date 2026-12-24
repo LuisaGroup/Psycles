@@ -1,7 +1,7 @@
-#include "path_kernel_volume_mesh_light.h"
+#include "mesh_light.h"
 
-#include "../render/transport/emissive_triangle.h"
-#include "../render/shaders/context/shader_identity.h"
+#include "../emissive_triangle.h"
+#include "../../shaders/context/shader_identity.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <psycles/luisa/volume_light_interval.h>

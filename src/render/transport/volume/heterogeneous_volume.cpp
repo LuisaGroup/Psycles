@@ -1,7 +1,7 @@
-#include "path_kernel_heterogeneous_volume.h"
+#include "heterogeneous_volume.h"
 
-#include "path_kernel_volume_majorant_provider.h"
-#include "path_kernel_volume_random.h"
+#include "majorant_provider.h"
+#include "random.h"
 
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/volume_majorant_overlap.h>
