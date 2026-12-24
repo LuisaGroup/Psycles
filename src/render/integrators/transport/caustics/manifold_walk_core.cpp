@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include "manifold_walk_core.h"
 #include <psycles/platform/native_vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
@@ -112,8 +113,8 @@ CausticsSpectralContext::CausticsSpectralContext(
               eval.scene->shader_runtime->compilation.max_surface_closures, 2u),
           2u, svm::maximum_closure_capacity)} {}
 
-const Callable<MnInv2x2(luisa::float4)> &invert_2x2_callable() noexcept {
-  static auto callable = []() noexcept {
+Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
+  return platform::record_once([]() noexcept {
     // 2x2 matrix stored row-major as (m00, m01, m10, m11).
     Callable result{[](Float4 m) noexcept {
       Var<MnInv2x2> out{};
@@ -127,13 +128,12 @@ const Callable<MnInv2x2(luisa::float4)> &invert_2x2_callable() noexcept {
     }};
     result.set_name("mnee_invert_2x2");
     return result;
-  }();
-  return callable;
+  });
 }
 
-const Callable<luisa::float4(luisa::float4, luisa::float4)> &
+Callable<luisa::float4(luisa::float4, luisa::float4)>
 mul_2x2_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float4 a, Float4 b) noexcept {
       return make_float4(
           a.x * b.x + a.y * b.z,
@@ -143,17 +143,16 @@ mul_2x2_callable() noexcept {
     }};
     result.set_name("mnee_mul_2x2");
     return result;
-  }();
-  return callable;
+  });
 }
 
-const Callable<ConstraintVertexEval(
+Callable<ConstraintVertexEval(
     luisa::float3, luisa::float3, luisa::float3, luisa::float3, luisa::float3,
     luisa::float3, luisa::float3, luisa::float3, float, luisa::float3,
     luisa::float3, luisa::float3, luisa::float3, bool, bool, bool,
-    luisa::float3, luisa::float3)> &
+    luisa::float3, luisa::float3)>
 eval_mnee_constraint_vertex_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float3 p_prev, Float3 p, Float3 p_next, Float3 n,
                        Float3 T1, Float3 T2, Float3 dn_dx, Float3 dn_dy,
                        Float eta, Float3 T1_prev, Float3 T2_prev,
@@ -247,13 +246,12 @@ eval_mnee_constraint_vertex_callable() noexcept {
     }};
     result.set_name("mnee_eval_constraint_vertex");
     return result;
-  }();
-  return callable;
+  });
 }
 
-const Callable<ConstraintVertexEval(SmsConstraintInput)> &
+Callable<ConstraintVertexEval(SmsConstraintInput)>
 eval_sms_constraint_vertex_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Var<SmsConstraintInput> in) noexcept {
       Var<ConstraintVertexEval> out{};
       const auto d_in = in.p_prev - in.p;
@@ -373,8 +371,7 @@ eval_sms_constraint_vertex_callable() noexcept {
     }};
     result.set_name("sms_eval_constraint_vertex");
     return result;
-  }();
-  return callable;
+  });
 }
 
 void solve_block_tridiagonal(

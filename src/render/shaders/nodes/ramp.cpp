@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/recording.h>
 #include "../context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
@@ -18,7 +19,7 @@ namespace {
     Expr<std::uint32_t> table_size) noexcept {
   if (const auto ci = platform::try_const_uint(interpolate_word)) {
     if (*ci == 0u) {
-      static auto nearest_callable = []() noexcept {
+      const auto nearest_callable = platform::record_once([]() noexcept {
         Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                            Float factor, UInt table_size) noexcept {
           const UInt last = table_size - 1u;
@@ -32,11 +33,11 @@ namespace {
         }};
         result.set_name("cycles_svm_rgb_ramp_nearest");
         return result;
-      }();
+      });
       return nearest_callable(cursor.words_buffer(),
                               cursor.current_word_offset(), factor, table_size);
     }
-    static auto linear_callable = []() noexcept {
+    const auto linear_callable = platform::record_once([]() noexcept {
       Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                          Float factor, UInt table_size) noexcept {
         auto read_rgba = [&](Expr<std::uint32_t> element) noexcept {
@@ -57,11 +58,11 @@ namespace {
       }};
       result.set_name("cycles_svm_rgb_ramp_linear");
       return result;
-    }();
+    });
     return linear_callable(cursor.words_buffer(), cursor.current_word_offset(),
                            factor, table_size);
   }
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            Bool interpolate, UInt table_size) noexcept {
@@ -83,7 +84,7 @@ namespace {
         }};
     result.set_name("cycles_svm_rgb_ramp_lookup");
     return result;
-  }();
+  });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
                   interpolate_word != 0u, table_size);
 }
@@ -91,7 +92,7 @@ namespace {
 [[nodiscard]] Float curve_channel_lookup_clamped(
     Cursor &cursor, Expr<float> factor, Expr<std::uint32_t> channel,
     Expr<std::uint32_t> table_size) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            UInt channel, UInt table_size) noexcept {
@@ -109,7 +110,7 @@ namespace {
         }};
     result.set_name("cycles_svm_curve_channel_clamped");
     return result;
-  }();
+  });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
                   channel, table_size);
 }
@@ -121,7 +122,7 @@ namespace {
   if (!may_extrapolate) {
     return curve_channel_lookup_clamped(cursor, factor, channel, table_size);
   }
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            UInt channel, Bool extrapolate, UInt table_size) noexcept {
@@ -155,7 +156,7 @@ namespace {
         }};
     result.set_name("cycles_svm_curve_channel_extrap");
     return result;
-  }();
+  });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
                   channel, extrapolate, table_size);
 }
@@ -166,7 +167,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
                                bool may_extrapolate,
                                Expr<std::uint32_t> table_size) noexcept {
   if (!may_extrapolate) {
-    static auto clamped_callable = []() noexcept {
+    const auto clamped_callable = platform::record_once([]() noexcept {
       Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
                          Float factor, Bool interpolate,
                          UInt table_size) noexcept {
@@ -182,11 +183,11 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
       }};
       result.set_name("cycles_svm_float_ramp_clamped");
       return result;
-    }();
+    });
     return clamped_callable(cursor.words_buffer(), cursor.current_word_offset(),
                             factor, interpolate, table_size);
   }
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{
         [](BufferVar<luisa::uint> words, UInt base_offset, Float factor,
            Bool interpolate, Bool extrapolate, UInt table_size) noexcept {
@@ -218,7 +219,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
         }};
     result.set_name("cycles_svm_float_ramp_extrap");
     return result;
-  }();
+  });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
                   interpolate, extrapolate, table_size);
 }

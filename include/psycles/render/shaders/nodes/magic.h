@@ -14,8 +14,6 @@ inline constexpr std::uint32_t maximum_depth = 10u;
 
 // Depth is material data. One callable retains a structured runtime loop so
 // authored depth never creates a new shader AST or cache identity.
-void prepare() noexcept;
-
 [[nodiscard]] Float3 evaluate(
     UInt depth,
     Float3 vector,

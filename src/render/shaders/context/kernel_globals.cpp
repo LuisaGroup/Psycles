@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include "../../world/geometry/indexed_quad_access.h"
 #include <psycles/platform/native_vector_math.h>
 #include <psycles/render/integrators/transport/dimensions.h>
@@ -837,27 +838,28 @@ std::optional<luisa::compute::UInt2>
 PathCyclesSvmKernelGlobals::find_attribute_map_offset(
     Expr<std::uint32_t> start_offset,
     Expr<luisa::ulong> id) const noexcept {
-  static const Callable<luisa::uint2(
-      Buffer<abi::AttributeMap>, luisa::uint, luisa::ulong)>
-      find_attr_callable = [](BufferVar<abi::AttributeMap> attr_maps,
-                              UInt attr_offset, ULong target_id) noexcept {
-        auto attr_map = attr_maps.read(attr_offset);
-        UInt found = 1u;
-        $while(attr_map.id != target_id) {
-          $if(attr_map.id == static_cast<luisa::ulong>(abi::ATTR_STD_NONE)) {
-            $if(attr_map.element.cast<std::uint32_t>() == 0u) {
-              found = 0u;
-              $break;
+  const auto find_attr_callable = platform::record_once([] {
+    return Callable<luisa::uint2(Buffer<abi::AttributeMap>, luisa::uint, luisa::ulong)>{
+        [](BufferVar<abi::AttributeMap> attr_maps,
+           UInt attr_offset, ULong target_id) noexcept {
+          auto attr_map = attr_maps.read(attr_offset);
+          UInt found = 1u;
+          $while(attr_map.id != target_id) {
+            $if(attr_map.id == static_cast<luisa::ulong>(abi::ATTR_STD_NONE)) {
+              $if(attr_map.element.cast<std::uint32_t>() == 0u) {
+                found = 0u;
+                $break;
+              }
+              $else { attr_offset = attr_map.offset.cast<std::uint32_t>(); };
             }
-            $else { attr_offset = attr_map.offset.cast<std::uint32_t>(); };
-          }
-          $else {
-            attr_offset += static_cast<std::uint32_t>(abi::ATTR_PRIM_TYPES);
+            $else {
+              attr_offset += static_cast<std::uint32_t>(abi::ATTR_PRIM_TYPES);
+            };
+            attr_map = attr_maps.read(attr_offset);
           };
-          attr_map = attr_maps.read(attr_offset);
-        };
-        return make_uint2(found, attr_offset);
-      };
+          return make_uint2(found, attr_offset);
+        }};
+  });
   if (const auto *buf = _scene->shader_runtime->geometry->attribute_map_buffer.contiguous()) {
     return find_attr_callable(*buf, start_offset, id);
   }
@@ -1129,7 +1131,7 @@ Float3
 PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     const svm::ShaderData &shader_data,
     Expr<luisa::float3> value) const noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](BufferVar<abi::KernelObject> objects, UInt object,
                        Float3 p) noexcept {
       Float3 out = p;
@@ -1144,7 +1146,7 @@ PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     }};
     result.set_name("cycles_obj_inv_pos_if_obj");
     return result;
-  }();
+  });
   const auto buf_p = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value);
@@ -1166,7 +1168,7 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
     object_inverse_position_transform_if_object_derivative(
         const svm::ShaderData &shader_data,
         const svm::Dual3 &value) const noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](BufferVar<abi::KernelObject> objects, UInt object,
                        Float3 val, Float3 dx, Float3 dy) noexcept {
       Var<KernelObjDual3> out;
@@ -1187,7 +1189,7 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
     }};
     result.set_name("cycles_obj_inv_pos_deriv_if_obj");
     return result;
-  }();
+  });
   const auto res = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value.val, value.dx, value.dy);
@@ -1212,7 +1214,7 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
 Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     const svm::ShaderData &shader_data,
     Expr<luisa::float3> value) const noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](BufferVar<abi::KernelObject> objects, UInt object,
                        Float3 p) noexcept {
       const UInt index = select(0u, object, object != svm::object_none);
@@ -1224,7 +1226,7 @@ Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     }};
     result.set_name("cycles_obj_inv_pos");
     return result;
-  }();
+  });
   const auto buf_p = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value);

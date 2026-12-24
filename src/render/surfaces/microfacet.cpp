@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/recording.h>
 #include "microfacet_closure.h"
 #include "scattering_closure.h"
 #include "microfacet_energy.h"
@@ -208,7 +209,7 @@ struct ThinGlassFresnel {
 ensure_valid_specular_reflection(Expr<luisa::float3> geometric_normal,
                                  Expr<luisa::float3> incident,
                                  Expr<luisa::float3> normal) noexcept {
-    static auto callable = []() noexcept {
+    const auto callable = platform::record_once([]() noexcept {
         Callable fn{[](Float3 ng, Float3 wi, Float3 n) noexcept {
             Float3 result = n;
             const auto reflection = 2.0f * dot(n, wi) * n - wi;
@@ -232,7 +233,7 @@ ensure_valid_specular_reflection(Expr<luisa::float3> geometric_normal,
         }};
         fn.set_name("cycles_ensure_valid_specular_reflection");
         return fn;
-    }();
+    });
     return callable(geometric_normal, incident, normal);
 }
 

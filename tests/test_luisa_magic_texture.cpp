@@ -33,7 +33,6 @@ int main(int argc, char **argv) {
     const auto backend =
         std::string_view{argc > 1 ? argv[1] : "fallback"};
 
-    psycles::render::shaders::magic::prepare();
     Kernel1D evaluate = [](
                             BufferFloat input,
                             BufferUInt depth,

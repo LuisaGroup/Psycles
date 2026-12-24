@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/recording.h>
 #include "../context/evaluation.h"
 #include <psycles/platform/native_vector_math.h>
 
@@ -355,7 +356,7 @@ using platform::vector_math::is_zero;
 [[nodiscard]] UInt
 box_projection_single_axis(Expr<luisa::float3> signed_normal,
                            Expr<float> blend) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](Float3 signed_n, Float b) noexcept {
       Float3 normal = abs(signed_n);
       const Float normal_sum = normal.x + normal.y + normal.z;
@@ -379,14 +380,14 @@ box_projection_single_axis(Expr<luisa::float3> signed_normal,
     }};
     result.set_name("cycles_box_proj_single_axis");
     return result;
-  }();
+  });
   return callable(signed_normal, blend);
 }
 
 [[nodiscard]] Float3
 box_projection_weights(Expr<luisa::float3> signed_normal,
                        Expr<float> blend) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](Float3 signed_n, Float b) noexcept {
       Float3 normal = abs(signed_n);
       const Float normal_sum = normal.x + normal.y + normal.z;
@@ -436,7 +437,7 @@ box_projection_weights(Expr<luisa::float3> signed_normal,
     }};
     result.set_name("cycles_box_proj_weights");
     return result;
-  }();
+  });
   return callable(signed_normal, blend);
 }
 

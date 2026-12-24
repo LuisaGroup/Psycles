@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/recording.h>
 #include "../context/evaluation.h"
 
 #include <psycles/platform/transform.h>
@@ -123,7 +124,7 @@ void object_inverse_normal_transform(Float3 &value,
                                      bool object_motion_enabled) noexcept {
   if (!object_motion_enabled && transform_state.lazy_object_buffer &&
       *transform_state.lazy_object_buffer) {
-    static auto callable = []() noexcept {
+    const auto callable = platform::record_once([]() noexcept {
       Callable result{[](BufferVar<KernelObject> objects, UInt object,
                          Float3 n) noexcept {
         Float3 out = n;
@@ -138,7 +139,7 @@ void object_inverse_normal_transform(Float3 &value,
       }};
       result.set_name("cycles_obj_inv_normal_if_obj");
       return result;
-    }();
+    });
     value = callable(*transform_state.lazy_object_buffer, shader_data.object,
                      value);
     return;

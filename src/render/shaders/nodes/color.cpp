@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/platform/recording.h>
 #include "../context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
@@ -17,7 +18,7 @@ using namespace compiler::svm;
 }
 
 [[nodiscard]] Float3 rgb_to_hsv(Expr<luisa::float3> rgb_value) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](Float3 rgb) noexcept {
       const Float cmax =
           luisa::compute::max(rgb.x, luisa::compute::max(rgb.y, rgb.z));
@@ -44,12 +45,12 @@ using namespace compiler::svm;
     }};
     result.set_name("cycles_svm_rgb_to_hsv");
     return result;
-  }();
+  });
   return callable(rgb_value);
 }
 
 [[nodiscard]] Float3 hsv_to_rgb(Expr<luisa::float3> hsv_value) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](Float3 hsv) noexcept {
       Float h = hsv.x;
       const Float s = hsv.y;
@@ -78,12 +79,12 @@ using namespace compiler::svm;
     }};
     result.set_name("cycles_svm_hsv_to_rgb");
     return result;
-  }();
+  });
   return callable(hsv_value);
 }
 
 [[nodiscard]] Float3 rgb_to_hsl(Expr<luisa::float3> rgb_value) noexcept {
-  static auto callable = []() noexcept {
+  const auto callable = platform::record_once([]() noexcept {
     Callable result{[](Float3 rgb) noexcept {
       const Float cmax =
           luisa::compute::max(rgb.x, luisa::compute::max(rgb.y, rgb.z));
@@ -109,7 +110,7 @@ using namespace compiler::svm;
     }};
     result.set_name("cycles_svm_rgb_to_hsl");
     return result;
-  }();
+  });
   return callable(rgb_value);
 }
 

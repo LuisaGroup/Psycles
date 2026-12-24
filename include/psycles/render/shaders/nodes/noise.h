@@ -4,6 +4,7 @@
 #error "Include <psycles/render/shaders/nodes/noise.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/platform/recording.h>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -574,56 +575,52 @@ struct Result {
 // dimension. The outer fractal recurrence remains a runtime device loop and
 // its immutable Noise configuration remains specialized at host recording
 // time; no device opcode or weak register protocol is introduced here.
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 signed_noise_1d_callable() noexcept {
-    static auto callable = []() noexcept {
+    return platform::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float p) noexcept {
                 return signed_noise_inline(p);
             }};
         result.set_name("cycles_signed_noise_1d");
         return result;
-    }();
-    return callable;
+    });
 }
 
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 signed_noise_2d_callable() noexcept {
-    static auto callable = []() noexcept {
+    return platform::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float2 p) noexcept {
                 return signed_noise_inline(p);
             }};
         result.set_name("cycles_signed_noise_2d");
         return result;
-    }();
-    return callable;
+    });
 }
 
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 signed_noise_3d_callable() noexcept {
-    static auto callable = []() noexcept {
+    return platform::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float3 p) noexcept {
                 return signed_noise_inline(p);
             }};
         result.set_name("cycles_signed_noise_3d");
         return result;
-    }();
-    return callable;
+    });
 }
 
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 signed_noise_4d_callable() noexcept {
-    static auto callable = []() noexcept {
+    return platform::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float4 p) noexcept {
                 return signed_noise_inline(p);
             }};
         result.set_name("cycles_signed_noise_4d");
         return result;
-    }();
-    return callable;
+    });
 }
 
 [[nodiscard]] inline Float signed_noise(Float p) noexcept {
@@ -1045,73 +1042,75 @@ template<std::uint32_t Dimensions,
          Type NoiseType,
          bool Normalize,
          bool ColorNeeded>
-[[nodiscard]] inline const auto &texture_callable() noexcept {
-    static luisa::compute::Callable callable{
-        [](Float3 vector,
-           Float w,
-           Float detail,
-           Float roughness,
-           Float lacunarity,
-           Float offset,
-           Float gain,
-           Float distortion) noexcept {
-            const auto result = evaluate(
-                vector,
-                w,
-                detail,
-                roughness,
-                lacunarity,
-                offset,
-                gain,
-                distortion,
-                Dimensions,
-                NoiseType,
-                Normalize,
-                ColorNeeded);
-            if constexpr (ColorNeeded) {
-                return make_float4(result.color, 1.0f);
-            } else {
-                return make_float4(result.value);
-            }
-        }};
-    return callable;
+[[nodiscard]] inline auto texture_callable() noexcept {
+    return platform::record_once([] {
+        return luisa::compute::Callable{
+            [](Float3 vector,
+               Float w,
+               Float detail,
+               Float roughness,
+               Float lacunarity,
+               Float offset,
+               Float gain,
+               Float distortion) noexcept {
+                const auto result = evaluate(
+                    vector,
+                    w,
+                    detail,
+                    roughness,
+                    lacunarity,
+                    offset,
+                    gain,
+                    distortion,
+                    Dimensions,
+                    NoiseType,
+                    Normalize,
+                    ColorNeeded);
+                if constexpr (ColorNeeded) {
+                    return make_float4(result.color, 1.0f);
+                } else {
+                    return make_float4(result.value);
+                }
+            }};
+    });
 }
 
 template<std::uint32_t Dimensions,
          Type NoiseType,
          bool ColorNeeded>
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 texture_runtime_normalize_callable() noexcept {
-    static luisa::compute::Callable callable{
-        [](Bool normalize,
-           Float3 vector,
-           Float w,
-           Float detail,
-           Float roughness,
-           Float lacunarity,
-           Float offset,
-           Float gain,
-           Float distortion) noexcept {
-            const auto result = evaluate(
-                vector,
-                w,
-                detail,
-                roughness,
-                lacunarity,
-                offset,
-                gain,
-                distortion,
-                Dimensions,
-                NoiseType,
-                normalize,
-                ColorNeeded);
-            if constexpr (ColorNeeded) {
-                return make_float4(result.color, 1.0f);
-            } else {
-                return make_float4(result.value);
-            }
-        }};
-    return callable;
+    return platform::record_once([] {
+        return luisa::compute::Callable{
+            [](Bool normalize,
+               Float3 vector,
+               Float w,
+               Float detail,
+               Float roughness,
+               Float lacunarity,
+               Float offset,
+               Float gain,
+               Float distortion) noexcept {
+                const auto result = evaluate(
+                    vector,
+                    w,
+                    detail,
+                    roughness,
+                    lacunarity,
+                    offset,
+                    gain,
+                    distortion,
+                    Dimensions,
+                    NoiseType,
+                    normalize,
+                    ColorNeeded);
+                if constexpr (ColorNeeded) {
+                    return make_float4(result.color, 1.0f);
+                } else {
+                    return make_float4(result.value);
+                }
+            }};
+    });
 }
 
 template<std::uint32_t Dimensions,
@@ -1216,7 +1215,7 @@ inline void prepare_texture(
 }
 
 // One host dispatch tree serves both binding times. A host bool preserves the
-// original raw/normalized static callable; a Luisa Bool selects the shared
+// original raw/normalized callable; a Luisa Bool selects the shared
 // runtime-normalized callable without duplicating dimension or fractal-type
 // dispatch logic.
 template<std::uint32_t Dimensions,
@@ -1355,22 +1354,23 @@ template<typename Normalize, typename... Args>
 }
 
 template<std::uint32_t Dimensions, bool ColorNeeded>
-[[nodiscard]] inline const auto &
+[[nodiscard]] inline auto
 white_texture_callable() noexcept {
-    static luisa::compute::Callable callable{
-        [](Float3 vector, Float w) noexcept {
-            const auto result = evaluate_white(
-                vector,
-                w,
-                Dimensions,
-                ColorNeeded);
-            if constexpr (ColorNeeded) {
-                return make_float4(result.color, 1.0f);
-            } else {
-                return make_float4(result.value);
-            }
-        }};
-    return callable;
+    return platform::record_once([] {
+        return luisa::compute::Callable{
+            [](Float3 vector, Float w) noexcept {
+                const auto result = evaluate_white(
+                    vector,
+                    w,
+                    Dimensions,
+                    ColorNeeded);
+                if constexpr (ColorNeeded) {
+                    return make_float4(result.color, 1.0f);
+                } else {
+                    return make_float4(result.value);
+                }
+            }};
+    });
 }
 
 template<bool ColorNeeded>

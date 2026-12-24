@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include <psycles/render/spectra/spectral_tables.h>
 
 #include <cmath>
@@ -120,9 +121,9 @@ namespace {
                      select(u3, u3 - 1.0f, u3 >= 1.0f));
 }
 
-[[nodiscard]] const Callable<luisa::float4(luisa::float4)> &
+[[nodiscard]] Callable<luisa::float4(luisa::float4)>
 visible_wavelength_pdfs_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float4 lambdas) noexcept {
       constexpr float a = static_cast<float>(wavelength_sample_a);
       constexpr float center = static_cast<float>(wavelength_sample_center);
@@ -135,13 +136,12 @@ visible_wavelength_pdfs_callable() noexcept {
     }};
     result.set_name("cycles_visible_wavelength_pdfs");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float4(float)> &
+[[nodiscard]] Callable<luisa::float4(float)>
 sample_visible_wavelengths_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float u_lambda) noexcept {
       const auto u = wrap_fract_stratified(u_lambda);
       constexpr float inv_a = static_cast<float>(1.0 / wavelength_sample_a);
@@ -165,26 +165,24 @@ sample_visible_wavelengths_callable() noexcept {
     }};
     result.set_name("cycles_sample_visible_wavelengths");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float4(Buffer<luisa::float4>, luisa::float4)> &
+[[nodiscard]] Callable<luisa::float4(Buffer<luisa::float4>, luisa::float4)>
 sample_illuminant_4_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 lambdas) noexcept {
       return sample_illuminant_4_impl(cie_buf, lambdas);
     }};
     result.set_name("cycles_sample_illuminant_4");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float4(
-    Buffer<luisa::float4>, luisa::float3, luisa::float4)> &
+[[nodiscard]] Callable<luisa::float4(
+    Buffer<luisa::float4>, luisa::float3, luisa::float4)>
 rgb_to_spectrum_reflectance_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> rgb2spec_buf, Float3 rgb,
                        Float4 lambdas) noexcept {
       const auto clamped = luisa::compute::max(rgb, make_float3(0.0f));
@@ -208,15 +206,14 @@ rgb_to_spectrum_reflectance_callable() noexcept {
     }};
     result.set_name("cycles_rgb_to_spectrum_reflectance");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float3(
+[[nodiscard]] Callable<luisa::float3(
     Buffer<luisa::float4>, luisa::float4, luisa::float4, luisa::float4, bool,
-    luisa::float3, luisa::float3, luisa::float3)> &
+    luisa::float3, luisa::float3, luisa::float3)>
 spectrum_to_rgb_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 radiance,
                        Float4 lambdas, Float4 pdfs, Bool secondary_terminated,
                        Float3 spec_xyz_to_r, Float3 spec_xyz_to_g,
@@ -246,14 +243,13 @@ spectrum_to_rgb_callable() noexcept {
     }};
     result.set_name("cycles_spectrum_to_rgb");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<float(
-    Buffer<luisa::float4>, luisa::float4, luisa::float4, luisa::float4, bool)> &
+[[nodiscard]] Callable<float(
+    Buffer<luisa::float4>, luisa::float4, luisa::float4, luisa::float4, bool)>
 spectrum_luminance_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 reflectance,
                        Float4 lambdas, Float4 pdfs,
                        Bool secondary_terminated) noexcept {
@@ -280,13 +276,12 @@ spectrum_luminance_callable() noexcept {
     }};
     result.set_name("cycles_spectrum_luminance");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float4(Buffer<float>, float, luisa::float4)> &
+[[nodiscard]] Callable<luisa::float4(Buffer<float>, float, luisa::float4)>
 blackbody_spd_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<float> norm_buf, Float temperature_kelvin,
                        Float4 lambdas) noexcept {
       const auto temp = clamp(temperature_kelvin, blackbody_temp_min,
@@ -326,13 +321,12 @@ blackbody_spd_callable() noexcept {
     }};
     result.set_name("cycles_blackbody_spd");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float4(float, float, luisa::float4)> &
+[[nodiscard]] Callable<luisa::float4(float, float, luisa::float4)>
 cauchy_ior_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float ior_d, Float abbe_v, Float4 lambdas) noexcept {
       Float4 out = make_float4(ior_d);
       $if(abbe_v > 0.0f) {
@@ -354,14 +348,13 @@ cauchy_ior_callable() noexcept {
     }};
     result.set_name("cycles_cauchy_ior");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float3(
-    Buffer<luisa::float4>, float)> &
+[[nodiscard]] Callable<luisa::float3(
+    Buffer<luisa::float4>, float)>
 sample_xyz3_lambdas_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cdfinv_buf, Float u) noexcept {
       constexpr float max_idx = static_cast<float>(xyz3_cdfinv_lut_count - 1u);
       const auto pos = clamp(u, 0.0f, 1.0f) * max_idx;
@@ -375,14 +368,13 @@ sample_xyz3_lambdas_callable() noexcept {
     }};
     result.set_name("cycles_sample_xyz3_lambdas");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float3(
-    Buffer<luisa::float4>, float)> &
+[[nodiscard]] Callable<luisa::float3(
+    Buffer<luisa::float4>, float)>
 xyz3_collapse_weight_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> collapse_buf,
                        Float lambda_nm) noexcept {
       constexpr float max_idx =
@@ -400,14 +392,13 @@ xyz3_collapse_weight_callable() noexcept {
     }};
     result.set_name("cycles_xyz3_collapse_weight");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float3(
-    luisa::float3, luisa::float3, luisa::float3, luisa::float3)> &
+[[nodiscard]] Callable<luisa::float3(
+    luisa::float3, luisa::float3, luisa::float3, luisa::float3)>
 xyz3_to_rgb_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](Float3 raw, Float3 xyz3_to_r, Float3 xyz3_to_g,
                        Float3 xyz3_to_b) noexcept {
       const Float3 rgb = make_float3(dot(xyz3_to_r, raw),
@@ -419,15 +410,14 @@ xyz3_to_rgb_callable() noexcept {
     }};
     result.set_name("cycles_xyz3_to_rgb");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<luisa::float3(
+[[nodiscard]] Callable<luisa::float3(
     Buffer<luisa::float4>, luisa::float3, luisa::float3,
-    luisa::float3, luisa::float3, luisa::float3)> &
+    luisa::float3, luisa::float3, luisa::float3)>
 xyz3_reflectance_to_rgb_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float3 reflectance,
                        Float3 lambdas_xyz, Float3 xyz3_to_r, Float3 xyz3_to_g,
                        Float3 xyz3_to_b) noexcept {
@@ -445,14 +435,13 @@ xyz3_reflectance_to_rgb_callable() noexcept {
     }};
     result.set_name("cycles_xyz3_reflectance_to_rgb");
     return result;
-  }();
-  return callable;
+  });
 }
 
-[[nodiscard]] const Callable<float(
-    Buffer<luisa::float4>, luisa::float3, luisa::float3)> &
+[[nodiscard]] Callable<float(
+    Buffer<luisa::float4>, luisa::float3, luisa::float3)>
 xyz3_luminance_callable() noexcept {
-  static auto callable = []() noexcept {
+  return platform::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float3 reflectance,
                        Float3 lambdas_xyz) noexcept {
       // Channel Y directly importance-samples y_bar(lambda) / I_Y, so
@@ -465,8 +454,7 @@ xyz3_luminance_callable() noexcept {
     }};
     result.set_name("cycles_xyz3_luminance");
     return result;
-  }();
-  return callable;
+  });
 }
 
 } // namespace

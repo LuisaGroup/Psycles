@@ -254,20 +254,20 @@ inline void mux_store(std::array<luisa::compute::Float2, N> &arr,
   }
 }
 
-[[nodiscard]] const luisa::compute::Callable<MnInv2x2(luisa::float4)> &
+[[nodiscard]] luisa::compute::Callable<MnInv2x2(luisa::float4)>
 invert_2x2_callable() noexcept;
 
-[[nodiscard]] const luisa::compute::Callable<luisa::float4(luisa::float4, luisa::float4)> &
+[[nodiscard]] luisa::compute::Callable<luisa::float4(luisa::float4, luisa::float4)>
 mul_2x2_callable() noexcept;
 
-[[nodiscard]] const luisa::compute::Callable<ConstraintVertexEval(
+[[nodiscard]] luisa::compute::Callable<ConstraintVertexEval(
     luisa::float3, luisa::float3, luisa::float3, luisa::float3, luisa::float3,
     luisa::float3, luisa::float3, luisa::float3, float, luisa::float3,
     luisa::float3, luisa::float3, luisa::float3, bool, bool, bool,
-    luisa::float3, luisa::float3)> &
+    luisa::float3, luisa::float3)>
 eval_mnee_constraint_vertex_callable() noexcept;
 
-[[nodiscard]] const luisa::compute::Callable<ConstraintVertexEval(SmsConstraintInput)> &
+[[nodiscard]] luisa::compute::Callable<ConstraintVertexEval(SmsConstraintInput)>
 eval_sms_constraint_vertex_callable() noexcept;
 
 void solve_block_tridiagonal(

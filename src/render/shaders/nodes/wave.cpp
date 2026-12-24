@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include <psycles/render/shaders/nodes/wave.h>
 
 #include <psycles/render/shaders/nodes/noise.h>
@@ -11,27 +12,24 @@ using DistortionNoiseCallable =
     luisa::compute::Callable<
         float(luisa::float3, float, float)>;
 
-[[nodiscard]] const DistortionNoiseCallable &
+[[nodiscard]] DistortionNoiseCallable
 distortion_noise_callable() noexcept {
-    static DistortionNoiseCallable callable{
-        [](Float3 point,
-           Float detail,
-           Float roughness) noexcept {
-            return shaders::noise::fbm(
-                point,
-                detail,
-                roughness,
-                2.0f,
-                true);
-        }};
-    return callable;
+    return platform::record_once([] {
+        return DistortionNoiseCallable{
+            [](Float3 point,
+               Float detail,
+               Float roughness) noexcept {
+                return shaders::noise::fbm(
+                    point,
+                    detail,
+                    roughness,
+                    2.0f,
+                    true);
+            }};
+    });
 }
 
 }// namespace
-
-void prepare_distortion_noise() noexcept {
-    static_cast<void>(distortion_noise_callable());
-}
 
 Float distortion_noise(
     Float3 point,

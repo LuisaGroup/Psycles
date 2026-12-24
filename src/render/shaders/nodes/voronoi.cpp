@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include <psycles/render/shaders/nodes/voronoi.h>
 
 #include <psycles/render/shaders/nodes/noise.h>
@@ -1746,19 +1747,20 @@ evaluate_runtime_dimension_filtered(
 }
 
 template<std::uint32_t DimensionCount, bool VoronoiExtraEnabled>
-[[nodiscard]] const RuntimeVoronoiCallable &
+[[nodiscard]] RuntimeVoronoiCallable
 runtime_callable() noexcept {
-    static RuntimeVoronoiCallable callable{
-        [](Float3 vector, Float w, Float scale, Float detail, Float roughness,
-           Float lacunarity, Float smoothness, Float exponent,
-           Float randomness, UInt feature, UInt metric,
-           Bool normalize) noexcept {
-            return evaluate_runtime_dimension<DimensionCount,
-                                              VoronoiExtraEnabled>(
-                vector, w, scale, detail, roughness, lacunarity, smoothness,
-                exponent, randomness, feature, metric, normalize);
-        }};
-    return callable;
+    return platform::record_once([] {
+        return RuntimeVoronoiCallable{
+            [](Float3 vector, Float w, Float scale, Float detail, Float roughness,
+               Float lacunarity, Float smoothness, Float exponent,
+               Float randomness, UInt feature, UInt metric,
+               Bool normalize) noexcept {
+                return evaluate_runtime_dimension<DimensionCount,
+                                                  VoronoiExtraEnabled>(
+                    vector, w, scale, detail, roughness, lacunarity, smoothness,
+                    exponent, randomness, feature, metric, normalize);
+            }};
+    });
 }
 
 [[nodiscard]] std::uint64_t
