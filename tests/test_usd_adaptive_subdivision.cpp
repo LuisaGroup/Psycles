@@ -1,4 +1,4 @@
-#include "../src/frontend_usd/adaptive_subdivision.h"
+#include "../src/bridge/usd/import/adaptive_subdivision.h"
 
 #ifdef PSYCLES_HAS_PTEX
 #include <Ptexture.h>

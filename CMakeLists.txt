@@ -256,6 +256,7 @@ if(PSYCLES_ENABLE_USD)
     find_package(pxr QUIET)
     add_library(psycles_frontend_usd
         ${PSYCLES_FRONTEND_USD_SOURCES})
+    add_library(Psycles::bridge_usd_import ALIAS psycles_frontend_usd)
     add_library(Psycles::frontend_usd ALIAS psycles_frontend_usd)
     if(WIN32)
         set_target_properties(
@@ -281,7 +282,7 @@ if(PSYCLES_ENABLE_USD)
     if(pxr_FOUND)
         if(TARGET hd)
             target_sources(psycles_frontend_usd PRIVATE
-                src/frontend_usd/hydra/hd_psycles_render_delegate.cpp)
+                src/bridge/usd/hydra/hd_psycles_render_delegate.cpp)
             target_link_libraries(psycles_frontend_usd PRIVATE hd)
         endif()
         target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)
@@ -298,9 +299,9 @@ if(PSYCLES_ENABLE_USD)
             foreach(_osd_cpu OpenSubdiv::osdCPU_static OpenSubdiv::osdCPU)
                 if(OpenSubdiv_FOUND AND TARGET ${_osd_cpu})
                     # Keep the SDK include path local, as it may provide its own OIIO.
-                    target_sources(psycles_frontend_usd PRIVATE src/frontend_usd/adaptive_subdivision.cpp)
+                    target_sources(psycles_frontend_usd PRIVATE src/bridge/usd/import/adaptive_subdivision.cpp)
                     target_link_libraries(psycles_frontend_usd PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
-                    set_property(SOURCE src/frontend_usd/adaptive_subdivision.cpp APPEND PROPERTY
+                    set_property(SOURCE src/bridge/usd/import/adaptive_subdivision.cpp APPEND PROPERTY
                         INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
                     target_compile_definitions(psycles_frontend_usd PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
                     set(_psycles_usd_has_bfr TRUE)
