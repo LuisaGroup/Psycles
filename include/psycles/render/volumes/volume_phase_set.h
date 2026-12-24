@@ -52,35 +52,24 @@ struct VolumePhaseSetSample {
 class VolumePhaseSet final {
 
   private:
+    // A Local would force an alloca in XIR even for a single constant slot.
+    // Decide the layout on the host, once per phase channel.
+    template<typename T>
+    struct Channel {
+        std::optional<luisa::compute::Local<T>> local;
+        luisa::vector<luisa::compute::Var<T>> registers;
+
+        void initialize(std::size_t capacity, Expr<T> first) noexcept;
+        [[nodiscard]] luisa::compute::Var<T> read(Expr<std::uint32_t> index) const noexcept;
+        void write(Expr<std::uint32_t> index, Expr<T> value) noexcept;
+    };
+
     std::size_t _capacity;
-    std::optional<luisa::compute::Local<luisa::uint>> _types;
-    std::optional<luisa::compute::Local<luisa::float4>> _parameters;
-    std::optional<luisa::compute::Local<luisa::float4>> _weights;
-    // Capacity <= 2 keeps every slot in SSA registers (never constructing a
-    // Local<T>, which would force an alloca/lmem allocation in XIR even when
-    // only constant/DirectJit indices are used). Capacity > 2 retains the
-    // dynamically indexed Local<T> arrays for arbitrary phase graphs.
-    luisa::vector<UInt> _ssa_types;
-    luisa::vector<Float4> _ssa_parameters;
-    luisa::vector<Float4> _ssa_weights;
+    Channel<luisa::uint> _types;
+    Channel<luisa::float4> _parameters;
+    Channel<luisa::float4> _weights;
     UInt _count;
     UInt _allocated;
-
-    [[nodiscard]] UInt _read_type(
-        Expr<std::uint32_t> index) const noexcept;
-    void _write_type(
-        Expr<std::uint32_t> index,
-        Expr<std::uint32_t> type) noexcept;
-    [[nodiscard]] Float4 _read_parameters(
-        Expr<std::uint32_t> index) const noexcept;
-    void _write_parameters(
-        Expr<std::uint32_t> index,
-        Expr<luisa::float4> parameters) noexcept;
-    [[nodiscard]] Float4 _read_weights(
-        Expr<std::uint32_t> index) const noexcept;
-    void _write_weights(
-        Expr<std::uint32_t> index,
-        Expr<luisa::float4> weights) noexcept;
 
     struct SampledComponent {
         Expr<std::uint32_t> index;

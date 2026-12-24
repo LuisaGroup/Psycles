@@ -76,19 +76,18 @@ bool check_poles(Device &device, Stream &stream) {
     return true;
 }
 
-}// namespace
-
-int main(int argc, char **argv) {
-    const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
-    Context context{argv[0]};
-    auto device = context.create_device(backend);
-    auto stream = device.create_stream();
-    Kernel1D check = [](BufferFloat4 out, UInt row, UInt count, Float u) noexcept {
-        VolumePhaseSet phases{3u};
+bool check_layout(Device &device, Stream &stream, std::string_view backend,
+                  unsigned capacity) {
+    Kernel1D check = [capacity](BufferFloat4 out, UInt row, UInt count, Float u) noexcept {
+        VolumePhaseSet phases{capacity};
         $if(count >= 1u) { phases.add(phase::henyey_greenstein(0.0f), make_float3(1.0f)); };
         $if(count >= 2u) { phases.add(phase::rayleigh(), make_float3(3.0f)); };
         $if(count >= 3u) { phases.add(phase::henyey_greenstein(0.5f), make_float3(4.0f)); };
 
+        // An additional phase must not overwrite the last full slot.
+        $if(count == capacity) {
+            phases.add(phase::henyey_greenstein(-0.75f), make_float3(16.0f));
+        };
         const auto axis = make_float3(0.0f, 0.0f, 1.0f);
         const auto sample = phases.sample(axis, make_float2(u, 0.25f));
         const auto eval = phases.evaluate(axis, sample.direction);
@@ -102,12 +101,15 @@ int main(int argc, char **argv) {
     std::array<luisa::float4, 2u * cases.size()> results{};
     auto output = device.create_buffer<luisa::float4>(results.size());
     for (unsigned i = 0; i < cases.size(); ++i) {
-        stream << shader(output, i, cases[i].count, cases[i].random).dispatch(1u);
+        if (cases[i].count <= capacity) {
+            stream << shader(output, i, cases[i].count, cases[i].random).dispatch(1u);
+        }
     }
     stream << output.copy_to(luisa::span{results}) << synchronize();
 
     for (unsigned i = 0; i < cases.size(); ++i) {
         const auto &c = cases[i];
+        if (c.count > capacity) { continue; }
         const auto pdf = results[2u * i];
         const auto state = results[2u * i + 1u];
         const float valid = c.count == 0u ? 0.0f : 1.0f;
@@ -118,11 +120,27 @@ int main(int argc, char **argv) {
             !close_enough(pdf.x, c.expected_pdf) ||
             !close_enough(pdf.y, c.expected_pdf) ||
             !close_enough(pdf.z, c.expected_pdf)) {
-            std::cerr << "Volume phase MIS failed on " << backend << " for case " << i
+            std::cerr << "Volume phase MIS failed on " << backend << " at capacity "
+                      << capacity << " for case " << i
                       << " (selected " << pdf.w << ", sampled PDF " << pdf.x
                       << ", evaluated PDF " << pdf.y << ", expected " << c.expected_pdf << ")\n";
-            return EXIT_FAILURE;
+            return false;
         }
+    }
+    return true;
+}
+
+}// namespace
+
+int main(int argc, char **argv) {
+    const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
+    Context context{argv[0]};
+    auto device = context.create_device(backend);
+    auto stream = device.create_stream();
+    // Exercise the one-slot fast path, two-slot SSA and indexed storage
+    // with the same analytic mixture PDFs and conditional samples.
+    for (const unsigned capacity : {1u, 2u, 3u}) {
+        if (!check_layout(device, stream, backend, capacity)) { return EXIT_FAILURE; }
     }
     return check_poles(device, stream) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
