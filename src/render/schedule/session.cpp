@@ -1,8 +1,8 @@
 #include <psycles/platform/device_execution.h>
 #include "../transport/sppm/pass.h"
 #include "session.h"
-#include "../film/layout.h"
-#include "../film/optional_light_passes.h"
+#include "../sensors/film/layout.h"
+#include "../sensors/film/optional_light_passes.h"
 #include "host_profiler_hook.h"
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../world/geometry/curve_ribbon_audit.h"

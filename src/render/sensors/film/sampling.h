@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "../lights/nee_ris_tile_table.h"
+#include "../../lights/nee_ris_tile_table.h"
 #include <psycles/scene/render.h>
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/volumes/volume_guiding.h>

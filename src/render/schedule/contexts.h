@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../film/light_pass.h"
+#include "../sensors/film/light_pass.h"
 #include "stage_plan.h"
 #include "memory/ooc/instance_partition_cache.h"
 

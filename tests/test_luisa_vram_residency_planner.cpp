@@ -11,8 +11,8 @@
 #include <psycles/render/schedule/renderer.h>
 
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
-#include "../src/render/film/optional_light_passes.h"
-#include "../src/render/film/film_sampling.h"
+#include "../src/render/sensors/film/optional_light_passes.h"
+#include "../src/render/sensors/film/sampling.h"
 #include "../src/render/schedule/memory/vt/cache_mipmap.h"
 #include "../src/render/schedule/tiled_frame_session.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"

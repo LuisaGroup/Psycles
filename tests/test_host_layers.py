@@ -28,7 +28,7 @@ HOST = {
 DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
-    "film", "integrators", "lenses", "lights", "samplers",
+    "integrators", "lenses", "lights", "samplers",
     "schedule", "sensors", "shaders", "spectra", "surfaces", "transport",
     "volumes", "world",
 }
@@ -144,7 +144,7 @@ class ModuleBoundaries(unittest.TestCase):
 
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
-            for moved in ["sampling", "render/math", "render/passes"]:
+            for moved in ["sampling", "render/math", "render/passes", "render/film"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):
@@ -249,8 +249,8 @@ class ModuleBoundaries(unittest.TestCase):
         executor = render / "schedule/executor.h"
         compiled = render / "world/compiled_scene.h"
         for name in ("world/scene_data.h", "shaders/context/program_data.h",
-                     "world/geometry/resources.h", "film/pass_accessor.cpp",
-                     "film/layout.cpp", "schedule/kernel_signature.h"):
+                     "world/geometry/resources.h", "sensors/film/pass_accessor.cpp",
+                     "sensors/film/layout.cpp", "schedule/kernel_signature.h"):
             closure = dependencies(render / name)
             prohibited = {session, executor, compiled}
             if render / name != scene:

@@ -2,7 +2,7 @@
 
 #include "executor.h"
 #include "kernel_signature.h"
-#include "../film/pass_accessor.h"
+#include "../sensors/film/pass_accessor.h"
 #include "../volumes/volume_guiding_filter.h"
 #include "../world/scene_data.h"
 

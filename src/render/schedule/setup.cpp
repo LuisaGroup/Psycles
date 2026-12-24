@@ -1,4 +1,4 @@
-#include "../film/light_pass.h"
+#include "../sensors/film/light_pass.h"
 #include <psycles/render/transport/dimensions.h>
 #include "builder.h"
 #include "../shaders/context/emission.h"

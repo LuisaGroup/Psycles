@@ -1,10 +1,10 @@
-#include "../film/light_pass.h"
+#include "../sensors/film/light_pass.h"
 #include "executor.h"
 
 #include "builder.h"
 #include "queues/caustics_queue.h"
 #include "queues/direct_light_queue.h"
-#include "../film/film.h"
+#include "../sensors/film/film.h"
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"
 #include "transitions.h"

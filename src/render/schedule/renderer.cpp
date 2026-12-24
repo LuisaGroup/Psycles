@@ -4,7 +4,7 @@
 
 #include <luisa/core/logging.h>
 #include "../world/compiled_scene.h"
-#include "../film/layout.h"
+#include "../sensors/film/layout.h"
 #include "tiled_frame_session.h"
 
 namespace psycles::luisa_backend {

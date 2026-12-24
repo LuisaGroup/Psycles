@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "../../../film/film_grid.h"
+#include "../../../sensors/film/grid.h"
 #include "budget.h"
 #include "../vram_residency_planner.h"
 #include <optional>

@@ -1,5 +1,5 @@
 #include <psycles/render/sensors/sensor.h>
-#include <psycles/render/film/raster.h>
+#include <psycles/render/sensors/film/raster.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/samplers/sampler.h>
 #include <psycles/render/sensors/dimensions.h>

@@ -4,7 +4,7 @@
 #include "bindings.h"
 #include "geometry/resources.h"
 #include "volume_metadata.h"
-#include "../film/film_grid.h"
+#include "../sensors/film/grid.h"
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../shaders/context/program_data.h"

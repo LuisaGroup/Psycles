@@ -1,6 +1,6 @@
 #include "camera.h"
 
-#include <psycles/render/film/raster.h>
+#include <psycles/render/sensors/film/raster.h>
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <stdexcept>

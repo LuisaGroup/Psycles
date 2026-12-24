@@ -12,7 +12,7 @@
 #include "../surface/shader_scatter.h"
 #include "task.h"
 #include "trace.h"
-#include "../../film/film_accumulator.h"
+#include "../../sensors/film/accumulator.h"
 #include "../scene_traversal.h"
 #include "../../schedule/queues/surface_buckets.h"
 #include "../../schedule/queues/surface_queue.h"

@@ -1,5 +1,5 @@
 #include <psycles/render/sensors/viewplane.h>
-#include <psycles/render/film/raster.h>
+#include <psycles/render/sensors/film/raster.h>
 #include <psycles/render/lenses/aperture.h>
 #include <psycles/render/lenses/ray.h>
 #include <psycles/render/sensors/filter_sampling.h>

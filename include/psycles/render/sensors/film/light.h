@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/film/film_light.h> through the Psycles::luisa target."
+#error "Include <psycles/render/sensors/film/light.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>

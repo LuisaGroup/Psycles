@@ -1,4 +1,4 @@
-#include <psycles/render/film/film_light.h>
+#include <psycles/render/sensors/film/light.h>
 
 #include <array>
 #include <cmath>

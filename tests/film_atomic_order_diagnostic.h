@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/render/film/film.h"
+#include "../src/render/sensors/film/film.h"
 #include "../src/render/schedule/scheduler_tiling.h"
 
 #include <luisa/dsl/syntax.h>

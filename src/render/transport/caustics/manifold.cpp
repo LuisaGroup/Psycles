@@ -3,7 +3,7 @@
 #include "solver.h"
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/builder.h"
-#include "../../film/film_accumulator.h"
+#include "../../sensors/film/accumulator.h"
 #include "../../shaders/context/light.h"
 #include "../../schedule/memory/vt/cache.h"
 

@@ -1,6 +1,6 @@
 #include "lighting.h"
 
-#include <psycles/render/film/film_light.h>
+#include <psycles/render/sensors/film/light.h>
 
 namespace psycles::luisa_backend::detail {
 

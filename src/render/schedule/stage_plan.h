@@ -2,7 +2,7 @@
 
 #include "../transport/caustics/plugin.h"
 
-#include "../film/light_pass.h"
+#include "../sensors/film/light_pass.h"
 #include "../volumes/majorant_resources.h"
 #include <psycles/platform/device_execution.h>
 #include "../transport/direct/task.h"

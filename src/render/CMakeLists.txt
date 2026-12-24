@@ -1,4 +1,3 @@
-add_subdirectory(film)
 add_subdirectory(integrators)
 add_subdirectory(lenses)
 add_subdirectory(lights)

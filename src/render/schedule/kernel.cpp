@@ -11,9 +11,9 @@
 #include "scheduler_tiling.h"
 #include <psycles/core/fast_div.h>
 #include "session.h"
-#include "../film/light_pass.h"
-#include "../film/layout.h"
-#include "../film/optional_light_passes.h"
+#include "../sensors/film/light_pass.h"
+#include "../sensors/film/layout.h"
+#include "../sensors/film/optional_light_passes.h"
 #include "memory/vt/clear_dispatch.h"
 #include "../world/volume_majorant.h"
 #include "memory/ooc/accel_cache.h"

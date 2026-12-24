@@ -1,8 +1,8 @@
 #include "cycles_film_routing_test_support.h"
 #include "film_atomic_order_diagnostic.h"
-#include "../src/render/film/optional_light_passes.h"
-#include "../src/render/film/pass_accessor.h"
-#include "../src/render/film/light_pass.h"
+#include "../src/render/sensors/film/optional_light_passes.h"
+#include "../src/render/sensors/film/pass_accessor.h"
+#include "../src/render/sensors/film/light_pass.h"
 
 #include <psycles/render/volumes/volume_guiding.h>
 

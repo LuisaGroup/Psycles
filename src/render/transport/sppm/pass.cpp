@@ -3,7 +3,7 @@
 
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
-#include "../../film/film_accumulator.h"
+#include "../../sensors/film/accumulator.h"
 #include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/shaders/nodes/noise.h>

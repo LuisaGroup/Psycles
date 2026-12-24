@@ -1,7 +1,7 @@
 #include "pass_accessor.h"
 #include "light_pass.h"
 #include "optional_light_passes.h"
-#include "../../platform/dsl.h"
+#include "../../../platform/dsl.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>

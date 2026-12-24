@@ -49,7 +49,7 @@ directory shared by both trees unless the public column says otherwise.
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Wavelength representation and random addressing respectively |
-| `film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
+| `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
 
 ## Naming and compatibility
 

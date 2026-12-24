@@ -1,6 +1,6 @@
 #include "builder.h"
 #include <psycles/platform/fast_div.h>
-#include "../film/film.h"
+#include "../sensors/film/film.h"
 #include "memory/ooc/instance_partition_cache.h"
 
 #include <psycles/platform/device_execution.h>

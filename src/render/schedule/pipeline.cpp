@@ -11,7 +11,7 @@
 #include "../transport/surface/shader_scatter.h"
 #include "../transport/direct/task.h"
 #include "../transport/direct/trace.h"
-#include "../film/film_accumulator.h"
+#include "../sensors/film/accumulator.h"
 #include "../transport/scene_traversal.h"
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"

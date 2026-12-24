@@ -1,4 +1,4 @@
-#include "../film/light_pass.h"
+#include "../sensors/film/light_pass.h"
 #include "../lights/light_visibility.h"
 #include "../lights/light_links.h"
 #include "../schedule/builder.h"

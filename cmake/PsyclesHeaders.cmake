@@ -112,8 +112,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/frame.h
         include/psycles/platform/native_vector_math.h
         include/psycles/platform/transform.h
-        include/psycles/render/film/film_light.h
-        include/psycles/render/film/raster.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
@@ -134,6 +132,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/samplers/tabulated_sobol.h
         include/psycles/render/schedule/engine_config.h
         include/psycles/render/schedule/renderer.h
+        include/psycles/render/sensors/film/light.h
+        include/psycles/render/sensors/film/raster.h
         include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/sensors/sensor.h
         include/psycles/render/shaders/closures/closure.h

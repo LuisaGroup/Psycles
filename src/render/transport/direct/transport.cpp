@@ -3,7 +3,7 @@
 #include "../../shaders/context/shader_identity.h"
 #include "task.h"
 #include "trace.h"
-#include "../../film/film_accumulator.h"
+#include "../../sensors/film/accumulator.h"
 #include "../../schedule/memory/vt/cache.h"
 #include "../../schedule/transitions.h"
 #include "../volume/shadow.h"

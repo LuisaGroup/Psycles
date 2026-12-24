@@ -6,8 +6,8 @@
 #include "direct_light_queue.h"
 
 #include "../wavefront_policy.h"
-#include "../../film/film.h"
-#include "../../film/film_accumulator.h"
+#include "../../sensors/film/film.h"
+#include "../../sensors/film/accumulator.h"
 #include "shadow_storage.h"
 #include "shadow_spatial_sort.h"
 #include "surface_buckets.h"

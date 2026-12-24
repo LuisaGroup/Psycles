@@ -103,7 +103,7 @@ through the scene or compiler targets. The two configurations in
 | Shader implementations | `render/shaders` owns contexts, nodes, closure construction and OSL services |
 | Scene preparation | `render/world` owns bindings, geometry, acceleration, compiled data and deltas |
 | Resources and dispatch | `render/schedule` owns kernels, sessions, queues, Coro and memory including OOC and VT |
-| Film | `render/film` owns layout, sample counts, accumulation, readback and pass access |
+| Film | `render/sensors/film` owns layout, sample counts, accumulation, readback and pass access |
 | Camera | `render/sensors` handles raster and reverse PDF, `render/lenses` maps pupil and projection |
 | Estimators | `render/integrators` selects plugins and estimator phases |
 | Transport | `render/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "light_pass.h"
-#include "../schedule/builder.h"
+#include "../../schedule/builder.h"
 
 namespace psycles::luisa_backend::detail {
 

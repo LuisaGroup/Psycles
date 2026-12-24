@@ -15,7 +15,7 @@ bridge/{blender/import,cycles,usd/import,pbrt,sms,capi}
   -> render/world with schedule/memory
   -> compiler/{lowering,svm/device,direct,osl/device} and render/shaders
   -> render/{integrators,transport,sensors,lenses,spectra,samplers}
-  -> render/schedule and render/film
+  -> render/schedule and render/sensors/film
   -> io, bridge/{blender/plugin,usd/hydra,capi} or CLI
 ```
 
@@ -71,5 +71,5 @@ libraries build independently of Blender, USD and LuisaCompute.
 - **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/render/schedule/pipeline.cpp`, `src/render/schedule/executor.cpp`):**
   - The same DSL path program records both **`megakernel`** (`is_coro == false`, unsplit loop with local register `LocalRegisterFilmAccumulator`) and **`wavefront-staged`** (`is_coro == true`, `$suspend` coroutine boundaries, `AtomicBufferFilmAccumulator`, and detached shadow/caustics queues).
   - `RenderSettings::window` defines region/border rendering, while GPU watchdog row splitting, `wavefront_frame_capacity` throttling, and cache-shared `SurfaceSortShaderCache` surface sorting are owned internally by the schedulers. Guiding milestones belong to the `IntegratorInstance`.
-- **Pass Routing & Output (`src/render/film/`, `src/io/`):**
+- **Pass Routing & Output (`src/render/sensors/film/`, `src/io/`):**
   - Supports Combined, Normal, Albedo, Diffuse/Glossy/Transmission direct/indirect, Emission, Background, Volume Direct/Indirect, and diagnostic 344-AOV `PsyTraceNNN` capture, writing 32-bit float multilayer OpenEXR (`ViewLayer.<pass>.<component>`) alongside diagnostic PFM outputs.
