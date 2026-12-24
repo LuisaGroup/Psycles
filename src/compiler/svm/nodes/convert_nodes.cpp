@@ -6,7 +6,7 @@
 #include "../compiler_internal.h"
 #include "../../graph/constant_fold.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <optional>
 #include <type_traits>

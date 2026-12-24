@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/bridge/pbrt/scene_loader.h>
 
 namespace psycles::frontend_pbrt::detail {
 

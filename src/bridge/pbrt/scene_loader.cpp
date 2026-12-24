@@ -3,7 +3,7 @@
 #include "lens.h"
 #include "detector.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <limits>
 

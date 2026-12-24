@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_svm_attribute_request.h>
+#include <psycles/compiler/svm/attribute_request.h>
 
 #include <algorithm>
 #include <ranges>

@@ -1,4 +1,4 @@
-#include <psycles/adapter/cycles_shader_frontend.h>
+#include <psycles/bridge/cycles/shader_frontend.h>
 
 #include <utility>
 

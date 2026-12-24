@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/contract/scene.h>
-#include <psycles/frontend_usd/usd_space.h>
+#include <psycles/scene/scene.h>
+#include <psycles/bridge/usd/import/space.h>
 
 #include <cmath>
 #include <optional>

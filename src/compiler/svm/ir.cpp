@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_svm_ir.h>
+#include <psycles/compiler/svm/ir.h>
 
 #include <algorithm>
 

@@ -4,7 +4,7 @@
 
 #include "compiler_internal.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <array>
@@ -301,7 +301,7 @@ template<typename T>
 #define SHADER_NODE_TYPE_DERIVATIVE(name) \
   case name:                               \
     return name##_DERIVATIVE;
-#include <psycles/compiler/cycles_svm_node_types_template.h>
+#include <psycles/compiler/svm/node_types_template.h>
     default:
       return type;
   }

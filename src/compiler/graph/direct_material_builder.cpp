@@ -1,6 +1,6 @@
-#include <psycles/compiler/direct_material_builder.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <utility>

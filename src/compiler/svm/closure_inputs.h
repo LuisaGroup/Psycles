@@ -2,7 +2,7 @@
 #pragma once
 
 #include "../graph/graph.h"
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <span>

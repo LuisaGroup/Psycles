@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 // Camera projection equations follow Blender Cycles 5.2.1.
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/cycles_transform.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/transform.h>
 
 #include <algorithm>
 #include <cmath>

@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/capi/psycles_capi.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/bridge/capi/api.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include <atomic>

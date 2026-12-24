@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_hash.h>
+#include <psycles/compiler/graph/hash.h>
 
 #include <algorithm>
 #include <bit>

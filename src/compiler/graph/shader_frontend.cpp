@@ -1,9 +1,9 @@
-#include <psycles/compiler/shader_frontend.h>
+#include <psycles/compiler/graph/shader_frontend.h>
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
 
 #include <algorithm>
 #include <utility>

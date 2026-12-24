@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 namespace psycles::adapter::detail {
 

@@ -4,12 +4,12 @@
 #include "openvdb_dense_reader.h"
 #include "basis_curves.h"
 
-#include <psycles/frontend_usd/usd_scene_loader.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/compiler/usd_material_frontend.h>
-#include <psycles/contract/shader_graph.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/scene/shader_graph.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>

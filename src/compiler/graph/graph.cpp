@@ -9,7 +9,7 @@
 #include "../svm/closure_inputs.h"
 #include "../svm/nodes/mapping_nodes.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <array>

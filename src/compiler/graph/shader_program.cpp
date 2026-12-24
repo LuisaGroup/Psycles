@@ -1,4 +1,4 @@
-#include <psycles/compiler/shader_program.h>
+#include <psycles/compiler/graph/shader_program.h>
 
 namespace psycles::compiler {
 

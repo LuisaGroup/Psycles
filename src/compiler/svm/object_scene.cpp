@@ -1,7 +1,7 @@
-#include <psycles/compiler/cycles_svm_object_scene.h>
+#include <psycles/compiler/svm/object_scene.h>
 
-#include <psycles/compiler/cycles_hash.h>
-#include <psycles/compiler/cycles_transform.h>
+#include <psycles/compiler/graph/hash.h>
+#include <psycles/compiler/graph/transform.h>
 
 #include <algorithm>
 #include <cstdint>

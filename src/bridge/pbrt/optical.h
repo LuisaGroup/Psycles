@@ -3,8 +3,8 @@
 
 #include "import.h"
 #include "optical_data.h"
-#include <psycles/contract/optical_table.h>
-#include <psycles/contract/beam_diffusion.h>
+#include <psycles/scene/optical_table.h>
+#include <psycles/scene/beam_diffusion.h>
 
 #include <fstream>
 #include <sstream>

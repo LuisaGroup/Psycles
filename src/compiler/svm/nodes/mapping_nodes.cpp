@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "mapping_nodes.h"
-#include <psycles/compiler/ocio_node.h>
+#include <psycles/compiler/graph/ocio_node.h>
 
 #include "../compiler_internal.h"
 #include "../../graph/constant_fold.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <psycles/io/linear_light.h>
 #include <psycles/io/illuminant_lut.h>

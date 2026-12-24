@@ -1,7 +1,7 @@
 #include "textures.h"
 #include "measured.h"
 #include "optical.h"
-#include <psycles/contract/measured_brdf.h>
+#include <psycles/scene/measured_brdf.h>
 
 namespace psycles::frontend_pbrt::detail {
 namespace {

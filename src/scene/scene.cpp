@@ -1,5 +1,5 @@
-#include <psycles/contract/scene.h>
-#include <psycles/contract/compound_lens.h>
+#include <psycles/scene/scene.h>
+#include <psycles/scene/compound_lens.h>
 
 #include <algorithm>
 #include <cmath>

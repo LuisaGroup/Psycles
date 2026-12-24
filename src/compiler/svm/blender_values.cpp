@@ -1,7 +1,7 @@
 #include "blender_values.h"
 #include "../graph/constant_fold.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 namespace psycles::compiler::cycles_svm {
 

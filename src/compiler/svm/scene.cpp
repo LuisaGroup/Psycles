@@ -1,7 +1,7 @@
-#include <psycles/compiler/cycles_svm_scene.h>
+#include <psycles/compiler/svm/scene.h>
 
-#include <psycles/compiler/cycles_emission_sampling.h>
-#include <psycles/compiler/cycles_hash.h>
+#include <psycles/compiler/graph/emission_sampling.h>
+#include <psycles/compiler/graph/hash.h>
 
 #include <algorithm>
 #include <bit>

@@ -1,10 +1,10 @@
-#include <psycles/frontend_usd/usd_scene_loader.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
 
 #include "basis_curves.h"
 #include "camera_optics.h"
 
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
 #include <psycles/io/image.h>
 
 #include <algorithm>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "reader.h"
-#include <psycles/frontend_sms/sms_scene_loader.h>
+#include <psycles/bridge/sms/scene_loader.h>
 
 #include <cmath>
 #include <functional>

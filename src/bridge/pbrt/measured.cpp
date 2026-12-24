@@ -1,6 +1,6 @@
 #include "measured.h"
 
-#include <psycles/contract/measured_brdf.h>
+#include <psycles/scene/measured_brdf.h>
 
 #include <algorithm>
 #include <array>

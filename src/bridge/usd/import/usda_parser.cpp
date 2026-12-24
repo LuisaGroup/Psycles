@@ -1,4 +1,4 @@
-#include <psycles/frontend_usd/usda_parser.h>
+#include <psycles/bridge/usd/import/usda_parser.h>
 
 #include <cctype>
 #include <charconv>

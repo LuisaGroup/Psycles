@@ -1,11 +1,11 @@
-#include <psycles/frontend_usd/hd_psycles_render_delegate.h>
+#include <psycles/bridge/usd/hydra/render_delegate.h>
 
 #if defined(PSYCLES_HAS_OPENUSD)
 
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/compiler/usd_material_frontend.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include <pxr/base/gf/matrix4d.h>

@@ -1,9 +1,9 @@
 #pragma once
 
-#include <psycles/blender_bridge/psycles_blender_capi.h>
+#include <psycles/bridge/blender/plugin/api.h>
 
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/contract/render.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/scene/render.h>
 #include <psycles/luisa/path_tracer.h>
 
 #include <atomic>

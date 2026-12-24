@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_nishita.h>
+#include <psycles/compiler/graph/nishita.h>
 
 #include "sky_nishita.h"
 

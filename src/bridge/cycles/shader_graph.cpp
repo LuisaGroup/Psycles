@@ -1,4 +1,4 @@
-#include <psycles/adapter/cycles_shader_graph.h>
+#include <psycles/bridge/cycles/shader_graph.h>
 
 #include <set>
 #include <utility>

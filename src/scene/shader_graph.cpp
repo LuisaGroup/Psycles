@@ -1,4 +1,4 @@
-#include <psycles/contract/shader_graph.h>
+#include <psycles/scene/shader_graph.h>
 
 #include <algorithm>
 #include <bit>

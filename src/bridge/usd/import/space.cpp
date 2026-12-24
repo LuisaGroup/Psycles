@@ -1,4 +1,4 @@
-#include <psycles/frontend_usd/usd_space.h>
+#include <psycles/bridge/usd/import/space.h>
 
 #include <algorithm>
 #include <cmath>

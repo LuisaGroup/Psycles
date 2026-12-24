@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include <algorithm>
 #include <bit>

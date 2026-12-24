@@ -6,8 +6,8 @@
 
 #include "../compiler_internal.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_transform.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/transform.h>
 
 #include <optional>
 #include <variant>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/contract/scene.h>
-#include <psycles/frontend_sms/sms_scene_loader.h>
+#include <psycles/scene/scene.h>
+#include <psycles/bridge/sms/scene_loader.h>
 #include <span>
 
 namespace psycles::frontend_sms::detail {

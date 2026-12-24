@@ -8,9 +8,9 @@
 #include "../compiler_internal.h"
 #include "../../graph/constant_fold.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_hair.h>
-#include <psycles/compiler/scattering_options.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/hair.h>
+#include <psycles/compiler/graph/scattering_options.h>
 
 #include <algorithm>
 #include <cmath>

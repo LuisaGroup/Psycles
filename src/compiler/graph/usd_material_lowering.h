@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <array>

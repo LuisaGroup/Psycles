@@ -5,8 +5,8 @@
 #include "volume_nodes.h"
 #include "../compiler_internal.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_volume_emission.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/volume_emission.h>
 
 #include <optional>
 #include <string>

@@ -7,8 +7,8 @@
 #include "../compiler_internal.h"
 #include "mapping_nodes.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_nishita.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/nishita.h>
 
 #include <sky_hosek.h>
 

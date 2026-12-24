@@ -4,11 +4,11 @@
 
 #pragma once
 
-#include <psycles/compiler/cycles_svm_attribute_request.h>
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/svm/attribute_request.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/scene.h>
 
 #include <cstdint>
 #include <map>

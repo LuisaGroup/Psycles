@@ -28,7 +28,7 @@
 #include "nodes/vector_nodes.h"
 #include "nodes/volume_nodes.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <cmath>
