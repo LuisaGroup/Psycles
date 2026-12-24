@@ -1,6 +1,9 @@
 #include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
-#include "mlt_sampler_dsl.h"
+#include "mlt/batch.h"
+#include "mlt/sampler.h"
+
+#include <psycles/platform/device_execution.h>
 
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
@@ -51,21 +54,6 @@ struct MmltChainStateGpu {
   luisa::uint pad0{};
 };
 
-[[nodiscard]] std::uint32_t resolve_mmlt_chains(std::uint32_t requested,
-                                                bool is_cpu,
-                                                std::uint32_t pixel_count,
-                                                std::uint32_t samples) noexcept {
-  const std::uint64_t total_mut =
-      static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(std::max(samples, 1u));
-  if (requested > 0u) {
-    return static_cast<std::uint32_t>(std::min<std::uint64_t>(requested, std::max<std::uint64_t>(total_mut, 1u)));
-  }
-  const std::uint32_t cap = is_cpu ? 256u : 32768u;
-  return static_cast<std::uint32_t>(std::min<std::uint64_t>(
-      std::max(pixel_count, 1u),
-      std::min<std::uint64_t>(cap, std::max<std::uint64_t>(total_mut, 1u))));
-}
-
 } // namespace
 } // namespace psycles::luisa_backend::detail
 
@@ -95,22 +83,14 @@ public:
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool) override {
-    const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, 10u);
+    const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
+    const auto batch = mlt::Batch::for_render(_int_cfg, is_cpu, std::max(dispatch.pixel_count, 1u),
+                                              dispatch.samples, dispatch.parameters.max_bounces);
+    const auto [pixel_count, n_boot, boot_tile, num_chains, max_depth] = batch;
+    const auto n_mut_per_chain = batch.mutations_per_chain(dispatch.samples);
+    const auto max_lanes = batch.lanes();
     const std::uint32_t num_depths = max_depth + 1u;
     const std::uint32_t max_verts = std::min(max_depth + 2u, kMaxSubpathVerts);
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
-    const std::uint32_t n_boot = std::max(1u, _int_cfg.mlt_bootstrap_samples);
-    const std::uint32_t boot_tile = std::min(n_boot, is_cpu ? 4096u : 65536u);
-    const std::uint32_t num_chains = resolve_mmlt_chains(
-        _int_cfg.mlt_num_chains, is_cpu, pixel_count, dispatch.samples);
-    const std::uint64_t target_mutations =
-        static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(dispatch.samples);
-    const std::uint32_t n_mut_per_chain = static_cast<std::uint32_t>(
-        std::max<std::uint64_t>(1u, (target_mutations + num_chains - 1u) / num_chains));
-    const std::uint64_t actual_mutations =
-        static_cast<std::uint64_t>(num_chains) * static_cast<std::uint64_t>(n_mut_per_chain);
-    const std::uint32_t max_lanes = std::max(boot_tile, num_chains);
     const std::uint32_t boot_shadow_cap = max_lanes * 2u;
 
     ensure_buffers(pixel_count, n_boot, num_depths, num_chains, max_lanes, max_verts, boot_shadow_cap);
@@ -256,7 +236,7 @@ public:
     stream << (*_finish_init_k)(_chain_states, _prop_L, num_chains).dispatch(num_chains);
 
     // 3. Metropolis mutations
-    for (std::uint32_t m = 0u; m < n_mut_per_chain; ++m) {
+    for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
       _tracer.clear_f32(stream, _prop_L, num_chains * 3u);
       _tracer.clear_u32(stream, _counters, 4u);
       stream << (*_init_cam_k)(_pss_buffer, _chain_states, _chain_seeds, _chain_depths,
@@ -285,11 +265,8 @@ public:
       }
     }
 
-    const float splat_scale = static_cast<float>(
-        (static_cast<double>(pixel_count) / static_cast<double>(actual_mutations)) *
-        static_cast<double>(dispatch.samples));
     _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
-                           pixel_count, dispatch.samples, splat_scale, true);
+                           pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
   }
 
 private:

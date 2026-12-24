@@ -1,6 +1,6 @@
 #include "veach_mlt_bootstrap.h"
 #include "veach_mlt_mutations.h"
-#include "mlt_sampler_dsl.h"
+#include "mlt/sampler.h"
 
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
