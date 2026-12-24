@@ -293,6 +293,7 @@ namespace transport {
 
 using Output = psycles::io::MemoryOutputSink;
 using Scheduler = b::LuisaPathScheduler;
+enum class TestMode { path_only, delayed, online, visualization };
 
 constexpr c::PixelWindow full{0u, 0u, 31u, 23u};
 constexpr std::array crops{c::PixelWindow{2u, 1u, 13u, 19u},
@@ -313,7 +314,7 @@ constexpr std::array passes{Pass{c::PassKind::combined, "Combined", 4u},
                             Pass{c::PassKind::sample_count, "SampleCount", 1u}};
 
 bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
-          unsigned seed, c::PixelWindow window, Output &output) {
+          unsigned seed, c::PixelWindow window, Output &output, TestMode mode) {
   std::cout << "NRC transport scheduler=" << b::luisa_path_scheduler_name(scheduler)
             << " seed=" << seed << " window=(" << window.x << ',' << window.y
             << ") " << window.width << 'x' << window.height << " spp=" << spp
@@ -332,7 +333,17 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
                              .filter_width = 1.0f};
   auto &integrator = settings.integrator;
   integrator.integrator_config.kind = c::IntegratorKind::nrc;
-  integrator.integrator_config.nrc_mode = 0x102u; // Profile uncached transport without training.
+  auto &config = integrator.integrator_config;
+  config.nrc_mode = 0x102u; // Profile uncached transport without training.
+  if (mode != TestMode::path_only) {
+    // The delayed case has no published model. It exercises the complete
+    // query buffer and resolve pipeline with the uncached estimator.
+    config.nrc_mode = mode == TestMode::visualization ? 0x301u : 0x300u;
+    config.nrc_train_batch_size = 128u;
+    config.nrc_train_steps_per_pass = mode == TestMode::delayed ? 0u : 2u;
+    config.nrc_warmup_steps = mode == TestMode::delayed ? 0u : 4u;
+    config.nrc_hash_table_log2 = 10u;
+  }
   integrator.caustics_method = c::CausticsMethod::none;
   integrator.max_bounces = 6u;
   integrator.diffuse_bounces = 6u;
@@ -387,7 +398,7 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
 }
 
 bool compare(const Output &reference, const Output &candidate, c::PixelWindow window,
-             const char *comparison) {
+             const char *comparison, bool learning = false) {
   constexpr float abs_tol = 1.0e-5f;
   constexpr float rel_tol = 2.0e-5f;
   for (const auto &pass : passes) {
@@ -404,7 +415,14 @@ bool compare(const Output &reference, const Output &candidate, c::PixelWindow wi
           const float scale = std::max(std::abs(a[i]), std::abs(b[i]));
           max_abs = std::max(max_abs, delta);
           if (scale > 0.0f) { max_rel = std::max(max_rel, delta / scale); }
-          if (delta > abs_tol + rel_tol * scale && ++bad == 1u) {
+          // Independently trained models use unordered gradient reductions
+          // and different training rays per crop. Compare their RGB in the
+          // diagnostic dump, not as deterministic samples. All other channels
+          // must still agree, including alpha and sample count.
+          if (learning && pass.kind == c::PassKind::combined && ch < 3u) { continue; }
+          const bool exact = pass.kind == c::PassKind::sample_count ||
+                             (pass.kind == c::PassKind::combined && ch == 3u);
+          if (delta > (exact ? 0.0f : abs_tol + rel_tol * scale) && ++bad == 1u) {
             std::cerr << comparison << ' ' << pass.label << " mismatch at (" << x << ','
                       << y << ") channel=" << ch << " reference=" << a[i]
                       << " candidate=" << b[i] << " delta=" << delta
@@ -436,7 +454,12 @@ bool dump_pair(std::ofstream &dump, const Output &serial, const Output &staged) 
   return static_cast<bool>(dump);
 }
 
-int run(Device &device, const char *dump_path) {
+int run(Device &device, TestMode mode, const char *dump_path) {
+  const bool learning = mode == TestMode::online || mode == TestMode::visualization;
+  if (learning && !dump_path) {
+    std::cerr << "Online comparisons require a dump for analysis of independent models\n";
+    return 1;
+  }
   b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
   const auto cornell = make_cornell_box(false, true);
   const auto compiled = compiler.compile_scene(cornell);
@@ -460,10 +483,10 @@ int run(Device &device, const char *dump_path) {
   std::vector<float> previous;
   for (unsigned seed : {42u, 113u}) {
     Output serial, staged;
-    if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, full, serial) ||
-        !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, full, staged) ||
+    if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, full, serial, mode) ||
+        !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, full, staged, mode) ||
         !dump_pair(dump, serial, staged)) { return 1; }
-    passed &= compare(serial, staged, full, "full serial/staged");
+    passed &= compare(serial, staged, full, "full serial/staged", learning);
     const auto &pixels = serial.find(c::PassKind::combined)->pixels;
     if (previous == pixels) {
       std::cerr << "Different seeds produced identical Cornell images\n";
@@ -472,12 +495,12 @@ int run(Device &device, const char *dump_path) {
     previous = pixels;
     for (const auto &window : crops) {
       Output serial_crop, staged_crop;
-      if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, window, serial_crop) ||
-          !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, window, staged_crop) ||
+      if (!draw(device, *compiled.scene, Scheduler::megakernel, seed, window, serial_crop, mode) ||
+          !draw(device, *compiled.scene, Scheduler::wavefront_staged, seed, window, staged_crop, mode) ||
           !dump_pair(dump, serial_crop, staged_crop)) { return 1; }
-      passed &= compare(serial, serial_crop, window, "serial full/crop");
-      passed &= compare(staged, staged_crop, window, "staged full/crop");
-      passed &= compare(serial_crop, staged_crop, window, "crop serial/staged");
+      passed &= compare(serial, serial_crop, window, "serial full/crop", learning);
+      passed &= compare(staged, staged_crop, window, "staged full/crop", learning);
+      passed &= compare(serial_crop, staged_crop, window, "crop serial/staged", learning);
     }
   }
   if (dump.is_open()) {
@@ -488,7 +511,9 @@ int run(Device &device, const char *dump_path) {
     }
   }
   if (!passed) { return 1; }
-  std::cout << "[PASS] NRC path-only transport parity\n";
+  std::cout << (learning ? "[PASS] Online NRC dump and auxiliary parity\n" :
+                mode == TestMode::delayed ? "[PASS] NRC delayed resolve parity\n" :
+                                            "[PASS] NRC path-only transport parity\n");
   return 0;
 }
 
@@ -509,8 +534,14 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  if (argc > 2 && std::string{argv[2]} == "--transport") {
-    return transport::run(device, argc > 3 ? argv[3] : nullptr);
+  if (argc > 2) {
+    using Mode = transport::TestMode;
+    const std::string option{argv[2]};
+    const char *dump = argc > 3 ? argv[3] : nullptr;
+    if (option == "--transport") { return transport::run(device, Mode::path_only, dump); }
+    if (option == "--delayed") { return transport::run(device, Mode::delayed, dump); }
+    if (option == "--online") { return transport::run(device, Mode::online, dump); }
+    if (option == "--visualization") { return transport::run(device, Mode::visualization, dump); }
   }
 
   // Test 1: Registry includes nrc

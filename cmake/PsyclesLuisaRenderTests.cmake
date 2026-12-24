@@ -395,7 +395,10 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_nrc_${_backend})
         add_test(NAME psycles.nrc_transport_${_backend}
             COMMAND psycles_luisa_nrc_tests ${_backend} --transport)
+        add_test(NAME psycles.nrc_delayed_${_backend}
+            COMMAND psycles_luisa_nrc_tests ${_backend} --delayed)
         set_tests_properties(
+            psycles.nrc_delayed_${_backend}
             psycles.luisa_nrc_${_backend}
             psycles.nrc_transport_${_backend}
             PROPERTIES TIMEOUT 300)
