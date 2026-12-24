@@ -2,14 +2,19 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/pointiness.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -244,9 +249,90 @@ void test_attribute_import() {
          "imported empty Attribute stream differs from Cycles 5.2.1");
 }
 
+// The Blender-hosted fixtures run this executable on their actual export
+// before removing the temporary scene and binary geometry.
+void check_generated(const psycles::scene::TriangleMeshDesc &mesh) {
+  expect(mesh.generated_transform.has_value(), "missing Generated transform");
+  expect(mesh.generated.domain == psycles::scene::MeshAttributeDomain::point &&
+             mesh.generated.values.size() == mesh.positions.size(),
+         "invalid Generated point attribute");
+  const auto &m = mesh.generated_transform->elements;
+  const auto near = [](float a, float b) {
+    return std::abs(a - b) <= 1.e-6f * std::max({1.f, std::abs(a), std::abs(b)});
+  };
+  for (std::size_t i = 0u; i < mesh.positions.size(); ++i) {
+    const auto p = mesh.positions[i];
+    const auto component = [&](unsigned row) {
+      return m[row] * p.x + m[row + 4u] * p.y + m[row + 8u] * p.z + m[row + 12u];
+    };
+    const auto actual = mesh.generated.values[i];
+    expect(near(actual.x, component(0u)) && near(actual.y, component(1u)) &&
+               near(actual.z, component(2u)),
+           "surface and volume Generated coordinates disagree");
+  }
+}
+
+void check_export(int argc, char **argv) {
+  namespace scene = psycles::scene;
+  expect(argc >= 4, "expected a scene directory, material and export checks");
+  const auto imported = psycles::adapter::blender::load_blender_scene_bundle(argv[1]);
+  for (const auto &d : imported.diagnostics) { std::cerr << d.message << '\n'; }
+  expect(imported.ok(), "Blender export did not round-trip");
+  const auto &geometry = imported.scene->geometries;
+  expect(!geometry.empty(), "export did not contain a mesh");
+  for (int i = 3; i < argc; ++i) {
+    const std::string_view option{argv[i]};
+    if (option == "--require-generated-transform") {
+      for (const auto &[id, mesh] : geometry) { check_generated(mesh); }
+    } else if (option == "--require-pointiness-source") {
+      bool found = false;
+      for (const auto &[id, mesh] : geometry) {
+        if (!mesh.pointiness_source) { continue; }
+        const auto &source = *mesh.pointiness_source;
+        const auto values = scene::make_cycles_pointiness_attribute(
+            mesh.positions, source.point_normals, source.edges);
+        expect(values.size() == mesh.positions.size() && !values.empty() &&
+                   std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v); }),
+               "invalid Pointiness source");
+        found = true;
+      }
+      expect(found, "missing Pointiness source");
+    } else if (option == "--require-default-cycles-byte-color") {
+      bool found = false;
+      for (const auto &[id, mesh] : geometry) {
+        const auto *raw = scene::cycles_byte_color_attributes_of(mesh);
+        if (!raw) { continue; }
+        for (const auto &[name, attr] : *raw) {
+          const auto linear = mesh.color_attributes.find(name);
+          expect(attr.domain == scene::MeshAttributeDomain::corner && !attr.values.empty() &&
+                     linear != mesh.color_attributes.end() && linear->second.domain == attr.domain &&
+                     linear->second.values.size() == attr.values.size(),
+                 "lossless BYTE_COLOR and linear projections disagree");
+        }
+        if (mesh.default_color_attribute && raw->contains(*mesh.default_color_attribute)) {
+          found = true;
+        }
+      }
+      expect(found, "missing default BYTE_COLOR source");
+    } else {
+      throw std::invalid_argument{"unknown Blender export check: " + std::string{option}};
+    }
+  }
+  psycles::compiler::svm::AttributeIDMap ids;
+  const auto image = compile_material(find_material(*imported.scene, argv[2]), ids);
+  expect(!image.words.empty(), "empty material bytecode after Blender export");
+}
+
 } // namespace
 
-int main() {
-  test_attribute_import();
+int main(int argc, char **argv) try {
+  if (argc == 1) {
+    test_attribute_import();
+  } else {
+    check_export(argc, argv);
+  }
   return 0;
+} catch (const std::exception &e) {
+  std::cerr << e.what() << '\n';
+  return 1;
 }
