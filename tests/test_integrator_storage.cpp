@@ -1,4 +1,5 @@
 #include "../src/render/integrators/gdpt/buffers.h"
+#include "../src/render/integrators/restir_pt/buffers.h"
 #include "../src/render/schedule/memory/render_memory.h"
 
 #include <luisa/runtime/context.h>
@@ -72,12 +73,83 @@ void check_gdpt(Device &device) {
             << " retained=" << shrink.retained << '\n';
 }
 
+void check_restir(Device &device) {
+  namespace pt = impl::restir_pt;
+  IntegratorConfig cfg{.plugin_name = "restir_pt"};
+  cfg.restir_spatial_neighbors = 1u;
+  cfg.restir_temporal_reuse = false;
+  constexpr auto staged = PathScheduler::wavefront_staged;
+  const RenderMemoryRequest a{device, cfg, 13u, staged, 1u, 2u, false, 3u};
+  const auto first = pt::Shape::for_render(a);
+  require(!impl::uses_wavefront_frames(a), "ReSTIR PT charged for shared frames");
+  const auto cold = impl::plan_integrator_memory(a);
+  require(!cold.current && cold.additional && cold.additional == cold.retained &&
+              first.direct() == 26u && first.deep() == 52u &&
+              first.shifts() == 26u && first.visibility() == 52u,
+          "ReSTIR PT initial budget and minimum queue limits");
+  pt::Buffers storage;
+  const auto initial = storage.reserve(device, first);
+  const auto warm = storage.plan(first);
+  require(initial.film && initial.emission && !initial.history &&
+              warm.current == cold.peak() && !warm.additional &&
+              !storage.previous.ng_depth && !storage.history.di_fw &&
+              storage.closest.trace_rays.size() == 13u && storage.trace_rays_b.size() == 13u &&
+              storage.shader_const_em.size() == 3u &&
+              storage.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
+          "ReSTIR PT cold plan disagrees with allocations");
+
+  cfg.restir_temporal_reuse = true;
+  const auto temporal = pt::Shape::for_render(a);
+  constexpr auto primary = 6u * sizeof(luisa::float4) + sizeof(luisa::uint4) + sizeof(luisa::uint);
+  constexpr auto reservoirs = 2u * sizeof(luisa::float4) + sizeof(pt::RestirDiGeomGpu) +
+                              sizeof(pt::RestirGiGeomGpu) + sizeof(pt::RestirX2NeeGpu) +
+                              sizeof(luisa::float2);
+  const auto with_history = storage.plan(temporal);
+  require(with_history.additional == 13u * (primary + reservoirs) &&
+              with_history.retained == impl::plan_integrator_memory(a).peak(),
+          "ReSTIR PT temporal delta");
+  const auto history = storage.reserve(device, temporal);
+  require(!history.film && !history.emission && history.history, "ReSTIR PT history growth");
+  std::swap(storage.current, storage.next);
+  std::swap(storage.current, storage.history);
+  std::swap(storage.primary, storage.previous);
+  require(!storage.plan(temporal).additional && !storage.plan(first).additional &&
+              storage.plan(first).current == with_history.retained, "ReSTIR PT history swaps");
+
+  cfg.restir_spatial_neighbors = 99u;
+  const RenderMemoryRequest b{device, cfg, 29u, staged, 64u, 32u, true, 7u};
+  const auto large = pt::Shape::for_render(b);
+  const auto grow = storage.plan(large);
+  require(large.depth == pt::kRestirMaxDepth && large.neighbors == pt::kRestirMaxNeighbors &&
+              grow.retained == impl::plan_integrator_memory(b).peak() &&
+              grow.peak() > grow.retained, "ReSTIR PT growing budget");
+  const auto replacement = storage.reserve(device, large);
+  require(replacement.film && replacement.history && replacement.emission &&
+              storage.rc_vis_items.size() == 29u * pt::kRestirMaxNeighbors * 2u &&
+              storage.init_deep_rays.size() == 29u * pt::kRestirMaxDepth &&
+              storage.shader_const_em.size() == 7u && storage.history.x2_nee.size() == 29u,
+          "ReSTIR PT growing allocations");
+  const auto shrink = storage.plan(first);
+  require(shrink.current == grow.retained && !shrink.additional &&
+              shrink.current == shrink.retained, "ReSTIR PT retained bytes on shrink");
+  const auto huge = pt::Shape::for_render(cfg, UINT32_MAX, 12u, 1u);
+  require(!huge.addressable() && huge.visibility() > UINT32_MAX &&
+              storage.plan(huge).peak() > UINT32_MAX, "ReSTIR PT queue index overflow");
+  try {
+    static_cast<void>(storage.reserve(device, huge));
+    require(false, "ReSTIR PT accepted a wrapped queue");
+  } catch (const std::overflow_error &) {}
+  std::cout << "ReSTIR PT cold=" << cold.peak() << " growth peak=" << grow.peak()
+            << " retained=" << shrink.retained << '\n';
+}
+
 } // namespace
 
 int main(int argc, char **argv) try {
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
   check_gdpt(device);
+  check_restir(device);
   return 0;
 } catch (const std::exception &e) {
   std::cerr << e.what() << '\n';

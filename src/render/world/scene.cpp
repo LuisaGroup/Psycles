@@ -500,7 +500,7 @@ CompiledSceneDataResult compile_scene_data(
         cycles_kernel_bounce_limits(
             {.maximum = initial_render.integrator.max_bounces},
             initial_render.integrator.maximum_bounces_include_direct).maximum,
-        data->has_subsurface});
+        data->has_subsurface, data->kernel_shader_count()});
     data->vram_plan.stage_d_inputs = StageDLedgerInputs{
         .film_bytes = film_bytes,
         .sppm_bytes = sppm_bytes,

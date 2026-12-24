@@ -955,7 +955,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         const RenderMemoryRequest memory_request{
             _scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),
             _options.scheduler, _options.batch_film.samples, _kernel_parameters.max_bounces,
-            _scene->subsurface_accel.has_value()};
+            _scene->subsurface_accel.has_value(), _scene->kernel_shader_count()};
         const bool is_wf = uses_wavefront_frames(memory_request);
         const std::uint64_t wf_frame_bytes = _scene->ooc_wavefront_frame_bytes;
         const std::uint64_t upcoming_wf_bytes =

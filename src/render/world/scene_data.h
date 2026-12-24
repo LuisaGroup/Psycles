@@ -78,6 +78,11 @@ struct SceneData {
       Buffer<luisa::float4> cycles_color_nodes_table;
     std::shared_ptr<SpectrumCache> spectrum_cache;
     bool has_dispersive_materials{false};
+    [[nodiscard]] std::uint32_t kernel_shader_count() const noexcept {
+        return shader_runtime
+            ? static_cast<std::uint32_t>(shader_runtime->compilation.kernel_shaders.size())
+            : 0u;
+    }
     [[nodiscard]] bool needs_shadow_mis() const noexcept {
         return shader_runtime && shader_runtime->shadow_only_skip_buffer.has_value();
     }

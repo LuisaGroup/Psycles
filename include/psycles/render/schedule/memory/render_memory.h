@@ -20,6 +20,7 @@ struct RenderMemoryRequest {
   std::uint32_t max_bounces{UINT32_MAX};
   // Unknown scene capabilities must reserve room for the larger layout.
   bool has_subsurface{true};
+  std::uint32_t kernel_shader_count{};
 };
 
 // Optional host interface. A factory describes cold allocations, a live

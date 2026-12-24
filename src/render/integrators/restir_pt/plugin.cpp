@@ -1,5 +1,7 @@
 #include "../../schedule/coro/wavefront_step.h"
+#include "buffers.h"
 #include "init_aux.h"
+#include <psycles/platform/device_execution.h>
 #include "replay.h"
 #include "reuse.h"
 
@@ -137,7 +139,7 @@ struct RestirBatchSubmitter {
   }
 };
 
-class RestirPtRunner final : public CustomIntegratorRunner {
+class RestirPtRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
   static constexpr std::string_view key{"restir_pt"};
 
@@ -149,9 +151,8 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
+    _shader_count = std::max(_scene->kernel_shader_count(), 1u);
     if (_scene->shader_runtime) {
-      _shader_count = static_cast<std::uint32_t>(
-          std::max<std::size_t>(1u, _scene->shader_runtime->compilation.kernel_shaders.size()));
       for (const auto &ks : _scene->shader_runtime->compilation.kernel_shaders) {
         if ((ks.flags & static_cast<int>(compiler::svm::SD_HAS_EMISSION)) != 0 &&
             (ks.flags & static_cast<int>(compiler::svm::SD_HAS_CONSTANT_EMISSION)) == 0) {
@@ -179,9 +180,14 @@ public:
     const char *prof_env = std::getenv("PSYCLES_RESTIR_PROFILE");
     _profile = (prof_env != nullptr && prof_env[0] == '1');
 
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
+    const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
     _tracer.initialize(_scene, _enable_cache);
     ensure_kernels(is_cpu);
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return _buffers.plan(restir_pt::Shape::for_render(request));
   }
 
   void render(Stream &stream,
@@ -192,32 +198,37 @@ public:
     const std::uint32_t width = std::max(dispatch.width, 1u);
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, kRestirMaxDepth);
+    const auto shape = restir_pt::Shape::for_render(
+        _int_cfg, pixel_count, dispatch.parameters.max_bounces, _shader_count);
+    const auto max_depth = shape.depth;
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
+    const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 
     const std::uint32_t spatial_rounds = std::min(_int_cfg.restir_spatial_rounds, 4u);
-    const std::uint32_t spatial_k = std::clamp(_int_cfg.restir_spatial_neighbors, 1u, kRestirMaxNeighbors);
+    const auto spatial_k = shape.neighbors;
     const float spatial_radius = std::max(_int_cfg.restir_spatial_radius, 1.0f);
     const float m_cap = static_cast<float>(std::max(_int_cfg.restir_m_cap, 1u));
-    const bool use_temporal = _int_cfg.restir_temporal_reuse;
+    const bool use_temporal = shape.temporal;
     const float tau_r = std::clamp(_int_cfg.restir_roughness_threshold, 0.0f, 1.0f);
     const float d_min = std::max(_int_cfg.restir_min_distance, 0.0f);
 
-    const std::uint32_t max_k = std::max(spatial_k, 2u);
-    const std::uint32_t deep_cap = pixel_count * std::max<std::uint32_t>(max_depth, 4u);
-    ensure_buffers(pixel_count, max_k, deep_cap, use_temporal);
+    auto &b = _buffers;
+    const auto growth = b.reserve(_scene->device, shape);
+    if (growth.emission) { _baked_shader_em = false; }
+    if (growth.film) { _accum_passes = 0u; }
+    if (growth.film || growth.history) { _has_prev_pass = false; }
+    const auto deep_cap = static_cast<std::uint32_t>(shape.deep());
 
     if (!_baked_shader_em) {
       if (_has_nonconst_emission && _aux_kernels.bake_shader_em_k) {
-        stream << (*_aux_kernels.bake_shader_em_k)(_shader_const_em, dispatch.parameters, _shader_count)
+        stream << (*_aux_kernels.bake_shader_em_k)(b.shader_const_em, dispatch.parameters, _shader_count)
                       .dispatch(_shader_count);
       }
       _baked_shader_em = true;
     }
 
     if (is_first_batch || _accum_passes == 0u) {
-      _tracer.clear_f32(stream, _accum_rgb, pixel_count * 3u);
+      _tracer.clear_f32(stream, b.accum_rgb, pixel_count * 3u);
       _accum_passes = 0u;
       _has_prev_pass = false;
       _probed_scene = false;
@@ -231,13 +242,12 @@ public:
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const bool has_filter =
         dispatch.filter_table.size() >= sensors::pixel_filter_table_size;
-    auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();
+    auto filter_view = has_filter ? dispatch.filter_table : b.dummy_filter.view();
 
-    const std::uint32_t shift_cap = pixel_count * max_k;
-    const std::uint32_t vis_cap = shift_cap * 2u;
+    const auto vis_cap = static_cast<std::uint32_t>(shape.visibility());
     const std::uint32_t init_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
     const std::uint32_t deep_disp = is_cpu ? deep_cap : std::min(deep_cap, 131072u);
-    const std::uint32_t di_cap = pixel_count * 2u;
+    const auto di_cap = static_cast<std::uint32_t>(shape.direct());
     const std::uint32_t di_disp = is_cpu ? di_cap : std::min(di_cap, 131072u);
     const std::uint32_t vis_gs = is_cpu ? vis_cap : std::min(vis_cap, 131072u);
     const std::uint32_t x2_gs = is_cpu ? vis_cap : std::min(vis_cap, 65536u);
@@ -274,10 +284,10 @@ public:
       // ------------------------------------------------------------------
       // Phase 1: Ultra-Lean Coalesced SoA Initial Candidate Generation
       // ------------------------------------------------------------------
-      batch.push((*_aux_kernels.init_cam_k)(_active_a, _trace_rays,
-                                           _di_fw_a, _di_em_fw, _gi_fw_a, _m_pair_a, _prim_fb_cur,
-                                           _gi_init_wsum, _gi_init_rng, _rc_meta_valid, _rc_sum_F, _rc_sum_Ltail,
-                                           _x2_nee_a, _direct_emit, _counters,
+      batch.push((*_aux_kernels.init_cam_k)(b.closest.active_a, b.closest.trace_rays,
+                                           b.current.di_fw, b.di_em_fw, b.current.gi_fw, b.current.m_pair, b.primary.fb,
+                                           b.gi_init_wsum, b.gi_init_rng, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
+                                           b.current.x2_nee, b.direct_emit, b.counters,
                                            filter_view, has_filter ? 1u : 0u,
                                            dispatch.parameters, cam_params, pixel_count, pass_id,
                                            cam_wdiv.mul, cam_wdiv.shift)
@@ -287,26 +297,26 @@ public:
 
       // d == 1: hardware RT primary trace + primary shade (M_di=32 fast-proxy RIS, 1 BSDF eval!)
       batch.push((*_shift_kernels.trace_closest_gs_k)(
-                     _trace_rays, _trace_hits, _counters, 0u, kInvalidId, pixel_count)
+                     b.closest.trace_rays, b.closest.trace_hits, b.counters, 0u, kInvalidId, pixel_count)
                      .dispatch(pixel_count));
       const double t_tr1 = _profile ? prof_stamp() : 0.0;
       if (_profile) prof_tr1_ms += t_tr1 - t_cam;
 
-      batch.push((*_init_primary_k)(_trace_rays, _trace_hits, _init_walks,
-                                    _prim_ng_depth_cur, _prim_p_flags_cur, _prim_ns_scale_cur,
-                                    _prim_alb_cur, _prim_beta_cur, _prim_wi_bu_cur, _prim_ip_bv_cur,
-                                    _prim_fb_cur, _m_pair_a, _direct_emit, _active_b, _trace_rays_b,
-                                    _init_di_rays, _init_di_fw_pl, _init_di_geom_pl,
-                                    _shader_const_em, _counters, pixel_count,
+      batch.push((*_init_primary_k)(b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
+                                    b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+                                    b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                                    b.primary.fb, b.current.m_pair, b.direct_emit, b.closest.active_b, b.trace_rays_b,
+                                    b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
+                                    b.shader_const_em, b.counters, pixel_count,
                                     dispatch.parameters, max_depth, pass_id, tau_r)
                      .dispatch(pixel_count));
-      std::swap(_trace_rays, _trace_rays_b);
+      std::swap(b.closest.trace_rays, b.trace_rays_b);
       const double t_pr1 = _profile ? prof_stamp() : 0.0;
       if (_profile) prof_pr1_ms += t_pr1 - t_tr1;
 
-      batch.push((*_aux_kernels.init_di_vis_k)(_init_di_rays, _init_di_fw_pl, _init_di_geom_pl,
-                                              _counters, 2u, di_cap,
-                                              _direct_emit, _di_fw_a, _di_geom_a)
+      batch.push((*_aux_kernels.init_di_vis_k)(b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
+                                              b.counters, 2u, di_cap,
+                                              b.direct_emit, b.current.di_fw, b.current.di_geom)
                      .dispatch(di_disp));
       batch.flush(); // end of init primary+vis batch
       if (_profile) prof_vis1_ms += prof_stamp() - t_pr1;
@@ -314,11 +324,11 @@ public:
       // d = 2 .. max_depth + 1: indirect GI bounces + primary specular chain (MistBox/Water/Glass!)
       for (std::uint32_t d = 2u; d <= max_depth + 1u; ++d) {
         auto [in_act, out_act, in_off, out_off] =
-            scheduler::wavefront_step(_active_a, _active_b, d - 1u);
+            scheduler::wavefront_step(b.closest.active_a, b.closest.active_b, d - 1u);
 
         const double td0 = _profile ? prof_stamp() : 0.0;
         batch.push((*_shift_kernels.trace_closest_gs_k)(
-                       _trace_rays, _trace_hits, _counters, in_off, out_off, pixel_count)
+                       b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
                        .dispatch(init_gs));
         const double td1 = _profile ? prof_stamp() : 0.0;
         if (_profile) prof_trd_ms += td1 - td0;
@@ -326,20 +336,20 @@ public:
         const bool run_smooth_vis = !_skip_smooth_nee && (d <= max_depth);
         if (run_smooth_vis) {
           batch.flush(); // order counter[2] clear after prior dispatches
-          _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
+          _tracer.clear_u32(stream, b.counters.view(2u, 1u), 1u);
         }
 
-        batch.push((*_init_indirect_k)(_init_walks, in_act, _trace_hits,
-                                      _prim_ng_depth_cur, _prim_p_flags_cur, _prim_ns_scale_cur,
-                                      _prim_alb_cur, _prim_beta_cur, _prim_wi_bu_cur, _prim_ip_bv_cur,
-                                      _prim_fb_cur, _m_pair_a, _direct_emit, _di_em_fw, _di_em_geom,
-                                      _gi_fw_a, _gi_geom_a, _gi_init_wsum, _gi_init_rng,
-                                      _rc_meta, _rc_meta_valid, _rc_sum_F, _rc_sum_Ltail,
-                                      out_act, _trace_rays,
-                                      _init_deep_rays, _init_deep_payloads,
-                                      _init_smooth_rays, _init_smooth_payloads,
-                                      _init_delayed_di_rays, _init_delayed_di_fw_pl, _init_delayed_di_geom_pl,
-                                      _shader_const_em, _counters,
+        batch.push((*_init_indirect_k)(b.init_walks, in_act, b.closest.trace_hits,
+                                      b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+                                      b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                                      b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
+                                      b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+                                      b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
+                                      out_act, b.closest.trace_rays,
+                                      b.init_deep_rays, b.init_deep_payloads,
+                                      b.init_smooth_rays, b.init_smooth_payloads,
+                                      b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
+                                      b.shader_const_em, b.counters,
                                       in_off, out_off, pixel_count, deep_cap, di_cap,
                                       dispatch.parameters, d, max_depth, pass_id, tau_r, d_min,
                                       _skip_smooth_nee ? 0u : 1u, _skip_delayed_di ? 0u : 1u)
@@ -348,10 +358,10 @@ public:
         if (_profile) prof_indd_ms += td2 - td1;
 
         if (run_smooth_vis) {
-          batch.push((*_aux_kernels.init_deep_vis_k)(_init_smooth_rays, _init_smooth_payloads,
-                                                     _counters, 2u, pixel_count,
-                                                     _direct_emit, _gi_fw_a, _gi_geom_a, _gi_init_wsum, _gi_init_rng,
-                                                     _rc_sum_F, _rc_sum_Ltail, _x2_nee_a)
+          batch.push((*_aux_kernels.init_deep_vis_k)(b.init_smooth_rays, b.init_smooth_payloads,
+                                                     b.counters, 2u, pixel_count,
+                                                     b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+                                                     b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
                          .dispatch(init_gs));
           batch.flush(); // one submit per indirect bounce
           if (_profile) prof_visd_ms += prof_stamp() - td2;
@@ -363,15 +373,15 @@ public:
       // Single batched visibility trace for ALL d >= 2 reconnected NEE (GiSum + X2Nee) + delayed DI!
       const double tvd0 = _profile ? prof_stamp() : 0.0;
       if (max_depth >= 2u) {
-        batch.push((*_aux_kernels.init_deep_vis_k)(_init_deep_rays, _init_deep_payloads,
-                                                  _counters, 3u, deep_cap,
-                                                  _direct_emit, _gi_fw_a, _gi_geom_a, _gi_init_wsum, _gi_init_rng,
-                                                  _rc_sum_F, _rc_sum_Ltail, _x2_nee_a)
+        batch.push((*_aux_kernels.init_deep_vis_k)(b.init_deep_rays, b.init_deep_payloads,
+                                                  b.counters, 3u, deep_cap,
+                                                  b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
+                                                  b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
                        .dispatch(deep_disp));
         if (!_skip_delayed_di) {
-          batch.push((*_aux_kernels.init_di_vis_k)(_init_delayed_di_rays, _init_delayed_di_fw_pl, _init_delayed_di_geom_pl,
-                                                  _counters, 5u, di_cap,
-                                                  _direct_emit, _di_fw_a, _di_geom_a)
+          batch.push((*_aux_kernels.init_di_vis_k)(b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
+                                                  b.counters, 5u, di_cap,
+                                                  b.direct_emit, b.current.di_fw, b.current.di_geom)
                          .dispatch(di_disp));
         }
       }
@@ -382,16 +392,16 @@ public:
       if (do_probe_init) {
         std::uint32_t probe_c[6]{};
         batch.flush();
-        stream << _counters.view(0u, 6u).copy_to(probe_c) << synchronize();
+        stream << b.counters.view(0u, 6u).copy_to(probe_c) << synchronize();
         if (probe_c[4] == 0u) _skip_smooth_nee = true;
         if (probe_c[5] == 0u) _skip_delayed_di = true;
       }
 
       const double tf0 = _profile ? prof_stamp() : 0.0;
-      batch.push((*_aux_kernels.init_finalize_k)(_di_fw_a, _di_geom_a, _di_em_fw, _di_em_geom,
-                                                _gi_fw_a, _gi_geom_a, _gi_init_wsum, _gi_init_rng, _m_pair_a,
-                                                _rc_meta, _rc_meta_valid, _rc_sum_F, _rc_sum_Ltail,
-                                                _x2_nee_a, pixel_count, pass_id)
+      batch.push((*_aux_kernels.init_finalize_k)(b.current.di_fw, b.current.di_geom, b.di_em_fw, b.di_em_geom,
+                                                b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng, b.current.m_pair,
+                                                b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
+                                                b.current.x2_nee, pixel_count, pass_id)
                      .dispatch(pixel_count));
       batch.flush();
       const double tf1 = _profile ? prof_stamp() : 0.0;
@@ -407,63 +417,58 @@ public:
       if (do_temporal && _reuse_kernels.temporal_prep_k && _reuse_kernels.temporal_merge_k) {
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
-        _tracer.clear_u32(stream, _counters, 3u);
+        _tracer.clear_u32(stream, b.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
-                       _prim_ng_depth_cur, _prim_p_flags_cur, _prim_ns_scale_cur,
-                       _prim_alb_cur, _prim_beta_cur, _prim_wi_bu_cur, _prim_ip_bv_cur,
-                       _prim_ng_depth_prev, _prim_fb_cur, _prim_fb_prev,
-                       _di_fw_prev, _di_geom_prev, _gi_fw_prev, _gi_geom_prev,
-                       _shift_di, _shift_gi, _rc_vis_items, _counters,
+                       b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+                       b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                       b.previous.ng_depth, b.primary.fb, b.previous.fb,
+                       b.history.di_fw, b.history.di_geom, b.history.gi_fw, b.history.gi_geom,
+                       b.shift_di, b.shift_gi, b.rc_vis_items, b.counters,
                        vis_cap, pixel_count, 0u, dispatch.parameters, tau_r, d_min)
                        .dispatch(pixel_count));
         batch.push((*_shift_kernels.trace_rc_vis_k)(
-                       _rc_vis_items, _counters, 0u, 1u, vis_cap, _x2_svm_queue,
-                       _di_geom_prev, _gi_geom_prev, _shift_di, _shift_gi)
+                       b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                       b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
         if (!_skip_x2_svm) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         _rc_vis_items, _x2_svm_queue, _counters, 1u, vis_cap,
-                         _gi_geom_prev, _x2_nee_prev, _shift_gi, dispatch.parameters, tau_r)
+                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
+                         b.history.gi_geom, b.history.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
         }
         batch.flush(); // order counter clear after first temporal direction
-        _tracer.clear_u32(stream, _counters, 3u);
+        _tracer.clear_u32(stream, b.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
-                       _prim_ng_depth_prev, _prim_p_flags_prev, _prim_ns_scale_prev,
-                       _prim_alb_prev, _prim_beta_prev, _prim_wi_bu_prev, _prim_ip_bv_prev,
-                       _prim_ng_depth_cur, _prim_fb_prev, _prim_fb_cur,
-                       _di_fw_a, _di_geom_a, _gi_fw_a, _gi_geom_a,
-                       _shift_di, _shift_gi, _rc_vis_items, _counters,
+                       b.previous.ng_depth, b.previous.p_flags, b.previous.ns_scale,
+                       b.previous.alb, b.previous.beta, b.previous.wi_bu, b.previous.ip_bv,
+                       b.primary.ng_depth, b.previous.fb, b.primary.fb,
+                       b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom,
+                       b.shift_di, b.shift_gi, b.rc_vis_items, b.counters,
                        vis_cap, pixel_count, 1u, dispatch.parameters, tau_r, d_min)
                        .dispatch(pixel_count));
         batch.push((*_shift_kernels.trace_rc_vis_k)(
-                       _rc_vis_items, _counters, 0u, 1u, vis_cap, _x2_svm_queue,
-                       _di_geom_a, _gi_geom_a, _shift_di, _shift_gi)
+                       b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                       b.current.di_geom, b.current.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
         if (!_skip_x2_svm) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         _rc_vis_items, _x2_svm_queue, _counters, 1u, vis_cap,
-                         _gi_geom_a, _x2_nee_a, _shift_gi, dispatch.parameters, tau_r)
+                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
+                         b.current.gi_geom, b.current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
         }
 
         const std::uint32_t t_seed = host_hash32(dispatch.parameters.seed ^ (pass_id * 0x85ebca6bu + 17u));
         batch.push((*_reuse_kernels.temporal_merge_k)(
-                       _prim_ng_depth_cur, _prim_ng_depth_prev,
-                       _di_fw_a, _di_geom_a, _di_fw_prev, _di_geom_prev,
-                       _gi_fw_a, _gi_geom_a, _gi_fw_prev, _gi_geom_prev,
-                       _x2_nee_a, _x2_nee_prev, _m_pair_a, _m_pair_prev,
-                       _prim_fb_cur, _prim_fb_prev,
-                       _shift_di, _shift_gi,
-                       _di_fw_b, _di_geom_b, _gi_fw_b, _gi_geom_b, _x2_nee_b, _m_pair_b,
+                       b.primary.ng_depth, b.previous.ng_depth,
+                       b.current.di_fw, b.current.di_geom, b.history.di_fw, b.history.di_geom,
+                       b.current.gi_fw, b.current.gi_geom, b.history.gi_fw, b.history.gi_geom,
+                       b.current.x2_nee, b.history.x2_nee, b.current.m_pair, b.history.m_pair,
+                       b.primary.fb, b.previous.fb,
+                       b.shift_di, b.shift_gi,
+                       b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
                        pixel_count, std::min(m_cap, 12.0f), t_seed)
                        .dispatch(pixel_count));
-        std::swap(_di_fw_a, _di_fw_b);
-        std::swap(_di_geom_a, _di_geom_b);
-        std::swap(_gi_fw_a, _gi_fw_b);
-        std::swap(_gi_geom_a, _gi_geom_b);
-        std::swap(_x2_nee_a, _x2_nee_b);
-        std::swap(_m_pair_a, _m_pair_b);
+        std::swap(b.current, b.next);
         batch.flush();
       }
 
@@ -483,13 +488,13 @@ public:
 
         const double tl0 = _profile ? prof_stamp() : 0.0;
         batch.flush();
-        _tracer.clear_u32(stream, _counters, 3u);
+        _tracer.clear_u32(stream, b.counters, 3u);
         batch.push((*_shift_kernels.spatial_shift_lambert_k)(
-                       _prim_ng_depth_cur, _prim_p_flags_cur, _prim_ns_scale_cur,
-                       _prim_alb_cur, _prim_beta_cur, _prim_ip_bv_cur,
-                       _di_fw_a, _di_geom_a, _gi_fw_a, _gi_geom_a, _m_pair_a, _prim_fb_cur,
-                       _shift_di, _shift_gi, _rc_vis_items, _x2_svm_queue,
-                       _nonlamb_queue, _counters, vis_cap, width, height, off, d_min,
+                       b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
+                       b.primary.alb, b.primary.beta, b.primary.ip_bv,
+                       b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom, b.current.m_pair, b.primary.fb,
+                       b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
+                       b.nonlamb_queue, b.counters, vis_cap, width, height, off, d_min,
                        _skip_nonlamb_prep ? 0u : 1u, spatial_wdiv.mul, spatial_wdiv.shift)
                        .dispatch(pixel_count));
         batch.flush(); // flush before probe readback (and keep lambert phase boundary clean)
@@ -498,17 +503,17 @@ public:
         const bool do_probe_sp = !is_cpu && !_probed_scene && (r == 0u);
         if (do_probe_sp) {
           std::uint32_t sp_c[3]{};
-          stream << _counters.view(0u, 3u).copy_to(sp_c) << synchronize();
+          stream << b.counters.view(0u, 3u).copy_to(sp_c) << synchronize();
           if (sp_c[2] == 0u) _skip_nonlamb_prep = true;
         }
 
         if (!_skip_nonlamb_prep) {
           const double tn0 = _profile ? prof_stamp() : 0.0;
           batch.push((*_reuse_kernels.spatial_prep_nonlamb_k)(
-                         _nonlamb_queue, _prim_ng_depth_cur, _prim_p_flags_cur,
-                         _prim_beta_cur, _prim_wi_bu_cur, _prim_ip_bv_cur,
-                         _di_fw_a, _di_geom_a, _gi_fw_a, _gi_geom_a, _prim_fb_cur,
-                         _rc_vis_items, _counters, vis_cap, dispatch.parameters,
+                         b.nonlamb_queue, b.primary.ng_depth, b.primary.p_flags,
+                         b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
+                         b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom, b.primary.fb,
+                         b.rc_vis_items, b.counters, vis_cap, dispatch.parameters,
                          width, height, off, tau_r, d_min,
                          spatial_wdiv.mul, spatial_wdiv.shift)
                          .dispatch(init_gs));
@@ -516,8 +521,8 @@ public:
           if (_profile) prof_sp_nl_ms += tn1 - tn0;
 
           batch.push((*_shift_kernels.trace_rc_vis_k)(
-                         _rc_vis_items, _counters, 0u, 1u, vis_cap, _x2_svm_queue,
-                         _di_geom_a, _gi_geom_a, _shift_di, _shift_gi)
+                         b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                         b.current.di_geom, b.current.gi_geom, b.shift_di, b.shift_gi)
                          .dispatch(vis_gs));
           batch.flush();
           if (_profile) prof_sp_vis_ms += prof_stamp() - tn1;
@@ -526,7 +531,7 @@ public:
         if (do_probe_sp) {
           std::uint32_t sp_c[3]{};
           batch.flush();
-          stream << _counters.view(0u, 3u).copy_to(sp_c) << synchronize();
+          stream << b.counters.view(0u, 3u).copy_to(sp_c) << synchronize();
           if (sp_c[1] == 0u) _skip_x2_svm = true;
           _probed_scene = true;
         }
@@ -534,8 +539,8 @@ public:
         if (!_skip_x2_svm) {
           const double tx0 = _profile ? prof_stamp() : 0.0;
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         _rc_vis_items, _x2_svm_queue, _counters, 1u, vis_cap,
-                         _gi_geom_a, _x2_nee_a, _shift_gi, dispatch.parameters, tau_r)
+                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
+                         b.current.gi_geom, b.current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
           batch.flush();
           if (_profile) prof_sp_x2_ms += prof_stamp() - tx0;
@@ -544,19 +549,14 @@ public:
         const double tr0 = _profile ? prof_stamp() : 0.0;
         const std::uint32_t copy_geom = ((r + 1u < eff_rounds) || use_temporal) ? 1u : 0u;
         batch.push((*_reuse_kernels.spatial_resample_k)(
-                       _prim_ng_depth_cur, _di_fw_a, _di_geom_a,
-                       _gi_fw_a, _gi_geom_a, _x2_nee_a, _m_pair_a, _prim_fb_cur,
-                       _shift_di, _shift_gi,
-                       _di_fw_b, _di_geom_b, _gi_fw_b, _gi_geom_b, _x2_nee_b, _m_pair_b,
+                       b.primary.ng_depth, b.current.di_fw, b.current.di_geom,
+                       b.current.gi_fw, b.current.gi_geom, b.current.x2_nee, b.current.m_pair, b.primary.fb,
+                       b.shift_di, b.shift_gi,
+                       b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
                        width, height, off, m_cap, r_seed ^ 0x517cc1b7u, copy_geom,
                        spatial_wdiv.mul, spatial_wdiv.shift)
                        .dispatch(pixel_count));
-        std::swap(_di_fw_a, _di_fw_b);
-        std::swap(_di_geom_a, _di_geom_b);
-        std::swap(_gi_fw_a, _gi_fw_b);
-        std::swap(_gi_geom_a, _gi_geom_b);
-        std::swap(_x2_nee_a, _x2_nee_b);
-        std::swap(_m_pair_a, _m_pair_b);
+        std::swap(b.current, b.next);
         batch.flush();
         if (_profile) prof_sp_res_ms += prof_stamp() - tr0;
       }
@@ -570,7 +570,7 @@ public:
       // ------------------------------------------------------------------
       _accum_passes += 1u;
       const double ta0 = _profile ? prof_stamp() : 0.0;
-      batch.push((*_aux_kernels.accum_k)(_direct_emit, _di_fw_a, _gi_fw_a, _accum_rgb,
+      batch.push((*_aux_kernels.accum_k)(b.direct_emit, b.current.di_fw, b.current.gi_fw, b.accum_rgb,
                                         dispatch.combined, dispatch.sample_count,
                                         pixel_count, _accum_passes)
                      .dispatch(pixel_count));
@@ -578,20 +578,8 @@ public:
       if (_profile) prof_acc_ms += prof_stamp() - ta0;
 
       if (use_temporal) {
-        std::swap(_di_fw_prev, _di_fw_a);
-        std::swap(_di_geom_prev, _di_geom_a);
-        std::swap(_gi_fw_prev, _gi_fw_a);
-        std::swap(_gi_geom_prev, _gi_geom_a);
-        std::swap(_x2_nee_prev, _x2_nee_a);
-        std::swap(_m_pair_prev, _m_pair_a);
-        std::swap(_prim_ng_depth_prev, _prim_ng_depth_cur);
-        std::swap(_prim_p_flags_prev, _prim_p_flags_cur);
-        std::swap(_prim_ns_scale_prev, _prim_ns_scale_cur);
-        std::swap(_prim_alb_prev, _prim_alb_cur);
-        std::swap(_prim_beta_prev, _prim_beta_cur);
-        std::swap(_prim_wi_bu_prev, _prim_wi_bu_cur);
-        std::swap(_prim_ip_bv_prev, _prim_ip_bv_cur);
-        std::swap(_prim_fb_prev, _prim_fb_cur);
+        std::swap(b.history, b.current);
+        std::swap(b.previous, b.primary);
         _has_prev_pass = true;
       }
     }
@@ -620,111 +608,6 @@ public:
   }
 
 private:
-  void ensure_buffers(std::uint32_t pixel_count, std::uint32_t max_k,
-                      std::uint32_t deep_cap, bool need_temporal) {
-    const std::size_t shift_sz = static_cast<std::size_t>(pixel_count) * max_k;
-    const std::size_t vis_sz = shift_sz * 2u;
-
-    if (!_counters || _counters.size() < 6u) {
-      _counters = _scene->device.create_buffer<luisa::uint>(6u);
-    }
-    if (!_dummy_filter) {
-      _dummy_filter = _scene->device.create_buffer<float>(4u);
-    }
-    if (!_shader_const_em || _shader_const_em.size() < _shader_count) {
-      _shader_const_em = _scene->device.create_buffer<luisa::float4>(_shader_count);
-      _baked_shader_em = false;
-    }
-    if (!_accum_rgb || _accum_rgb.size() < static_cast<std::size_t>(pixel_count) * 3u) {
-      _accum_rgb = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _direct_emit = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-
-      _prim_ng_depth_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_p_flags_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_ns_scale_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_alb_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_beta_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_wi_bu_cur = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_ip_bv_cur = _scene->device.create_buffer<luisa::uint4>(pixel_count);
-      _prim_fb_cur = _scene->device.create_buffer<luisa::uint>(pixel_count);
-
-      _di_fw_a = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _di_fw_b = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _di_em_fw = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _di_geom_a = _scene->device.create_buffer<RestirDiGeomGpu>(pixel_count);
-      _di_geom_b = _scene->device.create_buffer<RestirDiGeomGpu>(pixel_count);
-      _di_em_geom = _scene->device.create_buffer<RestirDiGeomGpu>(pixel_count);
-
-      _gi_fw_a = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _gi_fw_b = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _gi_geom_a = _scene->device.create_buffer<RestirGiGeomGpu>(pixel_count);
-      _gi_geom_b = _scene->device.create_buffer<RestirGiGeomGpu>(pixel_count);
-      _gi_init_wsum = _scene->device.create_buffer<float>(pixel_count);
-      _gi_init_rng = _scene->device.create_buffer<luisa::uint>(pixel_count);
-
-      _m_pair_a = _scene->device.create_buffer<luisa::float2>(pixel_count);
-      _m_pair_b = _scene->device.create_buffer<luisa::float2>(pixel_count);
-
-      _x2_nee_a = _scene->device.create_buffer<RestirX2NeeGpu>(pixel_count);
-      _x2_nee_b = _scene->device.create_buffer<RestirX2NeeGpu>(pixel_count);
-
-      _rc_meta = _scene->device.create_buffer<RestirRcMetaGpu>(pixel_count);
-      _rc_meta_valid = _scene->device.create_buffer<luisa::uint>(pixel_count);
-      _rc_sum_F = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _rc_sum_Ltail = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-
-      _init_walks = _scene->device.create_buffer<RestirInitWalkGpu>(pixel_count);
-      _init_di_rays = _scene->device.create_buffer<RestirShadowRayGpu>(static_cast<std::size_t>(pixel_count) * 2u);
-      _init_di_fw_pl = _scene->device.create_buffer<luisa::float4>(static_cast<std::size_t>(pixel_count) * 2u);
-      _init_di_geom_pl = _scene->device.create_buffer<RestirDiGeomGpu>(static_cast<std::size_t>(pixel_count) * 2u);
-      _init_delayed_di_rays = _scene->device.create_buffer<RestirShadowRayGpu>(static_cast<std::size_t>(pixel_count) * 2u);
-      _init_delayed_di_fw_pl = _scene->device.create_buffer<luisa::float4>(static_cast<std::size_t>(pixel_count) * 2u);
-      _init_delayed_di_geom_pl = _scene->device.create_buffer<RestirDiGeomGpu>(static_cast<std::size_t>(pixel_count) * 2u);
-
-      _init_smooth_rays = _scene->device.create_buffer<RestirShadowRayGpu>(pixel_count);
-      _init_smooth_payloads = _scene->device.create_buffer<RestirDeepNeePayloadGpu>(pixel_count);
-
-      _nonlamb_queue = _scene->device.create_buffer<luisa::uint>(pixel_count);
-      _active_a = _scene->device.create_buffer<luisa::uint>(pixel_count);
-      _active_b = _scene->device.create_buffer<luisa::uint>(pixel_count);
-      _trace_rays = _scene->device.create_buffer<WfTraceRayGpu>(pixel_count);
-      _trace_rays_b = _scene->device.create_buffer<WfTraceRayGpu>(pixel_count);
-      _trace_hits = _scene->device.create_buffer<WfTraceHitGpu>(pixel_count);
-      _accum_passes = 0u;
-      _has_prev_pass = false;
-    }
-    // Temporal history buffers are only touched when temporal reuse is enabled
-    // (do_temporal and the end-of-pass swaps are both gated on use_temporal).
-    if (need_temporal &&
-        (!_prim_ng_depth_prev || _prim_ng_depth_prev.size() < pixel_count)) {
-      _prim_ng_depth_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_p_flags_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_ns_scale_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_alb_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_beta_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_wi_bu_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _prim_ip_bv_prev = _scene->device.create_buffer<luisa::uint4>(pixel_count);
-      _prim_fb_prev = _scene->device.create_buffer<luisa::uint>(pixel_count);
-      _di_fw_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _di_geom_prev = _scene->device.create_buffer<RestirDiGeomGpu>(pixel_count);
-      _gi_fw_prev = _scene->device.create_buffer<luisa::float4>(pixel_count);
-      _gi_geom_prev = _scene->device.create_buffer<RestirGiGeomGpu>(pixel_count);
-      _m_pair_prev = _scene->device.create_buffer<luisa::float2>(pixel_count);
-      _x2_nee_prev = _scene->device.create_buffer<RestirX2NeeGpu>(pixel_count);
-      _has_prev_pass = false;
-    }
-    if (!_init_deep_rays || _init_deep_rays.size() < deep_cap) {
-      _init_deep_rays = _scene->device.create_buffer<RestirShadowRayGpu>(deep_cap);
-      _init_deep_payloads = _scene->device.create_buffer<RestirDeepNeePayloadGpu>(deep_cap);
-    }
-    if (!_shift_di || _shift_di.size() < shift_sz) {
-      _shift_di = _scene->device.create_buffer<luisa::float4>(shift_sz);
-      _shift_gi = _scene->device.create_buffer<luisa::float4>(shift_sz);
-      _rc_vis_items = _scene->device.create_buffer<RestirRcVisItemGpu>(vis_sz);
-      _x2_svm_queue = _scene->device.create_buffer<luisa::uint>(vis_sz);
-    }
-  }
-
   void ensure_kernels(bool is_cpu) {
     if (_aux_kernels.accum_k) {
       return;
@@ -1761,51 +1644,7 @@ private:
   bool _skip_delayed_di{false};
   bool _profile{false};
 
-  Buffer<luisa::uint> _counters;
-  Buffer<float> _dummy_filter;
-  Buffer<luisa::float4> _shader_const_em;
-  Buffer<float> _accum_rgb;
-  Buffer<float> _direct_emit;
-
-  Buffer<luisa::float4> _prim_ng_depth_cur, _prim_p_flags_cur, _prim_ns_scale_cur;
-  Buffer<luisa::float4> _prim_alb_cur, _prim_beta_cur, _prim_wi_bu_cur;
-  Buffer<luisa::uint4> _prim_ip_bv_cur;
-  Buffer<luisa::uint> _prim_fb_cur;
-
-  Buffer<luisa::float4> _prim_ng_depth_prev, _prim_p_flags_prev, _prim_ns_scale_prev;
-  Buffer<luisa::float4> _prim_alb_prev, _prim_beta_prev, _prim_wi_bu_prev;
-  Buffer<luisa::uint4> _prim_ip_bv_prev;
-  Buffer<luisa::uint> _prim_fb_prev;
-
-  Buffer<luisa::float4> _di_fw_a, _di_fw_b, _di_fw_prev, _di_em_fw;
-  Buffer<RestirDiGeomGpu> _di_geom_a, _di_geom_b, _di_geom_prev, _di_em_geom;
-
-  Buffer<luisa::float4> _gi_fw_a, _gi_fw_b, _gi_fw_prev;
-  Buffer<float> _gi_init_wsum;
-  Buffer<luisa::uint> _gi_init_rng;
-  Buffer<RestirGiGeomGpu> _gi_geom_a, _gi_geom_b, _gi_geom_prev;
-
-  Buffer<luisa::float2> _m_pair_a, _m_pair_b, _m_pair_prev;
-  Buffer<RestirX2NeeGpu> _x2_nee_a, _x2_nee_b, _x2_nee_prev;
-
-  Buffer<RestirRcMetaGpu> _rc_meta;
-  Buffer<luisa::uint> _rc_meta_valid;
-  Buffer<float> _rc_sum_F, _rc_sum_Ltail;
-
-  Buffer<RestirInitWalkGpu> _init_walks;
-  Buffer<RestirShadowRayGpu> _init_di_rays, _init_delayed_di_rays;
-  Buffer<luisa::float4> _init_di_fw_pl, _init_delayed_di_fw_pl;
-  Buffer<RestirDiGeomGpu> _init_di_geom_pl, _init_delayed_di_geom_pl;
-
-  Buffer<RestirShadowRayGpu> _init_deep_rays, _init_smooth_rays;
-  Buffer<RestirDeepNeePayloadGpu> _init_deep_payloads, _init_smooth_payloads;
-
-  Buffer<luisa::float4> _shift_di, _shift_gi;
-  Buffer<RestirRcVisItemGpu> _rc_vis_items;
-  Buffer<luisa::uint> _x2_svm_queue, _nonlamb_queue;
-  Buffer<luisa::uint> _active_a, _active_b;
-  Buffer<WfTraceRayGpu> _trace_rays, _trace_rays_b;
-  Buffer<WfTraceHitGpu> _trace_hits;
+  restir_pt::Buffers _buffers;
 
   std::optional<Shader1D<
       Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>, Buffer<RestirInitWalkGpu>,
@@ -1838,7 +1677,7 @@ private:
 
 std::shared_ptr<const IntegratorPlugin>
 make_restir_pt_integrator_plugin() noexcept {
-  return std::make_shared<RunnerPlugin<RestirPtRunner>>();
+  return std::make_shared<QueuedRunnerPlugin<RestirPtRunner, restir_pt::Buffers>>();
 }
 
 } // namespace psycles::render::detail

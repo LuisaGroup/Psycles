@@ -9,6 +9,8 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/memory/render_memory.h>
 
+#include <algorithm>
+
 namespace psycles::render::detail::gdpt {
 
 // Base and shifted paths reuse the same intersection queues in separate
