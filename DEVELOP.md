@@ -6,6 +6,8 @@ This guide documents Psycles' repository structure, semantic and performance inv
 
 ## Repository Structure
 
+See [ownership and transport migration](docs/render-architecture.md) for dependency rules and plugin registration.
+
 ```text
 Psycles/
   include/psycles/
