@@ -1,7 +1,7 @@
 #include <psycles/luisa/spectrum.h>
 
 #include <psycles/luisa/cycles_path_state.h>
-#include "../thin_film_fresnel.h"
+#include "../../luisa/thin_film_fresnel.h"
 
 namespace psycles::luisa_backend {
 

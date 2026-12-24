@@ -139,10 +139,10 @@ set(PSYCLES_LIGHT_SOURCES
 
 set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_bsdf_tables.cpp
-    src/luisa/cycles_spectrum.cpp
-    src/luisa/cycles_spectrum_tables.cpp
-    src/luisa/spectrum/illuminant_atlas.cpp
-    src/luisa/spectrum/sampled_spectrum.cpp
+    src/render/spectra/spectral_tables.cpp
+    src/render/spectra/spectrum_tables.cpp
+    src/render/spectra/illuminant_atlas.cpp
+    src/render/spectra/sampled.cpp
     src/luisa/cycles_thin_film_table_5_2_1.cpp
     src/platform/cost_model.cpp
     src/luisa/thin_film_fresnel.cpp
@@ -163,10 +163,10 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/path_kernel_area_light.cpp)
 
 set(PSYCLES_ENGINE_SPECTRUM_SOURCES
-    src/luisa/spectrum/spectrum_registry.cpp
-    src/luisa/spectrum/srgb_spectrum.cpp
-    src/luisa/spectrum/xyz3_spectrum.cpp
-    src/luisa/spectrum/hero_spectrum.cpp)
+    src/render/spectra/registry.cpp
+    src/render/spectra/srgb.cpp
+    src/render/spectra/xyz3.cpp
+    src/render/spectra/hero.cpp)
 
 set(PSYCLES_ENGINE_LENS_SOURCES
     src/render/lenses/projection.cpp)
@@ -176,11 +176,11 @@ set(PSYCLES_ENGINE_SENSOR_SOURCES
     src/render/sensors/bidirectional.cpp)
 
 set(PSYCLES_ENGINE_SAMPLER_SOURCES
-    src/luisa/sampler/sampler_registry.cpp
-    src/luisa/sampler/tabulated_sobol_sampler.cpp
-    src/luisa/sampler/sobol_burley_sampler.cpp
-    src/luisa/sampler/pmj02bn_sampler.cpp
-    src/luisa/sampler/independent_sampler.cpp)
+    src/render/samplers/registry.cpp
+    src/render/samplers/tabulated_sobol.cpp
+    src/render/samplers/sobol_burley.cpp
+    src/render/samplers/pmj02bn.cpp
+    src/render/samplers/independent.cpp)
 
 set(PSYCLES_ENGINE_INTEGRATOR_SOURCES
     src/luisa/integrator/integrator_registry.cpp
