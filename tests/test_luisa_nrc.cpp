@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -517,6 +518,96 @@ int run(Device &device, TestMode mode, const char *dump_path) {
   return 0;
 }
 
+// Opt-in timing only. Measure a complete synchronous render with profiling
+// disabled first. Stage counters deliberately insert fences, so keep their
+// runs separate. The first batch includes lazy compilation and NRC warmup.
+int benchmark(Device &device, unsigned slots, bool path_only) {
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  };
+  constexpr unsigned width = 512u, height = 384u;
+  constexpr unsigned batch = 4u, batches = 6u;
+  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  const auto scene = make_cornell_box(false, true);
+  const auto scene_start = Clock::now();
+  const auto compiled = compiler.compile_scene(scene);
+  if (!compiled.ok()) { return 1; }
+  std::cout << "Cornell scene compilation ms=" << ms(scene_start) << std::endl;
+
+  for (bool profile : {false, true}) {
+    for (unsigned seed : {42u, 113u}) {
+      // Reverse the order for the second seed.
+      for (bool staged : {seed == 113u, seed != 113u}) {
+        const auto schedule = staged ? Scheduler::wavefront_staged : Scheduler::megakernel;
+        b::LuisaPathTracerBackend renderer{
+            Device{device.impl_shared()},
+            {.next_event_estimation = true,
+             .scheduler = schedule,
+             .wavefront_frame_capacity = slots,
+             .wavefront_tail_megakernel_threshold = 0u}};
+        c::RenderSettings settings{.full_extent = {width, height},
+                                   .seed = seed,
+                                   .pixel_filter = c::PixelFilter::box,
+                                   .filter_width = 1.0f};
+        auto &integrator = settings.integrator;
+        integrator.integrator_config = {
+            .kind = c::IntegratorKind::nrc,
+            .nrc_train_batch_size = 2048u,
+            .nrc_train_steps_per_pass = 2u,
+            .nrc_warmup_steps = 12u,
+            .nrc_hash_table_log2 = 12u,
+            .nrc_mode = (profile ? 0x100u : 0u) | (path_only ? 2u : 0u)};
+        integrator.caustics_method = c::CausticsMethod::none;
+        integrator.max_bounces = 6u;
+        integrator.diffuse_bounces = 6u;
+        integrator.glossy_bounces = 6u;
+        integrator.transmission_bounces = 6u;
+        integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
+        for (const auto &pass : passes) {
+          settings.passes.push_back({.kind = pass.kind, .channels = pass.channels});
+        }
+        const auto start = Clock::now();
+        auto session = renderer.create_session(*compiled.scene, settings);
+        if (!session) { return 2; }
+        const auto init_ms = ms(start);
+        Output output;
+        for (unsigned i = 0; i < batches; ++i) {
+          const auto t = Clock::now();
+          if (!session->render_samples({.first = batch * i, .count = batch,
+                                        .offset = 0u, .total = batch * batches}, output) ||
+              output.cancelled()) { return 3; }
+          const double elapsed = ms(t);
+          const auto *counts = output.find(c::PassKind::sample_count);
+          const auto *image = output.find(c::PassKind::combined);
+          if (!counts || !image || counts->pixels.size() != width * height ||
+              image->pixels.size() != 4u * width * height ||
+              !std::all_of(counts->pixels.begin(), counts->pixels.end(),
+                           [i](float x) { return x == float((i + 1u) * batch); })) {
+            std::cerr << "Invalid progressive sample count at batch " << i << '\n';
+            return 4;
+          }
+          double rgb = 0.0;
+          for (std::size_t p = 0; p < image->pixels.size(); ++p) {
+            if (!std::isfinite(image->pixels[p])) { return 5; }
+            if (p % 4u != 3u) { rgb += image->pixels[p]; }
+          }
+          if (!(rgb > 0.0)) { return 6; }
+          std::cout << "NRC_TIMING scheduler=" << b::luisa_path_scheduler_name(schedule)
+                    << " mode=" << (path_only ? "path" : "online")
+                    << " profile=" << profile << " slots=" << slots
+                    << " width=" << width << " height=" << height
+                    << " seed=" << seed << " spp=" << batch << " batch=" << i
+                    << " setup_ms=" << init_ms << " render_ms=" << elapsed
+                    << " mean=" << rgb / (width * height * 3u) << std::endl;
+        }
+        if (session->executor_build_count() != 1u) { return 7; }
+      }
+    }
+  }
+  return 0;
+}
+
 } // namespace transport
 
 } // namespace
@@ -537,6 +628,11 @@ int main(int argc, char **argv) {
   if (argc > 2) {
     using Mode = transport::TestMode;
     const std::string option{argv[2]};
+    if (option == "--timing" || option == "--timing-path") {
+      const auto slots = argc > 3 ? std::stoul(argv[3]) : 65536ul;
+      if (slots == 0u || slots > (1ul << 24u)) { return 1; }
+      return transport::benchmark(device, static_cast<unsigned>(slots), option == "--timing-path");
+    }
     const char *dump = argc > 3 ? argv[3] : nullptr;
     if (option == "--transport") { return transport::run(device, Mode::path_only, dump); }
     if (option == "--delayed") { return transport::run(device, Mode::delayed, dump); }
