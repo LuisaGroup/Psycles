@@ -3,7 +3,7 @@
 
 #include "path_kernel_scene_geometry_plan.h"
 #include "path_kernel_scene_traversal.h"
-#include "../render/sensors/path_tracer_camera.h"
+#include "../render/sensors/camera.h"
 #include "path_tracer_cycles_svm_background.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_shadow.h"

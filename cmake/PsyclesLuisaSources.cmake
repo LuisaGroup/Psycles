@@ -172,8 +172,8 @@ set(PSYCLES_ENGINE_LENS_SOURCES
     src/render/lenses/projection.cpp)
 
 set(PSYCLES_ENGINE_SENSOR_SOURCES
-    src/render/sensors/path_tracer_camera.cpp
-    src/render/sensors/bidir_camera.cpp)
+    src/render/sensors/camera.cpp
+    src/render/sensors/bidirectional.cpp)
 
 set(PSYCLES_ENGINE_SAMPLER_SOURCES
     src/luisa/sampler/sampler_registry.cpp

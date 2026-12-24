@@ -6,7 +6,7 @@
 #include "../detail/indexed_quad_access.h"
 #include "../ooc_accel_cache.h"
 #include "../ooc_instance_partition_cache.h"
-#include "../../render/sensors/path_camera_footprint.h"
+#include "../../render/sensors/footprint.h"
 #include "../path_kernel_area_light.h"
 #include "../path_tracer_environment.h"
 #include <psycles/luisa/background_sampling.h>

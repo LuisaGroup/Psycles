@@ -1,4 +1,4 @@
-#include "path_tracer_camera.h"
+#include "camera.h"
 #include <psycles/luisa/cycles_sampler.h>
 
 #include <psycles/luisa/camera_sampling.h>

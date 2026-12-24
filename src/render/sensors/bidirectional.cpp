@@ -1,4 +1,4 @@
-#include "bidir_camera.h"
+#include "bidirectional.h"
 
 #include "../../luisa/detail/bidir_normalize.h"
 #include "../../luisa/path_tracer_types.h"

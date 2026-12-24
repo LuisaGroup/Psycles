@@ -6,7 +6,7 @@
 #include "../path_kernel_scene_geometry_plan.h"
 #include "../path_kernel_stage_policy.h"
 #include "../path_kernel_volume_state.h"
-#include "../../render/sensors/path_tracer_camera.h"
+#include "../../render/sensors/camera.h"
 #include "../path_tracer_environment.h"
 #include "../path_tracer_geometry.h"
 #include "../path_tracer_light_distribution.h"

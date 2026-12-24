@@ -1,5 +1,5 @@
 #include "cycles_camera_projection_test_support.h"
-#include "../src/render/sensors/path_tracer_camera.h"
+#include "../src/render/sensors/camera.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 
 #include <psycles/compiler/cycles_camera.h>

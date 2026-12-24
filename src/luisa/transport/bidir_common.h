@@ -2,7 +2,7 @@
 
 #include "../path_tracer_internal.h"
 #include "../detail/bidir_normalize.h"
-#include "../../render/sensors/bidir_camera.h"
+#include "../../render/sensors/bidirectional.h"
 
 #include <psycles/luisa/cycles_transform.h>
 
