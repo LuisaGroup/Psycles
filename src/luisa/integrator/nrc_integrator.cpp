@@ -101,9 +101,9 @@ public:
         _camera_projection{config.camera_projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)} {
-    _pass.initialize(_scene->device, _light_meta, _int_cfg.nrc_hash_table_log2,
-                     _int_cfg.nrc_mode, _enable_cache);
+        _light_meta{build_bidir_light_meta(*config.scene)},
+        _pass{_scene->device, _light_meta, _int_cfg.nrc_hash_table_log2,
+              _int_cfg.nrc_mode, _enable_cache} {
     compile_kernels();
   }
 
@@ -145,7 +145,7 @@ public:
     const auto storage = enable_profile
                              ? _pass.plan(pixel_count, num_train_rays, batch_size)
                              : NrcStoragePlan{};
-    _pass.prepare(_scene->device, stream, pixel_count, num_train_rays, batch_size,
+    _pass.prepare(stream, pixel_count, num_train_rays, batch_size,
                   is_first_batch && !persist_weights, dispatch.parameters.seed);
 
     if (is_first_batch) {

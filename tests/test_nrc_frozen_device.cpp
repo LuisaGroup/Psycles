@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
-#include "../src/luisa/passes/nrc/nrc_network_coop.h"
+#include "../src/luisa/passes/nrc/nrc_pass.h"
 
 #include <luisa/luisa-compute.h>
 
@@ -140,9 +140,21 @@ void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &e
     require((records[i].mat.w != 0u) == (kind == 2u || kind == 5u), "packed query", i);
   }
 
-  stream << evaluate(queries, prefix, normals, albedo, hash, weights,
-                     film, film_normals, film_albedo, counts, grid, n, 0u).dispatch(lanes)
-         << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
+  const NrcInference inference{
+      .queries = queries.view(),
+      .prefix = prefix.view(),
+      .normals = normals.view(),
+      .albedo = albedo.view(),
+      .hash_ema = hash.view(),
+      .combined = film.view(),
+      .film_normals = film_normals.view(),
+      .film_albedo = film_albedo.view(),
+      .sample_count = counts.view(),
+      .grid = grid,
+      .pixel_count = n,
+      .write_aux = 0u};
+  inference.enqueue(stream, evaluate, weights.view());
+  stream << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
   for (unsigned i = 0u; i < lanes; ++i) {
     if (i >= n) {
       require(same(pixels[i], initial) && samples[i] == 11u, "padded lane modified", i);

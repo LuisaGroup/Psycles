@@ -52,23 +52,63 @@ struct NrcAllocate {
   }
 };
 
-// One instance per recording session. No scene, camera or traversal ownership.
+[[nodiscard]] inline std::uint32_t nrc_round_block(std::uint32_t n) noexcept {
+  return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
+}
+
+// Non-owning dispatch bindings. Both precisions consume identical records and
+// film views. Only the model representation and compiled shader differ.
+struct NrcInference {
+  BufferView<NrcQueryRecordGpu> queries;
+  BufferView<luisa::float4> prefix;
+  BufferView<luisa::float4> normals;
+  BufferView<luisa::float4> albedo;
+  BufferView<luisa::half2> hash_ema;
+  BufferView<luisa::float4> combined;
+  BufferView<luisa::float4> film_normals;
+  BufferView<luisa::float4> film_albedo;
+  BufferView<luisa::uint> sample_count;
+  NrcGridParamsGpu grid;
+  std::uint32_t pixel_count;
+  std::uint32_t write_aux;
+
+  void enqueue(Stream &stream, const NrcNetworkKernels::EvalQueriesShader &shader,
+               BufferView<float> model) const {
+    dispatch(stream, shader, model);
+  }
+
+  void enqueue(Stream &stream, const NrcCoopNetworkKernels::EvalQueriesCoopShader &shader,
+               ByteBufferView model) const {
+    dispatch(stream, shader, model);
+  }
+
+private:
+  template<typename Shader, typename Model>
+  void dispatch(Stream &stream, const Shader &shader, Model model) const {
+    stream << shader(queries, prefix, normals, albedo, hash_ema, model,
+                     combined, film_normals, film_albedo, sample_count,
+                     grid, pixel_count, write_aux)
+                  .dispatch(nrc_round_block(pixel_count));
+  }
+};
+
+// The device, model layout and precision are fixed for a recording session.
+// Create a fresh pass to change them. Only per-dispatch scratch may grow.
 class NrcPass {
 public:
   NrcRecords records;
 
-  void initialize(Device &dev, const BidirLightMeta &light_meta, std::uint32_t hash_log2,
-                  std::uint32_t mode, bool enable_cache) {
-    _hash_log2 = std::clamp(hash_log2, 10u, 18u);
-    _hash_table_size = 1u << _hash_log2;
-    _hash_entry_count = kHashLevels * _hash_table_size;
-    _hash_param_count = _hash_entry_count * kHashFeatures;
-    _grid_params = make_grid_params(light_meta, _hash_log2);
-    // Use hardware FP16 Tensor Core MLP via VK_NV_cooperative_vector when supported
-    // (bit 0x200u in nrc_mode explicitly forces portable FP32 fallback for A/B profiling).
-    _use_coop_vec = nrc_use_cooperative(mode, [&] {
-      return nrc_device_supports_coop_vec_f16(dev);
-    });
+  NrcPass(Device &dev, const BidirLightMeta &light_meta, std::uint32_t hash_log2,
+          std::uint32_t mode, bool enable_cache)
+      : _device{dev},
+        _hash_log2{std::clamp(hash_log2, 10u, 18u)},
+        _hash_table_size{1u << _hash_log2},
+        _hash_entry_count{kHashLevels * _hash_table_size},
+        _hash_param_count{_hash_entry_count * kHashFeatures},
+        _grid_params{make_grid_params(light_meta, _hash_log2)},
+        _use_coop_vec{nrc_use_cooperative(mode, [&] {
+          return nrc_device_supports_coop_vec_f16(dev);
+        })} {
     if (_use_coop_vec) {
       compile_nrc_hash_adam_kernel(dev, enable_cache, _net_kernels.train_hash_adam_k);
       compile_nrc_coop_network_kernels(dev, enable_cache, _coop_kernels);
@@ -87,10 +127,10 @@ public:
     return result;
   }
 
-  void prepare(Device &dev, Stream &stream, std::uint32_t pixel_count,
+  void prepare(Stream &stream, std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size,
                bool reset, std::uint32_t seed) {
-    reserve(dev, pixel_count, num_train_rays, batch_size);
+    reserve(pixel_count, num_train_rays, batch_size);
     if (!_weights_initialized || reset) {
       reset_weights(stream, seed);
     }
@@ -104,14 +144,14 @@ public:
                     records.train_samples, records.sample_counter,
                     _hash_weights_ema, _mlp_ema_f16,
                     _grid_params, num_train_rays, kMaxTrainSamples, enable_st)
-                    .dispatch(round_block(num_train_rays));
+                    .dispatch(nrc_round_block(num_train_rays));
     } else {
       stream << (*_net_kernels.finalize_train_k)(
                     records.train_chains, records.chain_metas, records.tail_queries,
                     records.train_samples, records.sample_counter,
                     _hash_weights_ema, _mlp_weights_ema,
                     _grid_params, num_train_rays, kMaxTrainSamples, enable_st)
-                    .dispatch(round_block(num_train_rays));
+                    .dispatch(nrc_round_block(num_train_rays));
     }
   }
 
@@ -131,7 +171,7 @@ public:
                     _hash_weights, _mlp_train_f16, _mlp_train_t_f16,
                     _mlp_grad_bb, _hash_grad,
                     _grid_params, batch_size, batch_seed)
-                    .dispatch(round_block(batch_size));
+                    .dispatch(nrc_round_block(batch_size));
     } else {
       stream << (*_net_kernels.train_fwd_bwd_k)(
                     records.train_samples, records.sample_counter,
@@ -139,7 +179,7 @@ public:
                     _act_x, _act_h0, _act_h1, _act_h2,
                     _del_0, _del_1, _del_2, _del_3,
                     _grid_params, batch_size, batch_seed)
-                    .dispatch(round_block(batch_size));
+                    .dispatch(nrc_round_block(batch_size));
     }
     const double ts1 = enable_profile ? stamp() : 0.0;
     if (enable_profile) prof_train_fwdbwd_ms += ts1 - ts0;
@@ -151,7 +191,7 @@ public:
                     _mlp_weights, _mlp_weights_ema, _mlp_m, _mlp_v,
                     _mlp_grad_bb, _mlp_train_f16, _mlp_train_t_f16, _mlp_ema_f16,
                     records.sample_counter, mlp_adam, batch_size)
-                    .dispatch(round_block(kMlpParamCount));
+                    .dispatch(nrc_round_block(kMlpParamCount));
     } else {
       stream << (*_net_kernels.train_mlp_grad_splitk_k)(
                     _mlp_grad_partial,
@@ -162,7 +202,7 @@ public:
       stream << (*_net_kernels.train_mlp_adam_reduce_k)(
                     _mlp_weights, _mlp_weights_ema, _mlp_m, _mlp_v,
                     _mlp_grad_partial, records.sample_counter, mlp_adam, batch_size)
-                    .dispatch(round_block(kMlpParamCount));
+                    .dispatch(nrc_round_block(kMlpParamCount));
     }
     const double ts2 = enable_profile ? stamp() : 0.0;
     if (enable_profile) prof_train_mlp_adam_ms += ts2 - ts1;
@@ -172,7 +212,7 @@ public:
     stream << (*_net_kernels.train_hash_adam_k)(
                   _hash_weights, _hash_weights_ema, _hash_m, _hash_v, _hash_grad,
                   records.sample_counter, hash_adam, _hash_entry_count, batch_size)
-                  .dispatch(round_block(_hash_entry_count));
+                  .dispatch(nrc_round_block(_hash_entry_count));
     // Publish this version only after both MLP and hash EMA updates have
     // been enqueued. Readers run on the same ordered stream.
     _train_step = next_step;
@@ -184,28 +224,27 @@ public:
                 BufferView<luisa::float4> normal_view, BufferView<luisa::float4> albedo_view,
                 BufferView<luisa::uint> sample_count, std::uint32_t pixel_count,
                 std::uint32_t write_aux) {
+    const NrcInference inference{
+        .queries = records.render_queries.view(),
+        .prefix = records.pass_rad.view(),
+        .normals = records.pass_normal.view(),
+        .albedo = records.pass_albedo.view(),
+        .hash_ema = _hash_weights_ema.view(),
+        .combined = combined,
+        .film_normals = normal_view,
+        .film_albedo = albedo_view,
+        .sample_count = sample_count,
+        .grid = _grid_params,
+        .pixel_count = pixel_count,
+        .write_aux = write_aux};
     if (_use_coop_vec) {
-      stream << (*_coop_kernels.eval_queries_k)(
-                    records.render_queries, records.pass_rad, records.pass_normal, records.pass_albedo,
-                    _hash_weights_ema, _mlp_ema_f16,
-                    combined, normal_view, albedo_view, sample_count,
-                    _grid_params, pixel_count, write_aux)
-                    .dispatch(round_block(pixel_count));
+      inference.enqueue(stream, *_coop_kernels.eval_queries_k, _mlp_ema_f16.view());
     } else {
-      stream << (*_net_kernels.eval_queries_k)(
-                    records.render_queries, records.pass_rad, records.pass_normal, records.pass_albedo,
-                    _hash_weights_ema, _mlp_weights_ema,
-                    combined, normal_view, albedo_view, sample_count,
-                    _grid_params, pixel_count, write_aux)
-                    .dispatch(round_block(pixel_count));
+      inference.enqueue(stream, *_net_kernels.eval_queries_k, _mlp_weights_ema.view());
     }
   }
 
 private:
-  static std::uint32_t round_block(std::uint32_t n) noexcept {
-    return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
-  }
-
   // Planning and allocation traverse the same buffer list. All counts are
   // element counts except the explicitly typed byte buffers.
   template<typename Request>
@@ -249,12 +288,12 @@ private:
     }
   }
 
-  void reserve(Device &dev, std::uint32_t pixel_count,
+  void reserve(std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size) {
     if (!_hash_weights || _hash_weights.size() != _hash_entry_count || !_mlp_weights) {
       _weights_initialized = false;
     }
-    visit_storage(pixel_count, num_train_rays, batch_size, NrcAllocate{dev});
+    visit_storage(pixel_count, num_train_rays, batch_size, NrcAllocate{_device});
   }
 
   void reset_weights(Stream &stream, std::uint32_t seed) {
@@ -304,13 +343,13 @@ private:
     _weights_initialized = true;
   }
 
-  std::uint32_t _hash_log2{15u};
-  std::uint32_t _hash_table_size{32768u};
-  std::uint32_t _hash_entry_count{0u};
-  std::uint32_t _hash_param_count{0u};
-  NrcGridParamsGpu _grid_params{};
-
-  bool _use_coop_vec{false};
+  Device &_device;
+  const std::uint32_t _hash_log2;
+  const std::uint32_t _hash_table_size;
+  const std::uint32_t _hash_entry_count;
+  const std::uint32_t _hash_param_count;
+  const NrcGridParamsGpu _grid_params;
+  const bool _use_coop_vec;
   bool _weights_initialized{false};
   std::uint64_t _train_step{0u};
 
