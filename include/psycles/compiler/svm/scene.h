@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/svm/cycles_svm_compiler.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include <array>
 #include <cstdint>

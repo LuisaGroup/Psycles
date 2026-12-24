@@ -8,10 +8,10 @@
 #error "Include <psycles/luisa/cycles_svm.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/compiler/svm/cycles_svm_closure_usage.h>
-#include <psycles/compiler/svm/cycles_svm_node_types.h>
-#include <psycles/compiler/svm/cycles_svm_noise_usage.h>
-#include <psycles/compiler/osl/cycles_svm_osl_binding.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/node_types.h>
+#include <psycles/compiler/svm/noise_usage.h>
+#include <psycles/compiler/osl/binding.h>
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/spectrum.h>

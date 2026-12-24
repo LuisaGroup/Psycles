@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/svm/cycles_svm_types.h>
+#include <psycles/compiler/svm/types.h>
 #include <psycles/scene/scene.h>
 
 #include <cstdint>

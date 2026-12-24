@@ -1,11 +1,11 @@
 #pragma once
 
-#include <psycles/compiler/svm/cycles_svm_attribute_request.h>
-#include <psycles/compiler/svm/cycles_svm_bytecode.h>
-#include <psycles/compiler/svm/cycles_svm_closure_usage.h>
-#include <psycles/compiler/svm/cycles_svm_ir.h>
-#include <psycles/compiler/svm/cycles_svm_noise_usage.h>
-#include <psycles/compiler/osl/cycles_svm_osl_binding.h>
+#include <psycles/compiler/svm/attribute_request.h>
+#include <psycles/compiler/svm/bytecode.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/ir.h>
+#include <psycles/compiler/svm/noise_usage.h>
+#include <psycles/compiler/osl/binding.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/linear_light.h>

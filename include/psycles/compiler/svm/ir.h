@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/compiler/svm/cycles_svm_closure_usage.h>
-#include <psycles/compiler/svm/cycles_svm_node_types.h>
-#include <psycles/compiler/svm/cycles_svm_noise_usage.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/node_types.h>
+#include <psycles/compiler/svm/noise_usage.h>
 
 #include <array>
 #include <cstdint>

@@ -1,2 +1,2 @@
 // Compatibility forwarding header. Use the module path below in new code.
-#include <psycles/compiler/svm/cycles_svm_attribute_request.h>
+#include <psycles/compiler/svm/attribute_request.h>

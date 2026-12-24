@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/bridge/usd/import/usd_space.h>
+#include <psycles/bridge/usd/import/space.h>
 
 #if defined(PSYCLES_HAS_OPENUSD)
 #include <pxr/imaging/hd/renderDelegate.h>

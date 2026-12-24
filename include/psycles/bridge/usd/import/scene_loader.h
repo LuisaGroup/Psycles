@@ -3,7 +3,7 @@
 #include <psycles/compiler/graph/usd_material_frontend.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
-#include <psycles/bridge/usd/import/usd_space.h>
+#include <psycles/bridge/usd/import/space.h>
 #include <psycles/bridge/usd/import/usda_parser.h>
 
 #include <cstdint>

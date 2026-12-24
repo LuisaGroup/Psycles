@@ -1,2 +1,2 @@
 // Compatibility forwarding header. Use the module path below in new code.
-#include <psycles/compiler/graph/cycles_camera.h>
+#include <psycles/compiler/graph/camera.h>

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <optional>
 
-#include <psycles/scene/cycles_abi.h>
+#include <psycles/scene/abi.h>
 #include <psycles/scene/surface.h>
 #include <psycles/luisa/spectrum.h>
 

@@ -17,7 +17,7 @@
 
 #pragma once
 
-#include <psycles/compiler/svm/cycles_svm_types.h>
+#include <psycles/compiler/svm/types.h>
 
 namespace psycles::compiler::cycles_svm {
 

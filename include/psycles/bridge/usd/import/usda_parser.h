@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/core/math.h>
-#include <psycles/bridge/usd/import/usd_space.h>
+#include <psycles/bridge/usd/import/space.h>
 
 #include <cstdint>
 #include <filesystem>

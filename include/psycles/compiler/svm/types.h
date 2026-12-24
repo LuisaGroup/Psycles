@@ -207,7 +207,7 @@ struct SVMInputFloat3 {
 enum ShaderNodeType : uint {
 #define SHADER_NODE_TYPE(name) name,
 #define SHADER_NODE_TYPE_DERIVATIVE(name) name, name##_DERIVATIVE,
-#include <psycles/compiler/svm/cycles_svm_node_types_template.h>
+#include <psycles/compiler/svm/node_types_template.h>
 
   NODE_NUM
 };
