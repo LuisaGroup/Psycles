@@ -2,6 +2,7 @@
 #include "../transport/bidir/traversal.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
+#include "../../schedule/queues/command_batch.h"
 #include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
 #include "buffers.h"
@@ -97,6 +98,7 @@ public:
     _tracer.clear_f32(stream, _buffers.cam_rgb, pixel_count * 3u);
     _tracer.clear_f32(stream, _buffers.splat_rgb, pixel_count * 3u);
 
+    scheduler::CommandBatch batch{stream, luisa::compute::CommandList{}};
     shape.waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
         const auto [sample_first, p_off, p_cnt, num_lanes] = wave;
 
@@ -110,27 +112,23 @@ public:
                                     sample_first, num_lanes, max_verts, from_light);
             return;
           }
-          luisa::compute::CommandList cmd;
-          cmd.reserve(2u, 0u);
-          cmd << (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u);
           auto &queue = _buffers.closest;
-          cmd << (*init)(vertices, counts, _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
-                         dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
-                         num_lanes, max_verts).dispatch(num_lanes);
-          stream << cmd.commit();
+          batch.submit(
+              (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u),
+              (*init)(vertices, counts, _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
+                      dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
+                      num_lanes, max_verts).dispatch(num_lanes));
           scheduler::record_wavefront_steps(
-              queue.active_a, queue.active_b, 1u, max_verts,
+              queue.active_a, queue.active_b, {1u, max_verts},
               [&](std::uint32_t bounce, auto queues) {
                 auto [input, output, src, dst] = queues;
                 _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes);
-                luisa::compute::CommandList commands;
-                commands.reserve(2u, 0u);
-                commands << (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u);
-                commands << (*step)(vertices, counts, _buffers.walk_states, input, queue.trace_hits,
-                                    output, queue.trace_rays, _buffers.counters, src, dst,
-                                    dispatch.parameters, cam_params,
-                                    num_lanes, bounce, max_verts).dispatch(num_lanes);
-                stream << commands.commit();
+                batch.submit(
+                    (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u),
+                    (*step)(vertices, counts, _buffers.walk_states, input, queue.trace_hits,
+                            output, queue.trace_rays, _buffers.counters, src, dst,
+                            dispatch.parameters, cam_params,
+                            num_lanes, bounce, max_verts).dispatch(num_lanes));
               });
         };
         walk(_buffers.cam_verts, _buffers.cam_counts, _init_cam_k, _walk_cam_k, 0u);
@@ -145,16 +143,14 @@ public:
           const std::uint32_t s_max = max_verts - t;
           for (std::uint32_t s_beg = 0u; s_beg <= s_max; s_beg += max_s_per_chunk) {
             const std::uint32_t s_end = std::min(s_max, s_beg + max_s_per_chunk - 1u);
-            luisa::compute::CommandList cmd;
-            cmd.reserve(2u, 0u);
-            cmd << (*_clear_u32_k)(_buffers.counters.view(2u, 1u), 1u).dispatch(1u);
-            cmd << (*_connect_k)(_buffers.cam_verts, _buffers.cam_counts, _buffers.light_verts, _buffers.light_counts,
-                                 _buffers.walk_states, _buffers.cam_rgb,
-                                 _buffers.shadow_items, _buffers.counters, shadow_cap,
-                                 dispatch.parameters, cam_params,
-                                 p_off, p_cnt, num_lanes, t, s_beg, s_end)
-                        .dispatch(num_lanes);
-            stream << cmd.commit();
+            batch.submit(
+                (*_clear_u32_k)(_buffers.counters.view(2u, 1u), 1u).dispatch(1u),
+                (*_connect_k)(_buffers.cam_verts, _buffers.cam_counts, _buffers.light_verts, _buffers.light_counts,
+                              _buffers.walk_states, _buffers.cam_rgb,
+                              _buffers.shadow_items, _buffers.counters, shadow_cap,
+                              dispatch.parameters, cam_params,
+                              p_off, p_cnt, num_lanes, t, s_beg, s_end)
+                    .dispatch(num_lanes));
             _tracer.trace_shadow(stream, _buffers.shadow_items, _buffers.counters, 2u, shadow_cap, _buffers.cam_rgb, _buffers.splat_rgb);
           }
         }

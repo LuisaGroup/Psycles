@@ -23,14 +23,18 @@ template<typename Queue>
   return {a, b, 0u, 1u};
 }
 
-// Batched streams may need to combine the counter clear with the
-// estimator dispatch in a single command list. The scheduler still owns
-// the ping-pong order and restarts every subpath on queue A.
+// A walk can resume after a separately recorded primary ray. Counter parity
+// follows the number of completed iterations, independent of depth numbering.
+struct WavefrontRange {
+  std::uint32_t first_depth;
+  std::uint32_t end_depth;
+  std::uint32_t completed{};
+};
+
 template<typename Queue, typename Record>
-void record_wavefront_steps(Queue &a, Queue &b, std::uint32_t first_depth,
-                            std::uint32_t end_depth, Record &&record) {
-  for (auto depth = first_depth; depth < end_depth; ++depth) {
-    record(depth, wavefront_step(a, b, depth - first_depth));
+void record_wavefront_steps(Queue &a, Queue &b, WavefrontRange range, Record &&record) {
+  for (auto depth = range.first_depth; depth < range.end_depth; ++depth) {
+    record(depth, wavefront_step(a, b, range.completed++));
   }
 }
 
@@ -62,7 +66,7 @@ struct ImmediateWavefront {
   template<typename Shade>
   void walk(std::uint32_t first_depth, std::uint32_t end_depth,
             std::uint32_t capacity, Shade &&shade) const {
-    record_wavefront_steps(a, b, first_depth, end_depth, [&](auto depth, auto step) {
+    record_wavefront_steps(a, b, {first_depth, end_depth}, [&](auto depth, auto step) {
       begin_wavefront_step(step, tracer, stream, rays, hits, counts, capacity);
       shade(depth, step);
     });

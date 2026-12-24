@@ -1,4 +1,5 @@
 #include "../../schedule/coro/wavefront_step.h"
+#include "../../schedule/queues/command_batch.h"
 #include "buffers.h"
 #include "init_aux.h"
 #include <psycles/platform/device_execution.h>
@@ -111,33 +112,6 @@ using luisa::compute::isnan;
   out.mx7 = mxs[7]; out.my7 = mys[7];
   return out;
 }
-
-// Accumulates kernel dispatches into a single CommandList for one phase and submits
-// once at phase boundaries. When disabled (profiling or probe passes), dispatches go
-// straight to the stream exactly as before. Buffer handles are captured by value at
-// `push` time, and `flush` is called before any stream-side clear or readback.
-struct RestirBatchSubmitter {
-  Stream &stream;
-  bool enabled{true};
-  luisa::compute::CommandList cmd;
-
-  RestirBatchSubmitter(Stream &s, bool en) : stream{s}, enabled{en} {}
-
-  template<typename CmdT>
-  void push(CmdT &&c) noexcept {
-    if (enabled) {
-      cmd << std::forward<CmdT>(c);
-    } else {
-      stream << std::forward<CmdT>(c);
-    }
-  }
-
-  void flush() {
-    if (!cmd.empty()) {
-      stream << cmd.commit();
-    }
-  }
-};
 
 class RestirPtRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
@@ -261,21 +235,20 @@ public:
     const auto cam_wdiv = core::make_fast_div_u32(cam_params.window_w);
     const auto spatial_wdiv = core::make_fast_div_u32(width);
 
-    RestirBatchSubmitter batch{stream, false};
-    auto prof_stamp = [&]() -> double {
-      batch.flush();
-      stream << synchronize();
-      return std::chrono::duration<double, std::milli>(
-                 std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-    };
-
     for (std::uint32_t s = 0u; s < total_samples; ++s) {
       const std::uint32_t pass_id = dispatch.sample_first + s;
       const bool do_temporal =
           use_temporal && _has_prev_pass && ((_accum_passes % kTemporalEpoch) != 0u);
       const bool do_probe_init = !is_cpu && !_probed_scene;
-      batch.enabled = !_profile && !do_probe_init;
+      scheduler::CommandBatch batch{
+          stream, luisa::compute::CommandList{}, !_profile && !do_probe_init};
+      auto prof_stamp = [&]() -> double {
+        batch.flush();
+        stream << synchronize();
+        return std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+      };
 
       const double t0 = _profile ? prof_stamp() : 0.0;
 
@@ -321,11 +294,13 @@ public:
       batch.flush(); // end of init primary+vis batch
       if (_profile) prof_vis1_ms += prof_stamp() - t_pr1;
 
-      // d = 2 .. max_depth + 1: indirect GI bounces + primary specular chain (MistBox/Water/Glass!)
-      for (std::uint32_t d = 2u; d <= max_depth + 1u; ++d) {
-        auto [in_act, out_act, in_off, out_off] =
-            scheduler::wavefront_step(b.closest.active_a, b.closest.active_b, d - 1u);
-
+      // The primary shader wrote B. Indirect candidates resume there and
+      // trace_closest clears the opposite counter in the same dispatch.
+      const scheduler::WavefrontRange indirect{
+          .first_depth = 2u, .end_depth = max_depth + 2u, .completed = 1u};
+      scheduler::record_wavefront_steps(b.closest.active_a, b.closest.active_b, indirect,
+                                         [&](std::uint32_t d, auto queues) {
+        auto [in_act, out_act, in_off, out_off] = queues;
         const double td0 = _profile ? prof_stamp() : 0.0;
         batch.push((*_shift_kernels.trace_closest_gs_k)(
                        b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
@@ -368,9 +343,9 @@ public:
         } else {
           batch.flush();
         }
-      }
+      });
 
-      // Single batched visibility trace for ALL d >= 2 reconnected NEE (GiSum + X2Nee) + delayed DI!
+      // Drain reconnected and delayed direct visibility after all bounces.
       const double tvd0 = _profile ? prof_stamp() : 0.0;
       if (max_depth >= 2u) {
         batch.push((*_aux_kernels.init_deep_vis_k)(b.init_deep_rays, b.init_deep_payloads,

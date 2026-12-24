@@ -1,7 +1,10 @@
 #include "../src/render/schedule/coro/wavefront_step.h"
+#include "../src/render/schedule/queues/command_batch.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -44,6 +47,58 @@ struct Command {
   bool operator==(const Command &) const = default;
 };
 using Commands = std::vector<Command>;
+
+struct BatchCommands {
+  Commands pending;
+
+  void reserve(std::size_t count, std::size_t) { pending.reserve(count); }
+  void operator<<(Command command) { pending.push_back(command); }
+  bool empty() const { return pending.empty(); }
+  Commands commit() { return std::exchange(pending, {}); }
+};
+
+struct BatchStream {
+  std::vector<Commands> groups;
+  void operator<<(Commands commands) { groups.push_back(std::move(commands)); }
+  void operator<<(Command command) { groups.push_back({command}); }
+};
+
+// ReSTIR shades the primary separately, then fuses a counter clear with
+// each closest trace. Even an empty indirect walk must not submit work.
+bool check_batches(unsigned depth, bool grouped) {
+  using namespace psycles::render::detail::scheduler;
+  BatchStream stream;
+  CommandBatch batch{stream, BatchCommands{}, grouped};
+  batch.flush();
+  if (!stream.groups.empty()) { return false; }
+  batch.submit(Command{Op::clear, 0, 4}, Command{Op::camera, 0, 1});
+  unsigned a = 0, b = 1;
+  record_wavefront_steps(a, b, {.first_depth = 2, .end_depth = depth + 2, .completed = 1},
+                         [&](unsigned d, auto state) {
+    batch.push(Command{Op::closest, state.input_count, state.output_count, d});
+    batch.push(Command{Op::bounce, state.input, state.output, d});
+    batch.flush();
+    batch.flush();
+  });
+  stream << Command{Op::visibility, 3, depth};
+
+  std::vector<Commands> expected;
+  auto pair = [&](Command first, Command second) {
+    if (grouped) {
+      expected.push_back({first, second});
+    } else {
+      expected.push_back({first});
+      expected.push_back({second});
+    }
+  };
+  pair({Op::clear, 0, 4}, {Op::camera, 0, 1});
+  for (unsigned d = 2; d <= depth + 1; ++d) {
+    const auto src = (d - 1) % 2;
+    pair({Op::closest, src, 1 - src, d}, {Op::bounce, src, 1 - src, d});
+  }
+  expected.push_back({{Op::visibility, 3, depth}});
+  return expected == stream.groups;
+}
 
 struct TraceRecorder {
   Counts &counts;
@@ -198,6 +253,10 @@ int main() {
     }
   }
   for (unsigned depth = 0; depth <= 10; ++depth) {
+    if (!check_batches(depth, true) || !check_batches(depth, false)) {
+      std::cerr << "ReSTIR batch order differs at depth " << depth << '\n';
+      return 4;
+    }
     for (unsigned lanes : {1u, 13u, 4096u, 65536u}) {
       if (!check_walks(depth, lanes)) {
         std::cerr << "Wavefront schedule differs at depth " << depth
