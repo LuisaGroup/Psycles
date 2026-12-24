@@ -108,9 +108,16 @@ int main(int argc, char **argv) {
   for (const bool ortho : {false, true}) {
     const auto params = parameters(ortho);
     const auto projection = ortho ? CameraProjection::orthographic : CameraProjection::perspective;
-    const auto target = sensor::build_bidir_camera_params(params, projection, crop);
+    const auto sensor_for = [&](auto window) {
+      auto launch = params;
+      launch.window_x = window.x;
+      launch.window_y = window.y;
+      launch.window_width = window.width;
+      return sensor::build_bidir_camera_params(launch, projection, {window.width, window.height});
+    };
+    const auto target = sensor_for(crop);
     for (const auto window : {full, crop}) {
-      const auto source = sensor::build_bidir_camera_params(params, projection, window);
+      const auto source = sensor_for(window);
       const unsigned count = window.width * window.height;
       std::vector<luisa::float4> result(count * stride);
       auto output = device.create_buffer<luisa::float4>(result.size());

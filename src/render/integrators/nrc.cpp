@@ -166,12 +166,8 @@ public:
       ++_frame_counter;
     }
 
-    const PixelWindow win{.x = dispatch.parameters.window_x,
-                          .y = dispatch.parameters.window_y,
-                          .width = width,
-                          .height = height};
-    const auto cam_params =
-        build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const bool has_filter =
         dispatch.filter_table.size() >= sampling::pixel_filter_table_size;
     auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();

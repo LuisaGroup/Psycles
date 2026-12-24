@@ -72,11 +72,12 @@ namespace psycles::luisa_backend::detail::bidir {
 
 using namespace luisa::compute;
 
-// Camera parameter builder & DSL functions.
+// The kernel parameters are authoritative for the full-raster origin.
+// Extent is the current launch, including partial tiles at image borders.
 [[nodiscard]] BidirCameraParams build_bidir_camera_params(
     const RenderKernelParameters &params,
     contract::CameraProjection projection,
-    const contract::PixelWindow &window) noexcept;
+    contract::ImageExtent extent) noexcept;
 
 [[nodiscard]] Var<BidirCameraRay> bidir_camera_generate_ray(
     const Var<BidirCameraParams> &cam,

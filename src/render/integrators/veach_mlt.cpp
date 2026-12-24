@@ -86,8 +86,8 @@ public:
       _splat.initialize(_scene->device, pixel_count, _enable_cache);
     }
 
-    const PixelWindow win{.x = 0u, .y = 0u, .width = dispatch.width, .height = dispatch.height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
 
     // ------------------------------------------------------------------
     // 1. Direct lighting pass (len == 2 directly visible + len == 3 NEE/BSDF MIS)

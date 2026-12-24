@@ -116,8 +116,8 @@ public:
     ensure_buffers(pixel_count, n_boot, num_depths, num_chains, max_lanes, max_verts, boot_shadow_cap);
     ensure_kernels(max_depth, num_depths, max_verts, is_cpu);
 
-    const PixelWindow win{.x = 0u, .y = 0u, .width = dispatch.width, .height = dispatch.height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const std::uint32_t batch_seed =
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x85ebca6bu + 31u));
 

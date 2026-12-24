@@ -129,8 +129,8 @@ public:
     const bool has_sss = _scene->subsurface_accel.has_value();
 
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
-    const PixelWindow win{.x = 0u, .y = 0u, .width = width, .height = height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const float tau_r = std::clamp(_int_cfg.gdpt_roughness_threshold, 0.0f, 1.0f);
     const float d_min = std::max(_int_cfg.gdpt_min_distance, 0.0f);
 

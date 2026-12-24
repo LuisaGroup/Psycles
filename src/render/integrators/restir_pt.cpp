@@ -224,8 +224,8 @@ public:
       _skip_delayed_di = !_has_non_lambertian;
     }
 
-    const PixelWindow win{.x = 0u, .y = 0u, .width = width, .height = height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const bool has_filter =
         dispatch.filter_table.size() >= sampling::pixel_filter_table_size;
     auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();

@@ -11,12 +11,11 @@
 namespace psycles::luisa_backend::detail::bidir {
 
 using contract::CameraProjection;
-using contract::PixelWindow;
 
 BidirCameraParams build_bidir_camera_params(
     const RenderKernelParameters &params,
     CameraProjection projection,
-    const PixelWindow &window) noexcept {
+    contract::ImageExtent extent) noexcept {
   BidirCameraParams out{};
   const auto &t = params.camera_transform;
   // Matches path_tracer_camera.cpp:105: flip Z so camera forward is +Z in local space.
@@ -38,10 +37,10 @@ BidirCameraParams build_bidir_camera_params(
   out.is_ortho = (projection == CameraProjection::orthographic) ? 1u : 0u;
   out.full_width = std::max(params.full_width, 1u);
   out.full_height = std::max(params.full_height, 1u);
-  out.window_x = window.x;
-  out.window_y = window.y;
-  out.window_w = std::max(window.width, 1u);
-  out.window_h = std::max(window.height, 1u);
+  out.window_x = params.window_x;
+  out.window_y = params.window_y;
+  out.window_w = std::max(extent.width, 1u);
+  out.window_h = std::max(extent.height, 1u);
 
   const auto persp_pt = [&](float rx, float ry) -> luisa::float3 {
     const luisa::float4 p = out.raster_to_cam * luisa::make_float4(rx, ry, 0.0f, 1.0f);

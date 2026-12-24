@@ -159,8 +159,8 @@ public:
     const auto max_depth = shape.depth;
     const auto max_verts = shape.max_vertices();
     _buffers.reserve(_scene->device, shape);
-    const PixelWindow win{.x = 0u, .y = 0u, .width = dispatch.width, .height = dispatch.height};
-    const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
+    const auto cam_params = build_bidir_camera_params(
+        dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
 
     if (_execution == bdpt::Execution::scalar) {
       ensure_cpu_kernels(max_depth, max_verts);
