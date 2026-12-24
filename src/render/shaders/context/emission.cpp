@@ -30,6 +30,36 @@ Bool lookup_constant_emission(const SceneData &scene, UInt shader,
   return constant;
 }
 
+void evaluate_light_shader(const SceneData &scene, const SvmCompilationPolicy &svm_policy,
+                           const shaders::KernelGlobals &kg, const shaders::TransformState &transforms,
+                           shaders::ShaderData &sd, const shaders::PathState &state) noexcept {
+  const auto usage = domain_entry_usage(
+      scene, PathShaderDomain::light_emission);
+  const auto active_mask = domain_shader_mask(
+      scene, PathShaderDomain::light_emission);
+  compiler::lowering::translate_svm_nodes_assume_valid(
+      with_shader_tuning(
+          scene,
+          compiler::lowering::SvmTranslationRequest{
+              .kernel_globals = kg,
+              .table = scene.shader_runtime->compilation.table,
+              .words = *scene.shader_runtime->word_buffer,
+              .shader_type = abi::SHADER_TYPE_SURFACE,
+              .kernel_features = scene.shader_runtime->kernel_features,
+              .node_feature_mask = shaders::kernel_feature_node_mask_surface_light,
+              .node_types_used = usage.node_types_used,
+              .transform_state = transforms,
+              .shader_data = sd,
+              .path_state = state,
+              .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
+              .noise_usage = usage.noise_usage,
+              .active_shader_mask = active_mask,
+              .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
+              .max_chunk_jit_weight = svm_policy.chunk_weight,
+              .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
+      svm_policy.strategy);
+}
+
 namespace {
 
 struct RgbLamp {
@@ -101,31 +131,7 @@ void evaluate_lamp_graph(
     $if(primitive != shaders::primitive_none) {
       set_shader_backfacing(sd);
     };
-    const auto usage = domain_entry_usage(
-        *scene, PathShaderDomain::light_emission);
-    const auto active_mask = domain_shader_mask(
-        *scene, PathShaderDomain::light_emission);
-    compiler::lowering::translate_svm_nodes_assume_valid(
-        with_shader_tuning(
-            *scene,
-            compiler::lowering::SvmTranslationRequest{
-                .kernel_globals = kg,
-                .table = scene->shader_runtime->compilation.table,
-                .words = *scene->shader_runtime->word_buffer,
-                .shader_type = abi::SHADER_TYPE_SURFACE,
-                .kernel_features = scene->shader_runtime->kernel_features,
-                .node_feature_mask = shaders::kernel_feature_node_mask_surface_light,
-                .node_types_used = usage.node_types_used,
-                .transform_state = transforms,
-                .shader_data = sd,
-                .path_state = state,
-                .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
-                .noise_usage = usage.noise_usage,
-                .active_shader_mask = active_mask,
-                .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
-                .max_chunk_jit_weight = svm_policy.chunk_weight,
-                .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
-        svm_policy.strategy);
+    evaluate_light_shader(*scene, svm_policy, kg, transforms, sd, state);
     $if(((sd.flag & shaders::shader_data_emission) != 0u) &
         (abs(dot(sd.Ng, sd.wi)) > 0.0f)) {
       if constexpr (spectral_output) {

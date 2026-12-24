@@ -1,6 +1,7 @@
 #include "../../lights/cylinder_light.h"
 #include <psycles/platform/vector_math.h>
 #include "light.h"
+#include "emission.h"
 #include "../../schedule/svm_compilation_policy.h"
 #include "background.h"
 #include "shader_data.h"
@@ -11,10 +12,8 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/platform/lookup3.h>
-#include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/transform.h>
 
-#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -287,31 +286,7 @@ public:
                                  task.transmission_depth,
                                  (_scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};
-      const auto usage = domain_entry_usage(
-          *_scene, PathShaderDomain::light_emission);
-      const auto active_mask = domain_shader_mask(
-          *_scene, PathShaderDomain::light_emission);
-      compiler::lowering::translate_svm_nodes_assume_valid(
-          with_shader_tuning(
-              *_scene,
-              compiler::lowering::SvmTranslationRequest{
-                  .kernel_globals = kg,
-                  .table = _scene->shader_runtime->compilation.table,
-                  .words = *_scene->shader_runtime->word_buffer,
-                  .shader_type = abi::SHADER_TYPE_SURFACE,
-                  .kernel_features = _scene->shader_runtime->kernel_features,
-                  .node_feature_mask = shaders::kernel_feature_node_mask_surface_light,
-                  .node_types_used = usage.node_types_used,
-                  .transform_state = transforms,
-                  .shader_data = sd,
-                  .path_state = state,
-                  .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
-                  .noise_usage = usage.noise_usage,
-                  .active_shader_mask = active_mask,
-                  .max_groups_per_outlined_chunk = svm_policy.chunk_groups,
-                  .max_chunk_jit_weight = svm_policy.chunk_weight,
-                  .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
-          svm_policy.strategy);
+      evaluate_light_shader(*_scene, svm_policy, kg, transforms, sd, state);
       $if((sd.flag & static_cast<unsigned>(abi::SD_EMISSION)) != 0u) {
         const auto evaluable = background | (abs(dot(sd.Ng, sd.wi)) > 0.0f);
         if (use_spectral) {

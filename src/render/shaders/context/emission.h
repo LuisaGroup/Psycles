@@ -7,6 +7,14 @@
 
 namespace psycles::render::detail {
 
+struct SvmCompilationPolicy;
+
+// Lamp and shadow evaluations prepare different ray state, then translate
+// the same emission graph with identical feature masks and stack budgets.
+void evaluate_light_shader(const SceneData &scene, const SvmCompilationPolicy &svm_policy,
+                           const shaders::KernelGlobals &kg, const shaders::TransformState &transforms,
+                           shaders::ShaderData &sd, const shaders::PathState &state) noexcept;
+
 // Cycles surface_shader_constant_emission: the native KernelShader record is
 // the authority, including a black constant emitter. No graph is evaluated.
 [[nodiscard]] Bool lookup_constant_emission(
