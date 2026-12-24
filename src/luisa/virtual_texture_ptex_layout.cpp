@@ -1,7 +1,7 @@
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>
 #include "virtual_texture_cache.h"
-#include "detail/cache_queue_trace.h"
+#include "../render/schedule/memory/cache_queue_trace.h"
 #include "detail/virtual_texture_cache_detail.h"
 #include "detail/virtual_texture_residency.h"
 #include "ooc_accel_cache.h"

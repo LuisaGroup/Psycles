@@ -4,7 +4,7 @@
 #include "../render/surfaces/filter_glossy.h"
 #include "../render/world/geometry/curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
-#include "execution/render_memory.h"
+#include "../render/schedule/memory/render_memory.h"
 #include "path_kernel_builder.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_executor.h"
@@ -15,7 +15,7 @@
 #include "detail/vt_clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "ooc_accel_cache.h"
-#include "residency/geometry_replay.h"
+#include "../render/schedule/memory/geometry_replay.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>

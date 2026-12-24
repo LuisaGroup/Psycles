@@ -1,6 +1,6 @@
 #include "path_tracer_tangent_space.h"
 
-#include "residency/path_tracer_attribute_residency.h"
+#include "../render/schedule/memory/attribute_residency.h"
 #include "path_tracer_internal.h"
 #include "scene/path_tracer_scene_upload.h"
 

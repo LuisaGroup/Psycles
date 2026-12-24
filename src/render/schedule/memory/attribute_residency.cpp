@@ -1,4 +1,4 @@
-#include "path_tracer_attribute_residency.h"
+#include "attribute_residency.h"
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #include "scene_geometry_upload.h"
 #include "../detail/indexed_quads.h"
-#include "../detail/persistent_mesh_budget.h"
+#include "../../render/schedule/memory/persistent_mesh_budget.h"
 #include "../detail/triangle_self_aliases.h"
 #include "../detail/triangle_self_map.h"
 

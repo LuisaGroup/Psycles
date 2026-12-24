@@ -12,7 +12,7 @@
 #include <atomic>
 #include <charconv>
 #include <cstring>
-#include "detail/cache_queue_trace.h"
+#include "../render/schedule/memory/cache_queue_trace.h"
 #include "detail/partition_page_budget.h"
 #include "detail/partition_page_lifetimes.h"
 #include "detail/partition_sample_milestones.h"

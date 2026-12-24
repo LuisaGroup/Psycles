@@ -6,7 +6,7 @@
 
 #include "../../render/film/film_grid.h"
 #include "virtual_texture_budget.h"
-#include "vram_residency_planner.h"
+#include "../../render/schedule/memory/vram_residency_planner.h"
 #include <optional>
 #include <utility>
 

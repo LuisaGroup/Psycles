@@ -9,15 +9,15 @@
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/path_tracer.h>
 
-#include "detail/geometry_residency_plan.h"
+#include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/render/film/optional_light_passes.h"
 #include "../src/render/film/film_sampling.h"
 #include "virtual_texture_cache_mipmap.h"
 #include "detail/tiled_frame_session.h"
-#include "detail/vram_residency_planner.h"
+#include "../src/render/schedule/memory/vram_residency_planner.h"
 #include "detail/virtual_texture_residency.h"
 #include "ooc_accel_cache.h"
-#include "residency/geometry_replay.h"
+#include "../src/render/schedule/memory/geometry_replay.h"
 #include "path_tracer_internal.h"
 
 #include <luisa/luisa-compute.h>

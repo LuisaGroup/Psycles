@@ -1,5 +1,5 @@
 #include "../src/luisa/path_tracer_backend_policy.h"
-#include "../src/luisa/detail/geometry_residency_plan.h"
+#include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/luisa/scheduler/scheduler_tiling.h"
 
 #include <array>

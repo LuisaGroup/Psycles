@@ -9,7 +9,7 @@
 #include "../render/lights/nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
-#include "residency/geometry_replay.h"
+#include "../render/schedule/memory/geometry_replay.h"
 #include "ooc_instance_partition_cache.h"
 
 #include <luisa/core/logging.h>

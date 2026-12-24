@@ -1,6 +1,6 @@
 #pragma once
 
-#include "residency/path_tracer_attribute_residency.h"
+#include "../render/schedule/memory/attribute_residency.h"
 #include "path_tracer_internal.h"
 
 #include <map>

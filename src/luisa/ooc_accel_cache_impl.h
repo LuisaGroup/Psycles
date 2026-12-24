@@ -5,9 +5,9 @@
 #pragma once
 
 #include "ooc_accel_cache.h"
-#include "detail/cache_queue_trace.h"
-#include "detail/geometry_residency_plan.h"
-#include "detail/vram_residency_planner.h"
+#include "../render/schedule/memory/cache_queue_trace.h"
+#include "../render/schedule/memory/geometry_residency_plan.h"
+#include "../render/schedule/memory/vram_residency_planner.h"
 #include "detail/vt_clear_dispatch.h"
 
 #include "path_tracer_internal.h"

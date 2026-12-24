@@ -6,7 +6,7 @@
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
 #include "detail/vt_clear_dispatch.h"
-#include "detail/vram_residency_planner.h"
+#include "../src/render/schedule/memory/vram_residency_planner.h"
 #include "detail/vt_demand.h"
 #include "detail/vt_victim_selection.h"
 #include "virtual_texture_cache_prepack.h"

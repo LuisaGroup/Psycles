@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "detail/persistent_mesh_budget.h"
+#include "../src/render/schedule/memory/persistent_mesh_budget.h"
 #include <iostream>
 #include <limits>
 

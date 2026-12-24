@@ -1,10 +1,10 @@
 #include "scene_upload_internal.h"
 #include "../path_tracer_generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
-#include "../detail/geometry_residency_plan.h"
+#include "../../render/schedule/memory/geometry_residency_plan.h"
 #include "../detail/indexed_quads.h"
 #include "../detail/indexed_quad_batch.h"
-#include "../detail/vram_residency_planner.h"
+#include "../../render/schedule/memory/vram_residency_planner.h"
 #include "../ooc_accel_cache.h"
 #include <psycles/core/parallel.h>
 #include "../detail/indexed_quad_packing.h"

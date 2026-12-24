@@ -207,7 +207,7 @@ set(PSYCLES_ENGINE_PASS_SOURCES
 
 set(PSYCLES_ENGINE_EXECUTION_SOURCES
     src/luisa/execution/path_program.cpp
-    src/luisa/execution/render_memory.cpp
+    src/render/schedule/memory/render_memory.cpp
     src/luisa/path_kernel_executor.cpp)
 
 set(PSYCLES_ENGINE_SOURCES
@@ -291,7 +291,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_light_tree_scene.cpp
     src/luisa/path_tracer_mesh_light_scene.cpp
     src/render/lights/lighting.cpp
-    src/luisa/residency/path_tracer_attribute_residency.cpp
+    src/render/schedule/memory/attribute_residency.cpp
     src/luisa/path_tracer_cycles_svm_image_services.cpp
     src/luisa/path_tracer_cycles_svm_kernel_globals.cpp
     src/luisa/path_tracer_cycles_svm_light.cpp

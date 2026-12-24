@@ -6,7 +6,7 @@
 #include "scene/scene_upload_internal.h"
 
 #include "../render/shaders/context/shader_identity.h"
-#include "detail/geometry_residency_plan.h"
+#include "../render/schedule/memory/geometry_residency_plan.h"
 #include "../render/film/optional_light_passes.h"
 #include "../render/film/film_sampling.h"
 #include "detail/indexed_quads.h"
@@ -14,7 +14,7 @@
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_internal.h"
-#include "execution/render_memory.h"
+#include "../render/schedule/memory/render_memory.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
 #include <psycles/luisa/cycles_color_nodes.h>
