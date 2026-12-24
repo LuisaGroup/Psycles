@@ -66,6 +66,7 @@ public:
     }
   }
 
+  [[nodiscard]] std::uint64_t version() const noexcept { return _train_step; }
   [[nodiscard]] bool ready() const noexcept { return _train_step > 0u; }
   [[nodiscard]] bool uses_cooperative_vectors() const noexcept { return _use_coop_vec; }
 
