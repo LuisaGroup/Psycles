@@ -1,4 +1,4 @@
-#include "openusd_stage_import.h"
+#include "stage_import.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
 

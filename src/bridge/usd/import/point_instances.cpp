@@ -1,4 +1,4 @@
-#include "openusd_point_expansion.h"
+#include "point_expansion.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
 

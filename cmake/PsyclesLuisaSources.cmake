@@ -16,27 +16,27 @@ set(PSYCLES_FRONTEND_BLENDER_SOURCES
     src/bridge/blender/import/scene_json.cpp)
 
 set(PSYCLES_OPENUSD_STAGE_SOURCES
-    src/bridge/usd/import/openusd_import_geometry.cpp
-    src/bridge/usd/import/openusd_import_materials.cpp
-    src/bridge/usd/import/openusd_import_mesh.cpp
-    src/bridge/usd/import/openusd_import_partitions.cpp
-    src/bridge/usd/import/openusd_import_point_instances.cpp
-    src/bridge/usd/import/openusd_import_point_prototypes.cpp
-    src/bridge/usd/import/openusd_import_prototypes.cpp
-    src/bridge/usd/import/openusd_import_traversal.cpp
-    src/bridge/usd/import/openusd_stage_geometry.cpp
-    src/bridge/usd/import/openusd_stage_images.cpp
-    src/bridge/usd/import/openusd_stage_inspection.cpp
-    src/bridge/usd/import/openusd_stage_scene.cpp
-    src/bridge/usd/import/openusd_stage_shaders.cpp
-    src/bridge/usd/import/openusd_stage_loader.cpp)
+    src/bridge/usd/import/geometry.cpp
+    src/bridge/usd/import/materials.cpp
+    src/bridge/usd/import/mesh.cpp
+    src/bridge/usd/import/partitions.cpp
+    src/bridge/usd/import/point_instances.cpp
+    src/bridge/usd/import/point_prototypes.cpp
+    src/bridge/usd/import/prototypes.cpp
+    src/bridge/usd/import/traversal.cpp
+    src/bridge/usd/import/stage_geometry.cpp
+    src/bridge/usd/import/stage_images.cpp
+    src/bridge/usd/import/stage_inspection.cpp
+    src/bridge/usd/import/stage_scene.cpp
+    src/bridge/usd/import/stage_shaders.cpp
+    src/bridge/usd/import/stage_loader.cpp)
 
 set(PSYCLES_FRONTEND_USD_SOURCES
     src/bridge/usd/import/catmull_clark_subdiv.cpp
     ${PSYCLES_OPENUSD_STAGE_SOURCES}
     src/bridge/usd/import/openvdb_dense_reader.cpp
-    src/bridge/usd/import/usd_scene_loader.cpp
-    src/bridge/usd/import/usd_space.cpp
+    src/bridge/usd/import/scene_loader.cpp
+    src/bridge/usd/import/space.cpp
     src/bridge/usd/import/usda_parser.cpp)
 
 set(PSYCLES_DEVICE_SVM_SOURCES

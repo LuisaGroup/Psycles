@@ -1,6 +1,6 @@
 #pragma once
 
-#include "openusd_stage_access.h"
+#include "stage_access.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
 namespace psycles::frontend_usd {

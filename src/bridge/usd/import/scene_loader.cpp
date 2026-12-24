@@ -1,7 +1,7 @@
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
-#include "usd_basis_curves.h"
-#include "usd_camera_optics.h"
+#include "basis_curves.h"
+#include "camera_optics.h"
 
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/compiler/usd_material_frontend.h>

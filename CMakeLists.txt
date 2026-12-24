@@ -285,7 +285,7 @@ if(PSYCLES_ENABLE_USD)
     if(pxr_FOUND)
         if(TARGET hd)
             target_sources(psycles_frontend_usd PRIVATE
-                src/bridge/usd/hydra/hd_psycles_render_delegate.cpp)
+                src/bridge/usd/hydra/render_delegate.cpp)
             target_link_libraries(psycles_frontend_usd PRIVATE hd)
         endif()
         target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)

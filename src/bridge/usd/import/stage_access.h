@@ -2,7 +2,7 @@
 
 #include "adaptive_subdivision.h"
 #include "openvdb_dense_reader.h"
-#include "usd_basis_curves.h"
+#include "basis_curves.h"
 
 #include <psycles/frontend_usd/usd_scene_loader.h>
 
@@ -44,7 +44,7 @@
 
 #include <psycles/io/image_path.h>
 #include <psycles/io/lens_prescription.h>
-#include "usd_camera_optics.h"
+#include "camera_optics.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
 
@@ -112,7 +112,7 @@
 #include <pxr/usd/usdLux/domeLight.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 #include <pxr/usd/usdLux/rectLight.h>
-#include "usd_light_links.h"
+#include "light_links.h"
 #include <pxr/usd/usdLux/sphereLight.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdLux/shapingAPI.h>

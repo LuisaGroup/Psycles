@@ -1,4 +1,4 @@
-#include "openusd_stage_access.h"
+#include "stage_access.h"
 
 namespace psycles::frontend_usd {
 
