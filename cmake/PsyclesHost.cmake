@@ -7,9 +7,9 @@ target_include_directories(psycles_host_headers INTERFACE
 target_compile_features(psycles_host_headers INTERFACE cxx_std_20)
 
 add_library(psycles_contract_objects OBJECT
-    src/contract/cycles_pointiness.cpp
-    src/contract/scene.cpp
-    src/contract/shader_graph.cpp)
+    src/scene/cycles_pointiness.cpp
+    src/scene/scene.cpp
+    src/scene/shader_graph.cpp)
 target_link_libraries(psycles_contract_objects PRIVATE psycles_host_headers)
 
 add_library(psycles_sampling_objects OBJECT

@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "core": set(),
     "contract": {"core"},
+    "scene": {"core", "contract"},
     "sampling": {"core", "contract"},
     "io": {"core", "contract", "sampling"},
     "compiler": {"core", "contract", "io"},
@@ -16,6 +17,7 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)', re.M)
 
 class HostLayers(unittest.TestCase):
     def test_dependencies(self):
+        self.assertTrue((ROOT / "src/scene/scene.cpp").is_file())
         errors = []
         for layer, allowed in ALLOWED.items():
             for base in (ROOT / "include/psycles", ROOT / "src"):
