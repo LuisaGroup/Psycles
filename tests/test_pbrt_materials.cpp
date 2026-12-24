@@ -12,7 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include "../src/frontend_pbrt/pbrt_import.h"
+#include "../src/bridge/pbrt/pbrt_import.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX

@@ -93,5 +93,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbrt", type=Path)
     args = parser.parse_args()
-    dest = Path(__file__).resolve().parents[1] / "src/frontend_pbrt/pbrt_named_colors.h"
+    dest = Path(__file__).resolve().parents[1] / "src/bridge/pbrt/pbrt_named_colors.h"
     dest.write_bytes(("\n".join(generate(args.pbrt)) + "\n").encode("utf-8"))

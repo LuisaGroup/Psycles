@@ -99,5 +99,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbrt", type=Path)
     args = parser.parse_args()
-    output = Path(__file__).resolve().parents[2] / "src/frontend_pbrt/pbrt_optical_data.h"
+    output = Path(__file__).resolve().parents[2] / "src/bridge/pbrt/pbrt_optical_data.h"
     output.write_bytes(("\n".join(generated(args.pbrt)) + "\n").encode("utf-8"))

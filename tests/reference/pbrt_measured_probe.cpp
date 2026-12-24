@@ -2,7 +2,7 @@
 // Independent active-wavelength oracle for all pinned corpus tensors.
 #include "pbrt_measured_reference.h"
 #include "pbrt_measured_cpu.h"
-#include "../../src/frontend_pbrt/pbrt_measured.h"
+#include "../../src/bridge/pbrt/pbrt_measured.h"
 #include <iomanip>
 #include <iostream>
 #include <random>

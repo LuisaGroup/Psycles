@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../../src/frontend_pbrt/pbrt_optical_data.h"
+#include "../../src/bridge/pbrt/pbrt_optical_data.h"
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
 #include <psycles/contract/optical_table.h>

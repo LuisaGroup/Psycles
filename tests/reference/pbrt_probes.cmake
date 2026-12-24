@@ -52,7 +52,7 @@ function(psycles_add_pbrt_probes)
         add_dependencies(psycles_pbrt_probes ${name})
     endforeach()
     target_sources(pbrt_measured_probe PRIVATE
-        "${psycles}/src/frontend_pbrt/pbrt_measured.cpp")
+        "${psycles}/src/bridge/pbrt/pbrt_measured.cpp")
 endfunction()
 
 # CMAKE_PROJECT_*_INCLUDE runs at project(), before PBRT defines its targets.
