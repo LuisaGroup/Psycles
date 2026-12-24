@@ -820,6 +820,51 @@ void PathKernelExecutor::dispatch(
     _impl->dispatch(stream, dispatch);
 }
 
+namespace {
+
+struct ReplaySupport {
+  bool textures{};
+  bool geometry{};
+  bool partitions{};
+};
+
+void prepare_path_inputs(luisa::compute::Device &device,
+                         const PathKernelConfig &path,
+                         const PathKernelExecutorConfig &config,
+                         ReplaySupport replay) {
+  if (!replay.textures && path.scene &&
+      path.scene->virtual_texture_cache &&
+      path.scene->virtual_texture_cache->has_virtual_images()) {
+      path.scene->virtual_texture_cache->ensure_eager_direct_textures_uploaded(
+          *path.scene);
+  }
+  if (!replay.partitions && path.enable_ooc_instance_partition && path.scene &&
+      path.scene->ooc_instance_partition_cache != nullptr &&
+      !path.scene->ooc_instance_partition_cache->all_cells_resident_eager()) {
+      LUISA_ERROR(
+          "Scheduler '{}' requires all partitioned cells resident "
+          "(cells={} > slots={}); choose a traversal with partition replay.",
+          luisa_path_scheduler_name(config.scheduler),
+          path.scene->ooc_instance_partition_cache->cell_count(),
+          path.scene->ooc_instance_partition_cache->active_slots());
+  }
+  if (!replay.geometry && path.scene && path.scene->ooc_accel_cache &&
+      path.scene->ooc_accel_cache->has_ooc_geometries()) {
+      trace_vram(device, "pre_ensure_all_resident_eager", nullptr);
+      path.scene->ooc_accel_cache->ensure_all_resident_eager(*path.scene);
+      trace_vram(device, "post_ensure_all_resident_eager", nullptr);
+  }
+}
+
+} // namespace
+
+void prepare_resident_subpath(const PathKernelConfig &path,
+                              const PathKernelExecutorConfig &config) {
+  // A VT preflight worker may still be reading the original image bindings.
+  if (config.on_before_register_extensions) { config.on_before_register_extensions(); }
+  prepare_path_inputs(path.scene->device, path, config, {});
+}
+
 PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
@@ -851,12 +896,6 @@ build_path_kernel_executor(luisa::compute::Device &device,
         vt_supported_scheduler && path.scene &&
         path.scene->virtual_texture_cache &&
         path.scene->virtual_texture_cache->has_virtual_images();
-    if (!vt_supported_scheduler && path.scene &&
-        path.scene->virtual_texture_cache &&
-        path.scene->virtual_texture_cache->has_virtual_images()) {
-        path.scene->virtual_texture_cache->ensure_eager_direct_textures_uploaded(
-            *path.scene);
-    }
     const bool ooc_supported_scheduler =
         vt_supported_scheduler && caps.uses_cycles_stage_partition;
     const bool ooc_active =
@@ -866,22 +905,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const bool ooc_part_active =
         ooc_supported_scheduler && path.enable_ooc_instance_partition &&
         path.scene && path.scene->ooc_instance_partition_cache != nullptr;
-    if (!ooc_part_active && path.enable_ooc_instance_partition && path.scene &&
-        path.scene->ooc_instance_partition_cache != nullptr &&
-        !path.scene->ooc_instance_partition_cache->all_cells_resident_eager()) {
-        LUISA_ERROR(
-            "Scheduler '{}' requires all partitioned cells resident "
-            "(cells={} > slots={}); use wavefront or wavefront-staged.",
-            luisa_path_scheduler_name(config.scheduler),
-            path.scene->ooc_instance_partition_cache->cell_count(),
-            path.scene->ooc_instance_partition_cache->active_slots());
-    }
-    if (!ooc_active && path.scene && path.scene->ooc_accel_cache &&
-        path.scene->ooc_accel_cache->has_ooc_geometries()) {
-        trace_vram(device, "pre_ensure_all_resident_eager", nullptr);
-        path.scene->ooc_accel_cache->ensure_all_resident_eager(*path.scene);
-        trace_vram(device, "post_ensure_all_resident_eager", nullptr);
-    }
+    prepare_path_inputs(device, path, config, {.textures = vt_supported_scheduler,
+                                               .geometry = ooc_active,
+                                               .partitions = ooc_part_active});
     const auto watchdog_limit =
         backend_watchdog_max_pixel_samples(!execution_policy(device).is_cpu());
     switch (config.scheduler) {

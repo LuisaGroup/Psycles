@@ -98,6 +98,11 @@ public:
         const PathKernelDispatch &dispatch) const noexcept;
 };
 
+// Before recording a raw traversal with no replay extensions, use the same
+// eager bindings and partition checks as the serial path executor.
+void prepare_resident_subpath(const PathKernelConfig &path,
+                              const PathKernelExecutorConfig &config);
+
 [[nodiscard]] PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
