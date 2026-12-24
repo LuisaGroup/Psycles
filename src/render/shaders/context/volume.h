@@ -6,6 +6,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include <optional>
+#include <psycles/render/volumes/coefficients.h>
 #include <psycles/render/volumes/volume_phase_set.h>
 #include <psycles/render/volumes/volume_stack.h>
 #include <psycles/render/volumes/volume_shader.h>

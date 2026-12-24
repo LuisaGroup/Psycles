@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/platform/dsl_types.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>

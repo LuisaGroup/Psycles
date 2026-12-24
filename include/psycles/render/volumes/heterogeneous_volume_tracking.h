@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/heterogeneous_volume_tracking.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/render/volumes/coefficients.h>
 
 namespace psycles::luisa_backend {
 

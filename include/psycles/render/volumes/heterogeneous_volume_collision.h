@@ -4,6 +4,7 @@
 #error "Include <psycles/render/volumes/heterogeneous_volume_collision.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/render/volumes/coefficients.h>
 #include <cstddef>
 #include <memory>
 

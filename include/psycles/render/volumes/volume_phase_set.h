@@ -9,7 +9,7 @@
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/platform/dsl_types.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
@@ -47,11 +47,9 @@ struct VolumePhaseSetSample {
     Bool valid;
 };
 
-// Device-local closure array built through the host-stage
-// VolumePhaseCollector interface. Capacity is a scene/JIT-stage value: common
-// one-phase shaders do not pay for Cycles' global maximum, while complex
-// graphs can retain every closure until the explicit merge/truncate step.
-class VolumePhaseSet final : public VolumePhaseCollector {
+// One-phase shaders need one slot. Complex graphs retain every phase
+// until the explicit merge and truncation steps.
+class VolumePhaseSet final {
 
   private:
     std::size_t _capacity;
@@ -102,7 +100,7 @@ class VolumePhaseSet final : public VolumePhaseCollector {
 
     void add(
         const cycles_volume_phase::Closure &phase,
-        Float3 weight) noexcept override;
+        Float3 weight) noexcept;
 
     // Cycles volume_shader_copy_phases. Copy the already allocated, merged
     // active prefix; never clamp/reallocate weights or recompute sample_weight.

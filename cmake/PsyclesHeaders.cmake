@@ -108,6 +108,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/disk.h
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_div.h
+        include/psycles/platform/dsl_types.h
         include/psycles/platform/fast_math.h
         include/psycles/platform/frame.h
         include/psycles/platform/native_vector_math.h
@@ -157,6 +158,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/surfaces/surface.h
         include/psycles/render/surfaces/surface_ray.h
         include/psycles/render/surfaces/visible_normal.h
+        include/psycles/render/volumes/coefficients.h
         include/psycles/render/volumes/heterogeneous_volume_candidate.h
         include/psycles/render/volumes/heterogeneous_volume_collision.h
         include/psycles/render/volumes/heterogeneous_volume_guiding.h

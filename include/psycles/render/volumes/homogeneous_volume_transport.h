@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/homogeneous_volume_transport.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/render/volumes/coefficients.h>
 #include <psycles/render/volumes/volume_direct_sampling.h>
 
 namespace psycles::luisa_backend {

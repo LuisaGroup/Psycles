@@ -4,6 +4,7 @@
 #error "Include <psycles/render/volumes/homogeneous_volume_segment.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/render/volumes/coefficients.h>
 #include <cstddef>
 #include <memory>
 

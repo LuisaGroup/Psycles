@@ -1,4 +1,5 @@
 psycles_device_component(volume
+    coefficients.cpp
     heterogeneous_volume_candidate.cpp
     heterogeneous_volume_collision.cpp
     heterogeneous_volume_guiding.cpp

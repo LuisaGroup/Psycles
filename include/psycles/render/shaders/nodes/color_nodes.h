@@ -7,7 +7,8 @@
 #include <array>
 #include <vector>
 
-#include <psycles/render/surfaces/surface.h>
+#include <cstdint>
+#include <psycles/platform/dsl_types.h>
 
 #include <luisa/dsl/sugar.h>
 

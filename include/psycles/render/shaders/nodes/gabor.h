@@ -4,7 +4,8 @@
 #error "Include <psycles/render/shaders/nodes/gabor.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/render/surfaces/surface.h>
+#include <cstdint>
+#include <psycles/platform/dsl_types.h>
 
 namespace psycles::luisa_backend::cycles_gabor {
 

@@ -7,27 +7,12 @@
 #include <cstdint>
 #include <optional>
 
+#include <psycles/platform/dsl_types.h>
 #include <psycles/scene/abi.h>
 #include <psycles/scene/surface.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include <luisa/dsl/syntax.h>
-
 namespace psycles::luisa_backend {
-
-namespace cycles_volume_phase {
-struct Closure;
-}// namespace cycles_volume_phase
-
-using luisa::compute::Bool;
-using luisa::compute::Expr;
-using luisa::compute::Float;
-using luisa::compute::Float2;
-using luisa::compute::Float3;
-using luisa::compute::Float4;
-using luisa::compute::make_float2;
-using luisa::compute::make_float3;
-using luisa::compute::make_float4;
 
 using contract::event_diffuse;
 using contract::event_glossy;
@@ -39,8 +24,6 @@ using contract::event_transmission;
 using contract::event_transparent;
 using contract::SurfaceEvent;
 using contract::TransportMode;
-using luisa::compute::UInt;
-using luisa::compute::ULong;
 
 struct SurfacePoint {
     Float3 position;
@@ -97,45 +80,6 @@ struct SurfaceQuery {
 struct SurfaceLightQuery {
     SurfaceQuery surface;
     UInt shader_flags;
-};
-
-struct VolumeCoefficients {
-    Float3 sigma_t;
-    Float3 sigma_s;
-    Float3 emission;
-    Bool has_extinction;
-    Bool has_scatter;
-    Bool has_emission;
-    std::optional<SampledSpectrum> spectral_sigma_t{};
-    std::optional<SampledSpectrum> spectral_sigma_s{};
-    std::optional<SampledSpectrum> spectral_emission{};
-
-    [[nodiscard]] static VolumeCoefficients zero(
-        const SpectrumInstance *spectrum = nullptr) noexcept {
-        VolumeCoefficients out{
-            .sigma_t = make_float3(0.0f),
-            .sigma_s = make_float3(0.0f),
-            .emission = make_float3(0.0f),
-            .has_extinction = false,
-            .has_scatter = false,
-            .has_emission = false};
-        if (spectrum != nullptr && spectrum->is_spectral()) {
-            const auto dim = spectrum->dimension();
-            out.spectral_sigma_t.emplace(SampledSpectrum::zero(dim));
-            out.spectral_sigma_s.emplace(SampledSpectrum::zero(dim));
-            out.spectral_emission.emplace(SampledSpectrum::zero(dim));
-        }
-        return out;
-    }
-};
-
-class VolumePhaseCollector {
-
-  public:
-    virtual ~VolumePhaseCollector() noexcept = default;
-    virtual void add(
-        const cycles_volume_phase::Closure &phase,
-        Float3 weight) noexcept = 0;
 };
 
 enum class SurfaceBssrdfMethod : std::uint32_t {
@@ -328,7 +272,6 @@ struct SurfacePreparation {
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfacePoint)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceQuery)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceLightQuery)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::VolumeCoefficients)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceEvaluation)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceSample)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceClosureTrace)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/platform/dsl_types.h>
 
 namespace psycles::luisa_backend::detail {
 
