@@ -31,8 +31,7 @@ import numpy as np
 _TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_TOOLS))
 sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
-import blender_scene_manifest as manifest  # noqa: E402
-from psycles._export import build_identity  # noqa: E402
+from psycles._export import build_identity, cycles_hash, manifest  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
 from blender_mesh_attributes import (  # noqa: E402
@@ -60,7 +59,6 @@ from psycles._export.particle_hair import (  # noqa: E402
     material_named_color_attributes as _material_named_color_attributes,
     particle_hair_systems as _particle_hair_systems,
 )
-from psycles._export import cycles_hash  # noqa: E402
 from blender_shader_export import (  # noqa: E402
     cycles_shader_color_space as _cycles_shader_color_space,
     cycles_color_attribute_value as _cycles_color_attribute_value,
@@ -1719,7 +1717,7 @@ def _export_scene(
                 ),
                 "shader_transforms": shader_color_space,
             },
-            "cycles": manifest._cycles_settings(scene),
+            "cycles": manifest.cycles_settings(scene),
             "psycles": {
                 "spectrum_model": (
                     str(

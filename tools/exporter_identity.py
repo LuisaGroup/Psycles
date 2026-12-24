@@ -16,7 +16,6 @@ _SCHEMA = "psycles.exporter-identity.v1"
 _ADDON = "src/bridge/blender/addon/psycles"
 _SEMANTIC_SOURCES = (
     "tools/export_psycles_scene.py",
-    "tools/blender_scene_manifest.py",
     "tools/blender_image_export.py",
     "tools/blender_instance_stream.py",
     "tools/blender_mesh_attributes.py",
@@ -26,6 +25,7 @@ _SEMANTIC_SOURCES = (
     f"{_ADDON}/_export/__init__.py",
     f"{_ADDON}/_export/build_identity.py",
     f"{_ADDON}/_export/cycles_hash.py",
+    f"{_ADDON}/_export/manifest.py",
     f"{_ADDON}/_export/objects.py",
     f"{_ADDON}/_export/particle_hair.py",
 )

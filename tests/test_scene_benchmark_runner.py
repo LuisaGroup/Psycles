@@ -562,7 +562,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         package = "src/bridge/blender/addon/psycles"
         required = {
             "tools/export_psycles_scene.py", "tools/exporter_identity.py",
-            "tools/blender_image_export.py", "tools/blender_scene_manifest.py",
+            "tools/blender_image_export.py", f"{package}/_export/manifest.py",
             "tools/blender_instance_stream.py", "tools/blender_mesh_attributes.py",
             "tools/blender_shader_export.py", f"{package}/__init__.py",
             f"{package}/_export/__init__.py", f"{package}/_export/build_identity.py",

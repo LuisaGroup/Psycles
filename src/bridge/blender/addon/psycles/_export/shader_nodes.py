@@ -8,7 +8,7 @@ from typing import Any
 import bpy
 import numpy as np
 
-from . import blender_scene_manifest as manifest
+from . import manifest
 
 _CYCLES_DEFAULT_SHADER_COUNT = 5
 CYCLES_BACKGROUND_SHADER_INDEX = 3
@@ -145,7 +145,7 @@ def serialize_shader_tree(
     world: bool = False,
     light: bool = False,
 ) -> dict[str, Any] | None:
-    data = manifest._node_tree_manifest(tree)
+    data = manifest.node_tree(tree)
     if data is not None:
         output = _cycles_output(tree, world, light)
         links = _socket_links(tree)

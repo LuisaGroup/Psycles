@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-import blender_scene_manifest as manifest
+from psycles._export import manifest
 
 
 def cycles_shader_color_space() -> dict[str, Any]:
@@ -183,7 +183,7 @@ def shader_tree(
     world: bool = False,
     light: bool = False,
 ) -> dict[str, Any] | None:
-    data = manifest._node_tree_manifest(tree)
+    data = manifest.node_tree(tree, compile_scripts=True)
     if data is not None:
         output = _cycles_output(tree, world, light)
         links = _socket_links(tree)

@@ -1,16 +1,15 @@
 """Keep Blender socket availability distinct from its authored value."""
 
-import importlib.util
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy
 
 
-path = Path(sys.argv[sys.argv.index("--") + 1])
-spec = importlib.util.spec_from_file_location("socket_manifest", path)
-manifest = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(manifest)
+sys.path.insert(0, str(Path(sys.argv[sys.argv.index("--") + 1]).resolve()))
+from psycles._export import manifest  # noqa: E402
 
 material = bpy.data.materials.new("Socket Availability")
 material.use_nodes = True
@@ -22,24 +21,24 @@ remap.interpolation_type = "LINEAR"
 steps = next(s for s in remap.inputs if s.identifier == "Steps")
 steps.default_value = 3.0
 assert steps.is_unavailable
-record = manifest._socket_manifest(steps)
+record = manifest.socket_manifest(steps)
 assert record["available"] is False and record["default"] == 3.0
 
 value = tree.nodes.new("ShaderNodeValue")
 tree.links.new(value.outputs[0], steps)
-assert manifest._node_tree_manifest(tree)["links"] == []
+assert manifest.node_tree(tree)["links"] == []
 
 remap.interpolation_type = "STEPPED"
-record = manifest._socket_manifest(steps)
+record = manifest.socket_manifest(steps)
 assert record["available"] is True and record["default"] == 3.0
-assert len(manifest._node_tree_manifest(tree)["links"]) == 1
+assert len(manifest.node_tree(tree)["links"]) == 1
 
 emission = tree.nodes.new("ShaderNodeEmission")
 vector = next(s for s in remap.outputs if s.identifier == "Vector")
 tree.links.new(vector, emission.inputs[0])
 assert vector.is_unavailable
-assert manifest._socket_manifest(vector)["available"] is False
-assert len(manifest._node_tree_manifest(tree)["links"]) == 1
+assert manifest.socket_manifest(vector)["available"] is False
+assert len(manifest.node_tree(tree)["links"]) == 1
 
 # SOCK_HIDE_VALUE participates in ShaderNodesInliner::set_input_socket_value:
 # it is not just presentation metadata. An unlinked hidden group input must
@@ -52,8 +51,35 @@ instance = tree.nodes.new("ShaderNodeGroup")
 instance.node_tree = group
 normal = instance.inputs["Normal"]
 assert normal.hide_value and not normal.is_linked
-record = manifest._socket_manifest(normal)
+record = manifest.socket_manifest(normal)
 assert record["hide_value"] is True and record["linked"] is False
 interface.hide_value = False
-assert manifest._socket_manifest(normal)["hide_value"] is False
+assert manifest.socket_manifest(normal)["hide_value"] is False
 print("Unavailable socket defaults and links retain Cycles source semantics")
+
+# The same serializer exports a final render and a viewport with distinct limits.
+scene = bpy.context.scene
+scene.render.use_simplify = True
+scene.cycles.texture_limit = "128"
+scene.cycles.texture_limit_render = "512"
+final = manifest.cycles_settings(scene)
+view = manifest.cycles_settings(scene, is_viewport=True)
+assert final["use_simplify"] and final["texture_limit_render"] == 512
+assert view["use_simplify"] and view["texture_limit_render"] == 128
+scene.cycles.texture_limit_render = "OFF"
+assert manifest.cycles_settings(scene)["texture_limit_render"] == 0
+print("Viewport and final render retain their own texture limit")
+
+# A depsgraph sync must never ask Cycles to compile a script on disk. Test
+# the actual node descriptor with a deliberately missing external source.
+script = SimpleNamespace(
+    bl_idname="ShaderNodeScript", mode="EXTERNAL",
+    filepath="//missing.osl", bytecode="compiled text",
+)
+with patch.dict(sys.modules, {"cycles": SimpleNamespace(osl=SimpleNamespace())}):
+    snapshot = manifest._node_special_data(script, compile_scripts=False)["osl"]
+    assert snapshot["oso"] == script.bytecode
+    assert snapshot["filepath"] == script.filepath
+    script.bytecode = ""
+    assert manifest._node_special_data(script, compile_scripts=False)["osl"]["oso"] == ""
+print("Scene sync preserves OSL bytecode without invoking an offline compiler")

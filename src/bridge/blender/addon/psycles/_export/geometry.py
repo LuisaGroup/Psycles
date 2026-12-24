@@ -12,7 +12,7 @@ import bpy
 import numpy as np
 
 from . import cycles_hash
-from .blender_scene_manifest import MaterialNames
+from .manifest import MaterialNames
 from .objects import (
     light_group as _cycles_light_group,
     object_ao_distance as _cycles_object_ao_distance,

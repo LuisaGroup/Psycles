@@ -1068,7 +1068,7 @@ if(PSYCLES_BUILD_TESTS)
         psycles_add_blender_test(
             NAME psycles.blender_socket_availability
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_socket_availability.py"
-            ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/blender_scene_manifest.py")
+            ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
         psycles_add_blender_test(
             NAME psycles.blender_export_fresnel
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_export_fresnel.py"

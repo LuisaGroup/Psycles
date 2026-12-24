@@ -10,6 +10,8 @@ from typing import Any
 
 import bpy
 
+from psycles._export.manifest import image_export_name
+
 
 def _safe_name(name: str) -> str:
     clean = "".join(
@@ -17,14 +19,6 @@ def _safe_name(name: str) -> str:
         for character in name
     )
     return clean[:120] or "unnamed"
-
-
-def image_export_name(image: Any) -> str:
-    """Return a globally unique image name across main and linked libraries."""
-    library = getattr(image, "library", None)
-    if library is None:
-        return str(image.name)
-    return f"{image.name} [{library.name}]"
 
 
 def _image_extension(image: Any) -> str:

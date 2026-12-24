@@ -19,7 +19,7 @@ import numpy as np
 
 from . import bridge
 from ._export import build_identity
-from ._export import blender_scene_manifest as manifest
+from ._export import manifest
 from ._export.objects import (
     ParticleSourceRegistry as _ParticleSourceRegistry,
     light_group as _cycles_light_group,
@@ -809,7 +809,7 @@ def export_depsgraph_with_hash(
                 "sequencer_color_space": scene.sequencer_colorspace_settings.name,
                 "shader_transforms": shader_color_space,
             },
-            "cycles": manifest._cycles_settings(scene),
+            "cycles": manifest.cycles_settings(scene, is_viewport=is_viewport),
             "psycles": {
                 "spectrum_model": (
                     str(getattr(getattr(scene, "psycles", None), "spectrum_model", "SRGB")).lower()

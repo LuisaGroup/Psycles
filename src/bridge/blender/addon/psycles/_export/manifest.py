@@ -1,19 +1,9 @@
-"""Emit a deterministic, machine-readable manifest for a Blender scene.
-
-Run with:
-
-    blender scene.blend --background --python blender_scene_manifest.py -- out.json
-
-The manifest is intentionally descriptive rather than a Psycles scene export.
-It is used to drive feature coverage before any lowering policy is applied.
-"""
+"""Shared Blender scene settings and node serialization for both export paths."""
 
 from __future__ import annotations
 
 import collections
-import json
 import pathlib
-import sys
 from typing import Any
 
 import bpy
@@ -50,7 +40,7 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
-def _socket_manifest(socket: Any) -> dict[str, Any]:
+def socket_manifest(socket: Any) -> dict[str, Any]:
     result: dict[str, Any] = {
         "identifier": socket.identifier,
         "name": socket.name,
@@ -118,7 +108,7 @@ def _node_properties(node: Any) -> dict[str, Any]:
     return result
 
 
-def _node_special_data(node: Any) -> dict[str, Any]:
+def _node_special_data(node: Any, *, compile_scripts: bool) -> dict[str, Any]:
     result: dict[str, Any] = {}
     if node.bl_idname == "ShaderNodeTexIES":
         mode = getattr(node, "mode", "INTERNAL")
@@ -155,6 +145,73 @@ def _node_special_data(node: Any) -> dict[str, Any]:
             "source": source,
             "available": available,
             "content_bytes": list(content),
+        }
+    if node.bl_idname == "ShaderNodeScript":
+        import os
+        import tempfile
+
+        mode = str(getattr(node, "mode", "INTERNAL"))
+        filepath = str(getattr(node, "filepath", ""))
+        script = getattr(node, "script", None)
+        script_name = str(getattr(script, "name", "")) if script is not None else ""
+        oso_text = str(getattr(node, "bytecode", "") or "")
+        # Viewport and in-memory exports use only the bytecode already
+        # provided by the host. File export can explicitly invoke OSL.
+        if compile_scripts and (not oso_text or mode == "EXTERNAL"):
+            try:
+                from cycles import osl as cycles_osl
+            except Exception:
+                cycles_osl = None
+            if cycles_osl is not None:
+                def _silent_report(*_args, **_kwargs):
+                    return None
+
+                if mode == "EXTERNAL" and filepath:
+                    id_data = getattr(node, "id_data", None)
+                    library = getattr(id_data, "library", None) if id_data is not None else None
+                    ok, oso_path, remove_after = cycles_osl.update_external_script(
+                        _silent_report, filepath, library
+                    )
+                    if ok and oso_path:
+                        try:
+                            oso_text = pathlib.Path(oso_path).read_text(encoding="utf-8")
+                        except OSError:
+                            pass
+                        if remove_after:
+                            try:
+                                os.remove(oso_path)
+                            except OSError:
+                                pass
+                elif mode == "INTERNAL" and script is not None:
+                    tmp_osl_path = None
+                    oso_path = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            mode="w", suffix=".osl", encoding="utf-8", delete=False
+                        ) as handle:
+                            handle.write(script.as_string())
+                            tmp_osl_path = handle.name
+                        ok, oso_path = cycles_osl.osl_compile(
+                            tmp_osl_path, _silent_report
+                        )
+                        if ok and oso_path:
+                            oso_text = pathlib.Path(oso_path).read_text(
+                                encoding="utf-8"
+                            )
+                    except OSError:
+                        pass
+                    finally:
+                        for p in (tmp_osl_path, oso_path):
+                            if p:
+                                try:
+                                    os.remove(p)
+                                except OSError:
+                                    pass
+        result["osl"] = {
+            "mode": mode,
+            "script_name": script_name,
+            "filepath": filepath,
+            "oso": oso_text,
         }
     if node.bl_idname == "ShaderNodeTexCoord":
         coordinate_object = getattr(node, "object", None)
@@ -300,7 +357,9 @@ def _node_special_data(node: Any) -> dict[str, Any]:
     return result
 
 
-def _node_tree_manifest(node_tree: Any) -> dict[str, Any] | None:
+def node_tree(
+    node_tree: Any, *, compile_scripts: bool = False
+) -> dict[str, Any] | None:
     if node_tree is None:
         return None
     nodes = []
@@ -331,9 +390,9 @@ def _node_tree_manifest(node_tree: Any) -> dict[str, Any] | None:
                 "mute": bool(node.mute),
                 "internal_links": internal_links,
                 "properties": _node_properties(node),
-                "special": _node_special_data(node),
-                "inputs": [_socket_manifest(socket) for socket in node.inputs],
-                "outputs": [_socket_manifest(socket) for socket in node.outputs],
+                "special": _node_special_data(node, compile_scripts=compile_scripts),
+                "inputs": [socket_manifest(socket) for socket in node.inputs],
+                "outputs": [socket_manifest(socket) for socket in node.outputs],
                 "node_tree": (
                     node.node_tree.name
                     if hasattr(node, "node_tree") and node.node_tree
@@ -407,129 +466,7 @@ class MaterialNames:
         return self._names[original.as_pointer()]
 
 
-def _material_manifest(material: Any, names: MaterialNames) -> dict[str, Any]:
-    return {
-        "name": names(material),
-        "use_nodes": material.use_nodes,
-        "surface_render_method": getattr(
-            material, "surface_render_method", None
-        ),
-        "use_transparency_overlap": getattr(
-            material, "use_transparency_overlap", None
-        ),
-        "node_tree": _node_tree_manifest(material.node_tree),
-    }
-
-
-def _object_manifest(obj: Any, names: MaterialNames) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "name": obj.name,
-        "type": obj.type,
-        "hide_render": obj.hide_render,
-        "matrix_world": [
-            value for row in obj.matrix_world for value in row
-        ],
-        "materials": [
-            names(slot.material)
-            for slot in obj.material_slots
-        ],
-        "modifiers": [
-            {
-                "name": modifier.name,
-                "type": modifier.type,
-                "show_render": modifier.show_render,
-            }
-            for modifier in obj.modifiers
-        ],
-    }
-    if obj.type == "MESH":
-        result["mesh"] = {
-            "name": obj.data.name,
-            "vertices": len(obj.data.vertices),
-            "edges": len(obj.data.edges),
-            "polygons": len(obj.data.polygons),
-            "uv_layers": [layer.name for layer in obj.data.uv_layers],
-            "color_attributes": [
-                {
-                    "name": attribute.name,
-                    "domain": attribute.domain,
-                    "data_type": attribute.data_type,
-                }
-                for attribute in obj.data.color_attributes
-            ],
-            "has_custom_normals": obj.data.has_custom_normals,
-        }
-    elif obj.type == "LIGHT":
-        light = obj.data
-        result["light"] = {
-            "name": light.name,
-            "type": light.type,
-            "color": list(light.color),
-            "energy": light.energy,
-            "use_shadow": light.use_shadow,
-            "shape": getattr(light, "shape", None),
-            "size": getattr(light, "size", None),
-            "size_y": getattr(light, "size_y", None),
-            "spread": getattr(light, "spread", None),
-            "angle": getattr(light, "angle", None),
-            "spot_size": getattr(light, "spot_size", None),
-            "spot_blend": getattr(light, "spot_blend", None),
-            "use_nodes": light.use_nodes,
-            "node_tree": _node_tree_manifest(light.node_tree),
-        }
-    elif obj.type == "CAMERA":
-        camera = obj.data
-        result["camera"] = {
-            "name": camera.name,
-            "type": camera.type,
-            "lens": camera.lens,
-            "sensor_fit": camera.sensor_fit,
-            "sensor_width": camera.sensor_width,
-            "sensor_height": camera.sensor_height,
-            "clip_start": camera.clip_start,
-            "clip_end": camera.clip_end,
-            "dof": {
-                "use_dof": camera.dof.use_dof,
-                "focus_object": (
-                    camera.dof.focus_object.name
-                    if camera.dof.focus_object
-                    else None
-                ),
-                "focus_distance": camera.dof.focus_distance,
-                "aperture_fstop": camera.dof.aperture_fstop,
-                "aperture_blades": camera.dof.aperture_blades,
-                "aperture_rotation": camera.dof.aperture_rotation,
-                "aperture_ratio": camera.dof.aperture_ratio,
-            },
-        }
-    return result
-
-
-def _image_manifest(image: Any) -> dict[str, Any]:
-    packed_size = 0
-    if image.packed_file is not None:
-        packed_size = image.packed_file.size
-    return {
-        "name": image_export_name(image),
-        "source": image.source,
-        "filepath": image.filepath,
-        "filepath_raw": image.filepath_raw,
-        "colorspace": image.colorspace_settings.name,
-        "alpha_mode": image.alpha_mode,
-        "size": list(image.size),
-        "packed": image.packed_file is not None,
-        "packed_size": packed_size,
-        "tiles": [
-            {
-                "number": tile.number,
-                "label": tile.label,
-            }
-            for tile in image.tiles
-        ],
-    }
-
-
-def _cycles_settings(scene: Any) -> dict[str, Any]:
+def cycles_settings(scene: Any, *, is_viewport: bool = False) -> dict[str, Any]:
     cycles = scene.cycles
     names = [
         "samples",
@@ -595,117 +532,17 @@ def _cycles_settings(scene: Any) -> dict[str, Any]:
     result["ao_distance"] = float(
         getattr(lighting, "distance", 10.0)
     )
+    render = getattr(scene, "render", None)
+    use_simplify = (
+        bool(getattr(render, "use_simplify", False)) if render else False
+    )
+    # The importer consumes a single limit for the exported view.
+    setting = "texture_limit" if is_viewport else "texture_limit_render"
+    raw_texture_limit = getattr(cycles, setting, "OFF")
+    try:
+        texture_limit_render = int(raw_texture_limit)
+    except (TypeError, ValueError):
+        texture_limit_render = 0
+    result["use_simplify"] = use_simplify
+    result["texture_limit_render"] = max(texture_limit_render, 0)
     return result
-
-
-def _main() -> None:
-    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    if len(argv) != 1:
-        raise SystemExit(
-            "expected output path after '--': blender scene.blend "
-            "--background --python blender_scene_manifest.py -- out.json"
-        )
-    output = pathlib.Path(argv[0]).resolve()
-    scene = bpy.context.scene
-    names = MaterialNames(bpy.data.materials)
-    node_counts: collections.Counter[str] = collections.Counter()
-    for material in bpy.data.materials:
-        if material.use_nodes and material.node_tree:
-            node_counts.update(
-                node.bl_idname for node in material.node_tree.nodes
-            )
-    if scene.world and scene.world.use_nodes and scene.world.node_tree:
-        node_counts.update(
-            node.bl_idname for node in scene.world.node_tree.nodes
-        )
-    for light in bpy.data.lights:
-        if light.use_nodes and light.node_tree:
-            node_counts.update(
-                node.bl_idname for node in light.node_tree.nodes
-            )
-    for group in bpy.data.node_groups:
-        node_counts.update(node.bl_idname for node in group.nodes)
-
-    manifest = {
-        "schema": "psycles.blender-manifest.v1",
-        "source": bpy.data.filepath,
-        "blender": {
-            "version": bpy.app.version_string,
-            "version_cycle": bpy.app.version_cycle,
-            "build_hash": bpy.app.build_hash.decode("ascii"),
-        },
-        "scene": {
-            "name": scene.name,
-            "engine": scene.render.engine,
-            "camera": scene.camera.name if scene.camera else None,
-            "frame": scene.frame_current,
-            "render": {
-                "resolution_x": scene.render.resolution_x,
-                "resolution_y": scene.render.resolution_y,
-                "resolution_percentage": scene.render.resolution_percentage,
-                "film_transparent": scene.render.film_transparent,
-            },
-            "cycles": _cycles_settings(scene),
-            "view_settings": {
-                "look": scene.view_settings.look,
-                "view_transform": scene.view_settings.view_transform,
-                "exposure": scene.view_settings.exposure,
-                "gamma": scene.view_settings.gamma,
-            },
-        },
-        "summary": {
-            "objects": len(bpy.data.objects),
-            "materials": len(bpy.data.materials),
-            "meshes": len(bpy.data.meshes),
-            "lights": len(bpy.data.lights),
-            "cameras": len(bpy.data.cameras),
-            "images": len(bpy.data.images),
-            "node_types": dict(sorted(node_counts.items())),
-        },
-        "objects": [
-            _object_manifest(obj, names)
-            for obj in sorted(bpy.data.objects, key=lambda item: item.name)
-        ],
-        "materials": [
-            _material_manifest(material, names)
-            for material in sorted(
-                bpy.data.materials, key=lambda item: item.name
-            )
-        ],
-        "world": (
-            {
-                "name": scene.world.name,
-                "use_nodes": scene.world.use_nodes,
-                "color": list(scene.world.color),
-                "node_tree": _node_tree_manifest(scene.world.node_tree),
-            }
-            if scene.world
-            else None
-        ),
-        "images": [
-            _image_manifest(image)
-            for image in sorted(bpy.data.images, key=lambda item: item.name)
-        ],
-        "node_groups": [
-            _node_tree_manifest(group)
-            for group in sorted(
-                bpy.data.node_groups, key=lambda item: item.name
-            )
-        ],
-    }
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    print(
-        "PSYCLES_MANIFEST "
-        f"objects={manifest['summary']['objects']} "
-        f"materials={manifest['summary']['materials']} "
-        f"node_types={len(node_counts)} "
-        f"output={output}"
-    )
-
-
-if __name__ == "__main__":
-    _main()
