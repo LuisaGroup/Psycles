@@ -255,6 +255,7 @@ public:
     std::optional<Vec3f> ptex_base_color;
     using ValueKey = std::tuple<std::string, std::string, PtexFallback>;
     std::map<ValueKey, TypedOutput> value_cache;
+    std::map<std::string, OutputRef, std::less<>> surface_cache;
     std::map<std::string, NodeId, std::less<>> tex_nodes;
     std::map<std::string, NodeId, std::less<>> sep_nodes;
     std::set<std::string, std::less<>> active_stack;
@@ -1195,7 +1196,7 @@ public:
                 OutputRef{.node = map, .socket = "Vector"},
                 SocketType::vector};
         }
-        if (sid == "ND_normalmap" || sid == "normalmap") {
+        if (sid == "ND_normalmap" || sid == "ND_normalmap_float" || sid == "normalmap") {
             const auto nmap = graph.add_node(node_type::normal_map, node.name);
             bind_tangent_uv(nmap, find_input(node, "in"));
             static_cast<void>(graph.set_property(nmap, "Space", SocketValue::string("TANGENT")));
@@ -3276,6 +3277,58 @@ public:
         return true;
     }
 
+    // A MaterialX surface mix combines closures, not base colors or a single
+    // interpolated roughness. Preserve both lobes through SVM compilation.
+    [[nodiscard]] std::optional<OutputRef> lower_materialx_terminal(
+        const UsdShaderNode &node) {
+        if (const auto it = surface_cache.find(node.name); it != surface_cache.end()) {
+            return it->second;
+        }
+        if (!active_stack.insert(node.name).second) {
+            add_error("Cycle in MaterialX surface graph at '" + node.name + "'", node.name);
+            return std::nullopt;
+        }
+        std::optional<OutputRef> result;
+        const auto &id = node.shader_id;
+        if (UsdMaterialFrontend::is_open_pbr_surface(id) ||
+            UsdMaterialFrontend::is_standard_surface(id)) {
+            result = lower_materialx_surface(node, UsdMaterialFrontend::is_open_pbr_surface(id));
+        } else if (UsdMaterialFrontend::is_surface_mix(id)) {
+            const auto child = [&](const char *socket) -> std::optional<OutputRef> {
+                const auto *in = resolve_direct_material_input(find_input(node, socket));
+                const auto *upstream = in && in->connection
+                    ? network.find_node(in->connection->node) : nullptr;
+                if (!upstream) {
+                    add_error("MaterialX surface mix needs a connected surface", node.name, socket);
+                    return std::nullopt;
+                }
+                return lower_materialx_terminal(*upstream);
+            };
+            const auto bg = child("bg");
+            const auto fg = child("fg");
+            // Interior media and dispersion are properties of the whole
+            // material in the current contract, not of individual closures.
+            if (graph.root(ShaderDomain::volume) || dispersion_abbe > 0.f) {
+                add_error("MaterialX surface mixes cannot assign branch-local media or dispersion", node.name);
+            } else if (bg && fg) {
+                const auto mix = graph.add_node(node_type::mix_closure, node.name);
+                // MaterialX mix=0 selects the background. Cycles factor=0
+                // selects input A. A connected mask is a data texture.
+                bind_float_input(node, {"mix"}, mix, "Factor", 0.f);
+                if (graph.connect(*bg, mix, "A") && graph.connect(*fg, mix, "B")) {
+                    result = OutputRef{.node = mix, .socket = "Closure"};
+                } else {
+                    add_error("Cannot connect MaterialX surface mix", node.name);
+                }
+            }
+        } else {
+            add_error("Unsupported MaterialX surface shaderId '" + id + "'", node.name, "info:id");
+        }
+        active_stack.erase(node.name);
+        if (result) surface_cache.emplace(node.name, *result);
+        return result;
+    }
+
     [[nodiscard]] std::optional<OutputRef> lower_materialx_surface(
         const UsdShaderNode &node,
         bool is_open_pbr) {
@@ -3448,6 +3501,8 @@ public:
             bind_tangent(find_input(node, "geometry_coat_tangent"), "CoatTangent",
                          {"coat_roughness_anisotropy"});
             bind_direction(find_input(node, "geometry_coat_normal"), "CoatNormal", SocketType::normal);
+        } else {
+            bind_direction(find_input(node, "coat_normal"), "CoatNormal", SocketType::normal);
         }
 
         bind_float_input(
@@ -4251,10 +4306,8 @@ ShaderFrontendResult UsdMaterialFrontend::lower(
                 root_ref = ctx.lower_pxr_disney_bsdf(*surf_node);
             } else if (sid == "PxrSurface") {
                 root_ref = ctx.lower_pxr_surface(*surf_node);
-            } else if (is_open_pbr_surface(sid)) {
-                root_ref = ctx.lower_materialx_surface(*surf_node, true);
-            } else if (is_standard_surface(sid)) {
-                root_ref = ctx.lower_materialx_surface(*surf_node, false);
+            } else if (is_materialx_surface(sid)) {
+                root_ref = ctx.lower_materialx_terminal(*surf_node);
             } else if (sid == "ND_osl_script" || sid == "osl_script") {
                 if (const auto osl_id = ctx.add_osl_script_node(*surf_node, true)) {
                     const std::string out_sock =

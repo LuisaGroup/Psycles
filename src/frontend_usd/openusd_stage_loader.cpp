@@ -4015,8 +4015,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
             const auto shader = terminal_shader(mtlx_out);
             pxr::TfToken id;
             if (!preview && shader && shader.GetShaderId(&id) &&
-                (UsdMaterialFrontend::is_open_pbr_surface(id.GetString()) ||
-                 UsdMaterialFrontend::is_standard_surface(id.GetString()))) {
+                UsdMaterialFrontend::is_materialx_surface(id.GetString())) {
                 surf_out = mtlx_out;
             } else {
                 surf_out = get_surf(pxr::TfToken{});

@@ -656,6 +656,63 @@ int main(int argc, char **argv) {
                   << ") green=" << c.mean_g << " red=" << c.mean_r << "\n";
     }
 
+    {
+        UsdShaderNetwork net;
+        net.material_name = "LayeredMixture";
+        auto &bg = net.add_node("Background", "ND_standard_surface_surfaceshader");
+        bg.inputs["metalness"].value = 1.f;
+        auto &fg = net.add_node("Foreground", "ND_standard_surface_surfaceshader");
+        fg.inputs["transmission"].value = 1.f;
+        fg.inputs["specular_IOR"].value = 1.7f;
+        fg.inputs["specular_roughness"].value = .03f;
+        auto &mix = net.add_node("SurfaceMix", "ND_mix_surfaceshader");
+        mix.inputs["bg"].connection = UsdShaderConnection{"Background", "out"};
+        mix.inputs["fg"].connection = UsdShaderConnection{"Foreground", "out"};
+        net.surface_output = UsdShaderConnection{"SurfaceMix", "out"};
+        for (const float factor : {0.f, .95f, 1.f}) {
+            if (factor != 0.f) mix.inputs["mix"].value = factor;
+            const auto result = usd_fe.lower(net);
+            expect(result.ok(), "MaterialX surface mix failed to lower");
+            const auto &g = result.material->shader;
+            const auto *root = g.find(g.root(ShaderDomain::surface).value().node);
+            expect(root && root->type == node_type::mix_closure &&
+                       std::get<float>(root->inputs.at("Factor").value->value) == factor,
+                   "surface mix factor mismatch");
+            const auto *a = g.find(root->inputs.at("A").source.value().node);
+            const auto *b = g.find(root->inputs.at("B").source.value().node);
+            expect(a && b && a != b && std::get<float>(a->inputs.at("Metallic").value->value) == 1.f &&
+                       std::get<float>(b->inputs.at("IOR").value->value) == 1.7f &&
+                       std::get<float>(b->inputs.at("Roughness").value->value) == .03f,
+                   "surface mix swapped foreground and background");
+        }
+        auto &fg_inputs = net.find_node("Foreground")->inputs;
+        fg_inputs["transmission_dispersion"].value = 50.f;
+        expect(!usd_fe.lower(net).ok(), "branch-local dispersion cannot be represented by a surface mix");
+        fg_inputs.erase("transmission_dispersion");
+        auto &mask = net.add_node("Mask", "ND_image_float");
+        mask.inputs["file"].value = UsdShaderAsset{"mask.exr"};
+        net.find_node("SurfaceMix")->inputs["mix"].connection = UsdShaderConnection{"Mask", "out"};
+        auto &outer = net.add_node("Outer", "ND_mix_surfaceshader");
+        outer.inputs["bg"].connection = UsdShaderConnection{"Foreground", "out"};
+        outer.inputs["fg"].connection = UsdShaderConnection{"SurfaceMix", "out"};
+        net.surface_output = UsdShaderConnection{"Outer", "out"};
+        const auto nested = usd_fe.lower(net);
+        expect(nested.ok(), "nested MaterialX surface mix failed");
+        const auto &g = nested.material->shader;
+        const auto *last = g.find(g.root(ShaderDomain::surface).value().node);
+        const auto *inner = g.find(last->inputs.at("B").source.value().node);
+        expect(last->inputs.at("A").source->node == inner->inputs.at("B").source->node &&
+                   inner->inputs.at("Factor").source.has_value(),
+               "surface DAG must share closures and preserve the mask");
+        outer.inputs["bg"].connection = UsdShaderConnection{"Outer", "out"};
+        expect(!usd_fe.lower(net).ok(), "cyclic surface mix must fail");
+        outer.inputs["bg"].connection.reset();
+        expect(!usd_fe.lower(net).ok(), "missing surface mix input must fail");
+        outer.inputs["bg"].connection = UsdShaderConnection{"Mask", "out"};
+        expect(!usd_fe.lower(net).ok(), "value node cannot replace a surface");
+        std::cout << "[PASS] MaterialX closure mixing, mask, shared branches and cycles\n";
+    }
+
     for (const char *id : {"ND_standard_surface_surfaceshader", "standard_surface"}) {
         UsdShaderNetwork net;
         net.material_name = "StandardSurfaceFresnel";
@@ -699,6 +756,25 @@ int main(int argc, char **argv) {
         expect(product && std::get<float>(product->inputs.at("A").value->value) == .25f &&
                    std::get<float>(product->inputs.at("B").value->value) == 1.f,
                "MaterialX scalar multiply lost its default multiplier");
+
+        auto &normal = net.add_node("NormalMap", "ND_normalmap_float");
+        normal.inputs["in"].value = Vec3f{.5f, .5f, 1.f};
+        normal.inputs["scale"].value = .05f;
+        for (const auto *socket : {"normal", "coat_normal"}) {
+            net.find_node("Standard")->inputs[socket].connection = UsdShaderConnection{"NormalMap", "out"};
+        }
+        const auto mapped = usd_fe.lower(net);
+        expect(mapped.ok(), "MaterialX scalar normal-map connection failed");
+        const auto &shading = mapped.material->shader;
+        const auto &link = shading.nodes().front().inputs.at("Normal").source;
+        const auto &coat_link = shading.nodes().front().inputs.at("CoatNormal").source;
+        expect(link && coat_link && link->node == coat_link->node,
+               "a shared tangent-space map must feed both base and coat");
+        const auto *nmap = link ? shading.find(link->node) : nullptr;
+        expect(nmap && nmap->type == node_type::normal_map &&
+                   std::get<float>(nmap->inputs.at("Strength").value->value) == .05f &&
+                   std::get<std::string>(nmap->properties.at("Space").value) == "TANGENT",
+               "MaterialX normal-map scale or tangent frame changed");
     }
 
     {
