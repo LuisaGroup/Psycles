@@ -1,3 +1,5 @@
+add_subdirectory(sppm)
+
 psycles_engine_component(caustics
     caustics/manifold.cpp
     caustics/manifold_walk_core.cpp

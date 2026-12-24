@@ -5,7 +5,7 @@
 #include <psycles/render/math/directions.h>
 #include "../../schedule/builder.h"
 #include "../volume/boundary.h"
-#include "../../passes/sppm/pass.h"
+#include "../sppm/pass.h"
 #include "../caustics/manifold.h"
 #include "../../schedule/coro/coro_transitions.h"
 #include "../surface/shader_scatter.h"

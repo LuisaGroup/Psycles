@@ -235,9 +235,7 @@ struct SppmMemoryEstimateInput {
   return v + 1ull;
 }
 
-/// Structural GPU byte estimator for CausticPhotonMap (sppm.cpp /
-/// sppm_emit.cpp / sppm_internal.h), including previously omitted
-/// _caster_tri_cache, GuidingDomainBuffers, scan block sums, and light metadata.
+/// Estimate transport/sppm photon maps, guiding, scan scratch and emitters.
 [[nodiscard]] constexpr std::uint64_t estimate_sppm_device_bytes(
     const SppmMemoryEstimateInput &in) noexcept {
   if (!in.enabled) {

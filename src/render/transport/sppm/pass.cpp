@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "photon_map.h"
 #include "../../schedule/queues/warp_append_task_queue.h"
 
 #include "../../schedule/memory/ooc/accel_cache.h"

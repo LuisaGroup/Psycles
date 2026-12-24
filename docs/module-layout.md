@@ -40,7 +40,7 @@ directory shared by both trees unless the public column says otherwise.
 | `transport/caustics` | Private | MNEE and SMS solvers and shared manifold walk |
 | `transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
-| `passes/sppm` | Private | Photon emission, persistent photon maps and gathers |
+| `transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |

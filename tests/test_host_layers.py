@@ -28,7 +28,7 @@ HOST = {
 DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
-    "film", "integrators", "lenses", "lights", "math", "passes", "samplers",
+    "film", "integrators", "lenses", "lights", "math", "samplers",
     "schedule", "sensors", "shaders", "spectra", "surfaces", "transport",
     "volumes", "world",
 }
@@ -265,7 +265,7 @@ class ModuleBoundaries(unittest.TestCase):
                         SOURCE / "render/integrators"):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/transport/nrc/") and target.startswith(
-                        ("render/integrators/", "render/passes/", "render/schedule/queues/")):
+                        ("render/integrators/", "render/transport/sppm/", "render/schedule/queues/")):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 

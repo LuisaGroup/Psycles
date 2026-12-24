@@ -1,5 +1,5 @@
 #include <psycles/platform/device_execution.h>
-#include "../passes/sppm/pass.h"
+#include "../transport/sppm/pass.h"
 #include <psycles/platform/cost_model.h>
 #include "../surfaces/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"

@@ -4,7 +4,7 @@
 #include <psycles/render/shaders/nodes/noise.h>
 #include "builder.h"
 #include "../transport/volume/boundary.h"
-#include "../passes/sppm/pass.h"
+#include "../transport/sppm/pass.h"
 #include "../transport/caustics/manifold.h"
 #include "coro/coro_transitions.h"
 #include "../transport/surface/cache.h"

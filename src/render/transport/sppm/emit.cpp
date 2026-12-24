@@ -1,6 +1,6 @@
-#include "internal.h"
+#include "photon_map.h"
 #include "../../schedule/queues/warp_append_task_queue.h"
-#include "../../transport/caustics/manifold_walk_core.h"
+#include "../caustics/manifold_walk_core.h"
 #include "../../shaders/closures/surface_shader.h"
 
 #include "../../world/geometry/indexed_quad_access.h"
@@ -10,10 +10,10 @@
 #include "../../lights/area_light.h"
 #include "../../lights/environment.h"
 #include <psycles/render/lights/background_sampling.h>
-#include "../../transport/volume/boundary.h"
-#include "../../transport/volume/shadow.h"
+#include "../volume/boundary.h"
+#include "../volume/shadow.h"
 #include "../../lights/light_links.h"
-#include "../../transport/surface/geometry.h"
+#include "../surface/geometry.h"
 #include "../../shaders/context/emission.h"
 #include "../../schedule/memory/vt/cache.h"
 

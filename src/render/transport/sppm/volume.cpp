@@ -1,9 +1,9 @@
-#include "internal.h"
+#include "photon_map.h"
 
 #include "../../schedule/queues/warp_append_task_queue.h"
 
-#include "../../transport/direct/task.h"
-#include "../../transport/volume/shadow.h"
+#include "../direct/task.h"
+#include "../volume/shadow.h"
 
 #include <psycles/render/volumes/volume_phase_set.h>
 
