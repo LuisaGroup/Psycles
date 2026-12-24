@@ -1,5 +1,5 @@
 #include "import.h"
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 #include "lens.h"
 #include "detector.h"
 
@@ -100,7 +100,7 @@ void load_settings(Import &job) {
     if (s.filter == "gaussian") { s.filter_sigma = filter.number("sigma",.5f); }
     if (!std::isfinite(s.filter_radius) || s.filter_radius <= 0.f ||
         (s.filter == "gaussian" && (s.filter_radius < 1.f/32.f ||
-         s.filter_radius * 32.f >= sampling::filter_max_segments + 1u || !std::isfinite(s.filter_sigma) || s.filter_sigma <= 0.f))) {
+         s.filter_radius * 32.f >= sensors::filter_max_segments + 1u || !std::isfinite(s.filter_sigma) || s.filter_sigma <= 0.f))) {
         job.fail("invalid or unsupported PBRT pixel filter radius or sigma");
     }
 }

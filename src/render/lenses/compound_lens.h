@@ -1,17 +1,17 @@
 #pragma once
 
-#include "../world/types.h"
+#include "projection.h"
 
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>
 #include <optional>
 #include <psycles/render/math/transform.h>
-#include <psycles/sampling/compound_lens.h>
-#include <psycles/sampling/compound_lens_table.h>
+#include <psycles/render/lenses/compound.h>
+#include <psycles/render/lenses/table.h>
 
 namespace psycles::luisa_backend::detail::optics {
 using namespace luisa::compute;
-namespace lens=sampling::lens;
+namespace lens=lenses;
 
 struct Dsl {
     using Float=luisa::compute::Float;
@@ -28,20 +28,24 @@ struct CameraSample {
 };
 
 [[nodiscard]] inline CameraSample project(
-    const BufferFloat &table,const Var<RenderKernelParameters> &parameters,
+    LensTable calibration,const Var<RenderKernelParameters> &parameters,
     Float2 raster,Float2 aperture_sample,const std::optional<Float> &wavelength_nm) noexcept {
-    const UInt count=cast<unsigned>(table.read(lens::lens_header));
-    const Float diagonal=table.read(lens::lens_header+1u);
-    const Float scale=table.read(lens::lens_header+2u);
-    const Float rear_z=table.read(lens::surface_base);
-    const Float opening=table.read(lens::surface_base+2u);
+    const auto &table=calibration.data;
+    const auto header=calibration.offset+lens::lens_header;
+    const auto pupils=calibration.offset+lens::pupil_base;
+    const auto surfaces=calibration.offset+lens::surface_base;
+    const UInt count=cast<unsigned>(table.read(header));
+    const Float diagonal=table.read(header+1u);
+    const Float scale=table.read(header+2u);
+    const Float rear_z=table.read(surfaces);
+    const Float opening=table.read(surfaces+2u);
     const Float2 extent=make_float2(cast<float>(parameters.full_width),cast<float>(parameters.full_height));
     // Cycles raster is bottom-up. A real sensor receives an inverted image.
     const Float pitch=diagonal/length(extent);
     const Float2 film=(.5f*extent-raster)*pitch;
     constexpr auto n=contract::CompoundLens::ring_count;
     const UInt ring=min(cast<unsigned>(length(film)*(2.f*n)/diagonal),n-1u);
-    const UInt base=lens::pupil_base+4u*ring;
+    const UInt base=pupils+4u*ring;
     const auto pupil=lens::sample_pupil<Dsl>(
         film.x,film.y,opening,scale,aperture_sample.x,aperture_sample.y,
         table.read(base),table.read(base+1u),table.read(base+2u),table.read(base+3u));
@@ -59,11 +63,11 @@ struct CameraSample {
     std::optional<Float> coordinate;
     if (wavelength_nm) { coordinate.emplace(lens::dispersion_coordinate(*wavelength_nm)); }
     $for(i,count) {
-        const UInt at=lens::surface_base+4u*i;
+        const UInt at=surfaces+4u*i;
         const Float z=table.read(at),r=table.read(at+1u),radius=table.read(at+2u);
         Float eta=table.read(at+3u);
         if (coordinate) {
-            const UInt ab=lens::surface_base+4u*count+2u*i;
+            const UInt ab=surfaces+4u*count+2u*i;
             eta=lens::relative_ior<Float>(eta,table.read(ab),table.read(ab+1u),*coordinate);
         }
         center=lens::step<Dsl>(center,z,r,radius,eta);

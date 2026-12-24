@@ -20,6 +20,13 @@ using luisa::compute::Float3;
 using luisa::compute::UInt;
 using luisa::compute::Var;
 
+// The byte layout of the preceding sensor data is private to its owner.
+// Offsets are in floats and fold into constants during host recording.
+struct LensTable {
+    const BufferFloat &data;
+    std::uint32_t offset;
+};
+
 struct CameraRaySample {
     Var<luisa::compute::Ray> ray;
     Float differential_position;
@@ -32,7 +39,7 @@ struct CameraRaySample {
 // supplied raster and pupil samples without drawing new random numbers.
 // The optical model is selected on the host while recording the kernel.
 [[nodiscard]] CameraRaySample project_lens(
-    const BufferFloat &filter_table,
+    LensTable calibration,
     const Var<RenderKernelParameters> &parameters,
     UInt full_x,
     UInt full_y,

@@ -1,4 +1,4 @@
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace psycles::sampling {
+namespace psycles::sensors {
 namespace {
 
 using FilterFunction = float (*)(float, float);
@@ -182,4 +182,4 @@ float sample_piecewise_filter(const PixelFilterTable &table, float u) {
     return .5f + std::lerp(-table[1], table[1], t);
 }
 
-} // namespace psycles::sampling
+} // namespace psycles::sensors

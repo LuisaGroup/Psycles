@@ -19,7 +19,7 @@
 #include <luisa/runtime/event.h>
 
 #include <psycles/core/parallel.h>
-#include <psycles/sampling/film_response.h>
+#include <psycles/render/sensors/response.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/volumes/volume_guiding.h>
 
@@ -1054,7 +1054,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
                 return luisa::compute::select(a, b, mask);
               };
               const auto sensor = [&](Float3 v) {
-                return sampling::film::Sensor<Float>{
+                return sensors::Sensor<Float>{
                     luisa::compute::max(0.f, dot(red, v)),
                     luisa::compute::max(0.f, dot(green, v)),
                     luisa::compute::max(0.f, dot(blue, v))};
@@ -1062,14 +1062,14 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
               const Float n = cast<float>(ordinal);
               const auto r = (1.f - scale) * value.xyz();
               const auto mean = history.xyz() + (r - history.xyz()) * inv_n;
-              const Float moment = sampling::film::add_moment<Float>(
+              const Float moment = sensors::add_moment<Float>(
                   history.w, sensor(history.xyz()), sensor(r),
-                  sampling::film::peak(sensor(mean), pick), n, pick);
+                  sensors::peak(sensor(mean), pick), n, pick);
               single.write(i + count, make_float4(mean, moment));
               // The final dispatch reuses the current sample's scratch
               // for output. The accessor applies exposure and 1/N.
               $if(resolve != 0u) {
-                const Float w = sampling::film::recovery_weight<Float>(
+                const Float w = sensors::recovery_weight<Float>(
                     sensor(bounded.xyz() * inv_n), sensor(mean), moment, n, pick);
                 resolved = make_float4(bounded.xyz() + (w * n) * mean, bounded.w);
               };
@@ -1081,14 +1081,14 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
               $if(ordinal > 1u) { history = single.read(i + count); };
               const auto raw = history.xyz() + value.xyz();
               const auto luma = [](Float3 v) {
-                return sampling::film::luminance<Float>(v.x, v.y, v.z);
+                return sensors::luminance<Float>(v.x, v.y, v.z);
               };
               const auto pick = [](Float a, Float b, Bool mask) {
                 return luisa::compute::select(a, b, mask);
               };
-              const Float retained = sampling::film::retained_luminance<Float>(
+              const Float retained = sensors::retained_luminance<Float>(
                   history.w, luma(history.xyz()), luma(value.xyz()), scale, pick);
-              const Float gain = sampling::film::pixel_gain<Float>(
+              const Float gain = sensors::pixel_gain<Float>(
                   retained, luma(raw), sensor_peak(raw),
                   ceiling * cast<float>(ordinal), pick);
               single.write(i + count, make_float4(raw, retained));

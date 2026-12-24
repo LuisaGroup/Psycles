@@ -1,43 +1,9 @@
-#pragma once
+#include <psycles/render/lenses/calibration.h>
 
-#include <psycles/scene/compound_lens.h>
-#include <psycles/sampling/compound_lens.h>
-
-#include <algorithm>
-#include <cmath>
-#include <utility>
-#include <span>
 #include <stdexcept>
-#include <vector>
+#include <utility>
 
-namespace psycles::sampling::lens {
-
-// Lens design in object-to-sensor order. Spacing is the distance from the
-// surface vertex to the next vertex toward the sensor. All lengths in metres.
-struct Prescription {
-    float radius, spacing, index, diameter;
-};
-
-template<class T>
-struct ScalarOps {
-    using Float=T;
-    using Bool=bool;
-    static T choose(T f,T t,bool b) noexcept { return b?t:f; }
-    static T root(T x) noexcept { return std::sqrt(x); }
-    static T nonnegative(T x) noexcept { return std::max(x,T(0)); }
-    static T absolute(T x) noexcept { return std::abs(x); }
-};
-
-template<class Ops>
-[[nodiscard]] Ray<Ops> transmit(const contract::CompoundLens &lens, Ray<Ops> ray, bool reverse=false) noexcept {
-    const auto n=lens.surfaces.size();
-    for (size_t i=0;i<n && ray.valid;++i) {
-        const auto &s=lens.surfaces[reverse?n-1-i:i];
-        ray=step<Ops>(ray,s.vertex_z,s.radius,s.opening,reverse?1.f/s.incident_over_exit:s.incident_over_exit);
-    }
-    return ray;
-}
-
+namespace psycles::lenses {
 namespace detail {
 [[nodiscard]] inline float focus_offset(const contract::CompoundLens &lens,float distance,float &focal_length) {
     using Ops=ScalarOps<double>;
@@ -102,9 +68,9 @@ inline void propose_pupil(contract::CompoundLens &lens) {
 }
 } // namespace detail
 
-[[nodiscard]] inline contract::CompoundLens calibrate(
+contract::CompoundLens calibrate(
     const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter,
-    std::span<const float> abbe_numbers={}) {
+    std::span<const float> abbe_numbers) {
     if (!abbe_numbers.empty() && abbe_numbers.size()!=elements.size()) {
         throw std::runtime_error("expected one Abbe number per prescription row, including air and stops");
     }
@@ -154,4 +120,4 @@ inline void propose_pupil(contract::CompoundLens &lens) {
     detail::propose_pupil(lens);
     return lens;
 }
-} // namespace psycles::sampling::lens
+} // namespace psycles::lenses

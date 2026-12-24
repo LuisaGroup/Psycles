@@ -5,7 +5,7 @@
 #include <psycles/compiler/graph/camera.h>
 #include <psycles/compiler/graph/transform.h>
 #include <psycles/render/sensors/camera_sampling.h>
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/xir/translators/ast2xir.h>
 
 #include <algorithm>
@@ -31,7 +31,7 @@ bool run(const char *program, const char *backend) {
   scene->cycles_svm->objects = std::make_unique<CyclesSvmObjectRuntime>();
   // Deliberately simple input lookup table. The expected rays are sampled by
   // original Cycles at the resulting raster positions, not a CPU evaluator.
-  psycles::sampling::PixelFilterTable filter{};
+  psycles::sensors::PixelFilterTable filter{};
   for (unsigned i = 0u; i < filter.size(); ++i) {
     filter[i] = float(i) / float(filter.size() - 1u);
   }

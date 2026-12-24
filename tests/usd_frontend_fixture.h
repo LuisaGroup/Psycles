@@ -2,8 +2,8 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/compound_lens.h>
-#include <psycles/sampling/compound_lens_setup.h>
-#include <psycles/sampling/compound_lens_table.h>
+#include <psycles/render/lenses/calibration.h>
+#include <psycles/render/lenses/table.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/bridge/usd/import/scene_loader.h>

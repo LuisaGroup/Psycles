@@ -1,4 +1,4 @@
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <array>
@@ -9,9 +9,9 @@
 namespace {
 
 using psycles::contract::PixelFilter;
-using psycles::sampling::make_pixel_filter_table;
-using psycles::sampling::pixel_filter_table_size;
-using psycles::sampling::PixelFilterTable;
+using psycles::sensors::make_pixel_filter_table;
+using psycles::sensors::pixel_filter_table_size;
+using psycles::sensors::PixelFilterTable;
 
 [[nodiscard]] bool approximately_equal(float actual,
                                        float expected,

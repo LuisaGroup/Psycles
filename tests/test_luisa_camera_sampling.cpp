@@ -1,6 +1,6 @@
 #include <psycles/render/sensors/camera_sampling.h>
-#include <psycles/render/film/pixel_filter.h>
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/filter_sampling.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <array>
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         device.create_buffer<luisa::float2>(raster_samples.size());
     auto raster_result_buffer =
         device.create_buffer<luisa::float4>(raster_samples.size());
-    const auto filter_table = psycles::sampling::make_pixel_filter_table(
+    const auto filter_table = psycles::sensors::make_pixel_filter_table(
         psycles::contract::PixelFilter::blackman_harris, 1.5f);
     auto filter_table_buffer = device.create_buffer<float>(filter_table.size());
     auto filter_sample_buffer =
@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
     }
 
     constexpr auto last_filter_index =
-        psycles::sampling::pixel_filter_table_size - 1u;
+        psycles::sensors::pixel_filter_table_size - 1u;
     for (std::size_t i = 0u; i < filter_samples.size(); ++i) {
         const auto coordinate = std::clamp(filter_samples[i], 0.0f, 1.0f) *
                                 static_cast<float>(last_filter_index);
@@ -292,9 +292,9 @@ int main(int argc, char **argv) {
     }
     // A separate specialization leaves the Cycles inverse-table sampler
     // untouched. Sweep each midpoint and CDF knot, including the tails.
-    const auto cdf = psycles::sampling::make_pixel_filter_table(
+    const auto cdf = psycles::sensors::make_pixel_filter_table(
         psycles::contract::PixelFilter::edge_subtracted_gaussian, 1.5f, .5f);
-    constexpr auto cdf_base = psycles::sampling::filter_cdf_begin;
+    constexpr auto cdf_base = psycles::sensors::filter_cdf_begin;
     std::array<float, 3u * 48u + 1u> knots{};
     for (unsigned i=0u; i<48u; ++i) {
         knots[3*i] = cdf[cdf_base + i];
@@ -317,7 +317,7 @@ int main(int argc, char **argv) {
            << positions.copy_to(luisa::span{actual})
            << synchronize();
     for (std::size_t i=0; i<knots.size(); ++i) {
-        const auto expected = psycles::sampling::sample_piecewise_filter(cdf, knots[i]);
+        const auto expected = psycles::sensors::sample_piecewise_filter(cdf, knots[i]);
         if (!(std::abs(actual[i]-expected) < 2.e-6f)) {
             std::cerr << "piecewise CDF mismatch on " << backend << " at " << i
                       << ": " << actual[i] << " vs " << expected << '\n';

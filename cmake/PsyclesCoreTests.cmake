@@ -838,7 +838,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_pixel_filter.cpp)
     target_link_libraries(
         psycles_pixel_filter_tests
-        PRIVATE Psycles::core)
+        PRIVATE Psycles::host_sensors)
     target_compile_features(
         psycles_pixel_filter_tests
         PRIVATE cxx_std_20)

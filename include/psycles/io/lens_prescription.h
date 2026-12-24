@@ -1,44 +1,12 @@
 #pragma once
 
-#include <psycles/sampling/compound_lens_setup.h>
+#include <psycles/scene/compound_lens.h>
 
-#include <array>
 #include <filesystem>
-#include <fstream>
-#include <locale>
 #include <span>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <vector>
 
 namespace psycles::io {
-[[nodiscard]] inline contract::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diagonal_mm,
+[[nodiscard]] contract::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diagonal_mm,
                                                        float focus_m,float stop_mm,
-                                                       std::span<const float> abbe_numbers={}) {
-    std::ifstream stream(file);
-    if (!stream) { throw std::runtime_error("cannot open lens prescription: "+file.string()); }
-    stream.imbue(std::locale::classic());
-    std::vector<sampling::lens::Prescription> components;
-    constexpr float mm=.001f;
-    // PBRT permits whitespace-separated numbers and hash comments anywhere,
-    // including across element boundaries.
-    std::array<float,4> row{};
-    size_t column=0;
-    std::string line;
-    while (std::getline(stream,line)) {
-        if (const auto pos=line.find('#');pos!=std::string::npos) { line.resize(pos); }
-        std::istringstream data(line);
-        data.imbue(std::locale::classic());
-        while (data>>std::ws && !data.eof()) {
-            if (!(data>>row[column])) { throw std::runtime_error("invalid number in lens prescription"); }
-            if (++column==4) {
-                components.push_back({row[0]*mm,row[1]*mm,row[2],row[3]*mm});
-                column=0;
-            }
-        }
-    }
-    if (stream.bad()||column!=0) { throw std::runtime_error("incomplete lens prescription"); }
-    return sampling::lens::calibrate(components,diagonal_mm*mm,focus_m,stop_mm*mm,abbe_numbers);
-}
+                                                       std::span<const float> abbe_numbers={});
 } // namespace psycles::io

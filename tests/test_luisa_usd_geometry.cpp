@@ -89,7 +89,7 @@ def Mesh "Card" {
     expect(optics.valid() && optics.dispersion.size() == 3u && optics.pupil == lens->pupil &&
                optics.effective_focal_length == lens->effective_focal_length,
            "chromatic offsets must not refocus the lens or move the physical pupil");
-    namespace optical = psycles::sampling::lens;
+    namespace optical = psycles::lenses;
     const auto eta = [&](size_t i, float wavelength_nm) {
         const auto &c = optics.dispersion.at(i);
         return optical::relative_ior(optics.surfaces.at(i).incident_over_exit,
@@ -102,9 +102,13 @@ def Mesh "Card" {
     expect(std::abs(eta(2,587.5618f)-1.5f) < 2.e-6f &&
                std::abs(eta(2,486.1327f)-eta(2,656.2725f)-.01f) < 2.e-6f,
            "Cauchy interpolation must preserve n_d and the F-C Abbe interval");
-    std::vector<float> table(optical::lens_header);
+    // Lens calibration has no fixed dependency on the sensor's filter extent.
+    constexpr size_t prefix = 13u;
+    std::vector<float> table(prefix, -1.f);
     optical::append_calibration(optics,table);
-    const size_t slope = optical::surface_base + 4u*optics.surfaces.size();
+    expect(table[prefix-1u]==-1.f && table[prefix]==float(optics.surfaces.size()),
+           "calibration must preserve an existing sensor prefix");
+    const size_t slope = prefix + optical::surface_base + 4u*optics.surfaces.size();
     expect(table.size()==slope+6u && table[slope+3u]==table[slope+4u] && table[slope+3u]>0.f,
            "pupil table must preserve the film-to-scene interface order");
     const auto good_revision = session.snapshot().revision;

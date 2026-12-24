@@ -52,7 +52,11 @@ def check(build, config, engine, headless, osl=True):
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
     shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
+        "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
         "psycles_sampling_objects", "psycles_contract"} | utility
+    lenses = {"psycles_host_lenses", "psycles_lens_io"}
+    verify("psycles_lens_calibration_tests", lenses, lenses)
+    verify("psycles_pixel_filter_tests", {"psycles_host_sensors"}, {"psycles_host_sensors"})
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     verify("psycles_shader_frontends_tests", graph, shared | graph)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)

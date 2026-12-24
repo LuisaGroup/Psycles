@@ -1,9 +1,9 @@
 #include <psycles/bridge/pbrt/scene_loader.h>
 #include <psycles/sampling/environment_portal.h>
-#include <psycles/sampling/pixel_filter.h>
-#include <psycles/sampling/film_response.h>
+#include <psycles/render/sensors/pixel_filter.h>
+#include <psycles/render/sensors/response.h>
 #include <psycles/sampling/gradient_cloud.h>
-#include <psycles/sampling/compound_lens_setup.h>
+#include <psycles/render/lenses/calibration.h>
 #include "../src/bridge/pbrt/import.h"
 #include "../src/bridge/pbrt/mesh_blocks.h"
 
@@ -33,7 +33,7 @@ void expect_success(const PbrtLoadResult &r) {
 }
 
 void compound_lens(const fs::path &path) {
-    namespace lens=psycles::sampling::lens;
+    namespace lens=psycles::lenses;
     using Ops=lens::ScalarOps<float>;
     PbrtSceneSession session;
     const auto result=session.load_pbrt_file(path);
@@ -543,7 +543,7 @@ void procedural_field() {
 }
 
 void film_chromaticity() {
-    namespace film=psycles::sampling::film;
+    namespace film=psycles::sensors;
     const film::HostSelect pick;
     FilmSampleLimit policy{.max_component=1.f};
     expect(policy.mode==FilmSampleLimit::Mode::sensor && policy.scratch_planes()==1,
@@ -588,7 +588,7 @@ void film_chromaticity() {
 }
 
 void consistent_sample_limit() {
-    namespace film=psycles::sampling::film;
+    namespace film=psycles::sensors;
     using S=film::Sensor<float>;
     const film::HostSelect pick;
     FilmSampleLimit limit{.max_component=1.f};
@@ -647,10 +647,10 @@ void consistent_sample_limit() {
 }
 
 void reconstruction() {
-    using psycles::sampling::make_pixel_filter_table;
+    using psycles::sensors::make_pixel_filter_table;
     const auto table=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);
-    using psycles::sampling::sample_piecewise_filter;
-    using psycles::sampling::filter_cdf_begin;
+    using psycles::sensors::sample_piecewise_filter;
+    using psycles::sensors::filter_cdf_begin;
     expect(table[0]==48.f && sample_piecewise_filter(table,0.f)==-1.f &&
            sample_piecewise_filter(table,1.f)==2.f,"Gaussian support or half-pixel shift");
     double second=0.;

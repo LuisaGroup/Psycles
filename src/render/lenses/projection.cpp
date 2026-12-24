@@ -37,7 +37,7 @@ struct ProjectedRay {
 }// namespace
 
 CameraRaySample project_lens(
-    const BufferFloat &filter_table,
+    LensTable calibration,
     const Var<RenderKernelParameters> &parameters,
     UInt full_x,
     UInt full_y,
@@ -65,7 +65,7 @@ CameraRaySample project_lens(
             cast<float>(full_x) + jitter_x,
             cast<float>(cycles_y) + jitter_y, 0.0f);
         if (model == contract::CameraModelKind::compound_lens) {
-            auto optical = optics::project(filter_table, parameters, raster.xy(),
+            auto optical = optics::project(calibration, parameters, raster.xy(),
                                            lens_time_sample.yz(), wavelength_nm);
             return {std::move(optical.ray), optical.dP, optical.dD, optical.weight};
         }

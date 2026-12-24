@@ -10,7 +10,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>
@@ -1000,7 +1000,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   camera.orthographic_scale = 2.0f;
   const auto cam_setup =
       compiler::make_cycles_camera_projection(camera, width, height);
-  const auto filter_host = sampling::make_pixel_filter_table(PixelFilter::box, 1.0f);
+  const auto filter_host = sensors::make_pixel_filter_table(PixelFilter::box, 1.0f);
   auto filter_table = device.create_buffer<float>(filter_host.size());
   stream << filter_table.copy_from(luisa::span{filter_host}) << synchronize();
 

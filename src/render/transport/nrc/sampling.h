@@ -2,7 +2,7 @@
 
 #include "types.h"
 
-#include <psycles/render/film/pixel_filter.h>
+#include <psycles/render/sensors/filter_sampling.h>
 
 namespace psycles::luisa_backend::detail::nrc {
 

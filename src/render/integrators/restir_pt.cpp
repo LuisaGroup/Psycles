@@ -12,7 +12,7 @@
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/integrator.h>
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <chrono>
@@ -227,7 +227,7 @@ public:
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const bool has_filter =
-        dispatch.filter_table.size() >= sampling::pixel_filter_table_size;
+        dispatch.filter_table.size() >= sensors::pixel_filter_table_size;
     auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();
 
     const std::uint32_t shift_cap = pixel_count * max_k;

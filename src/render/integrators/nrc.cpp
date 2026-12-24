@@ -11,7 +11,7 @@
 #include "../schedule/executor.h"
 
 #include <psycles/render/integrators/integrator.h>
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <chrono>
@@ -77,7 +77,7 @@ public:
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const bool has_filter =
-        dispatch.filter_table.size() >= sampling::pixel_filter_table_size;
+        dispatch.filter_table.size() >= sensors::pixel_filter_table_size;
     auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();
     const std::uint32_t write_aux =
         (dispatch.normal.size() >= pixel_count && dispatch.albedo.size() >= pixel_count)
@@ -174,8 +174,8 @@ private:
     auto &dev = _scene->device;
 
     if (!_dummy_filter) {
-      _dummy_filter = dev.create_buffer<float>(sampling::pixel_filter_table_size);
-      static constexpr sampling::PixelFilterTable zeros{};
+      _dummy_filter = dev.create_buffer<float>(sensors::pixel_filter_table_size);
+      static constexpr sensors::PixelFilterTable zeros{};
       stream << _dummy_filter.copy_from(zeros.data());
     }
     if (!_dummy_aux) {

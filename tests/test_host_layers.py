@@ -14,7 +14,11 @@ HOST = {
     "core": set(),
     "scene": {"core"},
     "sampling": {"core", "scene"},
-    "io": {"core", "scene", "sampling"},
+    "render/lenses": {"core", "scene"},
+    "render/schedule/memory": {"core", "scene"},
+    "render/transport": {"core", "scene"},
+    "render/sensors": {"core", "scene"},
+    "io": {"core", "scene", "render/lenses"},
     "compiler": {"core", "scene", "io"},
 }
 DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
@@ -34,6 +38,31 @@ def sources(folder):
 
 def relative(path):
     return path.relative_to(PUBLIC if path.is_relative_to(PUBLIC) else SOURCE).as_posix()
+
+
+# Only the explicitly listed portable subsets may be used by host readers.
+# Private device sources and headers in the same directories remain separate.
+host_manifest = (ROOT / "cmake/PsyclesHeaders.cmake").read_text(encoding="utf-8").split(
+    "if(TARGET psycles_dsl_config)")[0]
+HOST_RENDER = set(re.findall(r"include/psycles/(render/[a-z0-9_./]+\.h)", host_manifest))
+
+
+HOST_RENDER_SOURCES = set(re.findall(
+    r"src/(render/[a-z0-9_./]+\.cpp)",
+    (ROOT / "cmake/PsyclesHost.cmake").read_text(encoding="utf-8")))
+
+
+def host_module(path):
+    name = relative(path)
+    if name.startswith(DEVICE_COMPILER):
+        return None
+    if not name.startswith("render/"):
+        return name.split("/")[0]
+    if path.is_relative_to(PUBLIC) and name in HOST_RENDER:
+        return name.rsplit("/", 1)[0]
+    if path.is_relative_to(SOURCE) and name in HOST_RENDER_SOURCES:
+        return name.rsplit("/", 1)[0]
+    return None
 
 
 class ModuleBoundaries(unittest.TestCase):
@@ -119,6 +148,10 @@ class ModuleBoundaries(unittest.TestCase):
         expected = Counter(relative(p) for p in self.files if p.is_relative_to(PUBLIC))
         self.assertEqual(advertised, expected)
         device_paths = {PUBLIC / name for name in re.findall(pattern, device)}
+        for name in HOST_RENDER_SOURCES:
+            self.assertIn(name[:-4] + ".h", HOST_RENDER)
+        for name in HOST_RENDER:
+            self.assertIn(host_module(PUBLIC / name), HOST, name)
         for name in re.findall(pattern, host):
             path = PUBLIC / name
             self.assertFalse(self.graph[path] & device_paths, name)
@@ -141,16 +174,15 @@ class ModuleBoundaries(unittest.TestCase):
         errors = []
         for path, deps in self.graph.items():
             rel = relative(path)
-            module = rel.split("/")[0]
-            if module not in HOST or rel.startswith(DEVICE_COMPILER):
+            module = host_module(path)
+            if module not in HOST:
                 continue
             for _, inc in INCLUDE.findall(self.files[path]):
                 if inc.startswith(("luisa/", "pxr/", "bpy/")):
                     errors.append(f"{rel} -> {inc}")
             for dep in deps:
                 target = relative(dep)
-                if (target.startswith(DEVICE_COMPILER) or
-                        target.split("/")[0] not in HOST[module] | {module}):
+                if host_module(dep) not in HOST[module] | {module}:
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 
@@ -201,7 +233,8 @@ class ModuleBoundaries(unittest.TestCase):
                 target = relative(dep)
                 if not rel.startswith("bridge/") and target.startswith("bridge/"):
                     errors.append(f"{rel} -> {target}")
-                if reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER)):
+                if (reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER))
+                        and not (rel.startswith("bridge/pbrt/") and target == "render/sensors/pixel_filter.h")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")

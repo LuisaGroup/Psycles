@@ -5,7 +5,7 @@
 
 #include "../shaders/context/emission.h"
 
-#include <psycles/render/film/pixel_filter.h>
+#include <psycles/render/sensors/filter_sampling.h>
 
 #include <memory>
 #include <optional>

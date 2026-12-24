@@ -2,7 +2,7 @@
 #include <psycles/render/samplers/sample_dimensions.h>
 
 #include <psycles/render/film/raster.h>
-#include <psycles/render/film/pixel_filter.h>
+#include <psycles/render/sensors/filter_sampling.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -70,7 +70,8 @@ CameraRaySample construct_camera_ray(
     const auto filter = piecewise_filter ? pixel_filter::sample_piecewise : pixel_filter::sample;
     const Float jitter_x = filter(filter_table, sample.filter_sample.x);
     const Float jitter_y = filter(filter_table, sample.filter_sample.y);
-    return project_lens(filter_table, parameters, full_x, full_y, sample.cycles_y,
+    return project_lens({filter_table, sensors::pixel_filter_table_size},
+                        parameters, full_x, full_y, sample.cycles_y,
                         jitter_x, jitter_y, sample.lens_time_sample, projection,
                         depth_of_field, aperture_blades, aperture_rotation,
                         safe_normalize, model, wavelength_nm);

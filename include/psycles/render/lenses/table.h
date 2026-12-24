@@ -1,19 +1,17 @@
 #pragma once
 
 #include <psycles/scene/compound_lens.h>
-#include <psycles/sampling/pixel_filter.h>
 
-// Camera sampling table. The first 1024 floats are the existing filter CDF.
-// A compound lens appends a header, pupil boxes and a surface array. These
-// entries are consumed by the camera kernel and the VT preflight kernel.
-namespace psycles::sampling::lens {
-inline constexpr unsigned lens_header=static_cast<unsigned>(pixel_filter_table_size);
+// Relative to the start of a lens calibration block. The caller owns
+// the buffer layout, including any preceding sensor data.
+namespace psycles::lenses {
+inline constexpr unsigned lens_header=0u;
 inline constexpr unsigned pupil_base=lens_header+4u;
 inline constexpr unsigned surface_base=pupil_base+4u*contract::CompoundLens::ring_count;
 
 template<class Container>
 void append_calibration(const contract::CompoundLens &lens,Container &table) {
-    table.reserve(surface_base+4u*lens.surfaces.size()+2u*lens.dispersion.size());
+    table.reserve(table.size()+surface_base+4u*lens.surfaces.size()+2u*lens.dispersion.size());
     table.emplace_back(static_cast<float>(lens.surfaces.size()));
     table.emplace_back(lens.film_diagonal);
     table.emplace_back(lens.pupil_scale);
@@ -32,4 +30,4 @@ void append_calibration(const contract::CompoundLens &lens,Container &table) {
         table.emplace_back(pair[1]);
     }
 }
-} // namespace psycles::sampling::lens
+} // namespace psycles::lenses

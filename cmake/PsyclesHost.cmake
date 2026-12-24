@@ -12,11 +12,23 @@ add_library(psycles_contract_objects OBJECT
     src/scene/shader_graph.cpp)
 target_link_libraries(psycles_contract_objects PRIVATE psycles_host_headers)
 
+# Portable renderer code remains usable by host importers and tools with
+# Luisa, USD, Blender and the device-side plugin factories disabled.
+add_library(psycles_host_sensors OBJECT src/render/sensors/pixel_filter.cpp)
+add_library(Psycles::host_sensors ALIAS psycles_host_sensors)
+target_link_libraries(psycles_host_sensors PUBLIC psycles_host_headers)
+
+add_library(psycles_host_lenses OBJECT src/render/lenses/calibration.cpp)
+add_library(Psycles::host_lenses ALIAS psycles_host_lenses)
+target_link_libraries(psycles_host_lenses PUBLIC psycles_host_headers)
+
+add_library(psycles_lens_io OBJECT src/io/lens_prescription.cpp)
+target_link_libraries(psycles_lens_io PRIVATE Psycles::host_lenses)
+
 add_library(psycles_sampling_objects OBJECT
     src/sampling/background_distribution.cpp
     src/sampling/light_distribution.cpp
     src/sampling/light_tree.cpp
-    src/sampling/pixel_filter.cpp
     src/sampling/tabulated_sobol.cpp)
 target_link_libraries(psycles_sampling_objects PRIVATE psycles_host_headers)
 
@@ -100,6 +112,9 @@ target_link_libraries(psycles_compiler PUBLIC Psycles::scene PRIVATE psycles_io_
 
 add_library(psycles_contract
     $<TARGET_OBJECTS:psycles_contract_objects>
+    $<TARGET_OBJECTS:psycles_host_sensors>
+    $<TARGET_OBJECTS:psycles_host_lenses>
+    $<TARGET_OBJECTS:psycles_lens_io>
     $<TARGET_OBJECTS:psycles_sampling_objects>
     $<TARGET_OBJECTS:psycles_compiler_objects>
     $<TARGET_OBJECTS:psycles_io_objects>)
@@ -109,6 +124,7 @@ target_include_directories(psycles_compiler_objects PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
 
 foreach(_host_target IN ITEMS psycles_contract psycles_contract_objects
+        psycles_host_sensors psycles_host_lenses psycles_lens_io
         psycles_sampling_objects psycles_compiler_objects psycles_io_objects)
     if(BUILD_SHARED_LIBS)
         set_property(TARGET ${_host_target} PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -139,6 +155,12 @@ if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_nrc_transport_tests tests/test_nrc_transport.cpp)
     target_compile_features(psycles_nrc_transport_tests PRIVATE cxx_std_20)
     add_test(NAME psycles.nrc_transport COMMAND psycles_nrc_transport_tests)
+
+    add_executable(psycles_lens_calibration_tests tests/test_lens_calibration.cpp)
+    target_link_libraries(psycles_lens_calibration_tests PRIVATE
+        Psycles::host_lenses psycles_lens_io)
+    add_test(NAME psycles.lens_calibration COMMAND psycles_lens_calibration_tests
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/pbrt/biconvex.dat")
 
     # These policy tests have no runtime or backend dependencies.
     add_executable(psycles_plugin_registry_tests tests/test_plugin_registry.cpp)

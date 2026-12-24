@@ -5,7 +5,7 @@
 #include "render_device_cli.h"
 #include "render_memory_telemetry.h"
 #include <psycles/io/post_process.h>
-#include <psycles/sampling/film_response.h>
+#include <psycles/render/sensors/response.h>
 #include <psycles/render/schedule/renderer.h>
 #include "batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
@@ -590,12 +590,12 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         const auto channel=[&](Vec3f row) {
             return std::max(0.f,row.x*v[0]+row.y*v[1]+row.z*v[2]);
         };
-        return sampling::film::Sensor<float>{channel(limit.red),channel(limit.green),channel(limit.blue)};
+        return sensors::Sensor<float>{channel(limit.red),channel(limit.green),channel(limit.blue)};
     };
     const auto luma=[](const float *v) {
-        return sampling::film::luminance(v[0],v[1],v[2]);
+        return sensors::luminance(v[0],v[1],v[2]);
     };
-    const sampling::film::HostSelect pick;
+    const sensors::HostSelect pick;
     std::mt19937 shutter(o.seed ^ 0x3b281f4bu);
     io::MemoryOutputSink sink;
     std::vector<io::PassImage> sum;
@@ -658,8 +658,8 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
                 for (std::size_t j=0;j<count;++j) {
                     const auto *v=&src->pixels[4u*j];
                     auto *b=&dst.pixels[4u*j];
-                    const auto scale=sampling::film::scale_to_limit(
-                        sampling::film::peak(sensor(limit,v),pick),limit.max_component,pick);
+                    const auto scale=sensors::scale_to_limit(
+                        sensors::peak(sensor(limit,v),pick),limit.max_component,pick);
                     if (consistent) {
                         auto &r=excess[j];
                         const auto old=sensor(limit,r.data());
@@ -669,11 +669,11 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
                             delta[c]=(1.f-scale)*v[c];
                             r[c]+=(delta[c]-r[c])/n;
                         }
-                        r[3]=sampling::film::add_moment(r[3],old,sensor(limit,delta),
-                            sampling::film::peak(sensor(limit,r.data()),pick),n,pick);
+                        r[3]=sensors::add_moment(r[3],old,sensor(limit,delta),
+                            sensors::peak(sensor(limit,r.data()),pick),n,pick);
                         for (auto c=0u;c<3u;++c) { b[c]+=scale*v[c]; }
                     } else {
-                        retained[j]=sampling::film::retained_luminance(
+                        retained[j]=sensors::retained_luminance(
                             retained[j],luma(b),luma(v),scale,pick);
                         for (auto c=0u;c<3u;++c) { b[c]+=v[c]; }
                     }
@@ -692,14 +692,14 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
                 const auto &r=excess[j];
                 const float n=float(m.spp);
                 const float b[3]={v[0]/n,v[1]/n,v[2]/n};
-                const auto w=sampling::film::recovery_weight(
+                const auto w=sensors::recovery_weight(
                     sensor(limit,b),sensor(limit,r.data()),r[3],n,pick);
                 for (auto c=0u;c<3u;++c) { v[c]+=(w*n)*r[c]; }
             }
             for (std::size_t j=0;j<retained.size();++j) {
                 auto *v=&dst.pixels[4u*j];
-                const auto gain=sampling::film::pixel_gain(retained[j],luma(v),
-                    sampling::film::peak(sensor(limit,v),pick),limit.max_component*float(m.spp),pick);
+                const auto gain=sensors::pixel_gain(retained[j],luma(v),
+                    sensors::peak(sensor(limit,v),pick),limit.max_component*float(m.spp),pick);
                 for (auto c=0u;c<3u;++c) { v[c]*=gain; }
             }
         }

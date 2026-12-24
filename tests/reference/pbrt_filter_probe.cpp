@@ -1,7 +1,7 @@
 // Offline numerical cross-check. Link this translation unit with
-// pbrt_filter_oracle.cpp and src/sampling/pixel_filter.cpp with the pinned, unmodified upstream libpbrt.
+// pbrt_filter_oracle.cpp and src/render/sensors/pixel_filter.cpp with the pinned, unmodified upstream libpbrt.
 // Neither PBRT headers nor libraries are production build requirements.
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 extern "C" float sample_reference_gaussian(float u, float *weight);
 
@@ -11,7 +11,7 @@ extern "C" float sample_reference_gaussian(float u, float *weight);
 #include <iostream>
 
 namespace {
-using psycles::sampling::PixelFilterTable;
+using psycles::sensors::PixelFilterTable;
 
 double coordinate(const PixelFilterTable &table, float u) {
     const float x = u * float(table.size()-1);
@@ -40,7 +40,7 @@ struct Statistics {
 int main() {
     constexpr unsigned n=1u<<20;
     using psycles::contract::PixelFilter;
-    using psycles::sampling::make_pixel_filter_table;
+    using psycles::sensors::make_pixel_filter_table;
     const auto previous=make_pixel_filter_table(PixelFilter::truncated_gaussian,1.5f);
     const auto candidate=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);
     Statistics upstream,legacy,updated;
@@ -53,7 +53,7 @@ int main() {
         high=std::max(high,weight);
         upstream.tally(oracle,oracle);
         legacy.tally(coordinate(previous,u),oracle);
-        updated.tally(psycles::sampling::sample_piecewise_filter(candidate,u)-.5,oracle);
+        updated.tally(psycles::sensors::sample_piecewise_filter(candidate,u)-.5,oracle);
     }
     std::cout<<std::setprecision(10)<<"{\"draws\":"<<n
              <<",\"weight_min\":"<<low<<",\"weight_max\":"<<high<<",\"upstream\":";

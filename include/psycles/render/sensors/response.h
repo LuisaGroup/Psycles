@@ -2,7 +2,7 @@
 
 // Scalar parts shared by a GPU film and host-assembled shutter strata.
 // Select(a, b, pred) evaluates to b when pred is true.
-namespace psycles::sampling::film {
+namespace psycles::sensors {
 
 struct HostSelect {
     constexpr float operator()(float a, float b, bool pred) const noexcept {
@@ -117,4 +117,4 @@ template<class F, class Select>
     return pick(0.f, w, (n > 1.f) & (moment >= 0.f) & (r > 0.f) & (b > 0.f));
 }
 
-} // namespace psycles::sampling::film
+} // namespace psycles::sensors

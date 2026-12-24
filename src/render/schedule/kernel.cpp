@@ -27,9 +27,9 @@
 #include <psycles/render/sensors/camera_sampling.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/platform/device_features.h>
-#include <psycles/render/film/pixel_filter.h>
+#include <psycles/render/sensors/filter_sampling.h>
 #include <psycles/sampling/light_distribution.h>
-#include <psycles/sampling/compound_lens_table.h>
+#include <psycles/render/lenses/table.h>
 #include <stdexcept>
 
 #include <algorithm>
@@ -130,14 +130,14 @@ void LuisaRenderSession::prepare_camera_sample_table(const RenderSettings &setti
         (settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian &&
          settings.filter_sigma != _allocated_filter_sigma);
     if (rebuild_filter) {
-        const auto generated_filter_table = sampling::make_pixel_filter_table(
+        const auto generated_filter_table = sensors::make_pixel_filter_table(
             settings.pixel_filter, settings.filter_width, settings.filter_sigma);
         luisa::vector<float> filter_table;
         filter_table.reserve(generated_filter_table.size());
         for (const auto value : generated_filter_table) {
             filter_table.emplace_back(value);
         }
-        if (lens) { sampling::lens::append_calibration(*lens, filter_table); }
+        if (lens) { lenses::append_calibration(*lens, filter_table); }
         _allocated_lens = lens;
         _pixel_filter_table =
             _scene->device.create_buffer<float>(filter_table.size());

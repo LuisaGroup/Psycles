@@ -1,12 +1,12 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/film/pixel_filter.h> through the Psycles::luisa target."
+#error "Include <psycles/render/sensors/filter_sampling.h> through the Psycles::luisa target."
 #endif
 
 #include <cstdint>
 
-#include <psycles/sampling/pixel_filter.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -16,7 +16,7 @@ namespace psycles::luisa_backend::pixel_filter {
 sample(const luisa::compute::BufferFloat &table,
        luisa::compute::Float random) noexcept {
     constexpr auto last_index =
-        static_cast<std::uint32_t>(sampling::pixel_filter_table_size - 1u);
+        static_cast<std::uint32_t>(sensors::pixel_filter_table_size - 1u);
     const auto coordinate = luisa::compute::clamp(random, 0.0f, 1.0f) *
                             static_cast<float>(last_index);
     const auto index = luisa::compute::min(
@@ -35,11 +35,11 @@ sample_piecewise(const luisa::compute::BufferFloat &table,
                  luisa::compute::Float random) noexcept {
     using namespace luisa::compute;
     constexpr auto coarse_count =
-        static_cast<std::uint32_t>(sampling::filter_coarse_count);
+        static_cast<std::uint32_t>(sensors::filter_coarse_count);
     constexpr auto coarse_begin =
-        static_cast<std::uint32_t>(sampling::filter_coarse_begin);
+        static_cast<std::uint32_t>(sensors::filter_coarse_begin);
     constexpr auto cdf_begin =
-        static_cast<std::uint32_t>(sampling::filter_cdf_begin);
+        static_cast<std::uint32_t>(sensors::filter_cdf_begin);
     const auto u = clamp(random, 0.f, 1.f);
     const auto count = table.read(0u);
     const auto radius = table.read(1u);
