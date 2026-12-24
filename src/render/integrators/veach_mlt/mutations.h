@@ -1551,7 +1551,7 @@ inline Float veach_mutate_bidir_full(
     UInt prop_base,
     Var<VeachPathHeaderGpu> &prop_hdr,
     Float &out_norm_est,
-    PcgRngDsl &rng) noexcept {
+    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float acc = 0.0f;
   out_norm_est = 0.0f;
   prop_hdr.len = 0u;
@@ -1571,7 +1571,8 @@ inline Float veach_mutate_bidir_full(
     Bool ok = true;
 
     const SubpathRecorder walk{
-        scene, surf_ctx, light_meta, params, cam, PathCoroutineCutPolicy::none, false};
+        scene, surf_ctx, light_meta, params, cam, cuts, false,
+        path_transition::intersect_proposal_camera, path_transition::intersect_proposal_light};
     // A mutation samples the light prefix first. A failed proposal must
     // leave the camera draws untouched.
     $if(s_add >= 2u) {

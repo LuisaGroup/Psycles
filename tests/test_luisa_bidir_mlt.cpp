@@ -295,7 +295,8 @@ bool check_bdpt_storage(Device &device) {
 }
 
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
-                    c::PixelWindow window, std::string_view plugin, std::string_view label, unsigned bounces = 4u) {
+                    c::PixelWindow window, std::string_view plugin, std::string_view label,
+                    unsigned bounces = 4u, bool proposals_only = false) {
   using Scheduler = b::PathScheduler;
   constexpr unsigned width = 27u, height = 21u, spp = 3u;
   c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
@@ -305,6 +306,15 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   // chain must replay the chosen primary samples at its own logical ID.
   cfg.mlt_bootstrap_samples = 521u;
   cfg.mlt_num_chains = 257u;
+  if (proposals_only) {
+    // Put every chain in the full-path mutation queue. The last chain
+    // must survive refill and update its own RNG and normalization.
+    cfg.veach_bidir_prob = 1.0f;
+    cfg.veach_lens_prob = 0.0f;
+    cfg.veach_caustic_prob = 0.0f;
+    cfg.veach_multichain_prob = 0.0f;
+    cfg.veach_manifold_prob = 0.0f;
+  }
   settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = bounces;
   settings.integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
@@ -421,6 +431,17 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
+  if (test == "veach_proposals") {
+    for (bool glass : {false, true}) {
+      const auto compiled = compiler_backend.compile_scene(make_cornell_box(glass));
+      if (!compiled.ok() || !check_subpaths(
+              device, *compiled.scene, glass ? 113u : 42u, {3u, 2u, 21u, 17u},
+              "veach_mlt", "Veach full-path proposals", 6u, true)) {
+        return 35;
+      }
+    }
+    return 0;
+  }
   if (test == "subpaths" || test == "pssmlt_subpaths" ||
       test == "mmlt_subpaths" || test == "veach_mlt_subpaths") {
     const std::string_view plugin = test == "subpaths" ? "bdpt" :

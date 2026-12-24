@@ -55,7 +55,7 @@ them a common suspension or refill policy.
 | BDPT | Paired camera and light walks with staged Coro and scalar or queued comparison paths | Connections, MIS and splats |
 | PSSMLT | Camera walk and single-output visibility through the subpath recorder | Bootstrap, primary-sample replay, mutation and acceptance |
 | MMLT | Camera and light walks with a separate connection phase | Depth and strategy selection, bootstrap and chain update |
-| Veach MLT | Staged direct, bootstrap and mutation traversal with the original reference available | Selection and acceptance |
+| Veach MLT | Coro for direct, bootstrap and full-path proposal walks. Perturbation kernels stay separate | Selection and acceptance |
 | GDPT | Scalar megakernel or explicit base and neighbor queues, with shared scheduling and memory planning | Offset replay, gradient accumulation and Poisson reconstruction |
 | ReSTIR PT | Explicit batched candidate tracing and fused counter clears, with shared scheduling and memory planning | Temporal and spatial reuse and estimator accumulation |
 | NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
@@ -224,6 +224,15 @@ frame arena. The connection phase runs only after both walks, then drains
 two shadow destinations. Scalar CPU keeps its megakernel. The explicit
 wavefront path remains available for differential tests. Run
 `psycles.bdpt_subpaths_vk` for staged versus explicit on Vulkan.
+
+For Veach MLT the [same subpath recorder](../src/render/integrators/transport/bidir/walk.h)
+supports the scalar BDPT reference, Veach bootstrap and fixed-length
+proposals. The bootstrap draws camera first. A proposal draws light first,
+uses no roulette, and only draws camera samples when the light prefix
+succeeds. Each cut has a unique queue name. Direct sampling, bootstrap and
+proposals share one arena. Store RNG and normalization by logical chain.
+The queued comparison remains available. Run `psycles.veach_proposals_vk`
+to force all 257 chains through the bidirectional proposal with 128 slots.
 
 Keep MLT selection, reconstruction, spatial reuse and optimization outside
 individual ray programs. Drain queues before phase changes. Do not evict

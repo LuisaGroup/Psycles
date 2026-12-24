@@ -20,6 +20,8 @@ struct SubpathRecorder {
   // A fixed-length MLT proposal includes its length probability explicitly.
   // Do not consume roulette draws for that proposal.
   bool roulette{true};
+  const char *camera_queue{path_transition::intersect_camera_subpath};
+  const char *light_queue{path_transition::intersect_light_subpath};
 
   template<typename Vertices>
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
@@ -53,7 +55,7 @@ struct SubpathRecorder {
       $while(cur_idx < max_verts) {
         const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
         const auto hit = scheduler::record_intersection(
-            cuts, path_transition::intersect_camera_subpath,
+            cuts, camera_queue,
             [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
         const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
         const auto al_hit = bidir_intersect_analytic_area_light(
@@ -262,7 +264,7 @@ struct SubpathRecorder {
           $while(cur_idx < max_verts) {
             const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
             const auto hit = scheduler::record_intersection(
-                cuts, path_transition::intersect_light_subpath,
+                cuts, light_queue,
                 [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
             $if(!!hit->miss()) { $break; };
 

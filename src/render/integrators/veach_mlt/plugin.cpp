@@ -38,7 +38,7 @@ public:
     prepare_resident_subpath(config, exec_cfg);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
         scheduler::SubpathMode::staged) {
-      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg);
+      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg, _int_cfg);
     }
   }
 
@@ -166,15 +166,19 @@ public:
                  << (*_pick_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
                                     storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
                                     storage.mut_queues, storage.mut_counts, num_chains)
-                        .dispatch(num_chains)
-                 << (*_step_bidir_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
-                                          storage.chain_verts, storage.bidir_cam, storage.bidir_light,
-                                          storage.chain_rng_state,
-                                          storage.mut_queues, storage.mut_counts,
-                                          storage.chain_norm_sum, storage.chain_norm_cnt,
-                                          dispatch.parameters, cam_params, num_chains)
-                        .dispatch(num_chains)
-                 << (*_step_lens_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                        .dispatch(num_chains);
+          if (_traversal) {
+            _traversal->propose(stream, dispatch, cam_params, shape, storage);
+          } else {
+            stream << (*_step_bidir_kernel)(
+                          storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                          storage.chain_verts, storage.bidir_cam, storage.bidir_light,
+                          storage.chain_rng_state, storage.mut_queues, storage.mut_counts,
+                          storage.chain_norm_sum, storage.chain_norm_cnt,
+                          dispatch.parameters, cam_params, num_chains)
+                          .dispatch(num_chains);
+          }
+          stream << (*_step_lens_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
                                          storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
                                          storage.mut_queues, storage.mut_counts,
                                          dispatch.parameters, cam_params, num_chains)
@@ -553,7 +557,7 @@ private:
       _pick_kernel = _scene->device.compile(pk, opt);
     }
 
-    if (!_step_bidir_kernel) {
+    if (!_traversal && !_step_bidir_kernel) {
       Kernel1D sb = [scene, proj, light_meta, cfg, max_verts](
                         BufferVar<VeachPathHeaderGpu> cur_hdrs,
                         BufferVar<VeachPathHeaderGpu> prop_hdrs,
@@ -573,7 +577,8 @@ private:
         veach_mlt::propose_bidir(
             scene, proj, light_meta, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
             bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
-            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x());
+            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x(),
+            PathCoroutineCutPolicy::none);
       };
       sb.function()->set_name("veach_step_bidir");
       _step_bidir_kernel = _scene->device.compile(sb, opt);

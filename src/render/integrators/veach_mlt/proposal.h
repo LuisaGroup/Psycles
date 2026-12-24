@@ -14,8 +14,8 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
 }
 
 // A dispatch lane owns one selected chain. Selection and acceptance remain
-// separate launches. Only the proposed path and the normalization estimate
-// are written here, even when a continuation runs on a different lane.
+// separate launches. Index the proposal, normalization and RNG state by
+// chain even when a continuation resumes on a different physical lane.
 inline void propose_bidir(
     const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const scene::IntegratorConfig &cfg,
@@ -26,7 +26,8 @@ inline void propose_bidir(
     const BufferUInt &rng_state, const BufferUInt &mut_queues, const BufferUInt &mut_counts,
     const BufferFloat2 &norm_sum_buf, const BufferUInt &norm_cnt_buf,
     const Var<RenderKernelParameters> &params, const Var<BidirCameraParams> &cam,
-    const UInt &chains, const UInt &max_verts, const UInt &tid) noexcept {
+    const UInt &chains, const UInt &max_verts, const UInt &tid,
+    PathCoroutineCutPolicy cuts) noexcept {
   const UInt active_n = min(mut_counts.read(0u), chains);
   $if(tid < active_n) {
     const UInt c = mut_queues.read(tid);
@@ -44,7 +45,7 @@ inline void propose_bidir(
         UInt{kVeachIndirectMinLen}, max_verts,
         bidir_cam, bidir_light, c * max_verts,
         chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-        norm_est, rng);
+        norm_est, rng, cuts);
     Float2 na = norm_sum_buf.read(c);
     kahan_add_dsl(na, norm_est);
     norm_sum_buf.write(c, na);

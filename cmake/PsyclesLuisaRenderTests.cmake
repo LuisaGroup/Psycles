@@ -315,6 +315,9 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
             set_tests_properties(psycles.${_mlt}_subpaths_${_backend} PROPERTIES TIMEOUT 300)
         endforeach()
         set_tests_properties(psycles.bdpt_subpaths_${_backend} PROPERTIES TIMEOUT 300)
+        add_test(NAME psycles.veach_proposals_${_backend}
+                 COMMAND psycles_luisa_bidir_mlt_tests ${_backend} veach_proposals)
+        set_tests_properties(psycles.veach_proposals_${_backend} PROPERTIES TIMEOUT 300)
         set_tests_properties(
             psycles.luisa_bidir_mlt_${_backend}
             PROPERTIES TIMEOUT 300)
