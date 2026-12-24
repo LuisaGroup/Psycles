@@ -54,6 +54,7 @@ psycles_engine_component(transport
     emissive_triangle.cpp
     environment_light.cpp
     forward_light.cpp
+    primary_closest.cpp
     scene_traversal.cpp)
 
 psycles_engine_component(volume_transport
