@@ -46,36 +46,36 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/compiler/direct/shadow_dce.cpp
     src/compiler/direct/structural_dedup.cpp
     src/compiler/direct/jit_analysis.cpp
-    src/luisa/cycles_svm_ashikhmin_shirley.cpp
-    src/luisa/cycles_svm_bsdf.cpp
+    src/render/surfaces/ashikhmin_shirley.cpp
+    src/render/surfaces/bsdf.cpp
     src/luisa/cycles_svm_surface_shader.cpp
     src/luisa/cycles_svm_surface_integrator.cpp
-    src/luisa/cycles_svm_subsurface.cpp
+    src/render/surfaces/subsurface.cpp
     src/render/shaders/context/dual_math.cpp
     src/render/shaders/nodes/bump.cpp
-    src/luisa/cycles_svm_bssrdf.cpp
-    src/luisa/cycles_svm_hair.cpp
+    src/render/surfaces/bssrdf.cpp
+    src/render/surfaces/hair.cpp
     src/render/shaders/nodes/camera.cpp
     src/luisa/cycles_svm_closure_dispatch.cpp
     src/luisa/cycles_svm_closure.cpp
     src/luisa/cycles_svm_volume.cpp
     src/render/shaders/context/volume_state.cpp
-    src/luisa/cycles_svm_microfacet.cpp
-    src/luisa/cycles_svm_microfacet_fresnel.cpp
-    src/luisa/cycles_svm_microfacet_scattering.cpp
+    src/render/surfaces/microfacet.cpp
+    src/render/surfaces/microfacet_fresnel.cpp
+    src/render/surfaces/microfacet_scattering.cpp
     src/luisa/cycles_svm_principled.cpp
     src/luisa/cycles_svm_principled_hair.cpp
-    src/luisa/cycles_svm_principled_hair_chiang.cpp
-    src/luisa/cycles_svm_principled_hair_huang.cpp
-    src/luisa/cycles_svm_principled_hair_math.cpp
-    src/luisa/cycles_svm_ray_portal.cpp
-    src/luisa/cycles_svm_sheen.cpp
-    src/luisa/cycles_svm_measured.cpp
-    src/luisa/cycles_svm_scattering.cpp
-    src/luisa/cycles_svm_toon.cpp
+    src/render/surfaces/principled_hair_chiang.cpp
+    src/render/surfaces/principled_hair_huang.cpp
+    src/render/surfaces/principled_hair_math.cpp
+    src/render/surfaces/ray_portal.cpp
+    src/render/surfaces/sheen.cpp
+    src/render/surfaces/measured.cpp
+    src/render/surfaces/scattering.cpp
+    src/render/surfaces/toon.cpp
     src/compiler/osl/device/compile.cpp
     src/render/shaders/osl/script.cpp
-    src/luisa/cycles_svm_simple_closure.cpp
+    src/render/surfaces/simple_closure.cpp
     src/render/shaders/nodes/color.cpp
     src/render/shaders/nodes/convert.cpp
     src/render/shaders/nodes/fresnel.cpp

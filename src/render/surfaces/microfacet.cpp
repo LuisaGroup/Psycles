@@ -2,14 +2,14 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_scattering.h"
-#include "../render/shaders/context/node_data.h"
+#include "microfacet.h"
+#include "scattering.h"
+#include "../shaders/context/node_data.h"
 
-#include "cycles_svm_microfacet_fresnel.h"
-#include "cycles_svm_simple_closure.h"
-#include "../render/surfaces/microfacet_albedo.h"
-#include "../render/surfaces/thin_film_fresnel.h"
+#include "microfacet_fresnel.h"
+#include "simple_closure.h"
+#include "microfacet_albedo.h"
+#include "thin_film_fresnel.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_closure.h>

@@ -1,7 +1,7 @@
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_toon.h"
+#include "../src/render/surfaces/toon.h"
 
 #include <algorithm>
 #include <array>

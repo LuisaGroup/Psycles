@@ -2,9 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_microfacet_scattering.h"
+#include "microfacet_scattering.h"
 
-#include "cycles_svm_microfacet_fresnel.h"
+#include "microfacet_fresnel.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

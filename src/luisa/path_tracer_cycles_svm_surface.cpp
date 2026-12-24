@@ -3,10 +3,10 @@
 
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_kernel_caustics_manifold.h"
-#include "cycles_svm_bsdf.h"
+#include "../render/surfaces/bsdf.h"
 #include "../render/shaders/context/evaluation.h"
 #include "cycles_svm_surface_shader.h"
-#include "cycles_svm_subsurface.h"
+#include "../render/surfaces/subsurface.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_noise.h>

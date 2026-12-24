@@ -3,12 +3,12 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/compiler/cycles_svm_compiler.h>
 
-#include "cycles_svm_bsdf.h"
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_microfacet_scattering.h"
-#include "cycles_svm_principled_hair_chiang.h"
-#include "cycles_svm_ray_portal.h"
-#include "cycles_svm_simple_closure.h"
+#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/surfaces/microfacet.h"
+#include "../src/render/surfaces/microfacet_scattering.h"
+#include "../src/render/surfaces/principled_hair_chiang.h"
+#include "../src/render/surfaces/ray_portal.h"
+#include "../src/render/surfaces/simple_closure.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

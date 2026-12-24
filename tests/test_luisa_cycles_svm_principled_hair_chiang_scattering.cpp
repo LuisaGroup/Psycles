@@ -1,7 +1,7 @@
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_principled_hair_chiang.h"
+#include "../src/render/surfaces/principled_hair_chiang.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

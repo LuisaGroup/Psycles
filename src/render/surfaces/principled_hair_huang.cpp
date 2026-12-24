@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_principled_hair_huang.h"
+#include "principled_hair_huang.h"
 
-#include "cycles_svm_microfacet_fresnel.h"
-#include "cycles_svm_principled_hair_math.h"
+#include "microfacet_fresnel.h"
+#include "principled_hair_math.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_closure.h>

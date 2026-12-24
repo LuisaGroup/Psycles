@@ -4,10 +4,10 @@
 
 #include "cycles_svm_principled.h"
 
-#include "cycles_svm_bssrdf.h"
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_sheen.h"
-#include "cycles_svm_simple_closure.h"
+#include "../render/surfaces/bssrdf.h"
+#include "../render/surfaces/microfacet.h"
+#include "../render/surfaces/sheen.h"
+#include "../render/surfaces/simple_closure.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_fast_math.h>

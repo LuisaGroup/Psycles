@@ -2,7 +2,7 @@
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_ashikhmin_shirley.h"
+#include "../src/render/surfaces/ashikhmin_shirley.h"
 
 #include <algorithm>
 #include <array>

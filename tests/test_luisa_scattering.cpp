@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the production pool layout and BSDF dispatch, independently of
 // camera and lighting. Reference templates also have a pinned PBRT oracle.
-#include "cycles_svm_bsdf.h"
+#include "../src/render/surfaces/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
 #include <psycles/sampling/fiber_scattering.h>

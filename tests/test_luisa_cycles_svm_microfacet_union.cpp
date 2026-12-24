@@ -2,7 +2,7 @@
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_microfacet_scattering.h"
+#include "../src/render/surfaces/microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>

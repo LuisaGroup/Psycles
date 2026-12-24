@@ -3,8 +3,8 @@
 
 #include "cycles_svm_volume.h"
 #include "cycles_svm_closure_layout.h"
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_scattering_ops.h"
+#include "../render/surfaces/microfacet.h"
+#include "../render/surfaces/scattering_ops.h"
 
 #include <psycles/compiler/cycles_svm_volume_emission.h>
 #include <psycles/sampling/thermal_spectrum.h>

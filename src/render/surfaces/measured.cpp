@@ -1,5 +1,5 @@
-#include "cycles_svm_measured.h"
-#include "cycles_svm_microfacet.h"
+#include "measured.h"
+#include "microfacet.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

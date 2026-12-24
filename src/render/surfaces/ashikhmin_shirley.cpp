@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_ashikhmin_shirley.h"
+#include "ashikhmin_shirley.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

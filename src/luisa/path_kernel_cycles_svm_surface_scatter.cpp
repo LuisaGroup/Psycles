@@ -7,7 +7,7 @@
 #include "path_kernel_volume_boundary.h"
 #include "cycles_svm_surface_integrator.h"
 #include "cycles_svm_surface_shader.h"
-#include "cycles_svm_scattering.h"
+#include "../render/surfaces/scattering.h"
 
 #include <cstdlib>
 #include <string_view>

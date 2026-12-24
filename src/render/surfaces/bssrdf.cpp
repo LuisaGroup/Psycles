@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_bssrdf.h"
+#include "bssrdf.h"
 
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_simple_closure.h"
+#include "microfacet.h"
+#include "simple_closure.h"
 
 #include <psycles/luisa/native_vector_math.h>
 

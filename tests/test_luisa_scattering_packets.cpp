@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
-#include "cycles_svm_bsdf.h"
-#include "cycles_svm_scattering.h"
+#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/surfaces/scattering.h"
 #include "cycles_svm_surface_shader.h"
 #include <psycles/luisa/cycles_path_state.h>
 #include <psycles/compiler/cycles_svm_node_types.h>

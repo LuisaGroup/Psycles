@@ -4,8 +4,8 @@
 
 #pragma once
 
-#include "cycles_svm_bsdf.h"
-#include "../render/shaders/context/evaluation.h"
+#include "bsdf.h"
+#include "../shaders/context/evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

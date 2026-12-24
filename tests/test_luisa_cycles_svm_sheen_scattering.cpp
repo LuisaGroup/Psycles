@@ -2,7 +2,7 @@
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_sheen.h"
+#include "../src/render/surfaces/sheen.h"
 
 #include <algorithm>
 #include <array>

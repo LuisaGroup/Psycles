@@ -2,9 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_toon.h"
+#include "toon.h"
 
-#include "cycles_svm_microfacet.h"
+#include "microfacet.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

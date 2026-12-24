@@ -3,7 +3,7 @@
 #include "path_tracer_internal.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_scene_traversal.h"
-#include "cycles_svm_bsdf.h"
+#include "../render/surfaces/bsdf.h"
 
 #include <psycles/luisa/sampler.h>
 

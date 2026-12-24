@@ -1,6 +1,6 @@
 #include "cycles_shading_terminator_fixture.h"
-#include "cycles_svm_bsdf.h"
-#include "cycles_svm_simple_closure.h"
+#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/surfaces/simple_closure.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

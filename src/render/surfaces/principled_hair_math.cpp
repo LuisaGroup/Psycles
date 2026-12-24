@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_principled_hair_math.h"
+#include "principled_hair_math.h"
 
 #include <luisa/dsl/sugar.h>
 

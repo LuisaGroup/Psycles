@@ -1,6 +1,6 @@
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_bsdf.h"
+#include "../src/render/surfaces/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "path_tracer_bsdf_tables.h"
 

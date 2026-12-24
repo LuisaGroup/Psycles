@@ -2,9 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_ray_portal.h"
+#include "ray_portal.h"
 
-#include "cycles_svm_bsdf.h"
+#include "bsdf.h"
 
 #include <psycles/luisa/native_vector_math.h>
 

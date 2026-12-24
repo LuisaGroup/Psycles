@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "cycles_svm_scattering.h"
-#include "cycles_svm_scattering_ops.h"
-#include "cycles_svm_microfacet.h"
+#include "scattering.h"
+#include "scattering_ops.h"
+#include "microfacet.h"
 #include <psycles/contract/optical_table.h>
 #include <psycles/compiler/scattering_options.h>
 #include <psycles/contract/beam_diffusion.h>

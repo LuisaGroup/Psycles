@@ -1,12 +1,12 @@
 #include "compile.h"
 
-#include "../../../luisa/cycles_svm_bsdf.h"
+#include "../../../render/surfaces/bsdf.h"
 #include "../../../render/shaders/context/evaluation.h"
-#include "../../../luisa/cycles_svm_microfacet.h"
-#include "../../../luisa/cycles_svm_microfacet_fresnel.h"
-#include "../../../luisa/cycles_svm_sheen.h"
-#include "../../../luisa/cycles_svm_simple_closure.h"
-#include "../../../luisa/cycles_svm_toon.h"
+#include "../../../render/surfaces/microfacet.h"
+#include "../../../render/surfaces/microfacet_fresnel.h"
+#include "../../../render/surfaces/sheen.h"
+#include "../../../render/surfaces/simple_closure.h"
+#include "../../../render/surfaces/toon.h"
 #include "../../../render/surfaces/microfacet_albedo.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cycles_svm_bsdf.h"
+#include "bsdf.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

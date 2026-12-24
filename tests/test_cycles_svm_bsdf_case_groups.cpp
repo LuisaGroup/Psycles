@@ -9,7 +9,7 @@
 #include <map>
 #include <set>
 
-#include "cycles_svm_bsdf.h"
+#include "../src/render/surfaces/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 namespace {

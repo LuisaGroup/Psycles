@@ -1,9 +1,9 @@
 /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
-#include "cycles_svm_subsurface.h"
+#include "subsurface.h"
 
-#include "cycles_svm_simple_closure.h"
-#include "cycles_svm_scattering.h"
+#include "simple_closure.h"
+#include "scattering.h"
 
 #include <psycles/luisa/cycles_closure.h>
 

@@ -2,11 +2,11 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_principled_hair_chiang.h"
+#include "principled_hair_chiang.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "cycles_svm_principled_hair_math.h"
-#include "../render/surfaces/surface_fresnel.h"
+#include "../shaders/context/evaluation.h"
+#include "principled_hair_math.h"
+#include "surface_fresnel.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

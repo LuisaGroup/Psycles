@@ -2,19 +2,19 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_bssrdf.h"
+#include "../render/surfaces/bssrdf.h"
 #include "cycles_svm_closure_layout.h"
-#include "cycles_svm_hair.h"
+#include "../render/surfaces/hair.h"
 #include "../render/shaders/context/evaluation.h"
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_measured.h"
-#include "cycles_svm_scattering.h"
+#include "../render/surfaces/microfacet.h"
+#include "../render/surfaces/measured.h"
+#include "../render/surfaces/scattering.h"
 #include "cycles_svm_principled.h"
 #include "cycles_svm_principled_hair.h"
-#include "cycles_svm_ray_portal.h"
-#include "cycles_svm_sheen.h"
-#include "cycles_svm_simple_closure.h"
-#include "cycles_svm_toon.h"
+#include "../render/surfaces/ray_portal.h"
+#include "../render/surfaces/sheen.h"
+#include "../render/surfaces/simple_closure.h"
+#include "../render/surfaces/toon.h"
 
 #include <psycles/luisa/native_vector_math.h>
 

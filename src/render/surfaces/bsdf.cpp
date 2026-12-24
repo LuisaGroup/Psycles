@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_bsdf.h"
+#include "bsdf.h"
 
 #include <luisa/dsl/sugar.h>
 #include <psycles/luisa/cycles_closure.h>
@@ -11,18 +11,18 @@
 #include <initializer_list>
 #include <utility>
 
-#include "cycles_svm_ashikhmin_shirley.h"
-#include "cycles_svm_hair.h"
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_microfacet_scattering.h"
-#include "cycles_svm_principled_hair_chiang.h"
-#include "cycles_svm_principled_hair_huang.h"
-#include "cycles_svm_ray_portal.h"
-#include "cycles_svm_sheen.h"
-#include "cycles_svm_simple_closure.h"
-#include "cycles_svm_toon.h"
-#include "cycles_svm_measured.h"
-#include "cycles_svm_scattering.h"
+#include "ashikhmin_shirley.h"
+#include "hair.h"
+#include "microfacet.h"
+#include "microfacet_scattering.h"
+#include "principled_hair_chiang.h"
+#include "principled_hair_huang.h"
+#include "ray_portal.h"
+#include "sheen.h"
+#include "simple_closure.h"
+#include "toon.h"
+#include "measured.h"
+#include "scattering.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

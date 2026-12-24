@@ -2,7 +2,7 @@
 #include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_hair.h"
+#include "../src/render/surfaces/hair.h"
 
 #include <algorithm>
 #include <array>

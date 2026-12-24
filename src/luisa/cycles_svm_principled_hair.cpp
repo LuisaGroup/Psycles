@@ -4,8 +4,8 @@
 
 #include "cycles_svm_principled_hair.h"
 
-#include "cycles_svm_microfacet.h"
-#include "cycles_svm_simple_closure.h"
+#include "../render/surfaces/microfacet.h"
+#include "../render/surfaces/simple_closure.h"
 
 #include <psycles/compiler/cycles_svm_hair.h>
 #include <psycles/luisa/cycles_closure.h>

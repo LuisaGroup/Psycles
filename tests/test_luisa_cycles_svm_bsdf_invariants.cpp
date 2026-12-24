@@ -13,10 +13,10 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/spectrum.h>
 
-#include "cycles_svm_bsdf.h"
-#include "cycles_svm_microfacet_scattering.h"
-#include "cycles_svm_principled_hair_huang.h"
-#include "cycles_svm_simple_closure.h"
+#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/surfaces/microfacet_scattering.h"
+#include "../src/render/surfaces/principled_hair_huang.h"
+#include "../src/render/surfaces/simple_closure.h"
 #include "cycles_svm_surface_shader.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "path_tracer_bsdf_tables.h"
