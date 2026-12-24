@@ -7,6 +7,7 @@
  *   intern/cycles/util/hash.h
  */
 
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <array>

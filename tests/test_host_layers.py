@@ -174,7 +174,9 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertEqual(advertised, expected)
         device_paths = {PUBLIC / name for name in re.findall(pattern, device)}
         for name in HOST_RENDER_SOURCES:
-            self.assertIn(name[:-4] + ".h", HOST_RENDER)
+            header = name[:-4] + ".h"
+            self.assertIn(header, HOST_RENDER)
+            self.assertIn(PUBLIC / header, self.graph[SOURCE / name], name)
         for name in HOST_RENDER:
             self.assertIn(host_module(PUBLIC / name), HOST, name)
         for name in re.findall(pattern, host):
