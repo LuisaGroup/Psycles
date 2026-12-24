@@ -67,6 +67,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
+    include/psycles/render/dsl/recording_options.h
     include/psycles/render/schedule/diagnostics.h
     include/psycles/render/schedule/engine_config.h
     include/psycles/render/schedule/tuning.h

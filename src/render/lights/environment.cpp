@@ -503,7 +503,9 @@ build_background_sampling_distribution(
             data->device.create_buffer<luisa::float2>(
                 static_cast<std::size_t>(height) + 1u);
 
-        const platform::RecordingScope recording{data->device_features, data->tuning.native_sfu_fast_math};
+        const platform::RecordingScope recording{
+            data->device_features, data->tuning.native_sfu_fast_math,
+            data->tuning.recording};
         auto evaluate_importance =
             make_background_importance_kernel(data, width, height);
         const std::uint32_t warp_shift =
@@ -619,7 +621,9 @@ build_background_sampling_distribution(
                 pixel_count);
         luisa::vector<float> readback(pixel_count);
 
-        const platform::RecordingScope recording{data->device_features, data->tuning.native_sfu_fast_math};
+        const platform::RecordingScope recording{
+            data->device_features, data->tuning.native_sfu_fast_math,
+            data->tuning.recording};
         auto evaluate_importance =
             make_background_importance_kernel(data, width, height);
 #ifdef PSYCLES_COST_MODEL_ENABLE

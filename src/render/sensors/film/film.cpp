@@ -2,45 +2,16 @@
 #include "film.h"
 #include "optional_light_passes.h"
 
-#include <cstdlib>
-#include <string_view>
+#include "../../dsl/recording.h"
+
 #include <utility>
 
 namespace psycles::render::detail {
 
 namespace {
 
-thread_local std::uint32_t g_scoped_film_atomic_warp_agg_mode = 0u;
-
-// OPT-10: Lightweight same-pixel warp aggregation for wavefront atomic film
-// accumulation. Controlled by PSYCLES_FILM_ATOMIC_WARP_AGG if set; otherwise
-// uses the scoped pixel-order default (mode 2 for tile-spp / drain-spp where
-// adjacent lanes share a pixel, mode 0 for current / plane where adjacent
-// lanes hit distinct pixels):
-//   0 = disabled (direct per-lane atomics)
-//   1 = warp_active_all_equal(index) fast path
-//   2 = all_equal fast path + active-lane safe (lane ^ 1u) paired reduction
 [[nodiscard]] std::uint32_t film_atomic_warp_agg_mode() noexcept {
-    static const std::uint32_t env_override = []() noexcept -> std::uint32_t {
-        const auto *value = std::getenv("PSYCLES_FILM_ATOMIC_WARP_AGG");
-        if (value == nullptr) {
-            return ~std::uint32_t{0u};
-        }
-        const std::string_view sv{value};
-        if (sv == "0") {
-            return 0u;
-        }
-        if (sv == "1") {
-            return 1u;
-        }
-        if (sv == "2") {
-            return 2u;
-        }
-        return ~std::uint32_t{0u};
-    }();
-    return env_override != ~std::uint32_t{0u}
-               ? env_override
-               : g_scoped_film_atomic_warp_agg_mode;
+    return recording_options().film_warp_aggregation.value_or(0u);
 }
 
 template<typename EmitPair>
@@ -59,16 +30,6 @@ void emit_film_pair_reduced_lane(const UInt &index,
 }
 
 }// namespace
-
-ScopedFilmAtomicWarpAggGuard::ScopedFilmAtomicWarpAggGuard(
-    std::uint32_t mode) noexcept
-    : _previous{g_scoped_film_atomic_warp_agg_mode} {
-    g_scoped_film_atomic_warp_agg_mode = mode;
-}
-
-ScopedFilmAtomicWarpAggGuard::~ScopedFilmAtomicWarpAggGuard() noexcept {
-    g_scoped_film_atomic_warp_agg_mode = _previous;
-}
 
 void atomic_accumulate_float4(const BufferFloat4 &buffer, const UInt &index,
                        const Float4 &value) noexcept {

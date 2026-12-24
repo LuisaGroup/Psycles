@@ -170,12 +170,7 @@ void emit_per_sample_path_program(
     const BufferFloat4 &diagnostic_aovs,
     const UInt &sample_first, const BufferFloat &filter_table,
     const Var<RenderKernelParameters> &parameters) noexcept {
-  const bool same_pixel_adjacent =
-      order.mode == WavefrontPixelOrder::tile_spp ||
-      order.mode == WavefrontPixelOrder::drain_spp;
-  const ScopedFilmAtomicWarpAggGuard film_atomic_agg_guard{
-      same_pixel_adjacent ? 2u : 0u};
-    UInt local_x = 0u;
+  UInt local_x = 0u;
   UInt local_y = 0u;
   UInt pixel = 0u;
   UInt sub_spp_index = 0u;

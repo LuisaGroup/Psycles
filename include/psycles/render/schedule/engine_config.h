@@ -111,6 +111,10 @@ struct EngineConfig {
   } batch_film{};
 };
 
+// DCC and C API adapters expose only the recording controls historically
+// honored by these entry points. The C++ engine never reads them implicitly.
+void apply_recording_env_overrides(RecordingOptions &options) noexcept;
+
 // Explicitly overlays PSYCLES_* / LUISA_SIMD_WARP_WIDTH process environment
 // overrides onto `config`. CLI binaries call this during startup; library
 // embedders and multi-session processes should configure `config` directly.

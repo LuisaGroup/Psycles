@@ -967,7 +967,9 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    const platform::RecordingScope recording{scene->device_features, scene->tuning.native_sfu_fast_math};
+    const platform::RecordingScope recording{
+        scene->device_features, scene->tuning.native_sfu_fast_math,
+        scene->tuning.recording};
     luisa::compute::Kernel3D evaluate = [scene](
             luisa::compute::BufferVar<luisa::float2> output,
             Var<RenderKernelParameters> parameters, UInt object, UInt shader,

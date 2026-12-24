@@ -268,7 +268,22 @@ void apply_vt_and_mip_env(EngineConfig &config) noexcept {
   }
 }
 
+// Match the existing SSA limits, including saturation for long positive
+// decimal inputs. Malformed values leave the caller's setting intact.
+void read_ssa_limit(const char *name, std::uint32_t &limit) noexcept {
+  const auto *value = std::getenv(name);
+  if (!value || !*value) { return; }
+  std::uint32_t parsed = 0u;
+  for (const auto c : std::string_view{value}) {
+    if (c < '0' || c > '9') { return; }
+    parsed = std::min(4u, 10u * parsed + static_cast<unsigned>(c - '0'));
+  }
+  limit = parsed;
+}
+
 void apply_tuning_env(RenderTuningConfig &t) noexcept {
+  apply_recording_env_overrides(t.recording);
+
   if (const char *raw = std::getenv("PSYCLES_SVM_BACKEND");
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
@@ -631,6 +646,19 @@ void apply_ooc_accel_env(EngineConfig &config) noexcept {
 }
 
 } // namespace
+
+void apply_recording_env_overrides(RecordingOptions &options) noexcept {
+  read_ssa_limit("PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS", options.closure_ssa_slots);
+  read_ssa_limit("PSYCLES_CLOSURE_POOL_SSA_MAX_COMPACT_SLOTS", options.compact_closure_ssa_slots);
+  read_ssa_limit("PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES", options.volume_stack_ssa_entries);
+  if (const auto *v = std::getenv("PSYCLES_OPTIONAL_LIGHT_PASSES")) {
+    options.optional_light_passes = std::string_view{v} == "1";
+  }
+  if (const auto *v = std::getenv("PSYCLES_FILM_ATOMIC_WARP_AGG");
+      v && *v >= '0' && *v <= '2' && !v[1]) {
+    options.film_warp_aggregation = static_cast<unsigned>(*v - '0');
+  }
+}
 
 void apply_psycles_env_overrides(EngineConfig &config) noexcept {
   apply_vt_and_mip_env(config);

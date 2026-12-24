@@ -62,6 +62,14 @@ int main() {
   // The production wavefront capacity matches Cycles' 2^20 maximum path
   // states. Persistent defaults retain the scheduler experiment's 2^15
   // workers with SoA and global-memory extension enabled.
+  constexpr psycles::render::RecordingOptions defaults{};
+  static_assert(defaults.for_pixel_order(false).film_warp_aggregation == 0u);
+  static_assert(defaults.for_pixel_order(true).film_warp_aggregation == 2u);
+  constexpr psycles::render::RecordingOptions manual{.film_warp_aggregation = 1u};
+  static_assert(manual.for_pixel_order(true).film_warp_aggregation == 1u);
+  static_assert(manual.for_pixel_order(false).film_warp_aggregation == 1u);
+  static_assert(!defaults.optional_light_passes && defaults.closure_ssa_slots == 1u &&
+                defaults.compact_closure_ssa_slots == 2u && defaults.volume_stack_ssa_entries == 2u);
   const EngineConfig options;
   if (!options.enable_fast_math ||
       options.scheduler != PathScheduler::megakernel ||

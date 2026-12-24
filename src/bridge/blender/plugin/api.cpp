@@ -590,6 +590,7 @@ PsyclesEngine *psycles_engine_create(
         configure_plugin_environment(backend, cfg);
         auto device = engine->context->create_device(backend);
         psycles::render::EngineConfig options;
+        psycles::render::apply_recording_env_overrides(options.tuning.recording);
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_SCHEDULER_AUTO,

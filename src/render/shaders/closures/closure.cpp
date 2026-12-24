@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "closure_layout.h"
+#include "../../dsl/recording.h"
 #include "../../../platform/expression.h"
 
 #include <psycles/render/shaders/closures/closure.h>
@@ -10,8 +11,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdlib>
-#include <cstring>
 
 #include <luisa/dsl/sugar.h>
 
@@ -28,39 +27,6 @@ static_assert(chiang_tint_slot + sizeof(std::uint32_t) <= layout::ShaderClosure_
 static constexpr auto closure_vec4s = layout::ShaderClosure_sizeof / 16u;
 static_assert(layout::ShaderClosure_sizeof % 16u == 0u);
 
-namespace {
-
-// Runtime-tunable kill switch / threshold for registerizing small closure
-// pools. 0 forces the legacy Local<T> arrays for A/B measurement; values up
-// to 4 are allowed (VGPR occupancy cliffs must be evaluated empirically).
-[[nodiscard]] std::uint32_t parse_closure_pool_ssa_max_slots(
-    const char *name, std::uint32_t default_value) noexcept {
-  const auto *raw = std::getenv(name);
-  if (raw == nullptr || *raw < '0' || *raw > '9') {
-    return default_value;
-  }
-  char *end = nullptr;
-  const auto parsed = std::strtoul(raw, &end, 10);
-  if (end == raw || *end != '\0') {
-    return default_value;
-  }
-  return parsed > 4ul ? 4u : static_cast<std::uint32_t>(parsed);
-}
-
-[[nodiscard]] std::uint32_t closure_pool_ssa_max_slots(
-    bool compact_64b_slots) noexcept {
-  // Non-compact 80-96B pools (20-24 regs/slot) default to 1-slot SSA to avoid
-  // OptiX/megakernel frame bloat when nested pools coexist in one kernel;
-  // compact 64B surface pools (16 regs/slot) default to 2-slot SSA.
-  static const auto full_limit = parse_closure_pool_ssa_max_slots(
-      "PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS", 1u);
-  static const auto compact_limit = parse_closure_pool_ssa_max_slots(
-      "PSYCLES_CLOSURE_POOL_SSA_MAX_COMPACT_SLOTS", 2u);
-  return compact_64b_slots ? compact_limit : full_limit;
-}
-
-}// namespace
-
 ClosurePool::ClosurePool(std::size_t capacity) noexcept
     : ClosurePool{capacity, Options{}} {}
 
@@ -73,8 +39,10 @@ ClosurePool::ClosurePool(std::size_t capacity, Options options) noexcept
       _count{0u},
       _left{static_cast<std::uint32_t>(_capacity)} {
   const auto slots = std::max(_capacity, std::size_t{1u});
-  const auto ssa_limit =
-      closure_pool_ssa_max_slots(_options.compact_64b_slots);
+  const auto recording = recording_options();
+  const auto ssa_limit = _options.compact_64b_slots
+                             ? recording.compact_closure_ssa_slots
+                             : recording.closure_ssa_slots;
   if (ssa_limit != 0u && _capacity <= ssa_limit) {
     const auto total_vec4s = slots * _slot_vec4s;
     _ssa_storage.reserve(total_vec4s);

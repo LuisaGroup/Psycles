@@ -5,21 +5,6 @@
 
 namespace psycles::render::detail {
 
-// Scoped host-stage default for OPT-10 wavefront atomic film warp aggregation
-// (0 = off, 1 = all_equal, 2 = all_equal + active-lane pair merge). Explicit
-// PSYCLES_FILM_ATOMIC_WARP_AGG environment variable overrides the scoped mode.
-class ScopedFilmAtomicWarpAggGuard {
-  private:
-    std::uint32_t _previous;
-
-  public:
-    explicit ScopedFilmAtomicWarpAggGuard(std::uint32_t mode) noexcept;
-    ~ScopedFilmAtomicWarpAggGuard() noexcept;
-    ScopedFilmAtomicWarpAggGuard(const ScopedFilmAtomicWarpAggGuard &) = delete;
-    ScopedFilmAtomicWarpAggGuard &
-    operator=(const ScopedFilmAtomicWarpAggGuard &) = delete;
-};
-
 void atomic_accumulate_float4(const BufferFloat4 &buffer, const UInt &index,
                               const Float4 &value) noexcept;
 

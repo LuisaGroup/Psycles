@@ -1,35 +1,12 @@
 #include <psycles/render/volumes/volume_stack.h>
 
+#include "../dsl/recording.h"
+
 #include <algorithm>
-#include <cstdlib>
 
 namespace psycles::render {
 
 using namespace luisa::compute;
-
-namespace {
-
-// Default threshold keeps up to 2 active entries (3 storage slots including
-// the mandatory terminator) in registers. 0 disables SSA mode for A/B tests.
-[[nodiscard]] std::uint32_t parse_volume_stack_ssa_max_entries() noexcept {
-    const auto *raw = std::getenv("PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES");
-    if (raw == nullptr || *raw < '0' || *raw > '9') {
-        return 2u;
-    }
-    char *end = nullptr;
-    const auto parsed = std::strtoul(raw, &end, 10);
-    if (end == raw || *end != '\0') {
-        return 2u;
-    }
-    return parsed > 4ul ? 4u : static_cast<std::uint32_t>(parsed);
-}
-
-[[nodiscard]] std::uint32_t volume_stack_ssa_max_entries() noexcept {
-    static const auto limit = parse_volume_stack_ssa_max_entries();
-    return limit;
-}
-
-}// namespace
 
 VolumeStackEntry VolumeStackEntry::none() noexcept {
     return {
@@ -51,7 +28,7 @@ VolumeStack::VolumeStack(
               static_cast<std::size_t>(
                   maximum_volume_stack_size))},
       _count{0u} {
-    const auto ssa_limit = volume_stack_ssa_max_entries();
+    const auto ssa_limit = recording_options().volume_stack_ssa_entries;
     if (ssa_limit != 0u && maximum_entries() <= ssa_limit) {
         const auto slots = std::max<std::size_t>(1u, maximum_entries());
         _ssa_identity.reserve(slots);
@@ -439,7 +416,7 @@ VolumeStackCameraInitializer::
       _enclosed_count{0u} {
     const auto maximum_enclosed =
         _enclosed_storage_size - 1u;
-    const auto ssa_limit = volume_stack_ssa_max_entries();
+    const auto ssa_limit = recording_options().volume_stack_ssa_entries;
     if (ssa_limit != 0u && maximum_enclosed <= ssa_limit) {
         const auto slots =
             std::max<std::size_t>(1u, maximum_enclosed);

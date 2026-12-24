@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/render/dsl/recording_options.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -152,12 +154,15 @@ struct FilmPassAccessorGpu {
 class FilmPassCache {
     luisa::compute::Device _device;
     bool _enable_shader_cache;
+    const RecordingOptions _recording;
     std::once_flag _ready;
     std::shared_ptr<const FilmPassAccessorGpu> _accessor;
 
 public:
-    explicit FilmPassCache(luisa::compute::Device &device, bool enable_shader_cache = true)
-        : _device{device.impl_shared()}, _enable_shader_cache{enable_shader_cache} {}
+    explicit FilmPassCache(luisa::compute::Device &device, bool enable_shader_cache = true,
+                           RecordingOptions recording = {})
+        : _device{device.impl_shared()}, _enable_shader_cache{enable_shader_cache},
+          _recording{recording} {}
 
     [[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu> get();
 };

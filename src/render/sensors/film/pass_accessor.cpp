@@ -501,6 +501,8 @@ compile_film_pass_accessor(luisa::compute::Device &device,
 
 std::shared_ptr<const FilmPassAccessorGpu> FilmPassCache::get() {
   std::call_once(_ready, [&] {
+    const platform::DeviceFeatureSet features{};
+    const platform::RecordingScope recording{features, true, _recording};
     _accessor = compile_film_pass_accessor(_device, _enable_shader_cache);
   });
   return _accessor;

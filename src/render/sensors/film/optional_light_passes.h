@@ -1,26 +1,20 @@
 #pragma once
 
+#include "../../dsl/recording.h"
 #include <luisa/dsl/sugar.h>
 #include <psycles/scene/render.h>
 #include <psycles/render/volumes/volume_guiding.h>
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdlib>
 #include <span>
-#include <string_view>
 
 namespace psycles::render::detail {
 
-// Process-wide kernel recording option. Keep the default graph intact on
-// backends without buffer-size queries. A single element is the sentinel
-// for an unrequested light-pass buffer in the atomic wavefront path.
+// The film allocator, the path kernels and the resolve/clear kernels use
+// the same setting. The one-element sentinel is specific to optional storage.
 [[nodiscard]] inline bool optional_light_passes() noexcept {
-  static const bool enabled = [] {
-    const auto *value = std::getenv("PSYCLES_OPTIONAL_LIGHT_PASSES");
-    return value && std::string_view{value} == "1";
-  }();
-  return enabled;
+  return recording_options().optional_light_passes;
 }
 
 template<class Buffer, class Emit>

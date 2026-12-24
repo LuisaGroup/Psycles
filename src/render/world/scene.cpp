@@ -402,7 +402,7 @@ CompiledSceneDataResult compile_scene_data(
     frame.film_bytes = [&](std::uint64_t pixels) {
         const auto film = plan_film_storage(
             std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
-            optional_light_passes() && options.scheduler == PathScheduler::wavefront_staged,
+            options.tuning.recording.optional_light_passes && options.scheduler == PathScheduler::wavefront_staged,
             volume_enabled,
             light_pass_buffer_count);
         return film.bytes() + (initial_render.sample_limit

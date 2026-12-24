@@ -490,6 +490,35 @@ void test_vt_budget_overrides() {
     }
     ~SavedVariable() { set(saved ? saved->c_str() : nullptr); }
   };
+  {
+    SavedVariable full{"PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS"};
+    SavedVariable compact{"PSYCLES_CLOSURE_POOL_SSA_MAX_COMPACT_SLOTS"};
+    SavedVariable volume{"PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES"};
+    SavedVariable storage{"PSYCLES_OPTIONAL_LIGHT_PASSES"};
+    SavedVariable warp{"PSYCLES_FILM_ATOMIC_WARP_AGG"};
+    full.set("0");
+    compact.set("99999999999999999999999");
+    volume.set("3");
+    storage.set("1");
+    warp.set("2");
+    b::EngineConfig first{};
+    b::apply_psycles_env_overrides(first);
+    const auto &one = first.tuning.recording;
+    require(one.closure_ssa_slots == 0u && one.compact_closure_ssa_slots == 4u &&
+                one.volume_stack_ssa_entries == 3u && one.optional_light_passes &&
+                one.film_warp_aggregation == 2u, "Recording overrides lost");
+    full.set("-1");
+    compact.set("3x");
+    volume.set("5");
+    storage.set("0");
+    warp.set("02");
+    b::RecordingOptions second{};
+    b::apply_recording_env_overrides(second);
+    require(second.closure_ssa_slots == 1u && second.compact_closure_ssa_slots == 2u &&
+                second.volume_stack_ssa_entries == 4u && !second.optional_light_passes &&
+                !second.film_warp_aggregation && one.optional_light_passes &&
+                one.film_warp_aggregation == 2u, "Invalid or cross-session recording overrides");
+  }
   SavedVariable mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
   SavedVariable alias{"PSYCLES_VT_CACHE_MB"};
   SavedVariable bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};

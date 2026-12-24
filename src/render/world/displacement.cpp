@@ -491,7 +491,9 @@ MeshDisplacementSceneComponent::build(
 
             auto shader_iter = shader_cache.find(active_shader_mask);
             if (shader_iter == shader_cache.end()) {
-                const platform::RecordingScope recording{scene->device_features, scene->tuning.native_sfu_fast_math};
+                const platform::RecordingScope recording{
+                    scene->device_features, scene->tuning.native_sfu_fast_math,
+                    scene->tuning.recording};
                 Kernel1D evaluate =
                 [scene,
                  &active_shader_mask,

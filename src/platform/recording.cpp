@@ -14,13 +14,19 @@ constexpr DeviceFeatureSet conservative{};
 
 } // namespace
 
-RecordingScope::RecordingScope(const DeviceFeatureSet &features, bool native_sfu) noexcept
-    : _previous{current_recording}, _features{features}, _native_sfu{native_sfu} {
+RecordingScope::RecordingScope(const DeviceFeatureSet &features, bool native_sfu,
+                               std::any policy) noexcept
+    : _previous{current_recording}, _features{features}, _native_sfu{native_sfu},
+      _policy{std::move(policy)} {
   current_recording = this;
 }
 
 RecordingScope::~RecordingScope() noexcept {
   current_recording = _previous;
+}
+
+const std::any *RecordingScope::active_policy() noexcept {
+  return current_recording ? &current_recording->_policy : nullptr;
 }
 
 std::any *RecordingScope::slot(const void *site) noexcept {

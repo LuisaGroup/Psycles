@@ -4,6 +4,7 @@
 #include "../src/render/sensors/film/pass_accessor.h"
 #include "../src/render/sensors/film/light_pass.h"
 
+#include <psycles/render/schedule/engine_config.h>
 #include <psycles/render/volumes/volume_guiding.h>
 
 #include <array>
@@ -86,8 +87,17 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   }
   // Use the production clear, accumulation and resolve paths. A one-element
   // view into a larger allocation lets us check both the sentinel and its tail.
-  d::FilmPassCache cache{device};
-  const auto accessor = cache.get();
+  const auto options = psycles::render::recording_options();
+  d::FilmPassCache cache{device, true, options};
+  // Lazy compilation must follow the cache owner's layout even inside a
+  // different session's recording. Then return to the original layout.
+  const auto accessor = [&] {
+    auto other = options;
+    other.optional_light_passes = !options.optional_light_passes;
+    const psycles::platform::DeviceFeatureSet features{};
+    const psycles::platform::RecordingScope nested{features, true, other};
+    return cache.get();
+  }();
   if (!accessor || cache.get() != accessor) { return false; }
   // Resolve a window starting at a non-zero offset. Cover both the
   // transposed RGB path and the direct stores, including a partial block.
@@ -243,7 +253,10 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   return true;
 }
 
-bool run(const char *program, const char *backend) {
+bool run(Device &device, const char *backend, psycles::render::RecordingOptions options) {
+  const psycles::platform::DeviceFeatureSet features{};
+  const psycles::platform::RecordingScope recording{features, true, options};
+  if (d::optional_light_passes() != options.optional_light_passes) { return false; }
   std::array<Oracle, f::cases> oracle{};
   std::ifstream input{PSYCLES_FILM_ROUTING_ORACLE};
   for (unsigned i = 0; i < f::cases; ++i) {
@@ -258,8 +271,6 @@ bool run(const char *program, const char *backend) {
   }
   std::string extra;
   if (input >> extra) { return false; }
-  Context context{program};
-  auto device = context.create_device(backend);
   auto stream = device.create_stream();
   if (!check_pixel_pass_storage(device, stream)) {
     std::cerr << "Incorrect normal or albedo storage on " << backend << '\n';
@@ -357,9 +368,20 @@ bool run(const char *program, const char *backend) {
 }
 } // namespace
 int main(int argc, char **argv) {
+  psycles::render::EngineConfig config;
+  psycles::render::apply_psycles_env_overrides(config);
+  luisa::compute::Context context{argv[0]};
+  auto &options = config.tuning.recording;
   if (argc > 2 && std::string_view{argv[2]} == "--atomic-order") {
-    luisa::compute::Context context{argv[0]};
+    const psycles::platform::DeviceFeatureSet features{};
+    const psycles::platform::RecordingScope recording{features, true, options};
     return psycles::test_support::run_film_atomic_order(context, argv[1], argc, argv);
   }
-  return run(argv[0], argc > 1 ? argv[1] : "hip") ? 0 : 1;
+  const auto *backend = argc > 1 ? argv[1] : "hip";
+  auto device = context.create_device(backend);
+  for (bool optional : {false, true}) {
+    options.optional_light_passes = optional;
+    if (!run(device, backend, options)) { return 1; }
+  }
+  return 0;
 }

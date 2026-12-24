@@ -868,7 +868,6 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
-    const platform::RecordingScope recording{path.device_features, config.tuning.native_sfu_fast_math};
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =
@@ -886,8 +885,9 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const bool same_pixel_adjacent =
         order.mode == WavefrontPixelOrder::tile_spp ||
         order.mode == WavefrontPixelOrder::drain_spp;
-    const ScopedFilmAtomicWarpAggGuard film_atomic_agg_guard{
-        same_pixel_adjacent ? 2u : 0u};
+    const platform::RecordingScope recording{
+        path.device_features, config.tuning.native_sfu_fast_math,
+        config.tuning.recording.for_pixel_order(same_pixel_adjacent)};
     const bool vt_active =
         vt_supported_scheduler && path.scene &&
         path.scene->virtual_texture_cache &&

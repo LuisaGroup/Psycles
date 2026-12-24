@@ -788,6 +788,8 @@ void test_default_tuning_overrides() {
 
 void test_scoped_guard() {
   using psycles::platform::RecordingScope;
+  using psycles::render::RecordingOptions;
+  expect(!RecordingScope::policy<RecordingOptions>(), "no recording policy before binding");
   using psycles::platform::record_once;
   using psycles::platform::record_variant;
   const auto &initial = psycles::platform::active_device_features();
@@ -810,7 +812,13 @@ void test_scoped_guard() {
   inner.compute_capability = 100u;
   inner.prefetch_l2 = true;
   {
-    psycles::platform::RecordingScope outer_guard{outer, false};
+    RecordingOptions policy{.closure_ssa_slots = 3u, .optional_light_passes = true};
+    RecordingScope outer_guard{outer, false, policy};
+    policy.optional_light_passes = false;
+    const auto *snapshot = RecordingScope::policy<RecordingOptions>();
+    expect(snapshot && snapshot->closure_ssa_slots == 3u && snapshot->optional_light_passes &&
+               !RecordingScope::policy<int>(),
+           "recording must own an immutable typed snapshot");
     auto saved = build();
     released = saved;
     expect(!*saved && saved == build(), "one portable specialization per scope");
@@ -822,7 +830,10 @@ void test_scoped_guard() {
                !psycles::platform::active_device_features().prefetch_l2,
            "outer guard contents");
     {
-      psycles::platform::RecordingScope inner_guard{inner, true};
+      RecordingScope inner_guard{inner, true, policy};
+      const auto *inner_options = RecordingScope::policy<RecordingOptions>();
+      expect(inner_options && !inner_options->optional_light_passes,
+             "nested recording must override the outer layout");
       expect(*build() && build() != saved, "inner native specialization must be independent");
       expect(&psycles::platform::active_device_features() == &inner,
              "inner guard must install the nested feature set");
@@ -831,10 +842,13 @@ void test_scoped_guard() {
                  !psycles::platform::active_device_features().shader_sin_2pi,
              "inner guard contents");
     }
+    expect(RecordingScope::policy<RecordingOptions>() == snapshot,
+           "restore the outer recording policy");
     expect(!*build() && saved == build(), "restore the outer math mode and its recordings");
     expect(&psycles::platform::active_device_features() == &outer,
            "inner guard must restore the outer feature set");
   }
+  expect(!RecordingScope::policy<RecordingOptions>(), "release the outer recording policy");
   expect(released.expired() && *build(), "scope exit must release its cache and restore defaults");
   expect(&psycles::platform::active_device_features() == &initial,
          "outer guard must restore the initial feature set");

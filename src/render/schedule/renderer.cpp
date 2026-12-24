@@ -94,7 +94,7 @@ Engine::Engine(
     : _device{std::move(device)},
       _options{std::move(options)},
       _film_pass_cache{std::make_shared<FilmPassCache>(
-          _device, !_options.tuning.disable_shader_cache)} {}
+          _device, !_options.tuning.disable_shader_cache, _options.tuning.recording)} {}
 
 std::unique_ptr<scene::RenderSession>
 Engine::create_session(

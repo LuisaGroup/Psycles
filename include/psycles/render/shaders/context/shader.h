@@ -1059,7 +1059,7 @@ private:
   std::size_t _capacity;
   Options _options;
   std::uint32_t _slot_vec4s;
-  // Small pools (capacity <= PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS, default 2)
+  // Small pools (by default one full slot or two compact slots)
   // keep every 16-byte slot vector in SSA registers and leave the Local<T>
   // optionals disengaged so no local-memory alloca is emitted. Larger pools
   // retain the dynamically indexed Local<T> arrays.

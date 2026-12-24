@@ -21,8 +21,10 @@ class RecordingScope final {
   const RecordingScope *_previous;
   const DeviceFeatureSet &_features;
   const bool _native_sfu;
+  const std::any _policy;
   mutable std::unordered_map<const void *, std::any> _records;
 
+  [[nodiscard]] static const std::any *active_policy() noexcept;
   [[nodiscard]] static std::any *slot(const void *site) noexcept;
   template<typename Factory>
   friend auto record_once(Factory) noexcept;
@@ -30,11 +32,18 @@ class RecordingScope final {
   friend auto record_variant(const Key &, Factory) noexcept;
 
 public:
-  explicit RecordingScope(const DeviceFeatureSet &features, bool native_sfu = true) noexcept;
-  RecordingScope(const DeviceFeatureSet &&, bool = true) = delete;
+  explicit RecordingScope(const DeviceFeatureSet &features, bool native_sfu = true,
+                          std::any policy = {}) noexcept;
+  RecordingScope(const DeviceFeatureSet &&, bool = true, std::any = {}) = delete;
   ~RecordingScope() noexcept;
   RecordingScope(const RecordingScope &) = delete;
   RecordingScope &operator=(const RecordingScope &) = delete;
+
+  // The renderer owns the policy type. Platform code knows only its lifetime.
+  template<typename Policy>
+  [[nodiscard]] static const Policy *policy() noexcept {
+    return std::any_cast<Policy>(active_policy());
+  }
 
   [[nodiscard]] static bool native_sfu() noexcept;
   friend const DeviceFeatureSet &active_device_features() noexcept;

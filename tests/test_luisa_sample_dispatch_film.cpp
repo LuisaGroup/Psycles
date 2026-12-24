@@ -989,7 +989,9 @@ void init_film_buffers(Device &device, Stream &stream,
     const auto [film_w, film_h] = extent_for_pixels(
         bench_opt.scale != 0u ? bench_opt.scale : kDefaultFilmPixels, 1920u, 1080u);
     const std::uint32_t pixels = film_w * film_h;
-    d::FilmPassCache film_cache{device};
+    psycles::render::EngineConfig policy;
+    psycles::render::apply_psycles_env_overrides(policy);
+    d::FilmPassCache film_cache{device, true, policy.tuning.recording};
     const auto accessor = film_cache.get();
     FilmBuffers buf{
         .combined = device.create_buffer<luisa::float4>(pixels),

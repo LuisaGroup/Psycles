@@ -11,6 +11,7 @@
 #include <string>
 
 #include <psycles/platform/device_options.h>
+#include <psycles/render/dsl/recording_options.h>
 #include <psycles/render/schedule/memory/options.h>
 
 namespace psycles::render {
@@ -32,6 +33,8 @@ enum class SurfaceBucketMode : std::uint8_t {
 // Engine and its sessions. Zero implicit process-wide
 // std::getenv lookups occur during backend construction or kernel JIT.
 struct RenderTuningConfig {
+  RecordingOptions recording{};
+
   // SVM translation & outlining policy.
   SvmBackendMode svm_backend{SvmBackendMode::auto_select};
   bool svm_structural_dedup{true};

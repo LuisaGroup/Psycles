@@ -154,7 +154,7 @@ void DeviceSession::prepare_film_buffers(
     const RenderSettings &settings,
     bool clear_now) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
-    const bool optional_staged = optional_light_passes() &&
+    const bool optional_staged = _options.tuning.recording.optional_light_passes &&
         _options.scheduler == PathScheduler::wavefront_staged;
     const auto &volumes = _scene->volume_metadata;
     const auto film = plan_film_storage(
@@ -494,7 +494,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         _kernel_parameters.nee_ris_max_candidates;
 
     const auto diagnostics = diagnostic_pass_storage(
-        optional_light_passes() && _options.scheduler == PathScheduler::wavefront_staged,
+        _options.tuning.recording.optional_light_passes && _options.scheduler == PathScheduler::wavefront_staged,
         settings.passes);
     const auto &spectrum_cfg = integrator.spectrum;
     const bool xyz3_force_collapse =
@@ -584,7 +584,9 @@ void DeviceSession::initialize_executor(
         platform::execution_policy(_scene->device).properties.timeline_active;
     const auto session_device_features =
         _scene ? _scene->device_features : platform::DeviceFeatureSet{};
-    const platform::RecordingScope recording{session_device_features, _options.tuning.native_sfu_fast_math};
+    const platform::RecordingScope recording{
+        session_device_features, _options.tuning.native_sfu_fast_math,
+        _options.tuning.recording};
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
     auto light_distribution_sample_callable =
