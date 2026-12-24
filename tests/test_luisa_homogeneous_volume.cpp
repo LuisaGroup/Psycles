@@ -952,8 +952,7 @@ int main(int argc, char **argv) {
                          make_float3(1.0f),
                      .spot = spot_parameters(half_pi, 0.0f)}));
 
-            VolumeAnalyticLightSampling
-                lights::analytic::sampling;
+            VolumeAnalyticLightSampling analytic_sampler;
             const VolumeSpotLightSampleInput
                 zero_attenuation_spot{
                     .point =
@@ -981,11 +980,11 @@ int main(int argc, char **argv) {
                          .normalize_power = true},
                     .spot = spot_parameters(0.9f, 0.0f, {1,1,1}, 0.35f)};
             const auto segment_spot =
-                analytic_light_sampling
+                analytic_sampler
                     .spot_from_segment(
                         zero_attenuation_spot);
             const auto position_spot =
-                analytic_light_sampling
+                analytic_sampler
                     .spot_from_position(
                         zero_attenuation_spot);
             records.write(
@@ -1025,11 +1024,11 @@ int main(int argc, char **argv) {
                          .normalize_power = true},
                     .spot = spot_parameters(0.2f, 0.8f, {1,1,1}, 0.35f)};
             const auto segment_sphere =
-                analytic_light_sampling
+                analytic_sampler
                     .spot_from_segment(
                         finite_sphere_spot);
             const auto position_sphere =
-                analytic_light_sampling
+                analytic_sampler
                     .spot_from_position(
                         finite_sphere_spot);
             records.write(

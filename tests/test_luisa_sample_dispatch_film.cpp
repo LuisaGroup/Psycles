@@ -273,7 +273,7 @@ struct RenderResult {
 };
 
 [[nodiscard]] std::optional<RenderResult>
-render(luisa::compute::Context &context, std::string_view backend,
+render_film(luisa::compute::Context &context, std::string_view backend,
        psycles::render::PathScheduler scheduler,
        std::uint32_t samples_per_dispatch, bool split_request,
        bool staged_surface_sorting = true, bool path_trace_enabled = true,
@@ -1143,22 +1143,22 @@ int main(int argc, char **argv) {
     std::cerr << "Progressive sensor response failed\n";
     return EXIT_FAILURE;
   }
-  const auto reference = render(
+  const auto reference = render_film(
       context, backend, psycles::render::PathScheduler::megakernel,
       sample_count, false);
   // The serial film path is the deterministic diagnostic oracle. Splitting
   // the same ordered sample range across host dispatches must remain
   // bit-exact for every pass; this catches accidental changes to exact-hash
   // validation without imposing bit identity on floating-point atomics.
-  const auto deterministic = render(
+  const auto deterministic = render_film(
       context, backend, psycles::render::PathScheduler::megakernel,
       sample_count, true);
   const auto single_plane =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::megakernel_per_sample,
              1u, false);
   const auto per_sample =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, false, true, true, false,
              psycles::render::wavefront_auto_tail_threshold, 4u,
@@ -1168,50 +1168,50 @@ int main(int argc, char **argv) {
   // effect of moving BSDF continuation construction before the shadow state
   // machine from host chunking and serial-vs-atomic accumulation order.
   const auto per_sample_no_trace =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, false, true, false);
   const auto chunked =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, true, true, true, false,
              psycles::render::wavefront_auto_tail_threshold, 4u,
              2u, 128u, true);
-  const auto wavefront = render(
+  const auto wavefront = render_film(
       context, backend, psycles::render::PathScheduler::wavefront,
       sample_count, false);
   const auto graph_wavefront =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_graph,
              sample_count, false, true, true, false, 0u);
   // Exercise the CoroGraph-derived state-machine tail on the same graph and
   // all-pass film contract. The threshold exceeds this fixture's 48 logical
   // invocations, so any residual work after admission is eligible.
   const auto graph_wavefront_tail =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_graph,
              sample_count, false, true, true, false, 128u, 1u, 1u);
   const auto staged_wavefront =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false);
   const auto staged_wavefront_unsorted =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, false);
   // Same staged per-(pixel,sample) topology, with only the host/JIT
   // direct-light execution policy changed. No diagnostic trace is requested
   // because it intentionally keeps shadow evaluation inline and ordered.
   const auto staged_direct_inline =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, false);
   const auto staged_direct_queued =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true);
   const auto staged_direct_queued_chunked =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged, 3u,
              true, true, false, true);
   // A capacity below the six simultaneously resident pixel frames forces
@@ -1219,13 +1219,13 @@ int main(int argc, char **argv) {
   // (pixel, sample) instances. Runtime SoA offsets must preserve the same film
   // while the shader structure remains capacity-independent.
   const auto staged_direct_queued_small_capacity =
-      render(context, backend,
+      render_film(context, backend,
              psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true, 4096u, 4u, 2u, 3u);
-  const auto persistent = render(
+  const auto persistent = render_film(
       context, backend, psycles::render::PathScheduler::persistent,
       sample_count, false);
-  const auto zero_nee = render(
+  const auto zero_nee = render_film(
       context, backend, psycles::render::PathScheduler::megakernel,
       1u, false, true, true, false,
       psycles::render::wavefront_auto_tail_threshold, 4u, 2u,
