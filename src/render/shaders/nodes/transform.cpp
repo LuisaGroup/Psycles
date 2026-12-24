@@ -3,21 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include "../context/transform.h"
 
 #include <psycles/platform/transform.h>
 
 namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-
-Float4x4 transform_from_rows(Expr<luisa::float4> x,
-                             Expr<luisa::float4> y,
-                             Expr<luisa::float4> z) noexcept {
-  return make_float4x4(make_float4(x.x, y.x, z.x, 0.0f),
-                       make_float4(x.y, y.y, z.y, 0.0f),
-                       make_float4(x.z, y.z, z.z, 0.0f),
-                       make_float4(x.w, y.w, z.w, 1.0f));
-}
 
 Float4x4 packed_transform(Cursor &cursor) noexcept {
   // Cursor reads are state transitions. C++ does not specify argument

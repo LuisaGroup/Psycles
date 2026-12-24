@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include "../context/transform.h"
 #include <psycles/platform/vector_math.h>
 #include <psycles/render/spectra/lut.h>
 #include <psycles/render/spectra/illuminant_atlas.h>

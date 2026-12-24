@@ -59,6 +59,7 @@ psycles_device_component(shader_context
     context/dual_math.cpp
     context/shader.cpp
     context/stack.cpp
+    context/transform.cpp
     context/volume_state.cpp)
 
 psycles_engine_component(shader_services

@@ -2,12 +2,45 @@
 #include <psycles/platform/vector_math.h>
 
 #include "evaluation.h"
+#include "transform.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
+#include "../../world/scene_data.h"
 
 #include <psycles/platform/transform.h>
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
+
+shaders::TransformState ray_transforms(
+    const std::shared_ptr<SceneData> &scene, const UInt &object_index,
+    const Var<RenderKernelParameters> &parameters,
+    const PartitionHitPayload *partition_hit) noexcept {
+  const auto object_to_world = [scene, object_index]() noexcept {
+    return shaders::detail::unpack_transform(
+        scene->shader_runtime->objects->read_object(object_index).tfm);
+  };
+  const auto world_to_object = [scene, object_index]() noexcept {
+    return shaders::detail::unpack_transform(
+        scene->shader_runtime->objects->read_object(object_index).itfm);
+  };
+  if (partition_hit == nullptr) {
+    return {parameters.camera_transform, parameters.camera_inverse_transform,
+            object_to_world, world_to_object};
+  }
+  const Bool is_part = partition_hit->is_partitioned();
+  const auto part_o2w = partition_o2w_from_rows(
+      partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
+  const auto part_inv = partition_w2o_and_neg_scale(
+      partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
+  return {parameters.camera_transform, parameters.camera_inverse_transform,
+          [object_to_world, is_part, part_o2w]() noexcept {
+            return partition_select_float4x4(object_to_world(), part_o2w, is_part);
+          },
+          [world_to_object, is_part, part_w2o = part_inv.w2o]() noexcept {
+            return partition_select_float4x4(world_to_object(), part_w2o, is_part);
+          }};
+}
 
 void set_shader_backfacing(shaders::ShaderData &sd) noexcept {
   $if(dot(sd.Ng, sd.wi) < 0.0f) {

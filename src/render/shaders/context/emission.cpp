@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "emission.h"
+#include "transform.h"
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "evaluation.h"
@@ -118,15 +119,9 @@ void evaluate_lamp_graph(
     }
     $if(object != shaders::object_none) {
       const auto record = scene->shader_runtime->objects->read_object(object);
-      const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
-        return shaders::detail::transform_from_rows(
-            make_float4(value.x.x, value.x.y, value.x.z, value.x.w),
-            make_float4(value.y.x, value.y.y, value.y.z, value.y.w),
-            make_float4(value.z.x, value.z.y, value.z.z, value.z.w));
-      };
       sd.object_flag = scene->shader_runtime->objects->object_flag_buffer->read(object);
-      transforms.object_to_world = unpack(record.tfm);
-      transforms.world_to_object = unpack(record.itfm);
+      transforms.object_to_world = shaders::detail::unpack_transform(record.tfm);
+      transforms.world_to_object = shaders::detail::unpack_transform(record.itfm);
     };
     $if(primitive != shaders::primitive_none) {
       set_shader_backfacing(sd);

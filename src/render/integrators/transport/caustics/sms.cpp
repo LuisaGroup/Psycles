@@ -1,4 +1,5 @@
 #include "manifold_walk_core.h"
+#include "../../../shaders/context/transform.h"
 
 #include "../../../samplers/dimensions.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -276,11 +277,7 @@ public:
                 (obj_flag &
                  static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
             $if(!tfm_applied) {
-              const auto &t = obj.tfm;
-              const auto o2w = shaders::detail::transform_from_rows(
-                  make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-                  make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-                  make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+              const auto o2w = shaders::detail::unpack_transform(obj.tfm);
               p0 = platform::transform::point(o2w, p0);
               p1 = platform::transform::point(o2w, p1);
               p2 = platform::transform::point(o2w, p2);

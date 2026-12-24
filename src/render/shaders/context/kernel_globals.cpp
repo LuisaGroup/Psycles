@@ -1,4 +1,5 @@
 #include <psycles/platform/recording.h>
+#include "transform.h"
 #include "../../world/geometry/indexed_quad_access.h"
 #include <psycles/platform/vector_math.h>
 #include <psycles/render/integrators/transport/dimensions.h>
@@ -52,14 +53,6 @@ namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] UInt3 unpack(Var<abi::packed_uint3> value) noexcept {
   return make_uint3(value.x, value.y, value.z);
-}
-
-[[nodiscard]] Float4x4 unpack_transform(
-    Var<abi::PackedTransform> value) noexcept {
-  return shaders::detail::transform_from_rows(
-      make_float4(value.x.x, value.x.y, value.x.z, value.x.w),
-      make_float4(value.y.x, value.y.y, value.y.z, value.y.w),
-      make_float4(value.z.x, value.z.y, value.z.z, value.z.w));
 }
 
 [[nodiscard]] Var<abi::KernelObject> object_record(
@@ -784,7 +777,7 @@ Float3 SceneKernelGlobals::primitive_tangent(
     const auto object = object_record(*_scene, shader_data.object);
     value = platform::vector_math::normalize_unchecked(
         platform::transform::direction_transposed(
-            unpack_transform(object.itfm), value));
+            shaders::detail::unpack_transform(object.itfm), value));
     result = cross(shader_data.N,
                    platform::vector_math::normalize_unchecked(cross(value, shader_data.N)));
   };
@@ -813,7 +806,7 @@ shaders::Dual3 SceneKernelGlobals::primitive_tangent_derivative(
     value.dy = make_float3(-value.dy.y, value.dy.x, 0.0f);
     const auto object = object_record(*_scene, shader_data.object);
     value = shaders::detail::normalize_dual_cycles(transform_direction_transposed(
-        unpack_transform(object.itfm), value));
+        shaders::detail::unpack_transform(object.itfm), value));
     result = dual_cross_left(
         shader_data.N,
         shaders::detail::normalize_dual_cycles(
@@ -1358,7 +1351,7 @@ Float SceneKernelGlobals::curve_thickness(
          shaders::shader_data_object_transform_applied) == 0u) {
       const auto radius = result * 0.5773502691896258f;
       const auto direction = platform::transform::direction(
-          unpack_transform(object.tfm), make_float3(radius));
+          shaders::detail::unpack_transform(object.tfm), make_float3(radius));
       result = length(direction);
     };
   };
@@ -1376,7 +1369,7 @@ Float3 SceneKernelGlobals::point_position(
     result = make_float3(point.x, point.y, point.z);
     $if((shader_data.object_flag &
          shaders::shader_data_object_transform_applied) == 0u) {
-      result = platform::transform::point(unpack_transform(object.tfm), result);
+      result = platform::transform::point(shaders::detail::unpack_transform(object.tfm), result);
     };
   };
   return result;
@@ -1395,7 +1388,7 @@ Float SceneKernelGlobals::point_radius(
          shaders::shader_data_object_transform_applied) == 0u) {
       const auto radius = result * 0.5773502691896258f;
       result = length(platform::transform::direction(
-          unpack_transform(object.tfm), make_float3(radius)));
+          shaders::detail::unpack_transform(object.tfm), make_float3(radius)));
     };
   };
   return result;

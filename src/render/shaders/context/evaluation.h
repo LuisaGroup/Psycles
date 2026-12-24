@@ -236,10 +236,6 @@ stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
                  luisa::compute::Expr<std::uint32_t> delta) noexcept;
 
 [[nodiscard]] luisa::compute::Float4x4
-transform_from_rows(luisa::compute::Expr<luisa::float4> x,
-                    luisa::compute::Expr<luisa::float4> y,
-                    luisa::compute::Expr<luisa::float4> z) noexcept;
-[[nodiscard]] luisa::compute::Float4x4
 packed_transform(Cursor &cursor) noexcept;
 [[nodiscard]] Dual3
 transform_point(luisa::compute::Expr<luisa::float4x4> transform,

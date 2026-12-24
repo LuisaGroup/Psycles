@@ -1,4 +1,5 @@
 #include "photon_map.h"
+#include "../../../shaders/context/transform.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../caustics/manifold_walk_core.h"
 #include "../../../surfaces/mixture.h"
@@ -68,11 +69,7 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if(is_part | ((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u)) {
-        const auto &t = obj.tfm;
-        const auto buf_m = shaders::detail::transform_from_rows(
-            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+        const auto buf_m = shaders::detail::unpack_transform(obj.tfm);
         const auto m = partition_select_float4x4(
             buf_m, partition_o2w_from_rows(r0, r1, r2), is_part);
         v.v0 = platform::transform::point(m, v.v0);
@@ -95,11 +92,7 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
-        const auto &t = obj.tfm;
-        const auto m = shaders::detail::transform_from_rows(
-            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+        const auto m = shaders::detail::unpack_transform(obj.tfm);
         v.v0 = platform::transform::point(m, v.v0);
         v.v1 = platform::transform::point(m, v.v1);
         v.v2 = platform::transform::point(m, v.v2);
@@ -121,11 +114,7 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if((object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
-        const auto &t = obj.tfm;
-        const auto m = shaders::detail::transform_from_rows(
-            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+        const auto m = shaders::detail::unpack_transform(obj.tfm);
         v.v0 = platform::transform::point(m, v.v0);
         v.v1 = platform::transform::point(m, v.v1);
         v.v2 = platform::transform::point(m, v.v2);

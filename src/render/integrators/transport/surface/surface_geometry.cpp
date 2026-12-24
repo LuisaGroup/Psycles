@@ -1,4 +1,5 @@
 #include "../../../world/geometry/indexed_quad_access.h"
+#include "../../../shaders/context/transform.h"
 #include "../../../schedule/builder.h"
 #include "../../../sensors/footprint.h"
 #include "surface_primitive.h"
@@ -164,16 +165,6 @@ public:
   }
 };
 
-namespace svm_abi = compiler::svm;
-
-[[nodiscard]] luisa::compute::Float4x4 unpack_packed_transform(
-    Var<svm_abi::PackedTransform> t) noexcept {
-  return shaders::detail::transform_from_rows(
-      make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-      make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-      make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-}
-
 [[nodiscard]] std::tuple<Float3, Float3, Float3> fetch_cycles_triangle_vertices(
     const SceneData &scene, Expr<std::uint32_t> object_index,
     Expr<std::uint32_t> prim_index) noexcept {
@@ -227,7 +218,7 @@ SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
 luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_object_to_world() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
-  const auto buf_o2w = unpack_packed_transform(
+  const auto buf_o2w = shaders::detail::unpack_transform(
       scene.shader_runtime->objects->read_object(cycles_object_index).tfm);
   if (bounce.partition_hit.has_value()) {
     return partition_select_float4x4(
@@ -243,7 +234,7 @@ SurfaceGeometryContext::fetch_object_to_world() const noexcept {
 luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_world_to_object() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
-  const auto buf_w2o = unpack_packed_transform(
+  const auto buf_w2o = shaders::detail::unpack_transform(
       scene.shader_runtime->objects->read_object(cycles_object_index).itfm);
   if (bounce.partition_hit.has_value()) {
     const auto part_inv = partition_w2o_and_neg_scale(

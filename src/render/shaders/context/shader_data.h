@@ -2,7 +2,20 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
+#include <memory>
+
 namespace psycles::render::detail {
+
+struct SceneData;
+struct RenderKernelParameters;
+struct PartitionHitPayload;
+
+// Resolve object transforms only when a surface or shadow graph uses them.
+// Partitioned hits carry their own instance rows.
+[[nodiscard]] shaders::TransformState ray_transforms(
+    const std::shared_ptr<SceneData> &scene, const luisa::compute::UInt &object_index,
+    const luisa::compute::Var<RenderKernelParameters> &parameters,
+    const PartitionHitPayload *partition_hit) noexcept;
 
 // The common Cycles triangle_shader_setup / shader_setup_from_ray tail.
 // Callers provide the actual intersection (surface/shadow) or sampled-light

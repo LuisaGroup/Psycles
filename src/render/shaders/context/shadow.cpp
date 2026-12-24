@@ -39,48 +39,7 @@ ShadowShaderData setup_ray_shader_data(
       instance.cycles_primitive_offset + primitive_id;
   const auto object =
       scene->shader_runtime->objects->read_object(object_index);
-  const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
-    return shaders::detail::transform_from_rows(
-        make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-        make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-        make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-  };
-  shaders::TransformState transforms{
-      parameters.camera_transform,
-      parameters.camera_inverse_transform,
-      [scene, object_index, unpack]() noexcept {
-        return unpack(
-            scene->shader_runtime->objects->read_object(object_index).tfm);
-      },
-      [scene, object_index, unpack]() noexcept {
-        return unpack(
-            scene->shader_runtime->objects->read_object(object_index).itfm);
-      }};
-  if (partition_hit != nullptr) {
-    const Bool is_part = partition_hit->is_partitioned();
-    const auto part_o2w = partition_o2w_from_rows(
-        partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
-    const auto part_inv = partition_w2o_and_neg_scale(
-        partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
-    transforms = shaders::TransformState{
-        parameters.camera_transform,
-        parameters.camera_inverse_transform,
-        [scene, object_index, unpack, is_part, part_o2w]() noexcept {
-          return partition_select_float4x4(
-              unpack(
-                  scene->shader_runtime->objects->read_object(object_index)
-                      .tfm),
-              part_o2w, is_part);
-        },
-        [scene, object_index, unpack, is_part,
-         part_w2o = part_inv.w2o]() noexcept {
-          return partition_select_float4x4(
-              unpack(
-                  scene->shader_runtime->objects->read_object(object_index)
-                      .itfm),
-              part_w2o, is_part);
-        }};
-  }
+  auto transforms = ray_transforms(scene, object_index, parameters, partition_hit);
   const auto identity = make_float4x4(1.0f);
   shaders::ShaderData sd{make_float3(0.0f),
                      make_float3(0.0f),

@@ -1,4 +1,5 @@
 #include "../../lights/cylinder_light.h"
+#include "transform.h"
 #include <psycles/platform/vector_math.h>
 #include "light.h"
 #include "emission.h"
@@ -22,13 +23,6 @@ namespace {
 
 using namespace luisa::compute;
 namespace abi = ::psycles::compiler::svm;
-
-[[nodiscard]] Float4x4 unpack_transform(Var<abi::PackedTransform> t) noexcept {
-  return shaders::detail::transform_from_rows(
-      make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-      make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-      make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-}
 
 // Cycles util/math_intersect.h::ray_triangle_uv. The intersection is already
 // known to exist; reconstituting UV from the final shadow ray avoids carrying
@@ -195,8 +189,8 @@ LightShaderData setup_light_shader_data(
     sd.object_flag =
         scene->shader_runtime->objects->object_flag_buffer->read(task.light_object);
     sd.type = object.primitive_type.cast<unsigned>();
-    transforms.object_to_world = unpack_transform(object.tfm);
-    transforms.world_to_object = unpack_transform(object.itfm);
+    transforms.object_to_world = shaders::detail::unpack_transform(object.tfm);
+    transforms.world_to_object = shaders::detail::unpack_transform(object.itfm);
     if (scene->light_count != 0u && scene->emissive_triangle_count != 0u) {
       $if(sd.type == static_cast<unsigned>(abi::PRIMITIVE_LAMP)) {
         setup_lamp(*scene, task, sd);

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume.h"
+#include "transform.h"
 #include "../../schedule/svm_compilation_policy.h"
 #include "kernel_globals.h"
 #include "evaluation.h"
@@ -53,16 +54,10 @@ Bool evaluate_volume_entry(
       luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
       $if(sd.object != shaders::object_none) {
         const auto object = scene->shader_runtime->objects->read_object(sd.object);
-        const auto unpack = [](Var<abi::PackedTransform> t) {
-          return shaders::detail::transform_from_rows(
-              make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-              make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-              make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-        };
         // Static admitted object image; invisible shadow entries return
         // before transform setup, exactly as volume_shader_eval_entry.
-        object_to_world = unpack(object.tfm);
-        world_to_object = unpack(object.itfm);
+        object_to_world = shaders::detail::unpack_transform(object.tfm);
+        world_to_object = shaders::detail::unpack_transform(object.itfm);
       };
       const SceneKernelGlobals kg{
           scene,
@@ -286,10 +281,7 @@ luisa::compute::Float4x4 PathVolumeShader::object_transform(
   $if(entry.object != shaders::object_none) {
     const auto object = _scene->shader_runtime->objects->read_object(entry.object);
     const auto t = inverse ? object.itfm : object.tfm;
-    result = shaders::detail::transform_from_rows(
-        make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-        make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-        make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
+    result = shaders::detail::unpack_transform(t);
   };
   return result;
 }

@@ -3,6 +3,7 @@
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"
+#include "shader_data.h"
 #include "../../integrators/transport/caustics/manifold.h"
 #include "../../surfaces/bsdf.h"
 #include "evaluation.h"
@@ -585,57 +586,12 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         _shader_data->spectral_emission_background.emplace(_spectrum->zero());
       }
 
-      const auto unpack_tfm = [](Var<abi::PackedTransform> t) noexcept {
-        return shaders::detail::transform_from_rows(
-            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-      };
-      const auto scene_ref = _scene;
-      const auto obj_idx = context.cycles_object_index;
-      const auto *part_hit = context.partition_hit;
-      shaders::TransformState transform_state{
-          context.parameters.camera_transform,
-          context.parameters.camera_inverse_transform,
-          [scene_ref, obj_idx, unpack_tfm]() noexcept {
-            return unpack_tfm(
-                scene_ref->shader_runtime->objects->read_object(obj_idx)
-                    .tfm);
-          },
-          [scene_ref, obj_idx, unpack_tfm]() noexcept {
-            return unpack_tfm(
-                scene_ref->shader_runtime->objects->read_object(obj_idx)
-                    .itfm);
-          }};
-      if (part_hit != nullptr) {
-        const Bool is_part = part_hit->is_partitioned();
-        const auto part_o2w = partition_o2w_from_rows(
-            part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
-        const auto part_inv = partition_w2o_and_neg_scale(
-            part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
-        transform_state = shaders::TransformState{
-            context.parameters.camera_transform,
-            context.parameters.camera_inverse_transform,
-            [scene_ref, obj_idx, unpack_tfm, is_part, part_o2w]() noexcept {
-              return partition_select_float4x4(
-                  unpack_tfm(
-                      scene_ref->shader_runtime->objects->read_object(obj_idx)
-                          .tfm),
-                  part_o2w, is_part);
-            },
-            [scene_ref, obj_idx, unpack_tfm, is_part,
-             part_w2o = part_inv.w2o]() noexcept {
-              return partition_select_float4x4(
-                  unpack_tfm(
-                      scene_ref->shader_runtime->objects->read_object(obj_idx)
-                          .itfm),
-                  part_w2o, is_part);
-            }};
-      }
-      if (part_hit == nullptr &&
-          scene_ref && scene_ref->shader_runtime && scene_ref->shader_runtime->objects) {
+      auto transform_state = ray_transforms(
+          _scene, context.cycles_object_index, context.parameters, context.partition_hit);
+      if (context.partition_hit == nullptr && _scene && _scene->shader_runtime &&
+          _scene->shader_runtime->objects) {
         transform_state.lazy_object_buffer =
-            scene_ref->shader_runtime->objects->contiguous_objects();
+            _scene->shader_runtime->objects->contiguous_objects();
       }
       const shaders::PathState path_state{
           integrators::transport::state::from_contract_shader_visibility(

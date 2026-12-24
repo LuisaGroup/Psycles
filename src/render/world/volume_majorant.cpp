@@ -1,4 +1,5 @@
 #include <psycles/platform/recording.h>
+#include "../shaders/context/transform.h"
 #include "volume_majorant.h"
 #include "../volumes/volume_density_bounds.h"
 
@@ -423,17 +424,11 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         }
     };
 
-    const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
-        return shaders::detail::transform_from_rows(
-            make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
-            make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
-            make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-    };
     const auto identity = make_float4x4(1.0f);
     luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
     $if(has_object) {
-        object_to_world = unpack(obj.tfm);
-        world_to_object = unpack(obj.itfm);
+        object_to_world = shaders::detail::unpack_transform(obj.tfm);
+        world_to_object = shaders::detail::unpack_transform(obj.itfm);
     };
 
     SceneKernelGlobals kg{
