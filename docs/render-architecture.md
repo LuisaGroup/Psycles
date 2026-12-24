@@ -150,6 +150,29 @@ also checks private headers, public ownership and application include paths.
    weights and rejection consistently. Do not silently substitute perspective
    for an exact lens or polynomial fit.
 
+## Material reloads and cache lifetime
+
+Keep the [USD session](../include/psycles/bridge/usd/import/scene_loader.h)
+alive across imports that belong to the same editing session. Rendering
+another sample or updating a camera uses the existing scene. The renderer
+does no extra material file I/O for those operations.
+
+During a full OpenUSD import, workers share one snapshot per normalized
+shader path. The [archive](../src/bridge/usd/import/shader_assets.h)
+compares its bytes against the session's last successful import. Identical
+bytes reuse the immutable MaterialX document or the matching MDL preset.
+An in-place edit can preserve both size and modification time, so a full
+reload reads each referenced file once. Each changed document is parsed
+once even if several workers request it.
+
+A successful replacement publishes only the documents still referenced.
+A failed replacement keeps the previous archive available. Closing the
+session releases the archive. Compiled shaders, device residency and on-disk
+pipeline caches have separate lifetimes. Use the per-format `files_read`,
+`documents_parsed` and `documents_reused` counters in `UsdLoadStats`
+to diagnose import work. Exercise parallel reads with `psycles.usd_shader_assets`
+and real OpenUSD reloads with `psycles.luisa_frontend_usd_fallback`.
+
 ## Recording transport
 
 `SampleWaves` keeps the original plane order and caps BDPT at 131072 lanes
@@ -195,6 +218,32 @@ Keep MLT selection, reconstruction, spatial reuse and optimization outside
 individual ray programs. Drain queues before phase changes. Do not evict
 pages for custom runners without retry support. Sharing a traversal primitive
 does not add spectral, optical or medium support to an estimator.
+
+### Independent sample checks
+
+Custom camera walks use the top-down raster address in
+[pixel_index.h](../src/render/sensors/pixel_index.h) and the absolute
+sample index. A work queue may store a local pixel and move a path to a
+different lane. Derive its random stream from the full raster coordinates.
+BDPT uses separate camera and light streams. GDPT replays each base stream
+for its shifts. ReSTIR uses the full address for candidate and reuse draws.
+An empty first-sample queue cannot disable future visibility or shading.
+Specialize those phases only if the compiled closure set excludes them.
+
+Run the three [independent sample tests](../tests/independent_samples.h)
+on scalar fallback and Vulkan where available.
+
+```sh
+ctest --test-dir build -R 'psycles[.](bdpt|gdpt|restir)_samples_(fallback|vk)$' --output-on-failure
+```
+
+The fixture checks finite RGBA, exact sample counts and a zero exterior.
+It compares a 12-sample batch with separate renders for two seeds. A crop
+agrees with the full raster for direct BDPT connections without splats,
+GDPT primal output and ReSTIR without reuse. With spatial reuse, neighbors
+outside the crop may change the answer. Compare batches over the same crop
+in that case. Keep the separate full-estimator tests for connections,
+reconstruction and temporal history.
 
 ## Planning memory across components
 
