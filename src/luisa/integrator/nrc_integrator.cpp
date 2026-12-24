@@ -27,8 +27,8 @@ using namespace nrc;
 
 // Cranley-Patterson rotated R2 low-discrepancy 2D sequence (Roberts 2018)
 // for stratified subpixel anti-aliasing across progressive passes.
-[[nodiscard]] inline Float2 nrc_r2_2d(UInt seed, UInt pix, UInt pass_id, std::uint32_t salt) noexcept {
-  const UInt h0 = pcg_hash32(pix ^ (seed * 0x9e3779b9u) ^ salt);
+[[nodiscard]] inline Float2 nrc_r2_2d(UInt filter_input, UInt pass_id) noexcept {
+  const UInt h0 = pcg_hash32(filter_input);
   const UInt h1 = pcg_hash32(h0 + 0x7f4a7c15u);
   const Float ox = cast<float>(h0 & 0x00ffffffu) * (1.0f / 16777216.0f);
   const Float oy = cast<float>(h1 & 0x00ffffffu) * (1.0f / 16777216.0f);
@@ -149,7 +149,10 @@ public:
       ++_frame_counter;
     }
 
-    const PixelWindow win{.x = 0u, .y = 0u, .width = width, .height = height};
+    const PixelWindow win{.x = dispatch.parameters.window_x,
+                          .y = dispatch.parameters.window_y,
+                          .width = width,
+                          .height = height};
     const auto cam_params =
         build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
     const bool has_filter =
@@ -607,7 +610,8 @@ private:
         const UInt px = pid % width;
         const UInt py = pid / width;
 
-        UInt rng_s = pcg_hash32(pid ^ pass_seed ^ 0xbb67ae85u);
+        const auto key = nrc_raster_key(cam, px, py);
+        UInt rng_s = pcg_hash32(key.path_input(pass_seed));
         auto next_f = [&]() noexcept -> Float {
           rng_s = pcg_hash32(rng_s + 0x9e3779b9u);
           return cast<float>(rng_s & 0x00ffffffu) * (1.0f / 16777216.0f);
@@ -619,7 +623,7 @@ private:
           return make_float3(next_f(), next_f(), next_f());
         };
 
-        const Float2 u_aa = nrc_r2_2d(params.seed, pid, pass_id, 0x13579bdfu);
+        const Float2 u_aa = nrc_r2_2d(key.filter_input(params.seed), pass_id);
         const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, u_aa);
         const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
 

@@ -95,6 +95,84 @@ void test_delayed_suffix() {
   }
 }
 
+struct Window {
+  unsigned window_x, window_y, full_width, width, height;
+};
+
+struct Event {
+  unsigned pixel, sample, path_input, filter_input;
+  unsigned queries, direct, scatters;
+  float radiance;
+  bool operator==(const Event &) const = default;
+};
+
+// Compare the same frozen response with serial resolve and a separate
+// reverse-order resolve stage. Film storage is deliberately local to each crop.
+std::vector<Event> render_fixture(Window w, bool staged, float response, unsigned sample) {
+  const unsigned n = w.width * w.height;
+  const unsigned pass_seed = 0x14a21u + sample;
+  constexpr unsigned seed = 31u;
+  std::vector<Event> events(n);
+  std::vector<Record> records(n);
+  Buffer<float> film(n);
+  Buffer<unsigned> counts(n);
+  const auto finish = [&](unsigned i) {
+    resolve(records[i], response, film, counts, i);
+    require(counts.read(i) == 1u, "staged resolve count");
+    events[i].radiance = film.read(i);
+  };
+  for (unsigned i = 0u; i < n; ++i) {
+    const auto key = nrc_raster_key(w, i % w.width, i / w.width);
+    auto &r = records[i];
+    switch (key.pixel % 4u) {
+      case 0u: r.prefix = 0.25f; break; // environment miss
+      case 1u: r.prefix = 1.5f; break;  // light hit
+      case 2u:
+        r.prefix = 0.75f;              // analytic emission before cache
+        shade(r, 0u, true, false, true, 0.25f);
+        break;
+      default:
+        shade(r, 0u, true, true, true, 1.0f);
+        shade(r, 0u, true, false, false, 0.125f);
+        break;
+    }
+    events[i] = {key.pixel, sample, key.path_input(pass_seed), key.filter_input(seed),
+                 r.queries, r.direct, r.scatters, 0.0f};
+    if (!staged) { finish(i); }
+  }
+  if (staged) {
+    for (unsigned i = n; i > 0u; --i) {
+      require(counts.read(i - 1u) == 0u, "premature sample count");
+      finish(i - 1u);
+    }
+  }
+  return events;
+}
+
+void test_crop_keys() {
+  for (float response : {4.0009765625f, 4.0f}) {
+    for (unsigned sample : {0u, 19u}) {
+      const auto full = render_fixture({0u, 0u, 11u, 11u, 7u}, false, response, sample);
+      for (unsigned i = 0u; i < full.size(); ++i) {
+        require(full[i].pixel == i &&
+                    full[i].path_input == (i ^ (0x14a21u + sample) ^ 0xbb67ae85u) &&
+                    full[i].filter_input == (i ^ (31u * 0x9e3779b9u) ^ 0x13579bdfu),
+                "full-frame seed changed");
+      }
+      // Uneven tiles of a nonzero-origin crop, including a partial last row.
+      for (const Window w : {Window{2u, 1u, 11u, 7u, 5u}, Window{2u, 1u, 11u, 3u, 4u},
+                             Window{5u, 1u, 11u, 4u, 4u}, Window{2u, 5u, 11u, 7u, 1u}}) {
+        const auto crop = render_fixture(w, true, response, sample);
+        for (unsigned i = 0u; i < crop.size(); ++i) {
+          const auto base = w.window_y * 11u + w.window_x;
+          require(crop[i] == full.at(base + i / w.width * 11u + i % w.width),
+                  "crop changed stream key, event routing or resolved sample");
+        }
+      }
+    }
+  }
+}
+
 void test_training() {
   for (unsigned warmup = 0; warmup <= 20; ++warmup) {
     for (bool ready : {false, true}) {
@@ -129,6 +207,7 @@ int main() {
   try {
     test_surface_routing();
     test_delayed_suffix();
+    test_crop_keys();
     test_training();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

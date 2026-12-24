@@ -4,6 +4,27 @@
 
 namespace psycles::luisa_backend::detail::nrc {
 
+// The camera uses top-down coordinates in the full raster. Temporary records
+// and film use the local lane. Only the full-raster key may seed the path.
+template<typename UInt>
+struct NrcRasterKey {
+  UInt pixel;
+
+  [[nodiscard]] auto path_input(const UInt &pass_seed) const noexcept {
+    return pixel ^ pass_seed ^ 0xbb67ae85u;
+  }
+
+  [[nodiscard]] auto filter_input(const UInt &seed) const noexcept {
+    return pixel ^ (seed * 0x9e3779b9u) ^ 0x13579bdfu;
+  }
+};
+
+template<typename Window, typename UInt>
+[[nodiscard]] inline NrcRasterKey<UInt> nrc_raster_key(
+    const Window &cam, const UInt &x, const UInt &y) noexcept {
+  return {(cam.window_y + y) * cam.full_width + (cam.window_x + x)};
+}
+
 // Called only for a scattering surface below the bounce limit, after the
 // analytic emission term. A hit replaces *both* local NEE and continuation.
 // The branch callback records device control flow or runs ordinary host code.
