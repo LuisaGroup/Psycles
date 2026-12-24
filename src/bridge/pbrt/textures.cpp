@@ -1,4 +1,4 @@
-#include "pbrt_textures.h"
+#include "textures.h"
 
 #include <cctype>
 

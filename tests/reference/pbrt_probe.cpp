@@ -3,7 +3,7 @@
 #include "pbrt_oracle.h"
 #include <psycles/sampling/gradient_cloud.h>
 #include <psycles/frontend_pbrt/pbrt_scene_loader.h>
-#include "../../src/bridge/pbrt/pbrt_measured.h"
+#include "../../src/bridge/pbrt/measured.h"
 #include "pbrt_measured_cpu.h"
 
 #include <algorithm>

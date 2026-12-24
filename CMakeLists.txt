@@ -129,19 +129,19 @@ endif()
 include(cmake/PsyclesBlenderFrontend.cmake)
 
 add_library(psycles_frontend_pbrt
-    src/bridge/pbrt/pbrt_scene_loader.cpp
-    src/bridge/pbrt/pbrt_detector.cpp
-    src/bridge/pbrt/pbrt_parser.cpp
-    src/bridge/pbrt/pbrt_ply.cpp
-    src/bridge/pbrt/pbrt_geometry.cpp
-    src/bridge/pbrt/pbrt_loop.cpp
-    src/bridge/pbrt/pbrt_displace.cpp
-    src/bridge/pbrt/pbrt_color.cpp
-    src/bridge/pbrt/pbrt_textures.cpp
-    src/bridge/pbrt/pbrt_measured.cpp
-    src/bridge/pbrt/pbrt_material.cpp
-    src/bridge/pbrt/pbrt_media.cpp
-    src/bridge/pbrt/pbrt_lights.cpp)
+    src/bridge/pbrt/scene_loader.cpp
+    src/bridge/pbrt/detector.cpp
+    src/bridge/pbrt/parser.cpp
+    src/bridge/pbrt/ply.cpp
+    src/bridge/pbrt/geometry.cpp
+    src/bridge/pbrt/loop.cpp
+    src/bridge/pbrt/displace.cpp
+    src/bridge/pbrt/color.cpp
+    src/bridge/pbrt/textures.cpp
+    src/bridge/pbrt/measured.cpp
+    src/bridge/pbrt/material.cpp
+    src/bridge/pbrt/media.cpp
+    src/bridge/pbrt/lights.cpp)
 add_library(Psycles::bridge_pbrt ALIAS psycles_frontend_pbrt)
 add_library(Psycles::frontend_pbrt ALIAS psycles_frontend_pbrt)
 target_compile_features(psycles_frontend_pbrt PUBLIC cxx_std_20)
@@ -200,11 +200,11 @@ if(PSYCLES_BUILD_TESTS)
 endif()
 
 add_library(psycles_frontend_sms
-    src/bridge/sms/sms_scene_loader.cpp
-    src/bridge/sms/sms_geometry.cpp
-    src/bridge/sms/sms_subdivision.cpp
-    src/bridge/sms/sms_texture.cpp
-    src/bridge/sms/sms_material.cpp)
+    src/bridge/sms/scene_loader.cpp
+    src/bridge/sms/geometry.cpp
+    src/bridge/sms/subdivision.cpp
+    src/bridge/sms/texture.cpp
+    src/bridge/sms/material.cpp)
 add_library(Psycles::bridge_sms ALIAS psycles_frontend_sms)
 add_library(Psycles::frontend_sms ALIAS psycles_frontend_sms)
 target_compile_features(psycles_frontend_sms PUBLIC cxx_std_20)
@@ -225,7 +225,7 @@ if(PSYCLES_SMS_OPENSUBDIV)
             # Some SDKs bundle a different OpenImageIO. Confine the SDK's
             # header search path to the translation unit using the evaluator.
             target_link_libraries(psycles_frontend_sms PRIVATE "$<LINK_ONLY:${_osd_cpu}>")
-            set_property(SOURCE src/bridge/sms/sms_subdivision.cpp APPEND PROPERTY
+            set_property(SOURCE src/bridge/sms/subdivision.cpp APPEND PROPERTY
                 INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:${_osd_cpu},INTERFACE_INCLUDE_DIRECTORIES>")
             target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_WITH_OPENSUBDIV)
             break()

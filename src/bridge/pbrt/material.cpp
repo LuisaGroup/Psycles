@@ -1,6 +1,6 @@
-#include "pbrt_textures.h"
-#include "pbrt_measured.h"
-#include "pbrt_optical.h"
+#include "textures.h"
+#include "measured.h"
+#include "optical.h"
 #include <psycles/contract/measured_brdf.h>
 
 namespace psycles::frontend_pbrt::detail {

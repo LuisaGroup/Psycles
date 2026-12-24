@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pbrt_graph.h"
+#include "graph.h"
 
 namespace psycles::frontend_pbrt::detail {
 

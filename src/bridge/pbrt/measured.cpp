@@ -1,4 +1,4 @@
-#include "pbrt_measured.h"
+#include "measured.h"
 
 #include <psycles/contract/measured_brdf.h>
 

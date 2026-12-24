@@ -1,6 +1,6 @@
-#include "pbrt_detector.h"
-#include "pbrt_detector_data.h"
-#include "pbrt_import.h"
+#include "detector.h"
+#include "detector_data.h"
+#include "import.h"
 
 #include <iterator>
 

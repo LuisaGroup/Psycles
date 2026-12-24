@@ -4,10 +4,10 @@
 #include <psycles/sampling/film_response.h>
 #include <psycles/sampling/gradient_cloud.h>
 #include <psycles/sampling/compound_lens_setup.h>
-#include "../src/bridge/pbrt/pbrt_import.h"
-#include "../src/bridge/pbrt/pbrt_mesh_blocks.h"
+#include "../src/bridge/pbrt/import.h"
+#include "../src/bridge/pbrt/mesh_blocks.h"
 
-#include "../src/bridge/pbrt/pbrt_measured.h"
+#include "../src/bridge/pbrt/measured.h"
 #include "reference/pbrt_measured_cpu.h"
 
 #include <bit>

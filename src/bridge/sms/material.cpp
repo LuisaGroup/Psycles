@@ -1,4 +1,4 @@
-#include "sms_import.h"
+#include "import.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/direct_material_builder.h>

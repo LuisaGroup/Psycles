@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "pbrt_import.h"
-#include "pbrt_optical_data.h"
+#include "import.h"
+#include "optical_data.h"
 #include <psycles/contract/optical_table.h>
 #include <psycles/contract/beam_diffusion.h>
 

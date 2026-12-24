@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sms_reader.h"
+#include "reader.h"
 #include <psycles/frontend_sms/sms_scene_loader.h>
 
 #include <cmath>

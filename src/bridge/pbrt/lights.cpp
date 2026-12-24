@@ -1,4 +1,4 @@
-#include "pbrt_graph.h"
+#include "graph.h"
 
 #include <psycles/io/image.h>
 

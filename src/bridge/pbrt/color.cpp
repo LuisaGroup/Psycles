@@ -1,5 +1,5 @@
-#include "pbrt_import.h"
-#include "pbrt_named_colors.h"
+#include "import.h"
+#include "named_colors.h"
 
 #include <psycles/io/image.h>
 

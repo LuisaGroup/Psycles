@@ -94,7 +94,7 @@ def main():
     cmd = argparse.ArgumentParser(description=__doc__)
     cmd.add_argument('repo', type=pathlib.Path)
     cmd.add_argument('probe', type=pathlib.Path)
-    cmd.add_argument('--output',type=pathlib.Path, default=ROOT/'src/bridge/pbrt/pbrt_detector_data.h')
+    cmd.add_argument('--output',type=pathlib.Path, default=ROOT/'src/bridge/pbrt/detector_data.h')
     cmd.add_argument('--check', action='store_true')
     opts = cmd.parse_args()
     if subprocess.check_output(['git','rev-parse','HEAD'],cwd=opts.repo,text=True).strip()!=REVISION:

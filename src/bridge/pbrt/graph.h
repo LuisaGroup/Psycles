@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pbrt_import.h"
+#include "import.h"
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/ocio_node.h>
 

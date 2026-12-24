@@ -1,7 +1,7 @@
-#include "pbrt_import.h"
+#include "import.h"
 #include <psycles/sampling/pixel_filter.h>
-#include "pbrt_lens.h"
-#include "pbrt_detector.h"
+#include "lens.h"
+#include "detector.h"
 
 #include <psycles/compiler/core_nodes.h>
 

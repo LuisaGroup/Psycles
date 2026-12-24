@@ -1,5 +1,5 @@
-#include "pbrt_import.h"
-#include "pbrt_mesh_blocks.h"
+#include "import.h"
+#include "mesh_blocks.h"
 
 #include <limits>
 #include <numeric>

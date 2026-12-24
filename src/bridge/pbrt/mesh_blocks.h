@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pbrt_import.h"
+#include "import.h"
 
 #include <algorithm>
 #include <limits>
