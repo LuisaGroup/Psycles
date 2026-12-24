@@ -9,7 +9,6 @@
 
 #include <cstdio>
 #include <memory>
-#include <mutex>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -1006,22 +1005,11 @@ has_required_surface_attr_buffers(const SurfaceAttributeBuffers &bufs,
 }
 
 template <typename T, bool derivatives>
-[[nodiscard]] const CachedSurfaceAttrCallable<T, derivatives> &
-get_cached_surface_attr_callable(const SurfaceAttrSpec &spec) noexcept {
-  struct Cache {
-    std::mutex mutex;
-    std::unordered_map<std::uint32_t,
-                       std::unique_ptr<CachedSurfaceAttrCallable<T, derivatives>>>
-        entries;
-  };
-  static auto &cache = *new Cache{};
-  const std::uint32_t key = spec.key();
-  std::lock_guard lock{cache.mutex};
-  auto [it, inserted] = cache.entries.try_emplace(key, nullptr);
-  if (inserted || !it->second) {
-    it->second = build_cached_surface_attr_callable<T, derivatives>(spec);
-  }
-  return *it->second;
+[[nodiscard]] auto surface_attr_callable(const SurfaceAttrSpec &spec) noexcept {
+  return platform::record_variant(spec.key(), [&] {
+    return std::shared_ptr<const CachedSurfaceAttrCallable<T, derivatives>>{
+        build_cached_surface_attr_callable<T, derivatives>(spec)};
+  });
 }
 
 template <typename T, bool derivatives>
@@ -1043,9 +1031,8 @@ template <typename T, bool derivatives>
       spec.packed_values = bufs->packed_float3;
     }
     if (has_required_surface_attr_buffers<T>(*bufs, spec)) {
-      const auto &cached =
-          get_cached_surface_attr_callable<T, derivatives>(spec);
-      return cached.invoke(*bufs, shader_data, descriptor);
+      const auto cached = surface_attr_callable<T, derivatives>(spec);
+      return cached->invoke(*bufs, shader_data, descriptor);
     }
   }
   const auto spec = make_surface_attr_spec<T>(summary, true);

@@ -1,5 +1,6 @@
 #include "compile.h"
 #include <psycles/core/lookup3.h>
+#include <psycles/platform/recording.h>
 
 #include <psycles/scene/abi.h>
 
@@ -7,7 +8,6 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -1722,21 +1722,7 @@ protected:
   }
 };
 
-} // namespace
-
-[[nodiscard]] CompiledScript
-compile_callable(const ScriptBinding &script) {
-  static std::mutex cache_mutex;
-  static std::unordered_map<std::string, CompiledScript> cache;
-
-  const auto key = script_cache_key(script);
-  {
-    const std::scoped_lock lock{cache_mutex};
-    if (const auto iter = cache.find(key); iter != cache.end()) {
-      return iter->second;
-    }
-  }
-
+[[nodiscard]] CompiledScript compile_script(const ScriptBinding &script) {
   auto shader = lc_osl::OSOParser::parse(script.oso_bytecode);
   LUISA_ASSERT(shader != nullptr,
                "Failed to parse exported .oso bytecode for OSL script '{}'.",
@@ -1842,10 +1828,13 @@ compile_callable(const ScriptBinding &script) {
       .uses_object_info = translator.uses_object_info(),
       .writes_N = translator.writes_N()};
 
-  const std::scoped_lock lock{cache_mutex};
-  auto [iter, inserted] = cache.emplace(key, std::move(compiled));
-  (void)inserted;
-  return iter->second;
+  return compiled;
+}
+
+} // namespace
+
+CompiledScript compile_callable(const ScriptBinding &script) {
+  return platform::record_variant(script_cache_key(script), [&] { return compile_script(script); });
 }
 
 } // namespace psycles::compiler::osl

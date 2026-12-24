@@ -59,7 +59,7 @@ LUISA_STRUCT(
 namespace psycles::render::shaders::voronoi {
 
 // Every field is a Blender node property known while Luisa traces the shader
-// AST. A prepared configuration therefore emits one specialized Callable;
+// AST. A constant configuration therefore emits one specialized Callable;
 // feature, dimension, metric, normalization, and output do not become weakly
 // typed per-shading-point switches.
 struct Configuration {
@@ -72,8 +72,6 @@ struct Configuration {
 
     bool operator==(const Configuration &) const noexcept = default;
 };
-
-void prepare(const Configuration &configuration) noexcept;
 
 [[nodiscard]] luisa::compute::Float4 evaluate(
     const Configuration &configuration,

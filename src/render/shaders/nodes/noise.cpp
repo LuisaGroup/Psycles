@@ -4,12 +4,10 @@
 
 #include "../context/evaluation.h"
 
+#include <psycles/platform/recording.h>
 #include <psycles/render/shaders/nodes/noise.h>
 
 #include <type_traits>
-#include <map>
-#include <memory>
-#include <mutex>
 #include <utility>
 
 #include <luisa/dsl/sugar.h>
@@ -33,25 +31,16 @@ static_assert(
 static_assert(static_cast<std::uint32_t>(NODE_NOISE_HETERO_TERRAIN) ==
               static_cast<std::uint32_t>(shaders::noise::Type::hetero_terrain));
 
-// The only key is the immutable set of admitted noise types for this
-// coordinate dimension. Lambda type separates select and texture callables.
+// Coordinate type and operation are encoded by Body. The key selects the
+// admitted noise types and, for texture calls, the optional output work.
 template<typename Body>
-[[nodiscard]] const auto &cached_noise_callable(std::uint32_t type_mask,
-                                               Body &&body) noexcept {
-  using Recorded = decltype(Callable{std::forward<Body>(body)});
-  static std::mutex mutex;
-  static std::map<std::uint32_t, std::unique_ptr<Recorded>> cache;
-  std::lock_guard lock{mutex};
-  auto &recorded = cache[type_mask];
-  if (!recorded) {
-    recorded = std::make_unique<Recorded>(std::forward<Body>(body));
-  }
-  return *recorded;
+[[nodiscard]] auto noise_callable(std::uint32_t key, Body body) noexcept {
+  return platform::record_variant(key, [&] { return Callable{body}; });
 }
 
 template<typename Coordinate>
-[[nodiscard]] const auto &noise_select_callable(std::uint32_t type_mask) noexcept {
-  return cached_noise_callable(type_mask,
+[[nodiscard]] auto noise_select_callable(std::uint32_t type_mask) noexcept {
+  return noise_callable(type_mask,
       [type_mask](Coordinate coordinate, Float detail, Float roughness,
          Float lacunarity, Float offset, Float gain, UInt type,
          Bool normalize) noexcept {
@@ -125,13 +114,13 @@ template<typename Coordinate>
 }
 
 template<typename Coordinate>
-[[nodiscard]] const auto &noise_texture_callable(
+[[nodiscard]] auto noise_texture_callable(
     std::uint32_t type_mask, NoiseStaticOptions options) noexcept {
   const std::uint32_t key =
       type_mask |
       (options.may_have_distortion ? (1u << 8u) : 0u) |
       (options.may_need_color ? (1u << 9u) : 0u);
-  return cached_noise_callable(
+  return noise_callable(
       key,
       [type_mask, options](Coordinate coordinate, Float detail, Float roughness,
                            Float lacunarity, Float offset, Float gain,

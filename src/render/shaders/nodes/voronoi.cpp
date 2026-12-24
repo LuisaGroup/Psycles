@@ -5,11 +5,7 @@
 
 #include <bit>
 #include <cstdio>
-#include <cstdlib>
 #include <limits>
-#include <map>
-#include <memory>
-#include <mutex>
 #include <type_traits>
 
 #include <luisa/dsl/func.h>
@@ -90,16 +86,6 @@ configuration_key(const Configuration &configuration) noexcept {
            (static_cast<std::uint64_t>(configuration.metric) << 16u) |
            (static_cast<std::uint64_t>(configuration.output) << 24u) |
            (static_cast<std::uint64_t>(configuration.normalize) << 32u);
-}
-
-[[nodiscard]] auto &callable_registry() noexcept {
-    static std::map<std::uint64_t, std::unique_ptr<VoronoiCallable>> registry;
-    return registry;
-}
-
-[[nodiscard]] auto &callable_registry_mutex() noexcept {
-    static std::mutex mutex;
-    return mutex;
 }
 
 [[nodiscard]] bool needs_color(const Configuration &configuration) noexcept {
@@ -1779,19 +1765,11 @@ filtered_runtime_key(std::uint32_t dimension_count,
 }
 
 template<std::uint32_t DimensionCount, bool VoronoiExtraEnabled>
-[[nodiscard]] const RuntimeVoronoiCallable &
+[[nodiscard]] RuntimeVoronoiCallable
 runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
-    struct Registry {
-        std::mutex mutex;
-        std::map<std::uint64_t, std::unique_ptr<RuntimeVoronoiCallable>> entries;
-    };
-    static auto &registry = *new Registry{};
-    const auto key =
-        filtered_runtime_key(DimensionCount, VoronoiExtraEnabled, filter);
-    std::scoped_lock lock{registry.mutex};
-    auto [it, inserted] = registry.entries.try_emplace(key, nullptr);
-    if (inserted || !it->second) {
-        auto fn = std::make_unique<RuntimeVoronoiCallable>(
+    const auto key = filtered_runtime_key(DimensionCount, VoronoiExtraEnabled, filter);
+    return platform::record_variant(key, [filter, key] {
+        RuntimeVoronoiCallable fn{
             [filter](Float3 vector, Float w, Float scale, Float detail,
                      Float roughness, Float lacunarity, Float smoothness,
                      Float exponent, Float randomness, UInt feature,
@@ -1801,56 +1779,32 @@ runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
                     filter, vector, w, scale, detail, roughness, lacunarity,
                     smoothness, exponent, randomness, feature, metric,
                     normalize);
-            });
+            }};
         char name_buf[64];
         std::snprintf(name_buf, sizeof(name_buf), "cycles_voronoi_d%u_k%08llx",
                       DimensionCount, static_cast<unsigned long long>(key));
-        fn->set_name(name_buf);
-        it->second = std::move(fn);
-    }
-    return *it->second;
-}
-
-[[nodiscard]] std::unique_ptr<VoronoiCallable>
-make_callable(Configuration configuration) noexcept {
-    return std::make_unique<VoronoiCallable>(
-        [configuration](Float3 vector, Float w, Float scale, Float detail,
-                        Float roughness, Float lacunarity, Float smoothness,
-                        Float exponent, Float randomness) noexcept {
-            return evaluate_specialized(configuration, vector, w, scale, detail,
-                                        roughness, lacunarity, smoothness, exponent,
-                                        randomness);
-        });
+        fn.set_name(name_buf);
+        return fn;
+    });
 }
 
 }// namespace
 
-void prepare(const Configuration &configuration) noexcept {
-    const auto key = configuration_key(configuration);
-    std::scoped_lock lock{callable_registry_mutex()};
-    auto &registry = callable_registry();
-    if (!registry.contains(key)) {
-        registry.emplace(key, make_callable(configuration));
-    }
-}
-
 Float4 evaluate(const Configuration &configuration, Float3 vector, Float w,
                 Float scale, Float detail, Float roughness, Float lacunarity,
                 Float smoothness, Float exponent, Float randomness) noexcept {
-    const VoronoiCallable *callable = nullptr;
-    {
-        std::scoped_lock lock{callable_registry_mutex()};
-        const auto iterator =
-            callable_registry().find(configuration_key(configuration));
-        if (iterator != callable_registry().end()) {
-            callable = iterator->second.get();
-        }
-    }
-    if (callable == nullptr) {
-        std::abort();
-    }
-    return (*callable)(vector, w, scale, detail, roughness, lacunarity,
-                       smoothness, exponent, randomness);
+    const auto callable = platform::record_variant(configuration_key(configuration), [configuration] {
+        return VoronoiCallable{
+            [configuration](Float3 vector, Float w, Float scale, Float detail,
+                            Float roughness, Float lacunarity, Float smoothness,
+                            Float exponent, Float randomness) noexcept {
+                return evaluate_specialized(configuration, vector, w, scale, detail,
+                                            roughness, lacunarity, smoothness, exponent,
+                                            randomness);
+            }};
+    });
+    return callable(vector, w, scale, detail, roughness, lacunarity,
+                    smoothness, exponent, randomness);
 }
 
 luisa::compute::Var<EvaluationCall> evaluate_runtime(
