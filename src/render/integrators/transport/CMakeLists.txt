@@ -24,7 +24,10 @@ psycles_engine_component(direct_lighting
 
 psycles_engine_component(nrc
     nrc/budget.cpp
+    nrc/cooperative.cpp
+    nrc/hash_optimizer.cpp
     nrc/online.cpp
+    nrc/portable.cpp
     nrc/surface.cpp
     nrc/training.cpp)
 

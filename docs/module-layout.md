@@ -81,7 +81,7 @@ importer, then test a packaged extension against the native engine.
 
 * Use the shortest unambiguous name within a category. For example,
   `render/surfaces/microfacet.cpp`, `render/sensors/camera.cpp` and
-  `render/integrators/transport/nrc/network.h`. Retain algorithm and format names where
+  `render/integrators/transport/nrc/kernels.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old
   forwarding headers were removed. Update downstream C++ includes and

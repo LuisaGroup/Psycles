@@ -1,21 +1,19 @@
-#pragma once
-
-#include "network.h"
-#include "targets.h"
+// SPDX-License-Identifier: Apache-2.0
+#include "kernels.h"
+#include "film.h"
+#include "hash_grid.h"
 #include "optimizer.h"
+#include "targets.h"
 
 #include <array>
-#include <cstdint>
 #include <cstring>
-#include <memory>
-#include <vector>
 
 namespace psycles::render::detail::nrc {
 
 // Host-side packer: converts flat FP32 MLP weights (kMlpParamCount) into
 // packed FP16 forward ByteBuffer (kCoopF16TotalBytes) and transposed FP16
 // backward ByteBuffer (kCoopF16TTotalBytes). Padded rows 3..15 of W3/b3 are 0.
-inline void pack_mlp_weights_coop_host(
+void pack_mlp_weights_coop_host(
     const std::vector<float> &mlp_f32,
     std::vector<std::uint8_t> &out_fwd_bytes,
     std::vector<std::uint8_t> &out_trans_bytes) {
@@ -51,10 +49,7 @@ inline void pack_mlp_weights_coop_host(
              kOutputDim, kOutputDimPad, kHiddenDim);
 }
 
-// ---------------------------------------------------------------------------
-// Cooperative Vector (FP16 Tensor Core) DSL Helpers
-// ---------------------------------------------------------------------------
-
+namespace {
 // Encode 48-D HashGrid + auxiliary shading features directly into CoopVector<half>{48}.
 template<typename HashElem>
 inline void nrc_encode_features_coop(
@@ -174,77 +169,9 @@ inline void nrc_coop_relu_mask_inplace(
 
   return make_float3(cast<float>(y3[0u]), cast<float>(y3[1u]), cast<float>(y3[2u]));
 }
+} // namespace
 
-// ---------------------------------------------------------------------------
-// Compiled Cooperative Vector Tensor Core Kernels Bundle
-// ---------------------------------------------------------------------------
-
-struct NrcCoopNetworkKernels {
-  // 1) Finalize training suffix chains with Tensor Core EMA tail evaluation.
-  using FinalizeTrainCoopShader = Shader1D<
-      Buffer<NrcTrainVertexGpu>,
-      Buffer<NrcTrainChainMetaGpu>,
-      Buffer<NrcQueryRecordGpu>,
-      Buffer<NrcTrainSampleGpu>,
-      Buffer<luisa::uint>,
-      Buffer<luisa::half2>,   // hash_weights_ema
-      ByteBuffer,             // mlp_ema_f16
-      NrcGridParamsGpu,
-      luisa::uint,
-      luisa::uint,
-      luisa::uint>;
-
-  // 2) Single fused Tensor Core forward + backward + outer-product weight/bias grad kernel.
-  //    Eliminates act_x/h0/h1/h2, del_0/1/2/3 scratch buffers and the Split-K kernel completely.
-  using TrainFwdBwdCoopShader = Shader1D<
-      Buffer<NrcTrainSampleGpu>,
-      Buffer<luisa::uint>,
-      Buffer<luisa::float2>,  // hash_weights
-      ByteBuffer,             // mlp_train_f16
-      ByteBuffer,             // mlp_train_t_f16
-      ByteBuffer,             // mlp_grad_bb (FP32 dW + db accumulators)
-      Buffer<float>,          // hash_grad (FP32 atomic)
-      NrcGridParamsGpu,
-      luisa::uint,
-      luisa::uint>;
-
-  // 3) Single-pass FP32 Adam + EMA update + FP16 forward/transposed/EMA sync + grad clear.
-  using TrainMlpAdamCoopShader = Shader1D<
-      Buffer<float>,          // mlp_weights (FP32 master)
-      Buffer<float>,          // mlp_weights_ema (FP32 master EMA)
-      Buffer<float>,          // mlp_m
-      Buffer<float>,          // mlp_v
-      ByteBuffer,             // mlp_grad_bb (read + zero)
-      ByteBuffer,             // mlp_train_f16 (write)
-      ByteBuffer,             // mlp_train_t_f16 (write transposed)
-      ByteBuffer,             // mlp_ema_f16 (write)
-      Buffer<luisa::uint>,    // sample_counter
-      NrcAdamParamsGpu,
-      luisa::uint>;           // batch_size
-
-  // 4) Render-path Tensor Core EMA inference + film accumulation (zero Shared, zero sync_block).
-  using EvalQueriesCoopShader = Shader1D<
-      Buffer<NrcQueryRecordGpu>,
-      Buffer<luisa::float4>,
-      Buffer<luisa::float4>,
-      Buffer<luisa::float4>,
-      Buffer<luisa::half2>,   // hash_weights_ema
-      ByteBuffer,             // mlp_ema_f16
-      Buffer<luisa::float4>,
-      Buffer<luisa::float4>,
-      Buffer<luisa::float4>,
-      Buffer<luisa::uint>,
-      NrcGridParamsGpu,
-      luisa::uint,
-      luisa::uint>;
-
-  std::unique_ptr<FinalizeTrainCoopShader> finalize_train_k;
-  std::unique_ptr<TrainFwdBwdCoopShader> train_fwd_bwd_k;
-  std::unique_ptr<TrainMlpAdamCoopShader> train_mlp_adam_k;
-  std::unique_ptr<EvalQueriesCoopShader> eval_queries_k;
-};
-
-inline void compile_nrc_coop_network_kernels(
+void compile_nrc_coop_network_kernels(
     Device &device,
     bool enable_cache,
     NrcCoopNetworkKernels &out) {

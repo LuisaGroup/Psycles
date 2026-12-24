@@ -1,7 +1,7 @@
 #pragma once
 
 #include "buffers.h"
-#include "network_coop.h"
+#include "kernels.h"
 
 namespace psycles::render::detail::nrc {
 

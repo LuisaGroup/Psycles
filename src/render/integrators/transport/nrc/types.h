@@ -112,6 +112,10 @@ inline constexpr std::uint32_t kMaxTrainSamples = 32768u;
 inline constexpr std::uint32_t kMaxTrainRays = 8192u;
 // Workgroup size for shared-memory MLP inference/training kernels.
 inline constexpr std::uint32_t kNrcBlockSize = 128u;
+
+// Padded per-slice stride (multiple of 128) for warp-aligned Split-K MLP gradient reduction.
+inline constexpr std::uint32_t kMlpParamStride =
+    ((kMlpParamCount + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
 // Shared memory capacity needed for the largest single layer (W1/W2 + b1/b2 = 4160 floats).
 inline constexpr std::uint32_t kSharedLayerFloats = kW1Size + kB1Size;
 
