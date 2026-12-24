@@ -159,7 +159,11 @@ Match the scene revision, backend, compiler settings, pin, integrator, seed,
 resolution, sample count, memory limits and cache state. Separate scene load,
 shader compilation, first complete sample, rendering and output. Report
 cold and repeated warm measurements, per-stage timing, peak VRAM, misses
-and cache reloads. Compare all linear EXR channels, data windows, finite
+and cache reloads. Leave `LUISA_CORO_WAVEFRONT_STATS` unset for timing.
+Run a separate pass with `LUISA_CORO_WAVEFRONT_STATS=1` to collect stage
+counts. Setting the variable to zero still enables collection. Confirm
+that the instrumented run produces the same sample counts and image.
+Compare all linear EXR channels, data windows, finite
 values, counts, energy, error percentiles and worst pixels. Use the
 [first divergent event](docs/cycles-path-trace.md) to diagnose mismatches.
 Keep existing thresholds and report unavailable backends explicitly. See

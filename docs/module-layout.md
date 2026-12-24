@@ -67,6 +67,21 @@ renderer. Keep registration and engine lifetime in the extension. Only the
 offline converter explicitly requests script compilation. Preserve bytecode
 that is already present when synchronizing a running scene.
 
+[SceneExport](../src/bridge/blender/addon/psycles/_export/scene.py)
+assigns shader and object indices, primitive offsets and placements and
+collects camera, lighting and world records. The caller supplies the stream
+and chooses file or in-memory delivery. Both use the same little-endian
+geometry writer and particle hair extraction. The offline exporter also
+handles native CURVES and selects the file format for instances.
+
+Each evaluated graph owns its material requests. A node edit can change
+the requested color layer while retaining the same Blender material
+pointer. Reinspect that graph before selecting attributes. The separate
+[mesh and compiled scene caches](../src/bridge/blender/addon/psycles/scene_cache.py)
+can reuse work across syncs. Mesh cache hits must rebase all binary spans
+to the current output stream. Exercise camera-only edits, vertex edits and
+a repeated particle hair export after changing the shader input.
+
 The [offline manifest](../tools/blender_scene_manifest.py) and the benchmark
 exporter import these same helpers. Register new exporter dependencies in
 [exporter_identity.py](../tools/exporter_identity.py). A benchmark cache key

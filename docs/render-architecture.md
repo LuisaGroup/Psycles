@@ -53,8 +53,8 @@ them a common suspension or refill policy.
 | Estimator | Current independent work | Phase boundary |
 | --- | --- | --- |
 | BDPT | Paired camera and light walks with staged Coro and scalar or queued comparison paths | Connections, MIS and splats |
-| PSSMLT | Camera walk and single-output visibility through the subpath recorder | Bootstrap, primary-sample replay, mutation and acceptance |
-| MMLT | Camera and light walks with a separate connection phase | Depth and strategy selection, bootstrap and chain update |
+| PSSMLT | Scalar or Coro camera walk and single-output visibility, plus an explicit queue reference | Bootstrap, primary-sample replay, mutation and acceptance |
+| MMLT | Scalar or Coro camera and light walks, plus an explicit queue reference and a separate connection phase | Depth and strategy selection, bootstrap and chain update |
 | Veach MLT | Coro for direct, bootstrap and full-path proposal walks. Perturbation kernels stay separate | Selection and acceptance |
 | GDPT | Scalar megakernel or explicit base and neighbor queues, with shared scheduling and memory planning | Offset replay, gradient accumulation and Poisson reconstruction |
 | ReSTIR PT | Explicit batched candidate tracing and fused counter clears, with shared scheduling and memory planning | Temporal and spatial reuse and estimator accumulation |
@@ -188,12 +188,13 @@ and real OpenUSD reloads with `psycles.luisa_frontend_usd_fallback`.
 
 `SampleWaves` keeps the original plane order and caps BDPT at 131072 lanes
 and GDPT at 32768 base lanes. GDPT expands each base path into four shifts.
-MMLT, PSSMLT and GDPT use `ImmediateWavefront::walk`. Each walk restarts on A.
-The scheduler traces before clearing the output counter. PSSMLT and MMLT
-use `shadows` for a single destination. BDPT keeps paired command lists and
-two splat targets. ReSTIR keeps fused tracing. These are host dispatch loops.
-The reusable primary closest-hit recorder emits a real Coro cut for direct
-lighting and debug preview when staged recording is selected.
+In the explicit queue implementation of MMLT, PSSMLT and GDPT,
+`ImmediateWavefront::walk` restarts on A and traces before clearing the
+output counter. MMLT and PSSMLT drain one shadow destination. BDPT keeps
+paired command lists and two splat targets. ReSTIR keeps fused tracing.
+These host dispatch loops also provide a comparison for staged walks where
+both modes exist. Direct lighting and debug preview suspend at the primary
+closest hit when staged recording is selected.
 
 `schedule/path_program.cpp` selects serial, per-sample and Coro entry
 points and binds film accumulation. The updated Luisa pin handles merge
@@ -203,7 +204,7 @@ integrator. The full plugin test exercises this case alongside built-ins.
 `scheduler::SubpathProgram` is defined in `schedule/coro/subpath_program.h`.
 Supply typed buffer and uniform arguments plus a recorder parameterized by
 `PathCoroutineCutPolicy`. The program records one scalar shader by default.
-An explicit `wavefront_staged` request records a Luisa coroutine and verifies
+On supported devices `wavefront_staged` records a Luisa coroutine and verifies
 that `intersect_closest` names a non-entry continuation. Frame capacity is a
 limit on concurrent paths. Dispatch the entire logical batch, retain the
 program and payloads through completion and index RNG by full raster address.
@@ -224,6 +225,32 @@ frame arena. The connection phase runs only after both walks, then drains
 two shadow destinations. Scalar CPU keeps its megakernel. The explicit
 wavefront path remains available for differential tests. Run
 `psycles.bdpt_subpaths_vk` for staged versus explicit on Vulkan.
+
+[SurfaceStep](../src/render/integrators/transport/bidir/step.h) evaluates
+bidirectional scattering, forward and reverse PDFs and edge weights.
+Check remaining depth before drawing the next BSDF sample. A rejected
+endpoint must leave the stream at the same dimension for replay.
+[ConnectionSurface](../src/render/integrators/transport/bidir/connection_surface.h)
+takes an optional target for a vertex connection. A splat obtains its
+camera PDF separately. The scalar and buffered walks use the stored
+position. The transposed queue reconstructs it from the triangle. Select
+this convention while recording to preserve the original interpolation.
+
+[PSSMLT](../src/render/integrators/pssmlt/program.h) can suspend once
+for a closest hit and again for that step's visibility test.
+[MMLT](../src/render/integrators/mmlt/program.h) completes camera strategy
+selection before replaying the light stream in the same arena. It drains
+connection shadows before chain updates. Both use a scalar recording on
+scalar CPUs for a staged request. The explicit queue mode is a separate
+reference. The shared [Metropolis step](../src/render/integrators/transport/mlt/metropolis.h)
+does the balance splats, acceptance draw, commit or rollback. Each
+estimator supplies the proposal weight. Run `psycles.pssmlt_subpaths_vk`
+and `psycles.mmlt_subpaths_vk` to exercise the two implementations.
+
+Use [ordered draws](../src/render/samplers/dimensions.h) for stateful
+two- and three-dimensional samples. C++ argument evaluation order cannot
+define the random stream. `psycles.mlt_stream_dimensions_vk` checks the
+primary-sample streams independently of final pixel error.
 
 For Veach MLT the [same subpath recorder](../src/render/integrators/transport/bidir/walk.h)
 supports the scalar BDPT reference, Veach bootstrap and fixed-length
@@ -354,6 +381,26 @@ steps and publication. A prefix binding records the published version and
 a monotonic sequence. Consume it once before preparing, training or resizing.
 The standalone NRC integrator and the optional Cycles attachment share this
 code.
+
+The standalone prefix and training rays share [RadianceWalk](../src/render/integrators/transport/nrc/walk.h)
+for hits, misses, direct lighting, continuation and MIS. The prefix carries
+camera throughput. Training restarts the weights at each stored rough
+vertex and folds intervening specular transport into the edge. Both model
+implementations [form targets](../src/render/integrators/transport/nrc/targets.h)
+backwards using `direct_rad + edge_emit + edge_beta * L_next`. Apply
+finite-value checks and the radiance bound at every step. Only valid
+vertices append a sample and only slots inside capacity may write.
+A training tail uses local reflectance. Applying camera throughput there
+would weight the same suffix twice.
+
+The [portable](../src/render/integrators/transport/nrc/portable.cpp) and
+[cooperative](../src/render/integrators/transport/nrc/cooperative.cpp)
+kernels share hash-grid addressing, target construction and film resolve.
+Hardware selection requires cooperative vectors enabled on the device
+and a reported configuration. Verify selected precision and published
+model version separately from traversal mode. Compare frozen inference
+before profiling online training. Parallel gradient ordering can change
+a trained model even with identical input streams.
 
 In `path_only` mode the runner omits the pass, network shaders, optimizer,
 query buffers, training and inference. The same prefix recorder targets

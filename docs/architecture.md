@@ -122,7 +122,9 @@ The output sink receives the requested passes in the requested window.
 
 | Owner | Reused work | Invalidation boundary |
 | --- | --- | --- |
-| USD import | One read per referenced shader file and one parse per requested preset across workers | Current load completes |
+| Blender scene export | Material requests for pointiness and named curve colors | New graph evaluation, including shader edits that preserve the material pointer |
+| Blender mesh cache | Extracted geometry across repeated syncs, including camera edits | Geometry changes, key changes, bounded eviction, frame or subframe changes, file switch or explicit clear |
+| USD import | Workers share one file read per shader path and one parse per changed document or preset | Current load completes |
 | `UsdSceneSession` | Immutable MDL and MaterialX documents from the last successful load | A new load compares bytes, reparses changed documents and drops unreferenced entries |
 | Recording scope | Outlined DSL functions and keyed variants for one immutable policy | Recording exits, leaving compiled kernels with their callees |
 | Engine | Compiled film accessors shared by its sessions | A new engine has its own device and layout |
