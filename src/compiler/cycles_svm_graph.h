@@ -116,6 +116,12 @@ struct GraphInput {
   GraphOutput *link{};
   SVMStackOffset stack_offset{SVM_STACK_INVALID};
   bool constant_folded_in{};
+
+  // Folding removes the edge but keeps its value in the SVM stack.
+  // Specialization and bytecode emission must agree on the input's presence.
+  [[nodiscard]] bool has_linked_value() const noexcept {
+    return link != nullptr || constant_folded_in;
+  }
 };
 
 struct GraphOutput {
