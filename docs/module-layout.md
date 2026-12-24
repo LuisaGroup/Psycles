@@ -1,0 +1,117 @@
+# Project layout and migration gates
+
+Use the same module path under `include/psycles/` and `src/`. The public tree
+contains contracts needed by consumers. Keep recorders, concrete implementations,
+private payloads and third-party SDK details in the implementation tree. A
+header-only library can have no implementation directory. A private component
+can have no public directory. Never add placeholder files to make the trees
+identical.
+
+## Module map
+
+The following map describes the target layout. Each row names a relative
+directory shared by both trees unless the public column says otherwise.
+
+| Directory | Public surface | Implementation ownership |
+|---|---|---|
+| `core` | Header-only | IDs, small math types, resource requests and budget arithmetic |
+| `scene` | Scene descriptions, graph, snapshots and deltas | Scene database, graph invariants and derived host attributes |
+| `sampling` | Host distributions and numerical routines | Filters, sequences, light trees, lens and spectrum math |
+| `io` | Image and prescription IO, color transforms | Readers, writers and optional OIIO and OCIO integration |
+| `bridge/blender/import`, `bridge/blender/plugin` | Import and plugin entry points | JSON graph conversion and host lifecycle respectively |
+| `bridge/cycles` | Normalized graph adapter | Convert normalized inputs without a JSON dependency |
+| `bridge/usd/import`, `bridge/usd/hydra` | Scene loader and optional delegate | Keep stage reading independent of imaging and the engine |
+| `bridge/pbrt`, `bridge/sms`, `bridge/capi` | Loaders and C ABI | Format conversion or application session ownership |
+| `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
+| `compiler/svm` | IR and bytecode | Host encoding and validation. The private `device` target records the VM |
+| `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
+| `compiler/lowering` | Translator strategy | Shared operation dispatch and backend selection |
+| `compiler/osl` | Script binding | Host bindings and separate device AST translation |
+| `platform` | Device features and storage capabilities | Device queries, OS memory counters and diagnostics |
+
+| Directory under `render/` | Public surface | Implementation ownership |
+|---|---|---|
+| `world` | Private | Prepare and update geometry, instances, resources and acceleration structures |
+| `schedule` | Renderer, session options and policies | Select an execution mode and manage submission, tiles and retries |
+| `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
+| `schedule/memory` | Memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
+| `transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
+| `transport/caustics` | Private | MNEE and SMS solvers and shared manifold walk |
+| `transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
+| `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
+| `passes/sppm` | Private | Photon emission, persistent photon maps and gathers |
+| `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
+| `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
+| `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
+| `surfaces`, `volumes` | Surface and volume operations | BSDF, BSSRDF, hair and Fresnel, or medium tracking and phase functions |
+| `lights` | Sampling and light parameters | Environment, emitters, light distributions and light trees |
+| `sensors` | Raster conventions and sensor sampling | Filter, time, pupil dimensions, ray assembly and reverse importance |
+| `lenses` | Aperture sampling | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
+| `spectra`, `samplers` | Host plugin contracts | Wavelength representation and random addressing respectively |
+| `film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
+| `math` | Device math | Shared vector, transform and geometric functions |
+
+## Naming and compatibility
+
+* Use the shortest unambiguous name within a category. For example,
+  `render/surfaces/microfacet.cpp`, `render/sensors/camera.cpp` and
+  `render/transport/nrc/network.h`. Retain algorithm and format names where
+  they distinguish two implementations. Preserve third-party attribution.
+* New in-tree includes use the canonical public path. Old public paths forward
+  once to the new header. Macro templates must remain repeatable. Preserve
+  existing C and C++ names, plugin keys, CMake aliases, CLI switches, Python
+  bindings, serialized enums and scene inputs.
+* Keep CLI applications in `examples/`, platform integrations in `bridge/`,
+  and external dependency configuration in `cmake/`. List source files
+  explicitly in their owning targets. Register a new category in its build
+  list, registry, boundary tests and a test exercising its actual entry point.
+
+## Dependency and execution rules
+
+1. Build scene and host compiler archives with Luisa disabled. No scene,
+   compiler-host or common sampling header may import a DCC or device API.
+   The engine links without Blender and USD. Imports produce scene contracts.
+   Plugin and C API targets consume the engine at the outer edge.
+2. VM and direct translators consume the same shader table. OSL has its own
+   binding and translation boundary. Both translators call shared shader
+   implementations. Disabled features must generate no device operations.
+3. World construction owns resource identity. Memory planning combines
+   simultaneous allocations and phase-local peaks before allocating frames
+   and caches. The scheduler owns queue capacity, tile origin, refill, retry,
+   compaction and barriers. Estimators provide typed payloads and phase work.
+4. Keep scalar megakernel and staged recording over shared traversal rules.
+   Preserve RNG address and dimension, forward and reverse PDFs, spectral
+   weights, clamps, visibility and volumes. Commit each sample once, after
+   resolving any misses. Keep MLT bootstrap and acceptance, reservoir reuse,
+   gradient reconstruction and NRC publication as global phases.
+5. A cache query replaces a suffix at an eligible event. Apply prefix weight
+   once, skip duplicate scattering and direct lighting, and continue at delta
+   vertices. Keep inference-only validation separate from online training.
+   The default path must allocate no NRC buffers.
+6. Sensor and lens selection happens on the host. A projected sample carries
+   ray, differentials and optional weight. Count blocked pupils as black.
+   For exact optics and a future Zernike approximation, declare reciprocal
+   capabilities explicitly and reuse the same aperture and wavelength draws.
+
+## Order and evidence
+
+* Establish an accepted, pinned reference. Separate host archives and bridges,
+  split lens and sensor code and preserve external include paths.
+* Move and shorten files by owner with individual reviewable commits. Refresh
+  generators and private includes in the same change. Check file sizes,
+  generated headers, broken includes and direction of dependencies.
+* Split build targets for VM, direct, OSL, shading, platform and render
+  components. Check generated link commands and object membership in host,
+  headless and full builds. Test the optional dependency configurations.
+* Separate world state, film and session headers. Share typed traversal and
+  memory accounting before replacing per-estimator dispatch. Keep previous
+  entry points available for comparisons until the matching fixture passes.
+* Exercise public C exports, the Blender bridge, host CLI tools, scalar
+  fallback and serialized GPU tests. Compare same-pin Cycles, PBRT, Moana and
+  ALab renders using identical settings. Record channel coverage, nonfinite
+  values, outliers, signed error, sample audits, stage counts and cache state.
+  Use paired seeds when the estimator changes. Report hardware or SDK gaps
+  explicitly.
+
+See [render ownership and validation](render-architecture.md) for the runner
+inventory and migration evidence.
