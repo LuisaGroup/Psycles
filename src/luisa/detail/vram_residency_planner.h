@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <psycles/core/render_memory.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -390,6 +392,8 @@ struct StageDLedgerInputs {
   std::optional<std::uint64_t> measured_sppm_bytes{};
   // Only between VT layout and atlas allocation. Not part of live heap usage.
   std::uint64_t pending_vt_bytes{};
+  // Persistent pass payloads, including reusable training and query scratch.
+  core::RenderMemoryPlan pass_memory{};
 };
 
 struct StageLifetimeLedger {
@@ -408,6 +412,7 @@ struct StageLifetimeLedger {
   std::uint64_t stage_d_wavefront_steady_bytes{0ull};
   std::uint64_t stage_d_session_misc_bytes{0ull};
   std::uint64_t stage_d_transient_scratch_bytes{0ull};
+  std::uint64_t stage_d_pass_bytes{0ull};
 
   [[nodiscard]] constexpr std::uint64_t stage_c_steady_bytes() const noexcept {
     return saturating_add_u64(
@@ -417,7 +422,8 @@ struct StageLifetimeLedger {
 
   [[nodiscard]] constexpr std::uint64_t stage_d_steady_bytes() const noexcept {
     return saturating_add_u64(
-        saturating_add_u64(stage_d_film_bytes, stage_d_sppm_bytes),
+        saturating_add_u64(saturating_add_u64(stage_d_film_bytes, stage_d_sppm_bytes),
+                           stage_d_pass_bytes),
         saturating_add_u64(stage_d_wavefront_steady_bytes,
                            stage_d_session_misc_bytes));
   }
@@ -505,13 +511,16 @@ struct StageLifetimeLedger {
       stage_d.measured_film_bytes.value_or(stage_d.film_bytes);
   l.stage_d_sppm_bytes =
       stage_d.measured_sppm_bytes.value_or(stage_d.sppm_bytes);
+  l.stage_d_pass_bytes = stage_d.pass_memory.retained;
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(
       saturating_add_u64(stage_d.resolved_staging_bytes, stage_d.session_misc_bytes),
       saturating_add_u64(stage_d.environment_cdf.resident, stage_d.pending_vt_bytes));
   // Background baking completes before the wavefront executor is created.
-  l.stage_d_transient_scratch_bytes = std::max(stage_d.wavefront.transient_scratch_bytes,
-                                               stage_d.environment_cdf.temporary);
+  const auto retiring = saturating_sub_u64(stage_d.pass_memory.peak(),
+                                             stage_d.pass_memory.retained);
+  l.stage_d_transient_scratch_bytes = std::max({stage_d.wavefront.transient_scratch_bytes,
+                                                stage_d.environment_cdf.temporary, retiring});
   return l;
 }
 

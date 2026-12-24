@@ -4,6 +4,7 @@
 #include "cycles_filter_glossy.h"
 #include "curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
+#include "execution/render_memory.h"
 #include "path_kernel_builder.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_executor.h"
@@ -979,10 +980,21 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         const auto upcoming_environment = will_rebuild && _scene->background_equal_area_frame
             ? equal_area_cdf_memory(_scene->background_map_width)
             : EnvironmentCdfMemory{};
+        // A rebuilding runner has no reusable storage. On reuse, existing
+        // buffers are already charged in telemetry. Reserve only growth.
+        const auto pass_memory = plan_integrator_memory(
+            {_scene->device, signature.integrator_config, static_cast<std::uint32_t>(count)},
+            will_rebuild ? nullptr : _custom_integrator_runner.get());
+        auto upcoming = pass_memory;
+        upcoming.request(0u, upcoming_wf_bytes);
+        upcoming.request(0u, upcoming_sppm_bytes);
+        const bool can_replay_geometry = _options.ooc_accel_cache.enabled &&
+            (_options.scheduler == LuisaPathScheduler::wavefront ||
+             _options.scheduler == LuisaPathScheduler::wavefront_staged) &&
+            (!_integrator || _integrator->capabilities().uses_cycles_stage_partition);
         const std::uint64_t upcoming_delta = saturating_add_u64(
             upcoming_environment.resident,
-            std::max(upcoming_environment.temporary,
-                     saturating_add_u64(upcoming_sppm_bytes, upcoming_wf_bytes)));
+            std::max(upcoming_environment.temporary, upcoming.additional));
         const auto trim = trim_hysteresis_decision(
             live_usage, upcoming_delta, steady,
             _scene->vram_plan.batch_trim_hysteresis_active);
@@ -1013,7 +1025,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                     remaining = saturating_sub_u64(remaining, wf_reclaimed);
                 }
             }
-            if (remaining > 0ull && ooc_stats.resident_blas_bytes > 0ull &&
+            if (can_replay_geometry && remaining > 0ull && ooc_stats.resident_blas_bytes > 0ull &&
                 ooc_stats.ooc_eligible_geometries > 0ull) {
                 const std::uint64_t target_resident =
                     saturating_sub_u64(ooc_stats.resident_blas_bytes, remaining);
@@ -1035,7 +1047,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                     _scene->vram_plan.total_trimmed_bytes += trimmed_blas_bytes;
                 }
             }
-        } else if (!ooc_stats.full_residency &&
+        } else if (can_replay_geometry && !ooc_stats.full_residency &&
                    ooc_stats.total_charged_blas_bytes > 0ull &&
                    !_options.ooc_accel_cache.initial_resident_limit.has_value() &&
                    (ooc_stats.gpu_budget_bytes == 0ull ||
@@ -1060,14 +1072,14 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
             "[ResidencyPlanner] Stage-D pre-compile audit: live_usage={} live_budget={} "
             "steady_ceiling={} health={} upcoming_sppm={} wf_frames={} wf_frame_bytes={} "
             "upcoming_wf={} upcoming_cdf={} cdf_scratch={} should_trim={} target_reclaim={} trimmed_blas={} "
-            "ooc_budget={} full_residency={}",
+            "ooc_budget={} full_residency={} upcoming_pass={} geometry_replay={}",
             live_usage, telemetry.local_budget_bytes.value_or(0ull),
             steady.steady_local_ceiling_bytes, budget_health_name(steady.health),
             upcoming_sppm_bytes, signature.wavefront_frame_capacity, wf_frame_bytes,
             upcoming_wf_bytes, upcoming_environment.resident, upcoming_environment.temporary,
             trim.should_trim, trim.target_reclaim_bytes,
             trimmed_blas_bytes, _scene->ooc_accel_cache->stats().gpu_budget_bytes,
-            _scene->ooc_accel_cache->stats().full_residency);
+            _scene->ooc_accel_cache->stats().full_residency, pass_memory.additional, can_replay_geometry);
     }
 
     const bool needs_executor_rebuild = compute_needs_rebuild(signature);

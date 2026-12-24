@@ -14,7 +14,7 @@
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_internal.h"
-#include "path_tracer_internal.h"
+#include "execution/render_memory.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
 #include <psycles/luisa/cycles_color_nodes.h>
@@ -488,6 +488,9 @@ CompiledSceneDataResult compile_scene_data(
             (snapshot.geometries.size() + snapshot.curve_geometries.size()) *
             geometry_bindless_stride,
     };
+    const auto pass_memory = plan_integrator_memory({
+        data->device, initial_render.integrator.integrator_config,
+        static_cast<std::uint32_t>(film_pixels)});
     data->vram_plan.stage_d_inputs = StageDLedgerInputs{
         .film_bytes = film_bytes,
         .sppm_bytes = sppm_bytes,
@@ -499,20 +502,21 @@ CompiledSceneDataResult compile_scene_data(
                                    snapshot.world_sampling == contract::WorldSampling::automatic
                                ? equal_area_cdf_memory(snapshot.world_sample_map_resolution)
                                : EnvironmentCdfMemory{},
+        .pass_memory = pass_memory,
     };
     data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
         0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs, data->vram_plan.stage_d_inputs);
     data->ooc_post_geometry_reserve =
         data->vram_plan.initial_ledger.post_blas_steady_bytes();
-    if (options.ooc_accel_cache.enabled || sppm_bytes > 0ull) {
+    if (options.ooc_accel_cache.enabled || sppm_bytes > 0ull || pass_memory.retained > 0ull) {
         LUISA_INFO(
             "[ResidencyPlanner] Stage-0 compile estimate: pixels={} film_bytes={} sppm_bytes={} "
             "wf_frames={} wf_frame_bytes={} wf_steady_bytes={} stage_c_steady_bytes={} "
-            "post_blas_steady_bytes={} post_blas_peak_reserve_bytes={}",
+            "post_blas_steady_bytes={} post_blas_peak_reserve_bytes={} pass_bytes={}",
             film_pixels, film_bytes, sppm_bytes, frames, data->ooc_wavefront_frame_bytes,
             wf_est.steady_bytes, data->vram_plan.initial_ledger.stage_c_steady_bytes(),
             data->ooc_post_geometry_reserve,
-            data->vram_plan.initial_ledger.post_blas_peak_reserve_bytes());
+            data->vram_plan.initial_ledger.post_blas_peak_reserve_bytes(), pass_memory.retained);
     }
     for (const auto &vobj : data->volume_metadata.objects) {
         state.volume_object_instances.emplace(vobj.instance);

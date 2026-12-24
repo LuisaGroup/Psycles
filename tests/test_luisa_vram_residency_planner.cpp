@@ -513,6 +513,27 @@ void test_vt_budget_overrides() {
   require(resolve(512 * MiB) == 91 * MiB, "Overflowing MiB override forced automatic mode");
 }
 
+void test_pass_budget() {
+  constexpr std::uint64_t bytes = 27ull << 20u;
+  const auto base = bd::build_stage_lifetime_ledger(0, 0, 0, {}, {});
+  const auto with_pass = bd::build_stage_lifetime_ledger(
+      0, 0, 0, {}, bd::StageDLedgerInputs{.pass_memory = {.additional = bytes, .retained = bytes}});
+  require(with_pass.stage_d_pass_bytes == bytes &&
+              with_pass.stage_d_steady_bytes() == base.stage_d_steady_bytes() + bytes &&
+              with_pass.post_blas_steady_bytes() == base.post_blas_steady_bytes() + bytes &&
+              with_pass.post_blas_peak_reserve_bytes() == base.post_blas_peak_reserve_bytes() + bytes,
+          "A retained pass must be reserved once throughout stage D");
+  const auto growth = bd::build_stage_lifetime_ledger(
+      0, 0, 0, {}, bd::StageDLedgerInputs{
+          .pass_memory = {.current = 8u, .additional = bytes, .retained = bytes}});
+  require(growth.stage_d_transient_scratch_bytes == 8u &&
+              growth.stage_d_steady_bytes() == with_pass.stage_d_steady_bytes(),
+          "Replaced pass storage must retire after growth");
+  const auto huge = bd::build_stage_lifetime_ledger(
+      0, 0, 0, {}, bd::StageDLedgerInputs{.film_bytes = 128u, .pass_memory = {.additional = UINT64_MAX, .retained = UINT64_MAX}});
+  require(huge.stage_d_steady_bytes() == UINT64_MAX, "Pass storage overflowed the ledger");
+}
+
 void test_environment_budget() {
   constexpr auto full = bd::equal_area_cdf_memory(4096u);
   static_assert(full.resident == 8ull * 4097 * 4097 && full.temporary == 4ull * 4096 * 4096);
@@ -1013,6 +1034,7 @@ int main(int argc, char **argv) {
   try {
     const std::string backend_name =
         argc > 1 && argv[1] && *argv[1] ? std::string{argv[1]} : "fallback";
+    test_pass_budget();
     test_environment_budget();
     test_frame_residency();
     test_tiled_frame_session();
