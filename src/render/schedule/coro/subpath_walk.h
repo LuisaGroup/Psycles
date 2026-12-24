@@ -33,4 +33,24 @@ void record_subpath_walk(PathCoroutineCutPolicy cuts,
   };
 }
 
+// Record a step with at most one visibility request. Shade may also emit
+// a successor. Drain visibility before that successor or a phase barrier.
+// The optional cut lives outside material evaluation and its nested scopes.
+template<typename Task, typename Shade, typename Visible, typename Commit>
+void record_shadow_step(PathCoroutineCutPolicy cuts, Shade &&shade,
+                        Visible &&visible, Commit &&commit) noexcept {
+  using namespace luisa::compute;
+  Var<Task> pending{};
+  Bool active = false;
+  shade([&](const Var<Task> &task) noexcept {
+    pending = task;
+    active = true;
+  });
+  $if(active) {
+    maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront,
+                  path_transition::intersect_shadow);
+    $if(visible(pending)) { commit(pending); };
+  };
+}
+
 } // namespace psycles::luisa_backend::detail::scheduler

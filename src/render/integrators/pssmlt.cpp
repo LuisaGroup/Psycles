@@ -398,8 +398,10 @@ private:
                             1.0f, li.is_delta);
                         const Float3 contrib = sanitize_radiance(beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid));
                         const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
-                        wf_enqueue_shadow_dir(
-                            shadow_items, counters, 2u, count,
+                        record_shadow_direction(
+                            [&](const auto &item) noexcept {
+                              enqueue_shadow_task(shadow_items, counters, 2u, count, item);
+                            },
                             hit_p, dg.ng, hit.inst, hit.prim,
                             li.wi, li.dist, kInvalidId, prim1, li.is_infinite,
                             lane, Bool{false}, contrib);

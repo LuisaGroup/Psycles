@@ -75,6 +75,43 @@ inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
   };
 }
 
+// Both local continuations and explicit queues use this representation.
+// Preserve the two endpoint exclusions and the finite-light epsilon.
+[[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
+    Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
+    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
+  Var<WfShadowItemGpu> item{};
+  item.origin = offset_ray_origin_dir(p0, ng0, dir);
+  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
+  item.dir = dir;
+  item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
+  item.contrib = max(contrib, make_float3(0.0f));
+  item.skip_inst0 = inst0;
+  item.skip_prim0 = prim0;
+  item.skip_inst1 = inst1;
+  item.skip_prim1 = prim1;
+  return item;
+}
+
+template<typename Emit>
+inline void record_shadow_direction(
+    Emit &&emit, Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
+    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
+  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib) & !is_black(contrib)) {
+    emit(make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
+                          is_infinite_p1, target_idx, is_splat, contrib));
+  };
+}
+
+inline void enqueue_shadow_task(
+    const BufferVar<WfShadowItemGpu> &items, const BufferVar<luisa::uint> &counters,
+    UInt offset, UInt capacity, const Var<WfShadowItemGpu> &item) noexcept {
+  const UInt slot = counters.atomic(offset).fetch_add(1u);
+  $if(slot < capacity) { items.write(slot, item); };
+}
+
 // Build a shadow work item matching bidir_test_visibility() ray offset & tmax semantics.
 inline void wf_enqueue_shadow(
     const BufferVar<WfShadowItemGpu> &shadow_items,
@@ -89,51 +126,9 @@ inline void wf_enqueue_shadow(
   $if((d2 > 1.0e-12f) & is_finite3(contrib) & !is_black(contrib)) {
     const Float dist = sqrt(d2);
     const Float3 dir = d / dist;
-    const Float3 o = offset_ray_origin_dir(p0, ng0, dir);
-    const Float tmax = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
-    const UInt slot = shadow_count.atomic(shadow_count_off).fetch_add(1u);
-    $if(slot < shadow_cap) {
-      Var<WfShadowItemGpu> item{};
-      item.origin = o;
-      item.t_max = tmax;
-      item.dir = dir;
-      item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
-      item.contrib = max(contrib, make_float3(0.0f));
-      item.skip_inst0 = inst0;
-      item.skip_prim0 = prim0;
-      item.skip_inst1 = inst1;
-      item.skip_prim1 = prim1;
-      shadow_items.write(slot, item);
-    };
-  };
-}
-
-// Build a shadow item directly along a precomputed unit direction & distance (used by NEE).
-inline void wf_enqueue_shadow_dir(
-    const BufferVar<WfShadowItemGpu> &shadow_items,
-    const BufferVar<luisa::uint> &shadow_count,
-    UInt shadow_count_off,
-    UInt shadow_cap,
-    Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
-    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
-    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
-  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib) & !is_black(contrib)) {
-    const Float3 o = offset_ray_origin_dir(p0, ng0, dir);
-    const Float tmax = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
-    const UInt slot = shadow_count.atomic(shadow_count_off).fetch_add(1u);
-    $if(slot < shadow_cap) {
-      Var<WfShadowItemGpu> item{};
-      item.origin = o;
-      item.t_max = tmax;
-      item.dir = dir;
-      item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
-      item.contrib = max(contrib, make_float3(0.0f));
-      item.skip_inst0 = inst0;
-      item.skip_prim0 = prim0;
-      item.skip_inst1 = inst1;
-      item.skip_prim1 = prim1;
-      shadow_items.write(slot, item);
-    };
+    const auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
+                                       is_infinite_p1, target_idx, is_splat, contrib);
+    enqueue_shadow_task(shadow_items, shadow_count, shadow_count_off, shadow_cap, item);
   };
 }
 
