@@ -36,7 +36,8 @@ RENDER_OWNERS = {
 
 def sources(folder):
     for p in folder.rglob("*"):
-        if p.suffix in {".h", ".cpp", ".c", ".hpp", ".inl", ".mm", ".cc"}:
+        if p.suffix in {".h", ".cpp", ".c", ".hpp", ".inl", ".mm", ".cc",
+                        ".cu", ".cxx", ".m", ".hh", ".hxx", ".ipp", ".ixx", ".hlsl", ".hip"}:
             yield p
 
 
@@ -142,6 +143,57 @@ class ModuleBoundaries(unittest.TestCase):
                        "src/bridge/capi/psycles_core.py", "tools/package_blender_addon.py"]:
             self.assertTrue((ROOT / module).is_file(), module)
 
+    def test_namespaces(self):
+        # Include executable, test and tooling sources as well as production headers.
+        # C linkage, Luisa struct registration and vendor forward declarations are valid.
+        old = re.compile(
+            r"\bpsycles::(?:frontend(?:_\w+)?|luisa_backend|cycles_\w+|contract|examples|bridge|capi|tests?)\b"
+            r"|\bnamespace\s+(?:frontend_\w+|cycles_\w+|luisa_backend)\b"
+            r"|\bnamespace\s+(?:svm|device_svm|svm_detail)\s*=\s*[:\w]*shaders\b")
+        declared = re.compile(r"(?m)^\s*(?:inline\s+)?namespace\s+(psycles(?:::\w+)*)\s*\{")
+        errors = []
+        for folder in (SOURCE, PUBLIC, ROOT / "apps", ROOT / "tests", ROOT / "tools"):
+            for path in sources(folder):
+                source = self.files.get(path)
+                if source is None:
+                    source = path.read_text(encoding="utf-8")
+                if found := old.search(source):
+                    errors.append(f"{path.relative_to(ROOT)} uses {found[0]}")
+                if folder not in (PUBLIC, SOURCE, ROOT / "apps"):
+                    continue
+                parts = path.relative_to(folder).parts
+                owner = "apps" if folder.name == "apps" else parts[0]
+                prefix = "psycles::" + owner
+                if owner == "bridge":
+                    prefix = "psycles::adapter"
+                    if len(parts) > 2:
+                        prefix += "::" + parts[1]
+                for name in declared.findall(source):
+                    if name == prefix or name.startswith(prefix + "::"):
+                        continue
+                    if owner == "core" and name == "psycles":
+                        continue  # Basic value types shared by the whole tree.
+                    if owner == "render" and name == "psycles::scene":
+                        # Incomplete scene records avoid pulling renderer state into headers.
+                        pattern = r"namespace\s+psycles::scene\s*\{([^}]*)\}"
+                        if all(re.fullmatch(r"(?:\s*(?:class|struct)\s+\w+\s*;)+\s*", block)
+                               for block in re.findall(pattern, source)):
+                            continue
+                    errors.append(f"{path.relative_to(ROOT)} defines {name}, expected {prefix}")
+        self.assertFalse(errors, "\n".join(errors))
+
+    def test_recording_lifetime(self):
+        # Cached ASTs may outlive an individual recording only in explicitly
+        # owned shader objects. A function-local static can freeze the first
+        # device's capability set for all later sessions in the process.
+        cached = re.compile(
+            r"\bstatic\s+(?:(?:inline|const|thread_local)\s+)*"
+            r"(?:(?:[:\w]*Callable(?:\s*<[^;{}]*?>)?|std::(?:unordered_)?map<[^;{}]*?>)\s*&?\s*\w+\s*[={;]"
+            r"|auto\s+\w+\s*=\s*(?:[:\w]*Callable|[:\w]*record_(?:once|variant))\b)")
+        for path, data in self.files.items():
+            if relative(path).startswith(("render/", "compiler/", "platform/")):
+                self.assertNotRegex(data, cached, str(path))
+
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "render/math", "render/passes", "render/film", "render/transport"]:
@@ -155,6 +207,7 @@ class ModuleBoundaries(unittest.TestCase):
                 self.assertTrue(any(sources(SOURCE / folder)), folder)
                 for dep in self.graph[path]:
                     self.assertTrue(dep.is_relative_to(PUBLIC), f"{path} -> {dep}")
+            self.assertFalse(re.fullmatch(r"spectr(?:al|um)_tables?\..+", path.name), path)
             self.assertFalse(path.name.startswith(("luisa_", "cycles_")), path)
         for name in RENDER_OWNERS:
             self.assertTrue(any(sources(SOURCE / "render" / name)), name)
