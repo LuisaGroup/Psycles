@@ -45,6 +45,7 @@ sample_camera_dimensions(
     float aperture_rotation,
     const SafeNormalizeCallable &safe_normalize,
     contract::CameraModelKind model = contract::CameraModelKind::standard,
-    bool piecewise_filter = false) noexcept;
+    bool piecewise_filter = false,
+    const std::optional<Float> &wavelength_nm = std::nullopt) noexcept;
 
 }// namespace psycles::luisa_backend::detail

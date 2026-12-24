@@ -85,7 +85,8 @@ CameraRaySample construct_camera_ray(
     std::uint32_t aperture_blades,
     float aperture_rotation,
     const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model, bool piecewise_filter) noexcept {
+    contract::CameraModelKind model, bool piecewise_filter,
+    const std::optional<Float> &wavelength_nm) noexcept {
     // This is a host-side choice at DSL generation. Existing camera modes
     // keep their original inverse-table lookup and Sobol dimensions.
     const auto filter = piecewise_filter ? pixel_filter::sample_piecewise : pixel_filter::sample;
@@ -105,7 +106,7 @@ CameraRaySample construct_camera_ray(
             cast<float>(sample.cycles_y) + jitter_y, 0.0f);
         if (model == contract::CameraModelKind::compound_lens) {
             auto optical = optics::project(filter_table, parameters, raster.xy(),
-                                           sample.lens_time_sample.yz());
+                                           sample.lens_time_sample.yz(), wavelength_nm);
             return {std::move(optical.ray), optical.dP, optical.dD, optical.weight};
         }
         const auto Pcamera = cycles_transform::perspective(

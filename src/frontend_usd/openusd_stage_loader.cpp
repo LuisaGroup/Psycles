@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <psycles/io/image_path.h>
+#include <psycles/io/lens_prescription.h>
 #include "usd_camera_optics.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
@@ -1533,7 +1534,64 @@ void apply_usd_lux_color_temperature(
     return authored;
 }
 
-[[nodiscard]] contract::CameraDesc evaluate_usd_camera_desc(
+// Optical prescription assets use the four-column PBRT convention in millimeters.
+// The camera gate is authored in tenths of a USD stage unit. The stop diameter
+// is a physical iris, distinct from an entrance pupil or the nominal f-number.
+[[nodiscard]] bool set_compound_lens(
+    const UsdSample &sample, const pxr::UsdPrim &prim, const UsdStageSpace &space,
+    float gate_width, float gate_height, float focus, contract::CameraDesc &camera,
+    std::vector<std::string> &diagnostics) {
+    const auto file = prim.GetAttribute(pxr::TfToken("psycles:lens:file"));
+    if (!file || !file.HasAuthoredValueOpinion()) { return true; }
+    const auto error = [&](const std::string &reason) {
+        diagnostics.emplace_back(prim.GetPath().GetString() + " compound lens: " + reason);
+        return false;
+    };
+    if (camera.projection != contract::CameraProjection::perspective ||
+        !(gate_width > 0.f && gate_height > 0.f && focus > 0.f)) {
+        return error("a perspective camera, positive aperture dimensions and focusDistance are required");
+    }
+    if (camera.model.kind != contract::CameraModelKind::standard) {
+        return error("a second optical projection is already enabled");
+    }
+    pxr::SdfAssetPath asset;
+    if (!sample.attribute(file, &asset) || asset.GetResolvedPath().empty()) {
+        return error("could not resolve psycles:lens:file (" + asset.GetAssetPath() + ")");
+    }
+    const auto iris = prim.GetAttribute(pxr::TfToken("psycles:lens:stopDiameterMm"));
+    float diameter = std::numeric_limits<float>::max(); // omit for the full prescription
+    if (iris && iris.HasAuthoredValueOpinion() &&
+        (!sample.attribute(iris, &diameter) || !std::isfinite(diameter) || diameter <= 0.f)) {
+        return error("psycles:lens:stopDiameterMm must be a positive finite float");
+    }
+    const auto dispersion = prim.GetAttribute(pxr::TfToken("psycles:lens:abbeNumbers"));
+    pxr::VtArray<float> abbe;
+    if (dispersion && dispersion.HasAuthoredValueOpinion() && !sample.attribute(dispersion, &abbe)) {
+        return error("psycles:lens:abbeNumbers must be a float array in prescription order");
+    }
+    const float mm = 100.f * space.meters_per_unit;
+    const float width = gate_width * mm, height = gate_height * mm;
+    const float distance = focus * space.meters_per_unit;
+    try {
+        auto lens = std::make_shared<contract::CompoundLens>(io::load_pbrt_lens(
+            io::image_path_from_utf8(asset.GetResolvedPath()), std::hypot(width, height), distance, diameter,
+            std::span<const float>{abbe.cdata(), abbe.size()}));
+        if (!lens->valid()) { return error("invalid calibrated prescription"); }
+        const float focal = 1000.f * lens->effective_focal_length;
+        camera.sensor = contract::CameraSensor{.lens_mm = focal, .width_mm = width, .height_mm = height};
+        camera.horizontal_field_of_view = 2.f * std::atan(.5f * width / focal);
+        camera.field_of_view = 2.f * std::atan(.5f * height / focal);
+        camera.focal_distance = distance;
+        camera.aperture_radius = lens->surfaces.back().opening;
+        camera.model.kind = contract::CameraModelKind::compound_lens;
+        camera.model.compound_lens = std::move(lens);
+    } catch (const std::runtime_error &e) {
+        return error(e.what());
+    }
+    return true;
+}
+
+[[nodiscard]] std::optional<contract::CameraDesc> evaluate_usd_camera_desc(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
     const pxr::UsdPrim &prim,
@@ -1584,6 +1642,13 @@ void apply_usd_lux_color_temperature(
         sample.attribute(usd_cam.GetFStopAttr(), &f_stop);
         sample.attribute(usd_cam.GetFocusDistanceAttr(), &focus_distance);
         detail::set_camera_focus(cam, space, focal_mm, f_stop, focus_distance);
+        if (options.use_authored_camera_model) {
+            std::vector<std::string> local_diag;
+            if (!set_compound_lens(sample, prim, space, haperture, vaperture, focus_distance,
+                                   cam, diagnostics ? *diagnostics : local_diag)) {
+                return std::nullopt;
+            }
+        }
     }
     cam.near_clip = std::max(clip_range[0] * space.meters_per_unit, 1.0e-4f);
     cam.far_clip = std::max(clip_range[1] * space.meters_per_unit, cam.near_clip + 1.0f);
@@ -1595,6 +1660,20 @@ void apply_usd_lux_color_temperature(
     const contract::CameraDesc &b) noexcept {
     auto model_eq = [&]() noexcept {
         if (a.model.kind != b.model.kind) return false;
+        if (a.model.kind == contract::CameraModelKind::compound_lens) {
+            const auto &x = a.model.compound_lens;
+            const auto &y = b.model.compound_lens;
+            if (x == y) { return true; }
+            // Pupil proposals are deterministic functions of this calibrated geometry.
+            return x && y && x->film_diagonal == y->film_diagonal &&
+                x->effective_focal_length == y->effective_focal_length && x->dispersion == y->dispersion &&
+                std::equal(x->surfaces.begin(), x->surfaces.end(),
+                           y->surfaces.begin(), y->surfaces.end(),
+                           [](const auto &l, const auto &r) {
+                               return l.vertex_z == r.vertex_z && l.radius == r.radius &&
+                                      l.opening == r.opening && l.incident_over_exit == r.incident_over_exit;
+                           });
+        }
         if (a.model.kind == contract::CameraModelKind::classic_3de) {
             const auto &x = a.model.classic_3de;
             const auto &y = b.model.classic_3de;
@@ -7755,12 +7834,13 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         }
 
         if (prim.IsA<pxr::UsdGeomCamera>()) {
-            contract::CameraDesc cam = evaluate_usd_camera_desc(
+            auto cam = evaluate_usd_camera_desc(
                 sample, xform_cache, prim, _space, options, effective_enable_dof,
                 &out.diagnostics);
+            if (!cam) { return out; }
             const contract::CameraId cid{_next_id++};
             const std::string ppath = prim.GetPath().GetString();
-            delta.emplace<contract::UpsertCamera>(cid, std::move(cam));
+            delta.emplace<contract::UpsertCamera>(cid, std::move(*cam));
             _camera_ids.emplace(ppath, cid);
             ++out.stats.emitted_cameras;
             if (!first_camera) {
@@ -13104,11 +13184,12 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
         if (!prim || !prim.IsActive()) {
             continue;
         }
-        const contract::CameraDesc cam = evaluate_usd_camera_desc(
+        auto cam = evaluate_usd_camera_desc(
             sample, xform_cache, prim, retained->space, retained->options,
             retained->effective_enable_dof, &res.diagnostics);
-        if (!camera_desc_equal(cam, it->second)) {
-            cam_delta.emplace<contract::UpsertCamera>(cid, cam);
+        if (!cam) { return res; }
+        if (!camera_desc_equal(*cam, it->second)) {
+            cam_delta.emplace<contract::UpsertCamera>(cid, std::move(*cam));
         }
     }
 

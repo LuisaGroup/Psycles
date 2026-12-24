@@ -922,6 +922,7 @@ void attach_scene_film_pass_accessor(
 struct SessionKernelSignature {
     CameraProjection camera_projection{CameraProjection::perspective};
     contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
+    bool camera_dispersion{};
     bool piecewise_filter{};
     bool project_secondary_footprint{};
     bool medium_emission_requires_bounce{};

@@ -3,6 +3,7 @@
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
+#include <psycles/contract/compound_lens.h>
 #include <psycles/frontend_usd/usd_scene_loader.h>
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
@@ -604,7 +605,7 @@ void print_usage(const char *argv0) {
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
         << "  --camera-fit <horizontal|fit>  Match width (default) or retain the entire USD camera gate\n"
-        << "  --camera-model <standard|authored>  Opt in to authored lens distortion (default standard)\n"
+        << "  --camera-model <standard|authored>  Use authored lens or distortion (default standard)\n"
         << "  --frame <time-code>                   (default: authored default or earliest)\n"
         << "  --frame-range <start:end[:step]|auto[:step]>  Render sequence in one loaded scene\n"
         << "  --anim-out-dir <dir>                  Output directory for --frame-range frames\n"
@@ -3053,11 +3054,30 @@ int main(int argc, char **argv) {
     if (args.use_authored_camera_model && authored.active_camera &&
         authored.cameras.contains(*authored.active_camera)) {
         const auto &model = authored.cameras.at(*authored.active_camera).model;
-        std::cout << "PSYCLES_CAMERA_MODEL "
-                  << (model.effective_kind() == CameraModelKind::classic_3de
-                          ? "classic_3de" : "standard")
-                  << " distortion=" << model.classic_3de.distortion
-                  << " focal_over_radius=" << model.classic_3de.focal_over_radius << '\n';
+        if (model.kind == CameraModelKind::compound_lens && model.compound_lens) {
+            const auto &lens = *model.compound_lens;
+            if (!lens.dispersion.empty() && args.spectral_mode == SpectralMode::none) {
+                std::cerr << "A dispersive camera requires --spectral-mode hero4 or xyz3.\n";
+                return EXIT_FAILURE;
+            }
+            std::cout << "PSYCLES_CAMERA_MODEL compound_lens"
+                      << " surfaces=" << lens.surfaces.size()
+                      << " film_diagonal_mm=" << lens.film_diagonal * 1000.f
+                      << " effective_focal_mm=" << lens.effective_focal_length * 1000.f
+                      << " rear_gap_mm=" << lens.surfaces.front().vertex_z * 1000.f
+                      << " dispersion=" << (lens.dispersion.empty() ? "off" : "abbe_hero")
+                      << " focus_m=" << authored.cameras.at(*authored.active_camera).focal_distance;
+            for (const auto &s : lens.surfaces) {
+                if (s.radius == 0.f) { std::cout << " stop_mm=" << s.opening * 2000.f; }
+            }
+            std::cout << '\n';
+        } else {
+            std::cout << "PSYCLES_CAMERA_MODEL "
+                      << (model.effective_kind() == CameraModelKind::classic_3de
+                              ? "classic_3de" : "standard")
+                      << " distortion=" << model.classic_3de.distortion
+                      << " focal_over_radius=" << model.classic_3de.focal_over_radius << '\n';
+        }
     }
     std::optional<SceneSnapshot> auto_framed;
     if (args.additional_views.empty() &&

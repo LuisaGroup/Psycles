@@ -4,6 +4,20 @@
 // Rays travel in the camera's optical frame. Directions are normalized.
 namespace psycles::sampling::lens {
 
+// Two-term Cauchy interpolation, anchored at Fraunhofer d. Unit change
+// between F and C so n(F) - n(C) = (n(d)-1) / V_d. Distances here are nm.
+template<class F>
+[[nodiscard]] inline F dispersion_coordinate(F wavelength_nm) noexcept {
+    constexpr float d_inv=1.f/(587.5618f*587.5618f);
+    constexpr float fc_inv=1.f/(486.1327f*486.1327f)-1.f/(656.2725f*656.2725f);
+    return (1.f/(wavelength_nm*wavelength_nm)-d_inv)/fc_inv;
+}
+
+template<class F>
+[[nodiscard]] inline F relative_ior(F eta_d,F incident,F transmitted,F coordinate) noexcept {
+    return eta_d*(1.f+incident*coordinate)/(1.f+transmitted*coordinate);
+}
+
 template<class Ops>
 struct Ray {
     using F=typename Ops::Float;
