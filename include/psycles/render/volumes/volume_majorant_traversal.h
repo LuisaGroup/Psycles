@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/volume_majorant_traversal.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/luisa/surface.h>
+#include <psycles/render/surfaces/surface.h>
 #include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
 namespace psycles::luisa_backend {

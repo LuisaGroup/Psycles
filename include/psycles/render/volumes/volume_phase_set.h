@@ -9,7 +9,7 @@
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/luisa/surface.h>
+#include <psycles/render/surfaces/surface.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>

@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/volume_scatter_probability.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/luisa/surface.h>
+#include <psycles/render/surfaces/surface.h>
 
 namespace psycles::luisa_backend {
 

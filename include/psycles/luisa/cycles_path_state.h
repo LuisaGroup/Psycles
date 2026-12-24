@@ -7,10 +7,10 @@
 #include <cstdint>
 
 #include <psycles/scene/scene.h>
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/luisa/surface.h>
+#include <psycles/render/surfaces/surface.h>
 
 #include <luisa/dsl/sugar.h>
 

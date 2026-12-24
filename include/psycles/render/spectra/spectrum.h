@@ -8,7 +8,7 @@
 
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/spectra/spectral_tables.h>
 
 #include <array>

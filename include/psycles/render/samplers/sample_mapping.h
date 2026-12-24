@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/luisa/microfacet_math.h>
+#include <psycles/render/surfaces/microfacet_math.h>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {
 

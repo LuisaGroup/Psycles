@@ -1,6 +1,6 @@
 // Compare the production Luisa/Psycles operations with cycles_fmod_noise_oracle.hip.
 // The host only transfers dynamic input/output; no expected shader formula.
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/context.h>
 #include <luisa/runtime/device.h>

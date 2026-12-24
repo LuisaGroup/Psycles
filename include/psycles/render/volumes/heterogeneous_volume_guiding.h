@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/heterogeneous_volume_guiding.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/luisa/surface.h>
+#include <psycles/render/surfaces/surface.h>
 
 namespace psycles::luisa_backend {
 
