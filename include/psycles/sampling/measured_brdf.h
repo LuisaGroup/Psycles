@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/measured_brdf.h>
+#include <psycles/scene/measured_brdf.h>
 
 // Evaluation and sampling of measured microfacet tables. The
 // arithmetic is shared by CPU numerical tests and the Luisa DSL. Ops supplies

@@ -4,7 +4,7 @@
 #error "Include <psycles/luisa/sampler.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 
 #include <cstdint>
 #include <memory>

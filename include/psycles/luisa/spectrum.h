@@ -6,8 +6,8 @@
 #error "Include <psycles/luisa/spectrum.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_spectrum.h>
 

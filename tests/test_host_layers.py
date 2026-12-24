@@ -6,11 +6,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "core": set(),
-    "contract": {"core"},
     "scene": {"core", "contract"},
-    "sampling": {"core", "contract"},
-    "io": {"core", "contract", "sampling"},
-    "compiler": {"core", "contract", "io"},
+    "sampling": {"core", "contract", "scene"},
+    "io": {"core", "contract", "scene", "sampling"},
+    "compiler": {"core", "contract", "scene", "io"},
 }
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)', re.M)
 
@@ -83,7 +82,7 @@ class RenderLayers(unittest.TestCase):
                 for name in INCLUDE.findall(source):
                     if name.startswith("psycles/"):
                         self.assertNotIn(Path(name).parts[1], {
-                            "adapter", "blender_bridge", "capi", "frontend_usd",
+                            "bridge", "adapter", "blender_bridge", "capi", "frontend_usd",
                             "frontend_sms", "frontend_pbrt",
                         }, f"{path} -> {name}")
                 for name in LOCAL_INCLUDE.findall(source):

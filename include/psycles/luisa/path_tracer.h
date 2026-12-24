@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 #include <psycles/luisa/engine_config.h>
 #include <psycles/luisa/path_trace_schema.h>
 

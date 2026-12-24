@@ -2,7 +2,7 @@
 // Tensor-product Catmull-Rom interpolation for PBRT-v4 beam profiles.
 // See docs/licenses/pbrt-v4.txt and docs/pbrt-materials.md.
 #pragma once
-#include <psycles/contract/beam_diffusion.h>
+#include <psycles/scene/beam_diffusion.h>
 
 namespace psycles::sampling {
 namespace beam=contract::beam_diffusion;

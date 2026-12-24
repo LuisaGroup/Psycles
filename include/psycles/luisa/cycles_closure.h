@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-#include <psycles/contract/surface.h>
+#include <psycles/scene/surface.h>
 
 #include <luisa/dsl/sugar.h>
 

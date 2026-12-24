@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 
 #include <algorithm>
 #include <cstdint>

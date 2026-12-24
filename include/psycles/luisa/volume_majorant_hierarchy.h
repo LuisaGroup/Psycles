@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include <psycles/contract/cycles_abi.h>
+#include <psycles/scene/cycles_abi.h>
 
 #include <luisa/core/basic_types.h>
 #include <luisa/dsl/sugar.h>

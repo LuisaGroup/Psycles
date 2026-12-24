@@ -1,8 +1,8 @@
 #pragma once
 
 #include <psycles/compiler/usd_material_frontend.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/bridge/usd/import/usd_space.h>
 #include <psycles/bridge/usd/import/usda_parser.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 #include <memory>
 #include <mutex>

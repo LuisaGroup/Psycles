@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 
 namespace psycles::adapter {
 

@@ -7,8 +7,8 @@
 #include <cstdint>
 #include <optional>
 
-#include <psycles/contract/cycles_abi.h>
-#include <psycles/contract/surface.h>
+#include <psycles/scene/cycles_abi.h>
+#include <psycles/scene/surface.h>
 #include <psycles/luisa/spectrum.h>
 
 #include <luisa/dsl/syntax.h>

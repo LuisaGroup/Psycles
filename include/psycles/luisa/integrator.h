@@ -4,7 +4,7 @@
 #error "Include <psycles/luisa/integrator.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 
 #include <cstdint>
 #include <functional>

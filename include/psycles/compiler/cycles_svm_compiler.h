@@ -7,7 +7,7 @@
 #include <psycles/compiler/cycles_svm_noise_usage.h>
 #include <psycles/compiler/cycles_svm_osl_binding.h>
 #include <psycles/compiler/shader_program.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/linear_light.h>
 
 #include <array>

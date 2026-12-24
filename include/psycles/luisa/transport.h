@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <psycles/contract/surface.h>
+#include <psycles/scene/surface.h>
 
 namespace psycles::luisa_backend {
 

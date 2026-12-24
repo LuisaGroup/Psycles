@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/shader_graph.h>
+#include <psycles/scene/shader_graph.h>
 
 namespace psycles::adapter {
 

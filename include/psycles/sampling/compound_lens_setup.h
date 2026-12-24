@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/compound_lens.h>
+#include <psycles/scene/compound_lens.h>
 #include <psycles/sampling/compound_lens.h>
 
 #include <algorithm>

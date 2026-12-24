@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/compiler/shader_frontend.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 #include <optional>
 #include <string>

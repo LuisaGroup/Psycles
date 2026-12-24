@@ -63,7 +63,7 @@ PSYCLES_VIEWPORT_STATE_DONE = 3
 PSYCLES_VIEWPORT_STATE_CANCELLED = 4
 PSYCLES_VIEWPORT_STATE_FAILED = 5
 
-# Matches psycles::contract::PassKind in include/psycles/contract/render.h.
+# Matches psycles::contract::PassKind in include/psycles/scene/render.h.
 PASS_KIND_COMBINED = 0
 PASS_KIND_DEPTH = 1
 PASS_KIND_NORMAL = 2

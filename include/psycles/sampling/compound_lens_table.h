@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/compound_lens.h>
+#include <psycles/scene/compound_lens.h>
 #include <psycles/sampling/pixel_filter.h>
 
 // Camera sampling table. The first 1024 floats are the existing filter CDF.

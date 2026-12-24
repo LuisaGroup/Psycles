@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_spectrum.h>
 #include <psycles/luisa/spectrum.h>
