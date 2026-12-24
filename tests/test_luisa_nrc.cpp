@@ -660,5 +660,66 @@ int main(int argc, char **argv) {
     std::cout << "[PASS] Test 4: Multi-frame animation online NRC persistence\n";
   }
 
+  // Reuse a single online model across changes to the local film extent.
+  // A fixed frame cap keeps the executor signature identical in all windows.
+  {
+    const auto scene = make_cornell_box(false, false);
+    const auto compiled = compiler_backend.compile_scene(scene);
+    if (!compiled.ok()) { return 22; }
+    b::LuisaPathTracerBackend renderer{
+        Device{device.impl_shared()},
+        {.next_event_estimation = true,
+         .scheduler = b::LuisaPathScheduler::wavefront_staged,
+         .wavefront_frame_capacity = transport::capacity}};
+    c::RenderSettings settings{.full_extent = {transport::full.width, transport::full.height},
+                               .window = transport::crops[0],
+                               .seed = 47u,
+                               .pixel_filter = c::PixelFilter::box,
+                               .filter_width = 1.0f};
+    settings.integrator.integrator_config = {
+        .kind = c::IntegratorKind::nrc,
+        .nrc_train_batch_size = 128u,
+        .nrc_train_steps_per_pass = 2u,
+        .nrc_warmup_steps = 4u,
+        .nrc_hash_table_log2 = 10u,
+        .nrc_persist_weights = true,
+        .nrc_mode = 0x300u}; // Profile portable online updates.
+    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.max_bounces = 6u;
+    settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
+                       {.kind = c::PassKind::sample_count, .channels = 1u}};
+    auto session = renderer.create_session(*compiled.scene, settings);
+    if (!session) { return 23; }
+    const auto &camera = scene.cameras.at(c::CameraId{1u});
+    for (auto window : {transport::crops[0], transport::full, transport::crops[1]}) {
+      if (settings.window.width != window.width) {
+        settings.window = window;
+        if (!session->update_camera(camera, settings)) { return 24; }
+      }
+      transport::Output output;
+      if (!session->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, output)) {
+        return 25;
+      }
+      const auto *counts = output.find(c::PassKind::sample_count);
+      const auto *film = output.find(c::PassKind::combined);
+      const auto pixels = transport::full.width * transport::full.height;
+      if (!counts || !film || counts->pixels.size() != pixels || film->pixels.size() != pixels * 4u ||
+          !std::all_of(film->pixels.begin(), film->pixels.end(),
+                       [](float v) { return std::isfinite(v); })) { return 26; }
+      for (unsigned i = 0u; i < pixels; ++i) {
+        const auto x = i % transport::full.width;
+        const auto y = i / transport::full.width;
+        const bool inside = x >= window.x && x < window.x + window.width &&
+                            y >= window.y && y < window.y + window.height;
+        if (counts->pixels[i] != (inside ? 1.0f : 0.0f)) { return 27; }
+      }
+    }
+    if (session->executor_build_count() != 1u) {
+      std::cerr << "Resizing the NRC records rebuilt the online model\n";
+      return 28;
+    }
+    std::cout << "[PASS] Test 5: Online NRC window growth and reuse\n";
+  }
+
   return 0;
 }
