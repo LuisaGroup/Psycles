@@ -18,6 +18,7 @@
 #include <luisa/ast/function_builder.h>
 #include <luisa/core/logging.h>
 #include <luisa/dsl/sugar.h>
+#include <luisa/osl/instruction.h>
 #include <luisa/osl/oso_parser.h>
 #include <luisa/osl/shader.h>
 #include <luisa/osl/shader_group.h>
