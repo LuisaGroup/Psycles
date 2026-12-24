@@ -15,7 +15,7 @@ sample_ggx_visible_normal_local(
     using namespace luisa::compute;
 
     const auto disk = platform::sampling::sample_uniform_disk(random);
-    return Microfacet::visible_normal<Microfacet::Domain::front>(
+    return DeviceMicrofacet::visible_normal<DeviceMicrofacet::Domain::front>(
         local_incoming, alpha_x, alpha_y, disk.x, disk.y);
 }
 
@@ -232,7 +232,7 @@ sample_ggx_visible_normal_reflection(luisa::compute::Float3 normal,
     using namespace luisa::compute;
     const auto half_vector =
         sample_ggx_visible_normal(normal, incoming, alpha, random);
-    return Microfacet::reflect(incoming, half_vector, dot(incoming, half_vector));
+    return DeviceMicrofacet::reflect(incoming, half_vector, dot(incoming, half_vector));
 }
 
 } // namespace psycles::render::surfaces

@@ -197,7 +197,7 @@ struct SVMInputFloat3 {
 /* SVM stack has a fixed size */
 #define SVM_STACK_SIZE 255
 /* SVM stack offsets with this value indicate that it's not on the stack */
-#define SVM_STACK_INVALID SVMStackOffset(255)
+inline constexpr SVMStackOffset SVM_STACK_INVALID = 255u;
 
 #define SVM_BUMP_EVAL_STATE_SIZE 10
 // NOLINTEND

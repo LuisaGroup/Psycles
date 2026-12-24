@@ -17,6 +17,7 @@
 namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
+using surfaces::DeviceMicrofacet;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace thin_film = ::psycles::render::detail;
 
@@ -182,11 +183,11 @@ template <typename Vec>
     Expr<float> cosine_incoming, const Vec &eta, const Vec &zero_v,
     const Vec &one_v, const Vec &eps_v) noexcept {
   const Float cos_i = abs(cosine_incoming);
-  const Vec eta_cos_t_sq = Microfacet::eta_cosine_squared(cosine_incoming, eta);
+  const Vec eta_cos_t_sq = DeviceMicrofacet::eta_cosine_squared(cosine_incoming, eta);
   const auto valid = eta_cos_t_sq > 0.0f;
   const Vec cos_t = -sqrt(luisa::compute::max(eta_cos_t_sq, zero_v)) /
                     luisa::compute::max(eta, eps_v);
-  const Vec refl = Microfacet::dielectric_reflectance(cos_i, eta, cos_t);
+  const Vec refl = DeviceMicrofacet::dielectric_reflectance(cos_i, eta, cos_t);
   return {select(one_v, refl, valid), select(zero_v, cos_t, valid)};
 }
 
@@ -533,7 +534,7 @@ Float f0_from_ior(Expr<float> ior) noexcept {
 DielectricFresnel fresnel_dielectric(Expr<float> cosine_incoming,
                                      Expr<float> ior) noexcept {
   const auto eta_cosine_transmitted_squared =
-      Microfacet::eta_cosine_squared(cosine_incoming, ior);
+      DeviceMicrofacet::eta_cosine_squared(cosine_incoming, ior);
   DielectricFresnel result{
       .reflectance = 1.0f,
       .cosine_transmitted = 0.0f};
@@ -544,7 +545,7 @@ DielectricFresnel fresnel_dielectric(Expr<float> cosine_incoming,
     const auto cosine_i = abs(cosine_incoming);
     const auto cosine_t =
         -sqrt(max(eta_cosine_transmitted_squared, 0.0f)) / ior;
-    result.reflectance = Microfacet::dielectric_reflectance(cosine_i, ior, cosine_t);
+    result.reflectance = DeviceMicrofacet::dielectric_reflectance(cosine_i, ior, cosine_t);
     result.cosine_transmitted = cosine_t;
   };
   return result;
@@ -554,9 +555,9 @@ Float3 fresnel_conductor(Expr<float> cosine_incoming,
                          Expr<luisa::float3> ior,
                          Expr<luisa::float3> extinction) noexcept {
   return make_float3(
-      Microfacet::conductor_reflectance(cosine_incoming, ior.x, extinction.x),
-      Microfacet::conductor_reflectance(cosine_incoming, ior.y, extinction.y),
-      Microfacet::conductor_reflectance(cosine_incoming, ior.z, extinction.z));
+      DeviceMicrofacet::conductor_reflectance(cosine_incoming, ior.x, extinction.x),
+      DeviceMicrofacet::conductor_reflectance(cosine_incoming, ior.y, extinction.y),
+      DeviceMicrofacet::conductor_reflectance(cosine_incoming, ior.z, extinction.z));
 }
 
 Float3 fresnel_f82(Expr<float> cosine_incoming,

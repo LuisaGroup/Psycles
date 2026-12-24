@@ -5,6 +5,7 @@
 #endif
 
 #include <psycles/platform/recording.h>
+#include <psycles/render/dsl/types.h>
 #include <cstdint>
 #include <type_traits>
 #include <utility>

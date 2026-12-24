@@ -13,8 +13,6 @@
 
 namespace psycles::render::shaders::detail {
 
-using psycles::compiler::svm::SVMStackOffset;
-
 luisa::compute::Expr<std::uint32_t>
 stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
                  std::uint32_t delta) noexcept {
@@ -57,9 +55,9 @@ Stack::Stack(std::size_t size, bool direct_jit_mode,
   }
   if (spectral_dim > 0u) {
     _spectral_slots.emplace(std::array<SpectralSlot, 2u>{
-        SpectralSlot{.offset = static_cast<std::uint32_t>(SVM_STACK_INVALID),
+        SpectralSlot{.offset = static_cast<std::uint32_t>(compiler::svm::SVM_STACK_INVALID),
                      .spd = SampledSpectrum::zero(spectral_dim)},
-        SpectralSlot{.offset = static_cast<std::uint32_t>(SVM_STACK_INVALID),
+        SpectralSlot{.offset = static_cast<std::uint32_t>(compiler::svm::SVM_STACK_INVALID),
                      .spd = SampledSpectrum::zero(spectral_dim)}});
   }
 }
@@ -103,7 +101,7 @@ void Stack::invalidate_spectral_slot(
     return;
   }
   const UInt off{offset};
-  const UInt invalid = static_cast<std::uint32_t>(SVM_STACK_INVALID);
+  const UInt invalid = static_cast<std::uint32_t>(compiler::svm::SVM_STACK_INVALID);
   for (auto &slot : *_spectral_slots) {
     const Bool overlap = (slot.offset != invalid) &
                          (slot.offset <= off) &
@@ -123,7 +121,7 @@ luisa::compute::Bool Stack::try_load_spectral_slot(
   const auto &slots = *_spectral_slots;
   const UInt target{offset};
   const Bool valid_target =
-      target != static_cast<std::uint32_t>(SVM_STACK_INVALID);
+      target != static_cast<std::uint32_t>(compiler::svm::SVM_STACK_INVALID);
   const Bool hit0 = valid_target & (slots[0u].offset == target);
   const Bool hit1 = valid_target & !hit0 & (slots[1u].offset == target);
   out_spd = spec_select(out_spd, slots[1u].spd, hit1);

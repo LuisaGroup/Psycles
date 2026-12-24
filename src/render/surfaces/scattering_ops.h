@@ -4,7 +4,7 @@
 
 namespace psycles::render::shaders::detail {
 
-struct DeviceScatteringOps : MicrofacetMath {
+struct DeviceScatteringOps : surfaces::MicrofacetMath {
     using UInt=luisa::compute::UInt;
     static Float sin(Float a) { return luisa::compute::sin(a); }
     static Float cos(Float a) { return luisa::compute::cos(a); }

@@ -3,7 +3,7 @@
 #include <psycles/platform/vector_math.h>
 #include <psycles/render/surfaces/microfacet.h>
 
-namespace psycles::render {
+namespace psycles::render::surfaces {
 
 struct MicrofacetMath {
     using Float=luisa::compute::Float;
@@ -29,6 +29,6 @@ struct MicrofacetMath {
     static Float lerp(Float a,Float b,Float t) { return luisa::compute::lerp(a,b,t); }
 };
 
-using Microfacet=psycles::render::surfaces::Microfacet<MicrofacetMath>;
+using DeviceMicrofacet = Microfacet<MicrofacetMath>;
 
-} // namespace psycles::render
+} // namespace psycles::render::surfaces

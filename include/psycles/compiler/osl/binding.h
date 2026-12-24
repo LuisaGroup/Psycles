@@ -27,7 +27,7 @@ struct ParamBinding {
   bool is_linked{};
   bool has_derivatives{};
   bool use_oso_init{};
-  SVMStackOffset stack_offset{SVM_STACK_INVALID};
+  svm::SVMStackOffset stack_offset{svm::SVM_STACK_INVALID};
   std::array<float, 3> default_float3{};
   std::int32_t default_int{};
   std::string default_string;
