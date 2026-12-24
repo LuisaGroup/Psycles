@@ -29,7 +29,7 @@ public:
   virtual ~RenderMemoryProvider() noexcept = default;
   // The scheduler asks the factory before reserving any shared frames.
   [[nodiscard]] virtual bool uses_wavefront_frames(
-      const contract::IntegratorConfig &, LuisaPathScheduler) const noexcept {
+      const RenderMemoryRequest &) const noexcept {
     return true;
   }
   [[nodiscard]] virtual core::RenderMemoryPlan

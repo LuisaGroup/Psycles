@@ -5,16 +5,16 @@
 
 namespace psycles::luisa_backend::detail {
 
-bool uses_wavefront_frames(const contract::IntegratorConfig &config,
-                           LuisaPathScheduler scheduler) {
+bool uses_wavefront_frames(const RenderMemoryRequest &request) {
+  const auto scheduler = request.scheduler;
   if (scheduler != LuisaPathScheduler::wavefront &&
       scheduler != LuisaPathScheduler::wavefront_graph &&
       scheduler != LuisaPathScheduler::wavefront_staged) {
     return false;
   }
-  const auto plugin = IntegratorRegistry::instance().find(config);
+  const auto plugin = IntegratorRegistry::instance().find(request.integrator);
   const auto *provider = dynamic_cast<const RenderMemoryProvider *>(plugin.get());
-  return !provider || provider->uses_wavefront_frames(config, scheduler);
+  return !provider || provider->uses_wavefront_frames(request);
 }
 
 core::RenderMemoryPlan plan_integrator_memory(const RenderMemoryRequest &request,

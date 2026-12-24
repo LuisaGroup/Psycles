@@ -8,7 +8,7 @@ class CustomIntegratorRunner;
 namespace detail {
 
 [[nodiscard]] bool uses_wavefront_frames(
-    const contract::IntegratorConfig &config, LuisaPathScheduler scheduler);
+    const RenderMemoryRequest &request);
 
 [[nodiscard]] core::RenderMemoryPlan plan_integrator_memory(
     const RenderMemoryRequest &request, const CustomIntegratorRunner *live = nullptr);

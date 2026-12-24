@@ -1044,7 +1044,7 @@ private:
 class MmltPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
-      const contract::IntegratorConfig &, LuisaPathScheduler) const noexcept override {
+      const RenderMemoryRequest &) const noexcept override {
     return false;
   }
 

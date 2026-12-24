@@ -388,8 +388,8 @@ bool check_bdpt_storage(Device &device) {
   const auto host = cpu.plan(layout(Execution::scalar));
   if (q.additional != s.additional + 39u * lane_bytes ||
       host.additional != 13u * 3u * sizeof(float) ||
-      !impl::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) ||
-      impl::uses_wavefront_frames(cfg, Scheduler::wavefront)) {
+      impl::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) == scalar ||
+      impl::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront})) {
     return false;
   }
   for (auto schedule : {Scheduler::wavefront, Scheduler::wavefront_staged}) {

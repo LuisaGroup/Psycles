@@ -213,10 +213,10 @@ void check_storage(Device &device) {
   using Scheduler = psycles::luisa_backend::LuisaPathScheduler;
   for (const auto mode : {0x200u, 0x201u}) {
     cfg.nrc_mode = mode;
-    require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) &&
-                !transport::uses_wavefront_frames(cfg, Scheduler::megakernel) &&
-                !transport::uses_wavefront_frames(cfg, Scheduler::wavefront) &&
-                !transport::uses_wavefront_frames(cfg, Scheduler::wavefront_graph),
+    require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
+                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::megakernel}) &&
+                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront}) &&
+                !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_graph}),
             "cached subpath frame selection", mode);
   }
   cfg.nrc_mode = 0x200u;
@@ -226,16 +226,16 @@ void check_storage(Device &device) {
   require(estimate(0u).peak() == 0u, "empty request", 0u);
   cfg.plugin_name = "cycles_path";
   require(estimate(100u).peak() == 0u, "explicit plugin override", 0u);
-  require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged),
+  require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}),
           "default staged frames lost", 0u);
   cfg.kind = c::IntegratorKind::custom;
   cfg.plugin_name = "nrc";
   require(estimate(100u).peak() == cold.peak(), "named plugin planning", 0u);
   cfg.nrc_mode = 0x302u;
   require(estimate(100u).peak() == 0u, "disabled pass plan", 0u);
-  require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) &&
-              !transport::uses_wavefront_frames(cfg, Scheduler::megakernel) &&
-              !transport::uses_wavefront_frames(cfg, Scheduler::wavefront),
+  require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
+              !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::megakernel}) &&
+              !transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront}),
           "uncached subpath frame selection", 0u);
 
   // Allocate the real typed buffers without compiling a model. Stay below

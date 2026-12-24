@@ -304,7 +304,7 @@ CompiledSceneDataResult compile_scene_data(
             VolumeSceneMetadataComponent{}.analyze(snapshot, volume_materials);
     }
     const bool wavefront = uses_wavefront_frames(
-        initial_render.integrator.integrator_config, options.scheduler);
+        {data->device, initial_render.integrator.integrator_config, 0u, options.scheduler});
     const auto frames = wavefront ? options.wavefront_frame_capacity : 0u;
     if (options.ooc_accel_cache.enabled && options.adaptive_wavefront_capacity) {
         data->ooc_wavefront_capacity = frames;
