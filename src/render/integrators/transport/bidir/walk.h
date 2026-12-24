@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "pdf.h"
+#include "step.h"
 #include "vertices.h"
 #include "../../../schedule/coro/subpath_walk.h"
 
@@ -61,46 +61,18 @@ struct SubpathRecorder {
         const auto al_hit = bidir_intersect_analytic_area_light(
             scene, light_meta, ray_o, ray_d, tri_t);
         Var<BidirVertexGpu> prev = cam_verts[cur_idx - 1u];
+        const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
+            cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
 
         $if(al_hit.valid) {
-          Var<BidirVertexGpu> vl{};
-          vl.p = al_hit.hit_p;
-          vl.ng = al_hit.ng;
-          vl.ns = al_hit.ng;
-          vl.wo = -ray_d;
-          vl.beta = beta;
-          const Float3 d_prev = vl.p - prev.p;
-          const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-          const Float cos_here = abs(dot(al_hit.ng, -ray_d));
-          vl.pdf_fwd = select(
-              select(0.0f, pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-              select(pdf_fwd * cos_here / d2, pdf_fwd, cam.is_ortho != 0u),
-              cur_idx == 1u);
-          vl.pdf_rev = 0.0f;
-          vl.spec_eta = 1.0f;
-          vl.inst_id = kInvalidId;
-          vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
-          vl.light_dist_idx = al_hit.shader_id;
-          vl.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
+          const auto vl = edge.analytic_light(al_hit);
           cam_verts.write(cur_idx, vl);
           cam_cnt = cur_idx + 1u;
           $break;
         };
         $if(!!hit->miss()) {
           if (light_meta.has_background) {
-            Var<BidirVertexGpu> venv{};
-            venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
-            venv.ng = -ray_d;
-            venv.ns = -ray_d;
-            venv.wo = -ray_d;
-            venv.beta = beta;
-            venv.pdf_fwd = pdf_fwd;
-            venv.pdf_rev = 0.0f;
-            venv.spec_eta = 1.0f;
-            venv.inst_id = kInvalidId;
-            venv.prim_id = kInvalidId;
-            venv.light_dist_idx = 0u;
-            venv.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+            const auto venv = edge.environment(light_meta.scene_radius);
             cam_verts.write(cur_idx, venv);
             cam_cnt = cur_idx + 1u;
           }

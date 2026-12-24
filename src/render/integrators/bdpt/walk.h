@@ -4,7 +4,7 @@
 #include "sampling.h"
 #include "../../sensors/pixel_index.h"
 #include "../../sensors/raster_layout.h"
-#include "../transport/bidir/pdf.h"
+#include "../transport/bidir/step.h"
 
 namespace psycles::render::detail::bdpt {
 
@@ -89,43 +89,17 @@ struct Walk {
     const auto al_hit = bidir_intersect_analytic_area_light(
         scene, light_meta, ray_o, ray_d, tri_t);
     Var<BidirVertexGpu> prev = vertices.read((cur_idx - 1u) * num_lanes + lane);
+    const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
+        cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
 
     $if(al_hit.valid) {
-      Var<BidirVertexGpu> vl{};
-      vl.p = al_hit.hit_p;
-      vl.ng = al_hit.ng;
-      vl.ns = al_hit.ng;
-      vl.wo = -ray_d;
-      vl.beta = ws.beta;
-      const Float3 d_prev = vl.p - prev.p;
-      const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-      const Float cos_here = abs(dot(al_hit.ng, -ray_d));
-      vl.pdf_fwd = select(
-          select(0.0f, ws.pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-          select(ws.pdf_fwd * cos_here / d2, ws.pdf_fwd, cam.is_ortho != 0u),
-          cur_idx == 1u);
-      vl.spec_eta = 1.0f;
-      vl.inst_id = kInvalidId;
-      vl.prim_id = kAnalyticLightTag | al_hit.light_idx;
-      vl.light_dist_idx = al_hit.shader_id;
-      vl.packed_type_flags = pack_type_flags(kVertLight, kFlagEmissive);
+      const auto vl = edge.analytic_light(al_hit);
       vertices.write(cur_idx * num_lanes + lane, vl);
       counts.write(lane, cur_idx + 1u);
     }
     $elif(hit.hit == 0u) {
       if (light_meta.has_background) {
-        Var<BidirVertexGpu> venv{};
-        venv.p = ray_o + ray_d * (light_meta.scene_radius * 2.0f);
-        venv.ng = -ray_d;
-        venv.ns = -ray_d;
-        venv.wo = -ray_d;
-        venv.beta = ws.beta;
-        venv.pdf_fwd = ws.pdf_fwd;
-        venv.spec_eta = 1.0f;
-        venv.inst_id = kInvalidId;
-        venv.prim_id = kInvalidId;
-        venv.light_dist_idx = 0u;
-        venv.packed_type_flags = pack_type_flags(kVertLight, kFlagInfiniteLight | kFlagEmissive);
+        const auto venv = edge.environment(light_meta.scene_radius);
         vertices.write(cur_idx * num_lanes + lane, venv);
         counts.write(lane, cur_idx + 1u);
       }
