@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/luisa/passes/nrc/nrc_transport.h"
-#include "../src/luisa/passes/nrc/nrc_storage.h"
+#include "../include/psycles/core/render_memory.h"
 
 #include <array>
 #include <cstdint>
@@ -174,8 +174,10 @@ void test_crop_keys() {
   }
 }
 
+using psycles::core::RenderMemoryPlan;
+
 void test_storage() {
-  NrcStoragePlan plan{};
+  RenderMemoryPlan plan{};
   plan.request(0u, 64u);       // cold
   plan.request(256u, 128u);    // smaller crop reuses high water
   plan.request(32u, 1024u);    // old buffer still in flight
@@ -184,6 +186,45 @@ void test_storage() {
   require(plan.retained == 1360u && plan.peak() == 1392u, "replacement peak");
   plan.request(0u, 1ull << 34u);
   require(plan.peak() == (1ull << 34u) + 1392u, "large image accounting");
+}
+
+void test_storage_merge() {
+  constexpr auto combined = [] {
+    RenderMemoryPlan pass{};
+    pass.request(4u, 8u);
+    RenderMemoryPlan scheduler{};
+    scheduler.request(16u, 8u);
+    scheduler.request(0u, 32u);
+    pass.merge(scheduler);
+    return pass;
+  }();
+  static_assert(combined.current == 20u && combined.additional == 40u);
+  static_assert(combined.retained == 56u && combined.peak() == 60u);
+}
+
+void test_storage_saturation() {
+  constexpr auto limit = UINT64_MAX;
+  RenderMemoryPlan live{};
+  live.request(limit - 2u, limit - 1u);
+  require(live.peak() == limit && live.retained == limit - 1u,
+          "replacement peak wrapped or changed retained bytes");
+  auto grown = live;
+  grown.request(3u, 4u);
+  require(grown.current == limit && grown.additional == limit &&
+              grown.retained == limit && grown.peak() == limit,
+          "accumulated requests wrapped");
+
+  RenderMemoryPlan reuse{};
+  reuse.request(3u, 0u);
+  live.merge(reuse);
+  require(live.current == limit && live.additional == limit - 1u &&
+              live.retained == limit && live.peak() == limit,
+          "merged reuse distorted allocation bytes");
+  RenderMemoryPlan cold{};
+  cold.request(0u, 2u);
+  live.merge(cold);
+  require(live.additional == limit && live.peak() == limit,
+          "merged allocations wrapped");
 }
 
 void test_training() {
@@ -223,6 +264,8 @@ int main() {
     test_crop_keys();
     test_training();
     test_storage();
+    test_storage_merge();
+    test_storage_saturation();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

@@ -199,8 +199,12 @@ set(PSYCLES_ENGINE_TRANSPORT_SOURCES
     src/luisa/transport/bidir_surface.cpp
     src/luisa/transport/bidir_wavefront.cpp)
 
+set(PSYCLES_ENGINE_PASS_SOURCES
+    src/luisa/passes/nrc/nrc_budget.cpp)
+
 set(PSYCLES_ENGINE_EXECUTION_SOURCES
     src/luisa/execution/path_program.cpp
+    src/luisa/execution/render_memory.cpp
     src/luisa/path_kernel_executor.cpp)
 
 set(PSYCLES_ENGINE_SOURCES

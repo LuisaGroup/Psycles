@@ -1,56 +1,8 @@
 #pragma once
 
-#include "nrc_network_coop.h"
-#include "nrc_storage.h"
+#include "nrc_buffers.h"
 
 namespace psycles::luisa_backend::detail::nrc {
-
-// Transport fills these records on the same stream. A query carries the
-// throughput of the terminated prefix. Evaluate it exactly once.
-struct NrcRecords {
-  // Per-pass training buffers.
-  Buffer<NrcTrainVertexGpu> train_chains;
-  Buffer<NrcTrainChainMetaGpu> chain_metas;
-  Buffer<NrcQueryRecordGpu> tail_queries;
-  Buffer<NrcTrainSampleGpu> train_samples;
-  Buffer<luisa::uint> sample_counter;
-
-  // Per-pass rendering query & film scratch buffers.
-  Buffer<NrcQueryRecordGpu> render_queries;
-  Buffer<luisa::float4> pass_rad;
-  Buffer<luisa::float4> pass_normal;
-  Buffer<luisa::float4> pass_albedo;
-};
-
-struct NrcMeasure {
-  NrcStoragePlan &result;
-
-  template<typename T>
-  void operator()(const Buffer<T> &buffer, std::uint32_t count) const noexcept {
-    result.request(buffer ? buffer.size_bytes() : 0u, std::uint64_t{count} * sizeof(T));
-  }
-
-  void operator()(const ByteBuffer &buffer, std::uint32_t bytes) const noexcept {
-    result.request(buffer ? buffer.size_bytes() : 0u, bytes);
-  }
-};
-
-struct NrcAllocate {
-  Device &device;
-
-  template<typename T>
-  void operator()(Buffer<T> &buffer, std::uint32_t count) const {
-    if (!buffer || buffer.size() < count) {
-      buffer = device.create_buffer<T>(count);
-    }
-  }
-
-  void operator()(ByteBuffer &buffer, std::uint32_t bytes) const {
-    if (!buffer || buffer.size_bytes() < bytes) {
-      buffer = device.create_byte_buffer(bytes);
-    }
-  }
-};
 
 [[nodiscard]] inline std::uint32_t nrc_round_block(std::uint32_t n) noexcept {
   return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
@@ -94,21 +46,18 @@ private:
 
 // The device, model layout and precision are fixed for a recording session.
 // Create a fresh pass to change them. Only per-dispatch scratch may grow.
-class NrcPass {
+class NrcPass : private NrcBuffers {
 public:
-  NrcRecords records;
+  using NrcBuffers::plan;
+  using NrcBuffers::records;
 
   NrcPass(Device &dev, const BidirLightMeta &light_meta, std::uint32_t hash_log2,
           std::uint32_t mode, bool enable_cache)
-      : _device{dev},
-        _hash_log2{std::clamp(hash_log2, 10u, 18u)},
-        _hash_table_size{1u << _hash_log2},
-        _hash_entry_count{kHashLevels * _hash_table_size},
-        _hash_param_count{_hash_entry_count * kHashFeatures},
-        _grid_params{make_grid_params(light_meta, _hash_log2)},
-        _use_coop_vec{nrc_use_cooperative(mode, [&] {
+      : NrcBuffers{hash_log2, nrc_use_cooperative(mode, [&] {
           return nrc_device_supports_coop_vec_f16(dev);
-        })} {
+        })},
+        _device{dev},
+        _grid_params{make_grid_params(light_meta, hash_log2)} {
     if (_use_coop_vec) {
       compile_nrc_hash_adam_kernel(dev, enable_cache, _net_kernels.train_hash_adam_k);
       compile_nrc_coop_network_kernels(dev, enable_cache, _coop_kernels);
@@ -119,13 +68,6 @@ public:
 
   [[nodiscard]] bool ready() const noexcept { return _train_step > 0u; }
   [[nodiscard]] bool uses_cooperative_vectors() const noexcept { return _use_coop_vec; }
-
-  [[nodiscard]] NrcStoragePlan plan(std::uint32_t pixels, std::uint32_t rays,
-                                    std::uint32_t batch) {
-    NrcStoragePlan result{};
-    visit_storage(pixels, rays, batch, NrcMeasure{result});
-    return result;
-  }
 
   void prepare(Stream &stream, std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size,
@@ -245,49 +187,6 @@ public:
   }
 
 private:
-  // Planning and allocation traverse the same buffer list. All counts are
-  // element counts except the explicitly typed byte buffers.
-  template<typename Request>
-  void visit_storage(std::uint32_t pixel_count, std::uint32_t num_train_rays,
-                     std::uint32_t batch_size, Request request) {
-    request(records.sample_counter, 1u);
-    request(_hash_weights, _hash_entry_count);
-    request(_hash_weights_ema, _hash_entry_count);
-    request(_hash_m, _hash_entry_count);
-    request(_hash_v, _hash_entry_count);
-    request(_hash_grad, _hash_param_count);
-    request(_mlp_weights, kMlpParamCount);
-    request(_mlp_weights_ema, kMlpParamCount);
-    request(_mlp_m, kMlpParamCount);
-    request(_mlp_v, kMlpParamCount);
-    if (_use_coop_vec) {
-      request(_mlp_train_f16, kCoopF16TotalBytes);
-      request(_mlp_train_t_f16, kCoopF16TTotalBytes);
-      request(_mlp_ema_f16, kCoopF16TotalBytes);
-      request(_mlp_grad_bb, kCoopGradTotalBytes);
-    } else {
-      request(_mlp_grad_partial, kMlpGradSplitK * kMlpParamCount);
-    }
-    request(records.train_samples, kMaxTrainSamples);
-    request(records.render_queries, pixel_count);
-    request(records.pass_rad, pixel_count);
-    request(records.pass_normal, pixel_count);
-    request(records.pass_albedo, pixel_count);
-    request(records.train_chains, num_train_rays * kMaxChainVerts);
-    request(records.chain_metas, num_train_rays);
-    request(records.tail_queries, num_train_rays);
-    if (!_use_coop_vec) {
-      request(_act_x, batch_size * kInputDim);
-      request(_act_h0, batch_size * kHiddenDim);
-      request(_act_h1, batch_size * kHiddenDim);
-      request(_act_h2, batch_size * kHiddenDim);
-      request(_del_0, batch_size * kHiddenDim);
-      request(_del_1, batch_size * kHiddenDim);
-      request(_del_2, batch_size * kHiddenDim);
-      request(_del_3, batch_size * kOutputDim);
-    }
-  }
-
   void reserve(std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size) {
     if (!_hash_weights || _hash_weights.size() != _hash_entry_count || !_mlp_weights) {
@@ -344,42 +243,9 @@ private:
   }
 
   Device &_device;
-  const std::uint32_t _hash_log2;
-  const std::uint32_t _hash_table_size;
-  const std::uint32_t _hash_entry_count;
-  const std::uint32_t _hash_param_count;
   const NrcGridParamsGpu _grid_params;
-  const bool _use_coop_vec;
   bool _weights_initialized{false};
   std::uint64_t _train_step{0u};
-
-  // Persistent neural network & optimizer buffers (preserved across animation frames).
-  Buffer<luisa::float2> _hash_weights;
-  Buffer<luisa::half2> _hash_weights_ema;
-  Buffer<luisa::float2> _hash_m;
-  Buffer<luisa::float2> _hash_v;
-  Buffer<float> _hash_grad;
-
-  Buffer<float> _mlp_weights;
-  Buffer<float> _mlp_weights_ema;
-  Buffer<float> _mlp_m;
-  Buffer<float> _mlp_v;
-  Buffer<float> _mlp_grad_partial;
-  // Hardware Tensor Core FP16/FP32 ByteBuffers (used when _use_coop_vec == true).
-  ByteBuffer _mlp_train_f16;
-  ByteBuffer _mlp_train_t_f16;
-  ByteBuffer _mlp_ema_f16;
-  ByteBuffer _mlp_grad_bb;
-
-  // Mini-batch activation & delta scratch buffers.
-  Buffer<float> _act_x;
-  Buffer<float> _act_h0;
-  Buffer<float> _act_h1;
-  Buffer<float> _act_h2;
-  Buffer<float> _del_0;
-  Buffer<float> _del_1;
-  Buffer<float> _del_2;
-  Buffer<float> _del_3;
 
   NrcNetworkKernels _net_kernels;
   NrcCoopNetworkKernels _coop_kernels;

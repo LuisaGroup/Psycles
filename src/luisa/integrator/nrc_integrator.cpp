@@ -1,4 +1,5 @@
 #include "../passes/nrc/nrc_pass.h"
+#include "../passes/nrc/nrc_budget.h"
 #include "../passes/nrc/nrc_prefix.h"
 #include "../scheduler/subpath_program.h"
 #include "../path_kernel_coro_transitions.h"
@@ -9,6 +10,7 @@
 #include "../path_kernel_executor.h"
 #include "../path_tracer_light_tree.h"
 
+#include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/integrator.h>
 #include <psycles/luisa/pixel_filter.h>
 #include <psycles/sampling/pixel_filter.h>
@@ -95,7 +97,7 @@ using namespace nrc;
   return L_nee;
 }
 
-class NrcRunner final : public CustomIntegratorRunner {
+class NrcRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
   NrcRunner(const PathKernelConfig &config,
             const PathKernelExecutorConfig &exec_cfg,
@@ -113,6 +115,14 @@ public:
     compile_kernels(exec_cfg);
   }
 
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    if (!_pass || request.pixels == 0u) { return {}; }
+    const auto shape = nrc_training_shape(request.pixels, _int_cfg.nrc_train_batch_size,
+                                          execution_policy(_scene->device).is_scalar_cpu());
+    return _pass->plan(request.pixels, shape.rays, shape.batch_size);
+  }
+
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool is_first_batch) override {
@@ -121,17 +131,13 @@ public:
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const std::uint32_t max_bounces = std::clamp(dispatch.parameters.max_bounces, 1u, 32u);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
-    const bool is_cpu = (_scene->device.backend_name() == "fallback");
+    const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
 
     // Refresh dynamic light/scene parameters across frames (e.g. animation advance_frame).
     _light_meta = build_bidir_light_meta(*_scene);
 
-    const std::uint32_t default_train_rays = is_cpu ? 1024u : kMaxTrainRays;
-    const std::uint32_t num_train_rays = std::min(default_train_rays, std::max(pixel_count, 256u));
-    const std::uint32_t batch_size = std::clamp(
-        _int_cfg.nrc_train_batch_size,
-        64u,
-        is_cpu ? 1024u : 8192u);
+    const auto [num_train_rays, batch_size] = nrc_training_shape(
+        pixel_count, _int_cfg.nrc_train_batch_size, is_cpu);
     const std::uint32_t train_suffix_bounces = std::clamp(
         _int_cfg.nrc_train_suffix_bounces, 1u, kMaxChainVerts);
     const std::uint32_t steps_per_pass = _int_cfg.nrc_train_steps_per_pass;
@@ -148,9 +154,9 @@ public:
 
     ensure_dummy_buffers(stream);
 
-    const auto storage = enable_profile && _pass
-                             ? _pass->plan(pixel_count, num_train_rays, batch_size)
-                             : NrcStoragePlan{};
+    const auto storage = enable_profile
+                             ? plan_render_memory({_scene->device, _int_cfg, pixel_count})
+                             : core::RenderMemoryPlan{};
     if (_pass) {
       _pass->prepare(stream, pixel_count, num_train_rays, batch_size,
                      is_first_batch && !persist_weights, dispatch.parameters.seed);
@@ -282,6 +288,7 @@ public:
           "PSYCLES_NRC_PROFILE_JSON: {\"coop_vec\":%s,\"spp\":%u,\"pixels\":%u,\"train_rays\":%u,"
           "\"train_steps\":%u,\"batch_size\":%u,"
           "\"frame_capacity\":%u,\"frame_bytes\":%u,"
+          "\"pass_current_bytes\":%llu,\"pass_additional_bytes\":%llu,"
           "\"pass_retained_bytes\":%llu,\"pass_peak_bytes\":%llu,"
           "\"trace_train_ms\":%.3f,\"finalize_train_ms\":%.3f,"
           "\"train_fwdbwd_ms\":%.3f,\"train_mlp_adam_ms\":%.3f,\"train_hash_adam_ms\":%.3f,"
@@ -289,6 +296,8 @@ public:
           _pass && _pass->uses_cooperative_vectors() ? "true" : "false",
           total_samples, pixel_count, _pass ? num_train_rays : 0u, prof_train_steps_total,
           _pass ? batch_size : 0u, _direct.capacity(), _direct.frame_bytes(),
+          static_cast<unsigned long long>(storage.current),
+          static_cast<unsigned long long>(storage.additional),
           static_cast<unsigned long long>(storage.retained),
           static_cast<unsigned long long>(storage.peak()),
           prof_trace_train_ms, prof_finalize_ms, prof_train_fwdbwd_ms,
@@ -915,8 +924,13 @@ public:
   }
 };
 
-class NrcIntegratorPlugin final : public IntegratorPlugin {
+class NrcIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return nrc::cold_plan(request);
+  }
+
   [[nodiscard]] std::string_view name() const noexcept override {
     return "nrc";
   }
